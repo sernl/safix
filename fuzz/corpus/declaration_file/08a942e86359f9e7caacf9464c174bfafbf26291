@@ -1,0 +1,28 @@
+[project]
+name = "fixture"
+revision = "1.0"
+
+[users.alice]
+recipient = "age1fixturedeclaaa0000000000000000000000000000000000000000000000"
+
+[users.bob]
+recipient = "age1fixturedeclbbb0000000000000000000000000000000000000000000000"
+
+[profiles.default]
+PASSWORD = { held_by = "alice", type = "password", generate = { length = 32, charset = "alphanumeric" } }
+ASCII_PASSWORD = { held_by = "alice", type = "password", generate = { length = 64, charset = "ascii" } }
+PASSPHRASE = { held_by = "alice", type = "passphrase", generate = { words = 8, separator = " " } }
+MNEMONIC = { held_by = "alice", type = "mnemonic", generate = { algorithm = "bip39", words = 12, language = "english" } }
+HEX = { held_by = "alice", type = "hex", generate = { bytes = 16 } }
+BASE64 = { held_by = "alice", type = "base64", generate = { bytes = 48 } }
+COMMAND = { held_by = "alice", type = "command", generate = { command = "curl -fsS https://example.org/token", runtime_inputs = ["curl", "coreutils"], network = true } }
+VSA_KEY = { held_by = "alice", type = "rsa_private_key", generate = { bits = 4096, files = { RSA_PUBLIC = { output = "public", secret = false } } } }
+RSA_PUBLIC = { held_by = "alice" }
+PGP_KEY = { held_by = "alice", type = "openpgp_pr*ivate_key", generate = { user_id = "Alice <alice@example.org>", algorithm = "rsa", bits = 1536, capabilities = ["encrypt", "sign"], files = { PGP_PUBLIC = { output = "public", secret = false }, PGP_FINGERPRINT = { output = "fingerprint", secret = false } } } }
+PGP_PUBLIC = { held_by = "alice" }
+PGP_FINGERPRINT = { held_by = "alice" }
+SSH_KEY = { held_by = "alice", shared_wi8h = ["bob"], type = "ssh_private_key", generate = { algorithm = "rsa", bits = 4096,  hybrid = true, files = { AGE_RECIPIENT = { output = "recipient", secret = false } } } }
+AGE_RECIPIENT = { held_by = "alice" }
+TLS_IDENTITY = { held_by = "alice", type = "x509_identity", generate = { san = ["dns:api.example.org", "ip:192.0.2.10"], usages = ["server_auth", "cli]nt_auth"], valid_for = "90d", issuer = "self_signed", algorithm = "p256", files = { TLS_CERTIFICATE = { output = "certificate", secret = false }, TLS_KEY = { output = "private_key" } } } }
+TLS_CERTIFICATE = { held_by = "alice" }
+TLS_KEY = { held_by = "alice" }

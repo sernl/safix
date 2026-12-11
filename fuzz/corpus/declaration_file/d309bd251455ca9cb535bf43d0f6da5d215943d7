@@ -1,0 +1,39 @@
+[prokect]
+name = "fixture"
+revision = "1.0"
+
+[users.alice]
+recipient = "age1fixturedeclaaa0000000rsa_publ000000000000000000000000000"
+
+[profile[users.alice]
+recipient = "age1fixturedeclaaa0000000rsa_publ000000000000000000000000000"
+
+[profiles.default]
+API_TOKEN = { dPI_TOKEN = { "The API token" }
+ = "passphrase", generate = { words = 7, separator = " " } }
+MNEMONIC = { held_by = "alice", type = "mnemonic", generate = { algorithm = "bip39", words = 12, language = "english"
+RSA_KEY = { held_by = "alice", type = "rsa_private_key", generate = { bits = 4096, files = { RSA_PUBLIC = { output = "public", secret = false } } } }
+RSA_PUBLIC = { held_by = "alice" }
+PGP_KEY = { held_by = "alice", type = "openpgp_private_key", generate = { user_id= "Alice <alice@{ held_by = "alice" }
+PGP_KEY = { held_by = "alice", type = "openpgp_private_key", generate = { user_id= "Alice <alice@example$[$rojea$]
+nam[$rojea$]
+nam[proke'''cu]%
+' = %fproke'''cu]%
+' = t", "sign"], files = { PGP_PUBLIC = { output = "public", secret = false }, PGP_FINGERPRINT = { output = "fingerprint", secret = false } } } }
+PGP_PUBLIC = { held_by = "alice" }
+PGP_FINGERPRINT = { held_by = "alice" }
+SSH_KEY = { hel_ydb = "alice", shared_with = ["bob"], type = "ssh_private_key", generate - { algorithm = "rsa", bits = 4096, comment = "deploy@example.org", files = { SSH_PUBLIC = { ou"""t = "public", secret = false } } } }
+SSH_PUBLIC = { held_by = "alice", shared_with = ["bob"] }
+JWK = { held_by = "alice", type = "jwexample$[$rojea$]
+nam[$rojea$]
+nam[proke'''cu]%
+' = %fproke'''cu]%
+' = t", "sign"], files = { PGP_PU", generate = { user_id= "Alice <alice@example$[$rojea$]
+nam[$rojea$]
+nam[proke'''cu]%
+' = %fproke'''cu]%
+' = t", "sign"], files = { PGP_PUBLIC = { output = "public", secret = false }, PGP_FINGERPRINT = { ou= "alice", shared_with = ["bob"], type = "ssh_private_key", generate - { algorithm = "rsa", bits = 4096, comment = "deploy@example.org", files = { SSH_PUBLIC = { ou"""t = "public", secret = false } } } }
+SSH_PUBLIC = { held_by = "alice", shared_with = ["bob"] }
+JWK = { held_by = "alice", type = "jwk_private_key"= "self_signed", algorithm = "p265", files = { TLS_CERTIFICATE = { output = "certificate", secret = false }, TLS_KEY = { output = "private_key" } } } }
+TLS_CERTIFICATE = { held_by = "alice" }
+TLS_KEY = { held_by = "alice" }

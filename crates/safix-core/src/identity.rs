@@ -323,27 +323,67 @@ pub(crate) fn validate_age_location(path: &Path) -> Result<()> {
 
 /// Generate an age identity into the protected local identity file.
 ///
-/// `hybrid` mints an X25519 + ML-KEM-768 identity with `age-keygen -pq` instead
-/// of a native X25519 one. Existing identities are retained. Only the public
-/// recipient is returned.
+/// `hybrid` asks for an X25519 + ML-KEM-768 identity, and its absence for a
+/// classic X25519 one. The kind is requested by name, `-pq=true` or
+/// `-pq=false`, from an `age-keygen` whose help names `-pq`, because the
+/// unflagged default differs between versions: age 1.3 mints classic and age
+/// 1.4 mints hybrid. The minted recipient is then read back, and an identity
+/// of the other kind is refused before anything is appended, so a program that
+/// cannot honour the request is a refusal rather than a silent substitution.
+/// Existing identities are retained. Only the public recipient is returned.
 ///
 /// # Errors
 ///
-/// Refuses unsafe custody paths and unsuccessful upstream key generation.
+/// Refuses unsafe custody paths and unsuccessful upstream key generation, and
+/// [`Error::KeygenKindMismatch`] when the identity minted is not the kind
+/// asked for.
 pub fn generate_age(hybrid: bool) -> Result<String> {
     let path = age_identity_path()?;
     validate_age_location(&path)?;
-    let mut command = Command::new(crate::keygen::keygen_binary());
-    if hybrid {
-        command.arg("-pq");
+    let program = crate::keygen::keygen_binary();
+    let mut command = Command::new(&program);
+    if names_kind_flag(&program) {
+        command.arg(if hybrid { "-pq=true" } else { "-pq=false" });
     }
     let private = execute(command, None)?;
     let recipients = age_recipients(&private)?;
     let [recipient]: [String; 1] = recipients
         .try_into()
         .map_err(|_| refused("Age key generation returned no unique recipient"))?;
+    let minted = crate::ciphertext::is_hybrid_recipient(&recipient);
+    if minted != hybrid {
+        return Err(Error::KeygenKindMismatch {
+            program: program.display().to_string(),
+            requested: age_kind(hybrid).to_owned(),
+            minted: age_kind(minted).to_owned(),
+        });
+    }
     append_age_identity(&path, &private)?;
     Ok(recipient)
+}
+
+/// The name an age identity's kind is given in a refusal.
+const fn age_kind(hybrid: bool) -> &'static str {
+    if hybrid {
+        "hybrid post-quantum"
+    } else {
+        "classic X25519"
+    }
+}
+
+/// Whether this `age-keygen`'s help names `-pq`, which every age from 1.3.0
+/// accepts as `-pq=true` and `-pq=false`; an older one has no such flag and
+/// mints classic X25519 identities alone.
+fn names_kind_flag(program: &Path) -> bool {
+    Command::new(program)
+        .arg("--help")
+        .stdin(Stdio::null())
+        .output()
+        .is_ok_and(|help| {
+            [help.stdout, help.stderr]
+                .iter()
+                .any(|stream| String::from_utf8_lossy(stream).contains("-pq"))
+        })
 }
 
 /// Preserve the caller's terminal while cryptographic children consume piped input.
@@ -419,7 +459,7 @@ fn execute(mut command: Command, input: Option<&[u8]>) -> Result<Zeroizing<Vec<u
     secret_bytes(&value?)
 }
 
-fn fingerprint(value: &str) -> bool {
+pub(crate) fn fingerprint(value: &str) -> bool {
     matches!(value.len(), 40 | 64)
         && value
             .bytes()
@@ -427,20 +467,20 @@ fn fingerprint(value: &str) -> bool {
 }
 
 #[derive(Default)]
-struct Profile {
-    primary: String,
-    algorithm: String,
-    capabilities: String,
-    local: bool,
-    subkeys: Vec<Subkey>,
-    grips: Vec<String>,
+pub(crate) struct Profile {
+    pub(crate) primary: String,
+    pub(crate) algorithm: String,
+    pub(crate) capabilities: String,
+    pub(crate) local: bool,
+    pub(crate) subkeys: Vec<Subkey>,
+    pub(crate) grips: Vec<String>,
 }
 
-struct Subkey {
-    fingerprint: String,
-    algorithm: String,
-    capabilities: String,
-    local: bool,
+pub(crate) struct Subkey {
+    pub(crate) fingerprint: String,
+    pub(crate) algorithm: String,
+    pub(crate) capabilities: String,
+    pub(crate) local: bool,
 }
 
 fn profiles(home: &Path) -> Result<Vec<Profile>> {
@@ -462,7 +502,7 @@ fn profiles(home: &Path) -> Result<Vec<Profile>> {
     parse_profiles(text)
 }
 
-fn parse_profiles(text: &str) -> Result<Vec<Profile>> {
+pub(crate) fn parse_profiles(text: &str) -> Result<Vec<Profile>> {
     let mut result = Vec::<Profile>::new();
     let mut need_primary = false;
     for line in text.lines() {
@@ -727,7 +767,7 @@ pub fn generate_pgp(uid: &str, expires: &str, progress: &dyn Progress) -> Result
 
     let private = export(&scratch.0, &complete)?;
     import_new(&scratch.0, &managed, &private)?;
-    progress.write(&format!("Public recipient: pgp:{}\nManaged GnuPG home: {}\nDeclare this public recipient in flake.safix.users.<name>.recipient; back up to an independent recovery identity.\n", profile.primary, managed.display()));
+    progress.write(&format!("Public recipient: pgp:{}\nManaged GnuPG home: {}\nDeclare this public recipient as your user's recipient: flake.safix.users.<name>.recipient, or `recipient` under [users.<name>] in safix.toml; back up to an independent recovery identity.\n", profile.primary, managed.display()));
     Ok(())
 }
 

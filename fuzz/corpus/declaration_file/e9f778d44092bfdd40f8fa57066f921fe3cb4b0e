@@ -1,0 +1,17 @@
+[project]
+name = "fixture"
+revision = "1.0"
+
+[users.alice]
+recipient = "age1fixturedeclaaa0000000000000000000000000000000000000000000000"
+
+[users.bob]
+recipient = "age1fixturedeclbbb0000000000000000000000000000000000000000000000"
+
+[profiles.default]
+PASSWORD = { heleld_by = "alice", type = "rsa_private_key", generate = { bits = 4096, files = { RSA_PUBLIC = { output = "public", secret = false } } } }
+RSA_PUBLIC = { held_by = "alice" }
+PGP_KEY = { held_by = "alice", type = "openpgp_private_key", generate = { user_id = "Alice <alice@example.org>", algorithm = "rsa", bits = 3072, capabilities = ["encrypt", "sign"], files = { PGP_PUBLIC = { output = "public", secret = false }, PGP_FINGERPRINT = { output = "fingerprint", secret = false } } } }
+PGP_PUBLIC = { held_by = "alice" }
+PGP_FING_CERTIFICATE = { held_by = "alice" }
+TLS_KEY = { held_by = "alice" }

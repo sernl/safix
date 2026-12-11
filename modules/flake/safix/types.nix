@@ -31,6 +31,8 @@
 # to that secret's base record.
 { lib }:
 let
+  typed = import ./typed.nix { inherit lib; };
+
   # The one sentence every delegation surface carries, in these words. The two
   # option descriptions below say it, the README section says it, and the verbs'
   # own refusals say it, because a process guard mistaken for authorization is a
@@ -156,13 +158,72 @@ let
           not to.
         '';
       };
+      output = lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+        example = "public";
+        description = ''
+          The role of a typed generator this output receives, such as `public`
+          for a key's public half or `fingerprint` for an OpenPGP key's
+          fingerprint; null on a script generator, which writes `$out/<name>`
+          itself.
+
+          The roles each type has are listed in the declarations reference. A
+          role the type does not have, one role named by two outputs, and an
+          `output` on a script generator's file are refused at evaluation, and
+          so is `secret = false` on `private_key`, the one role that is private
+          material.
+        '';
+      };
     };
   };
 
   generator = lib.types.submodule {
     options = {
+      type = lib.mkOption {
+        type = lib.types.nullOr (lib.types.enum typed.kinds);
+        default = null;
+        example = "wireguard_private_key";
+        description = ''
+          The kind of value to mint, or null for a script generator.
+
+          A typed generator mints from its type and `options` instead of a
+          script: random values in process, keys through the pinned tools on
+          the command's own `PATH`, and `command` and `x509_identity` inside
+          the same sandbox a script runs in. Its further outputs are named in
+          `files`, each with the `output` role it receives. The types, their
+          options and their roles are those of secretspec, listed in the
+          declarations reference with every bound and every difference.
+
+          A typed generator other than `command` takes no `script`, `prompts`,
+          `dependencies`, `network` or `runtimeInputs`; `command` takes no
+          `script`, `prompts` or `dependencies`.
+        '';
+      };
+
+      options = lib.mkOption {
+        type = lib.types.attrsOf (
+          lib.types.oneOf [
+            lib.types.str
+            lib.types.int
+            lib.types.bool
+            (lib.types.listOf lib.types.str)
+          ]
+        );
+        default = { };
+        example = lib.literalExpression ''{ algorithm = "ed25519"; comment = "deploy@example.org"; }'';
+        description = ''
+          The options of a typed generator, checked against its type at
+          evaluation: an option the type does not take, or a value outside its
+          bound, is refused naming both. An option left out takes its default,
+          and the placement carries every default written out, so writing a
+          default and leaving it out are the same declaration.
+        '';
+      };
+
       script = lib.mkOption {
         type = lib.types.lines;
+        default = "";
         example = lib.literalExpression ''"openssl rand -base64 32 > \"$out/api-token\""'';
         description = ''
           Shell fragment that produces this generator's output values.

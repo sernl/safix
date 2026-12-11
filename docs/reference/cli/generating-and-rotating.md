@@ -1,0 +1,161 @@
+---
+title: "Commands: generating and rotating values"
+---
+
+This page describes `generate`, `rotate` and `rotation`.
+What every subcommand shares is in [Command reference](../cli.md); declaring a generator is in [Generators](../../guides/generators.md) and [Typed generators](../declarations.md#typed-generators).
+
+## generate
+
+```text
+safix generate [--regenerate] [--yes] [--allow-disk-staging] [<user>] [<name>]
+```
+
+Runs the person's generators, in the dependency order the declarations compute, for every declared value that has none yet.
+
+With no `<name>`, every generator with something to mint runs.
+Naming a value runs the one generator that writes it; naming either output of a multi-output generator runs that generator, and both outputs land in one commit.
+A single argument naming a declared person selects that person.
+
+`--regenerate` re-runs over values that already exist.
+Over a named generator it also re-runs, transitively, every generator that reads what it writes, because a value derived from a replaced value is otherwise left behind.
+The set is listed and confirmed before anything runs, because each re-run commits as it goes and declining afterwards takes nothing back out of history; `--yes` answers in advance.
+
+A typed generator mints in the `safix` process or through the tool its type names (`age-keygen`, `ssh-keygen`, `gpg`), except `command` and `x509_identity`.
+A script generator, a validation, and a `command` or `x509_identity` generator run inside a sandbox: bubblewrap on Linux and `sandbox-exec` on macOS, with the staging directory the only writable path, the nix store read-only, and no network unless the generator declares `network = true`.
+There is no option that runs one outside the sandbox.
+
+A sandboxed script writes each declared output to `$out/<name>`, reads answered prompts at `$prompts/<name>` and a declared dependency's plaintext at `$in/<generator>/<name>`, and has `runtimeInputs` alone on its `PATH`.
+Every declared output must exist when the script exits; otherwise nothing is written.
+Bytes are stored exactly as written.
+
+The staging directory is mode `0700` on a filesystem verified to be memory-backed, and is overwritten and removed however the run ends.
+For the length of the run it holds plaintext readable by every process running as you, and overwriting a page does not reach a copy already written to swap.
+Where no memory-backed filesystem exists the run refuses, and `--allow-disk-staging` accepts a disk-backed one, where the plaintext reaches a disk.
+
+### Options
+
+```text
+--regenerate          re-run over values that already exist, and their dependents
+--yes                 answer the cascade confirmation in advance
+--allow-disk-staging  accept a disk-backed staging filesystem
+```
+
+### What it writes
+
+For each generator that runs, one commit holding the ciphertext files of its secret outputs, its public outputs in the clear under the plaintext-output root (`public/safix` by default), and, under the generator-records root (`state/safix/definitions` by default), a digest of the generator's definition and a `.stamps` record dating each value.
+`check` reads the digest to report a value minted under a definition that has since changed.
+
+### Exit status
+
+0 once every generator that ran has committed, and when there was nothing to mint.
+
+### Refusals
+
+| Code | When |
+| --- | --- |
+| `safix::no_generator` | The named entry has no generator |
+| `safix::generator_cycle` | The run order holds a cycle |
+| `safix::dependency_has_no_value` | A declared dependency holds no value yet |
+| `safix::cascade_declined` | The cascade confirmation was declined |
+| `safix::needs_nix` | Under a declaration file resolved without nix, the run includes a `command` or `x509_identity` generator |
+| `safix::generate_needs_nixpkgs` | Under `--entry`, neither `--nixpkgs` nor `SAFIX_NIXPKGS` is set |
+| `safix::sandbox_unavailable`, `safix::sandbox_unsupported` | The sandbox backend is missing, or the platform has none |
+| `safix::no_value_for_prompt`, `safix::prompt_unanswered` | A prompt was left unanswered |
+| `safix::generator_failed`, `safix::generator_output_missing`, `safix::generator_produced_nothing`, `safix::validation_rejected` | The script failed, left an output unwritten or empty, or its validation rejected the value; nothing was written |
+| `safix::randomness_unavailable`, `safix::generator_tool_failed`, `safix::typed_generator_mismatch` | A typed generator's random source or tool failed, or its halves did not match; nothing was written |
+| `safix::staging_not_memory_backed`, `safix::staging_unusable` | No memory-backed filesystem is available, or the staging path is unusable |
+
+## rotate
+
+```text
+safix rotate [--yes] [--allow-disk-staging] [<user>] <name>
+safix rotate --due [--yes] [--allow-disk-staging] [<user>]
+safix rotate --due --dry-run [--json] [<user>]
+```
+
+Mints a new value because the one there is too old.
+The named form rotates one entry now; `--due` rotates every entry past the deadline its rotation policy sets, for one person or for all.
+
+The value travels the path `generate` writes one on: the same sandbox, the same per-generator commit and the same records.
+Every generator reading a rotated value re-runs in the plan's order, and `--due` merges the cascades of everything due into one ordered set, announced and confirmed before the first commit; `--yes` answers in advance.
+
+A value no generator declares is not minted.
+The named form refuses and names `safix set`; `--due` lists every due typed entry with the `safix set` each needs, and exits 0.
+Nothing due is reported and exits 0.
+
+`--due --dry-run` lists the entries past their deadline, the generators a rotation would run for each person in the order it would run them, and the typed entries with the `safix set` each needs.
+It mints, stages and commits nothing, and needs no identity.
+
+Rotating mints a new value; it does not revoke the old one from anyone who read it, and the old value stays in git history encrypted to its old audience.
+See the revocation rule in [Custody](../../concepts/custody.md).
+
+### Options
+
+```text
+--due                 rotate every entry past its deadline
+--yes                 answer the cascade confirmation in advance
+--allow-disk-staging  accept a disk-backed staging filesystem
+--dry-run             with --due, list what would run and change nothing
+--json                with --dry-run, print the listing as one rotate-due/1 document
+```
+
+### What it writes
+
+What `generate` writes, for each generator the rotation runs.
+`--dry-run` writes nothing.
+
+### Exit status
+
+0 once every rotation has committed, when nothing is due, and when typed entries are due and listed.
+
+### Refusals
+
+| Code | When |
+| --- | --- |
+| `safix::no_generator` | The named entry has no generator; set it with `safix set` |
+| `safix::usage` | `--dry-run` was given with a named entry, `--yes` or `--allow-disk-staging`, or `--json` without `--dry-run` |
+
+The refusals of `generate` apply.
+
+## rotation
+
+```text
+safix rotation set <user> <name> <policy>
+safix rotation unset <user> <name>
+```
+
+Edits the rotation policy one entry's declaration names: one `rotation = "<policy>";` line inserted, replaced or removed in `safix/users/<user>.nix`, parsed before anything is staged.
+
+A policy is declared once as `flake.safix.rotation.<policy>.every`, a positive whole number of hours, days or weeks written `<n>h`, `<n>d` or `<n>w`.
+An entry naming it is due that interval after its last recorded write, and an entry with a policy and no recorded write is due at once.
+
+It writes no value, encrypts nothing and re-wraps nothing; a deadline places no key in any audience.
+It edits the entry's own block, or writes beside a dotted declaration of one of its fields.
+A declaration that lives elsewhere, or is computed rather than written, is edited by hand.
+
+Where an organization manages the person, only that organization's managers may run it, judged against the identity the resulting commit will carry.
+That check binds the cooperative path and is not authorization: anyone who can commit can edit the declaration by hand.
+
+Under a declaration file it refuses with `safix::needs_nix`; write `rotation = "<policy>"` on the declaration in `safix.toml` instead.
+
+### Options
+
+None.
+
+### What it writes
+
+`safix/users/<user>.nix`, in one commit.
+
+### Exit status
+
+0 once the commit is made.
+
+### Refusals
+
+| Code | When |
+| --- | --- |
+| `safix::unknown_rotation_policy` | The policy is not declared |
+| `safix::no_entry_declaration` | The entry is not declared in that file in a shape this can edit |
+| `safix::unparsable` | The edited file would not parse; nothing was staged |
+| `safix::actor_undeclared`, `safix::scaffold_out_of_scope` | A delegation covers the person and the commit identity is not one of its managers |

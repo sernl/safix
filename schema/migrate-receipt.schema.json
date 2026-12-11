@@ -1,0 +1,80 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://safix.invalid/schema/migrate-receipt.schema.json",
+  "title": "safix migration receipt",
+  "description": "The receipt `safix migrate` publishes at the plan's `receipt` path once every candidate has verified. It keeps `version` as its version field, as every receipt already published does. Paths are the resolved absolute ones. It records no plaintext and no digest of plaintext.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "verification", "sourceRetained", "deploymentTarget", "deploymentOutput", "sourceIdentities", "targetIdentities", "entries", "templates"],
+  "properties": {
+    "version": { "const": 1 },
+    "verification": { "const": "independent-target-decryption-byte-equal" },
+    "sourceRetained": { "const": true },
+    "deploymentTarget": { "enum": ["safix", "sops-nix", "agenix"] },
+    "deploymentOutput": { "type": "string" },
+    "sourceIdentities": { "$ref": "#/$defs/identities" },
+    "targetIdentities": { "$ref": "#/$defs/identities" },
+    "entries": { "type": "array", "items": { "$ref": "#/$defs/entry" } },
+    "templates": { "type": "array", "items": { "$ref": "#/$defs/template" } }
+  },
+  "$defs": {
+    "identities": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ageKeyFile", "ageSshKeyPaths", "gnupgHome"],
+      "properties": {
+        "ageKeyFile": { "type": ["string", "null"] },
+        "ageSshKeyPaths": { "type": "array", "items": { "type": "string" } },
+        "gnupgHome": { "type": ["string", "null"] }
+      }
+    },
+    "document": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "format", "key"],
+      "properties": {
+        "path": { "type": "string" },
+        "format": { "enum": ["yaml", "json", "dotenv", "ini", "binary", "age"] },
+        "key": { "type": "string" }
+      }
+    },
+    "deployment": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "path": { "type": "string" },
+        "mode": { "type": "string" },
+        "owner": { "type": "string" },
+        "group": { "type": "string" },
+        "uid": { "type": "integer", "minimum": 0 },
+        "gid": { "type": "integer", "minimum": 0 },
+        "restartUnits": { "type": "array", "items": { "type": "string" } },
+        "reloadUnits": { "type": "array", "items": { "type": "string" } },
+        "neededForUsers": { "type": "boolean" }
+      }
+    },
+    "entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "source", "destination", "recipients", "deployment", "verification"],
+      "properties": {
+        "name": { "type": "string" },
+        "source": { "$ref": "#/$defs/document" },
+        "destination": { "$ref": "#/$defs/document" },
+        "recipients": { "type": "array", "items": { "type": "string" } },
+        "deployment": { "$ref": "#/$defs/deployment" },
+        "verification": { "type": "string" }
+      }
+    },
+    "template": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "content", "deployment"],
+      "properties": {
+        "name": { "type": "string" },
+        "content": { "type": "string" },
+        "deployment": { "$ref": "#/$defs/deployment" }
+      }
+    }
+  }
+}

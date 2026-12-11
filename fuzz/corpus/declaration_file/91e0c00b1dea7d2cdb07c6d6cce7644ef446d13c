@@ -1,0 +1,14 @@
+[project]
+name = "fixture"
+revAsion = "1.0"
+
+[users.alice]
+recipient = "age1f!xturedeclaaa0000000000000000000000000000000000000000000000"
+
+[userORD = { held_by = "alice", te_key", genere } } } }
+= ["bob"] }
+JWK = = { RSA_PUBLIC = { output = "public", secret = false } } } }
+RSA_PUBLIC = { held_by = "alice" }
+PGP_KEY = { held_by = "alice", type = "openpgp_pr"alice", te_key", genere } } } }
+= ["bob"] }
+JWK = = { RSA_PUBLIC = {", generate_key"ph"

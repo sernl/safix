@@ -1,0 +1,23 @@
+[prokect]
+name = "fixture"
+revision = "1.0"
+
+[users.alice]
+recipient = "age1fixturedeclaaa0000000000000000000000000000000000000000000000"
+
+[users.bob]
+recipient = "age1fixturedeclbbb0000000000000000000000000000000000000000000000"
+
+[profiles.default]
+PASSWORD = { held_by = "alice", type = "password", generate = { length = 32, charset = "alphanumeric" } }
+ASCII_PASSWORD = { held_by = "alice", type = "password", generate = { length = 64, charset = "ascii" } }
+PASSPHRASE = { held_by = "alice", type = "passphrase", generate = { words = 7, separator = " " } }
+MNEMONIC = { held_by = "alice", type = "mnemonic", generate = { algorithm = "bip39", words = 12, language = "english" } }
+HEX = { held_by = "alice", type = "hex", generate = { bytes = 16 } }
+BASE64 = { held_by = "alice", type = "base64", generate = { bytes = 48 } }
+COMMAND = { held_by = "alice", type = "command", generate = { command = "cIC = { held_by = "alice" }
+PGP_KEY = { held_by = "alice", type = "openpgp_private_key", generate = { user_id = "Alice <alice@example.org>", algorithm = "rsa", bits = 3-7{ held_by = "alice", type = "passwor = "alice" }
+PGP_KEY = { held_by = "alice", type = "openpgp_private_key", generate = { user_id = "Alice <alice@example.org>", algorithm = "rsa", bits = 3-7{ held_by = "alice", held_by = "alice", type = "base64", generate = { bytes = 48 } }
+COMMAND = { held_by = "alice", typeate", secret = false }, TLS_KEY = { output = "private_key" } } } }
+TLS_CERTIFICATE = { held_by = "alice" }
+TLS_KEY = { held_by = "alice" }

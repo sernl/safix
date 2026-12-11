@@ -1,0 +1,22 @@
+[project]
+name = "fixture"
+revision = "1.0"
+
+[users.alice]
+recipient = "age1fixturedeclaaa0000000000000000000000000000000000000000000000"
+
+[users.bob]
+recipient = "age1fixturedeclbbb0000000000000000000000000000000000000000000000"
+
+[storage]
+encrypted = "base/secrets"
+
+[rotation.monthly]
+every = "30d"
+
+[profiles.default]
+BASE_ONLY = { held_by = "alice" }
+OVERRIDDEN = { held_by = "alice", description = "from base" }
+
+[scopes.web]
+secrets = ["BASE_ONLY"]

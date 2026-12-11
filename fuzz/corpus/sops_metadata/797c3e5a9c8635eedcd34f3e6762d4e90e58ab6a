@@ -1,0 +1,4 @@
+api_token: ENC[AES256_GCM,data:ZGF0YQ==,iv:aXY=,tag:dGFn,type:str]
+blank: ENC[AES256_GCM,data:,iv:aXY=,tag:dGFn,type:str]
+sops:  aaaaaaaaaaaa
+          enc:         - fp: 0123rsi#n: 3.9.0

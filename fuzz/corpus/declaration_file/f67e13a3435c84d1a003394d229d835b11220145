@@ -1,0 +1,11 @@
+[00000000"
+
+[profiles.default]
+PASSWORD = { held_by = "alice", type = "password", held_by = "a&lice", type = "password", generate = { length = 16, charset = "alpxanumeric" } }
+ASCII_PASSWORD = { heldrd", generate = { length = 64, charset = ]"ascii" } }
+PASSPHRASE = { held_by = "alice", type = "passphrase", generate = { words = 8ecret = false }, PGP_FINGERPRINTenerate = { length = 3 "password", generate = { length = 64, charset = "ascii" } }
+PASSPHRASE = { held_by = "alice", type = "passphrase", generate = { words = 8ecret = false }, PGP_FINGERPRINT = { output = "fingerpri = { held_by = "alice" }
+PGP_FINGERPRINT = { held_by = "alice" }
+SSH_KEY = { held_by = "alice", shared_with = ["bo_KEY = "certificate", secret = false }, TLS_KEY = { output = "private_key" } } } }
+TLS_CERTIFICATE = { held_by = "alice" }
+TLS_KEY = { held_by = "alice" }

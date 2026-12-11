@@ -4,6 +4,7 @@
   config,
   options,
   lib,
+  pkgs,
   ...
 }:
 let
@@ -16,16 +17,47 @@ in
 {
   imports = [ ./installer.nix ];
 
-  options.safix = common.sharedOptions {
-    inherit cfg;
-    userDefault = null;
-    userDefaultText = lib.literalExpression "null";
-    hostnameDefault = config.networking.hostName;
-    hostnameDefaultText = lib.literalExpression "config.networking.hostName";
-    secretsType = lib.types.attrsOf (common.secretEntryType { inherit cfg; });
-  };
+  options.safix =
+    common.sharedOptions {
+      inherit cfg;
+      userDefault = null;
+      userDefaultText = lib.literalExpression "null";
+      hostnameDefault = config.networking.hostName;
+      hostnameDefaultText = lib.literalExpression "config.networking.hostName";
+      secretsType = lib.types.attrsOf (common.secretEntryType { inherit cfg; });
+    }
+    // {
+      secretspecProvider.enable = lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        description = ''
+          Register safix as secretspec's provider for `safix://` URIs for every
+          user: put the package on `environment.systemPackages` and install the
+          claim `safix provider register` writes as
+          `/etc/secretspec/providers.d/safix.secretspec.json`, a copy of mode
+          0444 rather than a link into the store.
+
+          secretspec still reads only repositories whose root is on a user's
+          provider-roots list (`safix provider allow <directory>`).
+        '';
+      };
+    };
 
   config = {
+    environment = lib.mkIf cfg.secretspecProvider.enable {
+      systemPackages = [ cfg.installer.package ];
+      # `mode` makes the entry a copy: secretspec refuses a claim that is not
+      # a regular, non-symlink file.
+      etc."secretspec/providers.d/safix.secretspec.json" = {
+        source = common.secretspecClaim {
+          inherit pkgs;
+          package = cfg.installer.validationPackage;
+          executable = "/run/current-system/sw/bin/safix";
+        };
+        mode = "0444";
+      };
+    };
+
     safix.secrets =
       let
         resolved = common.resolvedFor {

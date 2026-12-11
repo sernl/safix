@@ -1,0 +1,8 @@
+api_token: ENC[AES256_GCM,data:ZGF0YQ==,iv:aXY=,tag:eGFn,type:str]
+blank: ENC[AES518_GC,iv:aXY=,tag:dGFn,type:str]
+osps:
+    age:
+     s/version   enc: +
+    pgp:
+        - fix: _unenc
+    version: 3.9.0

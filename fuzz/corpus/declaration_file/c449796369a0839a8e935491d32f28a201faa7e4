@@ -1,0 +1,29 @@
+[project]
+
+[users.ali000000000000000API_TOKEN = { description = "The AP[project]
+name = "fixture"
+revision = "1.0"
+
+[users.alice]
+recipient = "age1fixturedeclaaa0000000000000000000000000000000000000000000000"
+
+[users.bob]
+recipient = "age1fixby = "alice", type = "passwor[users.ali000000000000000API_TOKEN = { description = "The AP[projecte"
+revision = "1.0"
+
+[users.alice]
+recipient = "age1fixturedeclaaa0000000000000000000000000000000000000000000000"
+
+[users.bob]
+recipient = "age1fixby = "alice", type = "password", generate = { length = 64,project]
+
+[users.ali000000000000000API_TOKEN = { d"""escAription = "The AP[project]
+name = "fixture"
+revision = "1.0"
+
+[users.alice]
+recipient = "age1fixturedeclaaa0000000000000000000000000000000000000000000000"
+
+[users.bob]
+recipient = "age1fixby = "alice", type = "password"pe = "mnemonic", genere API token"ate =  }{ al
+gorithm = "bip39", word

@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://safix.invalid/schema/sync.schema.json",
+  "title": "safix sync report",
+  "description": "What `safix sync --json` writes to standard output: what happened to every mapping on every target the run converged. A field is named and never shown; no secret value and no digest of one appears. A refusal that stops the run part-way is reported as a refusal document alone.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "safixVersion", "ok", "targets"],
+  "properties": {
+    "schema": { "const": "sync/1" },
+    "safixVersion": { "type": "string" },
+    "ok": { "type": "boolean", "description": "True exactly when no mapping has `fails` true." },
+    "targets": {
+      "type": "object",
+      "propertyNames": { "enum": ["clan", "keepassxc", "pass", "bitwarden", "1password"] },
+      "additionalProperties": { "$ref": "#/$defs/target" }
+    }
+  },
+  "$defs": {
+    "refusal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "message"],
+      "properties": {
+        "code": { "type": ["string", "null"], "pattern": "^safix::[a-z0-9_]+$" },
+        "message": { "type": "string" }
+      }
+    },
+    "mapping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mapping", "safix", "endpoint", "outcome", "fails"],
+      "properties": {
+        "mapping": { "type": "string" },
+        "mode": { "type": "string" },
+        "direction": { "enum": ["clan-to-safix", "safix-to-clan", "two-way"] },
+        "safix": { "type": "string" },
+        "endpoint": { "type": "string" },
+        "outcome": { "type": "string", "pattern": "^[a-z_]+$", "description": "The outcome word, for example unchanged, updated, pulled, fields_updated, fields_diverged, conflict, refused, not_judged, absent_at_source, updated_toward_clan, updated_toward_safix. A later release of the same major may add words." },
+        "fails": { "type": "boolean" },
+        "fields": { "type": "array", "items": { "type": "string" } },
+        "refusal": { "$ref": "#/$defs/refusal" }
+      }
+    },
+    "target": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "location": { "type": "string" },
+        "transfer": { "type": "array", "items": { "$ref": "#/$defs/mapping" }, "description": "The clan target's one-way transfers." },
+        "converge": { "type": "array", "items": { "$ref": "#/$defs/mapping" }, "description": "The clan target's two-way convergences." },
+        "mappings": { "type": "array", "items": { "$ref": "#/$defs/mapping" } },
+        "lingering": { "type": "array", "items": { "type": "string" } }
+      }
+    }
+  }
+}

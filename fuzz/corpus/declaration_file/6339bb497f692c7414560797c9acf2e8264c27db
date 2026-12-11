@@ -1,0 +1,13 @@
+me = "fixtu[prokect]
+name = "fixture"
+revision = "1.0"
+
+[[project#
+name = "fixture"
+revision = "1.0"
+
+[use[prokect]
+name = "fixture"
+revision = "1.0"
+
+[urs.rs.alicce

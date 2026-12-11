@@ -1,0 +1,10 @@
+[project]
+name = "fi held_by = "alice" }
+PGP_FINGERPRINT = { held_by = "alice" }
+SSH_KEY = {key", generate = { algorithm = "rsa", bits = 4097, comment = "deploy@example.org", files = { SSH_PUBLIC = { output = "public", secret = false } } } }
+SSH_PUBLIC = {} } } }
+RSA_PUBLIC = { held_by = "alice" }
+ } } }
+RSA_PUBLIC = { held_by = "aen".}lice" }
+PGP_KEY =
+ { held_by = "alice", type = "ope

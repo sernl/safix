@@ -1,0 +1,12 @@
+as:
+    a%0fi	rrr5otge:
+        -23456789ABCDEF0123456789ABCDEF01234566
+    unencrypted_suffix: _unencrypted
+    verspken: ENC[AC[AES256_GCM,data:,iv:aXn,type:str]
+sops:
+    a%0fi	rrr5otge:
+        -23456789ABCDEF0123456789ABCDEF01234566
+    unencrypted_suffix: _unencrypted
+    versinc: |
+    pgp:
+    

@@ -114,7 +114,7 @@
 # names both ordering options as the remedy and the foreign store that has not
 # run as the usual cause, and states the limit the user scope's preflight
 # states — presence and readability were checked, decryption was not. The same
-# text carries design I8's store-path discipline: the `sops` binary is named by
+# text carries the store-path discipline: the `sops` binary is named by
 # store path and never taken from `PATH`, and the installer's own `PATH` is
 # composed of the age plugins alone.
 #
@@ -227,6 +227,33 @@
       keygenStub = pkgs.writeShellScript "safix-fixture-age-keygen" ''
         echo "keygen-was-called $*" >> "$SAFIX_OVERRIDE_MARKERS"
         exec ${pkgs.age}/bin/age-keygen "$@"
+      '';
+
+      # An age-keygen whose unflagged default is hybrid, as age 1.4's is: a
+      # mint is hybrid unless the run asks for classic, because the last `-pq`
+      # given wins. `--help` and `-y` reach age as they are, since `-y`
+      # refuses any `-pq`.
+      hybridDefaultKeygenStub = pkgs.writeShellScript "safix-fixture-hybrid-default-age-keygen" ''
+        case "''${1:-}" in
+          --help | -y) exec ${pkgs.age}/bin/age-keygen "$@" ;;
+        esac
+        exec ${pkgs.age}/bin/age-keygen -pq=true "$@"
+      '';
+
+      # An age-keygen that mints hybrid whatever it is asked for: every `-pq`
+      # given is dropped before its own.
+      hybridOnlyKeygenStub = pkgs.writeShellScript "safix-fixture-hybrid-only-age-keygen" ''
+        args=()
+        for argument in "$@"; do
+          case "$argument" in
+            -pq=*) ;;
+            *) args+=("$argument") ;;
+          esac
+        done
+        case "''${args[0]:-}" in
+          --help | -y) exec ${pkgs.age}/bin/age-keygen "''${args[@]}" ;;
+        esac
+        exec ${pkgs.age}/bin/age-keygen -pq=true "''${args[@]}"
       '';
 
       # The path the key-generation step mints into. It is baked into the
@@ -1132,7 +1159,7 @@
               statesItsLimit =
                 lib.hasInfix "readability" installerText && lib.hasInfix "not a recipient" installerText;
 
-              # Design I8's store-path discipline, held on the text rather
+              # The store-path discipline, held on the text rather
               # than on the option: `sops` is reached by store path, never as
               # a bare name resolved out of whatever `PATH` the activation
               # happens to carry, because a bare name is a different binary on
@@ -1376,8 +1403,8 @@
         # it to its path below the store: nothing else in the manifest carries
         # a hash, because the fixture turns `validate` off and
         # `manifestInputHash` is therefore null. That absence is recorded
-        # rather than hidden — the field's emission is held by the ciphertext
-        # drill in task 2.8, over a fixture whose documents exist, and what
+        # rather than hidden — the field's emission is held by a drill over two
+        # store roots differing only in one document's bytes, and what
         # this check holds is that the field is present and null when
         # validation is off.
         safix-installer-schema =
@@ -1670,6 +1697,8 @@
               ];
               sshToAgeStub = sshToAgeStub;
               keygenStub = keygenStub;
+              hybridDefaultKeygenStub = hybridDefaultKeygenStub;
+              hybridOnlyKeygenStub = hybridOnlyKeygenStub;
               installScript = userInstallScript;
               keyFile = generatedKeyFile;
               meta.description = "SAFIX_AGE_KEYGEN and SAFIX_SSH_TO_AGE are read rather than declared";
@@ -1763,6 +1792,57 @@
                 echo "safix-installer-overrides: no key file was minted where the profile asked for one"
                 exit 1
               }
+
+              # ── the kind the activation mints ──
+              # Classic X25519, asked for by name, whichever default the
+              # age-keygen has; one that cannot honour that fails the step,
+              # names itself and the kind it minted, and installs nothing.
+              grep -q "keygen-was-called -pq=false -o" "$SAFIX_OVERRIDE_MARKERS" || {
+                cat "$SAFIX_OVERRIDE_MARKERS"
+                echo "safix-installer-overrides: the activation did not ask age-keygen for a classic identity by name"
+                exit 1
+              }
+              classic() {
+                case "$(age-keygen -y "$keyFile")" in
+                  age1pq1*) return 1 ;;
+                  age1*) return 0 ;;
+                  *) return 1 ;;
+                esac
+              }
+              classic || {
+                echo "safix-installer-overrides: the activation minted a key that is not classic X25519"
+                exit 1
+              }
+
+              rm -f "$keyFile"
+              SAFIX_AGE_KEYGEN="$hybridDefaultKeygenStub" "$installScript" > hybrid-default.log 2>&1 || true
+              if ! { [ -s "$keyFile" ] && classic; }; then
+                cat hybrid-default.log
+                echo "safix-installer-overrides: an age-keygen whose default is hybrid did not mint a classic key on request"
+                exit 1
+              fi
+
+              rm -f "$keyFile"
+              SAFIX_AGE_KEYGEN="$hybridOnlyKeygenStub" "$installScript" > hybrid-only.log 2>&1 || true
+              grep -qF "$hybridOnlyKeygenStub minted a hybrid post-quantum identity where a classic X25519 one was asked for" hybrid-only.log || {
+                cat hybrid-only.log
+                echo "safix-installer-overrides: the refusal did not name the tool and the kind it minted"
+                exit 1
+              }
+              if grep -q "AGE-SECRET-KEY" hybrid-only.log; then
+                echo "safix-installer-overrides: the refusal printed a private key"
+                exit 1
+              fi
+              [ ! -e "$keyFile" ] || {
+                echo "safix-installer-overrides: a refused mint installed a key file"
+                exit 1
+              }
+              for leftover in "$(dirname "$keyFile")"/.safix-keygen.*; do
+                [ ! -e "$leftover" ] || {
+                  echo "safix-installer-overrides: a refused mint left its private directory behind"
+                  exit 1
+                }
+              done
 
               touch $out
             '';

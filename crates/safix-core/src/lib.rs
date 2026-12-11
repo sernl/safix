@@ -59,44 +59,61 @@
 //! effect on the repository, over one fixture fleet. Both that runtime and that
 //! harness were retired once the port completed and the claims they carried were
 //! written as assertions against literals; see
-//! `openspec/changes/rewrite-runtime-in-rust/` for the port and
-//! `openspec/changes/rust-only-runtime/` for the retirement.
+//! `openspec/changes/archive/2026-08-17-rewrite-runtime-in-rust/` for the port
+//! and `openspec/changes/archive/2026-08-17-rust-only-runtime/` for the
+//! retirement.
 
+pub mod access;
 pub mod adduser;
 mod age_audience;
 pub mod age_header;
 pub mod audit;
 mod base64;
+mod bech32;
 pub mod bitwarden;
 pub mod bridge;
 pub mod check;
 pub mod ciphertext;
 pub mod clan;
 pub mod declaration;
+pub mod declaration_file;
+pub mod declared;
 pub mod definition;
 pub mod delegation;
-mod digest;
+pub mod deliver;
+mod der;
+pub mod digest;
 pub mod edit;
 pub mod endpoint;
 pub mod enroll;
 mod error;
 pub mod fix;
+#[cfg(any(test, fuzzing))]
+#[doc(hidden)]
+pub mod fuzzing;
 pub mod generate;
 pub mod git;
 pub mod group;
 pub mod identity;
+pub mod import;
+pub mod init;
 pub mod inputs;
 pub mod install;
+#[cfg(test)]
+mod key_fixtures;
 pub mod keygen;
 mod lock_bump;
 pub mod migrate;
 pub mod model;
 pub mod nix;
 pub mod onepassword;
+mod openssh_key;
 pub mod pass;
 mod probe;
 pub mod progress;
+pub mod provider;
 pub mod public;
+mod random;
 mod relocation;
 pub mod rotate;
 pub mod sandbox;
@@ -108,10 +125,11 @@ pub mod staging;
 pub mod stamps;
 pub mod store;
 pub mod sync;
+mod typed;
 pub mod upload;
 mod workspace;
 
 pub use error::{Code, Error, Result};
 pub use progress::Progress;
 pub use secret::Secret;
-pub use workspace::Workspace;
+pub use workspace::{DeclarationSource, Workspace, default_user_among, login_name};

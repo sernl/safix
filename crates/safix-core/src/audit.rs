@@ -17,10 +17,9 @@
 //! per target rather than folding both into one list, and each section's own
 //! `lingering` and exit-status contribution is its own: the clan section's
 //! `lingering` names clan vars no currently declared mapping's clan side
-//! accounts for, over the machines its own selected mappings name or resolve
-//! (`openspec/changes/enumerate-clan-namespace/design.md`'s D2-D5); naming
-//! `keepassxc` instead surfaces `keepassxc-sync`'s own lingering report; and
-//! neither ever moves either section's exit status.
+//! accounts for, over the machines its own selected mappings name or resolve;
+//! naming `keepassxc` instead surfaces `keepassxc-sync`'s own lingering report;
+//! and neither ever moves either section's exit status.
 //!
 //! # Why this is a verb of its own and not part of `check`
 //!
@@ -30,8 +29,7 @@
 //! database. Comparing a mapping's two sides needs the powers it refuses — a
 //! decryption of the safix side, and either clan's own command or the
 //! database's password. Carrying them here is what keeps both of `check`'s
-//! properties unconditionally true; `openspec/changes/clan-bridge/design.md`
-//! records the decision and the two shapes it was taken over.
+//! properties unconditionally true.
 //!
 //! # A mapping that cannot be judged is reported, not skipped
 //!
@@ -905,9 +903,8 @@ fn run_clan(
 /// Clan vars no currently declared mapping's clan side accounts for, over the
 /// machines the selected mappings name or resolve.
 ///
-/// Placement-sensitive rather than a single-field match
-/// (`openspec/changes/enumerate-clan-namespace/design.md`'s D2/D3): a
-/// per-machine mapping's var is claimed on its declared machine alone, and a
+/// Placement-sensitive rather than a single-field match: a per-machine
+/// mapping's var is claimed on its declared machine alone, and a
 /// shared mapping's is claimed by id, machine-insensitively, because the same
 /// shared generator's var can legitimately appear in more than one machine's
 /// own listing. `mapping.direction` never enters either comparison.

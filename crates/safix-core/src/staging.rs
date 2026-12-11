@@ -22,7 +22,23 @@
 //! occurring under a code path that looks like it succeeded. When no
 //! memory-backed mount can be found the run refuses, and proceeds only when the
 //! operator passes `--allow-disk-staging`, whose name states what is being
-//! accepted.
+//! accepted. Under that acknowledgement the root goes on the first candidate
+//! that exists, and where none does, in `$TMPDIR`: darwin has no `/dev/shm` and
+//! usually no `XDG_RUNTIME_DIR`, so without that answer the acknowledgement
+//! would be accepted and then fail.
+//!
+//! # Delivery
+//!
+//! `safix run` stages an entry delivered as a file with
+//! [`Staging::write_read_only`], mode `0400`, so the child it is handed to can
+//! read it and cannot change it; the sweep restores owner write before
+//! overwriting. The root lives until the child has been waited on.
+//!
+//! A run killed with `SIGKILL` runs no handler and leaves its root. Each root's
+//! name carries its process id, and establishing a root first removes every
+//! root on the same mount that this user owns and whose process no longer
+//! exists. Such a root is therefore left until the next run on that mount, a
+//! logout that clears the runtime directory, or a reboot.
 //!
 //! # What this achieves, and what it does not
 //!
@@ -53,7 +69,7 @@
 
 use std::ffi::OsStr;
 use std::fs::{DirBuilder, File, OpenOptions};
-use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
+use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -146,6 +162,71 @@ fn candidates() -> Vec<PathBuf> {
     found
 }
 
+/// Where an acknowledged disk-backed root goes: the first candidate that
+/// exists and is a directory, else the per-user temporary directory.
+///
+/// darwin has no `/dev/shm` and usually no `XDG_RUNTIME_DIR`, so without the
+/// second answer the acknowledgement would be accepted and then fail.
+fn disk_location(candidates: &[PathBuf], temporary: Option<PathBuf>) -> Option<PathBuf> {
+    candidates
+        .iter()
+        .find(|candidate| candidate.is_dir())
+        .cloned()
+        .or_else(|| temporary.filter(|path| path.is_dir()))
+}
+
+/// The prefix every staging root's name begins with.
+const ROOT_PREFIX: &str = "safix-stage-";
+
+/// Remove every staging root on `mount` that this user's safix left behind
+/// when it was killed.
+///
+/// A root's name carries the creating process's id. A root owned by this user
+/// whose process no longer exists was left by a run ended with `SIGKILL`, which
+/// no handler sees; it is swept here, by the next run on the same mount. A root
+/// whose process exists, or whose process cannot be asked about, is left alone,
+/// so a live run's files are never removed and a reused id errs toward leaving
+/// a root rather than removing one.
+fn sweep_orphans(mount: &Path) {
+    let Ok(entries) = std::fs::read_dir(mount) else {
+        return;
+    };
+    let me = rustix::process::geteuid().as_raw();
+    let this = std::process::id();
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(pid) = orphan_pid(&name.to_string_lossy()) else {
+            continue;
+        };
+        if pid == this {
+            continue;
+        }
+        let path = entry.path();
+        let Ok(metadata) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if !metadata.is_dir() || metadata.uid() != me {
+            continue;
+        }
+        let gone = i32::try_from(pid)
+            .ok()
+            .and_then(rustix::process::Pid::from_raw)
+            .is_some_and(|pid| {
+                rustix::process::test_kill_process(pid) == Err(rustix::io::Errno::SRCH)
+            });
+        if gone {
+            scratch::sweep_tree(&path);
+        }
+    }
+}
+
+/// The process id in a staging root's name, `safix-stage-<pid>-<n>`.
+fn orphan_pid(name: &str) -> Option<u32> {
+    let (pid, sequence) = name.strip_prefix(ROOT_PREFIX)?.split_once('-')?;
+    sequence.parse::<u64>().ok()?;
+    pid.parse().ok()
+}
+
 /// One run's private directory for plaintext, and the guard that removes it.
 ///
 /// Dropping this overwrites and removes the whole tree, whether the drop comes
@@ -187,14 +268,29 @@ impl Staging {
 
         for mount in &tried {
             match memory_backed(mount) {
-                Some(true) => return Self::create_in(mount, true),
+                Some(true) => {
+                    sweep_orphans(mount);
+                    return Self::create_in(mount, true);
+                }
                 Some(false) => refusals.push(mount.display().to_string()),
                 None => {}
             }
         }
 
-        if allow_disk_staging && let Some(mount) = tried.first() {
-            return Self::create_in(mount, false);
+        if allow_disk_staging {
+            let temporary = std::env::var_os("TMPDIR")
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from);
+            let Some(mount) = disk_location(&tried, temporary) else {
+                return Err(Error::StagingUnusable {
+                    path: tried
+                        .first()
+                        .map_or_else(|| "TMPDIR".to_owned(), |path| path.display().to_string()),
+                    cause: std::io::Error::from(std::io::ErrorKind::NotFound),
+                });
+            };
+            sweep_orphans(&mount);
+            return Self::create_in(&mount, false);
         }
 
         Err(Error::StagingNotMemoryBacked {
@@ -212,7 +308,7 @@ impl Staging {
     /// registering after creation opens exactly the window a signal arrives in.
     fn create_in(mount: &Path, verify: bool) -> Result<Self> {
         let sequence = SEQUENCE.fetch_add(1, Ordering::SeqCst);
-        let root = mount.join(format!("safix-stage-{}-{sequence}", std::process::id()));
+        let root = mount.join(format!("{ROOT_PREFIX}{}-{sequence}", std::process::id()));
 
         scratch::register_tree(&root);
         DirBuilder::new()
@@ -265,7 +361,7 @@ impl Staging {
     ///
     /// Exactly the bytes given: nothing is appended and nothing is stripped.
     /// This is clan's behaviour for a prompt's answer — `write_text(value)` — and
-    /// matching it is load-bearing rather than incidental, because a newline
+    /// matching it is required rather than incidental, because a newline
     /// convention on either side of this boundary silently corrupts a key whose
     /// last byte matters.
     ///
@@ -273,6 +369,22 @@ impl Staging {
     ///
     /// [`Error::StagingUnusable`] when the file cannot be created or written.
     pub fn write(&self, relative: &Path, value: &Secret) -> Result<PathBuf> {
+        self.write_with_mode(relative, value, 0o600)
+    }
+
+    /// Write one value into the root readable by its owner and by nothing
+    /// else, writable by nobody: a file handed to a child to read, which the
+    /// child cannot change.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::StagingUnusable`] when the file cannot be created or written.
+    pub fn write_read_only(&self, relative: &Path, value: &Secret) -> Result<PathBuf> {
+        self.write_with_mode(relative, value, 0o400)
+    }
+
+    /// [`Staging::write`] at a chosen mode, which the file has from creation.
+    fn write_with_mode(&self, relative: &Path, value: &Secret, mode: u32) -> Result<PathBuf> {
         let path = self.root.join(relative);
         if let Some(parent) = path.parent()
             && !parent.is_dir()
@@ -288,7 +400,7 @@ impl Staging {
         let mut file = OpenOptions::new()
             .write(true)
             .create_new(true)
-            .mode(0o600)
+            .mode(mode)
             .open(&path)
             .map_err(unusable)?;
         value.write_to(&mut file).map_err(unusable)?;
@@ -353,11 +465,10 @@ pub fn names_in(directory: &Path) -> Vec<String> {
 /// [`crate::sandbox`] the copy fails: the target does not exist inside the
 /// envelope. The link still resolves *here*, outside it, where this call and
 /// [`Staging::read`] run — so a symlink out of the staging root is a read the
-/// envelope would otherwise have refused. Whether to
-/// diverge from clan and answer this from `symlink_metadata` is recorded as an
-/// open question in `openspec/changes/adopt-generator-sandbox/design.md`; it is a
-/// change to what the shared interface admits, not a tightening this module can
-/// make on its own.
+/// envelope would otherwise have refused. Whether to diverge from clan and
+/// answer this from `symlink_metadata` is an open question: it is a change to
+/// what the shared interface admits, not a tightening this module can make on
+/// its own.
 #[must_use]
 pub fn is_output(path: &Path) -> bool {
     std::fs::metadata(path).is_ok_and(|metadata| metadata.is_file())
@@ -567,5 +678,101 @@ mod tests {
         // about which: a tmpfs checkout would make the literal false.
         assert!(memory_backed(Path::new("/")).is_some());
         assert_eq!(memory_backed(Path::new("/nonexistent-mount-point")), None);
+    }
+
+    /// A directory standing in for a mount, unique to one test.
+    fn mount(test: &str) -> PathBuf {
+        let mount = std::env::temp_dir().join(format!("safix-mount-{test}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&mount);
+        std::fs::create_dir_all(&mount).unwrap_or_else(|_| unreachable!("a temporary directory"));
+        mount
+    }
+
+    /// The id of a process that has exited and been reaped.
+    fn exited_pid() -> u32 {
+        let mut child = std::process::Command::new("true")
+            .spawn()
+            .unwrap_or_else(|_| unreachable!("`true` starts"));
+        let pid = child.id();
+        let _ = child.wait();
+        pid
+    }
+
+    #[test]
+    fn an_orphaned_root_is_swept() {
+        let mount = mount("orphan");
+        let orphan = mount.join(format!("{ROOT_PREFIX}{}-0", exited_pid()));
+        std::fs::create_dir_all(orphan.join("in")).unwrap_or_else(|_| unreachable!("made"));
+        std::fs::write(orphan.join("in/value"), b"left by a killed run")
+            .unwrap_or_else(|_| unreachable!("written"));
+        let unrelated = mount.join("safix-stage-notes");
+        std::fs::create_dir_all(&unrelated).unwrap_or_else(|_| unreachable!("made"));
+
+        sweep_orphans(&mount);
+
+        assert!(
+            !orphan.exists(),
+            "a root whose process is gone survived the sweep"
+        );
+        assert!(
+            unrelated.exists(),
+            "a directory not named as a root was swept"
+        );
+        let _ = std::fs::remove_dir_all(&mount);
+    }
+
+    // Drill: deleting the `test_kill_process` liveness test from
+    // `sweep_orphans`, so every root found is swept, turns this test red.
+    #[test]
+    fn a_live_runs_root_is_left_alone() {
+        let mount = mount("live");
+        let parent = rustix::process::getppid().map_or(1, |pid| {
+            u32::try_from(pid.as_raw_nonzero().get()).unwrap_or(1)
+        });
+        let live = mount.join(format!("{ROOT_PREFIX}{parent}-0"));
+        std::fs::create_dir_all(&live).unwrap_or_else(|_| unreachable!("made"));
+
+        sweep_orphans(&mount);
+
+        assert!(live.exists(), "a live process's root was swept");
+        let _ = std::fs::remove_dir_all(&mount);
+    }
+
+    #[test]
+    fn the_acknowledged_location_falls_back_to_tmpdir() {
+        let temporary = std::env::temp_dir();
+        let candidates = [PathBuf::from("/nonexistent/safix/shm")];
+        assert_eq!(
+            disk_location(&candidates, Some(temporary.clone())),
+            Some(temporary.clone())
+        );
+        assert_eq!(
+            disk_location(
+                std::slice::from_ref(&temporary),
+                Some(PathBuf::from("/nonexistent"))
+            ),
+            Some(temporary)
+        );
+        assert_eq!(disk_location(&candidates, None), None);
+    }
+
+    #[test]
+    fn a_read_only_staged_file_is_mode_0400() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let _exclusive = crate::scratch::exclusive();
+        let Ok(staging) = Staging::establish(false) else {
+            return;
+        };
+        let staged = staging
+            .write_read_only(Path::new("tls_key"), &value(b"fixture"))
+            .unwrap_or_else(|_| unreachable!("a fresh staging root accepts a write"));
+        let mode = std::fs::metadata(&staged)
+            .map(|metadata| metadata.permissions().mode() & 0o777)
+            .unwrap_or_default();
+        assert_eq!(mode, 0o400);
+        let root = staging.root().to_path_buf();
+        drop(staging);
+        assert!(!root.exists(), "a read-only file kept its root alive");
     }
 }

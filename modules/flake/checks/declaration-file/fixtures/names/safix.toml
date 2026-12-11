@@ -1,0 +1,17 @@
+[project]
+name = "fixture"
+revision = "1.0"
+
+[users.alice]
+recipient = "age1fixturedeclaaa0000000000000000000000000000000000000000000000"
+
+[profiles.default]
+UPPER_CASE_KEY = { }
+lower-case-key = { }
+with_underscore = { }
+digits-1 = { }
+A = { }
+renamed = { variable = "lowerCase_Variable" }
+
+[profiles.p2]
+UPPER_CASE_KEY = { description = "in p2" }

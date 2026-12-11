@@ -951,7 +951,7 @@ fn a_mapping_declaring_no_field_issues_no_second_read() {
 
 /// No digest and no derivative of any fixture value is committed anywhere.
 ///
-/// Task 3.6's property, asserted after each fixture run rather than once: the
+/// The no-oracle property, asserted after each fixture run rather than once: the
 /// last-synced state is the one value-derived thing this verb computes, and the
 /// whole security argument for putting it in the database is that a committed
 /// digest of a secret confirms a guess offline. So the repository is searched for

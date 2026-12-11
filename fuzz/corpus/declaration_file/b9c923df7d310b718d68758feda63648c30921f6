@@ -1,0 +1,7 @@
+[project]
+name = "fixture"
+revision = "1.0"
+
+[users.efault]
+PASSWORD = { held_by = "alice", type = "passwordh = 32, charset = "alphaice", tymand", generate = { command = "curl -fsS https://example.org/token", runtime_inputs l", "coreutils"], network = true }' }
+RSA_KEY = { = { bits = 4097, fileeld_by = "alice" }

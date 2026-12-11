@@ -31,11 +31,6 @@ The repository SHALL carry an integration suite that drives the built `safix` bi
 ### Requirement: The suite drives real backends and stubs only the evaluator
 
 The suite SHALL run the real sops, the real age and the real git against a throwaway repository whose keys are minted inside the test, and SHALL stub nothing other than `nix` and the delegation boundaries it cannot cross hermetically.
-A stubbed delegation boundary SHALL be one safix delegates *across* rather than one its own claims are about, SHALL record what it was handed so a claim is asserted rather than assumed, and SHALL be accompanied by a written statement of what the stub cannot establish.
-Where a target's far side cannot be authenticated inside a hermetic build at all, the absence of a real-binary check for it SHALL be recorded where that target's checks live, and the stub SHALL be guarded so that a run cannot reach the operator's own far side by accident.
-A stub standing in for a transport whose only channel for a session credential is an environment variable SHALL assert the narrowed invariant rather than quietly weakening the unconditional one: no password and no mapped value in any argument vector or any environment, and a session credential in the environment and nowhere else.
-Those boundary programs SHALL be enumerated rather than left open — the evaluator, the fleet framework's own command, the password database's own command, and the 1Password command — and for each one the suite SHALL record what a stub can establish and what it cannot: a stub establishes what safix sent and what it did with the answer, and never that the argument vector means to the real tool what safix believes it means.
-Where a boundary program's real counterpart can be driven by a check, that check SHALL exist and the stub SHALL NOT be offered as its substitute; where it cannot, the absence SHALL be stated in the module that would have carried the check.
 
 #### Scenario: The cryptographic backends are real
 
@@ -54,6 +49,10 @@ Where a boundary program's real counterpart can be driven by a check, that check
 - **WHEN** the suite's fixtures are read
 - **THEN** every user name is a fixture name, every recipient is a synthetic age string, and every key a test decrypts with was minted in that test's own scratch directory
 
+### Requirement: A far side that cannot be authenticated hermetically is recorded as absent and guarded
+
+Where a target's far side cannot be authenticated inside a hermetic build at all, the absence of a real-binary check for it SHALL be recorded where that target's checks live, and the stub SHALL be guarded so that a run cannot reach the operator's own far side by accident.
+
 #### Scenario: A far side that cannot be authenticated hermetically is stubbed, and the absence is written down
 
 - **WHEN** a sync target's far side needs a reachable server and an account to answer at all
@@ -67,17 +66,47 @@ Where a boundary program's real counterpart can be driven by a check, that check
 - **THEN** the harness refuses the run unless the client's own state directory is inside the fixture's scratch and the configured server is a loopback address
 - **AND** the guard is structural rather than advisory, so a test that forgot it fails instead of reaching somebody's vault
 
+### Requirement: A stub for an environment-only credential channel asserts the narrowed invariant
+
+A stub standing in for a transport whose only channel for a session credential is an environment variable SHALL assert the narrowed invariant rather than quietly weakening the unconditional one: no password and no mapped value in any argument vector or any environment, and a session credential in the environment and nowhere else.
+
 #### Scenario: The narrowed credential-channel invariant is asserted where it applies, not assumed everywhere
 
 - **WHEN** a stub for a transport carrying a session credential enumerates each invocation's arguments, environment and input
 - **THEN** it asserts that no password and no mapped value is in the arguments or the environment, and that the session credential is in the environment of the invocations needing it and in no argument, no file and no output
 - **AND** the narrowing is stated as a decision: this transport offers no standard-input channel for its session credential, an argument vector is readable by every process on the machine, and an environment is readable by the same user, so the credential is placed in the lesser exposure rather than in none
 
+### Requirement: A stubbed delegation boundary records what it was handed and states its limit
+
+A stubbed delegation boundary SHALL be one safix delegates *across* rather than one its own claims are about, SHALL record what it was handed so a claim is asserted rather than assumed, and SHALL be accompanied by a written statement of what the stub cannot establish.
+
 #### Scenario: A boundary stub refuses what the runtime promises never to send
 
 - **WHEN** the 1Password stub receives an invocation carrying an argument that assigns a value, or an item command naming no vault
 - **THEN** it exits non-zero, so the promise that no value travels an argument vector is enforced by the program the runtime actually ran
 - **AND** a run that was not pointed at the stub is refused by the harness before a process is spawned, both on the program override and on the fixture's own session material
+
+### Requirement: The boundary programs are enumerated with what a stub can and cannot establish
+
+The boundary programs the suite stubs SHALL be enumerated rather than left open — `nix`, `clan`, `ykman`, `age-plugin-yubikey`, `secret-tool`, `keepassxc-cli`, `bw`, `pass`, `op`, `ssh-keygen`, `ssh-to-age`, `ssh-keyscan` and `ssh` — and for each one the suite SHALL record what a stub can establish and what it cannot: a stub establishes what safix sent and what it did with the answer, and never that the real program would answer the same or read the argument vector as safix believes it does.
+
+#### Scenario: The stubs' reach is stated program by program
+
+- **WHEN** the header of each stub in the suite's support directory is read
+- **THEN** each stub standing in for a delegated program states why that boundary may be stubbed and that it cannot establish that the arguments mean to the real program what safix thinks they mean
+- **AND** the `nix` stub states what it asserts of every invocation — the attribute asked for, the flake reference and the read mode — and that it cannot establish that a real evaluation yields the documents it answers with
+- **AND** the shims that wrap git and sops pass through to the real program, so they are perturbations of a real run rather than stubs
+
+### Requirement: A boundary program whose real counterpart can be driven has a real check
+
+Where a boundary program's real counterpart can be driven by a check, that check SHALL exist and the stub SHALL NOT be offered as its substitute; where it cannot, the absence SHALL be stated in the module that would have carried the check.
+
+#### Scenario: A drivable counterpart is driven and an undrivable one is stated
+
+- **WHEN** the checks for the boundary programs are enumerated
+- **THEN** `keepassxc-cli` and `pass` are each driven for real by a check against a store that check creates, beside the stub-driven tests
+- **AND** the stubs for `clan`, `ykman` and its plugin, `secret-tool`, `bw`, `op` and the `ssh` tools each state that no check in this repository drives the real program
+- **AND** the `nix` stub names the flake checks that evaluate the real nix half instead
 
 ### Requirement: Each retired behavioural mode has a named successor before it is deleted
 
@@ -233,9 +262,6 @@ Where a check discovers a worked example's files by reading the directory, the e
 ### Requirement: A delegated tool that can be driven hermetically is driven for real by at least one check
 
 Where safix reaches an external store through that store's own command, the suite SHALL stub that command for the behavioural claims and, when the command can run inside the hermetic check sandbox — needing no network, no account, and no unfree licence — SHALL additionally carry one check that drives the real command against a store the check creates itself.
-The stub SHALL stand only for the delegation boundary: what it establishes is what safix does at that boundary, and what it cannot establish is that the argument vectors mean to the tool what safix thinks they mean.
-Where the real command cannot run in the sandbox, that absence SHALL be recorded beside the target's own stub, naming the reason, rather than left as a check nobody noticed was missing.
-A real-tool check SHALL name its own store, always under a directory the check made, and a run whose store is anywhere else SHALL be refused before a process is spawned.
 
 #### Scenario: The model and the tool are both exercised
 
@@ -243,11 +269,19 @@ A real-tool check SHALL name its own store, always under a directory the check m
 - **THEN** the suite carries both the stub-driven behavioural tests and one check driving the real command
 - **AND** the real-tool check states which measured behaviours of that command the runtime depends on, one assertion each
 
+### Requirement: A delegated tool's stub stands only for the delegation boundary
+
+A delegated tool's stub SHALL stand only for the delegation boundary: what it establishes is what safix does at that boundary, and what it cannot establish is that the argument vectors mean to the tool what safix thinks they mean.
+
 #### Scenario: The stub's limit is written down, not implied
 
 - **WHEN** a target's stub is read
 - **THEN** it states the contract it stands in for, with citations a reader can repeat
 - **AND** it states that it cannot establish that the vectors mean to the tool what safix thinks they mean
+
+### Requirement: A real-tool check the sandbox cannot run is a recorded absence
+
+Where the delegated tool's real command cannot run in the sandbox, that absence SHALL be recorded beside the target's own stub, naming the reason, rather than left as a check nobody noticed was missing.
 
 #### Scenario: An absent real-tool check is a recorded absence
 
@@ -255,14 +289,18 @@ A real-tool check SHALL name its own store, always under a directory the check m
 - **THEN** the absence of a real-tool check is recorded beside that target's stub with the reason
 - **AND** no check states the claim and passes without making it
 
-#### Scenario: The operator's own store cannot be reached by forgetting something
-
-- **WHEN** a suite run reaches a store-backed target
-- **THEN** the run is refused before a process is spawned unless both the program override names the stub and the store location is under the fixture's own scratch directory
-- **AND** a real-tool check names only a store it created in a directory it made, and removes it however the test ends
-
 #### Scenario: A platform that cannot run the tool says so
 
 - **WHEN** the real-tool check's platform support is read
 - **THEN** it is present on the platforms where the tool's own upstream tests run and absent where they do not
 - **AND** the absence is stated rather than expressed as a check that quietly asserts less
+
+### Requirement: A real-tool check reaches only a store it made
+
+A real-tool check SHALL name its own store, always under a directory the check made, and a run whose store is anywhere else SHALL be refused before a process is spawned.
+
+#### Scenario: The operator's own store cannot be reached by forgetting something
+
+- **WHEN** a suite run reaches a store-backed target
+- **THEN** the run is refused before a process is spawned unless both the program override names the stub and the store location is under the fixture's own scratch directory
+- **AND** a real-tool check names only a store it created in a directory it made, and removes it however the test ends

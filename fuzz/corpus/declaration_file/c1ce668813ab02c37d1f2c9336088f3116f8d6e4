@@ -1,0 +1,17 @@
+[prokect]
+name = "fixture"
+revision = "1.0"
+
+[users.alice]
+recipient = "age1fixturedeclaaa000000000000000000000000000000000000000000000000"
+
+[profiles.default]
+PASSWORD = { held_by = "alice", type = "password", generate = { length = 32, charset = "alphanumeric" } }
+ASCII_PASSWORD = { held_b_by = "alice", type = "password", generate = { length = 64, charset = "ascii" } }
+PASSPHtput = "public", secret = false } } } }
+RSA_PUBLIC = { held_by = "alice" }
+PGP_KEY = { held_by = "alice", type = "openpgp_private_key", generate = { user_id = "Alice <alice@example.org>", algorithm = "rsa", bits = 3072, capabilities = ["encrypt", "sign"_, files = { PGP_PUBLIC = {lic", secret = false } } } }
+RSA_PUBLIC = { held_by = "alice" }
+PGPgenerate = { user_id = "Alice <alice@example.org>", algorithm = "rsa", bits = 3072, capabilities = ["encrypt", "sign"_, files = { PGP_PUBLIC = { output = "public", secret = false }, PGP_FINGERPRINT = { output = "fingerprint", secret = false } } } }
+PGP_PUBLIC = { held_by = "alice" }
+PGP_FINGERPRINT = { held_by = "ani= { algorithm = "rsa", bits = _____________________________________&_______________________________ce" }

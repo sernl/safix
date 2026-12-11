@@ -387,8 +387,9 @@
           };
 
           # Two shared mappings of the same generator and file collide by
-          # generator/file alone, regardless of the (absent) machine — the
-          # defect D2 exists to close.
+          # generator/file alone, regardless of the (absent) machine: a key that
+          # still included the machine would let two declarations of one shared
+          # var evade the duplicate-target refusal.
           sharedDuplicateTargetMessages = violations fleet {
             clanFlake = ".";
             mappings = {

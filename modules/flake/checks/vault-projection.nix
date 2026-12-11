@@ -1,8 +1,9 @@
 # Holds `flake.lib.mkVault`'s contract: the flakeless-projection spec's claim
 # that it returns exactly what a flake-parts consumer's `flake.safix.lib`
 # holds for the same declarations, that its `modules` argument merges the way
-# `imports` does, and design D4's boundary between what it returns and what
-# an entry file declares beside it.
+# `imports` does, and the boundary between what it returns, the `safix.lib`
+# projection, and what an entry file declares beside it, `onboardingHook` and
+# `enrollHook`.
 #
 # ── three mechanisms, one fleet ──
 # Mechanism A evaluates the real `../safix` module directly with the fleet
@@ -10,7 +11,7 @@
 # construction — the shape a flake-parts consumer's own module gets merged
 # into. Mechanism B extracts `mkVault` from the actual published
 # `modules/flake/lib.nix`, through its own `lib.evalModules` call, rather
-# than a second copy of D1's formula, so what this check exercises is the
+# than a second copy of its formula, so what this check exercises is the
 # function a consumer calls. Mechanism C imports `../../../lib` directly —
 # the plain, flake-agnostic file `modules/flake/lib.nix` republishes rather
 # than redefines — so mechanism B and mechanism C resolve identically by
@@ -27,13 +28,13 @@
 # comparison below is restricted to the data fields; a divergence in how
 # either mechanism composes its modules would already show up there.
 #
-# ── the namespace refusal, and where D3's substitution happens ──
+# ── the namespace refusal under a bare `lib.evalModules` composition ──
 # `namespace.nix`'s scan is a private script local to its own `perSystem`
 # closure, and its target is always the literal directory `${../safix}`
 # (`namespace.nix:83`) — a filesystem tree grepped for source text, never a
-# value reachable through `lib.evalModules`. Task 1.5 asks to point that scan
-# at a fixture reached through `lib.evalModules` directly, and that is what
-# is structurally impossible: a grep script takes a directory argument, not
+# value reachable through `lib.evalModules`. Pointing that scan at a fixture
+# reached through `lib.evalModules` directly is structurally impossible: a
+# grep script takes a directory argument, not
 # an evaluated module list, and `namespace.nix` exports no reusable binding
 # this file could call instead.
 #
@@ -118,13 +119,14 @@ let
 
   dataFieldsOf = projection: lib.filterAttrs (_name: v: !(builtins.isFunction v)) projection;
 
-  # ── 1.4: a fleet scattered across fixture modules ──
+  # ── a fleet scattered across fixture modules ──
   # `travel-key` is declared by two module fixtures rather than one: one
   # names it in the catalogue, the other has alice carry it. Real files are
   # not needed to hold this claim — the module system draws no distinction
   # between a path-imported file and an inline attrset for merge purposes,
-  # which is D3's own point, so each fixture module below stands for what
-  # would be a separate file in a consumer's tree.
+  # which is why `mkVault`'s module list keeps cross-file merging, so each
+  # fixture module below stands for what would be a separate file in a
+  # consumer's tree.
   scatteredFileA = {
     flake.safix.catalogue.travel-key.owner = "alice";
   };
@@ -211,7 +213,7 @@ in
           touch $out
         '';
 
-      # 1.4 — two files declaring `travel-key` with different `owner`s.
+      # Two files declaring `travel-key` with different `owner`s.
       collisionRefusal = nestedRefusal {
         name = "collision";
         extraModules = [
@@ -222,7 +224,7 @@ in
         mustMention = "flake.safix.catalogue.travel-key.owner";
       };
 
-      # 1.5 — a module in `modules` setting an option outside `flake.safix`.
+      # A module in `modules` setting an option outside `flake.safix`.
       namespaceRefusal = nestedRefusal {
         name = "namespace-refusal";
         extraModules = [ ''{ notUnderFlakeSafix.value = "x"; }'' ];
@@ -242,19 +244,19 @@ in
             );
           };
 
-          # 1.3 — the same fleet, declared once as `flake.safix.*` and once
+          # The same fleet, declared once as `flake.safix.*` and once
           # through `mkVault`'s `modules`, resolves to the same data.
           agree = dataFieldsOf (vaultProjection fleet) == dataFieldsOf (flakePartsProjection fleet);
 
-          # 1.4 — `travel-key` scattered across two fixture modules resolves
+          # `travel-key` scattered across two fixture modules resolves
           # identically to the same declaration in one.
           scatterMatchesOneFile = dataFieldsOf scatteredProjection == dataFieldsOf oneFileProjection;
 
-          # 1.7 drill — reordering the same two fixture modules turns nothing
+          # Drill: reordering the same two fixture modules turns nothing
           # red, which is the evidence merge order does not matter.
           orderIndependent = dataFieldsOf scatteredProjection == dataFieldsOf reorderedProjection;
 
-          # 1.6 — the returned value carries neither hook key.
+          # The returned value carries neither hook key.
           hookBoundary = {
             onboardingHook = vaultProjection fleet ? onboardingHook;
             enrollHook = vaultProjection fleet ? enrollHook;

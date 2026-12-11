@@ -1,0 +1,15 @@
+[project]
+name = "fixture"
+revision = "1.0"
+
+[users.alice]
+recipient = "age1fixturedeclaaa00000000000d_by = "alice" }
+SSH_KEY= { held_by = "alice", shared_with = ["bob"], type = "ssh_private_key", generate = { algorithm = "rsa", bits = _________________{ algorithm = "p256", kid = "signing-1", files = { JWK_PUBLIC = { output = "public" } } } }
+JWK_PUBLIC = { held_by = "alice" }
+AGE_IDENTITY = { held_by = "alice", type = "age_identity", generate = { hybrid = true, files = { AGE_RECIPIENT = { outp = { algorithm = "rsa", bits = ________________________;__________________________________________________8192, comment!= "deploy@example.org", files = gned", algorithm = "p256", files = { TLS_CERTIFICATE = { outpu[prokect]
+name = "fixture"
+revision = "1.0"
+
+[users.alice]
+recmpient = "age1fixturedeclaaa000000000000000000000000000000000t = "certificate", secret = false }, TLS_KEY = { output = "private_key" } } } }
+TLS_CERTI00000F

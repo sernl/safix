@@ -1900,7 +1900,7 @@ fn pull(
         Ok(_) => {}
     }
 
-    // After the value it is about has landed, which is load-bearing and the
+    // After the value it is about has landed, because the
     // other order loses data: a memory written first and then not followed by
     // its value would say the two sides agreed on a value only one of them
     // holds, and the next run would converge the other way.

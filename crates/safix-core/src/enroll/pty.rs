@@ -57,13 +57,17 @@
 //! drive means a card that was not provisioned rather than a card whose retries
 //! were spent finding out.
 //!
-//! # Why the wrapper waits for quiet before answering
+//! # Why the wrapper waits for a prompt's text before answering
 //!
 //! A prompt's text can arrive after echo is disabled, with an arbitrary
-//! scheduling delay between the two. The wrapper requires non-whitespace
-//! output before the first answer and fresh non-whitespace output after each
-//! answer. Merely disabling echo cannot spend an answer, and the newline
-//! closing a hidden read cannot be mistaken for another prompt.
+//! scheduling delay between the two, and a tool usually says something before
+//! it asks. The wrapper therefore answers only when the line the command has
+//! not finished yet holds non-whitespace output, and that output arrived after
+//! the previous answer. A prompt is text left waiting at the end of a line;
+//! commentary is a line the command already ended. Merely disabling echo cannot
+//! spend an answer, commentary printed before the echo went off cannot stand in
+//! for the prompt that has not been drawn yet, and the newline closing a hidden
+//! read cannot be mistaken for another prompt.
 //!
 //! The master must also be drained and quiet for a polling interval. Answering
 //! while prompt bytes are still arriving can queue a duplicate behind the
@@ -72,8 +76,8 @@
 //!
 //! # Which stream gets the terminal
 //!
-//! Standard input and standard error, and not standard output. That split is
-//! load-bearing in both directions. `dialoguer` writes its prompt to standard
+//! Standard input and standard error, and not standard output. Both halves of
+//! that split are needed. `dialoguer` writes its prompt to standard
 //! error and reads the answer from standard input, and it gives up without
 //! reading when standard error is not a terminal — so both of those must be the
 //! pseudo-terminal. The plugin also asks whether standard *output* is a terminal
@@ -88,9 +92,27 @@
 //! touch the card. That is the point of draining the master while the child
 //! runs rather than after it: a touch instruction delivered after the touch has
 //! timed out is not an instruction.
+//!
+//! # Whose terminal the tool prompts on
+//!
+//! The wrapper's, and no other. `ykman` hides its prompts through Python's
+//! `getpass`, which prompts on `/dev/tty` — the terminal controlling the tool's
+//! session — whenever that opens, and on its standard streams only when it does
+//! not. A tool spawned into the operator's session would therefore ask the
+//! operator's own terminal for a PIN this run generated and means to supply:
+//! the generated PIN would never be delivered, and the operator would be asked
+//! for one they have never seen. So the tool is not spawned directly. A
+//! [`SessionLeader`] starts a session, makes the wrapper's pseudo-terminal that
+//! session's controlling terminal and only then executes the tool, or refuses
+//! and executes nothing; there is no fallback to the operator's session. The
+//! leader is a program rather than code run between fork and exec because the
+//! latter is unsafe code, which this crate forbids.
 
+use std::ffi::{OsStr, OsString};
 use std::io::{Read as _, Write as _};
 use std::os::fd::{AsFd as _, OwnedFd};
+use std::os::unix::process::CommandExt as _;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -110,6 +132,155 @@ pub const DEFAULT_IDLE_LIMIT: Duration = Duration::from_secs(90);
 
 /// How long each turn of the drain loop sleeps when the master has nothing.
 const POLL_INTERVAL: Duration = Duration::from_millis(20);
+
+/// The word that runs a program as a [`SessionLeader`]: the first argument of
+/// `<executable> __card-session -- <absolute program> <arguments>`.
+pub const SESSION_WORD: &str = "__card-session";
+
+/// What a session leader exits with when it could not make the wrapper's
+/// terminal its session's controlling terminal, having executed nothing.
+pub const SESSION_REFUSED: u8 = 125;
+
+/// What a session leader exits with when its session was made and the tool
+/// itself could not be executed.
+pub const TOOL_NOT_EXECUTED: u8 = 126;
+
+/// The words a session leader begins its one line of explanation with, on the
+/// wrapper's terminal, when it exits with [`SESSION_REFUSED`] or
+/// [`TOOL_NOT_EXECUTED`].
+pub const SESSION_MARK: &str = "safix card session:";
+
+/// The program that runs a card tool as the leader of a session whose
+/// controlling terminal is the wrapper's pseudo-terminal.
+///
+/// Passed in rather than found, because this library cannot know which
+/// executable embeds it. The `safix` command passes itself, and its
+/// [`SESSION_WORD`] entry point is [`lead_session`].
+#[derive(Debug, Clone)]
+pub struct SessionLeader {
+    /// The program spawned in the tool's place.
+    pub program: PathBuf,
+    /// The words that precede the tool's absolute path and arguments.
+    pub arguments: Vec<OsString>,
+}
+
+impl SessionLeader {
+    /// A `safix` executable, reached through its [`SESSION_WORD`] entry point.
+    #[must_use]
+    pub fn safix(executable: PathBuf) -> Self {
+        Self {
+            program: executable,
+            arguments: vec![OsString::from(SESSION_WORD), OsString::from("--")],
+        }
+    }
+}
+
+/// Make the calling process the leader of a new session whose controlling
+/// terminal is its standard input, then execute `-- <absolute program>
+/// <arguments>` in its place.
+///
+/// The whole of the [`SESSION_WORD`] entry point, and nothing else: it reads no
+/// declaration, writes no log and stages nothing, and the program receives the
+/// environment it was given unchanged. Returns only when it did not execute the
+/// program: [`SESSION_REFUSED`] when the arguments are malformed or the session
+/// could not be made — including when standard input is not a terminal — and
+/// [`TOOL_NOT_EXECUTED`] when the session was made and the program would not
+/// run. Either way one line beginning [`SESSION_MARK`] says why on standard
+/// error.
+#[must_use]
+pub fn lead_session(arguments: &[OsString]) -> u8 {
+    let refuse = |status: u8, why: &dyn std::fmt::Display| {
+        let mut stderr = std::io::stderr().lock();
+        let _ = writeln!(stderr, "{SESSION_MARK} {why}");
+        status
+    };
+    let Some((separator, rest)) = arguments.split_first() else {
+        return refuse(SESSION_REFUSED, &"no program was named");
+    };
+    let Some((program, tool_arguments)) = rest.split_first() else {
+        return refuse(SESSION_REFUSED, &"no program was named");
+    };
+    if separator != "--" || !Path::new(program).is_absolute() {
+        return refuse(
+            SESSION_REFUSED,
+            &"the program must follow `--` as an absolute path",
+        );
+    }
+    if let Err(cause) = rustix::process::setsid() {
+        return refuse(
+            SESSION_REFUSED,
+            &format_args!("could not start a session: {cause}"),
+        );
+    }
+    if let Err(cause) = rustix::process::ioctl_tiocsctty(std::io::stdin()) {
+        return refuse(
+            SESSION_REFUSED,
+            &format_args!("could not make standard input the session's terminal: {cause}"),
+        );
+    }
+    let cause = Command::new(program).args(tool_arguments).exec();
+    refuse(
+        TOOL_NOT_EXECUTED,
+        &format_args!("could not run {}: {cause}", Path::new(program).display()),
+    )
+}
+
+/// `command`'s program as an absolute path, so the session leader executes
+/// exactly what this process chose and searches nothing itself.
+fn resolved(command: &Command) -> std::io::Result<PathBuf> {
+    let program = Path::new(command.get_program());
+    if program.is_absolute() {
+        return Ok(program.to_path_buf());
+    }
+    if program.components().count() > 1 {
+        let base = match command.get_current_dir() {
+            Some(directory) if directory.is_absolute() => directory.to_path_buf(),
+            Some(directory) => std::env::current_dir()?.join(directory),
+            None => std::env::current_dir()?,
+        };
+        return Ok(base.join(program));
+    }
+    let search = command
+        .get_envs()
+        .find(|(name, _)| *name == "PATH")
+        .map_or_else(
+            || std::env::var_os("PATH"),
+            |(_, value)| value.map(OsStr::to_owned),
+        )
+        .unwrap_or_default();
+    std::env::split_paths(&search)
+        .filter(|directory| directory.is_absolute())
+        .map(|directory| directory.join(program))
+        .find(|candidate| executable(candidate))
+        .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))
+}
+
+/// Whether `path` is a regular file someone may execute.
+fn executable(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    std::fs::metadata(path)
+        .is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
+}
+
+/// `command`, to be run through `leader`: the same arguments, environment and
+/// directory, with the program resolved to an absolute path first.
+fn led_by(leader: &SessionLeader, command: &Command, program: &Path) -> Command {
+    let mut led = Command::new(&leader.program);
+    led.args(&leader.arguments)
+        .arg(program)
+        .args(command.get_args());
+    for (name, value) in command.get_envs() {
+        match value {
+            Some(value) => led.env(name, value),
+            None => led.env_remove(name),
+        };
+    }
+    if let Some(directory) = command.get_current_dir() {
+        led.current_dir(directory);
+    }
+    led
+}
 
 /// What a run on a pseudo-terminal produced.
 ///
@@ -131,30 +302,44 @@ pub struct Session {
 /// Run one command with a pseudo-terminal on its input and its commentary,
 /// answering up to `limit` password prompts with `answer` and none beyond them.
 ///
+/// The command runs through `leader`, as the leader of a session whose
+/// controlling terminal is the pseudo-terminal, so a prompt it makes on
+/// `/dev/tty` reaches this wrapper and not the operator's terminal.
+///
 /// # Errors
 ///
+/// [`Error::CardSessionUnavailable`] when no leader is given, or the leader
+/// could not be run or could not make that session — the command is then not
+/// run at all,
 /// [`Error::PtyUnusable`] when a pseudo-terminal cannot be opened or read,
 /// [`Error::PluginUnavailable`] when the command cannot be run,
 /// [`Error::CardPinRejected`] when a prompt arrives past `limit`, and
 /// [`Error::PluginStalled`] when the run says nothing for `idle_limit`.
 pub fn answering(
-    command: &mut Command,
+    command: &Command,
+    leader: Option<&SessionLeader>,
     answer: &Secret,
     limit: usize,
     serial: &str,
     progress: &dyn Progress,
     idle_limit: Duration,
 ) -> Result<Session> {
+    let leader = leader.ok_or_else(|| Error::CardSessionUnavailable {
+        detail: "no program was given to lead the card tool's session".to_owned(),
+    })?;
+    let program = resolved(command).map_err(|cause| Error::PluginUnavailable {
+        program: program_of(command),
+        cause,
+    })?;
     let pair = Pair::open()?;
 
-    command
-        .stdin(Stdio::from(pair.slave_copy()?))
+    let mut led = led_by(leader, command, &program);
+    led.stdin(Stdio::from(pair.slave_copy()?))
         .stdout(Stdio::piped())
         .stderr(Stdio::from(pair.slave_copy()?));
 
-    let mut child = command.spawn().map_err(|cause| Error::PluginUnavailable {
-        program: program_of(command),
-        cause,
+    let mut child = led.spawn().map_err(|cause| Error::CardSessionUnavailable {
+        detail: format!("could not run {}: {cause}", leader.program.display()),
     })?;
 
     // Dropped before the drain begins, so the only descriptions of the slave
@@ -183,11 +368,34 @@ pub fn answering(
     let status = child.wait().map_or(1, |status| status.code().unwrap_or(1));
 
     let drained = outcome?;
+    if let Some(refusal) = leader_refusal(status, &drained.text, command) {
+        return Err(refusal);
+    }
     Ok(Session {
         stdout,
         terminal: drained.text,
         status,
         answered: drained.answered,
+    })
+}
+
+/// The refusal a session leader's own exit stands for, when it exited without
+/// the tool having run.
+///
+/// Both its status and its line on the terminal, because a tool may exit 125 or
+/// 126 itself and must not be mistaken for the leader.
+fn leader_refusal(status: i32, transcript: &str, command: &Command) -> Option<Error> {
+    let line = transcript
+        .lines()
+        .find_map(|line| line.trim().strip_prefix(SESSION_MARK))?
+        .trim()
+        .to_owned();
+    if status == i32::from(SESSION_REFUSED) {
+        return Some(Error::CardSessionUnavailable { detail: line });
+    }
+    (status == i32::from(TOOL_NOT_EXECUTED)).then(|| Error::PluginUnavailable {
+        program: program_of(command),
+        cause: std::io::Error::other(line),
     })
 }
 
@@ -210,7 +418,7 @@ fn drain(
     let mut text = String::new();
     let mut answered: usize = 0;
     let mut last_byte = Instant::now();
-    let mut has_prompt_text = false;
+    let mut prompt_drawn = false;
     let mut last_movement = Instant::now();
     let mut buffer = [0_u8; 4096];
 
@@ -220,7 +428,13 @@ fn drain(
                 last_byte = Instant::now();
                 last_movement = last_byte;
                 if let Some(bytes) = buffer.get(..read) {
-                    has_prompt_text |= bytes.iter().any(|byte| !byte.is_ascii_whitespace());
+                    for byte in bytes {
+                        if *byte == b'\n' {
+                            prompt_drawn = false;
+                        } else if !byte.is_ascii_whitespace() {
+                            prompt_drawn = true;
+                        }
+                    }
                     let shown = String::from_utf8_lossy(bytes);
                     progress.write(&shown);
                     text.push_str(&shown);
@@ -234,9 +448,10 @@ fn drain(
             Err(rustix::io::Errno::INTR) => (),
             Err(rustix::io::Errno::AGAIN) => {
                 // Echo alone does not distinguish a pending prompt from a
-                // tool that has not printed it or has not restored echo yet.
+                // tool that has not printed it or has not restored echo yet,
+                // and a line the tool already ended is not a prompt.
                 let waiting =
-                    has_prompt_text && echo_is_off(master) && last_byte.elapsed() >= POLL_INTERVAL;
+                    prompt_drawn && echo_is_off(master) && last_byte.elapsed() >= POLL_INTERVAL;
                 if waiting {
                     if answered >= limit {
                         // Not answered, and that is the whole of the protection: a
@@ -250,7 +465,7 @@ fn drain(
                     }
                     write_answer(master, answer)?;
                     answered = answered.saturating_add(1);
-                    has_prompt_text = false;
+                    prompt_drawn = false;
                     last_movement = Instant::now();
                     continue;
                 }
@@ -331,17 +546,19 @@ impl Pair {
         unlockpt(&master).map_err(unusable)?;
 
         let name = ptsname(&master, Vec::new()).map_err(unusable)?;
-        let path = std::path::PathBuf::from(String::from_utf8_lossy(name.as_bytes()).into_owned());
-        let slave = std::fs::File::options()
-            .read(true)
-            .write(true)
-            .open(&path)
-            .map_err(|cause| Error::PtyUnusable { cause })?;
+        // `NOCTTY` on the slave as well as the master. A run that leads its own
+        // session and has no controlling terminal — started by `setsid`, a
+        // service manager or a CI runner — would otherwise take this terminal
+        // as its own, and closing the pair at the end of the drive would hang
+        // it up: `SIGHUP`, and a run ended between one card drive and the next.
+        let slave = rustix::fs::open(
+            name.as_c_str(),
+            OFlags::RDWR | OFlags::NOCTTY | OFlags::CLOEXEC,
+            rustix::fs::Mode::empty(),
+        )
+        .map_err(unusable)?;
 
-        Ok(Self {
-            master,
-            slave: OwnedFd::from(slave),
-        })
+        Ok(Self { master, slave })
     }
 
     /// A second description of the slave, for one of the child's streams.
@@ -382,24 +599,47 @@ mod tests {
         command
     }
 
+    /// A leader that executes the tool in place, in this test's own session.
+    ///
+    /// The drain loop is what these tests hold, and it reads the terminal's
+    /// shape whichever session the tool is in. Whether a leader isolates the
+    /// session is held by the integration suite, which runs the real one.
+    fn in_place() -> SessionLeader {
+        SessionLeader {
+            program: PathBuf::from("sh"),
+            arguments: ["-c", "shift; exec \"$@\"", "sh", "--"]
+                .map(OsString::from)
+                .to_vec(),
+        }
+    }
+
     fn secret(text: &str) -> Secret {
         Secret::read_from(&mut Cursor::new(text.as_bytes().to_vec())).expect("a cursor can be read")
     }
+
+    /// The idle limit for every command here that is not meant to stall.
+    ///
+    /// Generous, because it is a cap on a stall and not a pace: on a starved
+    /// machine a shell can go many seconds between two lines without anything
+    /// being wrong, and a run that is refused as stalled there fails for the
+    /// load rather than for what the test asserts.
+    const PATIENT: Duration = Duration::from_secs(120);
 
     #[test]
     fn the_prompt_is_answered_once_and_the_answer_reaches_the_command() {
         let recorded = Recorded::default();
         let session = answering(
-            &mut asking(
+            &asking(
                 "printf 'about to ask\\n' >&2; \
                  stty -echo; printf 'PIN: ' >&2; read -r answer; stty echo; \
                  printf '\\n' >&2; printf 'got=%s\\n' \"$answer\"",
             ),
+            Some(&in_place()),
             &secret("87654321"),
             1,
             "12345678",
             &recorded,
-            Duration::from_secs(20),
+            PATIENT,
         )
         .expect("the wrapper answers a prompt");
 
@@ -423,15 +663,16 @@ mod tests {
     #[test]
     fn echo_disabled_before_the_prompt_is_printed_does_not_spend_an_answer() {
         let session = answering(
-            &mut asking(
+            &asking(
                 "stty -echo; sleep 0.2; printf 'PIN: ' >&2; read -r answer; \
                  sleep 0.2; stty echo; printf 'got=%s\\n' \"$answer\"",
             ),
+            Some(&in_place()),
             &secret("87654321"),
             1,
             "12345678",
             &Recorded::default(),
-            Duration::from_secs(20),
+            PATIENT,
         )
         .expect("a delayed first prompt is not a retry");
 
@@ -439,18 +680,49 @@ mod tests {
         assert_eq!(session.stdout, b"got=87654321\n");
     }
 
+    /// Commentary the command ended before turning echo off is not the prompt.
+    ///
+    /// The shape the generator has: a line of chatter, then echo off, then the
+    /// prompt. The first pause holds open the window in which echo is off and
+    /// the only text on the terminal is a finished line; answering in it writes
+    /// the PIN before anything asked for it. The second holds echo off after the
+    /// read, so the prompt drawn after that early answer is in view long enough
+    /// to be judged a second one, which is a PIN refusal the card never made.
     #[test]
-    fn a_closing_newline_with_echo_still_disabled_is_not_another_prompt() {
+    fn commentary_before_echo_goes_off_does_not_stand_in_for_the_prompt() {
         let session = answering(
-            &mut asking(
-                "stty -echo; printf 'PIN: ' >&2; read -r answer; \
-                 printf '\\n' >&2; sleep 0.2; stty echo; printf 'got=%s\\n' \"$answer\"",
+            &asking(
+                "printf 'about to ask\\n' >&2; stty -echo; sleep 0.2; \
+                 printf 'PIN: ' >&2; read -r answer; sleep 0.2; stty echo; \
+                 printf '\\n' >&2; printf 'got=%s\\n' \"$answer\"",
             ),
+            Some(&in_place()),
             &secret("87654321"),
             1,
             "12345678",
             &Recorded::default(),
-            Duration::from_secs(20),
+            PATIENT,
+        )
+        .expect("commentary before the prompt is not a prompt");
+
+        assert_eq!(session.status, 0);
+        assert_eq!(session.answered, 1, "the one prompt was not answered once");
+        assert_eq!(session.stdout, b"got=87654321\n");
+    }
+
+    #[test]
+    fn a_closing_newline_with_echo_still_disabled_is_not_another_prompt() {
+        let session = answering(
+            &asking(
+                "stty -echo; printf 'PIN: ' >&2; read -r answer; \
+                 printf '\\n' >&2; sleep 0.2; stty echo; printf 'got=%s\\n' \"$answer\"",
+            ),
+            Some(&in_place()),
+            &secret("87654321"),
+            1,
+            "12345678",
+            &Recorded::default(),
+            PATIENT,
         )
         .expect("closing a prompt does not open another one");
 
@@ -467,17 +739,18 @@ mod tests {
     fn a_value_and_its_confirmation_are_both_answered_with_the_one_value() {
         let recorded = Recorded::default();
         let session = answering(
-            &mut asking(
+            &asking(
                 "for label in new again; do \
                    stty -echo; printf '%s: ' \"$label\" >&2; read -r answer; stty echo; \
                    printf '\\n' >&2; printf '%s=%s\\n' \"$label\" \"$answer\"; \
                  done",
             ),
+            Some(&in_place()),
             &secret("22222222"),
             2,
             "12345678",
             &recorded,
-            Duration::from_secs(20),
+            PATIENT,
         )
         .expect("the wrapper answers a value and its confirmation");
 
@@ -495,17 +768,18 @@ mod tests {
     fn a_prompt_past_the_bound_aborts_with_nothing_further_submitted() {
         let recorded = Recorded::default();
         let refusal = answering(
-            &mut asking(
+            &asking(
                 "for label in one two; do \
                    stty -echo; printf '%s: ' \"$label\" >&2; read -r answer; stty echo; \
                    printf '\\n' >&2; printf '%s=%s\\n' \"$label\" \"$answer\"; \
                  done; printf 'never reached\\n'",
             ),
+            Some(&in_place()),
             &secret("111111"),
             1,
             "12345678",
             &recorded,
-            Duration::from_secs(20),
+            PATIENT,
         );
 
         assert!(
@@ -521,16 +795,17 @@ mod tests {
     fn a_second_prompt_aborts_rather_than_spending_another_retry() {
         let recorded = Recorded::default();
         let refusal = answering(
-            &mut asking(
+            &asking(
                 "stty -echo; printf 'PIN: ' >&2; read -r one; stty echo; printf '\\n' >&2; \
                  stty -echo; printf 'PIN again: ' >&2; read -r two; stty echo; \
                  printf 'never reached\\n'",
             ),
+            Some(&in_place()),
             &secret("87654321"),
             1,
             "12345678",
             &recorded,
-            Duration::from_secs(20),
+            PATIENT,
         );
 
         assert!(
@@ -546,12 +821,13 @@ mod tests {
     fn a_command_that_never_asks_runs_to_completion_unanswered() {
         let recorded = Recorded::default();
         let session = answering(
-            &mut asking("printf 'no prompt here\\n' >&2; printf 'done\\n'"),
+            &asking("printf 'no prompt here\\n' >&2; printf 'done\\n'"),
+            Some(&in_place()),
             &secret("87654321"),
             1,
             "12345678",
             &recorded,
-            Duration::from_secs(20),
+            PATIENT,
         )
         .expect("a command that asks nothing is not a failure");
 
@@ -564,16 +840,17 @@ mod tests {
     fn standard_output_is_a_pipe_and_standard_error_is_the_terminal() {
         let recorded = Recorded::default();
         let session = answering(
-            &mut asking(
+            &asking(
                 "if [ -t 1 ]; then printf 'stdout=terminal\\n'; else printf 'stdout=pipe\\n'; fi; \
                  if [ -t 2 ]; then printf 'stderr=terminal\\n'; else printf 'stderr=pipe\\n'; fi; \
                  if [ -t 0 ]; then printf 'stdin=terminal\\n'; else printf 'stdin=pipe\\n'; fi",
             ),
+            Some(&in_place()),
             &secret("87654321"),
             1,
             "12345678",
             &recorded,
-            Duration::from_secs(20),
+            PATIENT,
         )
         .expect("a command that only asks questions of its streams");
 
@@ -587,7 +864,8 @@ mod tests {
     fn a_command_that_stalls_ends_the_run_rather_than_holding_the_terminal() {
         let recorded = Recorded::default();
         let refusal = answering(
-            &mut asking("read -r nothing"),
+            &asking("read -r nothing"),
+            Some(&in_place()),
             &secret("87654321"),
             1,
             "12345678",
@@ -605,7 +883,8 @@ mod tests {
     fn a_command_that_cannot_be_run_is_refused_by_name() {
         let recorded = Recorded::default();
         let refusal = answering(
-            &mut Command::new("safix-no-such-plugin-command"),
+            &Command::new("safix-no-such-plugin-command"),
+            Some(&in_place()),
             &secret("87654321"),
             1,
             "12345678",
@@ -617,5 +896,53 @@ mod tests {
             matches!(refusal, Err(Error::PluginUnavailable { .. })),
             "a program that does not exist was not refused by name"
         );
+    }
+
+    /// Without a leader the command is refused and not run, rather than run in
+    /// this process's session, where a prompt on `/dev/tty` would reach the
+    /// operator's terminal.
+    #[test]
+    fn without_a_session_leader_the_command_is_not_run() {
+        let witness =
+            std::env::temp_dir().join(format!("safix-pty-without-a-leader-{}", std::process::id()));
+        let _ = std::fs::remove_file(&witness);
+        let recorded = Recorded::default();
+        let refusal = answering(
+            &asking(&format!("touch '{}'", witness.display())),
+            None,
+            &secret("87654321"),
+            1,
+            "12345678",
+            &recorded,
+            PATIENT,
+        );
+
+        assert!(
+            matches!(refusal, Err(Error::CardSessionUnavailable { .. })),
+            "a run with no session leader was not refused as one"
+        );
+        assert!(
+            !witness.exists(),
+            "the command ran without a session leader"
+        );
+    }
+
+    /// A leader's refusal is read from its status and its line together, so a
+    /// tool that exits 125 by itself is not taken for a leader that refused.
+    #[test]
+    fn a_leaders_refusal_needs_both_its_status_and_its_line() {
+        let command = asking("true");
+        let line = format!("{SESSION_MARK} could not start a session\n");
+
+        assert!(matches!(
+            leader_refusal(i32::from(SESSION_REFUSED), &line, &command),
+            Some(Error::CardSessionUnavailable { .. })
+        ));
+        assert!(matches!(
+            leader_refusal(i32::from(TOOL_NOT_EXECUTED), &line, &command),
+            Some(Error::PluginUnavailable { .. })
+        ));
+        assert!(leader_refusal(i32::from(SESSION_REFUSED), "PIN: \n", &command).is_none());
+        assert!(leader_refusal(1, &line, &command).is_none());
     }
 }

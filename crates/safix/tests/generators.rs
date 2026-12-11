@@ -1107,6 +1107,84 @@ fn a_cascade_leaves_no_stale_derivation() {
         .silent_about("has been written since");
 }
 
+/// A typed generator is a generator in the plan like any other: a script that
+/// reads its value is downstream of it, a regeneration and an overdue rotation
+/// both carry the cascade, and an edited option is definition drift.
+#[test]
+fn a_typed_generator_cascades_and_rotates_like_a_script() {
+    const HOUR: u64 = 3600;
+    let password = |length: u64| {
+        json!({
+            "type": "password",
+            "options": { "length": length, "charset": "alphanumeric" },
+            "script": "",
+            "network": false,
+            "runtimeInputs": ["coreutils"],
+            "prompts": {}, "dependencies": [], "files": {},
+            "share": false, "validation": null, "description": null,
+        })
+    };
+    let mut fixture = Fixture::new();
+    fixture.make_sops_file(ALICE_FILE, &["api-token"]);
+    fixture.seed_generator("base", ALICE_FILE, &[], &password(32));
+    fixture.seed_generator(
+        "derived",
+        ALICE_FILE,
+        &[],
+        &json!({
+            "script": "printf 'from-%s' \"$(cat \"$in/base/base\")\" > \"$out/derived\"",
+            "network": false,
+            "runtimeInputs": ["coreutils"],
+            "prompts": {}, "dependencies": ["base"], "files": {},
+            "share": false, "validation": null, "description": null,
+        }),
+    );
+    fixture
+        .run(&["generate", "alice"])
+        .expect_success("the first mint");
+    let first = fixture.value(ALICE_FILE, "base");
+    assert_eq!(first.len(), 32);
+    assert_eq!(
+        fixture.value(ALICE_FILE, "derived"),
+        format!("from-{first}")
+    );
+
+    after(stamps_now());
+    fixture
+        .run(&["generate", "--regenerate", "--yes", "alice", "base"])
+        .expect_success("regenerating the typed value");
+    let second = fixture.value(ALICE_FILE, "base");
+    assert_ne!(second, first, "the regeneration kept the typed value");
+    assert_eq!(
+        fixture.value(ALICE_FILE, "derived"),
+        format!("from-{second}"),
+        "the regeneration did not carry its cascade"
+    );
+
+    fixture.declare_rotation("hourly", HOUR);
+    fixture.govern("alice", "base", "hourly", HOUR);
+    fixture.stamp("alice", "base", stamps_now().saturating_sub(2 * HOUR));
+    fixture
+        .run(&["rotate", "--due", "--yes"])
+        .expect_success("rotating the overdue typed value");
+    let third = fixture.value(ALICE_FILE, "base");
+    assert_ne!(third, second, "the rotation kept the overdue value");
+    assert_eq!(
+        fixture.value(ALICE_FILE, "derived"),
+        format!("from-{third}"),
+        "the rotation did not carry its cascade"
+    );
+    fixture
+        .run(&["check", "alice"])
+        .silent_about("minted by the generator on");
+
+    fixture.edit_generator("base", &password(40));
+    fixture
+        .run(&["check", "alice"])
+        .expect_refusal("a check over an edited option")
+        .says("flake.safix.users.alice holds 'base', minted by the generator on 'base'");
+}
+
 /// clan's wireguard keypair, ported: one generator, a private half that is
 /// encrypted and a public half stored in the clear.
 ///

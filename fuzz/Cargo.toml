@@ -1,0 +1,238 @@
+[package]
+name = "safix-fuzz"
+description = "libFuzzer targets over the oracles in safix_core::fuzzing, run on demand"
+version = "0.0.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+# A workspace of its own, so `libfuzzer-sys` never enters the shipped lock file.
+# The lint tables below are the root workspace's, and `safix-fuzz-lints` fails
+# when the two differ.
+[workspace]
+members = ["."]
+
+[dependencies]
+libfuzzer-sys = "0.4"
+safix-core = { path = "../crates/safix-core", version = "0.5.0" }
+
+[lints]
+workspace = true
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "deny"
+# Left off deliberately rather than by default. `Secret` has no `Debug`, and
+# turning this lint on would report that absence as a defect and invite someone
+# to close it by deriving one.
+missing_debug_implementations = "allow"
+# `cargo fuzz` sets this on every crate it builds; the oracles in
+# `safix_core::fuzzing` are compiled under it and under `test`, and nowhere
+# else.
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }
+
+[workspace.lints.rustdoc]
+broken_intra_doc_links = "deny"
+private_intra_doc_links = "deny"
+
+# The pedantic group, plus the constructions that can end a process while it
+# holds a decrypted value. A panic unwinds through the drop that zeroes the
+# buffer, and its message is somewhere a value could surface if a type ever grew
+# a rendering trait, so every failure here is a returned error instead — which is
+# also what makes the refusal model true for a library embedder and not only for
+# the command. Every relaxation of the group is listed here rather than as an
+# attribute at a call site.
+[workspace.lints.clippy]
+pedantic = { level = "deny", priority = -1 }
+
+arithmetic_side_effects = "deny"
+expect_used = "deny"
+indexing_slicing = "deny"
+panic = "deny"
+unwrap_used = "deny"
+
+# The one relaxation, and it is the technique rather than an exception to it.
+# `Secret`'s absent traits are asserted by `const` assertions over a
+# compile-time probe, which is exactly the shape this lint exists to report: an
+# assertion whose value is known at compile time. Here that is the point — the
+# assertion is meant to be evaluated by the compiler and to fail the build — so
+# the lint would fire on every one of the claims it is protecting.
+assertions_on_constants = "allow"
+
+[[bin]]
+name = "age_header"
+path = "fuzz_targets/age_header.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "base64"
+path = "fuzz_targets/base64.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ssh_tag"
+path = "fuzz_targets/ssh_tag.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mountinfo"
+path = "fuzz_targets/mountinfo.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "sops_metadata"
+path = "fuzz_targets/sops_metadata.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "stored_value"
+path = "fuzz_targets/stored_value.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "template"
+path = "fuzz_targets/template.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "runtime_dir"
+path = "fuzz_targets/runtime_dir.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "audience_record"
+path = "fuzz_targets/audience_record.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "stamp_record"
+path = "fuzz_targets/stamp_record.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "definition_record"
+path = "fuzz_targets/definition_record.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pass_body"
+path = "fuzz_targets/pass_body.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "gpg_listing"
+path = "fuzz_targets/gpg_listing.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "git_ident"
+path = "fuzz_targets/git_ident.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "secret_stream"
+path = "fuzz_targets/secret_stream.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "openssh_key"
+path = "fuzz_targets/openssh_key.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "der"
+path = "fuzz_targets/der.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "bech32"
+path = "fuzz_targets/bech32.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "declaration_file"
+path = "fuzz_targets/declaration_file.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "composed_template"
+path = "fuzz_targets/composed_template.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "dotenv_import"
+path = "fuzz_targets/dotenv_import.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "provider_frame"
+path = "fuzz_targets/provider_frame.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "provider_request"
+path = "fuzz_targets/provider_request.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "access_log"
+path = "fuzz_targets/access_log.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "reason_text"
+path = "fuzz_targets/reason_text.rs"
+test = false
+doc = false
+bench = false

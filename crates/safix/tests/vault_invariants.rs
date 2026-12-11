@@ -1,20 +1,17 @@
-//! What a declared vault must not disturb — design V3's touch points 6, 10
-//! and 14 that stay at `declaration_root` regardless of `vault_root` — held
-//! rather than assumed (task group 8).
+//! What a declared vault must not disturb — the sites that stay at
+//! `declaration_root` regardless of `vault_root` — held rather than assumed.
 //!
 //! Each test drives an actual command over a fixture where the two roots
 //! differ, rather than asserting on source text, so a future edit that moved
 //! one of these sites to `vault_root` fails here rather than passing
-//! silently. `list` and `adduser` are the two verbs reachable without group
-//! 6's cross-root commit ordering: neither writes anything at `vault_root`
+//! silently. `list` and `adduser` are the two verbs reachable without the
+//! cross-root commit ordering: neither writes anything at `vault_root`
 //! today, so a vault declared alongside them changes nothing about what they
 //! do, which is exactly the property under test.
 //!
-//! Full coverage of touch point 7 (`Git`'s commit driver) and touch point 11
-//! (the scratch sweep floor) for an operation whose commit lands at
-//! `vault_root` is wave two's to add once group 6 lands `set`'s cross-root
-//! commit: today nothing commits at `vault_root` yet for such a test to
-//! observe.
+//! Full coverage of `Git`'s commit driver and the scratch sweep floor for an
+//! operation whose commit lands at `vault_root` needs an operation that
+//! commits there, which `vault_commit_ordering.rs` drives through `enroll`.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -56,7 +53,7 @@ fn every_evaluation_targets_the_declaration_root_regardless_of_the_vault_root() 
 /// `user.email` of its own, so a commit that somehow read the vault's
 /// identity would fail to resolve one at all rather than read the fixture's
 /// name under a different root: this is the sharpest observable difference
-/// available without group 6's own commit landing at `vault_root`.
+/// available without a commit landing at `vault_root`.
 #[test]
 fn onboarding_commits_at_the_declaration_root_with_a_vault_declared() {
     let mut fixture = Fixture::new();

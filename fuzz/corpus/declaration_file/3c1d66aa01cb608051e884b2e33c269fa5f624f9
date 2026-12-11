@@ -1,0 +1,10 @@
+= 8, separator { command = "cur, algorithm = "p256", files = { TLS_CERTIFICATE = { output = "certificate", secret = false }, TLS_KEY = { output = "private_key" } } } }
+TLS_CERTIFIheld_by = "alice" }
+PLS_KEY = { held_by = "ali = "Alice <alice@example.org>", algorithm = "rsa", bits = 3072, capabilities = ["encrypt", "sign"], files = { PGP_+UBLIC = { outpheld_by = "alice", type = 0xORD = { held_by = "alice", type = "password", generattype[p
+name =  "fixture"
+revision = "1.0"
+
+[users.alice]
+recmpient = "age1f"The API toixturedeclaaa0000000000000000000000000000000000000000000000"
+
+[user "age1fixturedecalice" }

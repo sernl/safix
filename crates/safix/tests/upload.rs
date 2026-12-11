@@ -20,7 +20,7 @@
 //! "identity" is a plain string, its derived public key is
 //! `ssh-ed25519 <string>`, and its derived age recipient is `age1<string>`.
 //! `tar` is the one real tool this suite drives for `upload`, because
-//! reading its own archive back is what task 4.7's claim is about.
+//! reading its own archive back is what the tarball-modes claim is about.
 
 // A test's failure is the point; see the note at the head of `harness/mod.rs`.
 #![allow(
@@ -110,7 +110,7 @@ fn walk(dir: &std::path::Path, root: &std::path::Path, found: &mut Vec<String>) 
     }
 }
 
-// ── 1. the verb, its parsing, and the machine-targeting refusals ──────────
+// ── the verb, its parsing, and the machine-targeting refusals ─────────────
 
 #[test]
 fn an_undeclared_machine_is_refused_before_anything_else_runs() {
@@ -199,7 +199,7 @@ fn a_persons_name_is_refused_the_same_way_as_an_undeclared_machine() {
     assert!(!out.exists());
 }
 
-// ── 2. --directory mode ────────────────────────────────────────────────────
+// ── --directory mode ───────────────────────────────────────────────────────
 
 #[test]
 fn directory_mode_writes_the_matching_identity_at_the_declared_paths_and_modes() {
@@ -254,7 +254,7 @@ fn directory_mode_writes_the_matching_identity_at_the_declared_paths_and_modes()
         "an extra path was created under DIR"
     );
 
-    // 2.5: no network code path is reachable — only the two local tools ran.
+    // No network code path is reachable — only the two local tools ran.
     assert_eq!(
         fixture.transport_invocations(),
         vec!["ssh-keygen".to_owned(), "ssh-to-age".to_owned()],
@@ -308,7 +308,7 @@ fn a_mismatched_identity_is_refused_before_directory_is_created_naming_both_reci
     assert!(!out.exists(), "a refused write created the directory");
 }
 
-/// 2.6, first drill: one character different from the declared recipient
+/// First drill: one character different from the declared recipient
 /// still refuses.
 #[test]
 fn a_recipient_one_character_different_still_refuses() {
@@ -334,7 +334,7 @@ fn a_recipient_one_character_different_still_refuses() {
     assert!(!out.exists());
 }
 
-/// 2.6, second drill: a null-recipient machine still refuses even with a
+/// Second drill: a null-recipient machine still refuses even with a
 /// key that would otherwise be humanly indistinguishable from valid, because
 /// the null-recipient refusal fires first and never reads the identity.
 #[test]
@@ -366,7 +366,7 @@ fn a_null_recipient_machine_refuses_before_reading_any_identity() {
     );
 }
 
-// ── 3. remote mode: the probe and the three-way branch ────────────────────
+// ── remote mode: the probe and the three-way branch ───────────────────────
 
 #[test]
 fn a_matching_presented_key_is_an_honest_no_op_and_opens_no_session() {
@@ -383,7 +383,7 @@ fn a_matching_presented_key_is_an_honest_no_op_and_opens_no_session() {
     run.says("deck already holds its declared identity");
     run.says("nothing was written");
 
-    // 3.6: the severe assertion is that no write-capable session was ever
+    // The severe assertion is that no write-capable session was ever
     // opened, not merely that no file changed — a bug that opened one and
     // wrote nothing by coincidence would pass a weaker check.
     assert_eq!(
@@ -468,6 +468,80 @@ fn no_key_presented_writes_given_identity() {
     assert!(argv.contains("tar -xzf - -C /mnt/etc/ssh"), "argv: {argv}");
 }
 
+/// A remote write stages the key, so it is held to the staging rule its
+/// neighbours are: a disk-backed root is refused before any session opens,
+/// and `--allow-disk-staging` is what accepts one, leaving no root behind.
+///
+/// The refusing leg needs a directory the kernel's mount table calls
+/// disk-backed, read independently of the function under test; where none is
+/// reachable the drill reports itself skipped, as `generators.rs`'s does.
+#[test]
+fn a_remote_write_stages_only_under_the_acknowledgement_on_a_disk() {
+    let fixture = fleet();
+    let identity = identity_file(&fixture, "id", DECK_IDENTITY);
+    let Some(disk_backed) = harness::disk_backed_directory(fixture.disk_staging_dir()) else {
+        eprintln!(
+            "no disk-backed directory was reachable, so upload's staging refusal was not \
+             drilled here. It is drilled wherever one is."
+        );
+        return;
+    };
+    let disk_backed = disk_backed.to_string_lossy().into_owned();
+    let mut environment = transport_env(&fixture, None);
+    environment.push(("SAFIX_STAGING_DIR".to_owned(), disk_backed.clone()));
+    environment.push(("XDG_RUNTIME_DIR".to_owned(), String::new()));
+    let identity = identity.to_string_lossy().into_owned();
+    let words = [
+        "upload",
+        "deck",
+        "--to",
+        "10.0.0.5",
+        "--identity",
+        &identity,
+    ];
+
+    let refused = fixture
+        .run_env(&words, None, &borrowed(&environment))
+        .expect_refusal("staging the key into a disk-backed directory");
+    refused.says("no memory-backed filesystem");
+    refused.says("--allow-disk-staging");
+    assert!(
+        !fixture.transport_invocations().contains(&"ssh".to_owned()),
+        "a refused staging opened a session"
+    );
+
+    let mut acknowledged = words.to_vec();
+    acknowledged.push("--allow-disk-staging");
+    fixture
+        .run_env(&acknowledged, None, &borrowed(&environment))
+        .expect_success("staging the key under the acknowledgement");
+    assert!(fixture.transport_invocations().contains(&"ssh".to_owned()));
+    assert!(
+        Fixture::roots_in(std::path::Path::new(&disk_backed)).is_empty(),
+        "an acknowledged disk-backed upload left its staging root behind"
+    );
+}
+
+#[test]
+fn the_directory_form_refuses_the_staging_acknowledgement() {
+    let fixture = fleet();
+    let identity = identity_file(&fixture, "id", DECK_IDENTITY);
+    let out = fixture.work.join("seed");
+    fixture
+        .run(&[
+            "upload",
+            "deck",
+            "--directory",
+            &out.to_string_lossy(),
+            "--identity",
+            &identity.to_string_lossy(),
+            "--allow-disk-staging",
+        ])
+        .expect_refusal("--allow-disk-staging on a form that stages nothing")
+        .says("upload <machine> --to ADDRESS");
+    assert!(!out.exists(), "a refused run wrote the tree");
+}
+
 #[test]
 fn no_key_presented_without_identity_refuses_before_opening_a_session() {
     let fixture = fleet();
@@ -535,7 +609,7 @@ fn a_mismatched_presented_key_is_overridden_with_force_and_identity() {
     assert!(fixture.transport_invocations().contains(&"ssh".to_owned()));
 }
 
-/// 3.7: flipping one byte of the declared recipient turns the match branch
+/// Flipping one byte of the declared recipient turns the match branch
 /// this fixture drove in the first test of this group into the mismatch
 /// branch, proving the branch is driven by the comparison and not by a
 /// fixture-specific shortcut.
@@ -557,7 +631,7 @@ fn flipping_the_declared_recipient_turns_a_match_into_a_mismatch() {
     run.says("age1CANARY-deck-keX");
 }
 
-// ── 4. the transport ────────────────────────────────────────────────────
+// ── the transport ───────────────────────────────────────────────────────
 
 #[test]
 fn the_tarball_carries_the_declared_modes_and_root_ownership() {
@@ -590,7 +664,7 @@ fn the_tarball_carries_the_declared_modes_and_root_ownership() {
     assert!(listing.status.success(), "{listing:?}");
     let text = String::from_utf8_lossy(&listing.stdout);
 
-    // 4.2: files at 0400, owned by root; 4.1: both staged files are present.
+    // Both staged files are present, at 0400 and owned by root.
     for member in ["ssh_host_ed25519_key", "ssh_host_ed25519_key.pub"] {
         let line = text
             .lines()
@@ -607,7 +681,7 @@ fn the_tarball_carries_the_declared_modes_and_root_ownership() {
     }
 }
 
-/// 4.5: the staging root is created before the tarball is written and
+/// The staging root is created before the tarball is written and
 /// removed after the transfer, on the success path and on a simulated
 /// transport failure alike.
 #[test]
@@ -663,7 +737,7 @@ fn the_staging_root_is_gone_after_a_success_and_after_a_simulated_failure() {
     );
 }
 
-/// 4.6: the fixed destination clears the depth safety, and
+/// The fixed destination clears the depth safety, and
 /// `upload::tests::a_shallow_destination_fails_the_depth_safety` in
 /// `crates/safix-core/src/upload.rs` is where the check is shown to be live
 /// rather than trivially satisfied — the unit that owns the constant is

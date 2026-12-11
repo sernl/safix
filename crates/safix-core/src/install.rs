@@ -38,6 +38,18 @@
 //! already mounted is read from `/proc/self/mountinfo` as text. The workspace
 //! forbids unsafe code with no per-module exception, and a new syscall is
 //! exactly the occasion on which such a rule acquires its first one.
+//!
+//! # darwin
+//!
+//! The system store is a tmpfs there, mounted by the platform's own
+//! `mount_tmpfs` and recognised by `statfs`, which names a tmpfs by type and
+//! the path it is mounted on. Unlike linux's `noswap`, nothing keeps its pages
+//! out of the platform's swap files, which macOS encrypts; that difference is
+//! the documented weaker guarantee of the darwin store, not an omission here.
+//! Names are resolved in the local directory node, hooks go to launchd, and a
+//! reload hook is refused, launchd having no reload verb. Every platform tool
+//! is named by an absolute path on the sealed system volume, which is as fixed
+//! as a store path and is not something nixpkgs ships.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{DirBuilder, File, OpenOptions, Permissions};
@@ -52,7 +64,7 @@ use zeroize::Zeroizing;
 
 use crate::ciphertext::{self, Format, Identities, Source};
 use crate::error::{Error, Result};
-use crate::progress::{Progress, log, note};
+use crate::progress::{Progress, log};
 use crate::secret::Secret;
 
 /// The manifest schema version this binary reads.
@@ -87,9 +99,11 @@ pub const DRY_ACTIVATION: &str = "dry-activate";
 pub const RESTART_VIA_SYSTEMCTL: &str = "SOPS_RESTART_UNITS_VIA_SYSTEMCTL";
 
 /// Where an activation script expects to find the units to restart.
+#[cfg(not(target_os = "macos"))]
 const RESTART_LIST: &str = "/run/nixos/activation-restart-list";
 
 /// Where an activation script expects to find the units to reload.
+#[cfg(not(target_os = "macos"))]
 const RELOAD_LIST: &str = "/run/nixos/activation-reload-list";
 
 /// The mode every directory of the store is made at.
@@ -106,6 +120,64 @@ const KEYS_GROUP: &str = "keys";
 
 /// The group a host without a `keys` group falls back to.
 const FALLBACK_GROUP: &str = "nogroup";
+
+/// Where darwin's own tools live: the sealed system volume, which no
+/// activation and no `PATH` can change.
+#[cfg(target_os = "macos")]
+const DSCL: &str = "/usr/bin/dscl";
+
+/// darwin's tmpfs mount program, present since macOS 11.
+#[cfg(target_os = "macos")]
+const MOUNT_TMPFS: &str = "/sbin/mount_tmpfs";
+
+/// darwin's service manager client.
+#[cfg(target_os = "macos")]
+const LAUNCHCTL: &str = "/bin/launchctl";
+
+/// The filesystem type darwin's `statfs` reports for a tmpfs.
+#[cfg(any(target_os = "macos", test))]
+const DARWIN_STORE_FILESYSTEM: &[u8] = b"tmpfs";
+
+/// darwin's `MNT_IGNORE_OWNERSHIP` (`sys/mount.h`): a filesystem mounted
+/// with it presents every file as owned by whoever looks, which on a store of
+/// per-owner secrets is every secret readable by every user.
+#[cfg(any(target_os = "macos", test))]
+const DARWIN_IGNORE_OWNERSHIP: u32 = 0x0020_0000;
+
+/// The darwin store's size ceiling. A tmpfs takes memory as it is written,
+/// so this bounds a runaway rather than reserving anything.
+#[cfg(target_os = "macos")]
+const DARWIN_STORE_CEILING: &str = "128m";
+
+/// The two account databases an owner or a group name is resolved in.
+#[derive(Debug, Clone, Copy)]
+enum Accounts {
+    /// Users, for an owner.
+    Users,
+    /// Groups, for a group.
+    Groups,
+}
+
+impl Accounts {
+    /// The colon-separated file holding the database on linux.
+    #[cfg(not(target_os = "macos"))]
+    const fn file(self) -> &'static str {
+        match self {
+            Self::Users => "/etc/passwd",
+            Self::Groups => "/etc/group",
+        }
+    }
+
+    /// The directory-service record path prefix and the attribute holding
+    /// the identifier, on darwin.
+    #[cfg(any(target_os = "macos", test))]
+    const fn record(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Users => ("/Users", "UniqueID"),
+            Self::Groups => ("/Groups", "PrimaryGroupID"),
+        }
+    }
+}
 
 /// One entry of the resolved set, as the manifest carries it.
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -369,6 +441,8 @@ pub fn run(manifest_path: &Path, options: &Options, progress: &dyn Progress) -> 
     };
     validate_layout(&manifest, entries())?;
     validate_template_references(&manifest, &templates)?;
+    #[cfg(target_os = "macos")]
+    refuse_reload_hooks(entries())?;
     let mut resolved = validate(&manifest, options.ignore_passwd)?;
     resolved.extend(validate_entries(
         templates.iter().map(|(entry, _)| entry),
@@ -692,7 +766,7 @@ fn validate_template_references(
     Ok(())
 }
 
-fn render_template(content: &str, values: &BTreeMap<&str, Secret>) -> Result<Secret> {
+pub(crate) fn render_template(content: &str, values: &BTreeMap<&str, Secret>) -> Result<Secret> {
     let mut length = 0usize;
     visit_template(content, |reference, text| {
         let bytes = if reference {
@@ -764,7 +838,7 @@ fn validate_entries<'a>(
             }
             let uid = match &entry.owner {
                 None => entry.uid,
-                Some(owner) => identifier_of("/etc/passwd", owner).ok_or_else(|| {
+                Some(owner) => identifier_of(Accounts::Users, owner).ok_or_else(|| {
                     Error::ManifestOwnerUnknown {
                         name: entry.name.clone(),
                         owner: owner.clone(),
@@ -773,7 +847,7 @@ fn validate_entries<'a>(
             };
             let gid = match &entry.group {
                 None => entry.gid,
-                Some(group) => identifier_of("/etc/group", group).ok_or_else(|| {
+                Some(group) => identifier_of(Accounts::Groups, group).ok_or_else(|| {
                     Error::ManifestGroupUnknown {
                         name: entry.name.clone(),
                         group: group.clone(),
@@ -785,39 +859,99 @@ fn validate_entries<'a>(
         .collect()
 }
 
-/// The numeric identifier a name has in one of the two colon-separated
-/// databases, or the number the name already is.
+/// The numeric identifier a name has in one of the two account databases, or
+/// the number the name already is.
 ///
-/// The files are read directly rather than through the name-service switch,
-/// which is a deliberate limit and not an oversight: this runs during
+/// On linux the files are read directly rather than through the name-service
+/// switch, which is a deliberate limit and not an oversight: this runs during
 /// activation on a host whose users the same configuration declares, where the
 /// switch's other sources — a directory service reached over a network that is
-/// not up yet — are exactly the ones that cannot be consulted. The numeric
-/// fallback is what a manifest naming an identifier rather than a name gets,
-/// and it is checked first so that a host with no databases at all still
-/// installs entries whose ownership is stated numerically.
-fn identifier_of(database: &str, name: &str) -> Option<u32> {
+/// not up yet — are exactly the ones that cannot be consulted. darwin keeps its
+/// accounts in the local directory node rather than in `/etc/passwd`, and the
+/// same limit holds there by asking that node alone (`dscl .`), never the
+/// search path that reaches network directories. The numeric fallback is what
+/// a manifest naming an identifier rather than a name gets, and it is checked
+/// first so that a host with no databases at all still installs entries whose
+/// ownership is stated numerically.
+fn identifier_of(accounts: Accounts, name: &str) -> Option<u32> {
     if let Ok(numeric) = name.parse::<u32>() {
         return Some(numeric);
     }
-    let text = std::fs::read_to_string(database).ok()?;
+    named_identifier(accounts, name)
+}
+
+/// A name's identifier in the colon-separated file.
+#[cfg(not(target_os = "macos"))]
+fn named_identifier(accounts: Accounts, name: &str) -> Option<u32> {
+    let text = std::fs::read_to_string(accounts.file()).ok()?;
     text.lines().find_map(|line| {
         let mut fields = line.split(':');
         (fields.next()? == name).then(|| fields.nth(1)?.parse().ok())?
     })
 }
 
+/// A name's identifier in darwin's local directory node.
+///
+/// A name holding `/` would address another record than its own, and is not a
+/// name at all.
+#[cfg(target_os = "macos")]
+fn named_identifier(accounts: Accounts, name: &str) -> Option<u32> {
+    if name.is_empty() || name.contains('/') {
+        return None;
+    }
+    let (directory, attribute) = accounts.record();
+    let output = Command::new(DSCL)
+        .arg(".")
+        .arg("-read")
+        .arg(format!("{directory}/{name}"))
+        .arg(attribute)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    directory_identifier(&String::from_utf8_lossy(&output.stdout), attribute)
+}
+
+/// The identifier `dscl . -read <record> <attribute>` printed.
+///
+/// The value follows the attribute's colon on the same line, or, where `dscl`
+/// wraps it, on the next line indented. A value that is not an unsigned
+/// number — darwin's `nogroup` is `-1` — is no identifier.
+#[cfg(any(target_os = "macos", test))]
+fn directory_identifier(output: &str, attribute: &str) -> Option<u32> {
+    let mut lines = output.lines();
+    while let Some(line) = lines.next() {
+        let Some(rest) = line
+            .strip_prefix(attribute)
+            .and_then(|rest| rest.strip_prefix(':'))
+        else {
+            continue;
+        };
+        let value = if rest.trim().is_empty() {
+            lines.next()?
+        } else {
+            rest
+        };
+        return value.trim().parse().ok();
+    }
+    None
+}
+
 /// The gid of the group the store's directories belong to.
 ///
 /// `keys` where the host declares one, `nogroup` where it does not, and `0`
 /// under `--ignore-passwd` — which is what a nix build and the sandboxed
-/// coexistence check run as, neither having any group at all.
+/// coexistence check run as, neither having any group at all. A darwin host
+/// has neither group with a usable identifier and gets `0`, `wheel`.
 fn keys_group(ignore_passwd: bool) -> u32 {
     if ignore_passwd {
         return 0;
     }
-    identifier_of("/etc/group", KEYS_GROUP)
-        .or_else(|| identifier_of("/etc/group", FALLBACK_GROUP))
+    identifier_of(Accounts::Groups, KEYS_GROUP)
+        .or_else(|| identifier_of(Accounts::Groups, FALLBACK_GROUP))
         .unwrap_or(0)
 }
 
@@ -1232,10 +1366,12 @@ fn missing_key(entry: &ManifestSecret) -> Error {
 /// none of the privileges the three steps here need, and the installation it
 /// replaces did not have them either.
 ///
-/// `ramfs` by default and `tmpfs` with `noswap` when the consumer asked for
-/// one, falling back to `ramfs` where the kernel refuses `noswap` — the mount
-/// options are the point of the whole step, since a secret store that can be
-/// swapped out is a secret store on a disk.
+/// On linux, `ramfs` by default and `tmpfs` with `noswap` when the consumer
+/// asked for one, falling back to `ramfs` where the kernel refuses `noswap` —
+/// the mount options are the point of the whole step, since a secret store
+/// that can be swapped out is a secret store on a disk. On darwin, a tmpfs,
+/// whatever the manifest asks: the platform has nothing else that is memory
+/// and no way to keep a tmpfs out of its encrypted swap.
 ///
 /// # Errors
 ///
@@ -1265,12 +1401,25 @@ fn mount_store(
 
     let canonical =
         std::fs::canonicalize(mount_point).map_err(|cause| unwritable(mount_point, cause))?;
+    prepare_memory_store(manifest.use_tmpfs, mount_point, &canonical, progress)?;
+    own(mount_point, 0, keys_gid)
+}
+
+/// The linux store: reuse the mount the table shows at the point when it
+/// satisfies the request, and mount one otherwise.
+#[cfg(target_os = "linux")]
+fn prepare_memory_store(
+    use_tmpfs: bool,
+    mount_point: &Path,
+    canonical: &Path,
+    progress: &dyn Progress,
+) -> Result<()> {
     let mountinfo = read_mountinfo()?;
-    let current = mount_entry_at(&mountinfo, &canonical);
-    if !store_already_mounted(manifest.use_tmpfs, current.as_ref()) {
-        let mounted = mount_memory_backed(mount_point, manifest.use_tmpfs)?;
-        if manifest.use_tmpfs && mounted == "ramfs" {
-            note(
+    let current = mount_entry_at(&mountinfo, canonical);
+    if !store_already_mounted(use_tmpfs, current.as_ref()) {
+        let mounted = mount_memory_backed(mount_point, use_tmpfs)?;
+        if use_tmpfs && mounted == "ramfs" {
+            crate::progress::note(
                 progress,
                 &format!(
                     "safix: the kernel refused noswap for a tmpfs at {}, so ramfs was mounted instead",
@@ -1279,8 +1428,124 @@ fn mount_store(
             );
         }
     }
+    Ok(())
+}
 
-    own(mount_point, 0, keys_gid)
+/// The darwin store: reuse a tmpfs mounted at the point itself, mount one
+/// otherwise, and then measure that what is at the point is one.
+///
+/// The measurement after mounting is what makes `mount_tmpfs`'s exit status
+/// evidence rather than trust: nothing is written into the store until
+/// `statfs` names a tmpfs mounted at exactly this path. The mode is set after
+/// mounting because it is the new filesystem's root, not the directory it
+/// covers, that the store's entries live under.
+#[cfg(target_os = "macos")]
+fn prepare_memory_store(
+    _use_tmpfs: bool,
+    mount_point: &Path,
+    canonical: &Path,
+    _progress: &dyn Progress,
+) -> Result<()> {
+    if !darwin_store_at(mount_point, canonical)? {
+        let status = Command::new(MOUNT_TMPFS)
+            .arg("-o")
+            .arg("nodev,nosuid,noexec")
+            .arg("-s")
+            .arg(DARWIN_STORE_CEILING)
+            .arg(mount_point)
+            .stdin(Stdio::null())
+            .status()
+            .map_err(|cause| darwin_mount_failed(mount_point, cause))?;
+        if !status.success() {
+            return Err(darwin_mount_failed(
+                mount_point,
+                io::Error::other(format!("{MOUNT_TMPFS} exited with {status}")),
+            ));
+        }
+        if !darwin_store_at(mount_point, canonical)? {
+            return Err(darwin_mount_failed(
+                mount_point,
+                io::Error::other("no tmpfs is mounted at the point after mounting one"),
+            ));
+        }
+    }
+    make_directory(mount_point, DIRECTORY_MODE)
+}
+
+/// Whether a tmpfs honouring ownership is mounted at exactly this point, as
+/// `statfs` reports it.
+#[cfg(target_os = "macos")]
+fn darwin_store_at(mount_point: &Path, canonical: &Path) -> Result<bool> {
+    let answer = rustix::fs::statfs(mount_point).map_err(|cause| Error::FileUnreadable {
+        path: mount_point.display().to_string(),
+        cause: io::Error::from(cause),
+    })?;
+    Ok(darwin_store_reusable(
+        c_bytes(&answer.f_fstypename),
+        c_bytes(&answer.f_mntonname),
+        answer.f_flags,
+        canonical,
+    ))
+}
+
+/// A fixed-size C string field as its bytes, up to its terminator.
+#[cfg(target_os = "macos")]
+fn c_bytes(field: &[std::ffi::c_char]) -> impl Iterator<Item = u8> + '_ {
+    field
+        .iter()
+        .map(|character| {
+            let [byte] = character.to_ne_bytes();
+            byte
+        })
+        .take_while(|byte| *byte != 0)
+}
+
+/// The refusal a darwin store that could not be made carries.
+#[cfg(target_os = "macos")]
+fn darwin_mount_failed(mount_point: &Path, cause: io::Error) -> Error {
+    Error::InstallMountFailed {
+        path: mount_point.display().to_string(),
+        filesystem: "tmpfs".to_owned(),
+        cause,
+    }
+}
+
+/// Whether what `statfs` reported at the mount point is a darwin store.
+///
+/// The filesystem must be a tmpfs, the path it is mounted on must be the
+/// canonical mount point itself — `statfs` on a directory that is not a mount
+/// reports the filesystem containing it, mounted somewhere else — and it must
+/// honour ownership. Anything else is mounted over, and what it covers stays
+/// where it was, unreachable through the point, until it is unmounted or the
+/// machine restarts.
+#[cfg(any(target_os = "macos", test))]
+fn darwin_store_reusable(
+    filesystem: impl Iterator<Item = u8>,
+    mounted_on: impl Iterator<Item = u8>,
+    flags: u32,
+    canonical: &Path,
+) -> bool {
+    use std::os::unix::ffi::OsStrExt as _;
+
+    filesystem.eq(DARWIN_STORE_FILESYSTEM.iter().copied())
+        && mounted_on.eq(canonical.as_os_str().as_bytes().iter().copied())
+        && flags & DARWIN_IGNORE_OWNERSHIP == 0
+}
+
+/// The platforms with neither store: refused rather than installed onto a
+/// disk.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn prepare_memory_store(
+    use_tmpfs: bool,
+    mount_point: &Path,
+    _canonical: &Path,
+    _progress: &dyn Progress,
+) -> Result<()> {
+    Err(Error::InstallMountFailed {
+        path: mount_point.display().to_string(),
+        filesystem: (if use_tmpfs { "tmpfs" } else { "ramfs" }).to_owned(),
+        cause: io::Error::from(io::ErrorKind::Unsupported),
+    })
 }
 
 /// Where Linux lists the mounts of the calling process's namespace.
@@ -1297,25 +1562,16 @@ fn read_mountinfo() -> Result<String> {
     })
 }
 
-/// The platforms with no mount table; [`mount_memory_backed`] refuses there.
-#[cfg(not(target_os = "linux"))]
-#[expect(
-    clippy::unnecessary_wraps,
-    reason = "the signature matches the linux reader"
-)]
-fn read_mountinfo() -> Result<String> {
-    Ok(String::new())
-}
-
 /// One line of `/proc/self/mountinfo`, borrowed from the table.
+#[cfg(any(target_os = "linux", test))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct MountEntry<'table> {
+pub(crate) struct MountEntry<'table> {
     /// The mount point as the kernel writes it, with `\ooo` octal escapes.
-    mount_point: &'table str,
+    pub(crate) mount_point: &'table str,
     /// The filesystem type, the first field after the lone `-`.
-    filesystem: &'table str,
+    pub(crate) filesystem: &'table str,
     /// The super-block options, the third field after the lone `-`.
-    super_options: &'table str,
+    pub(crate) super_options: &'table str,
 }
 
 /// One mount table line, or none when it does not have the documented shape.
@@ -1323,7 +1579,8 @@ struct MountEntry<'table> {
 /// The mount point is field 5; the optional fields after the mount options run
 /// to a lone `-`, after which come the type, the source and the super-block
 /// options (proc(5)).
-fn parse_mount_entry(line: &str) -> Option<MountEntry<'_>> {
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn parse_mount_entry(line: &str) -> Option<MountEntry<'_>> {
     let mut fields = line.split(' ');
     let mount_point = fields.nth(4)?;
     let mut after = fields.skip_while(|field| *field != "-").skip(1);
@@ -1341,7 +1598,11 @@ fn parse_mount_entry(line: &str) -> Option<MountEntry<'_>> {
 ///
 /// The kernel lists a namespace's mounts in the order they were made, so of
 /// two stacked at one point the later line is the one the path reaches.
-fn mount_entry_at<'table>(mountinfo: &'table str, path: &Path) -> Option<MountEntry<'table>> {
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn mount_entry_at<'table>(
+    mountinfo: &'table str,
+    path: &Path,
+) -> Option<MountEntry<'table>> {
     use std::os::unix::ffi::OsStrExt as _;
 
     let wanted = path.as_os_str().as_bytes();
@@ -1356,7 +1617,8 @@ fn mount_entry_at<'table>(mountinfo: &'table str, path: &Path) -> Option<MountEn
 ///
 /// The kernel escapes space, tab, newline and backslash this way; a backslash
 /// not followed by three octal digits is kept as it is.
-fn unescape_octal(field: &str) -> impl Iterator<Item = u8> + '_ {
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn unescape_octal(field: &str) -> impl Iterator<Item = u8> + '_ {
     let mut pieces = field.split('\\');
     let first = pieces.next().unwrap_or_default();
     let escaped = pieces.map(|piece| {
@@ -1387,7 +1649,8 @@ fn unescape_octal(field: &str) -> impl Iterator<Item = u8> + '_ {
 /// unreachable, until reboot. So turning tmpfs on for a running host keeps the
 /// existing ramfs; turning it off mounts ramfs over the existing tmpfs; and a
 /// tmpfs store without `noswap` gets a `noswap` store over it.
-fn store_already_mounted(use_tmpfs: bool, entry: Option<&MountEntry<'_>>) -> bool {
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn store_already_mounted(use_tmpfs: bool, entry: Option<&MountEntry<'_>>) -> bool {
     entry.is_some_and(|entry| match entry.filesystem {
         "ramfs" => true,
         "tmpfs" => {
@@ -1402,10 +1665,6 @@ fn store_already_mounted(use_tmpfs: bool, entry: Option<&MountEntry<'_>>) -> boo
 }
 
 /// `mount(2)`, through a safe wrapper.
-///
-/// linux only, because the two filesystems are: a darwin host reaching here
-/// has no memory-backed mount to make and is told so rather than silently
-/// installing onto a disk.
 #[cfg(target_os = "linux")]
 fn mount_memory_backed(mount_point: &Path, use_tmpfs: bool) -> Result<&'static str> {
     use rustix::mount::{MountFlags, mount};
@@ -1413,16 +1672,6 @@ fn mount_memory_backed(mount_point: &Path, use_tmpfs: bool) -> Result<&'static s
     let flags = MountFlags::NODEV | MountFlags::NOSUID | MountFlags::NOEXEC;
     mount_attempts(mount_point, use_tmpfs, |filesystem, data| {
         mount(filesystem, mount_point, filesystem, flags, data)
-    })
-}
-
-/// The platforms with no memory-backed mount of either kind.
-#[cfg(not(target_os = "linux"))]
-fn mount_memory_backed(mount_point: &Path, use_tmpfs: bool) -> Result<&'static str> {
-    Err(Error::InstallMountFailed {
-        path: mount_point.display().to_string(),
-        filesystem: (if use_tmpfs { "tmpfs" } else { "ramfs" }).to_owned(),
-        cause: io::Error::from(io::ErrorKind::Unsupported),
     })
 }
 
@@ -1583,38 +1832,16 @@ fn units_of(
 /// Two mechanisms, selected by [`RESTART_VIA_SYSTEMCTL`] and nothing else: the
 /// unit sets it and the activation script does not, so the same code serves
 /// both registration paths.
+#[cfg(not(target_os = "macos"))]
 fn propagate(restart: &BTreeSet<String>, reload: &BTreeSet<String>, user_mode: bool) -> Result<()> {
     if restart.is_empty() && reload.is_empty() {
         return Ok(());
     }
     if user_mode || std::env::var_os(RESTART_VIA_SYSTEMCTL).is_some() {
-        for (verb, units) in [("restart", restart), ("reload", reload)] {
-            if units.is_empty() {
-                continue;
-            }
-            let mut command = Command::new(
-                std::env::var_os("SAFIX_SYSTEMCTL").unwrap_or_else(|| "systemctl".into()),
-            );
-            if user_mode {
-                command.arg("--user");
-            }
-            let status = command
-                .arg("--no-block")
-                .arg(verb)
-                .arg("--")
-                .args(units)
-                .stdin(Stdio::null())
-                .status()
-                .map_err(|cause| {
-                    layout_error(&format!("service manager could not run: {cause}"))
-                })?;
-            if !status.success() {
-                return Err(layout_error(
-                    "service manager refused a post-publication hook",
-                ));
-            }
-        }
-        return Ok(());
+        let systemctl = PathBuf::from(
+            std::env::var_os("SAFIX_SYSTEMCTL").unwrap_or_else(|| "systemctl".into()),
+        );
+        return systemctl_hooks(&systemctl, restart, reload, user_mode);
     }
 
     for (list, units) in [(RESTART_LIST, restart), (RELOAD_LIST, reload)] {
@@ -1636,6 +1863,151 @@ fn propagate(restart: &BTreeSet<String>, reload: &BTreeSet<String>, user_mode: b
         }
     }
     Ok(())
+}
+
+/// `systemctl --no-block restart` or `reload` for each unit, one unit to a
+/// run, in the user manager at user scope.
+///
+/// This runs after the new generation is published, so a failure cannot undo
+/// anything: every unit is still attempted, and one refusal names each unit
+/// that was not restarted or reloaded, with systemctl's exit status or the
+/// reason it could not be run at all, so an operator knows which units still
+/// hold old values. One unit to a run is what lets the refusal name the unit:
+/// systemctl's status for a run naming several does not say which one failed.
+///
+/// The program is handed in so that a test can stand a recording script in for
+/// systemd.
+#[cfg(any(not(target_os = "macos"), test))]
+fn systemctl_hooks(
+    systemctl: &Path,
+    restart: &BTreeSet<String>,
+    reload: &BTreeSet<String>,
+    user_mode: bool,
+) -> Result<()> {
+    let failed: Vec<String> = [("restart", restart), ("reload", reload)]
+        .into_iter()
+        .flat_map(|(verb, units)| units.iter().map(move |unit| (verb, unit)))
+        .filter_map(|(verb, unit)| {
+            let mut command = Command::new(systemctl);
+            if user_mode {
+                command.arg("--user");
+            }
+            match command
+                .arg("--no-block")
+                .arg(verb)
+                .arg("--")
+                .arg(unit)
+                .stdin(Stdio::null())
+                .status()
+            {
+                Ok(status) if status.success() => None,
+                Ok(status) => Some(format!("{verb} '{unit}' ({status})")),
+                Err(cause) => Some(format!(
+                    "{verb} '{unit}' ({} could not be run: {cause})",
+                    systemctl.display()
+                )),
+            }
+        })
+        .collect();
+    if failed.is_empty() {
+        return Ok(());
+    }
+    Err(hook_refusal(
+        "these units were not restarted or reloaded",
+        &failed,
+    ))
+}
+
+/// The one refusal for a post-publication hook that did not take, whatever the
+/// service manager: it says the new values are published, then names what was
+/// left on old values.
+fn hook_refusal(left: &str, failed: &[String]) -> Error {
+    layout_error(&format!(
+        "service manager refused a post-publication hook; the new values are published, and {left}: {}",
+        failed.join(", ")
+    ))
+}
+
+/// Restart the launchd jobs named, on darwin.
+///
+/// launchd has no reload: a manifest naming a reload hook is refused before
+/// anything is mounted ([`refuse_reload_hooks`]), and one reaching here is
+/// refused too rather than dropped.
+#[cfg(target_os = "macos")]
+fn propagate(restart: &BTreeSet<String>, reload: &BTreeSet<String>, user_mode: bool) -> Result<()> {
+    if !reload.is_empty() {
+        return Err(layout_error("launchd has no reload verb for a reload hook"));
+    }
+    kickstart(
+        Path::new(LAUNCHCTL),
+        restart,
+        user_mode,
+        rustix::process::getuid().as_raw(),
+    )
+}
+
+/// `launchctl kickstart -k` for each label, which stops a running job and
+/// starts it again.
+///
+/// This runs after the new generation is published, so a failure cannot undo
+/// anything: every label is still attempted, and one refusal names each label
+/// that was not restarted, with launchctl's exit status or the reason it could
+/// not be run at all, so an operator knows which jobs still hold old values.
+///
+/// The program is handed in so that a test can stand a recording script in for
+/// launchd on any platform.
+#[cfg(any(target_os = "macos", test))]
+fn kickstart(launchctl: &Path, labels: &BTreeSet<String>, user_mode: bool, uid: u32) -> Result<()> {
+    let failed: Vec<String> = labels
+        .iter()
+        .filter_map(|label| {
+            let target = launchd_target(user_mode, uid, label);
+            match Command::new(launchctl)
+                .arg("kickstart")
+                .arg("-k")
+                .arg(&target)
+                .stdin(Stdio::null())
+                .status()
+            {
+                Ok(status) if status.success() => None,
+                Ok(status) => Some(format!("'{target}' ({status})")),
+                Err(cause) => Some(format!(
+                    "'{target}' ({} could not be run: {cause})",
+                    launchctl.display()
+                )),
+            }
+        })
+        .collect();
+    if failed.is_empty() {
+        return Ok(());
+    }
+    Err(hook_refusal("these jobs were not restarted", &failed))
+}
+
+/// A label in the launchd domain the installation's scope belongs to: the
+/// system domain, or at user scope the user's gui domain, which is where
+/// home-manager loads its agents.
+#[cfg(any(target_os = "macos", test))]
+fn launchd_target(user_mode: bool, uid: u32, label: &str) -> String {
+    if user_mode {
+        format!("gui/{uid}/{label}")
+    } else {
+        format!("system/{label}")
+    }
+}
+
+/// Refuse a manifest naming a reload hook, before anything is mounted or
+/// decrypted, on a platform whose service manager has no reload.
+#[cfg(any(target_os = "macos", test))]
+fn refuse_reload_hooks<'a>(mut entries: impl Iterator<Item = &'a ManifestSecret>) -> Result<()> {
+    entries
+        .find(|entry| !entry.reload_units.is_empty())
+        .map_or(Ok(()), |entry| {
+            Err(layout_error(&format!(
+                "'{}' names reloadUnits, which launchd has no verb for; name its label in restartUnits instead",
+                entry.name
+            )))
+        })
 }
 
 /// Roll back unpublished generations and external symlink changes on ordinary errors.
@@ -2162,10 +2534,11 @@ mod tests {
         assert_eq!(refusal.code().as_str(), "safix::manifest_key_missing");
     }
 
-    /// Task 5.3's claim, as a compile-time fact rather than a sentence: the
-    /// extraction's result is the crate's own zeroizing type, which has no
-    /// `Display`, no `ToString` and no accessor returning its bytes, so a
-    /// caller cannot hold the plaintext as a `String` even carelessly.
+    /// The no-plaintext-string claim, as a compile-time fact rather than a
+    /// sentence: the extraction's result is the crate's own zeroizing type,
+    /// which has no `Display`, no `ToString` and no accessor returning its
+    /// bytes, so a caller cannot hold the plaintext as a `String` even
+    /// carelessly.
     #[test]
     fn the_extraction_returns_the_zeroizing_type_rather_than_a_string() {
         let document = document_of(&serde_json::json!({ "alice-alone": "a value" }));
@@ -2594,6 +2967,349 @@ mod tests {
                 super_options: "rw,mode=751",
             })
         );
+    }
+
+    // ── darwin, as far as linux can hold it ──
+
+    const DARWIN_POINT: &str = "/private/var/run/safix.d";
+
+    fn darwin_reused(filesystem: &str, mounted_on: &str, flags: u32) -> bool {
+        darwin_store_reusable(
+            filesystem.bytes(),
+            mounted_on.bytes(),
+            flags,
+            Path::new(DARWIN_POINT),
+        )
+    }
+
+    #[test]
+    fn a_tmpfs_mounted_at_the_point_is_a_darwin_store() {
+        assert!(darwin_reused("tmpfs", DARWIN_POINT, 0));
+    }
+
+    #[test]
+    fn the_volume_holding_an_unmounted_point_is_not_a_darwin_store() {
+        // `statfs` on a plain directory names the filesystem containing it,
+        // mounted elsewhere: the data volume, or a tmpfs another tool made.
+        assert!(!darwin_reused("apfs", "/System/Volumes/Data", 0));
+        assert!(
+            !darwin_reused("tmpfs", "/private/var/run", 0),
+            "a tmpfs containing the point is not a store at the point"
+        );
+    }
+
+    #[test]
+    fn a_disk_image_volume_at_the_point_is_not_a_darwin_store() {
+        // What an `hdiutil` RAM device formatted hfs or apfs reports, which is
+        // indistinguishable from a disk.
+        assert!(!darwin_reused("hfs", DARWIN_POINT, 0));
+        assert!(!darwin_reused("apfs", DARWIN_POINT, 0));
+    }
+
+    #[test]
+    fn a_darwin_store_that_ignores_ownership_is_mounted_over() {
+        assert!(!darwin_reused(
+            "tmpfs",
+            DARWIN_POINT,
+            DARWIN_IGNORE_OWNERSHIP
+        ));
+        assert!(
+            darwin_reused("tmpfs", DARWIN_POINT, 0x1c),
+            "nodev,nosuid,noexec"
+        );
+    }
+
+    #[test]
+    fn a_filesystem_name_is_compared_whole() {
+        assert!(!darwin_reused("tmpfsx", DARWIN_POINT, 0));
+        assert!(!darwin_reused("tmpfs", "/private/var/run/safix.d/1", 0));
+    }
+
+    #[test]
+    fn a_directory_identifier_is_read_on_its_line_or_the_next() {
+        let (_, uid) = Accounts::Users.record();
+        let (_, gid) = Accounts::Groups.record();
+        assert_eq!(directory_identifier("UniqueID: 501\n", uid), Some(501));
+        assert_eq!(
+            directory_identifier("PrimaryGroupID:\n 20\n", gid),
+            Some(20)
+        );
+        assert_eq!(
+            directory_identifier("RecordName: staff\nPrimaryGroupID: 20\n", gid),
+            Some(20)
+        );
+    }
+
+    #[test]
+    fn a_directory_answer_without_an_unsigned_identifier_is_none() {
+        let (_, uid) = Accounts::Users.record();
+        let (_, gid) = Accounts::Groups.record();
+        assert_eq!(directory_identifier("PrimaryGroupID: -1\n", gid), None);
+        assert_eq!(directory_identifier("No such key: UniqueID\n", uid), None);
+        assert_eq!(
+            directory_identifier("UniqueIDs: 7\n", uid),
+            None,
+            "an attribute is matched whole"
+        );
+        assert_eq!(directory_identifier("UniqueID:\n", uid), None);
+    }
+
+    /// A `/bin/sh` stand-in for a service manager client named `name`,
+    /// returned only once it can be executed.
+    ///
+    /// Writing a script holds a writable descriptor to it, and a test thread
+    /// forking at that moment carries a copy until its own exec; while any
+    /// copy is open, executing the script fails with `ETXTBSY`, which
+    /// `kickstart` and `systemctl_hooks` would report as a client that could
+    /// not be run. The script therefore opens with a probe guard, and is
+    /// executed with the probe set until the exec succeeds: once it has, no
+    /// writable copy is left and none can appear, because the descriptor that
+    /// could be copied is closed.
+    fn program_fixture(directory: &Path, name: &str, body: &str) -> PathBuf {
+        let program = directory.join(name);
+        std::fs::write(
+            &program,
+            format!("#!/bin/sh\n[ -z \"${{SAFIX_FIXTURE_PROBE:-}}\" ] || exit 0\n{body}"),
+        )
+        .expect("the fixture writes");
+        std::fs::set_permissions(&program, Permissions::from_mode(0o755))
+            .expect("the fixture chmods");
+        let probe = (0..400).find_map(|_| {
+            match Command::new(&program)
+                .env("SAFIX_FIXTURE_PROBE", "1")
+                .status()
+            {
+                Err(cause) if cause.kind() == std::io::ErrorKind::ExecutableFileBusy => {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                    None
+                }
+                other => Some(other),
+            }
+        });
+        let status = probe
+            .expect("the fixture stops being busy within two seconds")
+            .expect("the fixture can be executed");
+        assert!(status.success(), "the probe exits 0: {status}");
+        program
+    }
+
+    #[test]
+    fn every_systemctl_hook_runs_one_unit_to_a_run_in_the_scope_s_manager() {
+        let directory = scratch("systemctl");
+        let record = directory.join("argv");
+        let systemctl = program_fixture(
+            &directory,
+            "systemctl",
+            &format!(
+                "printf '%s ' \"$@\" >> '{}'\necho >> '{}'\n",
+                record.display(),
+                record.display()
+            ),
+        );
+        let restart = BTreeSet::from(["b.service".to_owned(), "a.service".to_owned()]);
+        let reload = BTreeSet::from(["c.service".to_owned()]);
+        systemctl_hooks(&systemctl, &restart, &reload, false)
+            .expect("the system manager runs them");
+        systemctl_hooks(&systemctl, &restart, &BTreeSet::new(), true)
+            .expect("the user manager runs them");
+        assert_eq!(
+            std::fs::read_to_string(&record)
+                .expect("the record reads")
+                .lines()
+                .collect::<Vec<_>>(),
+            [
+                "--no-block restart -- a.service ",
+                "--no-block restart -- b.service ",
+                "--no-block reload -- c.service ",
+                "--user --no-block restart -- a.service ",
+                "--user --no-block restart -- b.service ",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_refused_systemctl_hook_names_its_unit_and_the_rest_still_run() {
+        let directory = scratch("systemctl-refused");
+        let record = directory.join("argv");
+        let systemctl = program_fixture(
+            &directory,
+            "systemctl",
+            &format!(
+                "echo \"$2 $4\" >> '{}'\ncase \"$4\" in absent*) exit 5 ;; esac\n",
+                record.display()
+            ),
+        );
+        let restart = BTreeSet::from(["absent.service".to_owned(), "web.service".to_owned()]);
+        let reload = BTreeSet::from(["absent-too.service".to_owned(), "db.service".to_owned()]);
+        let refusal =
+            systemctl_hooks(&systemctl, &restart, &reload, false).expect_err("5 is a refusal");
+        let said = refusal.to_string();
+        assert!(said.contains("post-publication hook"), "{said}");
+        assert!(said.contains("the new values are published"), "{said}");
+        assert!(
+            said.contains("restart 'absent.service' (exit status: 5)"),
+            "{said}"
+        );
+        assert!(
+            said.contains("reload 'absent-too.service' (exit status: 5)"),
+            "{said}"
+        );
+        for done in ["web.service", "db.service"] {
+            assert!(
+                !said.contains(done),
+                "a unit that took is not named: {said}"
+            );
+        }
+        assert_eq!(
+            std::fs::read_to_string(&record).expect("the record reads"),
+            "restart absent.service\nrestart web.service\nreload absent-too.service\nreload db.service\n",
+            "every unit after the refused one is still attempted"
+        );
+    }
+
+    #[test]
+    fn a_systemctl_that_cannot_be_run_is_the_same_refusal_naming_every_unit() {
+        let directory = scratch("systemctl-unrunnable");
+        let systemctl = directory.join("absent");
+        let restart = BTreeSet::from(["web.service".to_owned()]);
+        let reload = BTreeSet::from(["db.service".to_owned()]);
+        let refusal =
+            systemctl_hooks(&systemctl, &restart, &reload, true).expect_err("nothing ran");
+        let said = refusal.to_string();
+        assert!(said.contains("post-publication hook"), "{said}");
+        assert!(said.contains("the new values are published"), "{said}");
+        for unit in ["restart 'web.service'", "reload 'db.service'"] {
+            assert!(said.contains(unit), "{unit} is named: {said}");
+        }
+        assert!(said.contains("could not be run"), "{said}");
+    }
+
+    #[test]
+    fn a_kickstart_names_the_label_in_the_scope_s_own_domain() {
+        let directory = scratch("kickstart");
+        let record = directory.join("argv");
+        let launchctl = program_fixture(
+            &directory,
+            "launchctl",
+            &format!(
+                "printf '%s ' \"$@\" >> '{}'\necho >> '{}'\n",
+                record.display(),
+                record.display()
+            ),
+        );
+
+        let labels: BTreeSet<String> = ["org.nixos.web", "org.nixos.db"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        kickstart(&launchctl, &labels, false, 0).expect("the system domain is kickstarted");
+        kickstart(&launchctl, &labels, true, 501).expect("the gui domain is kickstarted");
+
+        let said = std::fs::read_to_string(&record).expect("the record reads");
+        assert_eq!(
+            said.lines().collect::<Vec<_>>(),
+            [
+                "kickstart -k system/org.nixos.db ",
+                "kickstart -k system/org.nixos.web ",
+                "kickstart -k gui/501/org.nixos.db ",
+                "kickstart -k gui/501/org.nixos.web ",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_refused_kickstart_names_its_label_and_the_rest_still_run() {
+        let directory = scratch("kickstart-refused");
+        let record = directory.join("argv");
+        let launchctl = program_fixture(
+            &directory,
+            "launchctl",
+            &format!(
+                "echo \"$3\" >> '{}'\ncase \"$3\" in *absent) exit 113 ;; esac\n",
+                record.display()
+            ),
+        );
+        let labels = BTreeSet::from(["org.nixos.absent".to_owned(), "org.nixos.web".to_owned()]);
+        let refusal = kickstart(&launchctl, &labels, false, 0).expect_err("113 is a refusal");
+        let said = refusal.to_string();
+        assert!(said.contains("post-publication hook"), "{said}");
+        assert!(
+            said.contains("'system/org.nixos.absent' (exit status: 113)"),
+            "{said}"
+        );
+        assert!(
+            !said.contains("org.nixos.web"),
+            "a restarted job is not named: {said}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&record).expect("the record reads"),
+            "system/org.nixos.absent\nsystem/org.nixos.web\n",
+            "the job after the refused one is still restarted"
+        );
+    }
+
+    #[test]
+    fn a_launchctl_that_cannot_be_run_is_the_same_refusal_naming_every_label() {
+        let directory = scratch("kickstart-unrunnable");
+        let launchctl = directory.join("absent");
+        let labels = BTreeSet::from(["org.nixos.db".to_owned(), "org.nixos.web".to_owned()]);
+        let refusal = kickstart(&launchctl, &labels, true, 501).expect_err("nothing ran");
+        let said = refusal.to_string();
+        assert!(said.contains("post-publication hook"), "{said}");
+        assert!(said.contains("the new values are published"), "{said}");
+        for target in ["'gui/501/org.nixos.db'", "'gui/501/org.nixos.web'"] {
+            assert!(said.contains(target), "{target} is named: {said}");
+        }
+        assert!(said.contains("could not be run"), "{said}");
+    }
+
+    #[test]
+    fn a_reload_hook_is_refused_naming_its_entry() {
+        let plain = entry_named("plain", "plain");
+        let mut reloading = entry_named("reloading", "reloading");
+        reloading.reload_units = vec!["org.nixos.web".to_owned()];
+        refuse_reload_hooks([&plain].into_iter()).expect("no reload hook, no refusal");
+        let refusal = refuse_reload_hooks([&plain, &reloading].into_iter())
+            .expect_err("a reload hook is refused");
+        let said = refusal.to_string();
+        assert!(said.contains("'reloading'"), "the entry is named: {said}");
+        assert!(said.contains("restartUnits"), "the remedy is named: {said}");
+    }
+
+    // ── darwin, on darwin ──
+    //
+    // What only a darwin host can answer: that the `statfs` fields read are
+    // the ones the platform fills, and that the local directory node answers
+    // the way the parser expects. Run by the darwin build of `safix-rs-test`.
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_plain_directory_is_not_a_darwin_store_on_darwin() {
+        let directory = scratch("darwin-store");
+        let canonical = std::fs::canonicalize(&directory).expect("it canonicalizes");
+        assert!(
+            !darwin_store_at(&directory, &canonical).expect("statfs answers"),
+            "a directory on the data volume is not a store"
+        );
+        let root = rustix::fs::statfs("/").expect("statfs answers for /");
+        assert!(
+            c_bytes(&root.f_mntonname).eq(*b"/"),
+            "the mounted-on field is read up to its terminator"
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_local_directory_resolves_root_wheel_and_staff() {
+        assert_eq!(named_identifier(Accounts::Users, "root"), Some(0));
+        assert_eq!(named_identifier(Accounts::Groups, "wheel"), Some(0));
+        assert_eq!(named_identifier(Accounts::Groups, "staff"), Some(20));
+        assert_eq!(
+            named_identifier(Accounts::Users, "safix-no-such-user"),
+            None
+        );
+        assert_eq!(named_identifier(Accounts::Users, "../Groups/wheel"), None);
+        assert_eq!(keys_group(false), 0, "no keys group, and nogroup is -1");
     }
 
     /// A scratch directory of this module's own, removed by nothing: the tests

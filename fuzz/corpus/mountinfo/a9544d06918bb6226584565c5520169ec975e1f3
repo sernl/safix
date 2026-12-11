@@ -1,0 +1,5 @@
+22 22 1 0:21 / /proc rw,nosu/d shared:96 95 0:46 / /run/my\040store22 1 0:21 / /pr 0:46 / /run/my\040store rw - tmpfs none rw,noswap
+5 0:46 / /run/my\040store rw - tmpfs none rw
+
+
+p

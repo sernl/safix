@@ -1,0 +1,4 @@
+a:
+    age:
+  #      a:
+    age: !pa_aaa

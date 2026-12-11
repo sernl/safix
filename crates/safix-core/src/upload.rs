@@ -104,6 +104,9 @@ pub struct Options {
     /// Whether `--force` was given, which overrides only the presented-key
     /// mismatch branch of [`write_remote`].
     pub force: bool,
+    /// Whether `--allow-disk-staging` was given, which accepts a disk-backed
+    /// staging root for the tarball where no memory-backed one exists.
+    pub allow_disk_staging: bool,
 }
 
 /// Seed `machine`'s host identity, locally or over ssh, per `target`.
@@ -124,6 +127,11 @@ pub fn run(
     target: &Target,
     options: &Options,
 ) -> Result<()> {
+    workspace.require_nix(
+        "upload",
+        "machines are declared in nix only, and these declarations are a declaration file",
+        String::new(),
+    )?;
     let declared = resolve_machine(workspace, machine)?;
     match target {
         Target::Directory(directory) => {
@@ -142,14 +150,7 @@ pub fn run(
             );
             Ok(())
         }
-        Target::Remote(address) => write_remote(
-            progress,
-            address,
-            options.identity.as_deref(),
-            options.force,
-            machine,
-            &declared,
-        ),
+        Target::Remote(address) => write_remote(progress, address, options, machine, &declared),
     }
 }
 
@@ -186,9 +187,9 @@ fn resolve_machine(workspace: &Workspace, machine: &str) -> Result<String> {
 /// `--directory DIR`: write straight to a tree, touching no network.
 ///
 /// No [`Host`] is constructed on this path — the function takes no address
-/// and reaches no network-carrying subprocess — which is what makes task
-/// 2.5's claim a property of this function's own signature rather than of a
-/// runtime check.
+/// and reaches no network-carrying subprocess — which is what makes the
+/// no-network claim a property of this function's own signature rather than
+/// of a runtime check.
 ///
 /// # Errors
 ///
@@ -224,10 +225,10 @@ fn write_directory(directory: &Path, identity: &Path, machine: &str, declared: &
 
 /// `--to ADDRESS`: probe, then no-op, write, or refuse.
 ///
-/// The three-way branch D5 describes: a match reports and writes nothing,
-/// regardless of `--force`; an absent key requires `--identity` and
-/// proceeds; a mismatched key refuses by default and proceeds only with
-/// `--force` and a matching `--identity` together.
+/// The three-way branch: a match reports and writes nothing, regardless of
+/// `--force`; an absent key requires `--identity` and proceeds; a mismatched
+/// key refuses by default and proceeds only with `--force` and a matching
+/// `--identity` together.
 ///
 /// # Errors
 ///
@@ -237,11 +238,12 @@ fn write_directory(directory: &Path, identity: &Path, machine: &str, declared: &
 fn write_remote(
     progress: &dyn Progress,
     address: &str,
-    identity: Option<&Path>,
-    force: bool,
+    options: &Options,
     machine: &str,
     declared: &str,
 ) -> Result<()> {
+    let identity = options.identity.as_deref();
+    let force = options.force;
     let host = Host::new(address);
     match host.probe()? {
         Some(presented) if presented == declared => {
@@ -269,7 +271,14 @@ fn write_remote(
                 });
             }
             let identity = identity.ok_or(Error::UploadNeedsIdentity)?;
-            write_transport(progress, &host, identity, machine, declared)?;
+            write_transport(
+                progress,
+                &host,
+                identity,
+                machine,
+                declared,
+                options.allow_disk_staging,
+            )?;
             note(
                 progress,
                 "a changed host key was overridden rather than discovered absent.",
@@ -278,7 +287,14 @@ fn write_remote(
         }
         None => {
             let identity = identity.ok_or(Error::UploadNeedsIdentity)?;
-            write_transport(progress, &host, identity, machine, declared)
+            write_transport(
+                progress,
+                &host,
+                identity,
+                machine,
+                declared,
+                options.allow_disk_staging,
+            )
         }
     }
 }
@@ -295,6 +311,7 @@ fn write_transport(
     identity: &Path,
     machine: &str,
     declared: &str,
+    allow_disk_staging: bool,
 ) -> Result<()> {
     let public = public_half(identity)?;
     let recipient = age_recipient(&public)?;
@@ -307,13 +324,11 @@ fn write_transport(
         });
     }
 
-    // Not accepting disk-backed staging: this verb carries no acknowledgement
-    // flag of its own, so the memory-backed rule holds unconditionally.
-    let staging = Staging::establish(false)?;
+    let staging = Staging::establish(allow_disk_staging)?;
 
     let private = read_identity(identity)?;
     let key_path = staging.write(Path::new(KEY_NAME), &private)?;
-    // D2's mode, 0400: staging.write leaves 0600, which the local
+    // Mode 0400: staging.write leaves 0600, which the local
     // --directory tree keeps; the tarball this builds carries the narrower
     // mode clan's own transport uses.
     std::fs::set_permissions(&key_path, std::fs::Permissions::from_mode(0o400)).map_err(
@@ -354,7 +369,7 @@ fn read_identity(path: &Path) -> Result<Secret> {
 }
 
 /// The operator-named remote target, and the two subprocess calls that reach
-/// it: the probe (D5) and the wipe-then-extract write (D2).
+/// it: the probe and the wipe-then-extract write.
 ///
 /// Module-private, and constructed only by [`write_remote`] — nothing on
 /// [`write_directory`]'s path builds one, which is what makes "no network
@@ -637,7 +652,7 @@ fn offered_key(line: &str) -> Option<String> {
 }
 
 /// Build a gzip tarball of the two staged files at `destination`, stamping
-/// root ownership into the archive's own metadata (D2) — this process need
+/// root ownership into the archive's own metadata — this process need
 /// not run as root for that: `--owner`/`--group` override what the archive
 /// records, not what created it. Plain `tar` preserves the actual
 /// filesystem modes of what it archives, so the `0400`/`0700` split is
@@ -744,7 +759,7 @@ fn trimmed(complaint: &str) -> String {
 mod tests {
     use super::{Program, destination_is_safe, offered_key};
 
-    /// Task 5.1's positive enumeration: every external tool this module may
+    /// The positive enumeration: every external tool this module may
     /// spawn, and a live check that [`Program::command`] is the only place
     /// in this file constructing one — so a subprocess call added anywhere
     /// else in `upload.rs` is a spawn site this enumeration stops covering,
@@ -782,7 +797,7 @@ mod tests {
         assert!(destination_is_safe(super::REMOTE_DESTINATION));
     }
 
-    /// 4.6: the check is live rather than vacuously true — pointing it at a
+    /// The check is live rather than vacuously true — pointing it at a
     /// two-component path turns it red.
     #[test]
     fn a_shallow_destination_fails_the_depth_safety() {

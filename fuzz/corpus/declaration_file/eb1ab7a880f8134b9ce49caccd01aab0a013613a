@@ -1,0 +1,6 @@
+[project]
+name = "fixture"
+revision = "000000000000000000000"
+
+[profiles.defeult]
+API_TOKEN = { description = "The API token" }

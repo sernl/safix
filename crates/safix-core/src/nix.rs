@@ -76,9 +76,40 @@ pub enum Attribute {
     /// The vault's disposable creation rules, or null when no vault is
     /// declared.
     VaultCreationRulesText,
+    /// What each declaration of a declaration file promises its consumer, per
+    /// profile; empty when the declarations are not a declaration file.
+    Contract,
+    /// How strictly the repository requires a reason before a value is
+    /// revealed: `never`, `agents` or `always`.
+    RequireReason,
 }
 
 impl Attribute {
+    /// Every attribute, in declaration order.
+    pub const ALL: [Self; 21] = [
+        Self::Placements,
+        Self::Audiences,
+        Self::GovernedFiles,
+        Self::Recipients,
+        Self::Delegation,
+        Self::PolicyText,
+        Self::GeneratorPlan,
+        Self::NameRegex,
+        Self::Bridge,
+        Self::Keepassxc,
+        Self::Pass,
+        Self::Bitwarden,
+        Self::OnePassword,
+        Self::OnboardingHook,
+        Self::EnrollHook,
+        Self::Subjects,
+        Self::Rotation,
+        Self::VaultDeclared,
+        Self::VaultCreationRulesText,
+        Self::Contract,
+        Self::RequireReason,
+    ];
+
     /// The attribute path under the flake, as `nix eval` takes it.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -102,6 +133,8 @@ impl Attribute {
             Self::Rotation => "safix.lib.rotation",
             Self::VaultDeclared => "safix.lib.vaultDeclared",
             Self::VaultCreationRulesText => "safix.lib.vaultCreationRulesText",
+            Self::Contract => "safix.lib.contract",
+            Self::RequireReason => "safix.lib.requireReason",
         }
     }
 
@@ -128,12 +161,14 @@ impl Attribute {
             Self::Rotation => "flake.safix.lib.rotation",
             Self::VaultDeclared => "flake.safix.lib.vaultDeclared",
             Self::VaultCreationRulesText => "flake.safix.lib.vaultCreationRulesText",
+            Self::Contract => "flake.safix.lib.contract",
+            Self::RequireReason => "flake.safix.requireReason",
         }
     }
 }
 
 /// One node of a flake's lock file, as `nix flake metadata --json` prints it
-/// under `.locks.nodes` — read for design V6's lock-bump disclosure alone.
+/// under `.locks.nodes` — read for the lock-bump disclosure alone.
 ///
 /// The root node carries no `locked` field at all, which is exactly the case
 /// this makes representable rather than refusing to parse: [`FlakeMetadata::nodes`]
@@ -152,13 +187,13 @@ pub(crate) struct LockedSource {
     /// `file://` reference, absent for anything fetched over the network.
     pub(crate) path: Option<String>,
     /// The NAR hash of the content this input resolved to. Every locked
-    /// input carries one, which is what makes it the fallback design V6
-    /// names when [`LockedSource::path`] cannot settle the question.
+    /// input carries one, which is what makes it the fallback when
+    /// [`LockedSource::path`] cannot settle the question.
     #[serde(rename = "narHash")]
     pub(crate) nar_hash: Option<String>,
 }
 
-/// A flake's lock file, read for design V6's lock-bump disclosure alone:
+/// A flake's lock file, read for the lock-bump disclosure alone:
 /// `.locks.nodes` rather than a `flake.safix.lib` attribute, which is why
 /// [`Nix::flake_metadata`] is a separate subprocess call from
 /// [`Nix::eval_json`] rather than a new [`Attribute`].
@@ -205,6 +240,10 @@ pub struct Nix {
     /// `--inputs-from`, so a declared reference with no `--entry` is ignored
     /// rather than consulted.
     nixpkgs: Option<String>,
+    /// Whether an evaluation's standard error is discarded rather than
+    /// inherited. Set by a caller drawing on an interactive line, where nix's
+    /// diagnosis would land in the middle of what the operator is typing.
+    quiet: bool,
 }
 
 impl Default for Nix {
@@ -223,6 +262,7 @@ impl Nix {
                 .map_or_else(|| PathBuf::from("nix"), PathBuf::from),
             entry: std::env::var_os("SAFIX_ENTRY").map(PathBuf::from),
             nixpkgs: std::env::var("SAFIX_NIXPKGS").ok(),
+            quiet: false,
         }
     }
 
@@ -245,6 +285,19 @@ impl Nix {
     pub fn with_nixpkgs(mut self, nixpkgs: String) -> Self {
         self.nixpkgs = Some(nixpkgs);
         self
+    }
+
+    /// Discard every evaluation's standard error.
+    #[must_use]
+    pub fn quiet(mut self) -> Self {
+        self.quiet = true;
+        self
+    }
+
+    /// The program evaluations run, as `SAFIX_NIX` or the default named it.
+    #[must_use]
+    pub fn program(&self) -> &Path {
+        &self.program
     }
 
     /// Whether `--entry` or `SAFIX_ENTRY` named a plain file to evaluate.
@@ -443,7 +496,7 @@ impl Nix {
             .is_ok_and(|status| status.success())
     }
 
-    /// The flake metadata at `declaration_root`, read for design V6's
+    /// The flake metadata at `declaration_root`, read for the
     /// lock-bump disclosure alone — `.locks.nodes` rather than a
     /// `flake.safix.lib` attribute, so a plain `nix flake metadata` call
     /// rather than [`Nix::eval_json`]'s attribute machinery.
@@ -471,7 +524,7 @@ impl Nix {
     }
 
     /// The NAR hash of a path on disk, as `nix hash path` computes it by
-    /// default — the fallback design V6 names when no lock node's own
+    /// default — the fallback when no lock node's own
     /// recorded path settles the lock-bump disclosure's match.
     ///
     /// `None` for the same reasons [`Nix::flake_metadata`] answers `None`.
@@ -493,16 +546,21 @@ impl Nix {
             .map(|text| text.trim().to_owned())
     }
 
-    /// Standard error is inherited: nix's own diagnosis of a broken
-    /// declaration is the useful half of the failure, and a refusal of ours
-    /// that swallowed it would leave the operator with "could not evaluate".
+    /// Standard error is inherited unless [`Nix::quiet`] was asked for: nix's
+    /// own diagnosis of a broken declaration is the useful half of the
+    /// failure, and a refusal of ours that swallowed it would leave the
+    /// operator with "could not evaluate".
     fn eval(&self, root: &Path, attribute: Attribute, format: &str) -> Result<Vec<u8>> {
         let output = Command::new(&self.program)
             .arg("eval")
             .arg(format)
             .args(self.target(root, attribute))
             .stdin(Stdio::null())
-            .stderr(Stdio::inherit())
+            .stderr(if self.quiet {
+                Stdio::null()
+            } else {
+                Stdio::inherit()
+            })
             .output()
             .map_err(|cause| Error::NixEvalFailed {
                 attribute: attribute.declared_as(),
@@ -525,7 +583,7 @@ impl Nix {
 mod tests {
     use super::*;
 
-    /// D4: `--entry` changes only how the target is built, never the twelve
+    /// `--entry` changes only how the target is built, never the twelve
     /// attribute spellings — [`Attribute::as_str`] supplies the identical
     /// string either way.
     #[test]
@@ -547,6 +605,7 @@ mod tests {
             program: PathBuf::from("nix"),
             entry: None,
             nixpkgs: None,
+            quiet: false,
         };
         assert_eq!(
             nix.target(Path::new("/repo"), Attribute::GeneratorPlan),
@@ -566,20 +625,23 @@ mod tests {
             program: PathBuf::from("nix"),
             entry: Some(PathBuf::from("/env/entry.nix")),
             nixpkgs: None,
+            quiet: false,
         }
         .with_entry(PathBuf::from("/cli/entry.nix"));
         assert_eq!(nix.entry(), Some(Path::new("/cli/entry.nix")));
     }
 
-    /// D5's other half: `shell()` resolves directly against the declared
-    /// reference only when both `entry` and `nixpkgs` are set; `nixpkgs` alone
-    /// is ignored, which is `generate`'s "flake mode is unaffected" scenario.
+    /// The other half of `generate`'s flakeless refusal: `shell()` resolves
+    /// directly against the declared reference only when both `entry` and
+    /// `nixpkgs` are set; `nixpkgs` alone is ignored, which is `generate`'s
+    /// "flake mode is unaffected" scenario.
     #[test]
     fn shell_ignores_a_declared_nixpkgs_reference_without_entry() {
         let nix = Nix {
             program: PathBuf::from("nix"),
             entry: None,
             nixpkgs: Some("github:example/nixpkgs".to_owned()),
+            quiet: false,
         };
         let command = nix.shell(Path::new("/repo"), &["coreutils"]);
         let rendered = format!("{command:?}");
@@ -594,6 +656,7 @@ mod tests {
             program: PathBuf::from("nix"),
             entry: Some(PathBuf::from("/fixture/entry.nix")),
             nixpkgs: Some("github:example/nixpkgs".to_owned()),
+            quiet: false,
         };
         let command = nix.shell(Path::new("/repo"), &["coreutils"]);
         let rendered = format!("{command:?}");

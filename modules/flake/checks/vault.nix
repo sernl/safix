@@ -1,7 +1,7 @@
 # Holds the secrets-vault capability: the `flake.safix.vault` option, its
 # naming-key refusals, the root flip, `vaultDeclared`, the opaque physical
-# layout groups 4 and 10.1 add to `placementsIn`, and the disposable vault
-# creation-rules rendering groups 5.2-5.3 add to `policy.nix`.
+# layout `placementsIn` emits in vault mode, and the disposable vault
+# creation-rules rendering `policy.nix` adds.
 #
 # ── one fixture, three registries ──
 # One fleet — alice, bob, carol, and the machine `deck` alice owns — carries a
@@ -17,7 +17,7 @@
 # ── the oracle ──
 # Every expected opaque value below is derived from `noVault`'s own readable
 # output — `noVault.placements.<u>.<n>.file` *is* `audienceFileOf audience`,
-# by the readable-mode identity groups 1 and 4 hold — fed through
+# by the readable-mode identity — fed through
 # `resolve.opaqueOf`/`secretsFileOf`/`publicFileOfVault`, imported directly
 # rather than read back off `withVault`. That is what makes the comparison a
 # check on wiring — did the right call site apply the right tag to the right
@@ -25,43 +25,43 @@
 # formula, which nothing here disputes.
 #
 # ── severity, proven by perturbation ──
-# 1.9: reverting the root flip in `default.nix`'s `bound` (`root = self;`
+# Reverting the root flip in `default.nix`'s `bound` (`root = self;`
 # unconditionally) while leaving `vaultDeclared` computed from `cfg.vault`
 # turns `rootFlip.withVault` red — `sopsFile` keeps joining against the
 # declaration root — while `vaultDeclared.withVault` stays `true`, which is
 # the evidence the two are held independently rather than one standing in
 # for the other. Verified by patching a scratch copy and re-evaluating.
-# 1.10: dropping any one of `vaultViolations`' three clauses from
+# Dropping any one of `vaultViolations`' three clauses from
 # `resolve.nix` turns exactly the corresponding case in `namingKeyRefusals`
 # green (no message) and leaves the other two red as before — verified by
 # dropping the short-key clause and observing `shortKey` alone go silent.
-# 4.10: `opaqueOf`'s four tags are load-bearing rather than decorative —
+# `opaqueOf`'s four tags keep apart what would otherwise collide —
 # collapsing two of its four call sites onto one tag makes a public output
 # and a ciphertext file that happen to share one readable identity hash to
 # the same string; the real function's distinct tags keep them apart.
 # Verified directly against `builtins.hashString` with the tags collapsed.
-# 4.9, as stated in `tasks.md`, does not reproduce against this
-# implementation: the task predicts that reverting `materializeFor`'s
-# unconditional `key` emission (line ~2384, kept as written) while leaving
-# `opaqueKeyOf` routing in place turns `consumptionResolves` red for an
-# entry with no declared `sopsKey`. It does not, because `forUser` (not one
-# of the two sites `tasks.md` names) was also changed to set `sopsKey`
+# One predicted drill does not reproduce against this implementation:
+# reverting `materializeFor`'s unconditional `key` emission (line ~2384, kept
+# as written) while leaving `opaqueKeyOf` routing in place was expected to
+# turn `consumptionResolves` red for an entry with no declared `sopsKey`. It
+# does not, because `forUser` (not one of the two sites the prediction names)
+# was also changed to set `sopsKey`
 # unconditionally in vault mode — required so a user-scope activation can
 # find the opaque key `placementsIn` wrote into the document at all, not
 # only to preserve opacity for an undeclared key. That addition already
 # guarantees `secret.sopsKey` is non-null in vault mode, so
 # `materializeFor`'s own guard is redundant in this implementation; it is
-# kept as the second, independent guarantee the task asks for rather than
+# kept as the second, independent guarantee rather than
 # removed, on the same "belt and braces" reasoning `scratch.rs`'s own two
 # sweep mechanisms use. Verified by reverting only the `materializeFor`
 # guard against a scratch copy and observing `consumptionResolves` stay
 # green.
-# 7.12: the four root-relative hash inputs are independently held. Reverting
+# The four root-relative hash inputs are independently held. Reverting
 # `secretsFileOf`'s input to the root-prefixed path while leaving the other
 # three relative turns `renamedRootsResolveIdentically.<n>.file` `false` for
 # every name and leaves `.key`, `.public` and `.definitionRecord` `true`, and
 # reddens `opaque.<n>.file` alongside. Verified against a scratch copy.
-# 7.13: with the hash input root-relative, `opaqueOf`'s four tags are the only
+# With the hash input root-relative, `opaqueOf`'s four tags are the only
 # separator left. Collapsing `"public"` onto `"secrets"` inside `opaqueOf`
 # itself turns `tagsAreTheOnlySeparator` `false`; verified against a scratch
 # copy. Note that `leakedFragments` stays `[ ]` under that perturbation — a
@@ -237,7 +237,7 @@
           resolve.opaqueOf namingKey tag (relative storage.generatorRecords agedNoVault.audienceRecord)
         }";
 
-      # 1.6's own claim, over `sopsFile` itself rather than the
+      # The root flip's own claim, over `sopsFile` itself rather than the
       # root-independent `placements.*.file` — `resolveSet` is what
       # `selectFor` returns once `root` is joined in. `toString` avoids
       # forcing a store copy of a `path` value that is never meant to exist.
@@ -261,7 +261,7 @@
 
       # The readable record path, read off the no-vault projection — which is
       # now where it comes from: `placementsIn` emits `definitionRecord`
-      # unconditionally (design S8), so the readable form is no longer
+      # unconditionally, so the readable form is no longer
       # reconstructed here from `shared`/`owner`.
       logicalRecordOf = name: noVault.placements.alice.${name}.definitionRecord;
 
@@ -271,8 +271,9 @@
       logicalStampOf = name: noVault.placements.alice.${name}.stampRecord;
 
       # Every opaque name hashes its readable identity *relative to the root it
-      # sits under* (design S5), so `relativeTo` appears here exactly as it does
-      # in the resolver. The `secrets/`, `public/` and `state/` joins stay
+      # sits under*, so renaming a root renames no vault file, and `relativeTo`
+      # appears here exactly as it does in the resolver. The `secrets/`,
+      # `public/` and `state/` joins stay
       # literal: those are the vault's own flat buckets, not `storage.*`.
       relative = root: resolve.relativeTo root;
       storage = resolve.defaultStorage;
@@ -341,7 +342,7 @@
         fragment: lib.any (s: lib.hasInfix fragment s) opaqueStrings
       ) readableFragments;
 
-      # ── 5.2/5.3: the disposable creation-rules rendering ──
+      # ── the disposable creation-rules rendering ──
       rulesLines = lib.splitString "\n" withVault.vaultCreationRulesText;
       pathRegexLines = lib.filter (l: lib.hasPrefix "  - path_regex: " l) rulesLines;
       renderedRegexes = map (l: lib.removePrefix "  - path_regex: " l) pathRegexLines;
@@ -400,7 +401,7 @@
       structural = mkStructuralCheck {
         name = "safix-vault";
         actual = {
-          # 1.6/4.8 — no vault declared resolves exactly today's readable
+          # No vault declared resolves exactly today's readable
           # formula: independently recomputed via `audienceFileOf`/
           # `publicFileOf` rather than trusted from `placementsIn`'s own
           # output, so a routing bug on the readable side would show up
@@ -414,7 +415,7 @@
               noVault.placements.alice.wg-public.public == resolve.publicFileOf storage [ "alice" ] "wg-public";
 
             # `definitionRecord` and `stampRecord` part company with the other
-            # three here: both are emitted on every placement (design S8), so
+            # three here: both are emitted on every placement, so
             # readable mode carries the readable paths rather than `null`, while
             # the `logical*` fields stay vault-only because outside vault mode
             # the emitted name *is* the readable one.
@@ -433,7 +434,7 @@
             };
           };
 
-          # 1.6 — the root itself flips: `sopsFile` joins against `self`
+          # The root itself flips: `sopsFile` joins against `self`
           # with no vault declared and against `flake.safix.vault.root`
           # with one, and never the other way around.
           rootFlip = {
@@ -443,13 +444,13 @@
               soloSopsFile withVault == "${toString vaultRootPath}/${expectedOpaqueFile "solo-token"}";
           };
 
-          # 1.7 — vaultDeclared
+          # vaultDeclared
           vaultDeclared = {
             noVault = noVault.vaultDeclared;
             withVault = withVault.vaultDeclared;
           };
 
-          # 1.8 — the three naming-key refusals, and the well-formed accept
+          # The three naming-key refusals, and the well-formed accept
           namingKeyRefusals = {
             noKey = hasMessage withNoKey "namingKey is not set";
             shortKey = hasMessage withShortKey "short of the 64 lowercase hexadecimal";
@@ -457,7 +458,7 @@
             wellFormedAccepted = withVault.violations;
           };
 
-          # 4.6/10.1/12.2 — every vault-rooted name is opaque, agrees with
+          # Every vault-rooted name is opaque, agrees with
           # `opaqueOf` applied to the readable identity, and names nothing
           # readable. `team-secret`'s file is the "multi-member audience in
           # vault mode" scenario 12.2 names: three elements, one of them a
@@ -519,7 +520,7 @@
             };
           };
 
-          # 4.7 — `placementsIn`'s key and `selectFor.forMachine`'s
+          # `placementsIn`'s key and `selectFor.forMachine`'s
           # independently recomputed `sopsKey` agree bit for bit for the
           # entry that resolves at both scopes: alice's own placement of
           # `team-secret`, and the machine `deck`'s grant of the same name.
@@ -531,7 +532,7 @@
               scope = "system";
             } { }).team-secret.key;
 
-          # 12.1 — installation and consumption resolve under vault mode at
+          # Installation and consumption resolve under vault mode at
           # both scopes: the shape `materializeFor` hands a home-manager or
           # NixOS profile — `mode`, `sopsFile`, `key` — is present and the
           # key is the same opaque value `placements` carries, for a
@@ -555,14 +556,14 @@
               } { }).team-secret.key == expectedOpaqueKey "team-secret";
           };
 
-          # 12.3 — a vault-mode public leaf is a single opaque file, not a
+          # A vault-mode public leaf is a single opaque file, not a
           # `<name>/value` directory, and the vault's own top-level buckets
           # stay disjoint the way `public-outputs`' unamended requirement
           # already holds.
           #
           # This is a property of the vault's three literal buckets
           # (`secrets/`, `public/`, `state/`), which stay literal at the vault
-          # root (design S6). It is not the declaration-side disjointness:
+          # root. It is not the declaration-side disjointness:
           # that one is now a property of three values a consumer names, and
           # `resolve.storageViolations` refuses it at evaluation for every
           # configuration rather than asserting it of three constants.
@@ -571,7 +572,7 @@
             !(lib.hasPrefix "secrets/" withVault.placements.alice.wg-public.public)
             && !(lib.hasPrefix "public/" withVault.placements.alice.solo-token.file);
 
-          # 7.10 — renaming all three storage roots changes no vault-rooted
+          # Renaming all three storage roots changes no vault-rooted
           # name. This is the whole point of making the hash input
           # root-relative, and the one assertion a missed `relativeTo` fails:
           # every opaque file, in-document key, public leaf, definition record
@@ -603,7 +604,7 @@
             stamp = withVaultRenamed.placements.alice.solo-token.logicalStamp;
           };
 
-          # 7.11 — the five tags are the only separator now. While the full
+          # The five tags are the only separator now. While the full
           # path was hashed, the roots kept the uses apart on their own; with
           # the input root-relative, two roots' relative names can coincide
           # exactly, and only the tag distinguishes them. Asserted by feeding
@@ -622,14 +623,14 @@
             in
             builtins.length (lib.unique hashes) == 5;
 
-          # 12.4 — a vault does not move the committed policy: the text
+          # A vault does not move the committed policy: the text
           # `.sops.yaml` is rendered from is identical whether or not a
           # vault is declared, and the vault-mode rendering is a separate
           # attribute entirely.
           committedPolicyUnmoved = withVault.policyText == noVault.policyText;
           noVaultHasNoRulesText = noVault.vaultCreationRulesText;
 
-          # 5.2/5.3/12.5 — the rendered rules: no header, no `keys:` block,
+          # The rendered rules: no header, no `keys:` block,
           # every `path_regex` a literal anchored opaque filename matching
           # `secretsFileOf` bit for bit, no wildcard character among them.
           rules = {

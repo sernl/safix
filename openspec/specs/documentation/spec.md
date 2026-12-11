@@ -54,7 +54,7 @@ The README SHALL NOT name any check of this repository's own suite.
 - **THEN** naming that function is not a violation of this requirement
 - **AND** the distinction is that a consumer calls it, where a check of this repository is something only a contributor runs
 
-### Requirement: The prose is plain, and each load-bearing rule is stated once
+### Requirement: The prose is plain, and each rule the model rests on is stated once
 
 No sentence in the README or in `docs/` SHALL exceed forty words.
 Each rule the model rests on SHALL be stated in exactly one place, with every later mention naming that place rather than restating the rule.
@@ -159,7 +159,7 @@ Every fenced code block in the README that shows nix SHALL name the file, or the
 
 ### Requirement: The docs tree follows Diátaxis and the flake-parts route is documented as supported
 
-`docs/` SHALL carry `tutorials/`, `guides/`, `concepts/` and `reference/`, each page with a YAML `title` in front matter. One guide SHALL document the flake-parts route as fully supported, naming the flake module and the worked example, and the README SHALL say the same in one section. Three guides SHALL carry the custody guidance: separating machine identities from human identities for unattended hosts, choosing an inspectable recipient roster over raw age where auditing matters, and rotating a value after removing access.
+`docs/` SHALL carry `tutorials/`, `guides/`, `concepts/` and `reference/`, each page with a YAML `title` in front matter. One guide SHALL document the flake-parts route as fully supported, naming the flake module and the worked example, and the README SHALL say the same in one section.
 
 #### Scenario: A reader finds the page kind by the directory
 - **WHEN** the tree is listed
@@ -168,6 +168,10 @@ Every fenced code block in the README that shows nix SHALL name the file, or the
 #### Scenario: flake-parts is a supported route, not a footnote
 - **WHEN** a flake-parts user reads the README
 - **THEN** one section states the route is fully supported and points at the guide and the example
+
+### Requirement: Three guides carry the custody guidance
+
+Three guides SHALL carry the custody guidance: separating machine identities from human identities for unattended hosts, choosing an inspectable recipient roster over raw age where auditing matters, and rotating a value after removing access.
 
 #### Scenario: The custody guidance has a home
 - **WHEN** an operator asks how an unattended host decrypts, why a raw-age roster cannot be audited, or what to do after removing a person

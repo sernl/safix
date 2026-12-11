@@ -30,10 +30,10 @@
 #
 # `examples/dendritic`'s declarations are read by directory rather than by a
 # count, through `lib.evalModules` directly: the same mechanism flake-parts'
-# own `imports` is sugar over (design decision D3), not
-# `examples/dendritic/flake.nix` evaluated as a flake, which would need a
-# self-reference of its own. The example's own `flake.nix` reads the same
-# directory the same way, and `noHandList` below is what holds that.
+# own `imports` is sugar over, not `examples/dendritic/flake.nix` evaluated as
+# a flake, which would need a self-reference of its own. The example's own
+# `flake.nix` reads the same directory the same way, and `noHandList` below is
+# what holds that.
 #
 # ── what is compared, and what a comparison cannot hold ──
 # Every attribute `crates/safix-core/src/nix.rs`'s `Attribute` enum names and

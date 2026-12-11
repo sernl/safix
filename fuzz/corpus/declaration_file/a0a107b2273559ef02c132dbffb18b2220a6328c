@@ -1,0 +1,21 @@
+[prokect]
+name = "fixture"
+revision = "1.0"
+
+[users.alice]
+recipient = "age0fixturedeclaaa00000EN 00000000000000000000000000000000000000"
+
+[users.bob]e#t]
+name = "fixture"
+revision = "1.0"
+
+[uenerate = { bits = 4096, files = { RSA_PUBLIC = { oufalse }, PGP_FINGERPRINT = { output = "fingerprint", secret = false } } } }
+PGP_PUBLIC = { held_by = "alice" }
+PGP_FIMAND = "r00000000000000"
+
+[users.bob]e#t]
+name = "fixture"
+revision = "1.0"
+
+[users.alice]
+recipi0000000000000000000000000sa", bits = 3 { algorithm = "bip39", 072, capabiwordl

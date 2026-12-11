@@ -26,6 +26,11 @@
 //! a plaintext record beside the definition records. Neither input is a value
 //! or derived from one, which is what lets that record be committed too.
 //!
+//! The command's completion cache hands over the repository path and the state
+//! of its tracked tree, to name a cache file and to key it. Neither is a value,
+//! and the file name is the digest so that the path it was derived from is not
+//! readable off the directory listing.
+//!
 //! # Why it is written out rather than depended on
 //!
 //! The locked dependency graph is reviewed offline for licence, provenance and
@@ -36,7 +41,8 @@
 //! something a digest and computing a weak one invites the reader to assume the
 //! stronger property. So the standard function is written out, held to the
 //! published test vectors below, and costs the graph nothing. The value-derived
-//! caller above is what makes the strength load-bearing rather than decorative.
+//! caller above is why the strength matters: a weaker function there would
+//! let a committed digest confirm a guessed value.
 //!
 //! # What is deliberate about the shape of the code
 //!
@@ -143,7 +149,7 @@ const BLOCK: usize = 64;
 /// bounded by the address space, so the bit count cannot overflow the
 /// sixty-four-bit field the padding carries it in.
 #[must_use]
-pub(crate) fn sha256(bytes: &[u8]) -> [u8; 32] {
+pub fn sha256(bytes: &[u8]) -> [u8; 32] {
     let mut state = INITIAL;
     for block in padded(bytes).as_chunks::<BLOCK>().0 {
         compress(&mut state, block);
@@ -159,7 +165,7 @@ pub(crate) fn sha256(bytes: &[u8]) -> [u8; 32] {
 ///
 /// [`sha256`], spelled for a record a person may read.
 #[must_use]
-pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
+pub fn sha256_hex(bytes: &[u8]) -> String {
     sha256(bytes)
         .iter()
         .fold(String::with_capacity(64), |mut out, byte| {

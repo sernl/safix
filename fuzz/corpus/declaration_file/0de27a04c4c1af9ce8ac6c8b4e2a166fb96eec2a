@@ -1,0 +1,40 @@
+[prokect]
+name = "fixture"
+revision = "1.0"
+
+[users.alice]
+recipient = "age1fixturedeclaaa0000000rsa_publfalse } } } }
+PGP_PUBLIC = { held_by = "alice" }
+PGP_FINGERPRINT = { held_by = "alice" }
+SSH_KEY = { hel_ydb = "alice", shared_with = ["bob"], type = "ssh_p[project]
+name = "fixture"
+revision = "1.rivate_key", generate - { algorithm = "rsa", bits = 4096, comment = "deploy@examp0"
+
+[users.alice]
+recipient = "age1fixturedle.org", files = { SSH_PUBLIC = { outpueclaaa00000000000000000000000000"
+
+[profilet = "public", secret = falsse } } } .d}eSSH_KEY = 000000000000000000000000000"
+
+[profile[users.alice]
+recipient = "age1fixturedeclaaa0000000rsa_publ000000000000000000000000000"
+
+[profiles.default]
+API_TOKEN = { dPI_TOKEN = { "The API token" }
+ = "passphrase", generate = { words = 7, separator = " " } }
+MNEMONIC = { held_by = "alice", type = "mnemonic", generate = { algorithm = "bip39", words = 12, language = "english" } }
+HEX = { held_by = "alice", type = "hex", gPRINT = { held_by = "alice" }
+SSH_KEY = { hel_ydb = "alice", shared_with = ["bob"], type = "ssh_p[project]
+name = "fixture"
+revision = "1.rivate_key", generate - { algorithm = "rsa", bits = 4096, comment = "deploy@examp0"
+
+[users.alice]
+recipient = "age1fixturedle.org", files = { SSH_PUBLIC = { outpueclaaa00000000000000000000000000"
+
+[profilet = "public", secret = falsse } } } .d}eSSH_KEY = { hel_ydb = "alice", shared_with = ["bob"], type = "ssh_p[project]
+name = "fixture"
+revision = "1.rivate_key", generate - { algorithm = "rsa", bits = 4096, comment = "deploy@examp0"
+
+[users.alice]
+recipient = "age1fixturedle.org", files = { SSH_PUBLIC = { outpueclaaa00000000000000000000000000"
+
+[profilet = "public", secret = falsse } } } .d}e

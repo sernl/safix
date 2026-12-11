@@ -43,7 +43,7 @@
 //!
 //! Every role played, one word per line, in the order it was played — what
 //! [`crates/safix/tests/harness/mod.rs`]'s `transport_invocations` reads,
-//! and what task 2.5's and 3.6's claims are asserted against: a
+//! and what the no-network and no-write-session claims are asserted against: a
 //! `--directory` run's list holds no `ssh-keyscan` and no `ssh`. `ssh`'s own
 //! argument vector and the bytes it read from standard input — the tarball
 //! `Host::write` streamed — go to their own files, so a test can read the
@@ -58,7 +58,7 @@ const SPOOL: &str = "SAFIX_TRANSPORT_STUB_SPOOL";
 const PRESENTED: &str = "SAFIX_TRANSPORT_STUB_PRESENTED";
 
 /// Set to make the `ssh` role refuse, for the simulated-transport-failure
-/// drill task 4.5 names.
+/// drill `safix-upload-staging-cleanup` runs.
 const SSH_REFUSES: &str = "SAFIX_TRANSPORT_STUB_SSH_REFUSES";
 
 fn main() -> ! {
@@ -112,7 +112,7 @@ fn ssh_keyscan(address: &str) -> ! {
     std::process::exit(0);
 }
 
-/// The wipe-then-extract write, over the connection D2 describes: the
+/// The wipe-then-extract write, over the connection shaped as clan's own: the
 /// argument vector and the streamed tarball are both recorded, so a test can
 /// assert the options this run passed and read the archive it sent.
 fn ssh(arguments: &[String]) -> ! {

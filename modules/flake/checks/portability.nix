@@ -1,10 +1,10 @@
 # Holds every subject-model resolution and refusal over all three consumption
 # shapes, and fails on a divergence between them.
 #
-# The claim is design decision D6's: machines, services, groups, silos,
-# ownership and organizations behave identically whether a profile is a NixOS
-# system scope, a home-manager profile inside NixOS, or a standalone
-# home-manager profile on a non-NixOS distribution.
+# The claim is that machines, services, groups, silos, ownership and
+# organizations behave identically whether a profile is a NixOS system scope, a
+# home-manager profile inside NixOS, or a standalone home-manager profile on a
+# non-NixOS distribution.
 # It is a claim about three evaluations rather than about one function, so three
 # profiles are evaluated over one fleet and their answers compared to each other
 # — not to a literal. A literal would say what the answer is; the comparison says
@@ -990,7 +990,7 @@ in
           # `<symlinkPath>/<name>` path the migration note's own row states —
           # is filled while the manifest is built.
           #
-          # The path is the row design I13 publishes as what replaces the home
+          # The path is the one published as what replaces the home
           # directory a secret used to arrive in, and it is verified here
           # against a real home-manager profile rather than against a fixture
           # attrset, because the fixture is what produced the old literal.

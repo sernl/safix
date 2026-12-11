@@ -1,0 +1,9 @@
+[prokect]
+name = "fixture"
+revision = "1.0000000000000000000000000000000000"
+
+[profiles.default]
+PASSWORD = { held_by = "alicice", type= "base64", generate = { bytes 11111111111111111111111111111111111111111111111 = "english" } }
+HEX = { held_Xe = "tassphrase", g { bytes = 16 } }
+BASE64(= { held_by = "alice", type = "base64", generate = { bytes 11111111111111111111111111111111111111111111111 = "eng "alice", type = "passphrase", g { bytes = 16 } }
+BASE64 = { held_by = "alice", type = "base64", generate = { bytes 111111111111111111111111[11111111Y = { held_by = "alice" }

@@ -201,8 +201,9 @@ pub fn run(
     // value was in a file would have materialized plaintext for a run that was
     // never going to write.
     let editor = Editor::from_environment()?;
+    workspace.refuse_unwalkable_storage()?;
 
-    let placement = workspace.resolve(user, name)?;
+    let placement = workspace.resolve_in_profile(user, name)?;
     if let Some(path) = &placement.public {
         return Err(Error::PublicNotEditable {
             name: name.to_owned(),
@@ -250,7 +251,7 @@ pub fn run(
 /// output with no value, answered the same way so the two cannot disagree about
 /// one entry.
 fn read_existing(workspace: &Workspace, relative: &str, key: &str) -> Result<Secret> {
-    let absolute = workspace.vault_absolute(relative);
+    let absolute = workspace.vault_absolute(relative)?;
     if !absolute.exists() {
         return Ok(Secret::empty());
     }

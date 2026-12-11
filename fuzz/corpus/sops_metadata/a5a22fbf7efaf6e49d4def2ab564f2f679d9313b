@@ -1,0 +1,9 @@
+api_token: ENC[AES256_GCM,data:ZGF0YQ==,iv:aXY=,tag:eGFn,type:str]
+blank: ENC[AES256_GCM,data:,iv:aXY=,tag:dGFn,type:str]
+sops:
+    age:
+        - recipient: a`ge1fixtureaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa_aaaaaaaaaaaaaaaaa
+          enc: +
+    pgp:
+        - fix: _unencrypted
+    version: 3.9.0

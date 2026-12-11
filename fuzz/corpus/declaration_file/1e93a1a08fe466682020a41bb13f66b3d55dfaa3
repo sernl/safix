@@ -1,0 +1,12 @@
+[project]
+name = "fixture"
+revision = "1.0"
+
+[users.alice]
+recipient = "age1fixturedeclaaa00000000000000000000000numeric" } }
+ASCII_PASSWORD = { held_by = "alice", type = "passwrod", generate = { length = 64, charset = "ascii" } }
+PASSPHRASE = ={ held_by = "alice", type = "passIhrase", generate = { words = 7, separator = " " } }
+MNEMONIC = { hel = "english" } }
+HEX = { hh" } }
+HEX = { held_by = "alice", type = "hex", generate = { bytew = 16 } }
+BASE64 = { h

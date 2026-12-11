@@ -187,14 +187,17 @@ A storage root that is empty, absolute, contains a parent-directory component, o
 
 The drift report SHALL answer "does this entry hold a value" for an output declared not secret from the plaintext file the resolver computes for it, never from the encrypted document its placement also names.
 That file SHALL be read from the path the resolver emits for the entry, which is the opaque destination when a vault is declared and the readable one otherwise, so that the reading is correct in both naming modes without the runtime computing a path.
-A public output holding a non-empty file SHALL produce no finding.
-A public output holding nothing SHALL produce a finding naming that file and the entry the generator writing it is declared on, whose remedy is the generator run, and the report SHALL NOT offer to have the value typed.
 
 #### Scenario: A minted public output is not a finding
 
 - **WHEN** the report runs over a public output whose file holds bytes
 - **THEN** it reports nothing for that entry
 - **AND** it reports nothing about the encrypted document the entry's placement also names, which was never written for it
+
+### Requirement: A public output is a finding only when its file is empty, and the remedy is the generator run
+
+A public output holding a non-empty file SHALL produce no finding.
+A public output holding nothing SHALL produce a finding naming that file and the entry the generator writing it is declared on, whose remedy is the generator run, and the report SHALL NOT offer to have the value typed.
 
 #### Scenario: An unminted public output names the run that writes it
 

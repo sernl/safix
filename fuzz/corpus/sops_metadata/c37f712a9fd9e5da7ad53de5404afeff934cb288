@@ -1,0 +1,5 @@
+api_token: ENC[A,type:str]
+sops:
+    age:
+         recipient:ABCDEF01234567
+    unencrypted_suffix: 3.9.0

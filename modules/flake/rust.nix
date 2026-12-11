@@ -45,6 +45,26 @@
           filter =
             path: type:
             (builtins.match ".*/tests/support/[^/]*\\.json$" path != null)
+            # The committed JSON Schemas the command embeds for `safix schema`.
+            || (builtins.match ".*/schema(/[^/]*\\.schema\\.json)?$" path != null)
+            # The OpenRPC document `safix provider` returns from `rpc.discover`.
+            || (builtins.match ".*/schema/secretspec-provider\\.openrpc\\.json$" path != null)
+            # The committed fuzz seeds, fuzz regressions and property-test
+            # regressions `safix-rs-test` replays; its replay test fails on an
+            # empty seed directory, so dropping these is a red check.
+            || (builtins.match ".*/fuzz/(corpus|regressions)(/.*)?$" path != null)
+            || (builtins.match ".*/proptest-regressions(/.*)?$" path != null)
+            # The shell completion scripts `safix completions` embeds.
+            || (builtins.match ".*/src/complete/(safix\\.(bash|fish|nu)|_safix)$" path != null)
+            # The recipient-policy header the Rust declaration-file resolver embeds.
+            || (builtins.match ".*/src/declaration_file/policy-header\\.txt$" path != null)
+            # The vendored BIP-39 word list and its provenance record, and the
+            # `x509_identity` fragment, which the typed generators embed.
+            || (builtins.match ".*/crates/safix-core/data(/bip39-english\\.(txt|source))?$" path != null)
+            || (builtins.match ".*/src/typed/x509\\.sh$" path != null)
+            # The dotenv cases the import reader's corpus test reads; it fails
+            # on a corpus with fewer than twenty cases.
+            || (builtins.match ".*/tests/corpus(/.*)?$" path != null)
             || (craneLib.filterCargoSources path type);
         };
 
@@ -89,7 +109,24 @@
           # The tests are their own check, so the package build does not run
           # them twice.
           doCheck = false;
-          nativeBuildInputs = [ pkgs.makeWrapper ];
+          nativeBuildInputs = [
+            pkgs.makeWrapper
+            pkgs.installShellFiles
+          ];
+          # The scripts are printed by the binary itself, so the installed files
+          # are the ones `safix completions <shell>` prints and cannot drift
+          # from them. Running the binary here is why the guard exists: a cross
+          # build cannot execute what it built, and ships without the files
+          # rather than failing. The binary is not wrapped yet at this point
+          # (`postFixup` wraps it), which is fine: printing a script reaches no
+          # tool.
+          postInstall = pkgs.lib.optionalString (pkgs.stdenv.buildPlatform.canExecute pkgs.stdenv.hostPlatform) ''
+            installShellCompletion --cmd safix \
+              --bash <("$out/bin/safix" completions bash) \
+              --zsh <("$out/bin/safix" completions zsh) \
+              --fish <("$out/bin/safix" completions fish) \
+              --nushell <("$out/bin/safix" completions nushell)
+          '';
           postFixup = ''
             wrapProgram "$out/bin/safix" \
               --prefix PATH : ${
@@ -124,15 +161,21 @@
         # because the integration suite needs the wider backend set this
         # derivation has no other reason to carry, and a fast check over the
         # pure logic is worth keeping separable from one that mints keys and
-        # runs sops. `git` alone is added to `nativeBuildInputs`: `git.rs`'s
+        # runs sops. `git` is added to `nativeBuildInputs` because `git.rs`'s
         # own `commit_two_roots` unit tests drive a real git binary directly,
         # rather than through the runtime's `SAFIX_GIT`-overridable lookup,
-        # so there is no way to point them at a stub instead.
+        # so there is no way to point them at a stub instead. `coreutils` is
+        # named rather than left to the standard environment because its
+        # `sha256sum` and `base64` are the references `safix_core::fuzzing`
+        # compares the hand-written digest and codec against.
         safix-rs-test = craneLib.cargoTest (
           withArtifacts
           // {
             cargoTestExtraArgs = "--lib --bins";
-            nativeBuildInputs = [ pkgs.git ];
+            nativeBuildInputs = [
+              pkgs.git
+              pkgs.coreutils
+            ];
           }
         );
 
@@ -162,9 +205,13 @@
             '';
 
             doCheck = true;
+            # Every JSON document the suite emits is kept, so
+            # `checks.safix-json-schemas` can validate each against its schema.
             checkPhaseCargoCommand = ''
               export HOME="$PWD"
-              cargoWithProfile test --locked
+              export SAFIX_JSON_CORPUS="$PWD/json-corpus"
+              mkdir -p "$SAFIX_JSON_CORPUS"
+              cargoWithProfile test --locked --no-fail-fast
             '';
 
             # The test binaries carry a hash in their file name and the programs
@@ -172,7 +219,8 @@
             # the target. `.profile.test` is what separates the suite's own
             # binaries from the three programs it invokes.
             installPhaseCommand = ''
-              install -d "$out/bin" "$out/libexec"
+              install -d "$out/bin" "$out/libexec" "$out/share/safix"
+              cp -r json-corpus "$out/share/safix/json-corpus"
 
               jq -r 'select(.reason == "compiler-artifact" and .executable != null
                             and .profile.test == true
@@ -190,7 +238,7 @@
                     install -Dm555 "$executable" "$out/libexec/$target"
                   done
 
-              for required in safix safix-nix-stub safix-test-shim safix-clan-stub safix-card-stub safix-pass-stub safix-op-stub; do
+              for required in safix safix-nix-stub safix-test-shim safix-clan-stub safix-card-stub safix-pass-stub safix-op-stub safix-projection-dump; do
                 [ -x "$out/libexec/$required" ] \
                   || { echo "the suite did not build $required" >&2; exit 1; }
               done
@@ -212,6 +260,26 @@
         safix-rs-deny = craneLib.cargoDeny common;
 
         safix-rs-audit = craneLib.cargoAudit (common // { inherit (inputs) advisory-db; });
+
+        # The package installs a completion script for each of the four shells,
+        # each the one `safix completions <shell>` prints, byte for byte.
+        # Drill, observed: without `--nushell` in `postInstall` it fails with
+        # "no nushell completion installed at …/safix.nu".
+        safix-completions-installed =
+          pkgs.runCommand "safix-completions-installed" { package = config.packages.safix; }
+            ''
+              check() {
+                shell="$1" file="$package/$2"
+                [ -f "$file" ] || { echo "no $shell completion installed at $file" >&2; exit 1; }
+                "$package/bin/safix" completions "$shell" | cmp - "$file" \
+                  || { echo "$file is not what safix completions $shell prints" >&2; exit 1; }
+              }
+              check bash share/bash-completion/completions/safix.bash
+              check zsh share/zsh/site-functions/_safix
+              check fish share/fish/vendor_completions.d/safix.fish
+              check nushell share/nushell/vendor/autoload/safix.nu
+              touch "$out"
+            '';
       }
       // pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
         # The search path the packaged command hands its children: the

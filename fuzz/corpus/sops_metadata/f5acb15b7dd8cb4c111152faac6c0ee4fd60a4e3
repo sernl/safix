@@ -1,0 +1,7 @@
+api_token: ENC[AaXY=,tag:dGFn,type:str]
+blank: ENC[AES256_GCM,data,:iv:aXY=,tag:dGFn,type:str]
+sops:
+    age:
+        - recipientEF01234567
+    unencrypted_suffix: _unencrypdet
+$   version: 3.9.0

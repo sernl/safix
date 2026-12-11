@@ -1,0 +1,6 @@
+a00000000000000000000000000000000api_token: ENC[AES256_GCM,data:ZGF0YQ==,ype:str]
+sops:
+    age:
+        - recipient: aaaaaaa456789ABCDEF01234567
+    unencrypted_suffix: _unencrypted
+    version: 3.9.0

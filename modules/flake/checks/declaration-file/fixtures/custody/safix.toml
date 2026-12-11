@@ -1,0 +1,19 @@
+[project]
+name = "fixture"
+revision = "1.0"
+
+[users.alice]
+recipient = "age1fixturedeclaaa0000000000000000000000000000000000000000000000"
+
+[users.bob]
+recipient = "age1fixturedeclbbb0000000000000000000000000000000000000000000000"
+
+[users.carol]
+recipient = "age1fixturedeclccc0000000000000000000000000000000000000000000000"
+
+[profiles.default]
+SOLO = { held_by = "alice" }
+GRANTED = { held_by = "alice", shared_with = ["bob", "carol"] }
+EACH_OWN = { carried_by = ["alice", "bob"] }
+ONE_VALUE = { carried_by = ["bob", "carol"], shared = true }
+CAROLS = { held_by = "carol", shared_with = ["alice"] }

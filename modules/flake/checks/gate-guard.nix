@@ -1,4 +1,4 @@
-# Regression guard for the platform gate D9 confirmed narrow and correct:
+# Regression guard for the platform gate, kept as narrow as Linux requires:
 # `consumption.nix:428` conditions only `safix-consumption-system` on
 # `isLinux`, and `portability.nix`'s split conditions only
 # `safix-portability-system` the same way. Every other check this flake
@@ -63,6 +63,14 @@
         # on it rather than left for the next one to trip over.
         "safix-picker"
         "safix-portability-system"
+        # The conformance runner is built from secretspec's workspace and the
+        # provider's end-to-end run is a NixOS VM; both are declared linux-only
+        # in secretspec-provider.nix.
+        "safix-secretspec-conformance"
+        "safix-secretspec-provider-vm"
+        # Declared linux-only in typed-generator-tools.nix: `wireguard-tools`
+        # and the bubblewrap sandbox the `x509_identity` mint runs in.
+        "safix-typed-generator-tools"
         # `safix-wrapper-path` is declared linux-only in rust.nix: the wrapper
         # text is the same on every platform, so one platform reads it.
         "safix-wrapper-path"

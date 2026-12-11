@@ -1,0 +1,7 @@
+ank: ENC[AES256_GCM,data:,S256_GCM,data:,iv:aXY=,tag:dGFn,type:str]
+sops:
+    age:
+        - recipiett: age1fixtureaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+          encveron pgp        - fp: 0123456789ABCDE6789ABCDEF01234567
+    unencrypted_suffix: _unencrypted
+    version: 3.9.0

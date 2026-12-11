@@ -1,5 +1,5 @@
 //! `Workspace::discover_with`'s vault-root resolution and cross-validation
-//! (design V1), and the vault-is-a-git-repository refusal (design V2).
+//! and the vault-is-a-git-repository refusal.
 //!
 //! `list` is the verb every case below drives: it needs nothing beyond
 //! `Workspace::discover_with` succeeding, so a refusal here is always
@@ -22,7 +22,7 @@ fn neither_signal_set_resolves_the_vault_root_to_the_declaration_root() {
 }
 
 /// Both signals set and agreeing: the named path is used as `vault_root`, and
-/// is itself a repository's top level (design V2's passing case).
+/// is itself a repository's top level (the refusal's passing case).
 #[test]
 fn a_declared_vault_with_a_named_root_resolves_to_it() {
     let mut fixture = Fixture::new();
@@ -73,7 +73,7 @@ fn a_named_root_with_no_declared_vault_is_refused() {
 }
 
 /// `SAFIX_VAULT_ROOT` naming a plain directory that is not a git repository
-/// at all — design V2's first refusal, distinguished from the top-level
+/// at all — the repository refusal's first case, distinguished from the top-level
 /// mismatch below.
 #[test]
 fn a_root_naming_a_plain_directory_is_refused() {
@@ -92,8 +92,8 @@ fn a_root_naming_a_plain_directory_is_refused() {
     refused.says(plain.to_str().expect("a utf-8 path"));
 }
 
-/// `SAFIX_VAULT_ROOT` naming a subdirectory of a real git repository — design
-/// V2's second refusal, distinguished from the plain-directory case above:
+/// `SAFIX_VAULT_ROOT` naming a subdirectory of a real git repository — the
+/// repository refusal's second case, distinguished from the plain-directory case above:
 /// git finds a top level, and it disagrees with the path named.
 #[test]
 fn a_root_naming_a_subdirectory_of_a_repository_is_refused() {
@@ -111,12 +111,12 @@ fn a_root_naming_a_subdirectory_of_a_repository_is_refused() {
     refused.says(fixture.repo.to_str().expect("a utf-8 path"));
 }
 
-/// Severity drill for the two V2 refusals above: pointing `vault_root` at the
+/// Severity drill for the two repository refusals above: pointing `vault_root` at the
 /// subdirectory case while asserting only the plain-directory code fires
 /// turns this red, which is the evidence the two refusals are distinguished
 /// rather than collapsed into one message.
 ///
-/// This is task 3.5's drill, encoded as a standing regression rather than a
+/// This drill is encoded as a standing regression rather than a
 /// one-off manual check: reverting `verify_vault_repository`'s canonicalized
 /// comparison to always raising `VaultNotARepository` (as if
 /// `Git::show_toplevel` could never itself succeed) turns this assertion red.

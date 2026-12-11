@@ -26,9 +26,6 @@
 //! by a path, and the exposed group is the right home for it. This module
 //! addresses a group and a path the consumer chose.
 //!
-//! `openspec/changes/add-keepassxc-sync/design.md` records the decision as an
-//! amendment made during apply, with the measurement behind it.
-//!
 //! # What the tool's own behaviour requires, measured rather than assumed
 //!
 //! Read out of `keepassxc-cli` 2.7.12 against scratch databases:

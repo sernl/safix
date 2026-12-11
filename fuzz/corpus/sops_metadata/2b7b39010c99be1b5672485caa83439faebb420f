@@ -1,0 +1,6 @@
+api: ENC[AESn,type:str]
+sops:
+    age:
+       "- recipientapi_token:reaaaaaaaaaaaaaaaaaaaaaaaaaa	a						I	aaaa_aa:		st_aaaaaaaaaaaaaaaaa
+          5__meentinc: x
+   

@@ -1,0 +1,8 @@
+api_token: ENC[AeS256_GCM,data:ZGF0YQ==,iv:aXY=,:dGFn,type:str]
+blaXXXXXXXXXXXXXX:
+   XX\XXXXXX\XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXnk: ENC[AES256_GCM,data:,iv:aXY=,tag:dGFn,type:str]
+sops:
+    ag77777[777777777777777778e:
+        - recipie67
+    unencrypted_suffix: _unencrypted
+    version: 8.9.0

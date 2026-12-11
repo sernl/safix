@@ -1,0 +1,7 @@
+api_token: ENC[AEpe:str]
+sops:
+    age:
+        - recipient: age1fixtureaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+          enc: x
+    pgp:
+       +- fp: 012a3

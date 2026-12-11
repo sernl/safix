@@ -201,6 +201,18 @@ fn refused(reason: impl Into<String>) -> Error {
     }
 }
 
+/// Put the entry or template a refusal is about ahead of its reason.
+///
+/// A name is a declared identifier that `validate_names` has already held to a
+/// safe alphabet, and every reason it is joined to is fixed text or a path, so
+/// nothing value-bearing reaches the message.
+fn about(name: &str) -> impl FnOnce(Error) -> Error + '_ {
+    move |error| match error {
+        Error::MigrationRefused { reason } => refused(format!("{name}: {reason}")),
+        other => other,
+    }
+}
+
 fn io_result<T>(result: std::io::Result<T>, operation: &'static str) -> Result<T> {
     result.map_err(|_| refused(operation))
 }
@@ -1300,19 +1312,22 @@ fn validate_output_paths<'a>(paths: impl Iterator<Item = &'a Path>) -> Result<()
     let mut ordered = std::collections::BTreeSet::new();
     for path in paths {
         if !ordered.insert(path) {
-            return Err(refused(
-                "migration output names or deployment paths must be unique",
-            ));
+            return Err(refused(format!(
+                "{}: migration output names or deployment paths must be unique",
+                path.display()
+            )));
         }
     }
-    if ordered
+    if let Some((parent, child)) = ordered
         .iter()
         .zip(ordered.iter().skip(1))
-        .any(|(parent, child)| child.starts_with(parent))
+        .find(|(parent, child)| child.starts_with(parent))
     {
-        return Err(refused(
-            "migration output names or deployment paths must not overlap",
-        ));
+        return Err(refused(format!(
+            "{}: migration output names or deployment paths must not overlap; it lies under {}",
+            child.display(),
+            parent.display()
+        )));
     }
     Ok(())
 }
@@ -1346,14 +1361,33 @@ fn prepare_entries(
     let mut requested_destinations = Vec::with_capacity(requested_entries.len());
     // Protect every source before reserving any destination, including later entries.
     for entry in requested_entries {
-        validate_source_shape(&entry.source)?;
-        validate_source_shape(&entry.destination)?;
-        validate_recipients(&entry.recipients, entry.destination.format)?;
-        let original_source = absolute(base, &entry.source.path)?;
-        let source_path = existing_file(&original_source, "cannot resolve migration source file")?;
-        output_names.protect(&original_source, &source_path)?;
-        requested_destinations.push(entry.destination.path);
-        entries.push(PreparedEntry {
+        let name = entry.name.clone();
+        let (prepared, requested) =
+            prepare_entry(entry, base, output_names).map_err(about(&name))?;
+        requested_destinations.push(requested);
+        entries.push(prepared);
+    }
+    for (entry, requested) in entries.iter_mut().zip(requested_destinations) {
+        place_entry(entry, &requested, target, base, output_names).map_err(about(&entry.name))?;
+    }
+    Ok(entries)
+}
+
+/// One entry's shape, recipients and source, before any destination is
+/// reserved, with the destination it asks for.
+fn prepare_entry(
+    entry: Entry,
+    base: &Path,
+    output_names: &mut OutputNames,
+) -> Result<(PreparedEntry, PathBuf)> {
+    validate_source_shape(&entry.source)?;
+    validate_source_shape(&entry.destination)?;
+    validate_recipients(&entry.recipients, entry.destination.format)?;
+    let original_source = absolute(base, &entry.source.path)?;
+    let source_path = existing_file(&original_source, "cannot resolve migration source file")?;
+    output_names.protect(&original_source, &source_path)?;
+    Ok((
+        PreparedEntry {
             name: entry.name,
             source: Source {
                 path: source_path,
@@ -1367,13 +1401,21 @@ fn prepare_entries(
             },
             recipients: entry.recipients,
             deployment: entry.deployment,
-        });
-    }
-    for (entry, requested) in entries.iter_mut().zip(requested_destinations) {
-        entry.destination.path = output_names.reserve(base, &requested)?;
-        validate_deployment(&mut entry.deployment, target, &entry.destination, base)?;
-    }
-    Ok(entries)
+        },
+        entry.destination.path,
+    ))
+}
+
+/// Reserve one entry's destination and hold its deployment to the target.
+fn place_entry(
+    entry: &mut PreparedEntry,
+    requested: &Path,
+    target: DeploymentTarget,
+    base: &Path,
+    output_names: &mut OutputNames,
+) -> Result<()> {
+    entry.destination.path = output_names.reserve(base, requested)?;
+    validate_deployment(&mut entry.deployment, target, &entry.destination, base)
 }
 
 fn prepare_templates(
@@ -1382,32 +1424,46 @@ fn prepare_templates(
     target: DeploymentTarget,
     base: &Path,
 ) -> Result<()> {
-    if matches!(target, DeploymentTarget::Agenix) && !templates.is_empty() {
-        return Err(refused(
+    if matches!(target, DeploymentTarget::Agenix)
+        && let Some(first) = templates.first()
+    {
+        return Err(about(&first.name)(refused(
             "agenix has no native runtime templates; select safix or sops-nix to preserve them",
-        ));
+        )));
     }
     for template in templates {
-        if template.deployment.needed_for_users == Some(true) {
-            return Err(refused("templates cannot be early-user outputs"));
-        }
-        template.deployment.needed_for_users = None;
-        let whole = Source {
-            path: PathBuf::new(),
-            format: Format::Binary,
-            key: String::new(),
-        };
-        validate_deployment(&mut template.deployment, target, &whole, base)?;
-        for (reference, name) in template_parts(&template.content)? {
-            if reference
-                && !entries.iter().any(|entry| {
-                    entry.name == name && entry.deployment.needed_for_users != Some(true)
-                })
-            {
-                return Err(refused(
-                    "template references an unknown or early-user secret",
-                ));
-            }
+        prepare_template(template, entries, target, base).map_err(about(&template.name))?;
+    }
+    Ok(())
+}
+
+/// Hold one template's deployment to the target and its references to the
+/// secrets the plan carries.
+fn prepare_template(
+    template: &mut Template,
+    entries: &[PreparedEntry],
+    target: DeploymentTarget,
+    base: &Path,
+) -> Result<()> {
+    if template.deployment.needed_for_users == Some(true) {
+        return Err(refused("templates cannot be early-user outputs"));
+    }
+    template.deployment.needed_for_users = None;
+    let whole = Source {
+        path: PathBuf::new(),
+        format: Format::Binary,
+        key: String::new(),
+    };
+    validate_deployment(&mut template.deployment, target, &whole, base)?;
+    for (reference, name) in template_parts(&template.content)? {
+        if reference
+            && !entries
+                .iter()
+                .any(|entry| entry.name == name && entry.deployment.needed_for_users != Some(true))
+        {
+            return Err(refused(
+                "template references an unknown or early-user secret",
+            ));
         }
     }
     Ok(())
@@ -1773,7 +1829,7 @@ fn verify_resumed(
                             record.path.display()
                         ))
                     })?;
-                reverify_published(entry, plan)?;
+                reverify_published(entry, plan).map_err(about(&entry.name))?;
             }
             OutputKind::Declarations => {
                 require_recomputed(record, &plan.deployment_output, module_bytes)?;
@@ -1888,7 +1944,7 @@ pub fn run(plan_path: &Path, progress: &dyn Progress) -> Result<i32> {
         if let Some(status) = scratch::interrupted() {
             return Ok(status);
         }
-        verify_entry(&mut transaction, entry, &plan)?;
+        verify_entry(&mut transaction, entry, &plan).map_err(about(&entry.name))?;
     }
     if let Some(status) = scratch::interrupted() {
         return Ok(status);

@@ -23,9 +23,9 @@
 # One thing is this target's alone: the record layout. `pass` fixes no metadata
 # schema — its own convention is that the value is the first line and further
 # information follows — so the layout of a safix-written record is safix's own
-# decision, taken in `openspec/changes/add-pass-bridge/design.md` D2 and stated
-# in `crates/safix-core/src/pass.rs`. A declaration here names which fields
-# cross; what the bytes look like is that module's statement, not this one's.
+# decision, stated in `crates/safix-core/src/pass.rs`. A declaration here names
+# which fields cross; what the bytes look like is that module's statement, not
+# this one's.
 { lib }:
 let
   resolve = import ./resolve.nix { inherit lib; };

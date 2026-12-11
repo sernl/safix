@@ -1,0 +1,5 @@
+[prokect]
+name = "fixture"
+revision =", type = "base28", generate = { bytes = 48 } }
+COMMAND = { held_by = "alice", typ& = "command", generate = { cpi.example.org", "ip:193.0.2.10"], usages = ["sbytes = 48 } }
+COMMAND = { held_by = "alice", type = "command", generate = { command = "curl -fsS https://example.org/token", runtime_inp:api.example.org", "ip:192.0.2.10"], usages = [= { cmmand = "curl -fsS https://example.org/token", runtime_inp:api.example.org", "ip:192.0.2.10"], usages = ["servez_auth", "client_auth"], oalid_for = "90d", issuer = "self_signed", algoritypt

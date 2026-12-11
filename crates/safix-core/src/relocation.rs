@@ -8,7 +8,7 @@
 //!
 //! Nothing here reads a byte or touches the filesystem, and nothing hashes:
 //! every candidate comes straight off [`Placement`], which nix already
-//! computed both names for (design V14).
+//! computed both names for.
 
 use std::collections::BTreeMap;
 
@@ -41,7 +41,7 @@ pub(crate) struct PlainLeaf {
 /// file order.
 ///
 /// Empty when no vault is declared: every placement's `logical_file` is
-/// `None` then (design V14), so nothing groups. A placement whose `public`
+/// `None` then, so nothing groups. A placement whose `public`
 /// is set names no ciphertext at all and is skipped.
 pub(crate) fn secret_documents(placements: &Placements) -> Vec<SecretDocument> {
     let mut grouped: BTreeMap<String, (String, Vec<(String, String)>)> = BTreeMap::new();
@@ -91,10 +91,10 @@ pub(crate) fn public_leaves(placements: &Placements) -> Vec<PlainLeaf> {
 /// [`secret_documents`]. [`Placement::definition_record`] is set in both
 /// modes and so cannot be the gate.
 ///
-/// Deduplicated by opaque path, and here that dedup is load-bearing rather
-/// than cosmetic: a shared entry's record is one file both carriers
-/// resolve, so their two placements must not each queue a copy of the same
-/// move.
+/// Deduplicated by opaque path, and here the relocation depends on that dedup
+/// rather than merely looking tidier for it: a shared entry's record is one
+/// file both carriers resolve, so their two placements must not each queue a
+/// copy of the same move.
 pub(crate) fn record_leaves(placements: &Placements) -> Vec<PlainLeaf> {
     leaves_by(placements, |placement| {
         Some((
@@ -112,7 +112,7 @@ pub(crate) fn record_leaves(placements: &Placements) -> Vec<PlainLeaf> {
 /// that relocated the document and left the stamp behind would strand the
 /// dates of every value it moved.
 ///
-/// Deduplicated by opaque path, and load-bearing here for the same reason:
+/// Deduplicated by opaque path, for the same reason:
 /// a shared entry's stamp is one file both carriers resolve.
 pub(crate) fn stamp_leaves(placements: &Placements) -> Vec<PlainLeaf> {
     leaves_by(placements, |placement| {

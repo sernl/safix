@@ -1,0 +1,6 @@
+api_toke"n: ENC[AES2-ES<56_GCM,datr]
+sops:
+    age:
+        - recipie67
+    unencrypted_suffix: _unencrypted
+    version: 4.9.0

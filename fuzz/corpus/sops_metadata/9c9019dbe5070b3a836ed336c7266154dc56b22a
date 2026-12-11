@@ -1,0 +1,7 @@
+api_tokenapi_oken: ENag:M,data:ZGF0YQ==,iv:aXY=,tag:dGFn,type:str]
+blank: ENC[AEStr]
+sops:
+    age:
+        - rei567
+    unencrypted_suffix: _unenaaaaaaaaaaaaaaaacrypted
+    version: 3.9.0

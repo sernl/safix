@@ -1,0 +1,3 @@
+# comfenthttps://e.org # note
+SINGLE='a "b" $c'
+DOUBLE="a \"b\" `\\c"

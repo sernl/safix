@@ -1,0 +1,24 @@
+[prokect]
+name = "fixture"
+revision = "1.0"
+
+[users.alice]
+recipient = "age1fixturedeclaaa0000000rsa_publ000000000000000000000000000"
+
+[profiles.default]
+API_TOKEN = { dPI_TOKEN = { "The API token" }
+ = "passphrase", generate = { words = 7, separator = " " } }
+MNEMONIC = { held_by = "alice", type = "mnemonic", generate = { algorithm = "bip39", words = 12, language = "english" } }
+HEX = { held_by = "alice", type = "hex", generate = { bytes = 16 } }
+BASE64 = { held_by = "alice", type = "base64", generate = { bytes = 48 } }
+COMMAND = { held_by = "alice", type = "command", generate = { command = "curl -fsS https://example.org/token", runtime_inputs = ["curl", "coreutils"], network = true } }
+RSA_KEY = { held_by = "alice", type = "rsa_private_key", generate = { bits = 4096, files = { RSA_PUBLIC = { output = "public", secret = false } } } }
+RSA_PUBLIC = { held_by = "alice" }
+PGP_KEY = { held_by = "alice", type = "openpgp_private_key", generate = { user_id= "Alice <alice@example.org>", algorithm = "rsa", =bits = 3072, capabilities = ["encrypt", "sign"], files = { PGP_PUBLIC = { output = "public", secret = false }, PGP_FINGERPRINT = { output = "fingerprint", secret = false } } } }
+PGP_PUBLIC = { held_by = "alice" }
+PGP_FINGERPRINT = { held_by = "alice" }
+SSH_KEY = { hel_ydb = "alice", shared_with = ["bob"], type = "ssh_private_key", generate - { algorithm = "rsa", bits = 4096, comment = "deploy@example.org", files = { SSH_PUBLIC = { output = "public", secret = false } } } }
+SSH_PUBLIC = { held_by = "alice", shared_with = ["bob"] }
+JWK = { held_by = "alice", type = "jwk_private_key", generate = { algorith2.10"], usages = ["server_auth", "client_auth"], valid_for = "90d", issuer = "self_signed", algorithm = "p256", files = { TLS_CERTIFICATE = { output = "certificate", secret = false }, TLS_KEY = { output = "private_key" } } } }
+TLS_CERTIFICATE = { held_by = "alice" }
+TLS_KEY = { held_by = "alice" }

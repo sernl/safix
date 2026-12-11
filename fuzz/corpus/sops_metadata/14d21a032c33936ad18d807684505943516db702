@@ -1,0 +1,12 @@
+apken: EN     - f:dGFn,type:str]
+blAES2aaenc: |
+   C[AES256_GCM,dattag:dGFn,type:str]
+blank: ENC[AES256_GCM,data:,iv:aXY=,tag:dGFn,typaaaaaaaaaaaaa_aaaaaaaaaaaaaaaa
+aa  a        enc: |
+    pgp:
+        - f:dGFn,type:str]
+blAES2aaenc: |
+    pgp:
+        - f:dGFn,type:str]
+bl
+aa 1fixtureaa: 3.9.0

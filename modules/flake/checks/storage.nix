@@ -18,19 +18,19 @@
 # following of a root is observable only by reading a different file.
 #
 # ── severity, proven by perturbation ──
-# Each drill below is executed rather than asserted in prose: where a task
-# predicts that a weakened implementation turns a claim green, the weakened
+# Each drill below is executed rather than asserted in prose: where a weakened
+# implementation is predicted to turn a claim green, the weakened
 # implementation is written out beside the real one and the difference is the
 # assertion.
 #
-# 1.15: `storageOverlap` without its `"${a}/"` suffix — `overlapAsRawPrefix`
+# `storageOverlap` without its `"${a}/"` suffix — `overlapAsRawPrefix`
 # below — answers `true` for `secrets/safix` against `secrets/safix-public`,
 # so it refuses a legal configuration; and without its `a == b` clause —
 # `overlapWithoutEquality` — it answers `false` for two identical roots, so it
 # accepts the one configuration that is certainly wrong. Both are asserted
 # against the real function's answers, so a future edit that drops either
-# clause reddens `overlapClausesAreLoadBearing`.
-# 1.16: that the refusals reach evaluation rather than only existing as a
+# clause reddens `overlapClausesAreBothNeeded`.
+# That the refusals reach evaluation rather than only existing as a
 # function is held by reading `.violations` off a real `evalModules` of the
 # consumer's own module — `refusals` and `overlapRefusals` below — rather than
 # by calling `resolve.storageViolations` directly. Removing the concatenation
@@ -39,30 +39,30 @@
 # observing all twelve malformed-root rows and all three overlap rows go
 # silent at once, while `nonComponentPrefixAccepted` stayed `[ ]` — a check
 # that reported nothing either way.
-# 2.8: the ciphertext half and the public half of the renamed resolution are
+# The ciphertext half and the public half of the renamed resolution are
 # separate rows (`renamedCiphertext` and `renamedPlaintext`), so reverting
 # `audienceFileOf` to a literal while leaving `publicFileOf` derived reddens
 # exactly the first. Verified by reverting `audienceFileOf` alone against a
 # scratch copy: `renamedCiphertext`, `renamedPolicy` and `renamedGoverned`
 # went red and `renamedPlaintext` stayed green.
-# 3.13: `definitionRecord` is emitted on every placement and non-null in
+# `definitionRecord` is emitted on every placement and non-null in
 # readable mode (`recordsAreEmitted`). Verified by making it conditional
 # again: `noneNull` went `false` and all eight record values under both roots
 # went `null`, which is a `safix check` with no record path to read at all.
-# 5.7: the header's two worked examples are two rows
+# The header's two worked examples are two rows
 # (`renamedPolicyHeader.sharedExample` and `.anchoringExample`), so reverting
 # one paragraph reddens one row. Verified by reverting the shared-audience
 # paragraph alone: `sharedExample` went `false` and `anchoringExample` stayed
 # `true` (`noDefaultSpelling` went `false` too, which is the same fault seen
 # from the other side).
-# 6.7 (the most dangerous line in this change): `catchAllProbesAreDerived`
+# The most dangerous line here: `catchAllProbesAreDerived`
 # runs the drill rather than describing it. A rule reaching the *renamed*
 # encrypted tree is planted, and the literal probe set — which is exactly what
-# this check would have had if group 6 had been skipped — is asked about it
+# this check would have had if the probes had stayed literal — is asked about it
 # alongside the derived one. The literal set answers "no catch-all" and the
-# derived set answers "catch-all", which is the silent-loss transition the
-# task requires to be reproducible.
-# 6.8: `unclaimedComponentIsLoadBearing` substitutes a really declarable name
+# derived set answers "catch-all", which is the silent-loss transition that
+# has to be reproducible.
+# `unclaimedComponentIsNeeded` substitutes a really declarable name
 # for `UNCLAIMED` in the derived probes and observes the legitimate fixture's
 # own rules start matching them, which is why the excluded-alphabet component
 # is not decoration.
@@ -254,7 +254,7 @@
           };
         }).violations;
 
-      # 1.15's two weakened comparisons, written out so the drill is an
+      # The two weakened comparisons, written out so the drill is an
       # assertion rather than a sentence.
       overlapAsRawPrefix = a: b: a == b || lib.hasPrefix a b || lib.hasPrefix b a;
       overlapWithoutEquality = a: b: lib.hasPrefix "${a}/" b || lib.hasPrefix "${b}/" a;
@@ -277,7 +277,7 @@
         ];
       };
 
-      # 6.8: the same probes with a name a declaration could really occupy.
+      # The same probes with a name a declaration could really occupy.
       declarableProbes = map (lib.replaceStrings [ "UNCLAIMED" ] [ "alice" ]) (
         safixChecks.catchAllProbesOf renamedStorage
       );
@@ -290,7 +290,7 @@
           # nothing to judge.
           fixtureRoster = lib.sort (a: b: a < b) (builtins.attrNames defaults.placements.alice);
 
-          # ── 1.12: the defaults preserve the layout exactly ──
+          # ── the defaults preserve the layout exactly ──
           # Every surface the three literals used to spell, asserted against
           # the literal spelling rather than against the option's own value,
           # so a change to the default is a red row here rather than a silent
@@ -307,11 +307,11 @@
             governedFiles = defaults.governedFiles.required;
           };
 
-          # ── 1.13: the four malformed-root refusals, per option ──
+          # ── the four malformed-root refusals, per option ──
           refusals = refusals;
           wellFormedAccepted = wellFormedAccepted;
 
-          # ── 1.14: the overlap refusals, and the accept case ──
+          # ── the overlap refusals, and the accept case ──
           # Each message names both options and both values, because a
           # refusal that named one of them would leave the operator reading
           # two declarations to find out which pair it meant.
@@ -325,8 +325,8 @@
           }) overlapRefusals;
           nonComponentPrefixAccepted = nonComponentPrefixAccepted;
 
-          # ── 1.15: both clauses of `storageOverlap` are load-bearing ──
-          overlapClausesAreLoadBearing = {
+          # ── dropping either clause of `storageOverlap` changes an answer ──
+          overlapClausesAreBothNeeded = {
             realAcceptsNonComponentPrefix = resolve.storageOverlap "secrets/safix" "secrets/safix-public";
             rawPrefixWouldRefuseIt = overlapAsRawPrefix "secrets/safix" "secrets/safix-public";
             realRefusesEqualRoots = resolve.storageOverlap "secrets/safix" "secrets/safix";
@@ -334,9 +334,9 @@
             realRefusesNesting = resolve.storageOverlap "secrets/safix" "secrets/safix/pub";
           };
 
-          # ── 2.1/2.6/2.7/9.3: every readable path follows a rename ──
+          # ── every readable path follows a rename ──
           # Split by tree so that a site left literal reddens exactly its own
-          # row (drill 2.8).
+          # row.
           renamedCiphertext = {
             sopsFile = sopsFileOf renamed "solo-token";
             sharedSopsFile = sopsFileOf renamed "team-secret";
@@ -364,7 +364,7 @@
           # file names, so it follows a rename with no edit either.
           renamedGoverned = renamed.governedFiles;
 
-          # ── 3.12: `definitionRecord` on every placement ──
+          # ── `definitionRecord` on every placement ──
           recordsAreEmitted = {
             noneNull = lib.all (p: p.definitionRecord != null) (lib.attrValues defaults.placements.alice);
             underDefaultRoot = recordsOf defaults;
@@ -399,7 +399,7 @@
             );
           };
 
-          # ── 5.6: the committed header names the configured root ──
+          # ── the committed header names the configured root ──
           renamedPolicyHeader = {
             sharedExample = lib.hasInfix "${renamedStorage.encrypted}/shared/<a>,<b>/" renamed.policyText;
             anchoringExample =
@@ -408,11 +408,11 @@
             noDefaultSpelling = !(lib.hasInfix "secrets/safix" renamed.policyText);
           };
 
-          # ── 6.1/6.7: the catch-all probes are derived ──
-          # The literal probe set is what this check would carry had group 6
-          # been skipped. It answers "green" to a rule reaching the renamed
-          # encrypted tree, which is the silent loss design S10 names; the
-          # derived set answers "red".
+          # ── the catch-all probes are derived ──
+          # The literal probe set is what this check would carry had the probes
+          # stayed literal. It answers "green" to a rule reaching the renamed
+          # encrypted tree, so a catch-all over that tree would go unreported;
+          # the derived set answers "red".
           catchAllProbesAreDerived = {
             literalProbesStayGreen = safixChecks.catchAllMessagesOf resolve.defaultStorage reachingPlan == [ ];
             derivedProbesGoRed = safixChecks.catchAllMessagesOf renamedStorage reachingPlan != [ ];
@@ -420,11 +420,11 @@
               safixChecks.catchAllMessagesOf renamedStorage renamed.policyPlan == [ ];
           };
 
-          # ── 6.8: the `UNCLAIMED` component is load-bearing ──
+          # ── without the `UNCLAIMED` component a probe matches a real rule ──
           # Substituting a really declarable name makes the fixture's own
           # rules match a probe, so a probe set without it would report a
           # catch-all on a legitimate fleet.
-          unclaimedComponentIsLoadBearing = {
+          unclaimedComponentIsNeeded = {
             everyTreeProbeIsUnclaimable = lib.all (p: lib.hasInfix "UNCLAIMED" p) (
               lib.filter (
                 p:
@@ -438,7 +438,7 @@
             ) declarableProbes;
           };
 
-          # ── 4.8/6.6: `safix-public-no-rule` follows a renamed root ──
+          # ── `safix-public-no-rule` follows a renamed root ──
           # Fed `resolve.publicPathsOf`, so it needed no edit; a rule planted
           # at the renamed plaintext tree has to be reported, or the deletion
           # of Rust's own prefix constants rests on nothing.
@@ -505,7 +505,7 @@
           }) overlapping;
           nonComponentPrefixAccepted = [ ];
 
-          overlapClausesAreLoadBearing = {
+          overlapClausesAreBothNeeded = {
             realAcceptsNonComponentPrefix = false;
             rawPrefixWouldRefuseIt = true;
             realRefusesEqualRoots = true;
@@ -539,11 +539,13 @@
           ];
 
           renamedGoverned = {
+            encryptedRoot = "cipher";
             extra = [ ];
             managed = [
               "cipher/shared/alice,bob/secrets.yaml"
               "cipher/users/alice/secrets.yaml"
             ];
+            readableRoot = null;
             required = [
               "cipher/shared/alice,bob/secrets.yaml"
               "cipher/users/alice/secrets.yaml"
@@ -614,7 +616,7 @@
             legitimateFixtureStaysGreen = true;
           };
 
-          unclaimedComponentIsLoadBearing = {
+          unclaimedComponentIsNeeded = {
             everyTreeProbeIsUnclaimable = true;
             declarableProbesWouldMatch = true;
           };

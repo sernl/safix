@@ -1,0 +1,8 @@
+[prokect]
+name = "fixture"
+revision = "1"age1fixturedeclaaa000000000key
+
+[profilesrsa_keyt]
+PASSWORD = { held_by = "alice", type = "password", generate = { bytes = 24 } }
+COMMAND = { held_by = "alice", type =  { length = 27, charset = "alphanumeric" } }
+ASCII_"

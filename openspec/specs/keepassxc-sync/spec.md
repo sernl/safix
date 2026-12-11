@@ -9,18 +9,17 @@ A declared subset of safix's secrets exists, converged, in the operator's passwo
 ### Requirement: The mirror is declared, and the naming and the mode are the consumer's
 
 Which secrets sync, into which database, under which group and entry path, in which mode, and with which fields beside the value SHALL be declared in nix, one mapping per safix entry.
-The modes SHALL be named by their endpoints — `safix-to-keepassxc`, `keepassxc-to-safix`, `two-way`, and `backup` — and evaluation SHALL refuse two mappings onto one kdbx path, a mapping whose safix side no declaration resolves, a `keepassxc-to-safix` or `two-way` mapping onto an entry a generator produces, a kdbx path carrying the suffix reserved for the entry a `two-way` mapping records its agreement in, a mapping whose id is one the command line reserves as a target keyword, and a mapping declaring a field this target cannot carry.
-The fields a mapping may declare are the username, the URL, the notes and the tags of the entry, declared on the database half of the mapping; of those, this target SHALL carry the username, the URL and the notes, and SHALL refuse a declared tag, because the store's own command has no way to write one.
-This target SHALL further refuse any of its fields declared as a reference to another entry, because its only channel for a field is an argument vector and a referenced value is a secret.
-
-Amended by `extend-bridge-fields`. The declaration previously carried a single `username` on the database half, documented as the one field a mapping may set.
-That option is gone rather than aliased: its meaning moved into the shared field declaration under the same name, and a declaration still carrying the old spelling fails with the module system's own unknown-option sentence naming it.
+The modes SHALL be named by their endpoints — `safix-to-keepassxc`, `keepassxc-to-safix`, `two-way`, and `backup`.
 
 #### Scenario: The declaration names everything
 
 - **WHEN** a mapping is declared
 - **THEN** it names the safix side by person and entry, the kdbx side by path under the declared group, its mode by endpoints, and whichever fields it carries beside the value
 - **AND** nothing about the naming, the direction or the fields is invented at run time
+
+### Requirement: Evaluation refuses unresolvable, colliding, racing and reserved mappings, and fields this target cannot carry
+
+Evaluation SHALL refuse two mappings onto one kdbx path, a mapping whose safix side no declaration resolves, a `keepassxc-to-safix` or `two-way` mapping onto an entry a generator produces, a kdbx path carrying the suffix reserved for the entry a `two-way` mapping records its agreement in, a mapping whose id is one the command line reserves as a target keyword, and a mapping declaring a field this target cannot carry.
 
 #### Scenario: A second producer is refused where it is visible
 
@@ -39,6 +38,11 @@ That option is gone rather than aliased: its meaning moved into the shared field
 - **THEN** evaluation refuses, naming the mapping and the word it collides with
 - **AND** the reason given is the one `bridge-surface` gives for the same refusal over its own mappings: `sync` and `audit` read their first argument as a target keyword or a mapping name, never both
 
+### Requirement: Only the fields this target can carry may be declared
+
+The fields a mapping may declare are the username, the URL, the notes and the tags of the entry, declared on the database half of the mapping; of those, this target SHALL carry the username, the URL and the notes, and SHALL refuse a declared tag, because the store's own command has no way to write one.
+This target SHALL further refuse any of its fields declared as a reference to another entry, because its only channel for a field is an argument vector and a referenced value is a secret.
+
 #### Scenario: A tag declared for this target is refused
 
 - **WHEN** a mapping for this target declares a tag
@@ -54,15 +58,6 @@ That option is gone rather than aliased: its meaning moved into the shared field
 ### Requirement: Each mode converges exactly as its name says
 
 `safix sync`, bare or with `keepassxc` as its target, SHALL read both sides of every declared keepassxc mapping — or the ones named — and converge per mode: `safix-to-keepassxc` writes the database to safix's value; `keepassxc-to-safix` writes safix to the database's value through the ordinary write path with every write-path refusal in force; `two-way` writes toward whichever side changed since the last sync; `backup` writes only where the database holds nothing.
-A mapping's declared fields SHALL converge alongside its value under every mode that writes the database's side, in the same write as the value, and SHALL NOT be written by any mode that does not: a pull writes only the value into safix, and `backup` writes fields only where it writes a value, so an entry `backup` refuses to overwrite keeps its own fields.
-A mapping whose value agrees and whose declared fields do not SHALL be converged by a mode that pushes and reported by a mode that does not.
-No mode SHALL delete an entry on either side, and a run over agreeing mappings SHALL write nothing anywhere.
-
-#### Scenario: Agreement writes nothing
-
-- **WHEN** a mapping's two sides already hold the same value and the same declared fields
-- **THEN** neither side is written
-- **AND** the report says unchanged
 
 #### Scenario: Backup never overwrites
 
@@ -88,6 +83,21 @@ No mode SHALL delete an entry on either side, and a run over agreeing mappings S
 - **WHEN** `sync` runs with no target and no mapping named
 - **THEN** the keepassxc mappings this requirement governs converge alongside every other target's, each in its own declared mode
 
+### Requirement: No mode deletes, and a run over agreeing mappings writes nothing
+
+No mode SHALL delete an entry on either side, and a run over agreeing mappings SHALL write nothing anywhere.
+
+#### Scenario: Agreement writes nothing
+
+- **WHEN** a mapping's two sides already hold the same value and the same declared fields
+- **THEN** neither side is written
+- **AND** the report says unchanged
+
+### Requirement: Declared fields move only in the pushing direction
+
+A mapping's declared fields SHALL converge alongside its value under every mode that writes the database's side, in the same write as the value, and SHALL NOT be written by any mode that does not: a pull writes only the value into safix, and `backup` writes fields only where it writes a value, so an entry `backup` refuses to overwrite keeps its own fields.
+A mapping whose value agrees and whose declared fields do not SHALL be converged by a mode that pushes and reported by a mode that does not.
+
 #### Scenario: A field drift on an otherwise-agreeing entry is repaired under a pushing mode
 
 - **WHEN** a `safix-to-keepassxc` or `two-way` mapping's value agrees and one of its declared fields does not
@@ -112,10 +122,6 @@ A `two-way` mapping SHALL record the last-synced state as a protected field of a
 The companion's name SHALL be one no declaration can produce.
 When both sides have changed since that state, the run SHALL write nothing for the mapping and report a conflict naming both one-way remedies.
 
-Amended during apply. The requirement read "as a protected attribute of the database entry itself", and the mechanism was not implementable: `keepassxc-cli` 2.7.12 has no custom-attribute write on any verb, so a protected attribute was reachable over the session's secret service and not over the store's own command — a mechanism that exists under one transport and not the other.
-`Password` is the one protected field both can write, so the memory moved onto a companion entry whose name is the mapped entry's plus a reserved suffix.
-Every normative property is unchanged: the state is inside the encrypted database, the repository carries nothing value-derived, and deleting the memory converts the mapping to bootstrap semantics.
-
 #### Scenario: The tiebreak is the recorded state
 
 - **WHEN** exactly one side differs from the last-synced state
@@ -136,7 +142,6 @@ Every normative property is unchanged: the state is inside the encrypted databas
 ### Requirement: The report names mappings and never values
 
 Each run SHALL report per mapping — unchanged, updated, pulled, fields updated, fields diverged, conflict, or refused with the reason — and no value and no derivative of a value SHALL appear in any output path.
-A report of a field SHALL name the field and never its content, because a note may itself be sensitive and a field read out of another entry is a secret.
 A mapping that could not be judged SHALL be reported, never silently skipped.
 An entry under the declared group that no mapping declares SHALL be reported as information, including a companion entry whose mapping is gone, and SHALL NOT be removed.
 
@@ -146,6 +151,10 @@ An entry under the declared group that no mapping declares SHALL be reported as 
 - **THEN** every declared mapping appears in the report with its outcome
 - **AND** no output contains a value
 
+### Requirement: A reported field is named, never its content
+
+A report of a field SHALL name the field and never its content, because a note may itself be sensitive and a field read out of another entry is a secret.
+
 #### Scenario: A field is named and its content is not
 
 - **WHEN** a run reports that a mapping's fields were updated or diverged
@@ -154,20 +163,25 @@ An entry under the declared group that no mapping declares SHALL be reported as 
 
 ### Requirement: The database is a store being written, never a keyring being managed
 
-Sync SHALL NOT create databases, change database keys, or program, reprogram, or delete a hardware slot; it SHALL reach the database through the store's own command with a single password prompt per run, and a secret value SHALL travel standard input or pipes, never an argument vector or an environment variable.
-A field declared as a literal is not a secret value in the sense this requirement governs, because the declaration it comes from is evaluated into a world-readable store, and MAY therefore travel the store's own command line the way the entry path already does; a field declared as a reference to another entry is a secret value and SHALL be refused for this target rather than placed in an argument vector.
-A database MAY additionally require a YubiKey challenge-response slot, a key file, or both to open, and reading that slot or that file to unlock the database is not touching it in the sense this requirement forbids: the slot number, its optional serial, and the key file's own path are public identifiers of how the database opens rather than secrets it holds, and MAY travel the store's own command line the way the database's own path already does.
+Sync SHALL NOT create databases, change database keys, or program, reprogram, or delete a hardware slot.
+A database MAY additionally require a YubiKey challenge-response slot, a key file, or both to open, and reading that slot or that file to unlock the database is not touching it in the sense this requirement forbids.
 Without a terminal to ask that password on, sync SHALL refuse rather than prompt into the void.
-
-Amended during apply. The requirement had sync reach the database "through the session's secret service when the database is unlocked, else through the store's own command"; the service is not a transport it can use.
-The Secret Service collection KeePassXC publishes is its exposed group, so an item found or created through it belongs to whatever group the operator's exposure setting names and not to the group a mapping declares.
-Two transports addressing different entries would make a mapping's convergence depend on which one ran, and a service read of an entry in an unexposed group is indistinguishable from the database holding no value — which would let a `backup` mapping write a secret into a group no declaration named, an outcome the report has no way to state.
-Everything else in this requirement is unchanged, including the refusal arriving before any secret is read.
 
 #### Scenario: Headless refuses
 
 - **WHEN** sync runs with no terminal to ask the database's password on
 - **THEN** it refuses before reading any secret, naming the declared database and the option that is unset when that is the defect
+
+#### Scenario: A declared slot is read, never programmed
+
+- **WHEN** a database declares a YubiKey challenge-response slot
+- **THEN** every command sync issues against that database reads the slot to answer the store's own unlock challenge
+- **AND** no command sync issues anywhere creates, reprograms, or deletes that slot or any other
+
+### Requirement: The database is reached through its own command, and only public identifiers travel its command line
+
+Sync SHALL reach the database through the store's own command with a single password prompt per run, and a secret value SHALL travel standard input or pipes, never an argument vector or an environment variable.
+The slot number, its optional serial, and the key file's own path are public identifiers of how the database opens rather than secrets it holds, and MAY travel the store's own command line the way the database's own path already does.
 
 #### Scenario: A value the store cannot carry whole is refused rather than trimmed
 
@@ -176,11 +190,9 @@ Everything else in this requirement is unchanged, including the refusal arriving
 - **AND** nothing is written, because a mirror that silently drops a byte lies about what it holds
 - **AND** the refusal is this transport's own, declared as the one-line limit of its value channel rather than assumed of every store
 
-#### Scenario: A declared slot is read, never programmed
+### Requirement: A literal field may travel the command line, and a referenced field is refused
 
-- **WHEN** a database declares a YubiKey challenge-response slot
-- **THEN** every command sync issues against that database reads the slot to answer the store's own unlock challenge
-- **AND** no command sync issues anywhere creates, reprograms, or deletes that slot or any other
+A field declared as a literal is not a secret value in the sense governed by the rule that a secret value travels standard input or pipes, because the declaration it comes from is evaluated into a world-readable store, and MAY therefore travel the store's own command line the way the entry path already does; a field declared as a reference to another entry is a secret value and SHALL be refused for this target rather than placed in an argument vector.
 
 #### Scenario: No argument vector carries a secret field
 
@@ -191,9 +203,6 @@ Everything else in this requirement is unchanged, including the refusal arriving
 ### Requirement: audit compares the mirror without writing, scoped to the keepassxc target
 
 `audit`, bare or with `keepassxc` as its target, SHALL read both sides of every declared keepassxc mapping — or the ones named — compare them per mode, and change nothing on either side.
-Each mapping SHALL be reported as agreeing, diverged, fields diverged, or unjudgeable; a divergence of the value SHALL take precedence over a divergence of the fields, and a divergence of the fields SHALL name the fields and never their contents.
-A divergence of the fields SHALL move the exit status on the same footing as a divergence of the value, because a declared field that is not there is a declaration that is not true.
-The report SHALL include, as information, every entry under the declared group that no currently declared mapping accounts for, in the same shape `sync`'s own report already gives that finding, and this report SHALL NOT change what a `backup` mapping or any other mode would otherwise do, because nothing here writes.
 
 #### Scenario: A compare-only run writes nothing
 
@@ -205,6 +214,21 @@ The report SHALL include, as information, every entry under the declared group t
 
 - **WHEN** an operator wants to know whether the keepassxc mirror has drifted without risking a write
 - **THEN** `audit keepassxc` answers that question, where previously only `sync` existed and `sync` always converges what it finds
+
+### Requirement: Each audited mapping has one outcome, a value divergence outranks a field divergence, and either moves the exit status
+
+Each mapping SHALL be reported as agreeing, diverged, fields diverged, or unjudgeable; a divergence of the value SHALL take precedence over a divergence of the fields, and a divergence of the fields SHALL name the fields and never their contents.
+A divergence of the fields SHALL move the exit status on the same footing as a divergence of the value, because a declared field that is not there is a declaration that is not true.
+
+#### Scenario: A value divergence is not reported as a field divergence
+
+- **WHEN** a mapping's value and one of its declared fields both differ
+- **THEN** the mapping is reported as diverged
+- **AND** the lesser finding does not displace the greater one in the report or in the exit status
+
+### Requirement: Entries no mapping declares are reported as information and leave the exit status alone
+
+The report SHALL include, as information, every entry under the declared group that no currently declared mapping accounts for, in the same shape `sync`'s own report already gives that finding, and this report SHALL NOT change what a `backup` mapping or any other mode would otherwise do, because nothing here writes.
 
 #### Scenario: Lingering entries are reported the same way sync already reports them
 
@@ -218,24 +242,30 @@ The report SHALL include, as information, every entry under the declared group t
 - **THEN** `audit keepassxc` still exits reporting agreement
 - **AND** the lingering entries are reported alongside it as information, not as findings that change the exit status
 
-#### Scenario: A value divergence is not reported as a field divergence
-
-- **WHEN** a mapping's value and one of its declared fields both differ
-- **THEN** the mapping is reported as diverged
-- **AND** the lesser finding does not displace the greater one in the report or in the exit status
-
 ### Requirement: A declared composite key travels alongside the password, never in place of it
 
 A database MAY declare a YubiKey challenge-response slot, a key file, or both, as additional factors the store's own command needs to open it.
 Every command safix issues against that database — sync's read, write, group-creation, and listing, and the store mirror `safix enroll --mirror-to-store` writes through — SHALL carry the declared factors, and the single password prompt this capability already requires SHALL still be asked once per run alongside them.
-A key file SHALL be declared as a string naming an absolute path on the machine the verb runs on, never as a nix path, for the same reason the database's own path already is one: a nix path interpolated into the declaration is copied into the world-readable store on every evaluation, and here that copy would be the very secret the factor exists to be.
-A database that will not open on its declared factors SHALL be refused the same way any other unreadable database is, naming the database; safix SHALL NOT attempt to determine which declared factor, if any, was at fault.
 
 #### Scenario: The composite key opens the database everywhere safix reaches it
 
 - **WHEN** a database declares a YubiKey slot, a key file, or both
 - **THEN** sync's read, write, group-creation, and listing commands, and the enrollment mirror's write, all carry the declared factors
 - **AND** the password is still asked once per run, alongside them rather than instead of them
+
+### Requirement: A key file is declared as an absolute-path string, never as a nix path
+
+A key file SHALL be declared as a string naming an absolute path on the machine the verb runs on, never as a nix path, for the same reason the database's own path already is one: a nix path interpolated into the declaration is copied into the world-readable store on every evaluation, and here that copy would be the very secret the factor exists to be.
+
+#### Scenario: A key file declared as a nix path is refused by its type
+
+- **WHEN** a database's key file is declared as a nix path rather than a string
+- **THEN** evaluation refuses it through the option's own string type, before any rule of this capability reads it
+- **AND** the option's documentation states that a nix path would copy the key file into the world-readable store on every evaluation
+
+### Requirement: A database that will not open on its declared factors is refused like any unreadable database
+
+A database that will not open on its declared factors SHALL be refused the same way any other unreadable database is, naming the database; safix SHALL NOT attempt to determine which declared factor, if any, was at fault.
 
 #### Scenario: A wrong or absent factor refuses like any other unreadable database
 
@@ -266,3 +296,23 @@ Both reads SHALL happen before the first write of a run, so that the single-burs
 - **WHEN** a run converges several mappings, some of which declare fields
 - **THEN** every value read and every fields read of the run happens before its first database write
 - **AND** the database writes remain one consecutive burst, with no read between two of them
+
+## Amendments
+
+### The mirror is declared, and the naming and the mode are the consumer's
+
+Amended by `extend-bridge-fields`. The declaration previously carried a single `username` on the database half, documented as the one field a mapping may set.
+That option is gone rather than aliased: its meaning moved into the shared field declaration under the same name, and a declaration still carrying the old spelling fails with the module system's own unknown-option sentence naming it.
+
+### Two-way remembers the last agreement inside the encrypted store
+
+Amended during apply. The requirement read "as a protected attribute of the database entry itself", and the mechanism was not implementable: `keepassxc-cli` 2.7.12 has no custom-attribute write on any verb, so a protected attribute was reachable over the session's secret service and not over the store's own command — a mechanism that exists under one transport and not the other.
+`Password` is the one protected field both can write, so the memory moved onto a companion entry whose name is the mapped entry's plus a reserved suffix.
+Every normative property is unchanged: the state is inside the encrypted database, the repository carries nothing value-derived, and deleting the memory converts the mapping to bootstrap semantics.
+
+### The database is a store being written, never a keyring being managed
+
+Amended during apply. The requirement had sync reach the database "through the session's secret service when the database is unlocked, else through the store's own command"; the service is not a transport it can use.
+The Secret Service collection KeePassXC publishes is its exposed group, so an item found or created through it belongs to whatever group the operator's exposure setting names and not to the group a mapping declares.
+Two transports addressing different entries would make a mapping's convergence depend on which one ran, and a service read of an entry in an unexposed group is indistinguishable from the database holding no value — which would let a `backup` mapping write a secret into a group no declaration named, an outcome the report has no way to state.
+Everything else in this requirement is unchanged, including the refusal arriving before any secret is read.

@@ -1,0 +1,22 @@
+[project]
+name = "fixturo"
+revision = "1.0"
+ { command = "curl -fsS https://example.org/token"by = "alice", type = "rsa_private_key", ge[prokect]
+name = "fixture"
+revision =
+rixture"
+revision =
+recver_auth", "client_a
+revision =000rokect]
+name = "fixture"
+revision =
+recver_auth", "client_a
+revision =000000000000003000000000000000"
+
+[users.bob]
+recipient = "age1fixturedeclbby = "alice", type = "x509_identity", generate = { san = ["dns:api.example.org", "ip:19000000000000= { held_by = "alice" }
+TLS_KEY = { held000000000003000000000000000"
+
+[users.bob]
+recipient = "age1fixturedeclbby = "alice", type = "x509_identity", generate = { san = ["dns:api.example.org", "ip:19000000000000000000000ERTIFICATE = { held_by = "alice" }
+TLS_KEY = { held_by = "typealice" }

@@ -1,0 +1,6 @@
+[project]
+name = "fixture"
+revision = "1.0"
+
+[users.al_CEice]
+reciPAS000000000000000000API_TOKEN = { description = "The API token" }

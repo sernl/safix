@@ -244,4 +244,97 @@ mod tests {
         assert!(!settings.preview);
         assert!(!settings.extra_columns);
     }
+
+    /// What a file's text says, read field by field without this module: the
+    /// oracle the property and the replay below hold `decode` to.
+    fn expected(text: &str) -> Settings {
+        let mut expected = Settings::default();
+        if let Ok(serde_json::Value::Object(fields)) = serde_json::from_str(text) {
+            if let Some(serde_json::Value::Bool(preview)) = fields.get("preview") {
+                expected.preview = *preview;
+            }
+            if let Some(serde_json::Value::Bool(extra)) = fields.get("extraColumns") {
+                expected.extra_columns = *extra;
+            }
+            if let Some(serde_json::Value::Object(chosen)) = fields.get("lastChosen") {
+                for (user, name) in chosen {
+                    if let serde_json::Value::String(name) = name {
+                        expected.choose(user, name);
+                    }
+                }
+            }
+        }
+        expected
+    }
+
+    /// The `picker_settings` row of `safix_core::fuzzing::INVENTORY`: any text
+    /// reads as what it says, and what it reads as is written and read back
+    /// unchanged.
+    fn oracle(input: &[u8]) {
+        let text = String::from_utf8_lossy(input);
+        let settings = decode(&text);
+        assert_eq!(settings, expected(&text), "{text:?}");
+        assert_eq!(decode(&encode(&settings)), settings);
+    }
+
+    #[test]
+    fn every_committed_input_holds() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fuzz");
+        let mut seen = 0_usize;
+        for directory in ["corpus", "regressions"] {
+            let Ok(entries) = std::fs::read_dir(root.join(directory).join("picker_settings"))
+            else {
+                continue;
+            };
+            for entry in entries {
+                let path = entry.expect("a directory entry reads").path();
+                oracle(&std::fs::read(&path).expect("a committed input reads"));
+                seen = seen.saturating_add(1);
+            }
+        }
+        assert!(seen > 0, "fuzz/corpus/picker_settings holds no seed input");
+    }
+
+    mod properties {
+        use proptest::prelude::*;
+
+        use super::oracle;
+
+        /// Settings-shaped JSON with the wrong types in the places a hand edit
+        /// or another version puts them.
+        const FIELD_VALUE: &str = "(true|false|\"yes\"|1|null)";
+
+        proptest! {
+            #![proptest_config(ProptestConfig {
+                rng_seed: match ProptestConfig::default().rng_seed {
+                    proptest::test_runner::RngSeed::Random => {
+                        proptest::test_runner::RngSeed::Fixed(0x7069_636b_6572)
+                    }
+                    fixed @ proptest::test_runner::RngSeed::Fixed(_) => fixed,
+                },
+                cases: 64,
+                failure_persistence: None,
+                ..ProptestConfig::default()
+            })]
+
+            #[test]
+            fn any_bytes_hold(input in proptest::collection::vec(any::<u8>(), 0..1024)) {
+                oracle(&input);
+            }
+
+            #[test]
+            fn any_settings_shaped_text_holds(
+                preview in FIELD_VALUE,
+                extra in FIELD_VALUE,
+                chosen in proptest::collection::vec(("[a-c]{1,2}", "(\"[a-z-]{0,6}\"|1|null|\\[\\])"), 0..4),
+            ) {
+                let chosen: Vec<String> = chosen.iter().map(|(user, name)| format!("\"{user}\":{name}")).collect();
+                let text = format!(
+                    "{{\"preview\":{preview},\"extraColumns\":{extra},\"lastChosen\":{{{}}}}}",
+                    chosen.join(",")
+                );
+                oracle(text.as_bytes());
+            }
+        }
+    }
 }

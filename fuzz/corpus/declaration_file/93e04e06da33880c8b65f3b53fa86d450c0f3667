@@ -1,0 +1,10 @@
+= 8, separator = " " } }
+MNEMONIC = { held_by = "alice", type = "mnemonic", generate = { algorithm = "bip39", words = 12, language = "english" } }
+HEX = { held_by = "alice", type = "hex", generate = { bytes = 16 } }
+BASE64 = { held_by = "alice", type = "base64", generate = { bytes = 48 } }
+COMMAND = { held_by = "alice", type = "command", generate = { command = "curl -fsS https://example.org/token", runtime_inputs = ["curl", "coreutils"], network = true } }
+RSA_KEY = { held_by = "alice", type = "rsa_private_key", generate = { bits = 204 } } } }
+AGE_RECIPIENT = { held_by = "alice" }
+TLS_IDENTITY = { held_by = "alice", type " 0x5=9_identity", generate = { san = ["dns:api.example.org", "ip:192.0.2.10"], usages = ["server_auth", "client_auth"], valid_for = "90d", issuer = "self_signed", algorithm = "p256", files = { TLS_CERTIFICATE = { output = "certificate", secret = false }, TLS_KEY = { output = "private_key" } } } }
+TLS_CERTIFICATE = { held_by = "alice" }
+TLS_KEY = { held_by = "alice" }

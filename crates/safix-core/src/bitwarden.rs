@@ -25,7 +25,7 @@
 //!   `lib/node_modules/@bitwarden/clients/build/bw.js`'s `readFirstLine`, and
 //!   that same mechanism run against `/dev/stdin` with the password on a pipe,
 //!   which returned the first line. So the transport passes `/dev/stdin` and
-//!   writes the password there; the fallback task 4.3 named — a file inside the
+//!   writes the password there; the other fallback considered — a file in the
 //!   run's own memory-backed staging root — is not taken, and `--passwordenv`
 //!   is not the fallback under any outcome, because it would move the
 //!   credential that outlives the run into an environment.
@@ -63,8 +63,7 @@
 //! by every process on the host through `/proc/*/cmdline`, where an environment
 //! is readable by the same uid and root alone, so the key is placed in the
 //! lesser exposure rather than in none, which this transport does not offer.
-//! `openspec/changes/add-bitwarden-bridge/design.md`'s B3 records the decision,
-//! and [`tests::no_argument_vector_can_carry_a_value`] is what holds it.
+//! [`tests::no_argument_vector_can_carry_a_value`] is what holds that decision.
 //!
 //! # Every write is a read-modify-write
 //!
@@ -682,8 +681,8 @@ pub fn program() -> PathBuf {
 /// nothing else.
 ///
 /// A function rather than a line inside [`Bitwarden::invoke`] so that the one
-/// place the key may travel is a thing a test can enumerate; the narrowing B3
-/// records is asserted over this.
+/// place the key may travel is a thing a test can enumerate; the session key
+/// in the child's environment and nowhere else is asserted over this.
 #[must_use]
 pub fn session_environment(session: Option<&str>) -> Vec<(&'static str, String)> {
     match session {
@@ -1609,8 +1608,7 @@ fn agrees(remembered: &Secret, value: &Secret) -> bool {
 /// The line a converging two-way write records the agreement as.
 ///
 /// `crate::sync::FORMAT` rather than a tag of this target's own: one reader
-/// understands both targets' memories, which is what
-/// `openspec/changes/add-bitwarden-bridge/design.md`'s B5 asks for.
+/// understands both targets' memories.
 #[must_use]
 pub fn memory_of(value: &Secret) -> String {
     sync::memory_of(value)
@@ -1777,7 +1775,7 @@ mod tests {
     ///
     /// Every invocation this module constructs is built here and asserted
     /// against the fixture strings, and the session key is asserted to appear
-    /// in exactly one environment entry. Drill 4.13 is moving the key into a
+    /// in exactly one environment entry. The drill is moving the key into a
     /// `--session <key>` argument and watching this turn red.
     #[test]
     fn no_argument_vector_can_carry_a_value() {
@@ -1834,8 +1832,9 @@ mod tests {
         assert_eq!(PASSWORD_FILE, "/dev/stdin");
     }
 
-    /// B6, held by an instrument: every member of the fetched item the
-    /// declaration does not govern survives the write. Drill 4.12 is building
+    /// An edit round-trips the whole item, held by an instrument: every member
+    /// of the fetched item the declaration does not govern survives the write.
+    /// The drill is building
     /// a fresh payload instead of mutating the fetched one, which turns this
     /// red on all three.
     #[test]

@@ -1,0 +1,5 @@
+aapi_token: ENC[AES256_GCM,data:ZGF0YQ==,iv:aXY=,tag:dGFn,type:str]
+blank: ENC[AES25pi_tosopq/age__lik6_GCM,data:,iv:aXY=,tag:dGFn,type:str]
+sops:
+en: ENC[AESata:ZGF0YQGFn,type:str]
+balnk: ENC[ 

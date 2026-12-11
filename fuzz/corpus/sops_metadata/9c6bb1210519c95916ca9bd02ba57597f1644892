@@ -1,0 +1,4 @@
+api'token%: ENC[AES256_GCM,data:ZGtype:s]
+sops:
+    kms:
+        - rec789ABCDEF0123456 3.9.0

@@ -47,7 +47,6 @@ use tokio::sync::Semaphore;
 
 use crate::age_audience;
 use crate::error::{Error, Result};
-use crate::nix::Attribute;
 use crate::progress::{Progress, log, note};
 use crate::relocation::{self, PlainLeaf, SecretDocument};
 use crate::scratch;
@@ -74,8 +73,8 @@ const NOT_REVOCATION: &str = "\n\
     \n";
 
 /// The note printed after `fix` relocates at least one document, output, or
-/// record — the commit order design V4 states, and the lock-bump cost design
-/// V6 discloses after an actual vault-root commit, neither of which `fix`
+/// record — the vault-first commit order, and the lock-bump cost disclosed
+/// after an actual vault-root commit, neither of which `fix`
 /// performs itself: it writes and removes files and prints this rather than
 /// committing or disclosing.
 const RELOCATION_NOTE: &str = "\n\
@@ -90,13 +89,13 @@ const RELOCATION_NOTE: &str = "\n\
 /// relocation's write refused.
 ///
 /// A vault-root preflight over every managed file runs first, before the
-/// policy is regenerated or anything is re-wrapped — design V4's ordering,
+/// policy is regenerated or anything is re-wrapped, the vault-first ordering
 /// applied here vault-only since `fix` writes nothing at the declaration
 /// root that a commit governs.
 ///
 /// With a vault declared, this also relocates every readable-layout
 /// document, public output and definition record still at the declaration
-/// root into its opaque vault destination (design V13's dated note),
+/// root into its opaque vault destination,
 /// through [`relocate`]. `rollback` runs the same move the other direction
 /// and skips the re-wrap entirely, since the files it would touch have just
 /// left the vault.
@@ -120,6 +119,7 @@ pub fn run(
     scratch::set_floor(workspace.root());
     let _guard = scratch::Guard;
 
+    workspace.refuse_unwalkable_storage()?;
     let managed = workspace.governed_files()?.managed.clone();
     let touches: Vec<(&Path, &str)> = managed
         .iter()
@@ -179,7 +179,7 @@ fn rewrap_age(
     relative: &str,
     assume_yes: bool,
 ) -> Result<()> {
-    let path = workspace.vault_absolute(relative);
+    let path = workspace.vault_absolute(relative)?;
     if !path.exists() {
         return Ok(());
     }
@@ -294,12 +294,10 @@ fn already_wrapped(
 /// the real one is what makes the replacement a rename rather than a truncation.
 fn write_policy(workspace: &Workspace, progress: &dyn Progress) -> Result<()> {
     let root = workspace.root();
-    let destination = root.join(".sops.yaml");
-    let staging = root.join(".sops.yaml.new");
+    let destination = workspace.absolute(".sops.yaml")?;
+    let staging = workspace.absolute(".sops.yaml.new")?;
 
-    workspace
-        .nix()
-        .eval_raw_to(root, Attribute::PolicyText, &staging)?;
+    workspace.write_policy_to(&staging)?;
     std::fs::rename(&staging, &destination).map_err(|cause| Error::FileUnwritable {
         path: destination.display().to_string(),
         cause,
@@ -327,7 +325,7 @@ enum RelocateOutcome {
 ///
 /// A no-op when no vault is declared: `vault_root` equals `root` then, and
 /// [`relocation::secret_documents`]/`public_leaves`/`record_leaves`/
-/// `stamp_leaves`/`audience_leaves` find nothing to group, since design V14's
+/// `stamp_leaves`/`audience_leaves` find nothing to group, since the
 /// `logical_*` fields are `null` outside vault mode.
 ///
 /// Forward (`rollback: false`, the default): for every document, output, or
@@ -347,8 +345,8 @@ enum RelocateOutcome {
 /// twice.
 ///
 /// Also writes the vault's `.gitignore` entry for the scratch rules file
-/// when it is missing, on every run with a vault declared — completing task
-/// 5.8's migration-write half, whether or not anything else was relocated.
+/// when it is missing, on every run with a vault declared, whether or not
+/// anything else was relocated.
 ///
 /// # Errors
 ///
@@ -616,15 +614,15 @@ fn ensure_parent(path: &Path) -> Result<()> {
 }
 
 /// Append `.gitignore` coverage for the vault's scratch creation rules file
-/// when it is missing — completes task 5.8's migration-write half; the
-/// check-finding half already exists as `Finding::VaultGitignoreMissing`.
+/// when it is missing — the migration's write half; the check-finding half is
+/// `Finding::VaultGitignoreMissing`.
 ///
 /// A no-op when the vault's `.gitignore` already covers it.
 fn ensure_vault_gitignore(workspace: &Workspace) -> Result<()> {
     if workspace.vault_gitignore_covers_rules()? {
         return Ok(());
     }
-    let path = workspace.vault_absolute(".gitignore");
+    let path = workspace.vault_absolute(".gitignore")?;
     let mut text = workspace
         .read_vault_relative(".gitignore")?
         .unwrap_or_default();
@@ -654,8 +652,8 @@ fn concurrency() -> NonZeroUsize {
 }
 
 /// The line announcing what is about to happen to one file, or why nothing is.
-fn announce(workspace: &Workspace, relative: &str) -> String {
-    if workspace.vault_absolute(relative).exists() {
+fn announce(relative: &str, present: bool) -> String {
+    if present {
         format!("==> sops updatekeys {relative}")
     } else {
         format!("==> {relative} does not exist yet; create it with: sops {relative}")
@@ -671,8 +669,9 @@ fn rewrap_one_at_a_time(
     config: Option<&Path>,
 ) -> Result<i32> {
     for relative in managed {
-        log(progress, &announce(workspace, relative));
-        if !workspace.vault_absolute(relative).exists() {
+        let present = workspace.vault_exists(relative)?;
+        log(progress, &announce(relative, present));
+        if !present {
             continue;
         }
         let status = workspace
@@ -707,11 +706,12 @@ fn rewrap_together(
     config: Option<&Path>,
 ) -> Result<i32> {
     let sops = workspace.sops();
-    let present: Vec<String> = managed
-        .iter()
-        .filter(|relative| workspace.vault_absolute(relative).exists())
-        .cloned()
-        .collect();
+    let mut present = Vec::new();
+    for relative in managed {
+        if workspace.vault_exists(relative)? {
+            present.push(relative.clone());
+        }
+    }
 
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(permits.get())
@@ -759,7 +759,10 @@ fn rewrap_together(
     }
 
     for relative in managed {
-        log(progress, &announce(workspace, relative));
+        log(
+            progress,
+            &announce(relative, by_file.contains_key(relative)),
+        );
         let Some(output) = by_file.get(relative) else {
             continue;
         };

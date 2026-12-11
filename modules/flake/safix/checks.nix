@@ -299,7 +299,7 @@ let
   #
   # The definition-record tree is the third and is here for the same reason. It
   # is no longer the case that nothing in nix computes its paths: the resolver
-  # emits `definitionRecord` on every placement (design S8), so these two probes
+  # emits `definitionRecord` on every placement, so these two probes
   # now guard a tree nix itself places rather than describing the shape Rust
   # writes.
   #
@@ -311,8 +311,8 @@ let
   # The eight tree-shaped probes are derived from the configured roots and must
   # stay so. Left literal while the roots are the consumer's, this check would
   # probe trees nothing uses and stop probing the trees the consumer has: green,
-  # and meaningless. A silently lost check is worse than a broken one (design
-  # S10). The four non-tree probes stay literal, because what they are about is
+  # and meaningless. A silently lost check is worse than a broken one. The four
+  # non-tree probes stay literal, because what they are about is
   # paths outside every tree.
   catchAllProbesOf = storage: [
     "x.yaml"
@@ -497,9 +497,11 @@ let
       rotation ? { },
       # Read, unlike `namingKey`: `safix-no-catch-all`'s tree-shaped probes and
       # every generated `pathRegex` follow the configured roots, so a check
-      # built here over a renamed root must probe the renamed tree (design
-      # S10).
+      # built here over a renamed root must probe the renamed tree.
       storage ? resolve.defaultStorage,
+      # Read by the drift check alone: the header a declaration file renders
+      # names its tables rather than the nix records.
+      declarationFile ? false,
       committedPolicy ? null,
       materializations ? { },
       bridge ? {
@@ -554,7 +556,7 @@ let
     // lib.optionalAttrs (committedPolicy != null) {
       safix-policy-drift = policy.mkDriftCheck pkgs {
         committed = committedPolicy;
-        generated = policy.render registry;
+        generated = policy.render (registry // { inherit declarationFile; });
       };
     }
     // lib.optionalAttrs (materializations != { }) {

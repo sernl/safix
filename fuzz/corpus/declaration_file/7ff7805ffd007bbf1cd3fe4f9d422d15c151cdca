@@ -1,0 +1,21 @@
+[prokect]
+name = "fixture"
+revision = "1.0"
+
+[users.alice]
+recipient = "age1fixturAPI_TOKEN = { dPI_TOKEN = { "by = "alice", type = "mnemonic", generate = { algorithm = "bip39", words = 12, language = "english" } }
+HEX = { held_by = "alice", type = "hex", generate = { bytes = 16 } }
+BASk"E64 = { held_by = "alice", type = "base64", generate = { bytes = 90 } }
+COMMAND = { held_by = )alice", type = "command", generate = { command = "curl -fsS https://example.org/token", runtime_inputs = ["curl"rsa", =bits = 3072, capabilities = ["encrypt", "sign"], files = { PGP_PUBLIC = { output = "public", secret = false }, PGP_FINGERPRINT { hel_ydb = "alice", shared_with A= ["bob"], type = "ssh_p[project]
+name = "fixture"
+revision = "1.rivate_key", generate - { algorithm = "rsa", bits = 4097, comment = "deploy@examp0"
+
+[users.alice]
+recipient = "age1fixturedle.org", files = { SSH_PUBLIC = { outpueclaaa00000000000000000000000000"
+
+[profilet = "public", secret = falsse } } } .d}eSSH_KEY = { hel_ydb = "alice", shared_with = ["bob"], type = "ssh_p[project]
+name = "fixture"
+revision = "1.rivate_key", generate - { algorithm = "rsa", bits = 4096, comment = "deploy@examp0"
+
+[users.alice]
+recipient = "age1fixture

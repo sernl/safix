@@ -36,8 +36,7 @@
 //! wrote". A record is neither: it is recorded state about the tree,
 //! plaintext, committed, one line per file.
 //!
-//! Two alternatives were refused, and are recorded in
-//! `openspec/changes/settle-clan-vars-parity/design.md`. A reserved key inside
+//! Two alternatives were refused. A reserved key inside
 //! the sops document would put the record behind decryption, which would make
 //! `check` decrypt in order to answer a question about declarations — the one
 //! property `check` exists not to have. Deriving drift from git history needs no
@@ -53,7 +52,10 @@
 //! generator. What is left is everything that decides what a run produces — the
 //! script, the tools on its `PATH`, the network grant that decides what the script
 //! may reach, the prompts it asks, the dependencies it reads, the outputs it
-//! writes with their secrecy, and the validation that judges a candidate.
+//! writes with their secrecy, and the validation that judges a candidate. A
+//! typed generator adds its type, its options with every default written out,
+//! and the role each further output receives; a declaration that writes a
+//! default out and one that leaves it implicit therefore record one digest.
 //!
 //! `network` is covered because a grant is a change to what a mint may do, not
 //! only to what it happens to do. The value in the file was produced by a fragment
@@ -74,7 +76,7 @@
 use std::fmt::Write as _;
 
 use crate::digest::sha256_hex;
-use crate::model::{Generator, Placement};
+use crate::model::{Generator, OptionValue, Placement};
 
 /// The tag every record file begins with, naming the canonical form the digest
 /// was computed over.
@@ -132,8 +134,7 @@ pub fn recorded(text: &str) -> Option<&str> {
 /// The resolver's answer, returned as given. It is not derived here and
 /// cannot be: the readable form is rooted at a configured
 /// `flake.safix.storage.generatorRecords` this crate never sees, and the
-/// vault form is a hash nothing in `crates/safix-core` may compute (design
-/// V14).
+/// vault form is a hash nothing in `crates/safix-core` may compute.
 ///
 /// The two shapes the resolver emits stay worth knowing about, because they
 /// are what makes a shared entry's carriers agree. A shared name's record
@@ -198,6 +199,41 @@ fn canonical(record: &Generator) -> String {
     for (name, file) in &record.files {
         field(&mut out, "file", name);
         field(&mut out, "fileSecret", if file.secret { "1" } else { "0" });
+    }
+
+    // A typed generator's type, its options with every default written out,
+    // and the role each further output receives. Appended only when a type is
+    // set, so a script generator's bytes — and every digest recorded for one —
+    // are what they were before typed generators existed. The files count
+    // above says where a script generator's encoding ends, so nothing here can
+    // be mistaken for part of one.
+    if let Some(kind) = record.kind {
+        field(&mut out, "type", kind.as_str());
+        count(&mut out, "options", record.options.len());
+        for (name, value) in &record.options {
+            field(&mut out, "option", name);
+            match value {
+                OptionValue::Bool(on) => field(&mut out, "optionBool", if *on { "1" } else { "0" }),
+                OptionValue::Int(number) => field(&mut out, "optionInt", &number.to_string()),
+                OptionValue::Str(text) => field(&mut out, "optionStr", text),
+                OptionValue::List(items) => {
+                    count(&mut out, "optionList", items.len());
+                    for item in items {
+                        field(&mut out, "optionItem", item);
+                    }
+                }
+            }
+        }
+        let roles: Vec<(&String, &String)> = record
+            .files
+            .iter()
+            .filter_map(|(name, file)| file.output.as_ref().map(|role| (name, role)))
+            .collect();
+        count(&mut out, "roles", roles.len());
+        for (name, role) in roles {
+            field(&mut out, "roleFile", name);
+            field(&mut out, "role", role);
+        }
     }
 
     out
@@ -517,7 +553,7 @@ mod tests {
     }
 
     /// In vault mode the emitted record is the opaque one, returned as
-    /// given: `crates/safix-core` computes no hash (design V14), and the
+    /// given: `crates/safix-core` computes no hash, and the
     /// opaque `file`'s flat directory carries no audience anything could
     /// have keyed on instead.
     #[test]
@@ -547,5 +583,99 @@ mod tests {
                 shared_opaque
             );
         }
+    }
+
+    /// The digest of the fixture as it stood before typed generators existed,
+    /// computed from the canonical form by hand and pinned, so an edit that
+    /// moves a script generator's digest is caught however it is made.
+    #[test]
+    fn a_script_generator_digest_is_unchanged() {
+        assert_eq!(
+            digest(&generator()),
+            "73b0b7d194f02ceded829cfde196ebed2fbf8caf06385fe20fc4f4eff061138d"
+        );
+    }
+
+    fn typed(options: serde_json::Value, files: serde_json::Value) -> Generator {
+        let mut record = json!({
+            "dependencies": [],
+            "description": null,
+            "prompts": {},
+            "network": false,
+            "runtimeInputs": ["coreutils"],
+            "script": "",
+            "share": false,
+            "validation": null,
+            "type": "password",
+        });
+        if let Some(fields) = record.as_object_mut() {
+            fields.insert("files".to_owned(), files);
+            fields.insert("options".to_owned(), options);
+        }
+        serde_json::from_value(record).expect("a typed generator is the schema")
+    }
+
+    #[test]
+    fn changing_an_option_changes_the_digest() {
+        let base = digest(&typed(
+            json!({ "length": 32, "charset": "alphanumeric" }),
+            json!({}),
+        ));
+        assert_ne!(
+            base,
+            digest(&typed(
+                json!({ "length": 40, "charset": "alphanumeric" }),
+                json!({})
+            ))
+        );
+        assert_ne!(
+            base,
+            digest(&typed(
+                json!({ "length": 32, "charset": "ascii" }),
+                json!({})
+            ))
+        );
+        let mut other = typed(
+            json!({ "length": 32, "charset": "alphanumeric" }),
+            json!({}),
+        );
+        other.kind = Some(crate::model::TypedKind::Passphrase);
+        assert_ne!(base, digest(&other));
+    }
+
+    #[test]
+    fn an_explicit_default_does_not() {
+        use crate::model::TypedKind;
+        use crate::typed::options::effective;
+        let implicit = effective(TypedKind::Password, &std::collections::BTreeMap::new()).unwrap();
+        let explicit: std::collections::BTreeMap<_, _> = [
+            ("length".to_owned(), crate::model::OptionValue::Int(32)),
+            (
+                "charset".to_owned(),
+                crate::model::OptionValue::Str("alphanumeric".into()),
+            ),
+        ]
+        .into_iter()
+        .collect();
+        let explicit = effective(TypedKind::Password, &explicit).unwrap();
+        let mut one = typed(json!({}), json!({}));
+        one.options = implicit;
+        let mut two = typed(json!({}), json!({}));
+        two.options = explicit;
+        assert_eq!(digest(&one), digest(&two));
+    }
+
+    #[test]
+    fn a_role_is_covered() {
+        let options = json!({ "length": 32, "charset": "alphanumeric" });
+        let public = typed(
+            options.clone(),
+            json!({ "half": { "secret": false, "output": "public" } }),
+        );
+        let other = typed(
+            options,
+            json!({ "half": { "secret": false, "output": "recipient" } }),
+        );
+        assert_ne!(digest(&public), digest(&other));
     }
 }

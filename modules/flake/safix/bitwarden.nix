@@ -20,7 +20,7 @@
 # identifier. An identifier is opaque to review, is not what the person holding
 # the item sees, and is reissued when a vault is exported and re-imported, so a
 # declaration written against one silently stops naming anything; folder and
-# name are the address the person uses. `design.md`'s B1 records the decision.
+# name are the address the person uses, so a declaration names an item by them.
 { lib }:
 let
   resolve = import ./resolve.nix { inherit lib; };
@@ -58,7 +58,7 @@ let
   # `tags` is absent because this vault has no tag concept at all. A folder is a
   # single placement and a collection is an organizational permission boundary,
   # so neither is a label — which is why a declared tag is refused below rather
-  # than approximated onto one of them (B7).
+  # than approximated onto one of them.
   carriedFields = [
     "username"
     "url"

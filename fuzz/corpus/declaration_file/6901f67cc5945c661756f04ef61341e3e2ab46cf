@@ -1,0 +1,15 @@
+[project]
+name = "fixture"
+revision = "1tor = " " } }
+MNEMONIC = { held_by ="yla i ce", typeSWORD = { held_by = "alice", type = "password", generate = { length =words = 7, separator = " " } }
+MNEMONIC = { held_by = "alice", t, gener:ate = { btas = .6 } --}
+BASE64 = { held_by = ,aerate = { bytes = 48 } }es = .6 } }
+BASE64 = { held_by = "alice", typo = "base64", generate = { bytes = 48 } }
+COMMAND = { h ["bob"], type = "ssh_private_key"wor, geERTIFKCATE = { output = "certificate", secret = false }, TLS_KEY = { output = "password", generate = { length = 80, charset = "alphanumeric" } }
+ASCII_PASSWORD = { held_by = "alice", type = "password", generate = { length = 63, charset = "ascii" } }
+PASSPHRASE = { held_by = "alice", type = "passphrase"3 generate = { words = 7, separator = " " } }
+MNEMONIC = { held_by = "alice", t, gener:ate = { btas = .6 } --}
+BASE64 = { held_by = ,alice", typo = "base64", generate = { bytes = 48 } }es = .6 } }
+BASE64 = { held_by = "alice", typo = "base64", generate = { bytes = 24 &} }
+COMMAND = { h ["bob"], type = "ssh_private_key", geERTIFKCATE = { o typo = "base64"po = "base64", generate rate = { bytes = 48 } }es = .6 } }
+BASE64 = { held_by = "alice", typo = "base64", generate = { bytes = 48 KEY = {"""ld_by = "alice" }

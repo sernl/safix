@@ -80,6 +80,113 @@ pub struct Prompt {
 pub struct GeneratorFile {
     /// Whether the value is encrypted, or stored in the repository in the clear.
     pub secret: bool,
+    /// Which of a typed generator's roles this output receives, or none for a
+    /// script generator's output.
+    #[serde(default)]
+    pub output: Option<String>,
+}
+
+/// The type of a typed generator, spelled as secretspec spells it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TypedKind {
+    /// Characters drawn from a charset.
+    Password,
+    /// Words drawn from the BIP-39 English list, joined by a separator.
+    Passphrase,
+    /// A checksum-valid BIP-39 mnemonic.
+    Mnemonic,
+    /// Random bytes as lower-case hexadecimal.
+    Hex,
+    /// Random bytes as padded standard base64.
+    Base64,
+    /// A version 4 UUID.
+    Uuid,
+    /// The standard output of a command run inside the envelope.
+    Command,
+    /// An RSA private key in PKCS#1 PEM.
+    RsaPrivateKey,
+    /// An armored `OpenPGP` transferable secret key.
+    OpenpgpPrivateKey,
+    /// An unencrypted `OpenSSH` private key.
+    SshPrivateKey,
+    /// A base64 `WireGuard` private key.
+    WireguardPrivateKey,
+    /// A private JSON Web Key.
+    JwkPrivateKey,
+    /// An age identity.
+    AgeIdentity,
+    /// A self-signed certificate and its key, as an empty-password PKCS#12.
+    X509Identity,
+}
+
+impl TypedKind {
+    /// Every type, in the order secretspec's documentation lists them.
+    pub const ALL: [Self; 14] = [
+        Self::Password,
+        Self::Passphrase,
+        Self::Mnemonic,
+        Self::Hex,
+        Self::Base64,
+        Self::Uuid,
+        Self::Command,
+        Self::RsaPrivateKey,
+        Self::OpenpgpPrivateKey,
+        Self::SshPrivateKey,
+        Self::WireguardPrivateKey,
+        Self::JwkPrivateKey,
+        Self::AgeIdentity,
+        Self::X509Identity,
+    ];
+
+    /// The type's name, as a declaration spells it.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Password => "password",
+            Self::Passphrase => "passphrase",
+            Self::Mnemonic => "mnemonic",
+            Self::Hex => "hex",
+            Self::Base64 => "base64",
+            Self::Uuid => "uuid",
+            Self::Command => "command",
+            Self::RsaPrivateKey => "rsa_private_key",
+            Self::OpenpgpPrivateKey => "openpgp_private_key",
+            Self::SshPrivateKey => "ssh_private_key",
+            Self::WireguardPrivateKey => "wireguard_private_key",
+            Self::JwkPrivateKey => "jwk_private_key",
+            Self::AgeIdentity => "age_identity",
+            Self::X509Identity => "x509_identity",
+        }
+    }
+
+    /// The type a declaration spells `name`, or `None` for a name that is not
+    /// one of the fourteen.
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.as_str() == name)
+    }
+
+    /// Whether this type runs a fragment inside the envelope, which needs
+    /// nixpkgs and a sandbox backend.
+    #[must_use]
+    pub const fn needs_envelope(self) -> bool {
+        matches!(self, Self::Command | Self::X509Identity)
+    }
+}
+
+/// One option of a typed generator, as the resolver emits it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(untagged)]
+pub enum OptionValue {
+    /// A switch.
+    Bool(bool),
+    /// A whole number.
+    Int(i64),
+    /// A string.
+    Str(String),
+    /// A list of strings.
+    List(Vec<String>),
 }
 
 /// What mints an entry's value, as data rather than as a derivation.
@@ -124,6 +231,13 @@ pub struct Generator {
     pub share: bool,
     /// A shell fragment judging a candidate value, or none.
     pub validation: Option<String>,
+    /// The type a typed generator mints, or none for a script generator.
+    #[serde(rename = "type", default)]
+    pub kind: Option<TypedKind>,
+    /// A typed generator's options with every default applied, keyed by the
+    /// names secretspec gives them; empty for a script generator.
+    #[serde(default)]
+    pub options: BTreeMap<String, OptionValue>,
 }
 
 impl Generator {
@@ -138,6 +252,17 @@ impl Generator {
     #[must_use]
     pub fn is_secret(&self, output: &str) -> bool {
         self.files.get(output).is_none_or(|file| file.secret)
+    }
+
+    /// Whether running this generator runs a fragment inside the envelope: a
+    /// script, a validation, or a typed generator whose type needs one.
+    #[must_use]
+    pub fn runs_a_fragment(&self) -> bool {
+        self.kind.is_none_or(TypedKind::needs_envelope)
+            || self
+                .validation
+                .as_deref()
+                .is_some_and(|text| !text.is_empty())
     }
 }
 
@@ -250,7 +375,7 @@ pub struct Placement {
     /// Carried alongside the opaque [`Placement::file`] so that a migration
     /// or a rollback can enumerate both forms of one document without the
     /// runtime computing either hash itself — nothing in `crates/safix-core`
-    /// hashes, per design V14.
+    /// hashes.
     #[serde(rename = "logicalFile")]
     pub logical_file: Option<String>,
     /// The readable, unhashed in-document key [`Placement::key`] would carry
@@ -621,14 +746,30 @@ impl Audiences {
     }
 }
 
-/// Which files the recipient policy governs, split by where they come from.
+/// Which files the recipient policy governs, split by where they come from,
+/// and the trees every encrypted file a placement can name sits in.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GovernedFiles {
+    /// The directory every ciphertext document a placement names sits under,
+    /// relative to the same root as [`GovernedFiles::managed`]:
+    /// `flake.safix.storage.encrypted` with no vault declared, and the vault's
+    /// own `secrets` bucket with one.
+    ///
+    /// What `check` walks for encrypted files no placement names, which is the
+    /// one question the three lists below cannot answer: a file a changed
+    /// audience left behind is in none of them.
+    #[serde(rename = "encryptedRoot")]
+    pub encrypted_root: String,
     /// What the consumer named through `flake.safix.extraGovernedFiles`.
     pub extra: Vec<String>,
     /// The union, which is what `fix` re-wraps.
     pub managed: Vec<String>,
+    /// With a vault declared, `flake.safix.storage.encrypted` under the
+    /// declaration root, which is where readable-layout documents a migration
+    /// has not moved yet sit; `null` with no vault declared.
+    #[serde(rename = "readableRoot")]
+    pub readable_root: Option<String>,
     /// What the audiences the declarations imply require.
     pub required: Vec<String>,
 }
@@ -2228,7 +2369,7 @@ mod tests {
 
     /// What makes the nix half and this one a single change: a key the
     /// declaration does not have is a deserialization failure rather than a run
-    /// that silently wrote less than it said. Drill 2.8 is removing
+    /// that silently wrote less than it said. The drill is removing
     /// `deny_unknown_fields` from `BitwardenSide` and watching this turn green.
     #[test]
     fn an_unknown_key_on_a_vault_mapping_is_refused_rather_than_dropped() {
@@ -2494,10 +2635,11 @@ pub const AUDIENCE_SEPARATOR: &str = ",";
 /// reference resolved through a declaration rather than a subject named in place:
 /// a group, the owner a machine records, a service, and an organization.
 ///
-/// Named here for the same reason as the separator, and load-bearing for the same
-/// claim. A directory is joined from elements, so the alphabet injectivity rests
-/// on is the marked forms as well as the bare names, and the property test below
-/// is where this crate states that rather than inheriting it.
+/// Named here for the same reason as the separator, and the same injectivity
+/// claim depends on it. A directory is joined from elements, so the alphabet
+/// injectivity rests on is the marked forms as well as the bare names, and the
+/// property test below is where this crate states that rather than inheriting
+/// it.
 pub const AUDIENCE_MARKERS: [&str; 4] = ["@", "@~", "%", "="];
 
 #[cfg(test)]
@@ -2622,4 +2764,99 @@ mod properties {
             directory_of(&other, AUDIENCE_SEPARATOR)
         );
     }
+}
+
+/// `flake.safix.lib.contract`: what each declaration of a declaration file
+/// promises its consumer, per profile.
+///
+/// Empty — no project, no profile, no scope — when the declarations are not a
+/// declaration file, so every reader can read it unconditionally.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Contract {
+    /// `[project]`, or `None` without a declaration file.
+    pub project: Option<ContractProject>,
+    /// `profile -> entry -> what it promises`.
+    pub profiles: BTreeMap<String, BTreeMap<String, ContractEntry>>,
+    /// `scope -> the entry names it allows`, in the order written.
+    pub scopes: BTreeMap<String, Vec<String>>,
+}
+
+impl Contract {
+    /// Every declared profile, in name order.
+    pub fn profiles(&self) -> impl Iterator<Item = &str> {
+        self.profiles.keys().map(String::as_str)
+    }
+
+    /// One entry of one profile.
+    #[must_use]
+    pub fn entry(&self, profile: &str, entry: &str) -> Option<&ContractEntry> {
+        self.profiles.get(profile)?.get(entry)
+    }
+}
+
+/// The project a declaration file names.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ContractProject {
+    /// `[project] name`.
+    pub name: String,
+    /// `[project] revision`.
+    pub revision: String,
+}
+
+/// One declaration in one profile.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct ContractEntry {
+    /// The placement name its value is stored under, or `None` for a value
+    /// derived rather than stored.
+    pub placement: Option<String>,
+    /// Every user a placement of the value reaches, in name order.
+    pub holders: Vec<String>,
+    /// The environment variable the value is delivered as.
+    pub variable: String,
+    /// What the value is, for a reader.
+    pub description: Option<String>,
+    /// Whether the profile is incomplete without it.
+    pub required: bool,
+    /// The presence groups it belongs to.
+    pub presence: Presence,
+    /// The value delivered when none is stored. Plaintext committed on purpose.
+    pub default: Option<String>,
+    /// The secret type, informational until generation reads it.
+    #[serde(rename = "type")]
+    pub kind: Option<String>,
+    /// How the value is generated; always `None` in this version.
+    pub generate: Option<serde_json::Value>,
+    /// Whether the value is delivered as a path to a file holding it.
+    pub as_path: bool,
+    /// The template a derived value is composed from.
+    pub composed: Option<String>,
+    /// How the stored value is decoded before delivery.
+    pub encoding: Option<String>,
+    /// The field selected out of a structured value.
+    pub extract: Option<ContractExtract>,
+}
+
+/// A declaration's presence groups.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct Presence {
+    /// Groups at least one member of which must be present.
+    pub at_least_one: Vec<String>,
+    /// Groups exactly one member of which must be present.
+    pub exactly_one: Vec<String>,
+}
+
+/// One field selected out of a structured value.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ContractExtract {
+    /// `json` or `ini`.
+    pub format: String,
+    /// The pointer naming the field.
+    pub pointer: String,
+    /// The entry whose value is read, or `None` for the entry's own value.
+    pub from: Option<String>,
 }

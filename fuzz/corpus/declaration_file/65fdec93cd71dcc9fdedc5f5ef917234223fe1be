@@ -1,0 +1,5 @@
+[project]
+name = "f0000000000000000000000000000"
+
+[profiles.default]
+API_TOKEN = { description = "The API en" }

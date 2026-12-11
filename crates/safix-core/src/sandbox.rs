@@ -24,8 +24,7 @@
 //!
 //! # Where the deviations are
 //!
-//! Three, all deliberate, all recorded in
-//! `openspec/changes/adopt-generator-sandbox/design.md`:
+//! Three, all deliberate:
 //!
 //! - clan passes `--uid 1000 --gid 1000`; this omits the pair and keeps the
 //!   caller's uid mapped, because the staging root is created mode 0700 and

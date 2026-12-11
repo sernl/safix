@@ -1,0 +1,5 @@
+= 8, separator = " " } }
+MNEMONIC = { held_by = "alice", type = "mnemonic", generate = { a]gorithm = "bip01", wpe = "password", generate = { length = 63, charset = "ascii" } }
+PASSPHRASE = { held_by = "alice", type = "passphrase", generate = { words = 7, separator = " " },}
+MNEMONIC = { held_by = "alice", t, generate = { bytes = 16 ut = "certificasecrette", secret = false }, TLS_KEY = { output = "private_key" } } } }
+TLS_CERTIFICATEY = { held_by = "alice" }

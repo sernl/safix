@@ -1,0 +1,45 @@
+#compdef safix
+
+# zsh completion for safix.
+#
+# Every candidate comes from `safix completions --candidates`, which reads the
+# same grammar the command parses with and never prints a declared name that a
+# shell would read as syntax. Candidates reach the line through `compadd`
+# without `-Q` and through `_describe`, so zsh quotes anything it inserts.
+
+_safix() {
+    local -a typed plain joined described
+    local line value files=0 commands=0
+    typed=("${(@)words[1,CURRENT]}")
+    for line in "${(@f)$(command safix completions --candidates -- "${typed[@]}" 2>/dev/null)}"; do
+        [[ -z $line ]] && continue
+        if [[ $line == ':files' ]]; then
+            files=1
+            continue
+        fi
+        if [[ $line == ':commands' ]]; then
+            commands=1
+            continue
+        fi
+        value=${line%%$'\t'*}
+        if [[ $line == *$'\t'* ]]; then
+            described+=("${value//:/\\:}:${line#*$'\t'}")
+        elif [[ $value == *= ]]; then
+            joined+=("$value")
+        else
+            plain+=("$value")
+        fi
+    done
+    (( ${#described} )) && _describe -t commands 'safix command' described
+    (( ${#plain} )) && compadd -- "${plain[@]}"
+    (( ${#joined} )) && compadd -S '' -- "${joined[@]}"
+    (( files )) && _files
+    (( commands )) && _command_names -e
+    return 0
+}
+
+if [[ ${funcstack[1]} == _safix ]]; then
+    _safix "$@"
+else
+    compdef _safix safix
+fi

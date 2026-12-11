@@ -42,7 +42,9 @@ use std::io::{Read as _, Write};
 use std::ops::Range;
 use std::time::{Duration, Instant};
 
+use safix_core::access::{Access, Mode};
 use safix_core::model::{Placement, Rotation};
+use safix_core::progress::Recorded;
 use safix_core::stamps::{Deadline, Stamps};
 use safix_core::{Error, Secret, Workspace, stamps};
 
@@ -124,11 +126,16 @@ pub(crate) fn stamp(seconds: Option<u64>) -> String {
 /// The only item this module exposes: it returns a name and nothing else, so
 /// each verb keeps its own resolve-and-refuse path, and a placement the picker
 /// read a moment earlier never becomes a second source of that value.
+///
+/// Every preview decryption is recorded through `access` before it happens.
+/// What recording would say on standard error is held until the terminal is
+/// back, so it never lands inside the drawn region.
 pub(crate) fn choose(
     workspace: &Workspace,
     user: &str,
     scope: Scope,
     options: Options,
+    access: &Access,
 ) -> Result<String, Refusal> {
     // Before a candidate is read and long before one is decrypted: a picker on
     // a terminal it cannot open or cannot put in raw mode is unusable rather
@@ -139,6 +146,7 @@ pub(crate) fn choose(
     let held = placements.held_by(user).ok_or_else(|| Error::UnknownUser {
         user: user.to_owned(),
         declared: placements.users().map(str::to_owned).collect(),
+        declarations: workspace.declared(),
     })?;
     let mut candidates: Vec<Candidate> = Vec::new();
     for (name, placement) in held.iter().filter(|(_, held)| scope.admits(held)) {
@@ -156,6 +164,7 @@ pub(crate) fn choose(
     if candidates.is_empty() {
         return Err(Error::NothingToPick {
             user: user.to_owned(),
+            declarations: workspace.declared(),
         }
         .into());
     }
@@ -168,8 +177,19 @@ pub(crate) fn choose(
     remembered.preview = remembered.preview && options.preview;
 
     let raw = tty::Raw::over(&terminal).ok_or(Error::PickerNeedsTerminal)?;
+    let notices = Recorded::default();
     let chosen = {
-        let mut session = Session::new(&terminal, &candidates, workspace, user, remembered);
+        let mut session = Session::new(
+            &terminal,
+            &candidates,
+            Reads {
+                workspace,
+                access,
+                notices: &notices,
+            },
+            user,
+            remembered,
+        );
         session.enter();
         let chosen = session.run();
         session.leave();
@@ -179,8 +199,18 @@ pub(crate) fn choose(
     // written or the refusal is rendered, so what stays on screen is what the
     // operator asked for and nothing the picker drew to find it.
     drop(raw);
+    eprint!("{}", notices.written());
 
     chosen.ok_or_else(|| Error::SelectionCancelled.into())
+}
+
+/// What a preview reads through: the workspace that decrypts, the access that
+/// records each decryption first, and where that recording's notices wait.
+#[derive(Clone, Copy)]
+struct Reads<'a> {
+    workspace: &'a Workspace,
+    access: &'a Access,
+    notices: &'a Recorded,
 }
 
 /// One offered entry: the name it is chosen by, the row it is shown as, and
@@ -249,8 +279,9 @@ struct Session<'a> {
     /// Every entry on offer, in the order the placements carry them, which is
     /// alphabetical.
     candidates: &'a [Candidate],
-    /// The workspace the preview decrypts through.
-    workspace: &'a Workspace,
+    /// The workspace the preview decrypts through, and the access each
+    /// decryption is recorded through first.
+    reads: Reads<'a>,
     /// Whose list this is, which is the key the last choice is remembered
     /// under.
     user: &'a str,
@@ -304,7 +335,7 @@ impl<'a> Session<'a> {
     fn new(
         terminal: &'a File,
         candidates: &'a [Candidate],
-        workspace: &'a Workspace,
+        reads: Reads<'a>,
         user: &'a str,
         settings: settings::Settings,
     ) -> Self {
@@ -317,7 +348,7 @@ impl<'a> Session<'a> {
         let mut session = Self {
             terminal,
             candidates,
-            workspace,
+            reads,
             user,
             settings,
             query: String::new(),
@@ -419,7 +450,13 @@ impl<'a> Session<'a> {
         let Some(candidate) = self.current() else {
             return;
         };
-        let path = self.workspace.vault_absolute(&candidate.file);
+        let path = match self.reads.workspace.vault_absolute(&candidate.file) {
+            Ok(path) => path,
+            Err(refusal) => {
+                self.note = Some(refusal.to_string());
+                return;
+            }
+        };
         if !path.exists() {
             self.note = Some(format!(
                 "no value yet \u{2014} {} does not exist",
@@ -427,7 +464,22 @@ impl<'a> Session<'a> {
             ));
             return;
         }
-        match self.workspace.sops().decrypt_key(&path, &candidate.key) {
+        if let Err(refusal) = self.reads.access.record(
+            self.reads.notices,
+            Mode::Preview,
+            self.user,
+            &[candidate.name.as_str()],
+            None,
+        ) {
+            self.note = Some(format!("this access could not be recorded: {refusal}"));
+            return;
+        }
+        match self
+            .reads
+            .workspace
+            .sops()
+            .decrypt_key(&path, &candidate.key)
+        {
             Ok(decrypted) if decrypted.status == 0 => self.held = Some(decrypted.value),
             Ok(decrypted) => {
                 self.note = Some(format!(

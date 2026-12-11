@@ -82,6 +82,8 @@ struct Migration {
     declarations: PathBuf,
     /// The plan's `deploymentTarget`.
     target: &'static str,
+    /// The plan's `templates`, written only when a test declares one.
+    templates: Vec<Value>,
 }
 
 /// The key a SOPS YAML source or destination stores its value under.
@@ -158,6 +160,7 @@ impl Migration {
             target_recipient,
             entries: built,
             target: "safix",
+            templates: Vec::new(),
         };
         migration.write_plan();
         migration
@@ -195,6 +198,12 @@ impl Migration {
         self.write_plan();
     }
 
+    /// Declare one template beside the plan's entries.
+    fn template(&mut self, template: Value) {
+        self.templates.push(template);
+        self.write_plan();
+    }
+
     fn write_plan(&self) {
         let entries: Vec<Value> = self
             .entries
@@ -229,7 +238,7 @@ impl Migration {
                 })
             })
             .collect();
-        let plan = json!({
+        let mut plan = json!({
             "version": 1,
             "sourceIdentities": { "ageKeyFile": self.source_identity },
             "targetIdentities": { "ageKeyFile": self.target_identity },
@@ -238,6 +247,9 @@ impl Migration {
             "deploymentOutput": self.declarations,
             "deploymentTarget": self.target,
         });
+        if !self.templates.is_empty() {
+            plan["templates"] = Value::Array(self.templates.clone());
+        }
         std::fs::write(&self.plan, serde_json::to_string_pretty(&plan).unwrap()).unwrap();
     }
 
@@ -369,6 +381,37 @@ impl Migration {
     /// What the target identity reads out of one published destination.
     fn published_value(&self, name: &str) -> String {
         age_decrypt(&self.target_identity, &self.entry(name).destination)
+    }
+}
+
+/// A plan the command accepted and the receipt it published are copied into
+/// the corpus `checks.safix-json-schemas` validates, when one is being kept.
+/// Only a run that published a receipt took the plan, so a plan a test made
+/// malformed on purpose is never offered to the schema.
+impl Drop for Migration {
+    fn drop(&mut self) {
+        if std::thread::panicking() || !self.receipt.is_file() {
+            return;
+        }
+        let Some(root) = std::env::var_os("SAFIX_JSON_CORPUS") else {
+            return;
+        };
+        let label = self
+            .root
+            .file_name()
+            .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+        let test = std::thread::current()
+            .name()
+            .unwrap_or("unnamed")
+            .replace("::", "-");
+        for (stem, source) in [
+            ("migrate-receipt", &self.receipt),
+            ("migration-plan", &self.plan),
+        ] {
+            let directory = Path::new(&root).join(stem);
+            std::fs::create_dir_all(&directory).unwrap();
+            std::fs::copy(source, directory.join(format!("{test}-{label}.json"))).unwrap();
+        }
     }
 }
 
@@ -1211,7 +1254,7 @@ fn an_agenix_early_user_entry_owned_by_a_user_is_refused() {
     fixture
         .run(&["migrate", &migration.argument()])
         .expect_refusal("a user-owned early-user entry for agenix")
-        .says("early-user secrets must be root-owned");
+        .says("api-token: early-user secrets must be root-owned");
     assert_nothing_published(&migration);
 }
 
@@ -1231,8 +1274,206 @@ fn an_agenix_restart_unit_is_still_refused() {
     fixture
         .run(&["migrate", &migration.argument()])
         .expect_refusal("a restart unit for agenix")
-        .says("agenix deployment does not support restartUnits or reloadUnits");
+        .says("api-token: agenix deployment does not support restartUnits or reloadUnits");
     assert_nothing_published(&migration);
+}
+
+/// Assert a plan is refused as a migration refusal naming `semantic`, and that
+/// the refusal published nothing.
+///
+/// The code is read off the graphical reporter, the only one that prints it;
+/// the message off the plain one, which does not wrap it.
+fn assert_migration_refused(fixture: &Fixture, migration: &Migration, what: &str, semantic: &str) {
+    let graphical = fixture
+        .run_graphical(&["migrate", &migration.argument()])
+        .expect_refusal(what);
+    assert_eq!(
+        graphical.refusal_code(),
+        "migration_refused",
+        "{what} was refused for another reason"
+    );
+    fixture
+        .run(&["migrate", &migration.argument()])
+        .expect_refusal(what)
+        .says(semantic);
+    assert_nothing_published(migration);
+}
+
+/// A template is something agenix has no way to render, so a plan carrying one
+/// is refused for agenix rather than published without it.
+///
+/// Drilled red by disabling the agenix arm of `prepare_templates`, which lets
+/// the plan publish.
+#[test]
+fn an_agenix_template_is_refused() {
+    let fixture = Fixture::new();
+    let mut migration = agenix_migration(
+        &fixture,
+        "agenix-template",
+        json!({ "path": "/run/agenix/api-token", "mode": "0400", "owner": "root" }),
+    );
+    migration.template(json!({
+        "name": "api-config",
+        "content": "token=<safix:api-token>\n",
+        "deployment": { "path": "/run/agenix/api-config", "mode": "0400", "owner": "root" },
+    }));
+
+    assert_migration_refused(
+        &fixture,
+        &migration,
+        "a template for agenix",
+        "api-config: agenix has no native runtime templates",
+    );
+}
+
+/// agenix decrypts whole files, so a destination that is one key of a SOPS
+/// document is refused for agenix.
+///
+/// Drilled red by disabling the whole-document check in the agenix arm of
+/// `validate_deployment`, which lets the plan publish.
+#[test]
+fn an_agenix_destination_that_is_not_whole_raw_age_is_refused() {
+    let fixture = Fixture::new();
+    let mut migration = Migration::shaped(
+        &fixture,
+        "agenix-sops-destination",
+        &[(
+            "api-token",
+            "CANARY-api-token",
+            SourceKind::Age,
+            DestinationKind::SopsYaml,
+        )],
+    );
+    migration.retarget_deployment("agenix");
+
+    assert_migration_refused(
+        &fixture,
+        &migration,
+        "a SOPS destination for agenix",
+        "api-token: agenix deployment requires whole-document raw age destinations",
+    );
+}
+
+/// sops-nix decrypts SOPS documents only, so a raw age destination is refused
+/// for sops-nix.
+///
+/// Drilled red by disabling the sops-nix arm of `validate_deployment`, which
+/// lets the plan publish.
+#[test]
+fn a_sops_nix_raw_age_destination_is_refused() {
+    let fixture = Fixture::new();
+    let mut migration = Migration::new(
+        &fixture,
+        "sops-nix-raw-age",
+        &[("api-token", "CANARY-api-token")],
+    );
+    migration.retarget_deployment("sops-nix");
+
+    assert_migration_refused(
+        &fixture,
+        &migration,
+        "a raw age destination for sops-nix",
+        "api-token: sops-nix deployment does not support raw age files",
+    );
+}
+
+/// The safix target installs an early-user secret where only its owner may
+/// read it, so an early-user entry asking for group or other access is refused.
+///
+/// Drilled red by disabling the owner-only block of `validate_deployment`,
+/// which lets the plan publish.
+#[test]
+fn a_safix_early_user_entry_that_is_not_owner_only_is_refused() {
+    let fixture = Fixture::new();
+    let mut migration = Migration::new(
+        &fixture,
+        "safix-early-user-mode",
+        &[("api-token", "CANARY-api-token")],
+    );
+    migration.deploy(
+        "api-token",
+        json!({
+            "path": "/run/secrets/api-token",
+            "mode": "0440",
+            "owner": "root",
+            "neededForUsers": true,
+        }),
+    );
+
+    assert_migration_refused(
+        &fixture,
+        &migration,
+        "a group-readable early-user entry for safix",
+        "api-token: safix early-user secrets require owner-only permissions",
+    );
+}
+
+/// A template renders after users exist, so it can be neither an early-user
+/// output nor built from an early-user secret, and it cannot name a secret the
+/// plan does not carry.
+///
+/// Drilled red three times: disabling the early-user check of
+/// `prepare_templates` accepts the first case; refusing only unknown references
+/// accepts the second; refusing only early-user references accepts the third.
+#[test]
+fn a_template_that_is_or_needs_an_early_user_secret_or_names_nothing_is_refused() {
+    let rendered = json!({ "path": "/run/secrets/api-config", "mode": "0400", "owner": "root" });
+    let cases = [
+        (
+            "template-early-user",
+            "an early-user template",
+            None,
+            json!({
+                "name": "api-config",
+                "content": "token=<safix:api-token>\n",
+                "deployment": {
+                    "path": "/run/secrets/api-config",
+                    "mode": "0400",
+                    "owner": "root",
+                    "neededForUsers": true,
+                },
+            }),
+            "api-config: templates cannot be early-user outputs",
+        ),
+        (
+            "template-early-user-reference",
+            "a template built from an early-user secret",
+            Some(json!({
+                "path": "/run/secrets/api-token",
+                "mode": "0400",
+                "owner": "root",
+                "neededForUsers": true,
+            })),
+            json!({
+                "name": "api-config",
+                "content": "token=<safix:api-token>\n",
+                "deployment": rendered,
+            }),
+            "api-config: template references an unknown or early-user secret",
+        ),
+        (
+            "template-unknown-reference",
+            "a template naming a secret the plan does not carry",
+            None,
+            json!({
+                "name": "api-config",
+                "content": "token=<safix:no-such-secret>\n",
+                "deployment": rendered,
+            }),
+            "api-config: template references an unknown or early-user secret",
+        ),
+    ];
+
+    for (label, what, deployment, template, semantic) in cases {
+        let fixture = Fixture::new();
+        let mut migration = Migration::new(&fixture, label, &[("api-token", "CANARY-api-token")]);
+        if let Some(deployment) = deployment {
+            migration.deploy("api-token", deployment);
+        }
+        migration.template(template);
+
+        assert_migration_refused(&fixture, &migration, what, semantic);
+    }
 }
 
 /// An owner with no group or gid gets agenix 0.18.0's own default group,

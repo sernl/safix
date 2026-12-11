@@ -24,6 +24,14 @@ let
 
   cfg = config.flake.safix;
 
+  declarationFileLib = import ./declaration-file.nix { inherit lib; };
+  declared = cfg.declarationFile != null;
+  # The records `flake.safix.declarationFile` declares, read once.
+  declarationFile = declarationFileLib.translate {
+    path = cfg.declarationFile;
+    root = self;
+  };
+
   sortNames = lib.sort (a: b: a < b);
 
   # The records the resolver reads, as one value. Named once so that a record
@@ -60,6 +68,12 @@ let
     inherit (cfg) rotation;
   };
 
+  # The registry the policy is rendered from, which also says whether a
+  # declaration file is in play: the header then names the file's tables.
+  policyRegistry = registry // {
+    declarationFile = declared;
+  };
+
   audiences = resolve.audiencesOf registry;
 
   # Every entry's file is derived from its audience, and the result is a path
@@ -67,7 +81,7 @@ let
   # that is what the provisioner's `sopsFile` takes. It resolves the same
   # from a standalone user profile and from a system configuration.
   #
-  # `root` flips to the vault's own root when one is declared (design V1);
+  # `root` flips to the vault's own root when one is declared;
   # everything else `bound` carries, including `namingKey` by way of
   # `registry` above, is unchanged by that flip.
   bound = args: args // registry // { root = if cfg.vault != null then cfg.vault.root else self; };
@@ -81,6 +95,18 @@ in
 {
   imports = [
     ./options.nix
+    # One definition per record rather than one conditional over
+    # `flake.safix`: the condition reads `flake.safix.declarationFile`, so a
+    # definition of the whole namespace guarded by it would need itself.
+    {
+      config.flake.safix = {
+        users = lib.mkIf declared declarationFile.users;
+        catalogue = lib.mkIf declared declarationFile.catalogue;
+        storage = lib.mkIf declared declarationFile.storage;
+        rotation = lib.mkIf declared declarationFile.rotation;
+        requireReason = lib.mkIf declared declarationFile.requireReason;
+      };
+    }
   ];
 
   options.flake.safix = {
@@ -206,7 +232,7 @@ in
       ++ resolve.storageViolations cfg.storage;
 
     # Whether a vault is declared, cross-checked by the command-line runtime
-    # against the `SAFIX_VAULT_ROOT` it was given (design V1). `true` the
+    # against the `SAFIX_VAULT_ROOT` it was given. `true` the
     # instant `flake.safix.vault` is set, independent of whether its naming
     # key is well formed — that refusal is `vaultViolations`' own, above.
     vaultDeclared = cfg.vault != null;
@@ -456,20 +482,40 @@ in
       {
         inherit extra required;
         managed = sortNames (lib.unique (extra ++ required));
+        # The trees `safix check` walks for encrypted files no placement names:
+        # a file a changed audience left behind is in none of the lists above.
+        # The vault's bucket is read off `vaultFile` rather than spelled again,
+        # so the two cannot part company.
+        encryptedRoot =
+          if cfg.vault == null then
+            cfg.storage.encrypted
+          else
+            builtins.dirOf (
+              resolve.vaultFile cfg.storage cfg.vault.namingKey "${cfg.storage.encrypted}/root" "yaml"
+            );
+        readableRoot = if cfg.vault == null then null else cfg.storage.encrypted;
       };
 
     # The recipient policy these declarations imply, as text and as the
     # structured plan the text renders. The sops CLI reads the committed file off
     # disk, so the text is an artifact that must be regenerated and committed,
     # never something a build alone can satisfy.
-    policyText = policy.render registry;
+    policyText = policy.render policyRegistry;
     policyPlan = policy.plan registry;
+
+    # What each declaration of `flake.safix.declarationFile` promises its
+    # consumer, per profile; empty without one.
+    contract = if declared then declarationFile.contract else declarationFileLib.emptyContract;
+
+    # How strictly the repository asks for a reason before a value is
+    # revealed; the runtime takes the stricter of this and the user's own.
+    inherit (cfg) requireReason;
 
     # A disposable rendering of the same `policyPlan` for the two sops
     # invocations that need creation rules to reach a vault-rooted document
     # (`encrypt`, `updatekeys`): no header, no `Audience:` comments, no
     # `keys:` anchors, and a literal opaque `path_regex` per rule rather than
-    # a directory wildcard (design V10). `null` when no vault is declared,
+    # a directory wildcard. `null` when no vault is declared,
     # because the committed `.sops.yaml` at the declaration root is the only
     # rules file that case ever needs.
     vaultCreationRulesText =
@@ -484,7 +530,7 @@ in
       pkgs: committed:
       policy.mkDriftCheck pkgs {
         inherit committed;
-        generated = policy.render registry;
+        generated = policy.render policyRegistry;
       };
 
     # Every check safix has to offer, over the declarations this flake carries,
@@ -496,6 +542,6 @@ in
     # ../checks calls the same builders with fleets written beside them, so a
     # claim asserted there is asserted about the function a consumer runs rather
     # than about a second copy of it.
-    mkChecks = pkgs: args: checks.mkChecks pkgs (registry // args);
+    mkChecks = pkgs: args: checks.mkChecks pkgs (policyRegistry // args);
   };
 }

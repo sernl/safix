@@ -160,7 +160,7 @@ fn adduser_refusals_leave_the_tree_as_they_found_it() {
 
     // A hardware recipient, refused for what it cannot do rather than for its
     // shape: it is a well-formed recipient and activation still cannot use it.
-    // Synthetic, and only the `age1yubikey1` prefix is load-bearing — the
+    // Synthetic, and only the `age1yubikey1` prefix matters — the
     // refusal fires on that and never reaches the bech32 check, so no
     // plausible-looking suffix is needed and none is used.
     let card = "age1yubikey1fixture000000000000000000000000000000000000000000000000000";

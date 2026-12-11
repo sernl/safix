@@ -38,8 +38,9 @@
 # `escrowedTo` names, with no element of its own: consent widens who can open
 # that person's files and never who the files are for.
 #
-# ── anchoring is load-bearing ──
-# Anchoring survives every edit to the generator, in two independent ways:
+# ── path rules stay anchored at both ends ──
+# Every rule is anchored at both ends, and each end guards against a different
+# failure:
 #
 #   1. Every `path_regex` ends in a literal `\.yaml$`. A rule that did not
 #      terminate on the extension would match encrypted material safix did not

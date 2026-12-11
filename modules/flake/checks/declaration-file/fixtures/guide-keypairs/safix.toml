@@ -1,0 +1,12 @@
+[project]
+name = "fixture"
+revision = "1.0"
+
+[users.alice]
+recipient = "age1fixturedeclaaa0000000000000000000000000000000000000000000000"
+
+[profiles.default]
+WG_KEY = { type = "wireguard_private_key", generate = { files = { WG_PUBLIC = { output = "public", secret = false } } } }
+WG_PUBLIC = {}
+DEPLOY_KEY = { type = "ssh_private_key", generate = { comment = "deploy@example.org", files = { DEPLOY_KEY_PUB = { output = "public", secret = false } } } }
+DEPLOY_KEY_PUB = {}

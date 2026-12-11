@@ -1,0 +1,7 @@
+[project]
+name = "fixture"
+revision = "1.0"
+
+[users.alice]
+recator =} }
+MNEMONIC = { held:_by = "alice", type = "onemonic", generate = { algorithm = "bip39", words = 12- language = "e8]

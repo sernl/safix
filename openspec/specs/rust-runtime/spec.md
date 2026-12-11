@@ -45,19 +45,27 @@ Each crate in the workspace SHALL declare `#![forbid(unsafe_code)]`, including t
 
 ### Requirement: The evaluation seam is preserved
 
-The command SHALL obtain placements, audiences, governed files and policy text by evaluating the nix half, and SHALL NOT reimplement resolution, the type vocabulary, or the recipient policy renderer.
+The command SHALL obtain placements, audiences, governed files, policy text and every other declaration it reads through one projection whose attribute names and shapes are the nix half's.
+Under a nix source it SHALL evaluate them and SHALL NOT reimplement resolution, the type vocabulary, or the recipient policy renderer.
+Under a declaration file resolved without nix it SHALL compute them for that file's subset only, and a check SHALL hold the result equal to the nix half's for the same file.
 
 #### Scenario: What the runtime asks nix for
 
-- **WHEN** the runtime needs a resolved placement, an audience, the governed file set, or the policy text
+- **WHEN** the runtime needs a resolved placement, an audience, the governed file set, or the policy text, and the declaration source is a flake or a nix entry file
 - **THEN** it obtains it by evaluating the declarations the consumer's flake carries, or, when an entry file was named through `--entry` or `SAFIX_ENTRY`, the declarations that file carries
 - **AND** the request is the same one the shell runtime makes, using the same attribute path either way
 
+#### Scenario: What the runtime computes, and what holds it
+
+- **WHEN** the declaration source is a `safix.toml` resolved without nix
+- **THEN** the runtime computes each attribute from that file alone, with the attribute's nix name and shape
+- **AND** the agreement check compares that computation with the nix half's over the same file, attribute by attribute, so a divergence is a failing check rather than a silent second answer
+
 #### Scenario: What the runtime does not compute
 
-- **WHEN** the runtime's own code is searched for resolution, audience derivation or policy rendering
+- **WHEN** the runtime's own code is searched for resolution, audience derivation or policy rendering outside the declaration-file resolver
 - **THEN** none is found
-- **AND** the reason is recorded: the nix half is the consumer-facing option surface and is checked by evaluation, regardless of whether that evaluation targets a flake or a named file
+- **AND** the declaration-file resolver covers no surface a `safix.toml` refuses, so every subject kind, scope adjustment, vault and mapping is still resolved by the nix half alone
 
 ### Requirement: A plaintext value is a type that cannot be rendered, serialized or logged
 
@@ -98,9 +106,7 @@ The type SHALL provide construction from a readable stream only, and SHALL NOT p
 
 ### Requirement: No plaintext value reaches a child process except through a pipe
 
-Every invocation of the cryptographic backend that carries a plaintext value SHALL pass it on a pipe, and no plaintext value SHALL be placed in the argument vector or the environment of any child process.
-A declared field resolved out of another secret entry is a plaintext value in the sense this requirement governs, and a declared field written as a literal in an evaluated declaration is not, because that declaration is already world-readable.
-A target whose only channel for a field is an argument vector SHALL therefore refuse a field resolved out of an entry rather than place it there, and the refusal SHALL be a variant of the library's error type naming the target and the field.
+Every invocation of the cryptographic backend that carries a plaintext value SHALL pass it on a pipe, and no plaintext value SHALL be placed in the argument vector of any child process, nor in the environment of any child process other than the delivery child `run` starts for the operator's command.
 
 #### Scenario: The value's path to the backend
 
@@ -117,14 +123,26 @@ A target whose only channel for a field is an argument vector SHALL therefore re
 #### Scenario: A field resolved out of an entry never reaches an argument vector
 
 - **WHEN** a declared field is resolved out of another entry and the target's only channel for that field is an argument vector
-- **THEN** the run refuses, naming the target and the field
+- **THEN** the run refuses, naming the target and the field, with a variant of the library's error type
 - **AND** the refusal is reachable before any child process is spawned for that mapping
+- **AND** the reason is recorded: a declared field resolved out of another secret entry is a plaintext value in the sense this requirement governs, and a declared field written as a literal in an evaluated declaration is not, because that declaration is already world-readable
 
 #### Scenario: The two provenances are distinguishable by type rather than by care
 
 - **WHEN** a resolved field is inspected
 - **THEN** a field resolved out of an entry is held by the type that cannot be rendered, serialized or turned into a string, and a literal field is held as an ordinary string
 - **AND** placing a resolved field in an argument vector is therefore not expressible, rather than being permitted and avoided
+
+#### Scenario: The environment egress has one caller
+
+- **WHEN** the plaintext type's ways out are enumerated
+- **THEN** exactly one places a value in a child's environment, it takes the delivery child's command type rather than a general process builder, and that command type is constructed only by the delivery module
+- **AND** the delivery child's command type implements none of the debug, display or serialization traits, probed at compile time as the plaintext type is, because the standard process builder's debug rendering prints its environment
+
+#### Scenario: The exception's residue is stated
+
+- **WHEN** the environment egress is described
+- **THEN** it states that the standard library copies an environment value into buffers it frees without zeroing, at spawn time, and that the child's own environment holds the same value for the child's lifetime, readable by the same user
 
 ### Requirement: Refusals are library data rendered at the command edge
 
@@ -239,3 +257,30 @@ A program no check of this repository may ever run for real SHALL still have its
 - **WHEN** the 1Password command is invoked by the sync and audit paths
 - **THEN** it is located through its own named variable, defaulting to the program's ordinary name on the operator's path
 - **AND** every check of that target drives the variable at a stand-in, which is the only way the target is exercised at all, because the real package is unfree and enters no check, package or development shell of this flake
+
+### Requirement: A failed cryptographic subprocess is named without its output
+
+When sops or age fails during a document operation, the refusal SHALL name the program, its first argument and how it ended: the exit status, the absence of one, or that it stopped exchanging data with `safix`.
+The refusal SHALL carry no byte the subprocess wrote, and SHALL say that its standard error is not shown because it can quote a value.
+
+#### Scenario: A subprocess that exits non-zero
+
+- **WHEN** `safix set` encrypts with sops and sops exits with a non-zero status
+- **THEN** the refusal is `safix::document_operation`
+- **AND** it names `sops set` and the exit status
+- **AND** it says that the subprocess's standard error is not shown because it can quote a value
+- **AND** neither standard output nor standard error carries the value being set
+
+### Requirement: An identity that opens nothing is named in the refusal
+
+When sops exits with the status it uses for a data key no identity opens, the refusal SHALL name the identity file the child was given, or, when it was given none, the places `safix` looks for one, in order.
+
+#### Scenario: An identity that opens nothing
+
+- **WHEN** `safix set` encrypts to a document whose data key no identity in the given identity file opens
+- **THEN** the refusal names that identity file as opening nothing
+
+#### Scenario: No identity file given
+
+- **WHEN** the identity variable is set but empty and sops finds no identity
+- **THEN** the refusal says no identity file was found and lists `SOPS_AGE_KEY_FILE`, `$XDG_CONFIG_HOME/sops/age/keys.txt` and `$HOME/.config/sops/age/keys.txt` in that order

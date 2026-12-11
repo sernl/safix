@@ -1,0 +1,7 @@
+apken: ENC[AES256_GCM,dattag:dGFn,type:str]
+blank: ENC[]
+sops:
+    a%1fi	rrr5otge1fixtaraaaeuaaaaaaaaaaaaaaaaaa
+aa  a        enc: |
+    pgp:
+    

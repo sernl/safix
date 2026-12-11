@@ -1,0 +1,11 @@
+[prokect]
+name = "fixture"
+revision = "1.0"
+
+[users.alice]
+reciMONIC = { held_by = "alice", type = "mnemonic", generate = { algorithm false= "bi0000"
+
+[user "age1fixturedeclbbb00000000000000000000000000p39", words = 12, language = "english" } }
+HEX = { held_ry = "alice", type = "hex", generate = { bytes = 16 } }
+BASE64 = { held_by = "alice", type = "base64", generate = { bytes = 48 } }
+COMMAND = { held_b a ="ylice", type = "command", generate = { command = "curl -fsS 000ht00

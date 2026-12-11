@@ -79,8 +79,9 @@ let
     `escrowedTo` names, with no element of its own: consent widens who can open
     that person's files and never who the files are for.
 
-    ── anchoring is load-bearing ──
-    Anchoring survives every edit to the generator, in two independent ways:
+    ── path rules stay anchored at both ends ──
+    Every rule is anchored at both ends, and each end guards against a different
+    failure:
 
       1. Every `path_regex` ends in a literal `\.yaml$`. A rule that did not
          terminate on the extension would match encrypted material safix did not
@@ -248,10 +249,31 @@ let
       if pgp == [ ] then "" else (if age == [ ] then "      - pgp:\n" else "        pgp:\n") + rows pgp
     );
 
-  # Keep the historical header byte-identical for historical declarations.
-  # Extended declarations get accurate format and driver guidance instead.
+  # The passages a declaration file's header rewrites, so the file a reader
+  # opens names the tables they declare in. Identical to
+  # `DECLARATION_FILE_VARIANT` in crates/safix-core/src/declaration_file/policy.rs.
+  declarationFileFrom = [
+    "Its whole input is\nflake.safix.users — each person's `recipient`, their `recoveryRecipients`,\nthe organizations their `escrowedTo` consents to, and the secrets they own\nand share under `carries`, `private` and `sharedWith` — together with\nflake.safix.catalogue, and with flake.safix.machines, flake.safix.services,\nflake.safix.groups and flake.safix.organizations where a declaration reaches\none."
+    "A new person means a\nnew flake.safix.users entry with a recipient, which is what produces their\nrule."
+  ];
+  declarationFileTo = [
+    "Its whole input is\nsafix.toml — each user's `recipient` and `recovery_recipients` under\n[users], and the secrets declared under [profiles] with who holds them\n(`held_by`, `shared_with`, `carried_by`) — together with any flake.safix\ndeclarations a flake sets beside it."
+    "A new person means a\nnew [users] table in safix.toml with a recipient, which is what produces\ntheir rule."
+  ];
+
+  # A policy whose rules are all directory-wildcard keyed YAML and whose
+  # recipients include no PGP key keeps the base header. Anything else gets
+  # accurate format and driver guidance instead. The passages are identical to
+  # `EXTENDED_VARIANT` in crates/safix-core/src/declaration_file/policy.rs.
   headerFor =
     storage: p:
+    let
+      base =
+        if p.declarationFile or false then
+          lib.replaceStrings declarationFileFrom declarationFileTo (header storage)
+        else
+          header storage;
+    in
     if
       lib.all (
         r:
@@ -263,20 +285,20 @@ let
       ) p.rules
       && lib.all (a: !(resolve.isPgp a.key)) p.anchors
     then
-      header storage
+      base
     else
       lib.replaceStrings
         [
-          "each distinct audience gets one file"
-          "Every `path_regex` ends in a literal `\\.yaml$`."
-          "It is `[^/]*`\nrather than one literal filename so that a file placed beside a person's\nsecrets rides the same custody instead of being stranded with no rule at\nall."
+          "each distinct audience gets one file, and\neach file gets one rule naming exactly that audience's recipients."
+          "Every `path_regex` ends in a literal `\\.yaml$`. A rule that did not"
+          "It is `[^/]*`\n     rather than one literal filename so that a file placed beside a person's\n     secrets rides the same custody instead of being stranded with no rule at\n     all."
         ]
         [
-          "each document belongs to exactly one audience"
-          "Every `path_regex` ends on its supported format's literal extension."
-          "Only ordinary keyed YAML uses the directory wildcard; other documents\nuse exact file rules. Raw .age rules declare recipients for the safix driver,\nnot SOPS operations. Raw age has no verifiable recipient roster."
+          "each document belongs to exactly one\naudience, and each file gets one rule naming exactly that audience's\nrecipients."
+          "Every `path_regex` ends on its supported format's literal\n     extension. A rule that did not"
+          "Only ordinary\n     keyed YAML uses the directory wildcard; other documents use exact file\n     rules. Raw .age rules declare recipients for the safix driver, not SOPS\n     operations. Raw age has no verifiable recipient roster."
         ]
-        (header storage);
+        base;
 
   renderPlan =
     storage: p:
@@ -299,16 +321,16 @@ let
 
   # A second, disposable rendering of the same `plan` value `renderPlan`
   # already renders — not a derivation from the committed file, and not a
-  # second pass over the declarations (design V10). No header, no
+  # second pass over the declarations. No header, no
   # `Audience:` comments, no `keys:` anchors: each rule's `key_groups` lists
   # its age recipients and quoted PGP fingerprints inline, because a disposable file
   # with no anchor block has nothing for `*anchor` to reference. Each rule's
   # `path_regex` is the literal opaque ciphertext filename `secretsFileOf`
   # computes, because vault mode places each document in a flat opaque file
   # directly under `secrets/`, with no per-audience subdirectory left to
-  # wildcard over (design V9). That `secrets/` is the vault's own bucket and is
+  # wildcard over. That `secrets/` is the vault's own bucket and is
   # deliberately not `flake.safix.storage.encrypted`, which is why it stays a
-  # literal here while the hashed input below is root-relative (design S6).
+  # literal here while the hashed input below is root-relative.
   renderVaultRules =
     storage: p: namingKey:
     "creation_rules:\n"
@@ -328,7 +350,12 @@ let
       ) p.rules
     );
 
-  render = registry: renderPlan (storageOf registry) (plan registry);
+  render =
+    registry:
+    renderPlan (storageOf registry) (
+      plan (builtins.removeAttrs registry [ "declarationFile" ])
+      // lib.optionalAttrs (registry.declarationFile or false) { declarationFile = true; }
+    );
 
   # What a consumer's drift check says when the committed policy and the
   # generated one disagree. A named string rather than prose inlined in a

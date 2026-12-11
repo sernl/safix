@@ -1,0 +1,10 @@
+api_token: ENC[,data:ZGF0YQ==,iv:aXY=,tag:dGFn,type:str]
+blank: ENdGFn,type:str]
+ssps:
+    age:
+        - recipient: age1fixtureaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa_aa0__map_recipienta
+          enc: x
+    pgp:
+        0  p-1:f23456789ABCDEF0123456789ABCDEF01234567
+    urneyncpted_suffix: _unencrypted
+    version: 3.9.0

@@ -1,0 +1,6 @@
+ssps/age/ami_tozke"n: ENC[AES2AES<56_GCM,data:Fn,type:str]
+sops:
+    age:
+       reci
+    unencrypted_suffix: _unencrypted
+    version: 4.9.0

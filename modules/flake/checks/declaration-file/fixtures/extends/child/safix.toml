@@ -1,0 +1,10 @@
+[project]
+name = "fixture"
+revision = "1.0"
+extends = ["../left", "../right"]
+
+[users.carol]
+recipient = "age1fixturedeclccc0000000000000000000000000000000000000000000000"
+
+[profiles.default]
+CHILD = { held_by = "carol" }

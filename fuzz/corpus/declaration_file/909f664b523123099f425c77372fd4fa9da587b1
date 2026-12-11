@@ -1,0 +1,2 @@
+[projeefault]
+API_TOKEN = { description = "The API token" }

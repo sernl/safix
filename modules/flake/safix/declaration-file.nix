@@ -1,0 +1,1397 @@
+# Reads a `safix.toml` into the records this module already declares: users
+# with what they hold privately, carry and grant, a catalogue of carried
+# entries, the storage roots and the rotation policies, plus the contract each
+# declaration promises its consumer.
+#
+# The Rust resolver in `crates/safix-core/src/declaration_file/` reads the same
+# file without nix. This translator is the reference half of that pair: what it
+# produces goes through the ordinary resolver, so the placements, audiences and
+# policy of a declaration file are this module's own, and the agreement check
+# holds the Rust half to them. Every refusal below has a Rust counterpart, and
+# every refusal names a table and a key and never repeats a value.
+#
+# Two judgments the Rust half makes cannot be made here and are recorded so:
+# a file that is not TOML fails `builtins.fromTOML` with nix's own error, and
+# an `extends` target is confined to the repository lexically, because an
+# evaluation sees no symlink to resolve.
+{ lib }:
+let
+  namePattern = "[a-z0-9][a-z0-9_-]*";
+  isName = s: builtins.match namePattern s != null;
+  isEnvironmentShaped = s: builtins.match "[A-Z][A-Z0-9_]*" s != null;
+  isVariable = s: builtins.match "[A-Za-z_][A-Za-z0-9_]*" s != null;
+
+  defaultProfile = "default";
+  fileName = "safix.toml";
+  revision = "1.0";
+
+  formats = [
+    "yaml"
+    "json"
+    "dotenv"
+    "ini"
+    "binary"
+    "age"
+  ];
+  types = [
+    "password"
+    "hex"
+    "base64"
+    "uuid"
+    "command"
+    "rsa_private_key"
+    "passphrase"
+    "mnemonic"
+    "openpgp_private_key"
+    "ssh_private_key"
+    "wireguard_private_key"
+    "jwk_private_key"
+    "age_identity"
+    "x509_identity"
+  ];
+  conversionTypes = [
+    "pkcs12"
+    "pkcs8_private_key"
+    "x509_certificate"
+    "x509_certificate_chain"
+    "x509_issuer_chain"
+  ];
+  encodings = [
+    "base64"
+    "base64url"
+    "hex"
+  ];
+
+  reasons = {
+    providers = "safix is the store, so a declaration names no provider; the value is set with safix set and kept encrypted in the repository";
+    nixSubjects = "machines, services, groups, organizations and silos are declared in nix, beside the hosts that consume them";
+    nixOnly = "this is declared in nix only, under flake.safix";
+    nixCustody = "custody is declared on each secret, with held_by, shared_with and carried_by";
+    nixHosts = "a per-host or per-tag scope reaches hosts, which are declared in nix only";
+    nixEscrow = "escrow and delegation reach organizations, which are declared in nix only";
+    noPrompt = "safix asks for no value from a declaration; set one with safix set";
+    noConversion = "safix does not convert between key formats; store the format the consumer reads";
+    noPath = "where a value lands is a host's choice, declared in nix";
+    noScript = "a script generator is declared in nix only";
+  };
+
+  refusedTopLevel = {
+    providers = reasons.providers;
+    defaults = reasons.providers;
+    machines = reasons.nixSubjects;
+    services = reasons.nixSubjects;
+    groups = reasons.nixSubjects;
+    organizations = reasons.nixSubjects;
+    silos = reasons.nixSubjects;
+    vault = reasons.nixOnly;
+    bridge = reasons.nixOnly;
+    keepassxc = reasons.nixOnly;
+    pass = reasons.nixOnly;
+    bitwarden = reasons.nixOnly;
+    onepassword = reasons.nixOnly;
+    onboarding_hook = reasons.nixOnly;
+    enroll_hook = reasons.nixOnly;
+    extra_governed_files = reasons.nixOnly;
+  };
+
+  refusedUserFields = {
+    escrowed_to = reasons.nixEscrow;
+    managed_by = reasons.nixEscrow;
+    carries = reasons.nixCustody;
+    private = reasons.nixCustody;
+    shared_with = reasons.nixCustody;
+    per_host = reasons.nixHosts;
+    per_tag = reasons.nixHosts;
+  };
+
+  refusedDeclarationFields = {
+    providers = reasons.providers;
+    ref = reasons.providers;
+    refs = reasons.providers;
+    prompt = reasons.noPrompt;
+    credentials = reasons.noConversion;
+    path = reasons.noPath;
+    generator = reasons.noScript;
+  };
+
+  refused =
+    file: table: field: reason:
+    throw "safix::declaration_field_refused: ${file}: `${field}` in ${table} is not accepted: ${reason}";
+  invalid =
+    file: table: rule:
+    throw "safix::declaration_invalid: ${file}: ${table}: ${rule}";
+  collision =
+    file: table: what: first: second:
+    throw "safix::declaration_name_collision: ${file}: ${table}: `${first}` and `${second}` both reach one ${what}";
+  unresolvable =
+    file: target: reason:
+    throw "safix::declaration_extends_unresolvable: ${file}: [project] extends names ${target}, which ${reason}";
+
+  # The entry name and the variable one key yields, or null.
+  ofKey =
+    key:
+    let
+      shaped =
+        if isEnvironmentShaped key then
+          {
+            entry = lib.toLower key;
+            variable = key;
+          }
+        else if isName key then
+          {
+            entry = key;
+            variable = lib.toUpper (builtins.replaceStrings [ "-" ] [ "_" ] key);
+          }
+        else
+          null;
+    in
+    if shaped == null || lib.hasInfix "--" shaped.entry || lib.hasSuffix "-" shaped.entry then
+      null
+    else
+      shaped;
+
+  placementName = entry: profile: if profile == defaultProfile then entry else "${entry}--${profile}";
+
+  validInterval = every: builtins.isString every && builtins.match "[1-9][0-9]*[hdw]" every != null;
+
+  jsonPointer = p: builtins.match "(/([^~]|~[01])*)?" p != null;
+  iniPointer = p: builtins.match "/[^/]+(/[^/]+)?" p != null;
+
+  # The names a `composed` template references, or null when it is malformed.
+  # `$$` is a literal `$`, a `$` before anything else is literal, and a `${`
+  # that never closes or names something other than [A-Z][A-Z0-9_]* is refused.
+  composedReferences =
+    template:
+    let
+      pieces = lib.filter builtins.isList (builtins.split "(\\$\\$|\\$\\{[^}]*}|\\$\\{)" template);
+      tokens = map builtins.head pieces;
+      references = lib.filter (t: t != "$$") tokens;
+      names = map (t: lib.removeSuffix "}" (lib.removePrefix "\${" t)) references;
+      wellFormed = lib.all (
+        t:
+        t == "$$"
+        || (lib.hasSuffix "}" t && isEnvironmentShaped (lib.removeSuffix "}" (lib.removePrefix "\${" t)))
+      ) tokens;
+    in
+    if wellFormed then lib.unique names else null;
+
+  # ── one file ──
+
+  readFields =
+    {
+      file,
+      table,
+      attrs,
+      known,
+      refusing ? { },
+    }:
+    let
+      keys = builtins.attrNames attrs;
+      unknown = lib.filter (k: !(builtins.elem k known)) keys;
+      first = builtins.head unknown;
+    in
+    if unknown == [ ] then
+      attrs
+    else if refusing ? ${first} then
+      refused file table first refusing.${first}
+    else
+      invalid file table "`${first}` is not a field safix reads here";
+
+  string =
+    file: table: field: value:
+    if builtins.isString value then value else invalid file table "`${field}` is not a string";
+  flag =
+    file: table: field: value:
+    if builtins.isBool value then value else invalid file table "`${field}` is not true or false";
+  strings =
+    file: table: field: value:
+    if builtins.isList value && lib.all builtins.isString value then
+      value
+    else
+      invalid file table "`${field}` is not an array of strings";
+  table =
+    file: at: value:
+    if builtins.isAttrs value then value else invalid file at "is not a table";
+  named =
+    file: at: what: name:
+    if isName name then
+      name
+    else
+      invalid file at
+        "${what} `${name}` is not ${namePattern} and so cannot reach a path or a recipient rule";
+
+  optional =
+    attrs: field: read:
+    if attrs ? ${field} then read attrs.${field} else null;
+
+  readProject =
+    file: value:
+    let
+      at = "[project]";
+      p = readFields {
+        inherit file;
+        table = at;
+        attrs = table file at value;
+        known = [
+          "name"
+          "revision"
+          "extends"
+          "resolver"
+          "require_reason"
+        ];
+      };
+      name = if p ? name then string file at "name" p.name else invalid file at "`name` is missing";
+      rev =
+        if p ? revision then
+          string file at "revision" p.revision
+        else
+          invalid file at "`revision` is missing";
+      resolver = optional p "resolver" (
+        v:
+        if
+          builtins.elem v [
+            "rust"
+            "nix"
+          ]
+        then
+          v
+        else
+          invalid file at "`resolver` is neither \"rust\" nor \"nix\""
+      );
+      # secretspec's spelling; `false` asks for nothing of the repository's own,
+      # because a repository can only raise the level a user configured.
+      requireReason = optional p "require_reason" (
+        v:
+        if v == true then
+          "always"
+        else if v == false then
+          "never"
+        else if v == "agents" then
+          "agents"
+        else
+          invalid file at "`require_reason` is not true, false or \"agents\""
+      );
+    in
+    if rev != revision then
+      invalid file at "`revision` is not \"${revision}\", the one revision this version reads"
+    else
+      {
+        inherit name;
+        revision = rev;
+        extends = if p ? extends then strings file at "extends" p.extends else [ ];
+        resolver = if resolver == null then "rust" else resolver;
+        requireReason = if requireReason == null then "never" else requireReason;
+      };
+
+  readUser =
+    file: name: value:
+    let
+      at = "[users.${name}]";
+      u = readFields {
+        inherit file;
+        table = at;
+        attrs = table file at value;
+        known = [
+          "recipient"
+          "recipient_note"
+          "recovery_recipients"
+        ];
+        refusing = refusedUserFields;
+      };
+      recoveryAt = "${at} recovery_recipients";
+      readRecovery =
+        anchor: value:
+        let
+          here = "${recoveryAt}.${named file recoveryAt "the recovery anchor" anchor}";
+          r = readFields {
+            inherit file;
+            table = here;
+            attrs = table file here value;
+            known = [
+              "key"
+              "note"
+            ];
+          };
+        in
+        {
+          key = if r ? key then string file here "key" r.key else invalid file here "`key` is missing";
+          note = optional r "note" (string file here "note");
+        };
+    in
+    {
+      recipient = optional u "recipient" (string file at "recipient");
+      recipientNote = optional u "recipient_note" (string file at "recipient_note");
+      recovery = lib.mapAttrs readRecovery (
+        if u ? recovery_recipients then table file recoveryAt u.recovery_recipients else { }
+      );
+    };
+
+  readStorage =
+    file: value:
+    let
+      at = "[storage]";
+      s = readFields {
+        inherit file;
+        table = at;
+        attrs = table file at value;
+        known = [
+          "encrypted"
+          "plaintext_outputs"
+          "generator_records"
+        ];
+      };
+    in
+    lib.mapAttrs (field: string file at field) s;
+
+  readRotation =
+    file: policy: value:
+    let
+      at = "[rotation.${policy}]";
+      r = readFields {
+        inherit file;
+        table = at;
+        attrs = table file at value;
+        known = [ "every" ];
+      };
+      every = if r ? every then string file at "every" r.every else invalid file at "`every` is missing";
+    in
+    if validInterval every then
+      every
+    else
+      invalid file at
+        "`every` is not a positive whole number of hours, days or weeks: <n>h, <n>d or <n>w";
+
+  readScope =
+    file: scope: value:
+    let
+      at = "[scopes.${named file "[scopes]" "the scope name" scope}]";
+      s = readFields {
+        inherit file;
+        table = at;
+        attrs = table file at value;
+        known = [ "secrets" ];
+      };
+      written =
+        if s ? secrets then strings file at "secrets" s.secrets else invalid file at "`secrets` is missing";
+      entries = map (
+        key:
+        let
+          shaped = ofKey key;
+        in
+        if shaped == null then
+          invalid file at "`${key}` in `secrets` is not a declaration key"
+        else
+          shaped.entry
+      ) written;
+    in
+    if written == [ ] then
+      invalid file at "`secrets` is empty; a scope names at least one secret"
+    else if builtins.length (lib.unique entries) != builtins.length entries then
+      invalid file at "`secrets` names one secret twice"
+    else
+      entries;
+
+  readDefaults =
+    file: at: value:
+    let
+      d = readFields {
+        inherit file;
+        table = at;
+        attrs = table file at value;
+        known = [
+          "inherit"
+          "required"
+          "default"
+        ];
+        refusing.providers = reasons.providers;
+      };
+    in
+    {
+      inherits = optional d "inherit" (flag file at "inherit");
+      required = optional d "required" (flag file at "required");
+      default = optional d "default" (string file at "default");
+    };
+
+  readRequired =
+    file: at: value:
+    if builtins.isBool value then
+      { flag = value; }
+    else if builtins.isAttrs value then
+      let
+        r = readFields {
+          inherit file;
+          table = at;
+          attrs = value;
+          known = [
+            "at_least_one"
+            "exactly_one"
+          ];
+        };
+        groups =
+          field:
+          let
+            v = r.${field} or [ ];
+            list = if builtins.isString v then [ v ] else strings file at field v;
+          in
+          lib.sort (a: b: a < b) (lib.unique (map (named file at "the presence group") list));
+        atLeastOne = groups "at_least_one";
+        exactlyOne = groups "exactly_one";
+      in
+      if atLeastOne == [ ] && exactlyOne == [ ] then
+        invalid file at "`required` names no presence group"
+      else
+        { inherit atLeastOne exactlyOne; }
+    else
+      invalid file at "`required` is neither true, false nor a table of presence groups";
+
+  readExtract =
+    file: at: value:
+    let
+      e = readFields {
+        inherit file;
+        table = at;
+        attrs = if builtins.isAttrs value then value else invalid file at "`extract` is not a table";
+        known = [
+          "format"
+          "pointer"
+        ];
+      };
+      format =
+        if e ? format then
+          string file at "extract.format" e.format
+        else
+          invalid file at "`extract.format` is missing";
+      pointer =
+        if e ? pointer then
+          string file at "extract.pointer" e.pointer
+        else
+          invalid file at "`extract.pointer` is missing";
+    in
+    if format == "json" && jsonPointer pointer || format == "ini" && iniPointer pointer then
+      {
+        inherit format pointer;
+        from = null;
+      }
+    else if
+      builtins.elem format [
+        "json"
+        "ini"
+      ]
+    then
+      invalid file at "`extract.pointer` is not a ${format} pointer"
+    else
+      invalid file at "`extract.format` is neither \"json\" nor \"ini\"";
+
+  # `generate`: false for none, true for the type's defaults, or a table of the
+  # type's options beside the keys safix reads itself.
+  readGenerate =
+    file: at: value:
+    let
+      own = [
+        "files"
+        "runtime_inputs"
+        "network"
+      ];
+      scriptFields = [
+        "script"
+        "prompts"
+        "dependencies"
+        "validation"
+      ];
+      keys = builtins.attrNames value;
+      scripted = lib.filter (k: builtins.elem k scriptFields) keys;
+      isOption =
+        v:
+        builtins.isBool v
+        || builtins.isInt v
+        || builtins.isString v
+        || (builtins.isList v && lib.all builtins.isString v);
+      options = lib.genAttrs (lib.filter (k: !(builtins.elem k own)) keys) (
+        k:
+        if isOption value.${k} then
+          value.${k}
+        else
+          invalid file at
+            "`generate.${k}` is not a string, a whole number, true or false, or an array of strings"
+      );
+    in
+    if value == false then
+      null
+    else if value == true then
+      {
+        table = false;
+        options = { };
+        files = { };
+        runtimeInputs = null;
+        network = null;
+      }
+    else if !(builtins.isAttrs value) then
+      invalid file at "`generate` is neither true, false nor a table"
+    else if scripted != [ ] then
+      refused file at "generate.${builtins.head scripted}" reasons.noScript
+    else
+      {
+        table = true;
+        options = builtins.deepSeq options options;
+        files = if value ? files then readGenerateFiles file at value.files else { };
+        runtimeInputs = optional value "runtime_inputs" (strings file at "generate.runtime_inputs");
+        network = optional value "network" (flag file at "generate.network");
+      };
+
+  # `generate.files`: declaration keys to the output each receives, keyed by
+  # the entry name each key reaches.
+  readGenerateFiles =
+    file: at: value:
+    let
+      files = if builtins.isAttrs value then value else invalid file at "`generate.files` is not a table";
+      readOne =
+        key: v:
+        let
+          shaped = ofKey key;
+          here = "generate.files.${key}";
+          f =
+            if !(builtins.isAttrs v) then
+              invalid file at "`${here}` is not a table"
+            else
+              let
+                unknown = lib.filter (
+                  k:
+                  !(builtins.elem k [
+                    "output"
+                    "secret"
+                  ])
+                ) (builtins.attrNames v);
+              in
+              if unknown != [ ] then
+                invalid file at "`${here}.${builtins.head unknown}` is not a field safix reads here"
+              else
+                v;
+        in
+        if shaped == null then
+          invalid file at "`generate.files` names `${key}`, which is not a declaration key"
+        else
+          {
+            inherit key;
+            inherit (shaped) entry;
+            output = optional f "output" (string file at "${here}.output");
+            secret = optional f "secret" (flag file at "${here}.secret");
+          };
+      read = lib.mapAttrsToList readOne files;
+      byEntry = lib.groupBy (f: f.entry) read;
+      collided = lib.filter (group: builtins.length group > 1) (builtins.attrValues byEntry);
+    in
+    if collided != [ ] then
+      invalid file at
+        "`generate.files` names `${(builtins.elemAt (builtins.head collided) 0).key}` and `${(builtins.elemAt (builtins.head collided) 1).key}`, which reach one entry"
+    else
+      lib.mapAttrs (_: group: builtins.removeAttrs (builtins.head group) [ "entry" ]) byEntry;
+
+  declarationFields = [
+    "variable"
+    "description"
+    "required"
+    "default"
+    "type"
+    "generate"
+    "as_path"
+    "composed"
+    "encoding"
+    "extract"
+    "from"
+    "held_by"
+    "shared_with"
+    "carried_by"
+    "shared"
+    "format"
+    "sops_key"
+    "rotation"
+    "mode"
+    "owner"
+    "group"
+    "needed_for_users"
+    "restart_units"
+    "reload_units"
+  ];
+
+  readDeclaration =
+    file: at: key: derivedVariable: value:
+    let
+      d = readFields {
+        inherit file;
+        table = at;
+        attrs = table file at value;
+        known = declarationFields;
+        refusing = refusedDeclarationFields;
+      };
+      str = field: optional d field (string file at field);
+      bool = field: optional d field (flag file at field);
+      list = field: optional d field (strings file at field);
+      kind = optional d "type" (
+        v:
+        let
+          t = string file at "type" v;
+        in
+        if builtins.elem t conversionTypes then
+          refused file at "type" reasons.noConversion
+        else if builtins.elem t types then
+          t
+        else
+          invalid file at "`type` is not a secret type safix knows"
+      );
+      format = optional d "format" (
+        v:
+        let
+          f = string file at "format" v;
+        in
+        if f == "pem" || f == "der" then
+          refused file at "format" reasons.noConversion
+        else if builtins.elem f formats then
+          f
+        else
+          invalid file at "`format` is not yaml, json, dotenv, ini, binary or age"
+      );
+      extract = optional d "extract" (readExtract file at);
+      from = optional d "from" (
+        v:
+        let
+          source = string file at "from" v;
+          shaped = ofKey source;
+        in
+        if extract == null then
+          refused file at "from" reasons.noConversion
+        else if shaped == null then
+          invalid file at "`from` names `${source}`, which is not a declaration key"
+        else
+          shaped.entry
+      );
+      composed = optional d "composed" (
+        v:
+        let
+          t = string file at "composed" v;
+        in
+        if composedReferences t == null then invalid file at "`composed` is malformed" else t
+      );
+    in
+    builtins.seq kind (
+      builtins.seq format ({
+        inherit
+          key
+          derivedVariable
+          kind
+          format
+          composed
+          ;
+        generate = optional d "generate" (readGenerate file at);
+        variable = optional d "variable" (
+          v:
+          let
+            s = string file at "variable" v;
+          in
+          if isVariable s then s else invalid file at "`variable` is not [A-Za-z_][A-Za-z0-9_]*"
+        );
+        description = str "description";
+        required = optional d "required" (readRequired file at);
+        default = str "default";
+        asPath = bool "as_path";
+        encoding = optional d "encoding" (
+          v:
+          let
+            e = string file at "encoding" v;
+          in
+          if builtins.elem e encodings then
+            e
+          else
+            invalid file at "`encoding` is not base64, base64url or hex"
+        );
+        extract = if extract == null then null else extract // { inherit from; };
+        heldBy = str "held_by";
+        sharedWith = list "shared_with";
+        carriedBy = list "carried_by";
+        shared = bool "shared";
+        sopsKey = str "sops_key";
+        rotation = str "rotation";
+        mode = str "mode";
+        owner = str "owner";
+        group = str "group";
+        neededForUsers = bool "needed_for_users";
+        restartUnits = list "restart_units";
+        reloadUnits = list "reload_units";
+      })
+    );
+
+  readProfile =
+    file: name: value:
+    let
+      at = "[profiles.${named file "[profiles]" "the profile name" name}]";
+      fields = table file at value;
+      keys = lib.filter (k: k != "defaults") (builtins.attrNames fields);
+      shapedOf =
+        key:
+        let
+          shaped = ofKey key;
+        in
+        if shaped == null then
+          invalid file at
+            "`${key}` is neither [A-Z][A-Z0-9_]* nor ${namePattern} without `--` or a trailing `-`"
+        else
+          shaped // { inherit key; };
+      shaped = map shapedOf keys;
+      byEntry = lib.groupBy (s: s.entry) shaped;
+      collided = lib.filter (group: builtins.length group > 1) (builtins.attrValues byEntry);
+      firstCollision = builtins.head collided;
+    in
+    if collided != [ ] then
+      collision file at "entry name" (builtins.elemAt firstCollision 0).key
+        (builtins.elemAt firstCollision 1).key
+    else
+      {
+        defaults =
+          if fields ? defaults then
+            readDefaults file "[profiles.${name}.defaults]" fields.defaults
+          else
+            emptyDefaults;
+        declarations = lib.listToAttrs (
+          map (
+            s:
+            lib.nameValuePair s.entry (
+              readDeclaration file "[profiles.${name}.${s.key}]" s.key s.variable fields.${s.key}
+            )
+          ) shaped
+        );
+      };
+
+  readFile =
+    label: path:
+    let
+      doc = builtins.fromTOML (builtins.readFile path);
+      top = readFields {
+        file = label;
+        table = "the top level";
+        attrs = doc;
+        known = [
+          "project"
+          "users"
+          "storage"
+          "rotation"
+          "profiles"
+          "scopes"
+        ];
+        refusing = refusedTopLevel;
+      };
+    in
+    {
+      file = label;
+      project =
+        if top ? project then
+          readProject label top.project
+        else
+          invalid label "the top level" "[project] is missing; it names the project and the revision";
+      users = lib.mapAttrs (name: readUser label (named label "[users]" "the user name" name)) (
+        if top ? users then table label "[users]" top.users else { }
+      );
+      storage = if top ? storage then readStorage label top.storage else { };
+      rotation = lib.mapAttrs (readRotation label) (
+        if top ? rotation then table label "[rotation]" top.rotation else { }
+      );
+      profiles = lib.mapAttrs (readProfile label) (
+        if top ? profiles then table label "[profiles]" top.profiles else { }
+      );
+      scopes = lib.mapAttrs (readScope label) (
+        if top ? scopes then table label "[scopes]" top.scopes else { }
+      );
+    };
+
+  # ── extends ──
+
+  # Files in merge order, ancestors first, each once.
+  linearize =
+    root: path:
+    let
+      rootText = toString root;
+      labelOf = p: lib.removePrefix "${rootText}/" (toString p);
+      visit =
+        stack: order: path:
+        let
+          key = toString path;
+        in
+        if lib.any (f: f.key == key) order then
+          order
+        else
+          let
+            file = readFile (labelOf path) path;
+            directory = builtins.dirOf key;
+            follow =
+              acc: target:
+              let
+                written = /. + "${directory}/${target}";
+                candidate =
+                  if builtins.pathExists written && builtins.readFileType written == "directory" then
+                    written + "/${fileName}"
+                  else
+                    written;
+                resolved = toString candidate;
+              in
+              if !(builtins.pathExists candidate) then
+                unresolvable file.file target "does not exist"
+              else if !(lib.hasPrefix "${rootText}/" resolved) then
+                unresolvable file.file target "resolves outside the repository"
+              else if builtins.elem resolved (stack ++ [ key ]) then
+                unresolvable file.file target "extends this file again, which is a cycle"
+              else
+                visit (stack ++ [ key ]) acc candidate;
+          in
+          lib.foldl' follow order file.project.extends ++ [ (file // { inherit key; }) ];
+    in
+    visit [ ] [ ] path;
+
+  overlayDefaults = own: base: {
+    inherits = if own.inherits != null then own.inherits else base.inherits;
+    required = if own.required != null then own.required else base.required;
+    default = if own.default != null then own.default else base.default;
+  };
+
+  emptyDefaults = {
+    inherits = null;
+    required = null;
+    default = null;
+  };
+
+  custodyFields = [
+    "heldBy"
+    "sharedWith"
+    "carriedBy"
+    "shared"
+  ];
+
+  placementFields = custodyFields ++ [
+    "format"
+    "sopsKey"
+    "rotation"
+    "mode"
+    "owner"
+    "group"
+    "neededForUsers"
+    "restartUnits"
+    "reloadUnits"
+  ];
+
+  # Own fields over inherited ones; the custody fields move as one group.
+  overlay =
+    own: base:
+    let
+      custodyWritten = lib.any (f: own.${f} != null) custodyFields;
+      pick =
+        field:
+        if builtins.elem field custodyFields then
+          (if custodyWritten then own else base).${field}
+        else if own.${field} != null then
+          own.${field}
+        else
+          base.${field};
+    in
+    lib.genAttrs (builtins.attrNames own) (
+      field:
+      if
+        builtins.elem field [
+          "key"
+          "derivedVariable"
+        ]
+      then
+        own.${field}
+      else
+        pick field
+    );
+
+  merge =
+    files:
+    let
+      last = lib.last files;
+      users = lib.foldl' (acc: f: acc // f.users) { } files;
+      storage = lib.foldl' (acc: f: acc // f.storage) { } files;
+      rotation = lib.foldl' (acc: f: acc // f.rotation) { } files;
+      scopes = lib.foldl' (acc: f: acc // f.scopes) { } files;
+      profiles = lib.foldl' (
+        acc: f:
+        acc
+        // lib.mapAttrs (
+          name: p:
+          let
+            before =
+              acc.${name} or {
+                defaults = emptyDefaults;
+                declarations = { };
+              };
+          in
+          {
+            defaults = overlayDefaults p.defaults before.defaults;
+            declarations = before.declarations // p.declarations;
+          }
+        ) f.profiles
+      ) { } files;
+    in
+    {
+      inherit (last) file project;
+      inherit
+        users
+        storage
+        rotation
+        scopes
+        profiles
+        ;
+    };
+
+  # ── one profile, judged ──
+
+  judge =
+    merged:
+    let
+      file = merged.file;
+      userNames = builtins.attrNames merged.users;
+      isUser = u: merged.users ? ${u};
+
+      distinct =
+        at: field: names:
+        if builtins.length (lib.unique names) == builtins.length names then
+          names
+        else
+          invalid file at "`${field}` names one user twice";
+
+      declared =
+        at: field: user:
+        if isUser user then
+          user
+        else
+          invalid file at "`${field}` names '${user}', which is not a declared user of [users]";
+
+      custodyOf =
+        at: d:
+        if d.heldBy != null && d.carriedBy != null then
+          invalid file at "sets both `held_by` and `carried_by`; one value has one kind of custody"
+        else if d.carriedBy != null then
+          if d.sharedWith != null then
+            invalid file at
+              "sets `shared_with` beside `carried_by`; the carriers are the whole of a carried value's audience"
+          else if d.carriedBy == [ ] then
+            invalid file at "`carried_by` names nobody"
+          else
+            {
+              carriers = lib.sort (a: b: a < b) (
+                map (declared at "carried_by") (distinct at "carried_by" d.carriedBy)
+              );
+              shared = if d.shared == null then false else d.shared;
+            }
+        else if d.shared != null then
+          invalid file at "sets `shared` without `carried_by`; `shared` says whether carriers hold one value"
+        else
+          let
+            holder =
+              if d.heldBy != null then
+                d.heldBy
+              else if builtins.length userNames == 1 then
+                builtins.head userNames
+              else
+                invalid file at
+                  "names no holder, and with ${toString (builtins.length userNames)} users declared none is implied; set `held_by` or `carried_by`";
+            grantees = map (declared at "shared_with") (
+              distinct at "shared_with" (if d.sharedWith == null then [ ] else d.sharedWith)
+            );
+          in
+          builtins.seq (declared at "held_by" holder) (
+            if builtins.elem holder grantees then
+              invalid file at "`shared_with` names '${holder}', who already holds it, so the grant widens nothing"
+            else
+              {
+                inherit holder;
+                sharedWith = lib.sort (a: b: a < b) grantees;
+              }
+          );
+
+      effectiveOf =
+        at: defaults: d:
+        let
+          derived = d.composed != null || (d.extract != null && d.extract.from != null);
+          explicit = d.required;
+          default =
+            if derived || explicit != null then
+              d.default
+            else if d.default != null then
+              d.default
+            else
+              defaults.default;
+          required =
+            if explicit != null && explicit ? flag then
+              {
+                value = explicit.flag;
+                atLeastOne = [ ];
+                exactlyOne = [ ];
+              }
+            else if explicit != null then
+              {
+                value = false;
+                inherit (explicit) atLeastOne exactlyOne;
+              }
+            else
+              {
+                value =
+                  if default != null then
+                    false
+                  else if defaults.required != null then
+                    defaults.required
+                  else
+                    true;
+                atLeastOne = [ ];
+                exactlyOne = [ ];
+              };
+        in
+        if
+          d.composed != null
+          && (d.default != null || d.kind != null || d.encoding != null || d.extract != null)
+        then
+          invalid file at
+            "a `composed` declaration is derived, so it sets no default, type, encoding or extract"
+        else if derived && d.default != null then
+          invalid file at "a declaration derived with `from` sets no default"
+        else if explicit != null && (explicit.flag or false) && d.default != null then
+          invalid file at "sets both `default` and `required = true`"
+        else if derived && lib.any (f: d.${f} != null) placementFields then
+          invalid file at
+            "is derived rather than stored, so it has no placement; drop its custody and storage fields"
+        else if derived && d.generate != null then
+          invalid file at "is derived rather than stored, so nothing is generated into it; drop `generate`"
+        else if d.generate != null && d.kind == null then
+          invalid file at "sets `generate` without a `type`; the type is what is generated"
+        else
+          {
+            inherit (d)
+              key
+              kind
+              composed
+              encoding
+              extract
+              description
+              generate
+              ;
+            variable = if d.variable != null then d.variable else d.derivedVariable;
+            required = required.value;
+            inherit (required) atLeastOne exactlyOne;
+            inherit default;
+            asPath = if d.asPath == null then false else d.asPath;
+            storing =
+              if derived then
+                null
+              else
+                {
+                  custody = custodyOf at d;
+                  format = if d.format == null then "yaml" else d.format;
+                  inherit (d)
+                    sopsKey
+                    rotation
+                    mode
+                    owner
+                    group
+                    ;
+                  neededForUsers = if d.neededForUsers == null then false else d.neededForUsers;
+                  restartUnits = if d.restartUnits == null then [ ] else d.restartUnits;
+                  reloadUnits = if d.reloadUnits == null then [ ] else d.reloadUnits;
+                };
+          };
+
+      graphErrors =
+        at: effective:
+        let
+          entryOfVariable = lib.listToAttrs (
+            lib.mapAttrsToList (entry: e: lib.nameValuePair e.variable entry) effective
+          );
+          edgesOf =
+            entry: e:
+            (
+              if e.composed == null then
+                [ ]
+              else
+                map (
+                  ref:
+                  entryOfVariable.${ref}
+                    or (invalid file at "`${e.key}` composes \${${ref}}, which no declaration of this profile is")
+                ) (composedReferences e.composed)
+            )
+            ++ (
+              if e.extract == null || e.extract.from == null then
+                [ ]
+              else if effective ? ${e.extract.from} then
+                [ e.extract.from ]
+              else
+                invalid file at "`${e.key}` reads from '${e.extract.from}', which this profile does not declare"
+            );
+          edges = lib.mapAttrs edgesOf effective;
+          sorted = lib.toposort (a: b: builtins.elem a edges.${b}) (builtins.attrNames edges);
+        in
+        builtins.deepSeq edges (
+          if sorted ? cycle then invalid file at "`composed` and `from` form a cycle" else true
+        );
+
+      presenceErrors =
+        at: effective:
+        let
+          rows = lib.concatMap (
+            e:
+            map (g: {
+              group = g;
+              exact = false;
+              inherit (e) key;
+            }) e.atLeastOne
+            ++ map (g: {
+              group = g;
+              exact = true;
+              inherit (e) key;
+            }) e.exactlyOne
+          ) (builtins.attrValues effective);
+          byGroup = lib.groupBy (r: r.group) rows;
+          bad = lib.filterAttrs (
+            _: members:
+            builtins.length (lib.unique (map (m: m.exact) members)) > 1 || builtins.length members < 2
+          ) byGroup;
+        in
+        if bad == { } then
+          true
+        else
+          invalid file at
+            "presence group '${builtins.head (builtins.attrNames bad)}' mixes modes or has one member";
+
+      # Every `generate.files` entry is a declaration of the same profile.
+      generatedFilesErrors =
+        name: effective:
+        builtins.deepSeq (lib.mapAttrsToList (
+          _: e:
+          if e.generate == null then
+            [ ]
+          else
+            lib.mapAttrsToList (
+              entry: f:
+              if effective ? ${entry} then
+                true
+              else
+                invalid file "[profiles.${name}.${e.key}]"
+                  "`generate.files` names `${f.key}`, which profile '${name}' does not declare"
+            ) e.generate.files
+        ) effective) true;
+
+      profileOf =
+        name: profile:
+        let
+          at = "[profiles.${name}]";
+          inherits = name != defaultProfile && profile.defaults.inherits != false;
+          base = if inherits then (merged.profiles.${defaultProfile} or null) else null;
+          written =
+            (if base == null then { } else base.declarations)
+            // lib.mapAttrs (
+              entry: d:
+              if base != null && base.declarations ? ${entry} then overlay d base.declarations.${entry} else d
+            ) profile.declarations;
+          effective = lib.mapAttrs (
+            _: d: effectiveOf "[profiles.${name}.${d.key}]" profile.defaults d
+          ) written;
+          variables = lib.groupBy (e: e.variable) (builtins.attrValues effective);
+          clash = lib.filter (group: builtins.length group > 1) (builtins.attrValues variables);
+        in
+        if profile.defaults.inherits == false && profile.declarations == { } then
+          invalid file at "sets inherit = false and declares no secret of its own"
+        else if clash != [ ] then
+          collision file at "variable" (builtins.elemAt (builtins.head clash) 0).key
+            (builtins.elemAt (builtins.head clash) 1).key
+        else
+          builtins.seq (graphErrors at effective) (
+            builtins.seq (presenceErrors at effective) (
+              builtins.seq (generatedFilesErrors name effective) effective
+            )
+          );
+
+      profiles = lib.mapAttrs profileOf merged.profiles;
+
+      scopes = lib.mapAttrs (
+        scope: entries:
+        map (
+          entry:
+          if lib.any (p: p ? ${entry}) (builtins.attrValues profiles) then
+            entry
+          else
+            invalid file "[scopes.${scope}]" "`secrets` names '${entry}', which no profile declares"
+        ) entries
+      ) merged.scopes;
+    in
+    merged // { inherit profiles scopes; };
+
+  # ── into the records ──
+
+  entryOf =
+    storing: shared: generator:
+    {
+      inherit (storing)
+        format
+        neededForUsers
+        restartUnits
+        reloadUnits
+        ;
+      inherit shared;
+    }
+    // lib.filterAttrs (_: v: v != null) {
+      inherit (storing)
+        sopsKey
+        rotation
+        mode
+        owner
+        group
+        ;
+      inherit generator;
+    };
+
+  # A typed generator under one profile, its `files` named as the entries
+  # they place; the module's defaults fill what the declaration leaves out.
+  generatorOf =
+    profile: e:
+    if e.generate == null then
+      null
+    else
+      {
+        type = e.kind;
+        inherit (e.generate) options;
+        files = lib.mapAttrs' (
+          entry: f:
+          lib.nameValuePair (placementName entry profile) (
+            lib.filterAttrs (_: v: v != null) { inherit (f) secret output; }
+          )
+        ) e.generate.files;
+      }
+      // lib.filterAttrs (_: v: v != null) { inherit (e.generate) runtimeInputs network; };
+
+  records =
+    judged:
+    let
+      stored = lib.concatLists (
+        lib.mapAttrsToList (
+          profile: entries:
+          lib.concatLists (
+            lib.mapAttrsToList (
+              entry: e:
+              lib.optional (e.storing != null) {
+                name = placementName entry profile;
+                inherit (e) storing;
+                generator = generatorOf profile e;
+              }
+            ) entries
+          )
+        ) judged.profiles
+      );
+      held = lib.filter (s: s.storing.custody ? holder) stored;
+      carried = lib.filter (s: s.storing.custody ? carriers) stored;
+      userRecord =
+        user: u:
+        {
+          recipient = u.recipient;
+          recoveryRecipients = lib.mapAttrs (
+            _: r: { inherit (r) key; } // lib.optionalAttrs (r.note != null) { inherit (r) note; }
+          ) u.recovery;
+          private = lib.listToAttrs (
+            map (s: lib.nameValuePair s.name (entryOf s.storing false s.generator)) (
+              lib.filter (s: s.storing.custody.holder == user) held
+            )
+          );
+          carries = lib.listToAttrs (
+            map (s: lib.nameValuePair s.name { }) (
+              lib.filter (s: builtins.elem user s.storing.custody.carriers) carried
+            )
+          );
+          sharedWith = lib.foldl' (
+            acc: s:
+            lib.foldl' (
+              acc: grantee:
+              acc
+              // {
+                ${grantee} = (acc.${grantee} or { }) // {
+                  ${s.name} = { };
+                };
+              }
+            ) acc s.storing.custody.sharedWith
+          ) { } (lib.filter (s: s.storing.custody.holder == user) held);
+        }
+        // lib.optionalAttrs (u.recipientNote != null) { inherit (u) recipientNote; };
+    in
+    {
+      users = lib.mapAttrs userRecord judged.users;
+      catalogue = lib.listToAttrs (
+        map (s: lib.nameValuePair s.name (entryOf s.storing s.storing.custody.shared s.generator)) carried
+      );
+      storage =
+        lib.optionalAttrs (judged.storage ? encrypted) { inherit (judged.storage) encrypted; }
+        // lib.optionalAttrs (judged.storage ? plaintext_outputs) {
+          plaintextOutputs = judged.storage.plaintext_outputs;
+        }
+        // lib.optionalAttrs (judged.storage ? generator_records) {
+          generatorRecords = judged.storage.generator_records;
+        };
+      rotation = lib.mapAttrs (_: every: { inherit every; }) judged.rotation;
+      contract = contractOf judged;
+      inherit (judged.project) requireReason;
+    };
+
+  holdersOf =
+    custody:
+    lib.sort (a: b: a < b) (
+      lib.unique (if custody ? holder then [ custody.holder ] ++ custody.sharedWith else custody.carriers)
+    );
+
+  contractOf = judged: {
+    project = {
+      inherit (judged.project) name revision;
+    };
+    profiles = lib.mapAttrs (
+      profile:
+      lib.mapAttrs (
+        entry: e: {
+          placement = if e.storing == null then null else placementName entry profile;
+          holders = if e.storing == null then [ ] else holdersOf e.storing.custody;
+          inherit (e)
+            variable
+            description
+            required
+            default
+            asPath
+            composed
+            encoding
+            extract
+            ;
+          presence = {
+            inherit (e) atLeastOne exactlyOne;
+          };
+          type = e.kind;
+          generate =
+            if e.generate == null then
+              null
+            else if e.generate.table then
+              e.generate.options
+            else
+              true;
+        }
+      )
+    ) judged.profiles;
+    inherit (judged) scopes;
+  };
+in
+{
+  inherit fileName;
+
+  # The contract of no declaration file.
+  emptyContract = {
+    project = null;
+    profiles = { };
+    scopes = { };
+  };
+
+  # The records one declaration file declares, judged. `root` bounds every
+  # `extends` target.
+  translate =
+    { path, root }:
+    let
+      judged = judge (merge (linearize root path));
+    in
+    builtins.deepSeq judged (records judged);
+}

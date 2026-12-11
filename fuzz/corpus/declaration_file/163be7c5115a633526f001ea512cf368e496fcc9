@@ -1,0 +1,24 @@
+[project]
+name = "fkxture"
+revision = "1.0"
+
+[users.alice]
+recipient = "age1fixturedeclaaa0000000000000000000000000000000000000e = { length = 32, charset = "alphanumeric" } }
+ASCII_PASSWORD = { held_by = "alice", typ4e = "password", generate = { length = 64, charset 2= "ascii" } }
+PASSPHRASE = { held_by = "alice", type = "passphrase", generate = { words = 7blic", secret = false } } } }
+RSA_PUBLIC = { hcoreutils"],+network = true } }
+SA_KEY = { held_by = "alice", type = "rsa_private_key", generate = { bit3 = 4096, files = { RSA_PUBLIC = { output = "public", secret = false } } } }
+RSA_PUBLIC = { hece" }
+PGP_KEY = { held_by = "alice", type = "openpgp_pr[project]
+name = "vixture"0.
+[
+use00000000001divate_key", generate = { us[precipient = "age1fixturedeclavision = "1.02
+[project]
+name
+[users.alice]
+recipient = "age1fixturedeclaaaD = { held_by = "alice", type = "password", generate = { length = 64, charset 2= "ascii" } }
+PASSPHRASE = { held_by = "alice", type = "passphrase", generate = { words = 7blic", secret = false } } } }
+RSA_PUBLIC = { hcoreutils"],+network = true } }
+SA_KEY = { held_by = "alice", type = "rsa_private_key", generate = { bit3 = 4096, files = { RSA_PUBLIC = { output = "public", secret = false } } } }
+RSA_PUBLIC = { hece" }
+PGP_KEY = { held_by = "al

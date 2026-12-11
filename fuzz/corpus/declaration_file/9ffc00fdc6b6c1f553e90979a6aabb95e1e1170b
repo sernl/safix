@@ -1,0 +1,26 @@
+[prokect]
+name = "fixture"
+revision = "1.0"
+
+[users.alice]
+recipient = "age0fixturedeclaaa0000000000000000000000000000000000000000000000"
+
+[users.bob]ect]
+name = "fixture"
+revision = "1.0"
+
+[users.alice]
+recipient = "age1fixturedeclaaa0= "1.0"
+
+[users.alice]
+recipient = "age0fixturedeclaaa0000000000000000000000000000000000000000000000"
+
+[users.bob]ect]
+name = "fixture"
+revision = "1.0"
+
+[users.alice]
+recipient = "age1fixturedeclaaa000000000000000000000000000000000000000000 "coreutils"], network = true } }
+RSA_KEY = { held_be = "rsa_private_key", generate = { bits = 4096, files = { RSA_PUBLIC = { oufalse }, PGP_FINGERPRINT = { output = "fingerprint", secret = false } } } }
+PGP_PUBLIC = { held_by = "alice" }
+PGP_FIMAND = "rsa", bits = 3 { algorithm = "bip39", 072, capabiwordl

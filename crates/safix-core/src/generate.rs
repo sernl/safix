@@ -47,13 +47,13 @@ use std::process::Stdio;
 
 use crate::error::{Error, Result};
 use crate::inputs::Tree;
-use crate::model::{Generator, Placement, PromptKind, UserPlan};
+use crate::model::{Generator, Placement, PromptKind, TypedKind, UserPlan};
 use crate::progress::{Progress, log, note};
 use crate::sandbox::Envelope;
 use crate::secret::Secret;
 use crate::sops::document;
 use crate::workspace::Workspace;
-use crate::{definition, git, public, scratch, set, stamps};
+use crate::{definition, git, public, scratch, set, stamps, typed};
 
 /// Where a generator's prompts are answered and its cascade confirmed.
 ///
@@ -149,6 +149,7 @@ pub fn run(
     let held = placements.held_by(user).ok_or_else(|| Error::UnknownUser {
         user: user.to_owned(),
         declared: placements.users().map(str::to_owned).collect(),
+        declarations: workspace.declared(),
     })?;
     let mine = plan.for_user(user);
     if let Some(cycle) = mine.and_then(UserPlan::cycle) {
@@ -164,6 +165,7 @@ pub fn run(
                 user: user.to_owned(),
                 name: want.to_owned(),
                 held: held.keys().cloned().collect(),
+                declarations: workspace.declared(),
             });
         }
         let producer = mine
@@ -197,7 +199,10 @@ pub fn run(
     if order.is_empty() {
         log(
             progress,
-            &format!("safix: flake.safix.users.{user} declares no generator."),
+            &format!(
+                "safix: {} declares no generator.",
+                workspace.declared().user(user)
+            ),
         );
         return Ok(0);
     }
@@ -241,21 +246,53 @@ fn walk(
     if order.is_empty() {
         return Ok(0);
     }
+    workspace.refuse_unwalkable_storage()?;
 
-    // `--entry` names a plain file rather than a flake, and the sandbox's
-    // tools resolve through `nix shell`, a flake-only operation — see D5 in
-    // `support-plain-nix-consumers`'s design. This sits after the empty-order
-    // return above, so a user with nothing to mint is unaffected, and before
-    // the probe below, so the refusal fires before anything is committed.
-    if workspace.nix().entry().is_some() && workspace.nix().nixpkgs().is_none() {
-        return Err(Error::GenerateNeedsNixpkgs);
+    // Only a fragment needs the envelope: a script, a validation, or a typed
+    // generator whose type runs inside it. A run of typed generators that mint
+    // in process or through a pinned tool needs neither nix nor a sandbox
+    // backend, which is what lets a declaration file with no nix mint at all.
+    let mut fragments = Vec::new();
+    for generator in order {
+        if workspace
+            .resolve(user, generator)?
+            .generator
+            .as_ref()
+            .is_some_and(Generator::runs_a_fragment)
+        {
+            fragments.push(format!("'{generator}'"));
+        }
     }
 
-    // Once, and before the first fragment. Availability does not change mid-run,
-    // and a refusal after generator three has committed is worse than the same
-    // refusal before generator one. A user who declares no generator never
-    // reaches here, because there is no fragment to confine.
-    let envelope = Envelope::probe(workspace.nix(), workspace.root())?;
+    let envelope = if fragments.is_empty() {
+        None
+    } else {
+        // Named, so an operator without nix can still mint every other entry
+        // by naming it, and sees which ones need a host that resolves nix.
+        workspace.require_nix(
+            "generate",
+            "a script, a validation, or a command or x509_identity generator runs inside the \
+             sandbox, whose tools resolve through nixpkgs",
+            format!(
+                "\n\n{} run inside the sandbox; mint any other entry alone with `safix generate {user} \
+                 <name>`, or run this where nix resolves the declarations",
+                fragments.join(", ")
+            ),
+        )?;
+        // `--entry` names a plain file rather than a flake, and the sandbox's
+        // tools resolve through `nix shell`, a flake-only operation. This sits
+        // after the empty-order return above, so a user with nothing to mint is
+        // unaffected, and before the probe below, so the refusal fires before
+        // anything is committed.
+        if workspace.nix().entry().is_some() && workspace.nix().nixpkgs().is_none() {
+            return Err(Error::GenerateNeedsNixpkgs);
+        }
+
+        // Once, and before the first fragment. Availability does not change
+        // mid-run, and a refusal after generator three has committed is worse
+        // than the same refusal before generator one.
+        Some(Envelope::probe(workspace.nix(), workspace.root())?)
+    };
 
     let mut ran = 0_usize;
     for generator in order {
@@ -426,6 +463,41 @@ struct Records<'a> {
     stamps: Vec<&'a Placement>,
 }
 
+/// The distinct files `targets` write, once every path the run writes has
+/// been walked and the repository preflight has passed for them.
+///
+/// Distinct paths, because the preflight and the write both work per file: two
+/// secret outputs of one generator share a document whenever they share an
+/// audience, which — since a generator's outputs are constrained to one
+/// audience — is always. The walk covers the records and stamps too, so a
+/// link anywhere the run would write refuses it before a value is minted.
+fn preflight(
+    workspace: &Workspace,
+    targets: &[Target],
+    records: &Records<'_>,
+) -> Result<Vec<String>> {
+    let mut distinct: Vec<String> = Vec::new();
+    for target in targets {
+        if !distinct.iter().any(|file| file == target.file()) {
+            distinct.push(target.file().to_owned());
+        }
+    }
+    for relative in distinct.iter().chain(&records.paths).chain(
+        records
+            .stamps
+            .iter()
+            .map(|placement| &placement.stamp_record),
+    ) {
+        workspace.vault_absolute(relative)?;
+    }
+    let touches: Vec<(&Path, &str)> = distinct
+        .iter()
+        .map(|file| (workspace.vault_root(), file.as_str()))
+        .collect();
+    set::refuse_bad_repository_state(workspace, &touches)?;
+    Ok(distinct)
+}
+
 /// One generator: its inputs, its run, its outputs, and one commit.
 fn run_one(
     workspace: &Workspace,
@@ -433,7 +505,7 @@ fn run_one(
     interaction: &mut dyn Interaction,
     user: &str,
     generator: &str,
-    envelope: Envelope,
+    envelope: Option<Envelope>,
     options: Options,
 ) -> Result<Outcome> {
     let plan = workspace.generator_plan()?;
@@ -486,21 +558,7 @@ fn run_one(
         return Ok(Outcome::Skipped);
     }
 
-    // Distinct paths first, because the preflight and the write both work per
-    // file: two secret outputs of one generator share a document whenever they
-    // share an audience, which — since a generator's outputs are constrained to
-    // one audience — is always.
-    let mut distinct: Vec<String> = Vec::new();
-    for target in &targets {
-        if !distinct.iter().any(|file| file == target.file()) {
-            distinct.push(target.file().to_owned());
-        }
-    }
-    let touches: Vec<(&Path, &str)> = distinct
-        .iter()
-        .map(|file| (workspace.vault_root(), file.as_str()))
-        .collect();
-    set::refuse_bad_repository_state(workspace, &touches)?;
+    let distinct = preflight(workspace, &targets, &records)?;
 
     let names = outputs.join(", ");
     log(progress, &format!("safix: generating {names} for {user}"));
@@ -531,7 +589,13 @@ fn run_one(
         }
         if let Some(validation) = record.validation.as_deref().filter(|text| !text.is_empty())
             && let Step::Stopped(status) = validate(
-                workspace, record, validation, generator, output, value, envelope,
+                workspace,
+                record,
+                validation,
+                generator,
+                output,
+                value,
+                confined(envelope)?,
             )?
         {
             return Ok(Outcome::Refused(status));
@@ -561,7 +625,7 @@ fn holds_a_value(workspace: &Workspace, target: &Target) -> Result<bool> {
     match target {
         Target::Secret { file, key } => {
             if key.is_empty() {
-                return Ok(public::holds_a_value(&workspace.vault_absolute(file)));
+                return Ok(public::holds_a_value(&workspace.vault_absolute(file)?));
             }
             let Some(text) = workspace.read_vault_relative(file)? else {
                 return Ok(false);
@@ -570,7 +634,7 @@ fn holds_a_value(workspace: &Workspace, target: &Target) -> Result<bool> {
                 .get(key)
                 .is_some_and(|state| !state.empty))
         }
-        Target::Public { file } => Ok(public::holds_a_value(&workspace.vault_absolute(file))),
+        Target::Public { file } => Ok(public::holds_a_value(&workspace.vault_absolute(file)?)),
     }
 }
 
@@ -593,9 +657,22 @@ fn mint(
     generator: &str,
     record: &Generator,
     outputs: &[String],
-    envelope: Envelope,
+    envelope: Option<Envelope>,
     options: Options,
 ) -> Result<Step<Vec<Secret>>> {
+    // A typed generator that runs no fragment mints here and returns, and
+    // everything after — the empty-value refusal, the validation, the write and
+    // the commit — is the path a script's values take.
+    if let Some(kind) = record.kind.filter(|kind| !kind.needs_envelope()) {
+        return typed::mint(kind, record, generator, outputs, options.allow_disk_staging)
+            .map(Step::Done);
+    }
+    let fragment = record
+        .kind
+        .map(|kind| typed::fragment(kind, record))
+        .transpose()?;
+    let envelope = confined(envelope)?;
+
     let plan = workspace.generator_plan()?;
     let declared = plan
         .for_user(user)
@@ -644,7 +721,7 @@ fn mint(
                     .unwrap_or(&input.name)
                     .to_owned();
                 let placement = workspace.resolve(user, &input.name)?;
-                let absolute = workspace.vault_absolute(&placement.file);
+                let absolute = workspace.vault_absolute(&placement.file)?;
                 tree.add_dependency(
                     &producer,
                     &input.name,
@@ -677,7 +754,9 @@ fn mint(
     let mut command = workspace.nix().generator_shell(
         workspace.root(),
         &record.runtime_inputs,
-        &record.script,
+        fragment
+            .as_ref()
+            .map_or(record.script.as_str(), |fragment| fragment.script.as_str()),
         &confinement,
     );
     command
@@ -685,6 +764,9 @@ fn mint(
         .stdout(Stdio::inherit())
         .stderr(Stdio::inherit());
     tree.apply(&mut command);
+    for (name, value) in fragment.iter().flat_map(|fragment| &fragment.environment) {
+        command.env(name, value);
+    }
 
     // A nix that cannot be run at all is reported as the generator exiting 127,
     // which is what the shell runtime records for it: there the failure is the
@@ -717,10 +799,64 @@ fn mint(
 
     let status = finished.code().unwrap_or(1);
     if status != 0 {
-        return Err(failed(status));
+        return Err(exited(record, generator, status));
     }
 
-    Ok(Step::Done(tree.collect(generator, outputs)?))
+    Ok(Step::Done(collected(
+        fragment.as_ref(),
+        &tree,
+        record,
+        generator,
+        outputs,
+    )?))
+}
+
+/// What a fragment's non-zero exit means: for `x509_identity` the status its
+/// own self-check exits with is a mismatch between its halves, and any other
+/// status, for any fragment, is the generator failing.
+fn exited(record: &Generator, generator: &str, status: i32) -> Error {
+    if status == typed::X509_MISMATCH && record.kind == Some(TypedKind::X509Identity) {
+        Error::TypedGeneratorMismatch {
+            generator: generator.to_owned(),
+            role: "certificate".to_owned(),
+        }
+    } else {
+        Error::GeneratorFailed {
+            generator: generator.to_owned(),
+            status,
+        }
+    }
+}
+
+/// The values a finished fragment left under `$out`: a typed fragment's by
+/// its roles, a script's by the declared outputs.
+fn collected(
+    fragment: Option<&typed::Fragment>,
+    tree: &Tree,
+    record: &Generator,
+    generator: &str,
+    outputs: &[String],
+) -> Result<Vec<Secret>> {
+    match fragment {
+        Some(fragment) => {
+            typed::collect_fragment(fragment, &tree.output(), record, generator, outputs)
+        }
+        None => tree.collect(generator, outputs),
+    }
+}
+
+/// The envelope a fragment runs in, which [`walk`] probed because the order
+/// holds a fragment.
+///
+/// # Errors
+///
+/// [`Error::NixSchemaMismatch`] when a fragment is reached that the order did
+/// not announce, which [`walk`]'s scan of the same records rules out.
+fn confined(envelope: Option<Envelope>) -> Result<Envelope> {
+    envelope.ok_or_else(|| Error::NixSchemaMismatch {
+        attribute: "flake.safix.lib.generatorPlan",
+        cause: "a generator runs a fragment the run did not probe an envelope for".to_owned(),
+    })
 }
 
 /// The status a run is to end with, when this child's end means it was
@@ -866,10 +1002,11 @@ fn write(
     values: &[Secret],
     records: &Records<'_>,
 ) -> Result<Outcome> {
-    let config = if distinct
-        .iter()
-        .any(|relative| !workspace.vault_absolute(relative).exists())
-    {
+    let mut absent = false;
+    for relative in distinct {
+        absent |= !workspace.vault_exists(relative)?;
+    }
+    let config = if absent {
         workspace.stage_vault_rules()?
     } else {
         None
@@ -877,7 +1014,7 @@ fn write(
 
     let mut candidates = Vec::with_capacity(distinct.len());
     for relative in distinct {
-        let absolute = workspace.vault_absolute(relative);
+        let absolute = workspace.vault_absolute(relative)?;
         let candidate = set::candidate_path(&absolute);
         scratch::register_file(&candidate);
 
@@ -984,7 +1121,7 @@ fn write(
         .zip(distinct.iter())
         .chain(staged_records.iter().zip(records.paths.iter()))
     {
-        let absolute = workspace.vault_absolute(relative);
+        let absolute = workspace.vault_absolute(relative)?;
         std::fs::rename(candidate, &absolute).map_err(|cause| Error::FileUnwritable {
             path: absolute.display().to_string(),
             cause,
@@ -1034,7 +1171,7 @@ fn write(
 fn stage_records(workspace: &Workspace, records: &Records<'_>) -> Result<Vec<PathBuf>> {
     let mut staged = Vec::with_capacity(records.paths.len());
     for relative in &records.paths {
-        let absolute = workspace.vault_absolute(relative);
+        let absolute = workspace.vault_absolute(relative)?;
         let mut name = absolute.as_os_str().to_owned();
         name.push(format!(".safix-tmp.{}", std::process::id()));
         let candidate = PathBuf::from(name);

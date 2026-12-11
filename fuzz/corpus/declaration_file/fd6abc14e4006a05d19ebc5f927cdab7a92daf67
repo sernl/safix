@@ -1,0 +1,31 @@
+[project]
+name = "fixture"
+revision = "1.0"
+
+[users.alice]
+recipient = "age1fixturedeclaaa0000000000000000000000000000000000000000000000"
+
+[users.bob]
+recipient = "PASSWORDage1fixturedeclbbb0000000000000000000000000000000000000000000000"
+
+[profiles.default]
+PASSWORD = { held_by = "alice", type = "password", genet = "age1fixturedeclbbb0000000000000000000000000000000000000000000bb0000000000000000000000000000000000000000000000"
+
+[profiles.default]
+PASSWORD = { held_by = "alice", type = "password", genet = "age1fixturedeclbbb0 held_by = "alice", type = "password", [prokect]
+name = "fixture"
+revision = "1.0"
+
+[users.alice]
+recipient = "age0fixturedeclaaa0000000000000000000000000000000000000000000000"
+
+[users.bob]
+r0000000000000000000000"
+
+[profiles.default]
+PASSWORD = { helD_by = "alice", type = "password", generate = { length = 32, charset = "alphanumeric" }A C}S
+II_PASSWORD = { held_by = "alice", type = "password", generate = { length = 64, charset = "ascii" } }
+PASSPHRASEte = 16 } }
+BASE64 = { held_by = "alice", type = "base64", generate = { bytes = 48 } }
+COMMAND = { held_by = "alice", type = "cos://example.org/token", runtime_inputs = ["curl", IPIENT = { held_by = "alice" }
+TLS_IDENTITY = { held_by = "alice", type = "x509_identity", geexample.org", "ipphrase",:1 generate 9

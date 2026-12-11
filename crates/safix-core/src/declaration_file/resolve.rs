@@ -1,0 +1,1252 @@
+//! The registry resolved into the projection: placements, audiences, governed
+//! files, recipients, rotation and the generator plan, computed by the rules of
+//! `modules/flake/safix/resolve.nix` restricted to what a declaration file can
+//! declare — people, their entries and their grants, typed generators, and no
+//! machine, service, group, organization, vault or script generator.
+//!
+//! The reference stays the nix resolver. Every function here names the
+//! function of `resolve.nix` it follows, and the agreement check compares the
+//! two over every fixture, so a rule ported wrongly is a red check rather
+//! than a quiet difference.
+//!
+//! # The reference rules a declaration file can reach
+//!
+//! `violationsIn` (`modules/flake/safix/resolve.nix:1774-2462`) and
+//! `storageViolations` (`:305-340`), rule by rule, against a registry that
+//! holds people, their private entries, their grants and a catalogue of
+//! carried entries, and nothing else. Line ranges are of `resolve.nix`; each
+//! reachable rule names the refused fixture under
+//! `modules/flake/checks/declaration-file/fixtures/refused/` that holds it.
+//!
+//! Ported here, because the registry can reach them:
+//!
+//! - `entryErrors` (`:1792-1813`): `declaration_invalid-format`,
+//!   `declaration_invalid-age-with-sops-key`.
+//! - `undefinedRotationPolicy` (`:1842-1846`):
+//!   `declaration_invalid-undefined-rotation`.
+//! - `recipientErrors` (`:1847-1863`): `declaration_invalid-unsafe-recipient`,
+//!   `declaration_invalid-lowercase-pgp`.
+//! - `formatAudienceErrors` (`:1864-1887`): `declaration_invalid-age-to-pgp`.
+//! - `fileCollisions` (`:1888-1915`): `declaration_invalid-file-collision`.
+//! - `anchorConflict` (`:2051-2068`): `declaration_invalid-anchor-conflict`.
+//! - `ownerWithoutRecipient` (`:2069-2087`):
+//!   `declaration_invalid-owner-without-recipient`.
+//! - `keylessCarrier` (`:2088-2101`): `declaration_invalid-keyless-carrier`.
+//! - `noRecipientKey` (`:2351-2356`):
+//!   `declaration_invalid-grantee-without-recipient`.
+//! - `storageViolations` (`:305-340`): `declaration_invalid-storage-malformed`,
+//!   `declaration_invalid-storage-overlap`.
+//!
+//! Reachable in the registry's shape, but refused earlier by the parser or the
+//! merge, so the reference rule never sees such a registry:
+//!
+//! - `unsafeUserName` (`:1921-1932`): `declaration_invalid-user-name`.
+//! - `unsafeAnchorName` (`:1941-1951`) and `unsafeCustodyAnchorName`
+//!   (`:1952-1965`): `declaration_invalid-anchor-name`.
+//! - `unsafeSecretName` (`:2016-2027`): `declaration_invalid-key-shape`,
+//!   `declaration_invalid-trailing-dash`, `declaration_invalid-profile-separator`.
+//! - `unknownReference` (`:2135-2154`): `declaration_invalid-undeclared-holder`,
+//!   `declaration_invalid-undeclared-grantee`.
+//! - `sharedAndGranted` (`:2102-2117`): `declaration_invalid-shared-with-carried`.
+//! - `sharedPrivateEntry` (`:2118-2129`):
+//!   `declaration_invalid-shared-without-carriers`.
+//! - `carriedAndPrivate` (`:2302-2309`): `declaration_invalid-held-and-carried`.
+//! - `notHeld` (`:2310-2319`): `declaration_invalid-shared-without-carriers`,
+//!   since a carried entry names at least its carriers.
+//! - `ownAndShared` (`:2357-2373`): `declaration_invalid-grant-to-holder`.
+//! - `sharedTwice` (`:2374-2392`): `declaration_invalid-duplicate-grantee`.
+//!
+//! Unreachable, because each needs a machine, service, group, organization or
+//! silo, none of which a declaration file declares:
+//! `unsafeSubjectName` (`:1933-1940`), `subjectNameCollision` (`:1970-1986`),
+//! `machineOwner` (`:2159-2168`), `serviceOwner` (`:2169-2181`),
+//! `undeclaredEscrow` (`:2182-2189`), `escrowToEmptyCustody` (`:2193-2203`),
+//! `emptyCustodyReach` (`:2204-2213`), `undeclaredManager` (`:2214-2221`),
+//! `undeclaredManagedBy` (`:2222-2233`), `organizationInGroup` (`:2234-2244`),
+//! `serviceMachine` (`:2245-2252`), `unknownGroupMember` (`:2253-2264`),
+//! `groupCycle` (`:2265-2275`), `unknownSiloGroup` (`:2276-2283`),
+//! `groupInTwoSilos` (`:2291-2301`), `emptyServiceGrant` (`:2320-2335`),
+//! `emptyReach` (`:2336-2350`) and `crossSiloAudience` (`:2393-2421`).
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde_json::{Map, Value, json};
+
+use super::expand::{Entry, Generator, Person, Registry};
+use super::names::NAME_PATTERN;
+use crate::model::{OptionValue, TypedKind};
+use crate::typed::options::{self, Options};
+use crate::{Error, Result};
+
+/// The audience separator of `audienceSeparator`.
+const SEPARATOR: &str = ",";
+
+/// A rotation interval in seconds, as `rotationSeconds` computes it, or `None`
+/// for one that is not `[1-9][0-9]*[hdw]` or does not fit nix's integers.
+pub(crate) fn interval_seconds(every: &str) -> Option<i64> {
+    let unit = every.chars().last()?;
+    let digits = every.get(..every.len().checked_sub(1)?)?;
+    let scale: i64 = match unit {
+        'h' => 3600,
+        'd' => 86_400,
+        'w' => 604_800,
+        _ => return None,
+    };
+    if digits.starts_with('0') || digits.is_empty() || !digits.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse::<i64>().ok()?.checked_mul(scale)
+}
+
+/// Whether a recipient is one the policy can carry, as `validRecipient` judges.
+pub(crate) fn valid_recipient(key: &str) -> bool {
+    match key.strip_prefix("pgp:") {
+        Some(fingerprint) => {
+            (fingerprint.len() == 40 || fingerprint.len() == 64)
+                && fingerprint
+                    .chars()
+                    .all(|c| c.is_ascii_digit() || ('A'..='F').contains(&c))
+        }
+        None => {
+            !key.is_empty()
+                && key
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "+/= ._:@-".contains(c))
+        }
+    }
+}
+
+pub(crate) fn is_pgp(key: &str) -> bool {
+    key.starts_with("pgp:")
+}
+
+/// One file of the audience table.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AudienceRow {
+    pub(crate) file: String,
+    pub(crate) audience: Vec<String>,
+    pub(crate) format: String,
+    pub(crate) dir: String,
+    pub(crate) legacy: bool,
+    pub(crate) recipients: Vec<String>,
+}
+
+/// The registry, resolved.
+#[derive(Debug, Clone)]
+pub(crate) struct Resolved<'r> {
+    pub(crate) registry: &'r Registry,
+    /// File to row, the first row for a file kept, as `listToAttrs` keeps it.
+    pub(crate) audiences: BTreeMap<String, AudienceRow>,
+    /// Each generator's options with every default written out, by the name
+    /// of the entry it is declared on.
+    options: BTreeMap<String, Options>,
+}
+
+/// The keys one person's custody consists of: recovery identities in anchor
+/// order, then their recipient (`recipientsOf`).
+pub(crate) fn recipients_of(person: &Person) -> Vec<String> {
+    person
+        .recovery
+        .values()
+        .map(|recovery| recovery.key.clone())
+        .chain(person.recipient.clone())
+        .collect()
+}
+
+fn unique(keys: impl IntoIterator<Item = String>) -> Vec<String> {
+    let mut seen = Vec::new();
+    for key in keys {
+        if !seen.contains(&key) {
+            seen.push(key);
+        }
+    }
+    seen
+}
+
+/// `builtins.dirOf`: everything before the last `/`, or `.` when there is none.
+pub(crate) fn dir_of(path: &str) -> String {
+    path.rsplit_once('/')
+        .map_or_else(|| ".".to_owned(), |(dir, _)| dir.to_owned())
+}
+
+impl Registry {
+    /// `ownEntry`: the record an owner holds for one of their own names.
+    fn own_entry(&self, owner: &str, name: &str) -> Option<&Entry> {
+        let person = self.users.get(owner)?;
+        person.private.get(name).or_else(|| {
+            person
+                .carries
+                .contains(name)
+                .then(|| self.catalogue.get(name))
+                .flatten()
+        })
+    }
+
+    /// `isShared`.
+    fn is_shared(&self, owner: &str, name: &str) -> bool {
+        self.catalogue.get(name).is_some_and(|entry| entry.shared)
+            && self
+                .users
+                .get(owner)
+                .is_some_and(|person| !person.private.contains_key(name))
+    }
+
+    /// `carriersOf`.
+    fn carriers_of(&self, name: &str) -> Vec<String> {
+        self.users
+            .iter()
+            .filter(|(_, person)| person.carries.contains(name))
+            .map(|(user, _)| user.clone())
+            .collect()
+    }
+
+    /// `audienceOf`.
+    fn audience_of(&self, owner: &str, name: &str) -> Vec<String> {
+        if self.is_shared(owner, name) {
+            return self.carriers_of(name);
+        }
+        let mut audience: BTreeSet<String> = BTreeSet::new();
+        audience.insert(owner.to_owned());
+        if let Some(person) = self.users.get(owner) {
+            for (grantee, granted) in &person.shared_with {
+                if granted.contains(name) {
+                    audience.insert(grantee.clone());
+                }
+            }
+        }
+        audience.into_iter().collect()
+    }
+
+    /// `audienceFileOf`.
+    fn audience_file(&self, audience: &[String]) -> String {
+        let encrypted = &self.storage.encrypted;
+        match audience {
+            [one] => format!("{encrypted}/users/{one}/secrets.yaml"),
+            _ => format!(
+                "{encrypted}/shared/{}/secrets.yaml",
+                audience.join(SEPARATOR)
+            ),
+        }
+    }
+
+    /// `audienceRecipients`.
+    fn audience_recipients(&self, audience: &[String]) -> Vec<String> {
+        unique(
+            audience
+                .iter()
+                .filter_map(|member| self.users.get(member))
+                .flat_map(recipients_of),
+        )
+    }
+
+    /// `ownedNames`, over every owner, in owner then name order.
+    fn owned(&self) -> impl Iterator<Item = (&String, &String)> {
+        self.users.iter().flat_map(|(owner, person)| {
+            let names: BTreeSet<&String> =
+                person.carries.iter().chain(person.private.keys()).collect();
+            names.into_iter().map(move |name| (owner, name))
+        })
+    }
+
+    /// `sourcesIn`: every name one user's placements carry, with the origin
+    /// and the owner of each, a later source replacing an earlier one.
+    fn sources(&self, user: &str) -> BTreeMap<&String, (&'static str, &String)> {
+        let mut sources = BTreeMap::new();
+        let Some((user, person)) = self.users.get_key_value(user) else {
+            return sources;
+        };
+        for name in &person.carries {
+            sources.insert(name, ("carries", user));
+        }
+        for name in person.private.keys() {
+            sources.insert(name, ("private", user));
+        }
+        for (owner, granter) in &self.users {
+            for name in granter.shared_with.get(user).into_iter().flatten() {
+                sources.insert(name, ("shared", owner));
+            }
+        }
+        sources.retain(|name, (_, owner)| self.own_entry(owner, name).is_some());
+        sources
+    }
+
+    /// Every generator declared, by the name of the entry it is declared on.
+    fn generators(&self) -> impl Iterator<Item = (&String, &Generator)> {
+        self.users
+            .values()
+            .flat_map(|person| person.private.iter())
+            .chain(self.catalogue.iter())
+            .filter_map(|(name, entry)| entry.generator.as_ref().map(|generator| (name, generator)))
+    }
+}
+
+/// `entryKey`, with the refusal for binary and age judged beforehand.
+fn entry_key(entry: &Entry, name: &str) -> String {
+    if entry.format == "binary" || entry.format == "age" {
+        String::new()
+    } else {
+        entry.sops_key.clone().unwrap_or_else(|| name.to_owned())
+    }
+}
+
+/// `entryFile`.
+fn entry_file(legacy_file: &str, entry: &Entry, name: &str) -> String {
+    if entry.format == "yaml" && !entry_key(entry, name).is_empty() {
+        legacy_file.to_owned()
+    } else {
+        format!("{}/{name}.{}", dir_of(legacy_file), entry.format)
+    }
+}
+
+struct Refuse<'a> {
+    file: &'a str,
+}
+
+impl Refuse<'_> {
+    fn at(&self, table: impl Into<String>, rule: impl Into<String>) -> Error {
+        Error::DeclarationInvalid {
+            file: self.file.to_owned(),
+            table: table.into(),
+            rule: rule.into(),
+        }
+    }
+}
+
+/// `storageViolations`.
+fn storage_violations(refuse: &Refuse<'_>, registry: &Registry) -> Result<()> {
+    let storage = &registry.storage;
+    let roots = [
+        ("encrypted", &storage.encrypted),
+        ("plaintext_outputs", &storage.plaintext_outputs),
+        ("generator_records", &storage.generator_records),
+    ];
+    for (name, root) in roots {
+        let well_formed = !root.is_empty()
+            && !root.starts_with('/')
+            && !root.ends_with('/')
+            && !root.split('/').any(|part| part == "..");
+        if !well_formed {
+            return Err(refuse.at(
+                "[storage]",
+                format!(
+                    "`{name}` is not a repository-relative directory path; a storage root is non-empty, does not begin with '/', does not end with '/', and carries no '..' component"
+                ),
+            ));
+        }
+    }
+    let overlap = |a: &str, b: &str| {
+        a == b || b.starts_with(&format!("{a}/")) || a.starts_with(&format!("{b}/"))
+    };
+    for (first, second) in [(0_usize, 1_usize), (0, 2), (1, 2)] {
+        if let (Some((a, a_root)), Some((b, b_root))) = (roots.get(first), roots.get(second))
+            && overlap(a_root, b_root)
+        {
+            return Err(refuse.at(
+                "[storage]",
+                format!("`{a}` and `{b}` overlap; the three storage roots must be disjoint trees"),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The rules of `violationsIn` a declaration file can reach, in its order.
+fn violations(refuse: &Refuse<'_>, registry: &Registry) -> Result<()> {
+    // anchorConflict
+    let mut anchors: BTreeMap<String, BTreeSet<&str>> = BTreeMap::new();
+    for (user, person) in &registry.users {
+        for (anchor, recovery) in &person.recovery {
+            anchors
+                .entry(anchor.clone())
+                .or_default()
+                .insert(&recovery.key);
+        }
+        if let Some(recipient) = &person.recipient {
+            anchors
+                .entry(format!("{user}-safix"))
+                .or_default()
+                .insert(recipient);
+        }
+    }
+    if let Some((anchor, _)) = anchors.iter().find(|(_, keys)| keys.len() > 1) {
+        return Err(refuse.at(
+            "[users]",
+            format!(
+                "the declarations give the recipient policy anchor '{anchor}' more than one key"
+            ),
+        ));
+    }
+    for (owner, person) in &registry.users {
+        for (grantee, granted) in &person.shared_with {
+            // noRecipientKey
+            if registry
+                .users
+                .get(grantee)
+                .is_some_and(|other| recipients_of(other).is_empty())
+            {
+                let name = granted.iter().next().map_or("", String::as_str);
+                return Err(refuse.at(
+                    format!("[users.{grantee}]"),
+                    format!("'{name}' of {owner} is shared with {grantee}, whose recipient is not set, so no copy can be encrypted to them"),
+                ));
+            }
+        }
+    }
+    for (owner, name) in registry.owned() {
+        let person = registry.users.get(owner);
+        if person.is_some_and(|person| person.recipient.is_none()) {
+            let message = if registry.is_shared(owner, name) {
+                // keylessCarrier
+                format!(
+                    "carries '{name}', which is shared, but its recipient is not set, so no copy can be encrypted to them"
+                )
+            } else {
+                // ownerWithoutRecipient
+                format!(
+                    "holds '{name}', but its recipient is not set, so {} has no recipient to encrypt it to",
+                    registry.audience_file(&registry.audience_of(owner, name))
+                )
+            };
+            return Err(refuse.at(format!("[users.{owner}]"), message));
+        }
+    }
+    entry_violations(refuse, registry)
+}
+
+/// The rules of `violationsIn` about entries and files, in its order.
+fn entry_violations(refuse: &Refuse<'_>, registry: &Registry) -> Result<()> {
+    // entryErrors
+    for (owner, name) in registry.owned() {
+        if let Some(entry) = registry.own_entry(owner, name)
+            && (entry.format == "binary" || entry.format == "age")
+            && entry.sops_key.as_deref().is_some_and(|key| !key.is_empty())
+        {
+            return Err(refuse.at(
+                format!("'{name}'"),
+                format!("uses {}, which requires an empty sops_key", entry.format),
+            ));
+        }
+    }
+    // undefinedRotationPolicy
+    for (owner, name) in registry.owned() {
+        if let Some(policy) = registry
+            .own_entry(owner, name)
+            .and_then(|entry| entry.rotation.as_ref())
+            && !registry.rotation.contains_key(policy)
+        {
+            return Err(refuse.at(
+                format!("'{name}'"),
+                format!("names rotation policy '{policy}', which [rotation] does not declare"),
+            ));
+        }
+    }
+    recipient_violations(refuse, registry)?;
+    file_violations(refuse, registry)
+}
+
+/// `recipientErrors`.
+fn recipient_violations(refuse: &Refuse<'_>, registry: &Registry) -> Result<()> {
+    // recipientErrors
+    for (user, person) in &registry.users {
+        if recipients_of(person)
+            .iter()
+            .any(|key| !valid_recipient(key))
+        {
+            return Err(refuse.at(
+                format!("[users.{user}]"),
+                "declares an unsafe recipient or a PGP fingerprint that is not uppercase full-length hexadecimal",
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// `formatAudienceErrors`, `fileCollisions` and `storageViolations`.
+fn file_violations(refuse: &Refuse<'_>, registry: &Registry) -> Result<()> {
+    // formatAudienceErrors
+    for (owner, name) in registry.owned() {
+        if let Some(entry) = registry.own_entry(owner, name)
+            && entry.format == "age"
+            && registry
+                .audience_recipients(&registry.audience_of(owner, name))
+                .iter()
+                .any(|key| is_pgp(key))
+        {
+            return Err(refuse.at(
+                format!("'{name}'"),
+                "uses raw age, which cannot encrypt to PGP recipients",
+            ));
+        }
+    }
+    // fileCollisions
+    let mut claims: BTreeMap<String, BTreeSet<(Vec<String>, String, bool)>> = BTreeMap::new();
+    for row in audience_rows(registry) {
+        claims
+            .entry(row.file)
+            .or_default()
+            .insert((row.audience, row.format, row.legacy));
+    }
+    if let Some((file, _)) = claims.iter().find(|(_, claimed)| claimed.len() > 1) {
+        return Err(refuse.at(
+            "[profiles]",
+            format!("{file} is claimed by incompatible documents or audiences"),
+        ));
+    }
+    storage_violations(refuse, registry)
+}
+
+/// `audienceRows`.
+fn audience_rows(registry: &Registry) -> Vec<AudienceRow> {
+    registry
+        .owned()
+        .filter_map(|(owner, name)| {
+            let entry = registry.own_entry(owner, name)?;
+            let audience = registry.audience_of(owner, name);
+            let file = entry_file(&registry.audience_file(&audience), entry, name);
+            Some(AudienceRow {
+                dir: dir_of(&file),
+                legacy: entry.format == "yaml" && !entry_key(entry, name).is_empty(),
+                recipients: registry.audience_recipients(&audience),
+                format: entry.format.clone(),
+                audience,
+                file,
+            })
+        })
+        .collect()
+}
+
+/// The typed half of `typedShape`, for one generator, returning its options
+/// with every default written out.
+fn typed_shape(refuse: &Refuse<'_>, name: &str, generator: &Generator) -> Result<Options> {
+    let at = format!("'{name}'");
+    let kind = generator.kind.as_str();
+    let effective = options::effective(generator.kind, &generator.options)
+        .map_err(|rule| refuse.at(&at, format!("its generator: {rule}")))?;
+    let command = generator.kind == TypedKind::Command;
+    if !command && generator.network {
+        return Err(refuse.at(&at, format!("is a typed {kind} generator and takes no network grant; only command runs a fragment of its own")));
+    }
+    if !command && generator.runtime_inputs != ["coreutils"] {
+        return Err(refuse.at(&at, format!("is a typed {kind} generator and takes no runtime_inputs; only command runs a fragment of its own")));
+    }
+    let roles = options::roles(generator.kind);
+    let mut claimed: BTreeMap<&str, &String> = BTreeMap::new();
+    for (file, record) in &generator.files {
+        let Some(role) = record.output.as_deref() else {
+            return Err(refuse.at(
+                &at,
+                format!(
+                    "names '{file}' in generate.files without an output role; type {kind} writes {}",
+                    if roles.is_empty() {
+                        "no further output".to_owned()
+                    } else {
+                        format!("only its roles: {}", roles.join(", "))
+                    }
+                ),
+            ));
+        };
+        if !roles.contains(&role) {
+            return Err(refuse.at(
+                &at,
+                format!(
+                    "gives '{file}' the output role '{role}', which type {kind} does not have; it has {}",
+                    if roles.is_empty() { "none".to_owned() } else { roles.join(", ") }
+                ),
+            ));
+        }
+        if let Some(first) = claimed.insert(role, file) {
+            return Err(refuse.at(
+                &at,
+                format!(
+                    "names the output role '{role}' on more than one file: '{first}' and '{file}'"
+                ),
+            ));
+        }
+        if options::is_private_role(role) && !record.secret {
+            return Err(refuse.at(
+                &at,
+                format!("publishes '{file}' with secret = false, but its role '{role}' is private material and stays encrypted"),
+            ));
+        }
+    }
+    Ok(effective)
+}
+
+/// The rules of `generatorViolations` a declaration file can reach: per
+/// user, every output held and claimed once and agreeing on sharing; per
+/// generator, `typedShape`.
+fn generator_violations(
+    refuse: &Refuse<'_>,
+    registry: &Registry,
+) -> Result<BTreeMap<String, Options>> {
+    for user in registry.users.keys() {
+        let placed = registry.sources(user);
+        let generator_of = |name: &String| {
+            placed
+                .get(name)
+                .and_then(|(_, owner)| registry.own_entry(owner, name))
+                .and_then(|entry| entry.generator.as_ref())
+        };
+        let mut claims: BTreeMap<&String, &String> = BTreeMap::new();
+        for name in placed.keys() {
+            let Some(generator) = generator_of(name) else {
+                continue;
+            };
+            let at = format!("'{name}'");
+            for file in generator.files.keys() {
+                if !placed.contains_key(file) {
+                    return Err(refuse.at(
+                        &at,
+                        format!("names '{file}' in generate.files, which {user} does not hold"),
+                    ));
+                }
+                if file == *name {
+                    return Err(refuse.at(&at, "names itself in generate.files; the entry a generator is declared on is already one of its outputs"));
+                }
+                if generator_of(file).is_some() {
+                    return Err(refuse.at(&at, format!("names '{file}' in generate.files, and '{file}' is generated itself; one value cannot have two producers")));
+                }
+                if let Some(first) = claims.insert(file, name) {
+                    return Err(refuse.at(
+                        &at,
+                        format!("names '{file}' in generate.files, which '{first}' names too"),
+                    ));
+                }
+            }
+            let shared = |output: &String| {
+                placed
+                    .get(output)
+                    .is_some_and(|(_, owner)| registry.is_shared(owner, output))
+            };
+            let first = shared(name);
+            if generator.files.keys().any(|file| shared(file) != first) {
+                return Err(refuse.at(&at, "writes outputs that disagree about sharing; a generator's outputs must agree on shared custody"));
+            }
+        }
+    }
+    let mut effective = BTreeMap::new();
+    for (name, generator) in registry.generators() {
+        effective.insert(name.clone(), typed_shape(refuse, name, generator)?);
+    }
+    Ok(effective)
+}
+
+/// Judge the registry and resolve it.
+pub(crate) fn resolve<'r>(file: &str, registry: &'r Registry) -> Result<Resolved<'r>> {
+    let refuse = Refuse { file };
+    violations(&refuse, registry)?;
+    let options = generator_violations(&refuse, registry)?;
+    let mut audiences = BTreeMap::new();
+    for row in audience_rows(registry) {
+        audiences.entry(row.file.clone()).or_insert(row);
+    }
+    Ok(Resolved {
+        registry,
+        audiences,
+        options,
+    })
+}
+
+/// An option as the projection carries it.
+fn option_json(value: &OptionValue) -> Value {
+    match value {
+        OptionValue::Bool(flag) => json!(flag),
+        OptionValue::Int(number) => json!(number),
+        OptionValue::Str(text) => json!(text),
+        OptionValue::List(items) => json!(items),
+    }
+}
+
+/// A set of options as the projection carries them.
+pub(crate) fn options_json(options: &BTreeMap<String, OptionValue>) -> Value {
+    Value::Object(
+        options
+            .iter()
+            .map(|(name, value)| (name.clone(), option_json(value)))
+            .collect(),
+    )
+}
+
+impl Resolved<'_> {
+    /// `placementsIn`.
+    pub(crate) fn placements(&self) -> Value {
+        let registry = self.registry;
+        let mut users = Map::new();
+        for user in registry.users.keys() {
+            let sources = registry.sources(user);
+            let mut placements = Map::new();
+            for (name, (origin, owner)) in &sources {
+                if let Some(entry) = registry.own_entry(owner, name) {
+                    placements.insert(
+                        (*name).clone(),
+                        self.placement(origin, owner, name, entry, &sources),
+                    );
+                }
+            }
+            users.insert(user.clone(), Value::Object(placements));
+        }
+        Value::Object(users)
+    }
+
+    /// The `generator` of one placement: the typed record with its options
+    /// written out, and `share` true when every output is shared for the
+    /// user this placement belongs to.
+    fn generator(
+        &self,
+        name: &str,
+        generator: &Generator,
+        sources: &BTreeMap<&String, (&'static str, &String)>,
+    ) -> Value {
+        let registry = self.registry;
+        let shared = |output: &str| {
+            sources
+                .iter()
+                .find(|(held, _)| held.as_str() == output)
+                .is_some_and(|(held, (_, owner))| registry.is_shared(owner, held))
+        };
+        let share = shared(name) && generator.files.keys().all(|file| shared(file));
+        let runtime_inputs: Vec<&str> = options::runtime_inputs_of(generator.kind).map_or_else(
+            || {
+                generator
+                    .runtime_inputs
+                    .iter()
+                    .map(String::as_str)
+                    .collect()
+            },
+            <[&str]>::to_vec,
+        );
+        let files: Map<String, Value> = generator
+            .files
+            .iter()
+            .map(|(file, record)| {
+                (
+                    file.clone(),
+                    json!({ "output": record.output, "secret": record.secret }),
+                )
+            })
+            .collect();
+        json!({
+            "dependencies": [],
+            "description": null,
+            "files": files,
+            "network": generator.network,
+            "options": self.options.get(name).map_or(Value::Null, options_json),
+            "prompts": {},
+            "runtimeInputs": runtime_inputs,
+            "script": "",
+            "share": share,
+            "type": generator.kind.as_str(),
+            "validation": null,
+        })
+    }
+
+    fn placement(
+        &self,
+        origin: &str,
+        owner: &str,
+        name: &str,
+        entry: &Entry,
+        sources: &BTreeMap<&String, (&'static str, &String)>,
+    ) -> Value {
+        let registry = self.registry;
+        let audience = registry.audience_of(owner, name);
+        let shared = registry.is_shared(owner, name);
+        let records = &registry.storage.generator_records;
+        let record = if shared {
+            format!("{records}/shared/{}/{name}", audience.join(SEPARATOR))
+        } else {
+            format!("{records}/{owner}/{name}")
+        };
+        let audience_record = (entry.format == "age").then(|| format!("{record}.audience"));
+        // `publiclyDeclared`: a generator among this user's placements names it
+        // as an output with `secret = false`.
+        let published = sources.iter().any(|(other, (_, holder))| {
+            registry
+                .own_entry(holder, other)
+                .and_then(|other| other.generator.as_ref())
+                .and_then(|generator| generator.files.get(name))
+                .is_some_and(|file| !file.secret)
+        });
+        let public = published.then(|| {
+            let root = &registry.storage.plaintext_outputs;
+            match audience.as_slice() {
+                [one] => format!("{root}/users/{one}/{name}/value"),
+                _ => format!("{root}/shared/{}/{name}/value", audience.join(SEPARATOR)),
+            }
+        });
+        let rotation = entry.rotation.as_ref().and_then(|policy| {
+            let every = registry.rotation.get(policy)?;
+            Some(json!({ "policy": policy, "everySeconds": interval_seconds(every) }))
+        });
+        json!({
+            "origin": origin,
+            "owner": owner,
+            "file": entry_file(&registry.audience_file(&audience), entry, name),
+            "shared": shared,
+            "format": entry.format,
+            "neededForUsers": entry.needed_for_users,
+            "restartUnits": entry.restart_units,
+            "reloadUnits": entry.reload_units,
+            "key": entry_key(entry, name),
+            "public": public,
+            "definitionRecord": record,
+            "logicalFile": null,
+            "logicalKey": null,
+            "logicalPublic": null,
+            "logicalRecord": null,
+            "stampRecord": format!("{record}.stamps"),
+            "logicalStamp": null,
+            "audienceRecord": audience_record,
+            "logicalAudience": null,
+            "rotation": rotation,
+            "generator": entry.generator.as_ref().map(|generator| self.generator(name, generator, sources)),
+        })
+    }
+
+    /// `audiencesIn`.
+    pub(crate) fn audiences(&self) -> Value {
+        Value::Object(
+            self.audiences
+                .iter()
+                .map(|(file, row)| {
+                    (
+                        file.clone(),
+                        json!({
+                            "audience": row.audience,
+                            "dir": row.dir,
+                            "format": row.format,
+                            "legacy": row.legacy,
+                            "recipients": row.recipients,
+                        }),
+                    )
+                })
+                .collect(),
+        )
+    }
+
+    /// The governed files: every file a rule is written for, and nothing extra,
+    /// with the encrypted root they all sit under. No vault is declared here,
+    /// so there is no readable root a migration moves documents out of.
+    pub(crate) fn governed_files(&self) -> Value {
+        let files: Vec<&String> = self.audiences.keys().collect();
+        json!({
+            "encryptedRoot": self.registry.storage.encrypted,
+            "extra": [],
+            "managed": files,
+            "readableRoot": null,
+            "required": files,
+        })
+    }
+
+    /// `user -> every key that user's custody consists of`.
+    pub(crate) fn recipients(&self) -> Value {
+        Value::Object(
+            self.registry
+                .users
+                .iter()
+                .map(|(user, person)| (user.clone(), json!(recipients_of(person))))
+                .collect(),
+        )
+    }
+
+    /// No organization, so no manager and no group: every user is a subject.
+    pub(crate) fn delegation(&self) -> Value {
+        let users: Vec<&String> = self.registry.users.keys().collect();
+        json!({ "groups": {}, "managedBy": {}, "managers": {}, "subjects": users })
+    }
+
+    /// `generatorPlanIn`: a typed generator reads nothing, so every round of
+    /// the order is one, in name order, and no generator has inputs.
+    pub(crate) fn generator_plan(&self) -> Value {
+        let registry = self.registry;
+        Value::Object(
+            registry
+                .users
+                .keys()
+                .map(|user| {
+                    let sources = registry.sources(user);
+                    let generating: Vec<(&String, &Generator)> = sources
+                        .iter()
+                        .filter_map(|(name, (_, owner))| {
+                            registry
+                                .own_entry(owner, name)
+                                .and_then(|entry| entry.generator.as_ref())
+                                .map(|generator| (*name, generator))
+                        })
+                        .collect();
+                    let order: Vec<&String> = generating.iter().map(|(name, _)| *name).collect();
+                    let outputs: Map<String, Value> = generating
+                        .iter()
+                        .map(|(name, generator)| {
+                            let outputs: Vec<&String> = std::iter::once(*name)
+                                .chain(generator.files.keys())
+                                .collect();
+                            ((*name).clone(), json!(outputs))
+                        })
+                        .collect();
+                    let inputs: Map<String, Value> = generating
+                        .iter()
+                        .map(|(name, _)| ((*name).clone(), json!({})))
+                        .collect();
+                    (
+                        user.clone(),
+                        json!({ "inputs": inputs, "order": order, "outputs": outputs }),
+                    )
+                })
+                .collect(),
+        )
+    }
+
+    /// `policy -> { everySeconds }`.
+    pub(crate) fn rotation(&self) -> Value {
+        Value::Object(
+            self.registry
+                .rotation
+                .iter()
+                .map(|(policy, every)| {
+                    (
+                        policy.clone(),
+                        json!({ "everySeconds": interval_seconds(every) }),
+                    )
+                })
+                .collect(),
+        )
+    }
+}
+
+/// The attributes whose value no declaration file can change.
+pub(crate) fn fixed(attribute: &str) -> Option<Value> {
+    Some(match attribute {
+        "nameRegex" => json!(NAME_PATTERN),
+        "bridge" => json!({ "clanFlake": null, "mappings": [] }),
+        "keepassxc" => json!({
+            "database": null,
+            "group": "safix",
+            "keyFile": null,
+            "mappings": [],
+            "yubikey": null,
+        }),
+        "pass" => json!({ "mappings": [], "store": "~/.password-store" }),
+        "bitwarden" => json!({ "mappings": [], "server": null }),
+        "onepassword" => json!({ "account": null, "mappings": [] }),
+        "subjects" => json!({ "groups": {}, "machines": {}, "services": {} }),
+        "vaultDeclared" => json!(false),
+        "onboardingHook" | "enrollHook" | "vaultCreationRulesText" => Value::Null,
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn intervals_scale_by_their_unit() {
+        assert_eq!(interval_seconds("90d"), Some(7_776_000));
+        assert_eq!(interval_seconds("2w"), Some(1_209_600));
+        assert_eq!(interval_seconds("1h"), Some(3600));
+        for bad in ["0d", "d", "1m", "1.5d", "-1d", "", "99999999999999999999w"] {
+            assert_eq!(interval_seconds(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn recipients_are_judged_as_the_reference_judges_them() {
+        assert!(valid_recipient("age1qyqszqgpqyqszqgpqyqszqgpqyqszqgp"));
+        assert!(valid_recipient("ssh-ed25519 AAAAC3Nza user@host"));
+        assert!(valid_recipient(&format!("pgp:{}", "A".repeat(40))));
+        assert!(!valid_recipient(&format!("pgp:{}", "a".repeat(40))));
+        assert!(!valid_recipient("age1x\nkeys:"));
+        assert!(!valid_recipient(""));
+    }
+
+    const HEAD: &str = "[project]\nname = \"demo\"\nrevision = \"1.0\"\n\
+        [users.alice]\nrecipient = \"age1fixturedeclaaa0000000000000000000000000000000000000000000000\"\n\
+        [users.bob]\nrecipient = \"age1fixturedeclbbb0000000000000000000000000000000000000000000000\"\n";
+
+    fn projection(body: &str) -> Result<super::super::Projection> {
+        let file = super::super::parse(&format!("{HEAD}{body}"))?;
+        super::super::resolve(&super::super::merge::Declarations::from_file(file)?)
+    }
+
+    fn placement(
+        projection: &super::super::Projection,
+        user: &str,
+        name: &str,
+    ) -> crate::model::Placement {
+        let placements = projection.json(crate::nix::Attribute::Placements);
+        let placement = placements
+            .pointer(&format!("/{user}/{name}"))
+            .expect("the placement is projected");
+        serde_json::from_value(placement.clone()).unwrap()
+    }
+
+    /// The options a type needs before it can mint anything.
+    fn required(kind: TypedKind) -> &'static str {
+        match kind {
+            TypedKind::Command => "{ command = \"date\" }",
+            TypedKind::OpenpgpPrivateKey => "{ user_id = \"Alice <alice@example.org>\" }",
+            TypedKind::X509Identity => "{ san = [\"dns:a.example.org\"] }",
+            _ => "true",
+        }
+    }
+
+    #[test]
+    fn every_type_translates_into_a_placement_the_runtime_reads() {
+        for kind in TypedKind::ALL {
+            let projection = projection(&format!(
+                "[profiles.default]\nX = {{ held_by = \"alice\", type = \"{}\", generate = {} }}\n",
+                kind.as_str(),
+                required(kind)
+            ))
+            .map_err(|error| format!("{}: {error}", kind.as_str()))
+            .unwrap();
+            let generator = placement(&projection, "alice", "x").generator.unwrap();
+            assert_eq!(generator.kind, Some(kind));
+            assert_eq!(
+                options::effective(kind, &generator.options).as_ref(),
+                Ok(&generator.options),
+                "{}: the options are not written out in full",
+                kind.as_str()
+            );
+            assert_eq!(generator.script, "");
+            assert_eq!(
+                generator.runtime_inputs,
+                options::runtime_inputs_of(kind).map_or_else(
+                    || vec!["coreutils".to_owned()],
+                    |inputs| inputs.iter().map(|input| (*input).to_owned()).collect()
+                )
+            );
+            let plan = projection.json(crate::nix::Attribute::GeneratorPlan);
+            assert_eq!(
+                plan.pointer("/alice/order"),
+                Some(&json!(["x"])),
+                "{}",
+                kind.as_str()
+            );
+            assert_eq!(
+                plan.pointer("/bob/order"),
+                Some(&json!([])),
+                "{}",
+                kind.as_str()
+            );
+        }
+    }
+
+    #[test]
+    fn a_public_half_is_expanded_under_its_profile() {
+        let projection = projection(
+            "[profiles.default]\n\
+             WG_KEY = { held_by = \"alice\", type = \"wireguard_private_key\", generate = { files = { WG_PUBLIC = { output = \"public\", secret = false } } } }\n\
+             WG_PUBLIC = { held_by = \"alice\" }\n\
+             [profiles.production]\n",
+        )
+        .unwrap();
+        let generator = placement(&projection, "alice", "wg_key--production")
+            .generator
+            .unwrap();
+        let public = generator.files.get("wg_public--production").unwrap();
+        assert_eq!(public.output.as_deref(), Some("public"));
+        assert!(!public.secret);
+        let plan = projection.json(crate::nix::Attribute::GeneratorPlan);
+        assert_eq!(
+            plan.pointer("/alice/order"),
+            Some(&json!(["wg_key", "wg_key--production"]))
+        );
+        assert_eq!(
+            plan.pointer("/alice/outputs/wg_key--production"),
+            Some(&json!(["wg_key--production", "wg_public--production"]))
+        );
+        assert_eq!(plan.pointer("/alice/inputs/wg_key"), Some(&json!({})));
+        let published = placement(&projection, "alice", "wg_public--production");
+        assert_eq!(
+            published.public.as_deref(),
+            Some("public/safix/users/alice/wg_public--production/value")
+        );
+        assert_eq!(placement(&projection, "alice", "wg_key").public, None);
+    }
+
+    #[test]
+    fn a_files_entry_outside_the_profile_is_refused() {
+        let error = projection(
+            "[profiles.default]\nY = { held_by = \"alice\" }\n\
+             [profiles.staging.defaults]\ninherit = false\n\
+             [profiles.staging]\n\
+             X = { held_by = \"alice\", type = \"wireguard_private_key\", generate = { files = { Y = { output = \"public\" } } } }\n",
+        )
+        .expect_err("a files entry of another profile resolved");
+        assert_eq!(error.code().as_str(), "safix::declaration_invalid");
+        let rendered = error.to_string();
+        assert!(
+            rendered.contains("`Y`") && rendered.contains("'staging'"),
+            "{rendered}"
+        );
+    }
+
+    #[test]
+    fn command_resolves_and_refuses_only_at_generate() {
+        let projection = projection(
+            "[profiles.default]\nX = { held_by = \"alice\", type = \"command\", generate = { command = \"date\" } }\n",
+        )
+        .unwrap();
+        let generator = placement(&projection, "alice", "x").generator.unwrap();
+        assert!(generator.runs_a_fragment());
+        assert!(!generator.network);
+    }
+
+    #[test]
+    fn each_typed_rule_is_refused_as_an_invalid_declaration() {
+        for body in [
+            "X = { held_by = \"alice\", generate = true }",
+            "X = { held_by = \"alice\", type = \"password\", generate = { length = 5000 } }",
+            "X = { held_by = \"alice\", type = \"uuid\", generate = { length = 32 } }",
+            "X = { held_by = \"alice\", type = \"hex\", generate = { network = true } }",
+            "X = { held_by = \"alice\", type = \"hex\", generate = { runtime_inputs = [\"curl\"] } }",
+            "X = { held_by = \"alice\", type = \"ssh_private_key\", generate = { files = { Y = { output = \"certificate\" } } } }\nY = { held_by = \"alice\" }",
+            "X = { held_by = \"alice\", type = \"ssh_private_key\", generate = { files = { Y = {} } } }\nY = { held_by = \"alice\" }",
+            "X = { held_by = \"alice\", type = \"openpgp_private_key\", generate = { user_id = \"a\", files = { Y = { output = \"public\" }, Z = { output = \"public\" } } } }\nY = { held_by = \"alice\" }\nZ = { held_by = \"alice\" }",
+            "X = { held_by = \"alice\", type = \"x509_identity\", generate = { san = [\"dns:a.example.org\"], files = { Y = { output = \"private_key\", secret = false } } } }\nY = { held_by = \"alice\" }",
+            "X = { held_by = \"alice\", type = \"wireguard_private_key\", generate = { files = { Y = { output = \"public\" } } } }\nY = { held_by = \"bob\" }",
+            "X = { held_by = \"alice\", type = \"wireguard_private_key\", generate = { files = { X = { output = \"public\" } } } }",
+            "X = { held_by = \"alice\", type = \"wireguard_private_key\", generate = { files = { Y = { output = \"public\" } } } }\nY = { held_by = \"alice\", type = \"hex\", generate = true }",
+            "X = { carried_by = [\"alice\"], shared = true, type = \"wireguard_private_key\", generate = { files = { Y = { output = \"public\" } } } }\nY = { carried_by = [\"alice\"] }",
+            "A = { held_by = \"alice\" }\nX = { type = \"password\", extract = { format = \"json\", pointer = \"/a\" }, from = \"A\", generate = true }",
+        ] {
+            let error = projection(&format!("[profiles.default]\n{body}\n")).expect_err(body);
+            assert_eq!(
+                error.code().as_str(),
+                "safix::declaration_invalid",
+                "{body}: {error}"
+            );
+        }
+    }
+
+    const ALICE: &str = "age1fixturedeclaaa0000000000000000000000000000000000000000000000";
+    const BOB: &str = "age1fixturedeclbbb0000000000000000000000000000000000000000000000";
+
+    const CUSTODY: &str = "[profiles.default]\n\
+        OWN = { held_by = \"alice\" }\n\
+        HELD = { held_by = \"alice\", shared_with = [\"bob\"] }\n\
+        EACH = { carried_by = [\"alice\", \"bob\"] }\n\
+        [profiles.production]\n\
+        OWN = { held_by = \"alice\", rotation = \"monthly\" }\n\
+        [rotation.monthly]\nevery = \"30d\"\n";
+
+    fn placements() -> crate::model::Placements {
+        serde_json::from_value(
+            projection(CUSTODY)
+                .unwrap()
+                .json(crate::nix::Attribute::Placements),
+        )
+        .unwrap()
+    }
+
+    fn file_of(placements: &crate::model::Placements, user: &str, name: &str) -> String {
+        placements
+            .held_by(user)
+            .and_then(|held| held.get(name))
+            .unwrap()
+            .file
+            .clone()
+    }
+
+    /// Placements, worked out by hand from the storage layout rather than
+    /// read off either resolver: a defect both resolvers share still fails
+    /// here.
+    #[test]
+    fn a_value_lands_in_the_file_its_audience_names() {
+        let placements = placements();
+        let alice = "secrets/safix/users/alice/secrets.yaml";
+        let bob = "secrets/safix/users/bob/secrets.yaml";
+        let both = "secrets/safix/shared/alice,bob/secrets.yaml";
+        assert_eq!(file_of(&placements, "alice", "own"), alice);
+        assert_eq!(file_of(&placements, "alice", "own--production"), alice);
+        assert_eq!(file_of(&placements, "alice", "held"), both);
+        assert_eq!(file_of(&placements, "bob", "held"), both);
+        assert_eq!(file_of(&placements, "alice", "each"), alice);
+        assert_eq!(file_of(&placements, "bob", "each"), bob);
+        assert!(placements.held_by("bob").unwrap().get("own").is_none());
+    }
+
+    #[test]
+    fn audiences_name_exactly_the_people_a_file_serves() {
+        let audiences: crate::model::Audiences = serde_json::from_value(
+            projection(CUSTODY)
+                .unwrap()
+                .json(crate::nix::Attribute::Audiences),
+        )
+        .unwrap();
+        let shared = audiences
+            .for_file("secrets/safix/shared/alice,bob/secrets.yaml")
+            .unwrap();
+        assert_eq!(shared.audience, ["alice", "bob"]);
+        assert_eq!(shared.recipients, [ALICE, BOB]);
+        let own = audiences
+            .for_file("secrets/safix/users/alice/secrets.yaml")
+            .unwrap();
+        assert_eq!(own.audience, ["alice"]);
+        assert_eq!(own.recipients, [ALICE]);
+    }
+
+    #[test]
+    fn rotation_reaches_only_the_profile_that_names_it() {
+        let rotation: crate::model::RotationPolicies = serde_json::from_value(
+            projection(CUSTODY)
+                .unwrap()
+                .json(crate::nix::Attribute::Rotation),
+        )
+        .unwrap();
+        assert!(rotation.0.contains_key("monthly"));
+        let placements = placements();
+        let held = placements.held_by("alice").unwrap();
+        let rotation = held
+            .get("own--production")
+            .unwrap()
+            .rotation
+            .as_ref()
+            .unwrap();
+        assert_eq!(rotation.policy, "monthly");
+        assert_eq!(rotation.every_seconds, 2_592_000);
+        assert!(held.get("own").unwrap().rotation.is_none());
+    }
+
+    /// Every attribute deserializes into the type the runtime reads it as.
+    #[test]
+    fn every_attribute_deserializes_into_its_model_type() {
+        use crate::model::{
+            Audiences, Bitwarden, Bridge, Contract, Delegation, GeneratorPlan, GovernedFiles,
+            Keepassxc, OnePassword, Pass, Placements, Recipients, RotationPolicies, Subjects,
+        };
+        use crate::nix::Attribute;
+        fn read<T: serde::de::DeserializeOwned>(value: Value, attribute: Attribute) {
+            let read = serde_json::from_value::<T>(value);
+            assert!(read.is_ok(), "{}: {:?}", attribute.as_str(), read.err());
+        }
+        let projection = projection(CUSTODY).unwrap();
+        for attribute in Attribute::ALL {
+            let value = projection.json(attribute);
+            match attribute {
+                Attribute::Placements => read::<Placements>(value, attribute),
+                Attribute::Audiences => read::<Audiences>(value, attribute),
+                Attribute::GovernedFiles => read::<GovernedFiles>(value, attribute),
+                Attribute::Recipients => read::<Recipients>(value, attribute),
+                Attribute::Delegation => read::<Delegation>(value, attribute),
+                Attribute::GeneratorPlan => read::<GeneratorPlan>(value, attribute),
+                Attribute::Bridge => read::<Bridge>(value, attribute),
+                Attribute::Keepassxc => read::<Keepassxc>(value, attribute),
+                Attribute::Pass => read::<Pass>(value, attribute),
+                Attribute::Bitwarden => read::<Bitwarden>(value, attribute),
+                Attribute::OnePassword => read::<OnePassword>(value, attribute),
+                Attribute::Subjects => read::<Subjects>(value, attribute),
+                Attribute::Rotation => read::<RotationPolicies>(value, attribute),
+                Attribute::Contract => read::<Contract>(value, attribute),
+                Attribute::RequireReason => read::<crate::access::Level>(value, attribute),
+                Attribute::VaultDeclared => read::<bool>(value, attribute),
+                Attribute::PolicyText | Attribute::NameRegex => read::<String>(value, attribute),
+                Attribute::OnboardingHook
+                | Attribute::EnrollHook
+                | Attribute::VaultCreationRulesText => read::<Option<String>>(value, attribute),
+            }
+        }
+    }
+}

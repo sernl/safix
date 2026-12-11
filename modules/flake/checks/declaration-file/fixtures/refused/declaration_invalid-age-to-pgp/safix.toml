@@ -1,0 +1,12 @@
+[project]
+name = "fixture"
+revision = "1.0"
+
+[users.alice]
+recipient = "age1fixturedeclaaa0000000000000000000000000000000000000000000000"
+
+[users.bob]
+recipient = "pgp:0123456789ABCDEF0123456789ABCDEF01234567"
+
+[profiles.default]
+X = { held_by = "alice", shared_with = ["bob"], format = "age" }

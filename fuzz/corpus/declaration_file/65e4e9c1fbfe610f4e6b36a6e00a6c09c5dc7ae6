@@ -1,0 +1,22 @@
+[project]
+name = "fixture"
+revision = "1.0"
+
+[users.alice]
+recipient = "age1fixturedeclaaa000000000000000000,000000000000000000000000000"
+
+[users.bob]
+recipient = "age1fixturedeclbbb0000000000000000000000000000000000000000000000"
+
+[profiles.default]
+PASSWORD = { held_by = "alice", type = "password", generate = { length = 32, charset = "alphanumeric" } }
+ASCII_PASSWORD = { held_by = "alice", type = "password", generate = { length = 64, charset = "ascii" } }
+PASSPHRASE = { held_by = "alice", type = "passphrase", generate = { words = 8, separator = " " } }
+MNEMONIC = { held_by = "alice", type = "mnemonic", generate = { algorithm = "bip39", words = 12, language = "english" } }
+HEX = { held_by = "alice", type = "hex", generate = { bytes = 16 } }
+BASE64 = { held_by = "alice", type = "base64", generate = { bytes = 48 } }
+COMMAND = { held_by = "alice", type = "command", generate = { command = "curl -fsS https://example.org/token", runtime_inpud = true, files = { AGE_RECIPIENT = { output = "recipient", secret = false } } } }
+AGE_RECIPIENT = { held_by = "alice" }
+TLS_IDENTITY = { held_by = "alice", type = "x509_identity", generate = { san = ["dns:api.example.org", "ip:192.0.2.10"], usages = ["server_auth", "client_auth"], valid_for = "90d", issuer = "self_signed", algorithm = "p256", files = { TLS_CERTIFICATE = { output = "certificate", secret = false }, TLS_KEY = { output = "private_key" } } } }
+TLS_CERTIFICATE = { held_by = "alice" }
+TLS_KEY = { held_by = "alice" }

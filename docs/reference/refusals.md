@@ -4,16 +4,17 @@ title: "Refusal codes"
 
 ## What this page is for
 
-This page lets you find out what a refusal code means and what the message told
-you to do about it. Every refusal safix raises carries one of the codes below,
-and the set is closed: a new refusal does not compile until it is given a code.
+This page lets you find out what a refusal code means and what the message told you to do about it.
+Every refusal safix raises carries one of the codes below, and the set is closed: a new refusal does not compile until it is given a code.
 
-Branch on the code, not on the prose. Diagnostic wording may change between
-releases; the code names the same refusal after it does. Every code is prefixed
-`safix::`, and a program may enumerate the whole set from the library.
+Branch on the code, not on the prose.
+Diagnostic wording may change between releases; the code names the same refusal after it does.
+Every code is prefixed `safix::`, and a program may enumerate the whole set from the library.
 
-Set `SAFIX_ERROR_FORMAT=plain` to render a refusal in the retired shell
-runtime's shape — see [Environment](environment.md#safix_error_format).
+Set `SAFIX_ERROR_FORMAT=plain` to render a refusal in the retired shell runtime's shape; see [Environment](environment.md#safix_error_format).
+
+A reporting verb run with `--json` also writes the refusal as one document on standard output.
+Its `code` is the code below; see [JSON output](json-output.md#the-refusal-document).
 
 ## Documents and evaluation
 
@@ -25,23 +26,40 @@ runtime's shape — see [Environment](environment.md#safix_error_format).
 | `safix::nix_schema_mismatch` | The nix half evaluated to a shape this runtime does not read | It names the attribute and what the deserializer objected to; every schema denies unknown fields, so a new field on the nix side arrives here rather than being dropped |
 | `safix::file_unreadable` | A file could not be read | It names the path |
 | `safix::file_unwritable` | A file could not be written | It names the path |
+| `safix::storage_path_unwalkable` | A path under the repository or vault root that safix was about to read or write passes through a symbolic link, a `.git` directory, or a component that is not a plain name, so nothing was read, minted, encrypted or written | It names the root, the path and the component; replace that component with a plain directory or file, or correct the declaration that names the path |
 | `safix::document_unreadable` | The bytes are not a YAML document | It names what the parser objected to |
 | `safix::stanza_unreadable` | A `sops.age` entry is not a mapping carrying a string recipient | Repair the document's own metadata |
-| `safix::stamp_record_unparsable` | A per-value record exists and is not the one line safix writes | Restore it from git history to keep the dates it held, or remove it — an entry with no record reads as having no dates |
+| `safix::stamp_record_unparsable` | A per-value record exists and is not the one line safix writes | Restore it from git history to keep the dates it held, or remove it; an entry with no record reads as having no dates |
+
+## Declaration files
+
+These codes belong to `safix.toml`, read by the resolver built into `safix`; see [Declaration file](declaration-file.md).
+No message quotes a `default`: a refusal names the file, the table and the key.
+
+| Code | What it means | The remedy it names |
+| --- | --- | --- |
+| `safix::declaration_file_unparsable` | The declaration file is not a TOML document | It names the line and column the parser stopped at and what it objected to, never the text of the line |
+| `safix::declaration_field_refused` | A field safix does not honour in a declaration file, such as a provider, a nix-only record or a script generator's `generate.script` | It names the table, the field and why safix declines it |
+| `safix::declaration_invalid` | A key or value breaks a rule of the declarations, from an unknown field to a holder with no recipient | It names the table and the rule |
+| `safix::declaration_name_collision` | Two keys reach one entry name or one variable | It names both keys; rename one |
+| `safix::declaration_not_at_root` | A `safix.toml` was found below the repository root | Move it to the root, or name it with `--entry` |
+| `safix::declaration_extends_unresolvable` | An `extends` target is missing, outside the repository, or part of a cycle | It names the target and which of the three it is |
+| `safix::unknown_profile` | `--profile` or `SAFIX_PROFILE` selects a profile the declarations do not declare | It lists every declared profile |
+| `safix::needs_nix` | A verb that edits nix declarations, or a `command` or `x509_identity` generator, run against a declaration file resolved without nix | The scaffolding verbs print the `safix.toml` text that declares the same thing; `generate` names the entries that need nix |
 
 ## Naming and resolution
 
 | Code | What it means | The remedy it names |
 | --- | --- | --- |
 | `safix::unknown_user` | The declarations name no such person | It lists every person they do name, in name order |
-| `safix::unknown_name` | This person holds no secret by that name | It names the three places a secret is declared — the catalogue selected by `carries`, the person's `private`, and a grant from outside — and lists what they hold |
+| `safix::unknown_name` | This person holds no secret by that name | It names the three places a secret is declared (the catalogue selected by `carries`, the person's `private`, and a grant from outside) and lists what they hold |
 | `safix::no_default_user` | No person can be assumed | Name one: `safix <subcommand> <user> <name>` |
 | `safix::no_file_for_name` | The placement record carries no file, so there is nowhere to read or write | It names the entry |
 | `safix::not_a_yaml_path` | The placement is outside the suffix every creation rule ends in | Place the entry at a `*.yaml` path; every generated rule ends in `\.yaml$`, so no rule covers anything else |
 | `safix::no_value_yet` | The file the name resolves to does not exist, so the name has no value | `safix set <user> <name>` |
 | `safix::unknown_machine` | The declarations name no such machine | It lists every machine they do name |
 | `safix::unknown_group` | The declarations name no such group | It lists every group they do name |
-| `safix::unknown_subject` | No declaration of any subject kind covers that name | It lists the declared subjects, and says an organization is not one — an audience wanting its custody names the organization |
+| `safix::unknown_subject` | No declaration of any subject kind covers that name | It lists the declared subjects, and says an organization is not one: an audience wanting its custody names the organization |
 
 ## Reading a value
 
@@ -95,6 +113,9 @@ runtime's shape — see [Environment](environment.md#safix_error_format).
 | `safix::prompt_unanswered` | A prompt was answered with nothing | Answer it; an empty input is refused rather than generated from |
 | `safix::generator_failed` | The generator exited non-zero | Its own diagnostics are above, on standard error; nothing was written |
 | `safix::generator_produced_nothing` | A generator produced an empty value for an output | An empty value is the state a truncated write leaves behind, so fix the script |
+| `safix::randomness_unavailable` | The operating system's random source failed while a typed generator was minting | Nothing was minted and no weaker source is consulted; it names what the source reported |
+| `safix::generator_tool_failed` | A tool a typed generator drives (`age-keygen`, `ssh-keygen`, `gpg`) could not be started or exited non-zero | It names the tool, its status, and the environment variable that names the tool to run instead; nothing was written |
+| `safix::typed_generator_mismatch` | A typed generator's public half did not belong to its private half | Nothing was written; the tool that minted the pair misbehaved, so check which one the named variable resolves to |
 | `safix::validation_rejected` | The generator's validation rejected the candidate value | Fix the script or the validation; nothing was written |
 | `safix::cascade_declined` | The regeneration cascade was declined | Pass `--yes` to answer that confirmation in advance |
 
@@ -104,6 +125,28 @@ runtime's shape — see [Environment](environment.md#safix_error_format).
 | --- | --- | --- |
 | `safix::staging_not_memory_backed` | No memory-backed filesystem is available to stage plaintext on | It lists what was tried and which of those are disk-backed; re-run with `--allow-disk-staging`, or set `SAFIX_STAGING_DIR` to a tmpfs mount |
 | `safix::staging_unusable` | Plaintext could not be staged at the chosen path | It names the path |
+
+## Delivering to a process
+
+`safix run` and `safix env` refuse each of these before any value is decrypted, except where a row says otherwise.
+
+| Code | What it means | The remedy it names |
+| --- | --- | --- |
+| `safix::selection_required` | Neither `--scope`, `--only` nor `--all` was given | Name what to deliver; nothing is delivered by default |
+| `safix::unknown_scope` | The scope is not declared under `[scopes]` | It lists the declared scopes |
+| `safix::variable_refused` | An entry would be delivered under a variable the loader, the shell, the runtime or safix itself reads, such as `PATH`, `LD_PRELOAD` or `BASH_ENV` | Declare the entry under another name; under `--format gha`, a name beginning `GITHUB_` is refused too |
+| `safix::variable_collision` | Two selected entries would be delivered under one variable | It names both entries; rename one or select one |
+| `safix::value_missing` | A selected required entry holds no value | It lists the entries to `safix set` and those to `safix generate` |
+| `safix::presence_violated` | A presence group among the selected entries is not satisfied | It names the group's rule and its members |
+| `safix::encoding_invalid` | A decrypted value is not in its declared `encoding` | Store the value encoded; refused after decryption, naming the entry and no value |
+| `safix::extraction_failed` | A declared `extract` pointer selects nothing, or what it selects is not text | It names the entry, the format and the pointer; refused after decryption |
+| `safix::composition_unresolved` | A `composed` reference names no deliverable entry, or the references form a cycle | Declare the referenced entry, or let this person hold it |
+| `safix::value_not_environment_safe` | A value holds a NUL byte, which no environment variable can carry | Declare the entry `as_path = true` so that it is delivered as a file |
+| `safix::value_not_representable` | `env` was asked for a format that cannot spell the value | It names the entry, the format and why; `shell` spells every byte but NUL |
+| `safix::path_not_deliverable` | `env` was asked for an entry delivered as a file | Use `safix run`, which removes the file when the command exits |
+| `safix::env_to_terminal` | `env`'s standard output is a terminal | Redirect it, or pass `--allow-terminal` to print the values on screen |
+| `safix::github_env_unset` | `--format gha` ran without `GITHUB_ENV` | Run it in a GitHub Actions step, where the runner sets it |
+| `safix::command_unavailable` | `run`'s command was not found or could not be executed | The run exits 127 or 126, as a shell does |
 
 ## Editing a value
 
@@ -117,7 +160,7 @@ runtime's shape — see [Environment](environment.md#safix_error_format).
 
 | Code | What it means | The remedy it names |
 | --- | --- | --- |
-| `safix::picker_needs_terminal` | Choosing needs a terminal and there is none | Name the entry — `safix view <name>` — or see what is there with `safix list [<user>]` |
+| `safix::picker_needs_terminal` | Choosing needs a terminal and there is none | Name the entry, `safix view <name>`, or see what is there with `safix list [<user>]` |
 | `safix::nothing_to_pick` | The person holds nothing to choose from | It is a state of the declarations rather than of the session; `safix list <user>` prints the same emptiness without refusing |
 | `safix::selection_cancelled` | You left the list without choosing | Nothing was written and nothing decrypted was kept; the message is the code alone |
 
@@ -129,6 +172,7 @@ runtime's shape — see [Environment](environment.md#safix_error_format).
 | `safix::keygen_for_someone_else` | The name given is not you, and this writes a private key into your own identity file | They should run it themselves and hand you the public half; or say so explicitly with `safix keygen --for-someone-else <user>` |
 | `safix::keygen_failed` | The key generator failed | Nothing was appended |
 | `safix::keygen_no_public_key` | The key generator wrote no public key | Check the identity file before re-running |
+| `safix::keygen_kind_mismatch` | The key generator minted a classic identity where a hybrid one was asked for, or the reverse; nothing was appended | Point `SAFIX_AGE_KEYGEN` at the `age-keygen` of age 1.3.0 or later, which mints either kind on request |
 | `safix::keygen_no_identity_yet` | `--show` was asked and no identity has been minted here | Mint one first with `safix keygen` |
 | `safix::identity_key_file_unreadable` | The age key file could not be read | It names the path |
 
@@ -162,6 +206,7 @@ runtime's shape — see [Environment](environment.md#safix_error_format).
 | `safix::touch_policy_never` | `--touch-policy never` was asked for | The touch is the property a card is for; safix generates with `pin-policy once` and `touch-policy cached` |
 | `safix::no_terminal` | Enrollment needs a terminal and there is none | Run it where you can type; nothing was touched |
 | `safix::pty_unusable` | A pseudo-terminal could not be driven, so the generator's PIN prompt was not reached | Re-run on a terminal that allows one |
+| `safix::card_session_unavailable` | A card tool could not be given a session whose terminal is safix's own, so it was not run | Its PIN prompt would otherwise have reached your terminal; run enrollment through the `safix` executable, which leads that session |
 | `safix::plugin_unavailable` | The age plugin could not be run | Install it, or name the one to use in `SAFIX_AGE_PLUGIN_YUBIKEY`; no identity was generated |
 | `safix::plugin_failed` | The age plugin exited non-zero | Its own message is above; nothing was appended and no recipient was added |
 | `safix::plugin_stalled` | The age plugin said nothing for long enough to be ended | A card that is not inserted, a reader another agent holds exclusively, or a touch nobody made all look like this |
@@ -187,7 +232,7 @@ runtime's shape — see [Environment](environment.md#safix_error_format).
 | `safix::clan_machine_list_failed` | clan refused to list one machine's vars | clan's own message is carried |
 | `safix::clan_address_unresolved` | No machine in clan's fleet resolves a shared mapping's generator and file | Check them against what any machine sees with `clan vars list <machine>` |
 | `safix::generator_definition_drifted` | clan already considers the mapping's generator outdated | Either run clan's generation now and accept the value it mints, or declare the mapping `clan-to-safix`; there is no option that exports anyway |
-| `safix::source_has_no_value` | An export's source entry holds no value | Put a value there first — `safix generate` where a generator mints it, `safix set` where it is typed |
+| `safix::source_has_no_value` | An export's source entry holds no value | Put a value there first: `safix generate` where a generator mints it, `safix set` where it is typed |
 | `safix::source_unreadable` | An export's source did not decrypt for whoever is running | The tool has said why; a value that cannot be read cannot be verified |
 
 ## Selecting a mapping
@@ -211,7 +256,7 @@ runtime's shape — see [Environment](environment.md#safix_error_format).
 | `safix::store_pipe_missing` | The store's command was started without the pipe its value travels | Retry |
 | `safix::store_command_failed` | The store's command refused over one entry | It prints the arguments it ran, which carry no value, and the command's own output |
 | `safix::store_entry_absent` | A pulling mapping's database side holds no entry | Create it, and the next run converges safix onto it; or declare the mapping the other way round |
-| `safix::value_spans_lines` | The value carries a newline and the store's command reads one line | Re-establish the value without the trailing byte — `printf '%s' "$VALUE" \| safix set <user> <name>` — or change the generator's last write to `printf` and regenerate |
+| `safix::value_spans_lines` | The value carries a newline and the store's command reads one line | Re-establish the value without the trailing byte, `printf '%s' "$VALUE" \| safix set <user> <name>`, or change the generator's last write to `printf` and regenerate |
 
 ## pass
 
@@ -228,7 +273,7 @@ runtime's shape — see [Environment](environment.md#safix_error_format).
 | Code | What it means | The remedy it names |
 | --- | --- | --- |
 | `safix::bitwarden_unavailable` | The vault's client could not be run | Install it, or point safix at the one you have with `SAFIX_BW` |
-| `safix::bitwarden_locked` | The client is locked with no terminal to ask on, or is not logged in at all | Unlock the client, or log in yourself — safix unlocks a vault and never logs one in |
+| `safix::bitwarden_locked` | The client is locked with no terminal to ask on, or is not logged in at all | Unlock the client, or log in yourself; safix unlocks a vault and never logs one in |
 | `safix::bitwarden_command_failed` | The client refused over one item | It prints the arguments it ran, which carry no value, and the client's own output |
 | `safix::bitwarden_server_mismatch` | The declared server is not the one the unlocked client reports reaching | Point the client at the declared server, or declare the one it reaches; the refusal precedes every read |
 | `safix::bitwarden_stale` | The client could not refresh its local copy | Its own message is carried; every mapping is refused rather than compared against a copy that may predate another device's change |
@@ -251,13 +296,15 @@ runtime's shape — see [Environment](environment.md#safix_error_format).
 | --- | --- | --- |
 | `safix::field_unsupported` | The mapping declares a field the target cannot carry | Remove the field, or move the mapping to a target whose own command can write it |
 | `safix::field_source_in_argv` | A field is sourced from another entry, and the target carries that field in an argument vector | Write the field as a literal, or declare it on a target whose channel for it is a pipe |
-| `safix::sync_source_empty` | A mapping's safix side holds no value to mirror | Give it a value — `safix generate` where a generator mints it, `safix set` where it is typed |
+| `safix::sync_source_empty` | A mapping's safix side holds no value to mirror | Give it a value: `safix generate` where a generator mints it, `safix set` where it is typed |
 
-## Groups and delegation
+## Groups, rotation policies and delegation
 
 | Code | What it means | The remedy it names |
 | --- | --- | --- |
-| `safix::no_group_declaration` | The file is not a group declaration this verb can edit | Move the declaration to that path, or edit the membership by hand — which owes the same disclosure this verb prints |
+| `safix::no_group_declaration` | The file is not a group declaration this verb can edit | Move the declaration to that path, or edit the membership by hand, which owes the same disclosure this verb prints |
+| `safix::unknown_rotation_policy` | `safix rotation set` named a policy `flake.safix.rotation` does not declare | It lists the declared policies; nothing was written |
+| `safix::no_entry_declaration` | The person's declaration file does not declare the entry in a shape `safix rotation` can edit | Move the declaration to that path, or write the `rotation` line by hand; nothing was written |
 | `safix::actor_undeclared` | A commit made here would be authored by a name no person declares, where a delegation asked who is acting | Set this repository's commit identity to a declared name, or declare the person these commits already name |
 | `safix::scaffold_out_of_scope` | The acting person is not among the managers the covering delegation names | A manager runs it, or this name joins them with one line under that organization's managers, committed first |
 
@@ -306,4 +353,60 @@ runtime's shape — see [Environment](environment.md#safix_error_format).
 
 | Code | What it means | The remedy it names |
 | --- | --- | --- |
-| `safix::migration_refused` | A migration cannot preserve its source or destination guarantees | It names the violated precondition; sources are retained and nothing is published — see [Migration plan schema](migration-plan.md) |
+| `safix::migration_refused` | A migration cannot preserve its source or destination guarantees | It names the violated precondition; sources are retained and nothing is published; see [Migration plan schema](migration-plan.md) |
+
+## Importing and initialising
+
+Each of these is raised before the step it guards: an `import` refusal before its first write leaves the repository as it was, and a deletion refusal leaves the source in place.
+
+| Code | What it means | The remedy it names |
+| --- | --- | --- |
+| `safix::import_source_unparsable` | The dotenv or JSON source holds something the reader will not guess at: an expansion, an escape other than `\"` or `\\`, a shell character in an unquoted value, a repeated key, an unterminated quote, or a non-string JSON value | It names the line and the key, never a value; single-quote the value |
+| `safix::import_source_not_regular` | The source is a symbolic link, a directory, a device or larger than 1 MiB | It names the path and which |
+| `safix::import_key_unmappable` | A key maps to no entry name, names a variable `run` refuses, or, under `--declare`, is not upper-case | It names the key and its line; declare it by hand with `variable = "<key>"` |
+| `safix::import_undeclared` | A key in the source is delivered by no entry | It names every such key with its line, and prints `--only`, `--declare`, or the declaration lines to add |
+| `safix::import_entry_derived` | A key names an entry whose value is derived from another and is not stored | It names the key and the entry |
+| `safix::import_declare_needs_file` | `--declare` ran where the declarations are nix | Declare the keys in nix, or point the flake at a `safix.toml` |
+| `safix::import_delete_from_stream` | `--delete-source` was given with `-` | There is no file to delete; drop the flag |
+| `safix::import_delete_unaccounted` | A key of the source is not in custody with the source's bytes | It names each key and why; the source is kept |
+| `safix::import_verification_failed` | An entry's committed ciphertext does not decrypt to the source's value | It names the entry and the file; the source is kept |
+| `safix::import_source_changed` | The source is not the file that was read, or its bytes changed | The source is kept; run the import again |
+| `safix::import_delete_unconfirmed` | Deletion was not confirmed, or there was no terminal to ask on | Answer yes, or pass `--yes` |
+| `safix::init_declarations_exist` | `safix.toml` or `.sops.yaml` exists at the root, or `--entry` names a nix file | It names the file; this project already declares its secrets |
+| `safix::missing_needs_terminal` | `set --missing` ran with a standard input that is not a terminal | Several values from a stream are `safix import -` |
+
+## The access log
+
+Each of these is raised before a value is decrypted, so a refused run revealed nothing; see [The access log](../concepts/access-log.md).
+
+| Code | What it means | The remedy it names |
+| --- | --- | --- |
+| `safix::reason_required` | A verb that reveals a value was given no reason where one is required: by your config, by the repository's `flake.safix.requireReason` or `[project] require_reason`, or by default in a coding-agent session, where `SAFIX_REASON` alone does not count | It names the setting that required one and the agent variable it saw; give one with `--reason`, or with `SAFIX_REASON` outside an agent session |
+| `safix::reason_unusable` | The reason given is empty, longer than 512 bytes, or holds a control character | It says which, never the text; a reason is one line of printable text |
+| `safix::access_log_unwritable` | The record could not be appended, and your config does not say to warn | It names the log, why, and `on_failure = "warn"` in your config as the way to reveal values without a record |
+| `safix::user_config_unusable` | `$XDG_CONFIG_HOME/safix/config.toml` is not a regular file owned by you or root, is group- or world-writable, lies inside the repository, names a log inside it, or does not parse | It names the file and the problem; nothing is revealed until it is fixed or removed |
+
+## The secretspec provider
+
+The endpoint answers these on the wire as an error kind with the code as its message; see [the secretspec guide](../guides/secretspec.md).
+
+| Code | What it means | The remedy it names |
+| --- | --- | --- |
+| `safix::provider_on_terminal` | Bare `safix provider` was started with a terminal on standard input | secretspec starts it; `safix provider register` lets secretspec find it |
+| `safix::provider_root_not_allowed` | The repository holding the manifest is not on your provider-roots list | `safix provider allow <directory>` with the repository root |
+| `safix::provider_roots_unsafe` | The provider-roots list, or a directory above it, is not a regular file or directory you own, is a symlink, or is writable by someone else | It names the path and the problem; fix the ownership or the mode |
+| `safix::provider_claim_conflict` | A claim for `safix://` exists in secretspec's `providers.d` and differs from the one `register` would write | Remove the existing claim, or make it match, and register again |
+
+## The command line
+
+These codes belong to the command rather than the library, because how a run was invoked is the command's own business.
+
+| Code | What it means | The remedy it names |
+| --- | --- | --- |
+| `safix::usage` | The subcommand was given arguments it does not take, or `--json` on a verb that defines no report | It prints the subcommand's one-line form |
+| `safix::unknown_subcommand` | No subcommand has that name | It lists every subcommand |
+| `safix::unknown_option` | An option the subcommand does not take | It names the option, and `safix <subcommand> -h` lists the ones it takes |
+| `safix::option_needs_value` | An option that takes a value was the last argument | It names the option |
+| `safix::host_needs_hostname` | `--host` was the last argument | Give the hostname after it |
+| `safix::unknown_schema` | `safix schema` was asked for a schema it does not print | It lists every schema name; `safix schema` alone prints the list |
+| `safix::not_a_count` | `safix log -n` was given something other than a whole number | It names the option and the word |

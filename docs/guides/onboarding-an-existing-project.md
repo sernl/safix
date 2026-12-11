@@ -1,0 +1,124 @@
+---
+title: "Onboarding an existing project"
+---
+
+## What you will have
+
+This guide takes a project whose secrets live in a plaintext `.env` file to one whose values are encrypted in git and handed to its processes by `safix run`.
+It needs a git repository, the `safix` command with `sops`, `age` and `git` on `PATH`, and nothing else: no nix and no existing identity.
+Installing the command without nix is described in the [README](../../README.md#installing-without-nix).
+
+## The three commands
+
+```console
+$ safix init --from .env
+$ safix import .env --delete-source
+$ safix run --all -- npm start
+```
+
+In a coding agent's session the last command also needs `--reason "<why>"`; see [The access log](../concepts/access-log.md#reasons).
+
+## Declaring the names
+
+`safix init --from .env` reads the names of the file's keys and writes `safix.toml` at the repository root.
+It declares the project, you as its one person with your recipient, and one entry per key in the order the file holds them.
+It never writes a value: the reader reads each value only to find where it ends.
+
+`init` prints that plan and asks before writing anything; `--yes` answers, and without a terminal and without `--yes` it declines and writes nothing.
+Your recipient is `--recipient` when you give one, else that of the identity this machine already holds.
+When there is none, `init` mints one with `age-keygen` and appends it to your identity file, naming the file; `--hybrid` asks for a hybrid post-quantum identity.
+It writes `.sops.yaml` from the new declarations and commits both files, so the next command needs no `safix fix`.
+
+For a `.env` holding `DB_PASSWORD`, `STRIPE_KEY` and `NodeEnv`, the file it writes looks like this, with your own recipient:
+
+```toml
+[project]
+name = "shop"
+revision = "1.0"
+
+[users.alice]
+recipient = "age1..."
+
+[profiles.default]
+DB_PASSWORD = {}
+STRIPE_KEY = {}
+nodeenv = { variable = "NodeEnv" }
+```
+
+The project is named for the repository's directory unless `--project` names it, and the person for your login name unless `--user` does.
+
+A key spelled in upper case is declared as written, and `run` delivers it under that name.
+Any other key is declared under its lower-case form with `variable` set to the original spelling, so `NodeEnv` still reaches the process as `NodeEnv`.
+A key `run` refuses to deliver, such as `PATH` or `LD_PRELOAD`, is refused here, before anything is written.
+
+`init` refuses when the repository already has a `safix.toml` or a `.sops.yaml`.
+
+## Bringing the values in
+
+`safix import .env` prints its plan before it writes anything: each key, the entry and file it goes to, and whether it is imported, already held, held with a different value, or empty.
+No value is printed:
+
+```console
+$ safix import .env --delete-source --yes
+  DB_PASSWORD -> db_password in secrets/safix/users/alice/secrets.yaml [db_password]: import
+  STRIPE_KEY -> stripe_key in secrets/safix/users/alice/secrets.yaml [stripe_key]: import
+  NodeEnv -> nodeenv in secrets/safix/users/alice/secrets.yaml [nodeenv]: import
+...
+safix: 3 imported, 0 already held, 0 held with a different value, 0 empty
+safix: deleted .env. It was unlinked, not overwritten: copies in backups, in an editor's history, and in the disk blocks it used are outside what this removed.
+```
+
+Each entry is committed on its own, and an entry that already holds a value is never replaced; `safix set` replaces it.
+A key no entry delivers stops the run before anything is written; `--declare` adds such keys to `safix.toml` first, and `--only <key>` narrows the run.
+
+A run stopped part-way is finished by running it again: what was committed is reported as already held.
+
+## Refused lines
+
+The dotenv reader expands nothing.
+It refuses, naming the line and the key:
+
+- `$` or a backtick outside single quotes;
+- a backslash escape in double quotes other than `\"` and `\\`;
+- a quote, backslash, `~` or shell control character in an unquoted value;
+- a key assigned twice.
+
+Rewrite such a value in single quotes, which hold every byte literally, across lines too:
+
+```sh
+DATABASE_URL='postgres://user:pa$$word@db/app'
+```
+
+## Removing the plaintext
+
+`--delete-source` removes `.env` only after three things hold: every key in it is in custody, each entry's committed ciphertext decrypts to the file's value, and the file is the same one, byte for byte, that was read.
+That verification decrypts under your own identity and writes no record to the access log, because nothing is revealed to anyone.
+On a terminal it asks first; `--yes` answers.
+It unlinks the file and does not overwrite it, so backups, editor history and the disk's free blocks may still hold the bytes.
+
+## When the file was committed
+
+If `.env` was ever committed, deleting it removes nothing from history or from any clone.
+`import` says so, with the number of commits holding it, and names the remedy for each entry: replace the value where it was issued, then `safix set <user> <entry>`.
+The deletion of a tracked file is left in the working tree for you to commit; safix rewrites no history.
+It also warns when the file is staged, or neither tracked nor ignored.
+
+## Pointing a flake at the file
+
+`init` edits no nix file.
+Beside a `flake.nix` it prints the line that makes the flake read `safix.toml`:
+
+```nix
+flake.safix.declarationFile = ./safix.toml;
+```
+
+In a flake without flake-parts, pass the same module to `mkVault`:
+
+```nix
+safix.lib = inputs.safix.lib.mkVault {
+  modules = [ { flake.safix.declarationFile = ./safix.toml; } ];
+  root = ./.;
+};
+```
+
+Until one of these is added, safix resolves `safix.toml` without nix.

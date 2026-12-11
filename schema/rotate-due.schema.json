@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://safix.invalid/schema/rotate-due.schema.json",
+  "title": "safix rotation dry run",
+  "description": "What `safix rotate --due --dry-run --json` writes to standard output: every entry past its deadline and the generators a rotation would run, in the order it would run them. Nothing was minted.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "safixVersion", "ok", "due", "runs", "typed"],
+  "properties": {
+    "schema": { "const": "rotate-due/1" },
+    "safixVersion": { "type": "string" },
+    "ok": { "const": true },
+    "due": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["user", "name", "policy", "overdueSeconds", "producer"],
+        "properties": {
+          "user": { "type": "string" },
+          "name": { "type": "string" },
+          "policy": { "type": "string" },
+          "overdueSeconds": { "type": "integer", "minimum": 0 },
+          "producer": { "type": ["string", "null"] }
+        }
+      }
+    },
+    "runs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["user", "order"],
+        "properties": {
+          "user": { "type": "string" },
+          "order": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    },
+    "typed": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["user", "name", "policy", "remedy"],
+        "properties": {
+          "user": { "type": "string" },
+          "name": { "type": "string" },
+          "policy": { "type": "string" },
+          "remedy": { "type": "string" }
+        }
+      }
+    }
+  }
+}

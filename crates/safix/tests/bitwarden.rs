@@ -282,7 +282,7 @@ fn converge(fixture: &Fixture, arguments: &[&str], extra: &[(&str, &str)]) -> Ru
 /// the others.
 ///
 /// Run by `safix-bitwarden-suite`. Dropping `parse_dispatch`'s `bitwarden`
-/// keyword arm (task 6.8) turns this red with `MappingNameNeedsTarget`, because
+/// keyword arm turns this red with `MappingNameNeedsTarget`, because
 /// the word would be read as a mapping name.
 #[test]
 fn sync_bitwarden_narrows_to_this_target() {
@@ -339,7 +339,7 @@ fn sync_bitwarden_narrows_to_this_target() {
 /// A bare `sync` converges every target's mappings in one run.
 ///
 /// Run by `safix-bitwarden-suite`. Dropping `sync_command`'s third `matches!`
-/// block (task 6.9) leaves every unit test green and turns this red: the
+/// block leaves every unit test green and turns this red: the
 /// narrowed run above would still work while a bare one silently stopped
 /// converging this target.
 #[test]
@@ -443,7 +443,7 @@ fn a_locked_client_with_no_terminal_refuses_before_any_read() {
 /// Run by `safix-bitwarden-unauthenticated`. The refusal is
 /// `safix::bitwarden_locked` with `state = "unauthenticated"`. Making
 /// `prose::bitwarden_locked` ignore its `state` and print one sentence for both
-/// (task 3.8) turns this red on the "not logged in" assertion while the locked
+/// turns this red on the "not logged in" assertion while the locked
 /// test above stays green.
 #[test]
 fn an_unauthenticated_client_names_logging_in() {
@@ -500,8 +500,8 @@ fn a_declared_server_that_is_not_reached_refuses_before_any_read() {
 /// A failed refresh refuses every mapping, and nothing is read or written.
 ///
 /// Run by `safix-bitwarden-stale`. The refusal is `safix::bitwarden_stale`,
-/// carrying the client's own words. Making the pre-read `sync` non-fatal (task
-/// 8.24) turns this red while
+/// carrying the client's own words. Making the pre-read `sync` non-fatal turns
+/// this red while
 /// [`the_refresh_happens_once_before_the_first_read`] stays green, which is what
 /// separates "the refresh happens" from "a failed refresh refuses".
 #[test]
@@ -617,7 +617,7 @@ fn an_ambiguous_address_is_refused_rather_than_resolved() {
 /// `safix::bitwarden_item_absent`, naming the mode that makes the vault the
 /// source.
 ///
-/// Two addresses rather than the one task 8.10 names: two mappings over a single
+/// Two addresses rather than one: two mappings over a single
 /// address is a declaration `bitwardenLib.violationsOf`'s `twoMappingsOneItem`
 /// refuses, so a fixture declaring it would be asserting runtime behaviour over
 /// a tree that does not evaluate — and the pushing mapping's own create would
@@ -653,7 +653,7 @@ fn an_absent_item_is_created_by_a_pushing_mode_and_refused_by_a_pulling_one() {
 /// No payload is ever a positional argument, on a create or on an edit.
 ///
 /// Run by `safix-bitwarden-argv`. The stand-in refuses a positional that decodes
-/// to JSON itself (task 7.11), so this holds the claim twice: once by the
+/// to JSON itself, so this holds the claim twice: once by the
 /// instrument, and once here over every record of both runs.
 #[test]
 fn no_payload_is_ever_a_positional_argument() {
@@ -722,10 +722,10 @@ fn looks_like_base64_json(word: &str) -> bool {
 
 /// The session key travels one environment variable and nothing else.
 ///
-/// Run by `safix-bitwarden-session`. This is the narrowing B3 records, asserted
-/// rather than promised: `BW_SESSION` in the environment of every invocation
-/// after the unlock, in no argument vector, on no output stream, and in no file
-/// safix writes. Moving the key into `--session <key>` (task 4.13) turns this red
+/// Run by `safix-bitwarden-session`. This is the session key's narrowing,
+/// asserted rather than promised: `BW_SESSION` in the environment of every
+/// invocation after the unlock, in no argument vector, on no output stream, and
+/// in no file safix writes. Moving the key into `--session <key>` turns this red
 /// and is additionally refused by the stand-in itself.
 #[test]
 fn the_session_key_is_in_the_environment_and_nowhere_else() {
@@ -886,7 +886,7 @@ fn no_master_password_or_value_travels_argv_or_env() {
 ///
 /// Run by `safix-bitwarden-edit`. `bw edit item` replaces the whole item, so
 /// this is what makes every write a read-modify-write. Constructing a fresh
-/// payload instead (task 4.12) turns this red on all three preserved members.
+/// payload instead turns this red on all three preserved members.
 #[test]
 fn an_edit_preserves_every_field_the_declaration_does_not_govern() {
     let fixture = declared();
@@ -959,7 +959,7 @@ fn an_edit_preserves_every_field_the_declaration_does_not_govern() {
 /// A two-way mapping records its agreement in a hidden custom field of the item
 /// itself, in the same write as the value.
 ///
-/// Run by `safix-bitwarden-two-way`. The count assertions are task 8.25's:
+/// Run by `safix-bitwarden-two-way`. The count assertions hold the single write:
 /// writing the memory in a second `edit` after the value's own would leave this
 /// green on the field and add a second write to the spool, so the single-write
 /// property is held rather than described.
@@ -1117,10 +1117,10 @@ fn a_multi_line_value_crosses_whole() {
 /// second refusal — `Error::FieldUnsupported { target: "bitwarden", field:
 /// "tags" }` — and that it fires before either side of the mapping is touched.
 ///
-/// "No invocation at all", the form task 8.18 names, is the nix check's claim
-/// and cannot be this one's: the run's preflight precedes every mapping's
-/// judgement, so `status` and `sync` are issued before any declaration is looked
-/// at. What is asserted here is the stronger available claim: no `get`, no
+/// "No invocation at all" is the nix check's claim and cannot be this one's:
+/// the run's preflight precedes every mapping's judgement, so `status` and
+/// `sync` are issued before any declaration is looked at. What is asserted here
+/// is the stronger available claim: no `get`, no
 /// `create` and no `edit`.
 #[test]
 fn tags_are_refused_at_evaluation() {
@@ -1195,7 +1195,7 @@ fn audit_bitwarden_writes_nothing() {
 /// `audit` refuses on a failed refresh with the same code `sync` produces.
 ///
 /// Run by `safix-bitwarden-suite`. Dropping the pre-read `sync` from
-/// `audit::run_bitwarden` while leaving it in the converging pass (task 5.10)
+/// `audit::run_bitwarden` while leaving it in the converging pass
 /// turns this red, which is the evidence the two paths share the contract rather
 /// than resembling each other.
 #[test]

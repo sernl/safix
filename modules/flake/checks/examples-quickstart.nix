@@ -37,9 +37,12 @@
 # placeholder. That is the pair this example exists to show — a template
 # renders what the machine resolves and nothing else. Observed.
 # Changing `flake.safix.rotation.quarterly.every` to `"30d"` reddens
-# `rotationOnGenerated.everySeconds` alone and leaves every other row green,
+# `rotationOnHandSet.everySeconds` alone and leaves every other row green,
 # which is what says the deadline is read off the placement rather than off the
 # declaration. Observed.
+# Removing `secret_key` from `hosts/web.nix` reddens `systemAssertions` with
+# grafana's own message, which no other row sees: the host still evaluates,
+# and only a build would have refused it. Observed.
 # Setting `safix.rotation.enable = true` in `home/alice.nix` reddens
 # `homeRotation.unitDefined` and `.timerDefined` together, which is the row
 # pair holding "the option is shown and the unit is not installed". Observed.
@@ -56,6 +59,23 @@ let
   libRoot = ../../../lib;
 
   mkVault = (import libRoot { inherit lib; }).mkVault;
+
+  # `hosts/web.nix` is the part safix adds to a host and names no file system
+  # and no boot loader, which a real host's hardware configuration supplies.
+  # `standIn` is those two and nothing a module of the example asserts about.
+  # NixOS consults `config.assertions` only when a system is built, so a host
+  # whose service misses a required setting still evaluates; `failingAssertions`
+  # reads them here, and the rows below compare the result with `[ ]`.
+  standIn = {
+    fileSystems."/" = {
+      device = "/dev/disk/by-label/nixos";
+      fsType = "ext4";
+    };
+    boot.loader.grub.devices = [ "nodev" ];
+  };
+
+  failingAssertions =
+    config: map (entry: entry.message) (lib.filter (entry: !entry.assertion) config.assertions);
 
   projection = mkVault {
     modules = [ (quickstartRoot + "/secrets.nix") ];
@@ -107,8 +127,12 @@ in
           specialArgs.inputs = exampleInputs;
           modules = [
             (quickstartRoot + "/hosts/web.nix")
+            standIn
             {
-              nixpkgs.hostPlatform = system;
+              # NixOS runs on linux only, and the assertions read below force
+              # linux-only packages, so on a darwin builder the host is
+              # evaluated for the linux platform of the same architecture.
+              nixpkgs.hostPlatform = lib.replaceStrings [ "darwin" ] [ "linux" ] system;
               nixpkgs.overlays = [ safixOverlay ];
             }
           ];
@@ -139,9 +163,14 @@ in
         ] systemProfile.safix.templates."grafana.env";
 
         # The deadline, read off the placement the resolver emitted rather than
-        # off the declaration that set it.
-        rotationOnGenerated = projection.placements.alice."grafana-secret-key".rotation;
-        rotationAbsent = projection.placements.alice."grafana-admin-password".rotation;
+        # off the declaration that set it. The generated value carries none, because
+        # grafana cannot re-encrypt under a new secret key.
+        rotationOnHandSet = projection.placements.alice."grafana-admin-password".rotation;
+        rotationAbsent = projection.placements.alice."grafana-secret-key".rotation;
+
+        # Every assertion a build would consult, read at evaluation.
+        systemAssertions = failingAssertions systemProfile;
+        homeAssertions = failingAssertions homeProfile;
 
         # The option is shown in the example and left off, so the profile must
         # carry the values and install no unit.
@@ -198,11 +227,13 @@ in
           group = null;
           restartUnits = [ "grafana.service" ];
         };
-        rotationOnGenerated = {
+        rotationOnHandSet = {
           policy = "quarterly";
           everySeconds = 7776000;
         };
         rotationAbsent = null;
+        systemAssertions = [ ];
+        homeAssertions = [ ];
         homeRotation = {
           enable = false;
           repository = "/home/alice/secrets";

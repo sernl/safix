@@ -1,0 +1,28 @@
+[prokect]
+na = "fixture"
+revision = "1 =eld_by = "alice", type = "password", generate = { length = 32,  = "passphrase", generate = { words = 7, separat= "alice", tycurl", "coreutils"], netrok w= true } }
+RSA_KEY = { held_b[charset = "alphanumeric" } or = " "ice", type = "hex", generate = { bytes = 16 } }
+BASE64 = or = " "ice", type = "hex", generate = { byt2s = 16 } }
+BASE64 = { held_by = "alice", type = "base64", generate = { bytes = 48 } }
+COMMAND = { held_by = "alice", type = "command", generate = { command = "curl -fsS https://example.org/tok } }
+MNEIM=N CO { held_by = "alice", tycurl", "coreutils"], network = true } }
+RSA_KEY = { held_bycharset = "alphanumeric" } }=  
+"alice", type = "eld_by = "alice", type = "password", generate = { length = 32,  = "pas{ held_by = "alice", tycurl", "coreutils"], netrok w= true } }
+RSAe = { bytes = 16 } }
+BASE64 = or = " "ice", type = "hex", generate = { bytes = 16 } }
+BASE64 = { held_by = "alice", type = "base64", generate = { bytes = 48 } }
+COMMAND = { held_by = "alice", type = "command", generate = { command = "curl -fsS https://example.org/tok } }
+MNEIM=N CO { held_by = "alice", tycurl", "coreutils"], network = true } }
+RSA_KEY = { held_bycharset = "alphanumeric" } }
+ = "alice", type = "eld_by = "alice", type = "password", generate = { length = 32,  = "pas{ held_by = "alice", tycurl", "coreutils"], netrok w= true } }
+RSA_KEY = { held_b[charset = "alphanumeric" } }}=  
+"alice", type = "eld_by = "alice", type = "password", generate = { length = 32,  = "pas{ held_by = "alice", tycurl", "coreutils"], netrok w= true } }
+RSAe = { bytes = 16 } }
+BASE64 = or = " "ice", type = "hex", generate = { bytes = 16 } }
+BASE64 = { held_by = "alice", type = "base64", generate = { bytes = 48 } }
+COMMAND = { held_by = "alice", type = "command", generate = { command = "curl -fsS https://example.org/tok } }
+MNEIM=N CO { held_by = "alice", tycurl", "coreutils"], network = true } }
+RSA_KEY = { held_bycharset = "alphanumeric" } }
+ = "alice", type = "eld_by = "alice", type = "password", generate = { length = 32,  = "pas{ held_by = "alice", tycurl", "coreutils"], netrok w= true } }
+RSA_KEY = { held_b[charset = "alphanumeric" } }
+ = "alice", type = "rsa_private_key", g

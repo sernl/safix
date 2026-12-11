@@ -1,6 +1,6 @@
 # Holds the module entrypoints a consumer reaches with no flake: that
-# `homeManagerModules` never drifts from `homeModules` (D7), that each scope's
-# two published names are one value, and that all four are genuinely importable
+# `homeManagerModules` never drifts from `homeModules`, that each scope's
+# two published names are one value, and that all six are genuinely importable
 # with no flake anywhere in the importing tree.
 #
 # ── homeManagerModules is a plain alias ──
@@ -36,8 +36,8 @@
 # `lib.evalModules`'s own `.graph` records every module it collected through
 # `imports`, each carrying its own file path; flattened recursively, it
 # gives one predicate — does any reachable file's path fall under any
-# declared flake input's own store path — applicable uniformly to all four
-# values under test, `.safix` and `.default` on both files alike. That
+# declared flake input's own store path — applicable uniformly to all six
+# values under test, `.safix` and `.default` on all three files alike. That
 # uniformity is not optional here:
 # flake-parts declares `flake.nixosModules` as `lazyAttrsOf deferredModule`,
 # and does not know `flake.homeModules` at all (safix imports no
@@ -92,6 +92,7 @@
       homeModules = config.flake.homeModules;
       homeManagerModules = config.flake.homeManagerModules;
       nixosModules = config.flake.nixosModules;
+      darwinModules = config.flake.darwinModules;
 
       bareFixtureBase = {
         config = {
@@ -169,6 +170,8 @@
         "homeModules.default" = homeModules.default;
         "nixosModules.safix" = nixosModules.safix;
         "nixosModules.default" = nixosModules.default;
+        "darwinModules.safix" = darwinModules.safix;
+        "darwinModules.default" = darwinModules.default;
       };
 
       vacuousFixture = {
@@ -214,6 +217,7 @@
           bareEvaluation = {
             home = declaresLib homeModules.safix;
             nixos = declaresLib nixosModules.safix;
+            darwin = declaresLib darwinModules.safix;
           };
 
           # One symmetric row: no published form names any flake input. It
@@ -224,7 +228,7 @@
           );
 
           # Each scope's two names reach one module, which is what makes the
-          # row above a statement about two modules rather than four. Measured
+          # row above a statement about three modules rather than six. Measured
           # over the consumption files each name reaches rather than by `==`,
           # for the reason `consumeFilesOf` records.
           collapsed = {
@@ -232,6 +236,8 @@
             nixos = consumeFilesOf nixosModules.default == consumeFilesOf nixosModules.safix;
             homeReaches = consumeFilesOf homeModules.default;
             nixosReaches = consumeFilesOf nixosModules.default;
+            darwin = consumeFilesOf darwinModules.default == consumeFilesOf darwinModules.safix;
+            darwinReaches = consumeFilesOf darwinModules.default;
           };
 
           antiVacuity = {
@@ -251,6 +257,7 @@
           bareEvaluation = {
             home = true;
             nixos = true;
+            darwin = true;
           };
 
           publishedFormsNamingAnInput = [ ];
@@ -263,6 +270,8 @@
               "modules/consume/installer.nix"
               "modules/consume/nixos.nix"
             ];
+            darwin = true;
+            darwinReaches = [ "modules/consume/darwin.nix" ];
           };
 
           antiVacuity = {

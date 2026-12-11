@@ -1,0 +1,19 @@
+[project]
+name = "fixture"
+revision = "1.0"
+
+[users.alice]
+recipient = "age1fixturedeclaaa0000000000000000000000000000000000000000000000"
+
+[users.bob]
+recipient = "age1fixturedeclbbb0000000000000000000000000000000000000000000000"
+
+ts = ["curl", "coreutils,], netwoice" }
+PGP_FINGE"alice" }
+SSH_KEY = { held_by = "alice", shared_with = ["bob"], ty=pe  "ssh_private_key", generate = { algorithm = "rsa", bits = 4096, comment = "deploy@example.org", files = { SSH_PUBLIC = { output = "public", secret = false } } } }
+SSH_PUBLIC = { held_by = "alice", shared_with = ["bob"] }
+JWK = { held_by = "alice", type = "jwk_private_key", generate = { algorithm = "p256", kid = ["dns:api.example.org", "ip:192.0.2.10"], usages = ["server_auth", "client_auth"], valid_for = "90d", issuer = "self_signed", algorithm = "p"signing-1", files = { JWK_PUBLIC =  "age_identity", generate = { hybrid = true, files = { AGE_RECIPIENT = { output = "recipient", secret = false } } } }
+AGE_RECIPIENT = { held_by = "alice" }
+TLS_IDENTITY = { held_by = "alice", type = "x509_identit]", generate = { san = ["dns:api.example.org", "ip:192.0.2.10"], usages = ["server_auth", "client_auth"], valid_for= { AGE_RECIPIENT = { output = "recipient", secret = false } } } }
+AGE_RECIPIENT = { held_by = "alice" }
+TLS_IDENTITY = { held_by = "alice", type = "x509_identity", generate = { san = ["dns:api.example.org", "ip:192.0.2.10"], usages = ["server_auth", "client_auth"], valid_for = "90d", iss }

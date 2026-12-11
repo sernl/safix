@@ -4,6 +4,7 @@ use crate::Secret;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::ffi::OsString;
+use std::fmt::Write as _;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -374,15 +375,71 @@ fn filter(
     if !writer_ok || !reader_ok {
         let _ = child.kill();
     }
-    let status = child.wait();
-    if !writer_ok || !reader_ok || !status.is_ok_and(|status| status.success()) {
-        return Err(document_error(
+    let status = child.wait().ok();
+    if !writer_ok || !reader_ok || !status.is_some_and(|status| status.success()) {
+        return Err(crate::Error::DocumentOperation {
             operation,
-            &source.path,
-            "cryptographic subprocess failed",
-        ));
+            path: source.path.to_string_lossy().into_owned(),
+            cause: failure_cause(command, status, writer_ok && reader_ok),
+        });
     }
     Ok(output)
+}
+
+/// The exit status sops gives when no identity it holds opens a document's
+/// data key.
+const SOPS_NO_IDENTITY_OPENS: i32 = 128;
+
+/// Which subprocess failed and how it ended, without its standard error.
+///
+/// The standard error is never read: sops quotes a line of the document it
+/// was given when that line does not parse, and the line can be a value.
+fn failure_cause(
+    command: &Command,
+    status: Option<std::process::ExitStatus>,
+    piped: bool,
+) -> String {
+    let program = command.get_program();
+    let name = Path::new(program)
+        .file_name()
+        .unwrap_or(program)
+        .to_string_lossy();
+    let invocation = command.get_args().next().map_or_else(
+        || name.clone().into_owned(),
+        |first| format!("{name} {}", first.to_string_lossy()),
+    );
+    let code = status.and_then(|status| status.code());
+    let ended = match (piped, code) {
+        (false, _) => "stopped exchanging data with safix".to_owned(),
+        (true, Some(code)) => format!("exited with status {code}"),
+        (true, None) => "ended without an exit status".to_owned(),
+    };
+    let mut cause = format!("{invocation} {ended}");
+    if piped
+        && code == Some(SOPS_NO_IDENTITY_OPENS)
+        && program == executable("SAFIX_SOPS", "sops").as_os_str()
+    {
+        let given = command
+            .get_envs()
+            .find(|(variable, _)| *variable == "SOPS_AGE_KEY_FILE")
+            .and_then(|(_, value)| value);
+        match given {
+            Some(path) => {
+                let _ = write!(
+                    cause,
+                    ": no identity in {} opens the document's data key",
+                    path.to_string_lossy()
+                );
+            }
+            None => cause.push_str(
+                ": no identity file was found to open the document's data key; safix reads \
+                 SOPS_AGE_KEY_FILE, else $XDG_CONFIG_HOME/sops/age/keys.txt, else \
+                 $HOME/.config/sops/age/keys.txt",
+            ),
+        }
+    }
+    cause.push_str(" (its standard error is not shown, because it can quote a value)");
+    cause
 }
 
 fn check_key(source: &Source, operation: &'static str) -> crate::Result<()> {
@@ -588,6 +645,35 @@ pub(crate) fn extract_json(bytes: &[u8], source: &Source) -> crate::Result<Secre
     })
 }
 
+/// The scalar an RFC 6901 pointer selects out of a JSON document, or nothing
+/// when the bytes are not JSON, the pointer selects nothing, or what it selects
+/// is not a scalar.
+///
+/// The parsed document is wiped when this returns, as [`extract_json`]'s is.
+pub(crate) fn extract_pointer(bytes: &[u8], pointer: &str) -> Option<Secret> {
+    let document = serde_json::from_slice(bytes).map(PrivateJson).ok()?;
+    let mut selected = &document.0;
+    if !pointer.is_empty() {
+        let tokens = pointer.strip_prefix('/')?;
+        for raw in tokens.split('/') {
+            let token = raw.replace("~1", "/").replace("~0", "~");
+            selected = match selected {
+                Value::Object(values) => values.get(&token),
+                Value::Array(values) => token
+                    .parse::<usize>()
+                    .ok()
+                    .filter(|_| token == "0" || !token.starts_with('0'))
+                    .and_then(|index| values.get(index)),
+                _ => None,
+            }?;
+        }
+    }
+    if selected.is_object() || selected.is_array() || selected.is_null() {
+        return None;
+    }
+    Secret::from_storage_json(selected).ok()
+}
+
 /// Decrypt one structured document to JSON for a cached installation pass.
 ///
 /// # Errors
@@ -605,7 +691,7 @@ pub fn read_document_json(source: &Source, identities: &Identities) -> crate::Re
     Secret::read_from(&mut plaintext.as_slice())
 }
 
-fn insert_value(
+pub(crate) fn insert_value(
     document: &mut Value,
     components: &[&str],
     replacement: &mut Value,
@@ -812,7 +898,7 @@ fn prepare_plaintext(
     Ok(output)
 }
 
-fn check_text_document(value: &Value, destination: &Source) -> crate::Result<()> {
+pub(crate) fn check_text_document(value: &Value, destination: &Source) -> crate::Result<()> {
     fn line_value(value: &Value) -> bool {
         value
             .as_str()

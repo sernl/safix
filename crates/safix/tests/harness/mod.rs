@@ -331,6 +331,43 @@ impl Run {
             .unwrap_or_else(|| panic!("no refusal code in:\n{}", self.stderr))
             .to_owned()
     }
+
+    /// Standard output as the one JSON document `--json` promises, and
+    /// nothing else beside it.
+    ///
+    /// With `SAFIX_JSON_CORPUS` set, a copy is written under the directory
+    /// its `schema` field names, so the schema check can validate every
+    /// document the suite saw.
+    pub fn json(&self) -> Value {
+        let text = self.output();
+        let line = text
+            .strip_suffix('\n')
+            .unwrap_or_else(|| panic!("standard output does not end in one newline:\n{text}"));
+        assert!(
+            !line.contains('\n'),
+            "standard output holds more than one line:\n{text}"
+        );
+        let document: Value = serde_json::from_str(line)
+            .unwrap_or_else(|error| panic!("standard output is not JSON ({error}):\n{text}"));
+        assert!(
+            document.is_object(),
+            "the document is not an object:\n{text}"
+        );
+        if let Some(root) = std::env::var_os("SAFIX_JSON_CORPUS") {
+            static WRITTEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+            let schema = document["schema"].as_str().unwrap_or("unnamed");
+            let name = schema.split('/').next().unwrap_or(schema);
+            let directory = Path::new(&root).join(name);
+            std::fs::create_dir_all(&directory).unwrap();
+            let label = std::thread::current()
+                .name()
+                .unwrap_or("unnamed")
+                .replace("::", "-");
+            let number = WRITTEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            std::fs::write(directory.join(format!("{label}-{number}.json")), line).unwrap();
+        }
+        document
+    }
 }
 
 /// A repository the suite owns for the length of one test.
@@ -395,7 +432,7 @@ pub struct Fixture {
     /// the same answer a consumer who has never heard of a vault evaluates
     /// to.
     vault_rules: Option<String>,
-    /// The declaring flake's lock nodes task 9's disclosure reads back —
+    /// The declaring flake's lock nodes the lock-bump disclosure reads back —
     /// each a name and the local path its `locked` source names. Empty by
     /// default, which is what `write_fixtures` answers with an empty
     /// `.locks.nodes` object, the same lock file a consumer who has never
@@ -415,10 +452,31 @@ impl Fixture {
         let staging = work.join("staging");
         std::fs::create_dir_all(&staging).unwrap();
         permit_owner_only(&staging);
+        // An empty access log in both state directories a run can use, so the
+        // note a first record prints is absent from every expected stream but
+        // the one the access-log tests provoke by removing it.
+        for state in [work.join(".local/state/safix"), work.join("state/safix")] {
+            std::fs::create_dir_all(&state).unwrap();
+            permit_owner_only(&state);
+            std::fs::File::create(state.join("access.jsonl")).unwrap();
+            std::fs::set_permissions(
+                state.join("access.jsonl"),
+                std::os::unix::fs::PermissionsExt::from_mode(0o600),
+            )
+            .unwrap();
+        }
 
+        // Every identity the harness mints is classic X25519, asked for by
+        // name: age 1.4 mints a post-quantum hybrid by default and age 1.3
+        // does not, and age refuses to encrypt one file to both kinds, so an
+        // unpinned mint would make a fixture's recipients depend on which age
+        // is on PATH.
         let key_file = work.join("age-key.txt");
         run_to_success(
-            Command::new("age-keygen").arg("-o").arg(&key_file),
+            Command::new("age-keygen")
+                .arg("-pq=false")
+                .arg("-o")
+                .arg(&key_file),
             "minting alice's identity",
         );
         let alice = capture(Command::new("age-keygen").arg("-y").arg(&key_file));
@@ -428,7 +486,10 @@ impl Fixture {
         // claim a file encrypted to the writer alone would fail.
         let bob_key = work.join("bob-key.txt");
         run_to_success(
-            Command::new("age-keygen").arg("-o").arg(&bob_key),
+            Command::new("age-keygen")
+                .arg("-pq=false")
+                .arg("-o")
+                .arg(&bob_key),
             "minting bob's identity",
         );
         let bob = capture(Command::new("age-keygen").arg("-y").arg(&bob_key));
@@ -552,7 +613,7 @@ impl Fixture {
     /// `vaultDeclared: true` from here on.
     ///
     /// Returns the vault's own path. [`Fixture::environment`] never sets
-    /// `SAFIX_VAULT_ROOT` itself — group 2's tests each need one of the four
+    /// `SAFIX_VAULT_ROOT` itself — the vault-root resolution tests each need one of the four
     /// `SAFIX_VAULT_ROOT`/`vaultDeclared` combinations independently, and a
     /// method that chose one for them would take that away — so a caller
     /// wanting the well-formed pair passes the returned path through
@@ -560,9 +621,9 @@ impl Fixture {
     ///
     /// The vault repository is left with no commit: `git rev-parse
     /// --show-toplevel` answers a freshly initialized repository exactly as
-    /// it answers a populated one, and nothing in group 2 or 3 needs the
-    /// vault to hold anything yet — the writers that will land content there
-    /// are a later wave's.
+    /// it answers a populated one, and the resolution and repository tests
+    /// need the vault to hold nothing; a test that needs content there
+    /// writes it.
     pub fn declare_vault(&mut self) -> PathBuf {
         let vault = self.work.join("vault");
         std::fs::create_dir_all(&vault).expect("a temporary directory can be made");
@@ -683,6 +744,35 @@ impl Fixture {
             "dir": Path::new(file).parent().unwrap().to_str().unwrap(),
             "recipients": keys,
         });
+        self.write_fixtures();
+    }
+
+    /// Stop declaring anything in `file`: drop its audience and every
+    /// placement naming it, leaving the ciphertext where it is.
+    ///
+    /// What a declaration change leaves behind when the last entry an
+    /// audience file held moves to another audience: the file is still in the
+    /// tree and nothing names it any more.
+    pub fn forget_file(&mut self, file: &str) {
+        if let Some(audiences) = self.audiences.as_object_mut() {
+            audiences.remove(file);
+        }
+        if let Some(users) = self.placements.as_object_mut() {
+            for held in users.values_mut().filter_map(Value::as_object_mut) {
+                held.retain(|_, placement| placement["file"] != json!(file));
+            }
+        }
+        self.write_fixtures();
+    }
+
+    /// Remove a person from the declarations altogether: what they hold,
+    /// their keys, and their generator plan.
+    pub fn forget_user(&mut self, user: &str) {
+        for map in [&mut self.placements, &mut self.subjects, &mut self.genplan] {
+            if let Some(map) = map.as_object_mut() {
+                map.remove(user);
+            }
+        }
         self.write_fixtures();
     }
 
@@ -1978,7 +2068,7 @@ impl Fixture {
     /// Every role the transport stub played, in the order it played them —
     /// `ssh-keygen`, `ssh-to-age`, `ssh-keyscan` or `ssh` — one per line.
     ///
-    /// What task 2.5's and 3.6's claims are asserted against: a
+    /// What the no-network and no-write-session claims are asserted against: a
     /// `--directory` run's list holds no `ssh-keyscan` and no `ssh`, and a
     /// matching remote probe's holds no `ssh` at all.
     pub fn transport_invocations(&self) -> Vec<String> {
@@ -2011,10 +2101,20 @@ impl Fixture {
         }
         managed.sort();
 
+        // The fixture's encrypted root is the default one every placement here
+        // names; with a vault declared it is the vault's `secrets` bucket, and
+        // the default root is where readable-layout documents wait to move.
+        let (encrypted_root, readable_root) = if self.vault.is_some() {
+            ("secrets", Some("secrets/safix"))
+        } else {
+            ("secrets/safix", None)
+        };
         let governed = json!({
             "required": required,
             "extra": self.extras,
             "managed": managed,
+            "encryptedRoot": encrypted_root,
+            "readableRoot": readable_root,
         });
 
         write_json(&self.work.join("placements.json"), &self.placements);
@@ -2039,7 +2139,7 @@ impl Fixture {
             &self.work.join("vault-rules.json"),
             &json!(self.vault_rules),
         );
-        // The declaring flake's lock nodes task 9's disclosure searches —
+        // The declaring flake's lock nodes the lock-bump disclosure searches —
         // empty by default, which is the lock file naming no matching input.
         let mut lock_nodes = serde_json::Map::new();
         for (name, path) in &self.flake_lock_nodes {
@@ -2125,7 +2225,7 @@ impl Fixture {
     /// not be made. `feed` is written to the terminal after the child is running,
     /// which is how a prompt the run makes of the operator is answered.
     pub fn run_on_terminal(&self, arguments: &[&str], feed: &str, extra: &[(&str, &str)]) -> Run {
-        self.on_terminal(arguments, feed, extra, false)
+        self.on_terminal(arguments, feed, extra, Session::Shared)
     }
 
     /// The same, in a session of its own.
@@ -2138,7 +2238,36 @@ impl Fixture {
     /// what the feed answers. In a build sandbox there is no controlling terminal
     /// to begin with and this is the same run.
     pub fn run_sync(&self, arguments: &[&str], feed: &str, extra: &[(&str, &str)]) -> Run {
-        self.on_terminal(arguments, feed, extra, true)
+        self.on_terminal(arguments, feed, extra, Session::Detached)
+    }
+
+    /// The same, with the run leading a session of its own and holding no
+    /// controlling terminal.
+    ///
+    /// Which is how a service manager, a CI runner or `setsid` starts a
+    /// program, and the one arrangement in which a terminal the run opens can
+    /// become its controlling terminal — and hang it up when it closes. The run
+    /// is spawned as no group's leader, so `setsid` makes the session in place
+    /// and execs the runtime as the process spawned here.
+    pub fn run_leading_a_session(
+        &self,
+        arguments: &[&str],
+        feed: &str,
+        extra: &[(&str, &str)],
+    ) -> Run {
+        self.on_terminal(arguments, feed, extra, Session::Leading)
+    }
+
+    /// The same, with the run leading a session whose controlling terminal is
+    /// the pseudo-terminal this allocates: the operator's terminal, as `/dev/tty`
+    /// opens it for the run and for anything the run leaves in its session.
+    pub fn run_with_a_controlling_terminal(
+        &self,
+        arguments: &[&str],
+        feed: &str,
+        extra: &[(&str, &str)],
+    ) -> Run {
+        self.on_terminal(arguments, feed, extra, Session::Controlled)
     }
 
     fn on_terminal(
@@ -2146,7 +2275,7 @@ impl Fixture {
         arguments: &[&str],
         feed: &str,
         extra: &[(&str, &str)],
-        detach: bool,
+        session: Session,
     ) -> Run {
         use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
 
@@ -2159,14 +2288,20 @@ impl Fixture {
         grantpt(&master).expect("could not grant the pseudo-terminal");
         unlockpt(&master).expect("could not unlock the pseudo-terminal");
         let name = ptsname(&master, Vec::new()).expect("the pair has no name");
-        let slave = std::fs::File::options()
-            .read(true)
-            .write(true)
-            .open(String::from_utf8_lossy(name.as_bytes()).into_owned())
-            .expect("the slave end does not open");
+        let slave = open_without_claiming(Path::new(&*String::from_utf8_lossy(name.as_bytes())));
 
-        let mut command = match (detach, detached()) {
-            (true, Some(setsid)) => {
+        let mut command = match (session, detached()) {
+            (Session::Leading, _) => {
+                let mut command = Command::new(session_of_its_own());
+                command.arg(safix());
+                command
+            }
+            (Session::Controlled, _) => {
+                let mut command = Command::new(session_of_its_own());
+                command.arg("--ctty").arg(safix());
+                command
+            }
+            (Session::Detached, Some(setsid)) => {
                 let mut command = Command::new(setsid);
                 command.arg("-w").arg(safix());
                 command
@@ -2299,46 +2434,142 @@ impl Fixture {
         found
     }
 
-    /// One invocation signalled after a delay, with the signal reaching the
-    /// command's own process and nothing else.
+    /// Whether this fixture's staging root holds a file carrying this text.
     ///
-    /// Distinct from [`Fixture::interrupt_after`], which runs under `timeout`
-    /// and so signals the whole process group — every descendant included. That
-    /// is the right model for a keyboard interrupt and the wrong one for
-    /// asking what the *runtime* does when a signal arrives while a child of its
-    /// own is still running: with the group signalled, the child dies at the
-    /// same moment and there is no such window to observe.
+    /// How a test sees that a generator's script has run as far as writing an
+    /// output, which is the window a signal during generation is aimed at.
+    pub fn holds_staged(&self, needle: &str) -> bool {
+        self.staging_roots()
+            .iter()
+            .any(|root| search(root, needle).is_some())
+    }
+
+    /// Whether a write has made its candidate document and is running no child
+    /// of its own.
     ///
-    /// Here the child keeps running, so the window is the child's whole
-    /// remaining lifetime and a fixture can put an assertion inside it.
-    pub fn interrupt_command_after(
+    /// The candidate is created empty before sops runs and filled by it, so a
+    /// candidate with content and no child running is a write past its
+    /// encryption of the empty document and waiting for what it reads next: the
+    /// value, or its confirmation.
+    pub fn waiting_with_a_candidate(&self, pid: u32) -> bool {
+        descendants(pid).is_empty()
+            && self
+                .scratch_files()
+                .iter()
+                .any(|path| std::fs::metadata(path).is_ok_and(|metadata| metadata.len() > 0))
+    }
+
+    /// One invocation, signalled once it has been seen to reach a window.
+    ///
+    /// The window is a condition on what the run has observably done — a
+    /// candidate document written, a staging root holding an output, a child
+    /// of its own running — rather than a time by which it is assumed to have
+    /// got there. A delay is an assumption a loaded machine breaks: a signal
+    /// sent too early lands before the window, where the run exits for a reason
+    /// the test does not name or dies before its handler exists, and one sent
+    /// too late lands after it.
+    ///
+    /// Standard input is a pipe this process keeps the write end of, so a read
+    /// that is not answered blocks rather than seeing end of input — the
+    /// difference between a run that was interrupted and one that ran out of
+    /// input, which exit differently and must not be confused. The feed is
+    /// written first, and the window counts as reached only once the run has
+    /// read all of it, so a test that fed a value signals a run that holds it.
+    ///
+    /// The run leads a process group of its own. [`Addressee::Group`] signals
+    /// the group, which is what a keyboard interrupt does and kills any child
+    /// the run has at the same instant. [`Addressee::Command`] signals the
+    /// runtime alone, which leaves its child running, and is how a test asks
+    /// what the runtime does while one is. Where this process has a terminal
+    /// the run gets a session of its own as well, because a run that found one
+    /// would read its value from `/dev/tty` and wait there whatever the
+    /// fixture fed it.
+    ///
+    /// A run that exits before the window is not signalled, and the status it
+    /// exited with is what the test then reads. A run that neither exits nor
+    /// reaches the window is killed, and the test fails saying so rather than
+    /// signalling it somewhere the test does not name.
+    pub fn interrupt_when(
         &self,
-        delay: std::time::Duration,
+        window: &dyn Fn(u32) -> bool,
         signal: rustix::process::Signal,
+        addressee: Addressee,
         arguments: &[&str],
+        feed: &str,
         extra: &[(&str, &str)],
     ) -> Run {
-        let mut command = Command::new(safix());
+        use std::os::unix::process::CommandExt as _;
+
+        let (reader, writer) = rustix::pipe::pipe().expect("could not open a pipe");
+        let unread = reader.try_clone().expect("the pipe cannot be duplicated");
+        let mut command = if let Some(setsid) = detached() {
+            // Spawned as no group's leader, so `setsid` makes the session in
+            // place and execs the runtime as the process spawned here.
+            let mut command = Command::new(setsid);
+            command.arg(safix());
+            command
+        } else {
+            let mut command = Command::new(safix());
+            command.process_group(0);
+            command
+        };
         command.args(acknowledged(arguments));
         self.environment(&mut command, Reporter::Plain);
         for (name, value) in extra {
             command.env(name, value);
         }
-        command.stdin(Stdio::null());
+        command.stdin(Stdio::from(reader));
         command.stdout(Stdio::piped());
         command.stderr(Stdio::piped());
-        let child = command.spawn().expect("could not spawn the command");
+        let mut child = command.spawn().expect("could not spawn the command");
+        drop(command);
 
-        let pid = rustix::process::Pid::from_raw(
-            i32::try_from(child.id()).expect("a pid fits in an i32"),
-        )
-        .expect("the spawned command has a pid");
-        std::thread::spawn(move || {
-            std::thread::sleep(delay);
-            let _ = rustix::process::kill_process(pid, signal);
-        });
+        let mut held = std::fs::File::from(writer);
+        if !feed.is_empty() {
+            held.write_all(feed.as_bytes()).unwrap();
+            held.flush().unwrap();
+        }
+        let stdout = drain_on_a_thread(child.stdout.take());
+        let stderr = drain_on_a_thread(child.stderr.take());
 
-        finish(child, None)
+        let id = child.id();
+        let pid = rustix::process::Pid::from_raw(i32::try_from(id).expect("a pid fits in an i32"))
+            .expect("the spawned command has a pid");
+        let deadline = std::time::Instant::now() + INTERRUPT_WINDOW_DEADLINE;
+        loop {
+            if child
+                .try_wait()
+                .expect("the command cannot be waited on")
+                .is_some()
+            {
+                break;
+            }
+            let consumed = rustix::io::ioctl_fionread(&unread).is_ok_and(|left| left == 0);
+            if consumed && window(id) {
+                let _ = match addressee {
+                    Addressee::Group => rustix::process::kill_process_group(pid, signal),
+                    Addressee::Command => rustix::process::kill_process(pid, signal),
+                };
+                break;
+            }
+            if std::time::Instant::now() >= deadline {
+                let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
+                let _ = child.wait();
+                panic!(
+                    "the run did not reach the window it was to be interrupted in within \
+                     {INTERRUPT_WINDOW_DEADLINE:?}\n{}",
+                    String::from_utf8_lossy(&stderr.join().unwrap_or_default())
+                );
+            }
+            std::thread::sleep(INTERRUPT_POLL);
+        }
+        let status = child.wait().expect("the command did not finish");
+        drop(held);
+        Run {
+            code: status.code(),
+            stdout: stdout.join().unwrap_or_default(),
+            stderr: String::from_utf8_lossy(&stderr.join().unwrap_or_default()).into_owned(),
+        }
     }
 
     /// One invocation of a program standing in for the binary, which is how a
@@ -2468,7 +2699,7 @@ impl Fixture {
         unlockpt(&master).expect("could not unlock the pseudo-terminal");
         let name = ptsname(&master, Vec::new()).expect("the pair has no name");
         let path = PathBuf::from(String::from_utf8_lossy(name.as_bytes()).into_owned());
-        // `NOCTTY`, and it is load-bearing: opening a terminal without it makes
+        // `NOCTTY`, and the run depends on it: opening a terminal without it makes
         // it this process's own controlling terminal wherever this process is a
         // session leader, and the run's own session leader would then be unable
         // to claim it — leaving the suite's own process in the terminal's
@@ -2506,21 +2737,21 @@ impl Fixture {
         let mut terminal =
             std::fs::File::from(master.try_clone().expect("the master cannot be duplicated"));
         let held = master.try_clone().expect("the master cannot be duplicated");
+        let drawn = std::sync::Arc::new(Drawn::default());
+        let shared = std::sync::Arc::clone(&drawn);
         let reader = std::thread::spawn(move || {
-            let mut seen = Vec::new();
             let mut buffer = [0_u8; 4096];
             loop {
                 match rustix::io::read(&master, &mut buffer) {
                     Ok(0) | Err(rustix::io::Errno::IO) => break,
-                    Ok(read) => seen.extend_from_slice(&buffer[..read]),
+                    Ok(read) => shared.extend(&buffer[..read]),
                     Err(rustix::io::Errno::INTR) => (),
                     Err(_) => break,
                 }
             }
-            seen
         });
 
-        type_at(&mut terminal, pick.keystrokes);
+        type_at(&mut terminal, pick.keystrokes, pick.drawn_before, &drawn);
 
         let mut piped = Vec::new();
         if let Some(mut pipe) = child.stdout.take() {
@@ -2532,7 +2763,8 @@ impl Fixture {
         }
         let status = child.wait().expect("the command did not finish");
         drop(terminal);
-        let drawn = reader.join().unwrap_or_default();
+        let _ = reader.join();
+        let drawn = drawn.take();
 
         let after = rustix::termios::tcgetattr(open_without_claiming(&path)).ok();
         drop(held);
@@ -2631,71 +2863,6 @@ impl Fixture {
         command.args(acknowledged(arguments));
         self.environment(&mut command, Reporter::Plain);
         command
-    }
-
-    /// A run interrupted in one of the windows it has.
-    ///
-    /// Standard input is a pipe this process keeps the write end of, so a read
-    /// that is not answered blocks rather than seeing end of input — the
-    /// difference between a run that was interrupted and one that ran out of
-    /// input, which exit differently and must not be confused. `timeout` sends
-    /// the signal because it sends it to the process it spawned;
-    /// `--preserve-status` is what lets the runtime's own 130 or 143 be
-    /// observed rather than timeout's 124.
-    ///
-    /// The whole chain is detached where this process has a terminal, because a
-    /// run that found one would read its value from `/dev/tty` and wait at the
-    /// first prompt whatever the fixture fed it — so the window named by the
-    /// test would not be the window the signal arrived in. `timeout` stays the
-    /// signal's sender either way: it signals the process it spawned, which is
-    /// the runtime, and `setsid` sits above it.
-    pub fn interrupt_after(
-        &self,
-        seconds: &str,
-        signal: &str,
-        arguments: &[&str],
-        feed: &str,
-        extra: &[(&str, &str)],
-    ) -> Run {
-        let (reader, writer) = rustix::pipe::pipe().expect("could not open a pipe");
-        let mut command = match detached() {
-            Some(setsid) => {
-                let mut command = Command::new(setsid);
-                command.arg("-w").arg("timeout");
-                command
-            }
-            None => Command::new("timeout"),
-        };
-        command
-            .arg("--preserve-status")
-            .arg("-s")
-            .arg(signal)
-            .arg(seconds)
-            .arg(safix());
-        command.args(acknowledged(arguments));
-        self.environment(&mut command, Reporter::Plain);
-        for (name, value) in extra {
-            command.env(name, value);
-        }
-        command.stdin(Stdio::from(reader));
-        command.stdout(Stdio::piped());
-        command.stderr(Stdio::piped());
-        let child = command.spawn().expect("could not spawn the command");
-
-        let mut held = std::fs::File::from(writer);
-        if !feed.is_empty() {
-            held.write_all(feed.as_bytes()).unwrap();
-            held.flush().unwrap();
-        }
-        let output = child
-            .wait_with_output()
-            .expect("the command did not finish");
-        drop(held);
-        Run {
-            code: output.status.code(),
-            stdout: output.stdout,
-            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
-        }
     }
 
     fn invoke(
@@ -2815,7 +2982,17 @@ impl Fixture {
             .env_remove("GIT_AUTHOR_EMAIL")
             .env_remove("GIT_COMMITTER_NAME")
             .env_remove("GIT_COMMITTER_EMAIL")
-            .env_remove("EMAIL");
+            .env_remove("EMAIL")
+            // The access log's own configuration is the fixture's: no config
+            // the developer keeps, no reason they exported, and no coding agent
+            // the suite happens to run under deciding whether a run is refused.
+            // The access-log tests set what they exercise through `run_env`.
+            .env_remove("XDG_CONFIG_HOME")
+            .env_remove("XDG_STATE_HOME")
+            .env_remove(safix_core::access::REASON_VARIABLE);
+        for variable in safix_core::access::VARIABLES {
+            command.env_remove(variable);
+        }
         match reporter {
             Reporter::Plain => command.env("SAFIX_ERROR_FORMAT", "plain"),
             Reporter::Graphical => command.env_remove("SAFIX_ERROR_FORMAT"),
@@ -3143,12 +3320,13 @@ impl Fixture {
         self.write_fixtures();
     }
 
-    /// Declare the declaring flake's lock nodes for task 9's lock-bump
-    /// disclosure: each a name and the local path its `locked` source
-    /// names, replacing whatever this fixture named before — task 9.3 needs
-    /// exactly one node whose path matches [`Fixture::vault_root`], and 9.4
-    /// needs zero or more than one, so a method that accumulated across
-    /// calls would make one drill's fixture the next's residue.
+    /// Declare the declaring flake's lock nodes for the lock-bump disclosure:
+    /// each a name and the local path its `locked` source names, replacing
+    /// whatever this fixture named before — the single-match case needs exactly
+    /// one node whose path matches [`Fixture::vault_root`], and the zero-match
+    /// and many-match cases need zero or more than one, so a method that
+    /// accumulated across calls would make one drill's fixture the next's
+    /// residue.
     pub fn set_flake_lock_nodes(&mut self, nodes: &[(&str, &Path)]) {
         self.flake_lock_nodes = nodes
             .iter()
@@ -3192,7 +3370,10 @@ impl Fixture {
     pub fn new_recipient(&self) -> String {
         let path = self.work.join("stranger-key.txt");
         run_to_success(
-            Command::new("age-keygen").arg("-o").arg(&path),
+            Command::new("age-keygen")
+                .arg("-pq=false")
+                .arg("-o")
+                .arg(&path),
             "minting a stranger's identity",
         );
         let recipient = capture(Command::new("age-keygen").arg("-y").arg(&path));
@@ -3492,13 +3673,15 @@ fn rules_block(shared_anchors: &[&str]) -> String {
 /// exercises the platform's documented mode instead of two dozen copies of its
 /// refusal.
 ///
-/// The three verbs are the three places `Staging::establish` is reached from —
-/// `edit`, `generate` and `enroll` — so the list is closed by the runtime rather
-/// than chosen. Every other verb refuses an option it does not know, or worse
-/// reads it as a positional, which is why this is not a flag to add blindly.
+/// The verbs are the places `Staging::establish` is reached from by a verb
+/// that takes the flag — `edit`, `generate`, `enroll`, and `upload` in its
+/// `--to` form — so the list is closed by the runtime rather than chosen.
+/// `upload --directory` stages nothing and refuses the flag. Every other verb
+/// refuses an option it does not know, or worse reads it as a positional,
+/// which is why this is not a flag to add blindly.
 ///
-/// Inserted after the verb rather than before it, for two reasons that are both
-/// load-bearing: `generate` stops reading flags at its first positional, and
+/// Inserted after the verb rather than before it, for two reasons that each
+/// hold on their own: `generate` stops reading flags at its first positional, and
 /// [`refuse_a_real_card`] and [`refuse_a_real_database`] identify a run by
 /// `arguments.first()`, which anything prepended would disarm.
 ///
@@ -3510,7 +3693,8 @@ fn rules_block(shared_anchors: &[&str]) -> String {
 /// exactly the platforms this escape is in force on.
 fn acknowledged(arguments: &[&str]) -> Vec<String> {
     let given: Vec<String> = arguments.iter().map(|word| (*word).to_owned()).collect();
-    let stages = matches!(arguments.first(), Some(&"edit" | &"generate" | &"enroll"));
+    let stages = matches!(arguments.first(), Some(&"edit" | &"generate" | &"enroll"))
+        || (arguments.first() == Some(&"upload") && arguments.contains(&"--to"));
     if std::env::var_os("SAFIX_TEST_DISK_STAGING").is_none()
         || !stages
         || arguments.contains(&safix_core::staging::ACKNOWLEDGEMENT)
@@ -3692,8 +3876,7 @@ fn refuse_a_real_store(fixture: &Fixture, arguments: &[&str], extra: &[(&str, &s
 /// undo.
 ///
 /// Three conditions rather than one, because each alone lets a different
-/// accident through, and `design.md`'s B9 records why the cost justifies all
-/// three:
+/// accident through:
 ///
 /// - `SAFIX_BW` has to name the stub, so a test that built its environment any
 ///   way other than [`Fixture::bitwarden_env`] fails on the first. This is the
@@ -3707,7 +3890,7 @@ fn refuse_a_real_store(fixture: &Fixture, arguments: &[&str], extra: &[(&str, &s
 ///   fixture that named a real deployment fails on the third.
 ///
 /// The third condition admits a reserved documentation name as well as loopback,
-/// which is one widening of task 7.9's literal wording and is deliberate: the
+/// which is one widening of the loopback-only rule and is deliberate: the
 /// server-mismatch fixture has to declare a server the client does *not* report,
 /// and `example.org` is guaranteed by RFC 2606 to resolve to nothing, so it can
 /// no more be somebody's vault than `127.0.0.1` can. A declaration naming
@@ -3878,14 +4061,17 @@ fn write_lines(path: &Path, lines: &[String]) {
     std::fs::write(path, sorted.join("\n") + "\n").unwrap();
 }
 
-/// One age identity, minted into a named file.
+/// One classic X25519 age identity, minted into a named file.
 ///
 /// The proof's stand-in for a card: an ordinary identity, in a file of its own, so
 /// that "the isolated source is what opened this" is a claim about one identity
 /// rather than about whichever key happened to be reachable.
 pub fn mint_identity(path: &Path) {
     run_to_success(
-        Command::new("age-keygen").arg("-o").arg(path),
+        Command::new("age-keygen")
+            .arg("-pq=false")
+            .arg("-o")
+            .arg(path),
         "minting a stand-in identity",
     );
 }
@@ -4042,6 +4228,52 @@ pub struct Pick<'a> {
     /// Something in the environment the fixture does not set: an editor, a
     /// recording sops.
     pub extra: &'a [(&'a str, &'a str)],
+    /// Text the picker must have drawn before a group is sent, one slot per
+    /// group of `keystrokes`; a missing or `None` slot sends the group after
+    /// the previous group's rest alone.
+    ///
+    /// A rest is a duration on this side and an elapsed quiet period on the
+    /// run's side, and the two drift apart when the run is starved: keys meant
+    /// for after a decryption arrive before it, and the decryption the test
+    /// counts never happens. Waiting for what that decryption draws keeps the
+    /// groups in the order the test describes whatever the load.
+    pub drawn_before: &'a [Option<&'a str>],
+}
+
+/// How long a group waits for the text it was told to wait for before it is
+/// sent anyway, leaving the test's own assertion to report what was missing.
+const PICKER_DRAW_DEADLINE: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// What the run has drawn so far, shared between the thread reading the
+/// master and the one typing at it.
+#[derive(Default)]
+struct Drawn {
+    seen: std::sync::Mutex<Vec<u8>>,
+    grew: std::sync::Condvar,
+}
+
+impl Drawn {
+    fn extend(&self, bytes: &[u8]) {
+        self.seen.lock().unwrap().extend_from_slice(bytes);
+        self.grew.notify_all();
+    }
+
+    /// Block until `text` has been drawn, or the deadline passes.
+    fn wait_for(&self, text: &str) {
+        let deadline = std::time::Instant::now() + PICKER_DRAW_DEADLINE;
+        let mut seen = self.seen.lock().unwrap();
+        while !String::from_utf8_lossy(&seen).contains(text) {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() {
+                return;
+            }
+            seen = self.grew.wait_timeout(seen, left).unwrap().0;
+        }
+    }
+
+    fn take(&self) -> Vec<u8> {
+        std::mem::take(&mut *self.seen.lock().unwrap())
+    }
 }
 
 /// What a picker run left behind.
@@ -4078,8 +4310,19 @@ fn session_of_its_own() -> String {
 /// and each key inside a group by one shorter than it, which is how a test
 /// distinguishes moving through entries from coming to rest on one: a group
 /// boundary is a rest, and a key boundary is not.
-fn type_at(terminal: &mut std::fs::File, keystrokes: &[&[&str]]) {
-    for group in keystrokes {
+///
+/// A group with text in its `drawn_before` slot is held until the run has
+/// drawn that text; see [`Pick::drawn_before`].
+fn type_at(
+    terminal: &mut std::fs::File,
+    keystrokes: &[&[&str]],
+    drawn_before: &[Option<&str>],
+    drawn: &Drawn,
+) {
+    for (number, group) in keystrokes.iter().enumerate() {
+        if let Some(Some(text)) = drawn_before.get(number) {
+            drawn.wait_for(text);
+        }
         for (index, key) in group.iter().enumerate() {
             if index > 0 {
                 std::thread::sleep(PICKER_KEY_GAP);
@@ -4138,6 +4381,90 @@ fn finish(mut child: Child, stdin: Option<&str>) -> Run {
         stdout: output.stdout,
         stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
     }
+}
+
+/// Which session a run on a terminal is started in.
+#[derive(Clone, Copy)]
+enum Session {
+    /// This process's own.
+    Shared,
+    /// A session of its own where this process has a controlling terminal,
+    /// so the run cannot reach it; this process's own otherwise.
+    Detached,
+    /// A session of its own, always, led by the run and with no controlling
+    /// terminal.
+    Leading,
+    /// A session of its own, led by the run, whose controlling terminal is the
+    /// pseudo-terminal on its standard input.
+    Controlled,
+}
+
+/// Whom [`Fixture::interrupt_when`] sends its signal to.
+#[derive(Clone, Copy)]
+pub enum Addressee {
+    /// The run's whole process group: the runtime and every child it has.
+    Group,
+    /// The runtime alone.
+    Command,
+}
+
+/// How long [`Fixture::interrupt_when`] waits for a run to reach its window.
+///
+/// Generous, because the cost of a run that is merely slow on a loaded machine
+/// is this wait, and the cost of a run that will never get there is a failure
+/// that names the window rather than a hang.
+const INTERRUPT_WINDOW_DEADLINE: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// How often [`Fixture::interrupt_when`] looks for the window.
+const INTERRUPT_POLL: std::time::Duration = std::time::Duration::from_millis(10);
+
+/// Every process descended from this one, read from each of its threads'
+/// `children` in `/proc`.
+pub fn descendants(pid: u32) -> Vec<u32> {
+    let mut found = Vec::new();
+    let mut pending = vec![pid];
+    while let Some(parent) = pending.pop() {
+        let Ok(tasks) = std::fs::read_dir(format!("/proc/{parent}/task")) else {
+            continue;
+        };
+        for task in tasks.flatten() {
+            let Ok(children) = std::fs::read_to_string(task.path().join("children")) else {
+                continue;
+            };
+            for child in children
+                .split_whitespace()
+                .filter_map(|word| word.parse::<u32>().ok())
+            {
+                found.push(child);
+                pending.push(child);
+            }
+        }
+    }
+    found
+}
+
+/// The name the kernel knows a process by, which is its program's name cut
+/// to fifteen bytes.
+pub fn process_name(pid: u32) -> String {
+    std::fs::read_to_string(format!("/proc/{pid}/comm"))
+        .unwrap_or_default()
+        .trim_end()
+        .to_owned()
+}
+
+/// One of a child's output pipes, read to its end on a thread of its own so
+/// that a run filling it cannot stall while this process watches for
+/// something else.
+fn drain_on_a_thread(
+    pipe: Option<impl std::io::Read + Send + 'static>,
+) -> std::thread::JoinHandle<Vec<u8>> {
+    std::thread::spawn(move || {
+        let mut collected = Vec::new();
+        if let Some(mut pipe) = pipe {
+            let _ = pipe.read_to_end(&mut collected);
+        }
+        collected
+    })
 }
 
 /// One command's standard output, as trimmed text.

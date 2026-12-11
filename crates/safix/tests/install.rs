@@ -169,6 +169,13 @@ fn stored_binary_and_intentional_empty_values_install_exactly() {
         b""
     );
     assert_eq!(mode_of(&store.store_root().join("binary")), 0o400);
+    // Activation decrypts for the host, not for a person asking, so it writes
+    // no access record.
+    assert_eq!(
+        std::fs::read(store.fixture.work.join(".local/state/safix/access.jsonl")).unwrap(),
+        b"",
+        "install wrote an access record"
+    );
 }
 
 #[test]

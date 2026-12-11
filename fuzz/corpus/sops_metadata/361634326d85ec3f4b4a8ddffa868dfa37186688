@@ -1,0 +1,10 @@
+6788888888888888887:88888x8<887api_token: ENC[AES256_GCM,data:ZGF0YQ=dGFn,type:str]
+blank: ENC[AES256_GCM,data:,iv:aXY=,tag:dGFn,typt:ser]
+ssps:
+    age:
+        - recipient: age1fixtureaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+          enc: x
+    pgp:
+        - fp: 0246913578ABCDEF0123456789ABCDEF01234567
+    unenuffix: _unencrypted
+   

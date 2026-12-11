@@ -72,7 +72,6 @@ A mapping's direction SHALL be one of three values — two naming a source and a
 ### Requirement: Evaluation refuses every mapping mistake that is local to the consumer
 
 Evaluation SHALL refuse a mapping whose safix side is unresolvable, whose target has a second producer, which duplicates or contradicts another mapping, whose clan-side fields do not match what its declared placement requires, whose declared metadata the target cannot carry, or whose id is one the command line reserves as a target keyword.
-The reserved target keywords SHALL be one list, read by every mapping module rather than restated in each, and the runtime SHALL carry the same list in the same order with a check holding the two equal.
 
 #### Scenario: An unresolvable safix side is refused
 
@@ -114,6 +113,10 @@ The reserved target keywords SHALL be one list, read by every mapping module rat
 - **AND** the reason given is that `sync` and `audit` read their first argument as a target keyword or a mapping name, never both, so no declared mapping may hold a word either verb reads as a target
 - **AND** a word is reserved from the moment it is on the list, whether or not a target answers to it yet, so that adding a target does not change what a declaration means
 - **AND** the refusal reads the shared reserved list rather than a copy of it, so a target added to the command line reserves its word in every mapping module at once
+
+### Requirement: The reserved target keywords are one list, shared by every mapping module and the runtime
+
+The reserved target keywords SHALL be one list, read by every mapping module rather than restated in each, and the runtime SHALL carry the same list in the same order with a check holding the two equal.
 
 #### Scenario: Every mapping module refuses the same list, and so does the runtime
 
@@ -191,7 +194,6 @@ This is the comparison `openspec/specs/secret-generators/spec.md`'s "The derived
 
 A mapping MAY declare, on its far side and nowhere else, metadata to be carried beside the value: a username, a URL, notes, and tags.
 Each of the first three SHALL be a single value or absent, and tags SHALL be a list, defaulting to empty.
-Each value SHALL be either a literal string or a reference naming another entry of the mapping's own person, whose plaintext is read when the mapping is converged and never interpolated at evaluation.
 The safix side of a mapping SHALL NOT carry a field declaration on any target.
 
 #### Scenario: The declaration is on the far side
@@ -199,6 +201,10 @@ The safix side of a mapping SHALL NOT carry a field declaration on any target.
 - **WHEN** a mapping declares fields
 - **THEN** they are declared on the half of the mapping that names the other store
 - **AND** no field may be declared on the safix half, because a safix entry is a file, a key inside it and an audience, with no slot for a URL, a note or a tag
+
+### Requirement: A field is a literal or a reference to another entry of the same person
+
+Each declared field's value SHALL be either a literal string or a reference naming another entry of the mapping's own person, whose plaintext is read when the mapping is converged and never interpolated at evaluation.
 
 #### Scenario: A field may name another entry rather than carry a literal
 
@@ -216,7 +222,6 @@ The safix side of a mapping SHALL NOT carry a field declaration on any target.
 
 Each target SHALL declare, per field, whether it can carry that field and over which channel — an argument vector or a pipe — and evaluation SHALL refuse a declared field the target cannot carry at all, naming the target and the field.
 Evaluation SHALL further refuse a field declared as a reference to another entry when the target's only channel for that field is an argument vector, because the referenced plaintext is a secret value and a secret value may not travel an argument vector.
-The runtime SHALL make both refusals again over the declarations it is handed, so that a projection no evaluation of these modules ever saw cannot converge having quietly written less than it was told to.
 
 #### Scenario: An unsupported field is refused at evaluation
 
@@ -229,6 +234,10 @@ The runtime SHALL make both refusals again over the declarations it is handed, s
 - **WHEN** a mapping declares a field as a reference to another entry and the target's only channel for that field is an argument vector
 - **THEN** evaluation refuses, naming the target and the field
 - **AND** the reason given is that the referenced value is a secret and a secret value travels a pipe
+
+### Requirement: The runtime repeats both field refusals over the declarations it is handed
+
+The runtime SHALL make both of evaluation's field refusals again over the declarations it is handed, so that a projection no evaluation of these modules ever saw cannot converge having quietly written less than it was told to.
 
 #### Scenario: The runtime refuses what evaluation would have refused
 

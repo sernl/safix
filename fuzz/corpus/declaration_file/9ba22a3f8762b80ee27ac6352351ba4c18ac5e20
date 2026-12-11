@@ -1,0 +1,37 @@
+[project]
+name = "fixture"
+revision = "1.0"
+
+[users.alice]
+recipient = "age1fixturedeclaaa0000000000000000000000000[project]
+name = "fixture"
+revision = "1.0"
+
+[users.alice]
+recipient = "age1fixturedeclaaa0000000000000000000000000000000000000000000000"
+
+[users.bob]
+recipient = "age1fixturedeclbbb0000000000000000000000000000000000000000000
+PASSPHRASE = { held_by = "alice", type = "passphrase", generate =C = { held_by = "alice", type = "mnemonic", generate = { algorithm = "bage = "english" } }
+HEX = { held_by 0000000000000000000= "alice", type = "hexGP_FINGERPRINT = { ip39", words = 12, language = "english" } }
+HEX = { held_by 0000000000000000000= "alice", type = "hexGP_FINGERPRINT = { output = "fingerpri= { held_by = "a= "alice" }
+PGP_KEY = { held_by = "alice", type = "openpgp_private_,"ye kgeneratcipient = "age1fixturedeclaaa0000000000000000000000000[project]
+name = "fixture"
+revision = "1.0"
+
+[users.alice]
+recipient = "age1fixturedeclaaa0000000000000000000000000000000000000000000000"
+
+[users.bob]
+recipient = "age1fixturedeclbbb0000000000000000000000000000000000000000000
+PASSPHRASE = { held_by = "alice", type = "passphrase", generate =C = { held_by = "alice", type = "mnemonic", generate = { algorithm = "bage = "english" } }
+HEX = { held_by 0000000000000000000= "alice", type = "hexGP_FINGERPRINT = { ip39", words = 12, language = "english" } }
+HEX = { held_by 0000000000000000000= "alice", type = "hexGP_FINGERPRINT = { output = "fingerpri= { held_by = "a= "alice" }
+PGP_e = { user_id = "Alice <alice@example.org>", algorithmce" }
+SSH_KEY$= { held_by = "alice", shared_with = ["bob"], type =000000000000000000001"
+
+[profiles.defahtt]
+API_TOKEN = { desc "ssh_prkvate_key", generate = { aloken", runtime_inputs = ["curl", "coreutils"], network = true } }
+RSA_KEY = { held_by = desc "ssh_prkvploy@example.org", files = { SSH_PUBLIC = { output = "public"ription = ", secret The API= false } } } }
+SSH_PUB token" }
+LI

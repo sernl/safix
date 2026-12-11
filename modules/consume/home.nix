@@ -30,17 +30,46 @@ let
     sshKeyPaths = cfg.identity.sshKeyPaths;
     generateKey = cfg.identity.generateKey;
   };
+  # The identity is classic X25519, asked of age-keygen by name wherever its
+  # help names `-pq` (age 1.3.0 and later), because the unflagged default
+  # differs between versions: age 1.4 mints a hybrid one. It is minted into a
+  # private directory beside the key file, its recipient read back, and linked
+  # into place only when that recipient is classic, so an age-keygen that
+  # cannot honour the request fails the step and installs nothing. The link
+  # fails rather than replaces when a key file has appeared meanwhile.
   keyGeneration = lib.optionalString (cfg.identity.generateKey && cfg.identity.keyFile != null) ''
     export SAFIX_AGE_KEYGEN="''${SAFIX_AGE_KEYGEN:-${pkgs.age}/bin/age-keygen}"
-    if [ -L ${lib.escapeShellArg (toString cfg.identity.keyFile)} ]; then
+    key_file=${lib.escapeShellArg (toString cfg.identity.keyFile)}
+    if [ -L "$key_file" ]; then
       echo 'safix: refusing to generate an identity through a symlink' >&2
       exit 1
     fi
-    if [ ! -e ${lib.escapeShellArg (toString cfg.identity.keyFile)} ]; then
+    if [ ! -e "$key_file" ]; then
       (
         umask 077
-        mkdir -p ${lib.escapeShellArg (builtins.dirOf (toString cfg.identity.keyFile))}
-        "$SAFIX_AGE_KEYGEN" -o ${lib.escapeShellArg (toString cfg.identity.keyFile)}
+        key_directory=${lib.escapeShellArg (builtins.dirOf (toString cfg.identity.keyFile))}
+        ${pkgs.coreutils}/bin/mkdir -p "$key_directory"
+        minting="$(${pkgs.coreutils}/bin/mktemp -d "$key_directory/.safix-keygen.XXXXXX")"
+        trap '${pkgs.coreutils}/bin/rm -rf "$minting"' EXIT
+        help="$("$SAFIX_AGE_KEYGEN" --help 2>&1 || true)"
+        kind=()
+        case "$help" in
+          *-pq*) kind=(-pq=false) ;;
+        esac
+        "$SAFIX_AGE_KEYGEN" "''${kind[@]}" -o "$minting/key" 2>/dev/null
+        recipient="$("$SAFIX_AGE_KEYGEN" -y "$minting/key")"
+        case "$recipient" in
+          age1pq1*)
+            echo "safix: $SAFIX_AGE_KEYGEN minted a hybrid post-quantum identity where a classic X25519 one was asked for; nothing was installed at $key_file" >&2
+            exit 1
+            ;;
+          age1*) ;;
+          *)
+            echo "safix: $SAFIX_AGE_KEYGEN minted an identity whose recipient is not a native age one; nothing was installed at $key_file" >&2
+            exit 1
+            ;;
+        esac
+        ${pkgs.coreutils}/bin/ln "$minting/key" "$key_file"
       )
     fi
   '';
@@ -75,10 +104,24 @@ in
           default = true;
           description = "Check identity presence and readability before checkLinkTargets. This does not check decryption and cannot undo an enclosing NixOS switch.";
         };
+        secretspecProvider.enable = lib.mkOption {
+          type = lib.types.bool;
+          default = false;
+          description = ''
+            Register safix as secretspec's provider for `safix://` URIs: put
+            the package on `home.packages` and write the claim
+            `safix provider register` writes, as a regular file, into
+            secretspec's user `providers.d` directory at activation.
+
+            Off by default, and independent of `safix.enable`. secretspec still
+            reads only repositories whose root is on the provider-roots list
+            (`safix provider allow <directory>`).
+          '';
+        };
         identity.generateKey = lib.mkOption {
           type = lib.types.bool;
           default = false;
-          description = "Generate the configured age keyFile at activation if absent. Its public recipient must still be enrolled separately. Existing private identities are not overwritten.";
+          description = "Generate the configured age keyFile at activation if absent, as a classic X25519 identity asked of age-keygen by name whichever version it is; an age-keygen that mints another kind fails the step, naming itself and the kind, and installs nothing. Its public recipient must still be enrolled separately. Existing private identities are not overwritten.";
         };
         rotation = {
           enable = lib.mkOption {
@@ -220,11 +263,40 @@ in
         Install.WantedBy = [ "timers.target" ];
       };
     })
+    (lib.mkIf cfg.secretspecProvider.enable {
+      home.packages = [ cfg.installer.package ];
+      # A copy rather than a link into the store: secretspec refuses a claim
+      # that is not a regular, non-symlink file, which `xdg.configFile` would
+      # give it.
+      home.activation.safixSecretspecProvider = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+        run install -D -m 0644 ${
+          common.secretspecClaim {
+            inherit pkgs;
+            package = cfg.installer.validationPackage;
+            executable = "${config.home.profileDirectory}/bin/safix";
+          }
+        } ${
+          lib.escapeShellArg (
+            if pkgs.stdenv.hostPlatform.isDarwin then
+              "${config.home.homeDirectory}/Library/Application Support/SecretSpec/providers.d/safix.secretspec.json"
+            else
+              "${config.xdg.configHome}/secretspec/providers.d/safix.secretspec.json"
+          )
+        }
+      '';
+    })
     (lib.mkIf cfg.enable {
-      assertions = map (message: {
-        assertion = false;
-        inherit message;
-      }) (common.deploymentErrors cfg);
+      assertions =
+        map
+          (message: {
+            assertion = false;
+            inherit message;
+          })
+          (
+            common.deploymentErrors cfg
+            # launchd, the darwin user manager, has no reload verb.
+            ++ lib.optionals pkgs.stdenv.hostPlatform.isDarwin (common.darwinReloadRefusals cfg)
+          );
 
       home.activation.safixInstall = lib.mkIf hasWork (
         lib.hm.dag.entryAfter [ "writeBoundary" ] ''

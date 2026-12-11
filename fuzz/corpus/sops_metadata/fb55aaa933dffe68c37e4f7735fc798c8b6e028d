@@ -1,0 +1,6 @@
+api_token: ENC[AES256_,iv:aXY=,tag:dGFn,type:str]
+blank: ENC[AES25:,iv:aXY=,tag:dGFn,type:str]
+sops:
+ 0123456789ABCDEF01234567
+    unencrypted_suffix: _unencrypted
+    version: 3.9.0

@@ -1,0 +1,1245 @@
+//! One declaration file, read field by field off the parsed tree.
+//!
+//! The walk is by hand rather than through a deserializer for one reason: every
+//! refusal here names a table and a key and never repeats a value, and a
+//! deserializer's type error repeats whatever it was handed. A `default` is a
+//! value somebody chose to commit, which is not the same as one they chose to
+//! see printed in a terminal or a CI log.
+
+use std::collections::BTreeMap;
+
+use toml_edit::{Document, Item, TableLike};
+
+use super::names;
+use crate::access::Level;
+use crate::model::{OptionValue, TypedKind};
+use crate::{Error, Result};
+
+/// The vocabulary revision this reader accepts in `[project] revision`.
+pub(crate) const REVISION: &str = "1.0";
+
+/// Which resolver serves a declaration file found by the walk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Resolver {
+    /// The resolver in this crate, which needs no nix.
+    #[default]
+    Rust,
+    /// The nix resolver, through the flake that reads the same file.
+    Nix,
+}
+
+/// What `[project]` declares.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Project {
+    pub(crate) name: String,
+    pub(crate) revision: String,
+    pub(crate) extends: Vec<String>,
+    pub(crate) resolver: Resolver,
+    /// `require_reason`, as the level it states: `never` when absent or `false`.
+    pub(crate) require_reason: Level,
+}
+
+/// One recovery identity of a user.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Recovery {
+    pub(crate) key: String,
+    pub(crate) note: Option<String>,
+}
+
+/// One `[users.<name>]` table.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) struct User {
+    pub(crate) recipient: Option<String>,
+    pub(crate) recipient_note: Option<String>,
+    pub(crate) recovery: BTreeMap<String, Recovery>,
+}
+
+/// `[storage]`, each field absent until written.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) struct Storage {
+    pub(crate) encrypted: Option<String>,
+    pub(crate) plaintext_outputs: Option<String>,
+    pub(crate) generator_records: Option<String>,
+}
+
+/// A declaration's `required`: a flag, or membership of presence groups.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Required {
+    Flag(bool),
+    Groups {
+        at_least_one: Vec<String>,
+        exactly_one: Vec<String>,
+    },
+}
+
+/// A declaration's `extract`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Extract {
+    pub(crate) format: String,
+    pub(crate) pointer: String,
+    /// The entry name the extraction reads, when it reads another declaration.
+    pub(crate) from: Option<String>,
+}
+
+/// One further output of a declaration's generator, as `generate.files`
+/// writes it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct GenerateFile {
+    /// The key as written, which is how refusals name it.
+    pub(crate) key: String,
+    /// The role the output receives, if one is named.
+    pub(crate) output: Option<String>,
+    /// Whether the output stays encrypted; absent means it does.
+    pub(crate) secret: Option<bool>,
+}
+
+/// A declaration's `generate`, read off `true` or a table.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) struct Generate {
+    /// Whether `generate` was a table rather than `true`.
+    pub(crate) table: bool,
+    /// The type's options, as written.
+    pub(crate) options: BTreeMap<String, OptionValue>,
+    /// Entry name to the further output it receives.
+    pub(crate) files: BTreeMap<String, GenerateFile>,
+    pub(crate) runtime_inputs: Option<Vec<String>>,
+    pub(crate) network: Option<bool>,
+}
+
+/// One declaration as written, every field absent until written.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) struct Declaration {
+    pub(crate) key: String,
+    /// The variable the key's own spelling yields.
+    pub(crate) derived_variable: String,
+    pub(crate) variable: Option<String>,
+    pub(crate) description: Option<String>,
+    pub(crate) required: Option<Required>,
+    pub(crate) default: Option<String>,
+    pub(crate) kind: Option<String>,
+    pub(crate) generate: Option<Generate>,
+    pub(crate) as_path: Option<bool>,
+    pub(crate) composed: Option<String>,
+    pub(crate) encoding: Option<String>,
+    pub(crate) extract: Option<Extract>,
+    pub(crate) held_by: Option<String>,
+    pub(crate) shared_with: Option<Vec<String>>,
+    pub(crate) carried_by: Option<Vec<String>>,
+    pub(crate) shared: Option<bool>,
+    pub(crate) format: Option<String>,
+    pub(crate) sops_key: Option<String>,
+    pub(crate) rotation: Option<String>,
+    pub(crate) mode: Option<String>,
+    pub(crate) owner: Option<String>,
+    pub(crate) group: Option<String>,
+    pub(crate) needed_for_users: Option<bool>,
+    pub(crate) restart_units: Option<Vec<String>>,
+    pub(crate) reload_units: Option<Vec<String>>,
+}
+
+/// `[profiles.<name>.defaults]`.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) struct Defaults {
+    pub(crate) inherit: Option<bool>,
+    pub(crate) required: Option<bool>,
+    pub(crate) default: Option<String>,
+}
+
+/// One `[profiles.<name>]` table.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) struct Profile {
+    pub(crate) defaults: Defaults,
+    /// Entry name to declaration.
+    pub(crate) declarations: BTreeMap<String, Declaration>,
+}
+
+/// One declaration file as written, before `extends` is followed.
+///
+/// Produced by [`parse`](super::parse); every rule that can be judged from the
+/// file alone has been judged.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeclarationFile {
+    pub(crate) file: String,
+    pub(crate) project: Project,
+    pub(crate) users: BTreeMap<String, User>,
+    pub(crate) storage: Storage,
+    pub(crate) rotation: BTreeMap<String, String>,
+    pub(crate) profiles: BTreeMap<String, Profile>,
+    pub(crate) scopes: BTreeMap<String, Vec<String>>,
+}
+
+impl DeclarationFile {
+    /// The resolver `[project] resolver` selects.
+    #[must_use]
+    pub fn resolver(&self) -> Resolver {
+        self.project.resolver
+    }
+
+    /// The `extends` targets, as written.
+    #[must_use]
+    pub fn extends(&self) -> &[String] {
+        &self.project.extends
+    }
+}
+
+const PROVIDERS: &str = "safix is the store, so a declaration names no provider; the value is \
+    set with safix set and kept encrypted in the repository";
+const NIX_SUBJECTS: &str = "machines, services, groups, organizations and silos are declared in \
+    nix, beside the hosts that consume them";
+const NIX_ONLY: &str = "this is declared in nix only, under flake.safix";
+const NIX_CUSTODY: &str = "custody is declared on each secret, with held_by, shared_with and \
+    carried_by";
+const NIX_HOSTS: &str = "a per-host or per-tag scope reaches hosts, which are declared in nix only";
+const NIX_ESCROW: &str = "escrow and delegation reach organizations, which are declared in nix \
+    only";
+const NO_PROMPT: &str = "safix asks for no value from a declaration; set one with safix set";
+const NO_CONVERSION: &str = "safix does not convert between key formats; store the format the \
+    consumer reads";
+const NO_PATH: &str = "where a value lands is a host's choice, declared in nix";
+const NO_SCRIPT: &str = "a script generator is declared in nix only";
+
+/// The formats a ciphertext document may take.
+pub(crate) const FORMATS: [&str; 6] = ["yaml", "json", "dotenv", "ini", "binary", "age"];
+
+const CONVERSION_TYPES: [&str; 5] = [
+    "pkcs12",
+    "pkcs8_private_key",
+    "x509_certificate",
+    "x509_certificate_chain",
+    "x509_issuer_chain",
+];
+
+const ENCODINGS: [&str; 3] = ["base64", "base64url", "hex"];
+
+/// The refusal for a top-level table, or `None` when it is read.
+fn refused_top_level(key: &str) -> Option<&'static str> {
+    Some(match key {
+        "providers" | "defaults" => PROVIDERS,
+        "machines" | "services" | "groups" | "organizations" | "silos" => NIX_SUBJECTS,
+        "vault"
+        | "bridge"
+        | "keepassxc"
+        | "pass"
+        | "bitwarden"
+        | "onepassword"
+        | "onboarding_hook"
+        | "enroll_hook"
+        | "extra_governed_files" => NIX_ONLY,
+        _ => return None,
+    })
+}
+
+/// Read one file's text. `file` is how refusals name it.
+pub(crate) fn parse_named(text: &str, file: &str) -> Result<DeclarationFile> {
+    let document = Document::parse(text).map_err(|error| {
+        let (line, column) = error
+            .span()
+            .map_or((1, 1), |span| position(text, span.start));
+        Error::DeclarationFileUnparsable {
+            file: file.to_owned(),
+            line,
+            column,
+            message: error.message().trim_end().to_owned(),
+        }
+    })?;
+    Reader { file }.file(document.as_table())
+}
+
+/// The one-based line and column of a byte offset.
+fn position(text: &str, offset: usize) -> (usize, usize) {
+    let before = text.get(..offset).unwrap_or(text);
+    let line = before.matches('\n').count().saturating_add(1);
+    let column = before
+        .rsplit('\n')
+        .next()
+        .map_or(0, |last| last.chars().count())
+        .saturating_add(1);
+    (line, column)
+}
+
+struct Reader<'a> {
+    file: &'a str,
+}
+
+impl Reader<'_> {
+    fn refused(&self, table: &str, field: &str, reason: &str) -> Error {
+        Error::DeclarationFieldRefused {
+            file: self.file.to_owned(),
+            table: table.to_owned(),
+            field: field.to_owned(),
+            reason: reason.to_owned(),
+        }
+    }
+
+    fn invalid(&self, table: &str, rule: impl Into<String>) -> Error {
+        Error::DeclarationInvalid {
+            file: self.file.to_owned(),
+            table: table.to_owned(),
+            rule: rule.into(),
+        }
+    }
+
+    fn unknown(&self, table: &str, field: &str) -> Error {
+        self.invalid(table, format!("`{field}` is not a field safix reads here"))
+    }
+
+    fn table<'i>(&self, item: &'i Item, table: &str) -> Result<&'i dyn TableLike> {
+        item.as_table_like()
+            .ok_or_else(|| self.invalid(table, "is not a table"))
+    }
+
+    fn string(&self, item: &Item, table: &str, field: &str) -> Result<String> {
+        item.as_str()
+            .map(str::to_owned)
+            .ok_or_else(|| self.invalid(table, format!("`{field}` is not a string")))
+    }
+
+    fn flag(&self, item: &Item, table: &str, field: &str) -> Result<bool> {
+        item.as_bool()
+            .ok_or_else(|| self.invalid(table, format!("`{field}` is not true or false")))
+    }
+
+    fn strings(&self, item: &Item, table: &str, field: &str) -> Result<Vec<String>> {
+        let not_strings = || self.invalid(table, format!("`{field}` is not an array of strings"));
+        let array = item.as_array().ok_or_else(not_strings)?;
+        array
+            .iter()
+            .map(|value| value.as_str().map(str::to_owned).ok_or_else(not_strings))
+            .collect()
+    }
+
+    /// A string, or an array of strings read as a list.
+    fn one_or_many(&self, item: &Item, table: &str, field: &str) -> Result<Vec<String>> {
+        match item.as_str() {
+            Some(one) => Ok(vec![one.to_owned()]),
+            None => self.strings(item, table, field),
+        }
+    }
+
+    fn name(&self, text: &str, table: &str, what: &str) -> Result<()> {
+        if names::is_name(text) {
+            Ok(())
+        } else {
+            Err(self.invalid(
+                table,
+                format!(
+                    "{what} `{text}` is not {} and so cannot reach a path or a recipient rule",
+                    names::NAME_PATTERN
+                ),
+            ))
+        }
+    }
+
+    fn file(&self, root: &toml_edit::Table) -> Result<DeclarationFile> {
+        let mut project = None;
+        let mut users = BTreeMap::new();
+        let mut storage = Storage::default();
+        let mut rotation = BTreeMap::new();
+        let mut profiles = BTreeMap::new();
+        let mut scopes = BTreeMap::new();
+        for (key, item) in root {
+            match key {
+                "project" => project = Some(self.project(item)?),
+                "users" => users = self.users(item)?,
+                "storage" => storage = self.storage(item)?,
+                "rotation" => rotation = self.rotation(item)?,
+                "profiles" => profiles = self.profiles(item)?,
+                "scopes" => scopes = self.scopes(item)?,
+                other => {
+                    return Err(match refused_top_level(other) {
+                        Some(reason) => self.refused("the top level", other, reason),
+                        None => self.unknown("the top level", other),
+                    });
+                }
+            }
+        }
+        let project = project.ok_or_else(|| {
+            self.invalid(
+                "the top level",
+                "[project] is missing; it names the project and the revision",
+            )
+        })?;
+        Ok(DeclarationFile {
+            file: self.file.to_owned(),
+            project,
+            users,
+            storage,
+            rotation,
+            profiles,
+            scopes,
+        })
+    }
+
+    fn project(&self, item: &Item) -> Result<Project> {
+        const AT: &str = "[project]";
+        let table = self.table(item, AT)?;
+        let mut name = None;
+        let mut revision = None;
+        let mut extends = Vec::new();
+        let mut resolver = Resolver::default();
+        let mut require_reason = Level::Never;
+        for (key, item) in table.iter() {
+            match key {
+                "name" => name = Some(self.string(item, AT, key)?),
+                "revision" => revision = Some(self.string(item, AT, key)?),
+                "extends" => extends = self.strings(item, AT, key)?,
+                "resolver" => {
+                    resolver = match self.string(item, AT, key)?.as_str() {
+                        "rust" => Resolver::Rust,
+                        "nix" => Resolver::Nix,
+                        _ => {
+                            return Err(
+                                self.invalid(AT, "`resolver` is neither \"rust\" nor \"nix\"")
+                            );
+                        }
+                    };
+                }
+                "require_reason" => {
+                    require_reason = match (item.as_bool(), item.as_str()) {
+                        (Some(true), _) => Level::Always,
+                        (Some(false), _) => Level::Never,
+                        (_, Some("agents")) => Level::Agents,
+                        _ => {
+                            return Err(self
+                                .invalid(AT, "`require_reason` is not true, false or \"agents\""));
+                        }
+                    };
+                }
+                other => return Err(self.unknown(AT, other)),
+            }
+        }
+        let name = name.ok_or_else(|| self.invalid(AT, "`name` is missing"))?;
+        let revision = revision.ok_or_else(|| self.invalid(AT, "`revision` is missing"))?;
+        if revision != REVISION {
+            return Err(self.invalid(
+                AT,
+                format!("`revision` is not \"{REVISION}\", the one revision this version reads"),
+            ));
+        }
+        Ok(Project {
+            name,
+            revision,
+            extends,
+            resolver,
+            require_reason,
+        })
+    }
+
+    fn users(&self, item: &Item) -> Result<BTreeMap<String, User>> {
+        let table = self.table(item, "[users]")?;
+        let mut users = BTreeMap::new();
+        for (name, item) in table.iter() {
+            self.name(name, "[users]", "the user name")?;
+            let at = format!("[users.{name}]");
+            let fields = self.table(item, &at)?;
+            let mut user = User::default();
+            for (key, item) in fields.iter() {
+                match key {
+                    "recipient" => user.recipient = Some(self.string(item, &at, key)?),
+                    "recipient_note" => user.recipient_note = Some(self.string(item, &at, key)?),
+                    "recovery_recipients" => user.recovery = self.recovery(item, &at)?,
+                    "escrowed_to" | "managed_by" => return Err(self.refused(&at, key, NIX_ESCROW)),
+                    "carries" | "private" | "shared_with" => {
+                        return Err(self.refused(&at, key, NIX_CUSTODY));
+                    }
+                    "per_host" | "per_tag" => return Err(self.refused(&at, key, NIX_HOSTS)),
+                    other => return Err(self.unknown(&at, other)),
+                }
+            }
+            users.insert(name.to_owned(), user);
+        }
+        Ok(users)
+    }
+
+    fn recovery(&self, item: &Item, user: &str) -> Result<BTreeMap<String, Recovery>> {
+        let at = format!("{user} recovery_recipients");
+        let table = self.table(item, &at)?;
+        let mut recovery = BTreeMap::new();
+        for (anchor, item) in table.iter() {
+            self.name(anchor, &at, "the recovery anchor")?;
+            let here = format!("{at}.{anchor}");
+            let fields = self.table(item, &here)?;
+            let mut key = None;
+            let mut note = None;
+            for (field, item) in fields.iter() {
+                match field {
+                    "key" => key = Some(self.string(item, &here, field)?),
+                    "note" => note = Some(self.string(item, &here, field)?),
+                    other => return Err(self.unknown(&here, other)),
+                }
+            }
+            let key = key.ok_or_else(|| self.invalid(&here, "`key` is missing"))?;
+            recovery.insert(anchor.to_owned(), Recovery { key, note });
+        }
+        Ok(recovery)
+    }
+
+    fn storage(&self, item: &Item) -> Result<Storage> {
+        const AT: &str = "[storage]";
+        let table = self.table(item, AT)?;
+        let mut storage = Storage::default();
+        for (key, item) in table.iter() {
+            let value = Some(self.string(item, AT, key)?);
+            match key {
+                "encrypted" => storage.encrypted = value,
+                "plaintext_outputs" => storage.plaintext_outputs = value,
+                "generator_records" => storage.generator_records = value,
+                other => return Err(self.unknown(AT, other)),
+            }
+        }
+        Ok(storage)
+    }
+
+    fn rotation(&self, item: &Item) -> Result<BTreeMap<String, String>> {
+        let table = self.table(item, "[rotation]")?;
+        let mut rotation = BTreeMap::new();
+        for (policy, item) in table.iter() {
+            let at = format!("[rotation.{policy}]");
+            let fields = self.table(item, &at)?;
+            let mut every = None;
+            for (key, item) in fields.iter() {
+                match key {
+                    "every" => every = Some(self.string(item, &at, key)?),
+                    other => return Err(self.unknown(&at, other)),
+                }
+            }
+            let every = every.ok_or_else(|| self.invalid(&at, "`every` is missing"))?;
+            if super::resolve::interval_seconds(&every).is_none() {
+                return Err(self.invalid(
+                    &at,
+                    "`every` is not a positive whole number of hours, days or weeks: <n>h, <n>d or <n>w",
+                ));
+            }
+            rotation.insert(policy.to_owned(), every);
+        }
+        Ok(rotation)
+    }
+
+    fn scopes(&self, item: &Item) -> Result<BTreeMap<String, Vec<String>>> {
+        let table = self.table(item, "[scopes]")?;
+        let mut scopes = BTreeMap::new();
+        for (scope, item) in table.iter() {
+            self.name(scope, "[scopes]", "the scope name")?;
+            let at = format!("[scopes.{scope}]");
+            let fields = self.table(item, &at)?;
+            let mut secrets = None;
+            for (key, item) in fields.iter() {
+                match key {
+                    "secrets" => secrets = Some(self.strings(item, &at, key)?),
+                    other => return Err(self.unknown(&at, other)),
+                }
+            }
+            let written = secrets.ok_or_else(|| self.invalid(&at, "`secrets` is missing"))?;
+            if written.is_empty() {
+                return Err(
+                    self.invalid(&at, "`secrets` is empty; a scope names at least one secret")
+                );
+            }
+            let mut entries: Vec<String> = Vec::new();
+            for key in &written {
+                let entry = names::entry_of(key).ok_or_else(|| {
+                    self.invalid(
+                        &at,
+                        format!("`{key}` in `secrets` is not a declaration key"),
+                    )
+                })?;
+                if entries.contains(&entry) {
+                    return Err(self.invalid(&at, format!("`secrets` names `{key}` twice")));
+                }
+                entries.push(entry);
+            }
+            scopes.insert(scope.to_owned(), entries);
+        }
+        Ok(scopes)
+    }
+
+    fn profiles(&self, item: &Item) -> Result<BTreeMap<String, Profile>> {
+        let table = self.table(item, "[profiles]")?;
+        let mut profiles = BTreeMap::new();
+        for (name, item) in table.iter() {
+            self.name(name, "[profiles]", "the profile name")?;
+            let at = format!("[profiles.{name}]");
+            let fields = self.table(item, &at)?;
+            let mut profile = Profile::default();
+            let mut keys: BTreeMap<String, String> = BTreeMap::new();
+            for (key, item) in fields.iter() {
+                if key == "defaults" {
+                    profile.defaults =
+                        self.defaults(item, &format!("[profiles.{name}.defaults]"))?;
+                    continue;
+                }
+                let (entry, derived) = names::of_key(key).ok_or_else(|| {
+                    self.invalid(
+                        &at,
+                        format!(
+                            "`{key}` is neither [A-Z][A-Z0-9_]* nor {} without `--` or a trailing `-`",
+                            names::NAME_PATTERN
+                        ),
+                    )
+                })?;
+                if let Some(first) = keys.insert(entry.clone(), key.to_owned()) {
+                    return Err(Error::DeclarationNameCollision {
+                        at: format!("{}: {at}", self.file),
+                        first,
+                        second: key.to_owned(),
+                        what: "entry name",
+                        name: entry,
+                    });
+                }
+                let mut declaration =
+                    self.declaration(item, &format!("[profiles.{name}.{key}]"))?;
+                key.clone_into(&mut declaration.key);
+                declaration.derived_variable = derived;
+                profile.declarations.insert(entry, declaration);
+            }
+            profiles.insert(name.to_owned(), profile);
+        }
+        Ok(profiles)
+    }
+
+    fn defaults(&self, item: &Item, at: &str) -> Result<Defaults> {
+        let table = self.table(item, at)?;
+        let mut defaults = Defaults::default();
+        for (key, item) in table.iter() {
+            match key {
+                "inherit" => defaults.inherit = Some(self.flag(item, at, key)?),
+                "required" => defaults.required = Some(self.flag(item, at, key)?),
+                "default" => defaults.default = Some(self.string(item, at, key)?),
+                "providers" => return Err(self.refused(at, key, PROVIDERS)),
+                other => return Err(self.unknown(at, other)),
+            }
+        }
+        Ok(defaults)
+    }
+
+    fn required(&self, item: &Item, at: &str) -> Result<Required> {
+        if let Some(flag) = item.as_bool() {
+            return Ok(Required::Flag(flag));
+        }
+        let table = item.as_table_like().ok_or_else(|| {
+            self.invalid(
+                at,
+                "`required` is neither true, false nor a table of presence groups",
+            )
+        })?;
+        let mut at_least_one = Vec::new();
+        let mut exactly_one = Vec::new();
+        for (key, item) in table.iter() {
+            let groups = self.one_or_many(item, at, key)?;
+            for group in &groups {
+                self.name(group, at, "the presence group")?;
+            }
+            match key {
+                "at_least_one" => at_least_one = groups,
+                "exactly_one" => exactly_one = groups,
+                other => return Err(self.unknown(at, &format!("required.{other}"))),
+            }
+        }
+        if at_least_one.is_empty() && exactly_one.is_empty() {
+            return Err(self.invalid(at, "`required` names no presence group"));
+        }
+        at_least_one.sort();
+        at_least_one.dedup();
+        exactly_one.sort();
+        exactly_one.dedup();
+        Ok(Required::Groups {
+            at_least_one,
+            exactly_one,
+        })
+    }
+
+    fn extract(&self, item: &Item, at: &str) -> Result<Extract> {
+        let table = item
+            .as_table_like()
+            .ok_or_else(|| self.invalid(at, "`extract` is not a table"))?;
+        let mut format = None;
+        let mut pointer = None;
+        for (key, item) in table.iter() {
+            match key {
+                "format" => format = Some(self.string(item, at, "extract.format")?),
+                "pointer" => pointer = Some(self.string(item, at, "extract.pointer")?),
+                other => return Err(self.unknown(at, &format!("extract.{other}"))),
+            }
+        }
+        let format = format.ok_or_else(|| self.invalid(at, "`extract.format` is missing"))?;
+        let pointer = pointer.ok_or_else(|| self.invalid(at, "`extract.pointer` is missing"))?;
+        match format.as_str() {
+            "json" if json_pointer(&pointer) => {}
+            "ini" if ini_pointer(&pointer) => {}
+            "json" | "ini" => {
+                return Err(
+                    self.invalid(at, format!("`extract.pointer` is not a {format} pointer"))
+                );
+            }
+            _ => return Err(self.invalid(at, "`extract.format` is neither \"json\" nor \"ini\"")),
+        }
+        Ok(Extract {
+            format,
+            pointer,
+            from: None,
+        })
+    }
+
+    fn declaration(&self, item: &Item, at: &str) -> Result<Declaration> {
+        let table = self.table(item, at)?;
+        let mut declaration = Declaration::default();
+        let mut from = None;
+        for (key, item) in table.iter() {
+            if key == "from" {
+                from = Some(self.string(item, at, key)?);
+            } else if !self.custody_field(&mut declaration, key, item, at)? {
+                self.declaration_field(&mut declaration, key, item, at)?;
+            }
+        }
+        if let Some(source) = from {
+            let extract = declaration
+                .extract
+                .as_mut()
+                .ok_or_else(|| self.refused(at, "from", NO_CONVERSION))?;
+            extract.from = Some(names::entry_of(&source).ok_or_else(|| {
+                self.invalid(
+                    at,
+                    format!("`from` names `{source}`, which is not a declaration key"),
+                )
+            })?);
+        }
+        if let Some(text) = &declaration.composed {
+            super::composed::parse(text)
+                .map_err(|rule| self.invalid(at, format!("`composed` {rule}")))?;
+        }
+        Ok(declaration)
+    }
+
+    /// Read one of the fields that decide custody and placement, returning
+    /// whether `key` was one.
+    fn custody_field(
+        &self,
+        declaration: &mut Declaration,
+        key: &str,
+        item: &Item,
+        at: &str,
+    ) -> Result<bool> {
+        match key {
+            "held_by" => declaration.held_by = Some(self.string(item, at, key)?),
+            "shared_with" => declaration.shared_with = Some(self.strings(item, at, key)?),
+            "carried_by" => declaration.carried_by = Some(self.strings(item, at, key)?),
+            "shared" => declaration.shared = Some(self.flag(item, at, key)?),
+            "sops_key" => declaration.sops_key = Some(self.string(item, at, key)?),
+            "rotation" => declaration.rotation = Some(self.string(item, at, key)?),
+            "mode" => declaration.mode = Some(self.string(item, at, key)?),
+            "owner" => declaration.owner = Some(self.string(item, at, key)?),
+            "group" => declaration.group = Some(self.string(item, at, key)?),
+            "needed_for_users" => declaration.needed_for_users = Some(self.flag(item, at, key)?),
+            "restart_units" => declaration.restart_units = Some(self.strings(item, at, key)?),
+            "reload_units" => declaration.reload_units = Some(self.strings(item, at, key)?),
+            _ => return Ok(false),
+        }
+        Ok(true)
+    }
+
+    /// Read one of the remaining declaration fields, refusing what is not one.
+    fn declaration_field(
+        &self,
+        declaration: &mut Declaration,
+        key: &str,
+        item: &Item,
+        at: &str,
+    ) -> Result<()> {
+        {
+            match key {
+                "variable" => {
+                    let variable = self.string(item, at, key)?;
+                    if !names::is_variable(&variable) {
+                        return Err(self.invalid(at, "`variable` is not [A-Za-z_][A-Za-z0-9_]*"));
+                    }
+                    declaration.variable = Some(variable);
+                }
+                "description" => declaration.description = Some(self.string(item, at, key)?),
+                "required" => declaration.required = Some(self.required(item, at)?),
+                "default" => declaration.default = Some(self.string(item, at, key)?),
+                "type" => {
+                    let kind = self.string(item, at, key)?;
+                    if CONVERSION_TYPES.contains(&kind.as_str()) {
+                        return Err(self.refused(at, key, NO_CONVERSION));
+                    }
+                    if TypedKind::from_name(&kind).is_none() {
+                        return Err(self.invalid(at, "`type` is not a secret type safix knows"));
+                    }
+                    declaration.kind = Some(kind);
+                }
+                "generate" => declaration.generate = self.generate(item, at)?,
+                "as_path" => declaration.as_path = Some(self.flag(item, at, key)?),
+                "composed" => declaration.composed = Some(self.string(item, at, key)?),
+                "encoding" => {
+                    let encoding = self.string(item, at, key)?;
+                    if !ENCODINGS.contains(&encoding.as_str()) {
+                        return Err(self.invalid(at, "`encoding` is not base64, base64url or hex"));
+                    }
+                    declaration.encoding = Some(encoding);
+                }
+                "extract" => declaration.extract = Some(self.extract(item, at)?),
+                "format" => {
+                    let format = self.string(item, at, key)?;
+                    if format == "pem" || format == "der" {
+                        return Err(self.refused(at, key, NO_CONVERSION));
+                    }
+                    if !FORMATS.contains(&format.as_str()) {
+                        return Err(self.invalid(
+                            at,
+                            "`format` is not yaml, json, dotenv, ini, binary or age",
+                        ));
+                    }
+                    declaration.format = Some(format);
+                }
+                "providers" | "ref" | "refs" => return Err(self.refused(at, key, PROVIDERS)),
+                "prompt" => return Err(self.refused(at, key, NO_PROMPT)),
+                "credentials" => return Err(self.refused(at, key, NO_CONVERSION)),
+                "path" => return Err(self.refused(at, key, NO_PATH)),
+                "generator" => return Err(self.refused(at, key, NO_SCRIPT)),
+                other => return Err(self.unknown(at, other)),
+            }
+        }
+        Ok(())
+    }
+
+    /// `generate`: `false` for none, `true` for the type's defaults, or a table
+    /// of the type's options beside the keys safix reads itself.
+    fn generate(&self, item: &Item, at: &str) -> Result<Option<Generate>> {
+        match item.as_bool() {
+            Some(false) => return Ok(None),
+            Some(true) => return Ok(Some(Generate::default())),
+            None => {}
+        }
+        let table = item
+            .as_table_like()
+            .ok_or_else(|| self.invalid(at, "`generate` is neither true, false nor a table"))?;
+        let mut generate = Generate {
+            table: true,
+            ..Generate::default()
+        };
+        for (key, item) in table.iter() {
+            match key {
+                "files" => generate.files = self.generate_files(item, at)?,
+                "runtime_inputs" => {
+                    generate.runtime_inputs =
+                        Some(self.strings(item, at, "generate.runtime_inputs")?);
+                }
+                "network" => generate.network = Some(self.flag(item, at, "generate.network")?),
+                "script" | "prompts" | "dependencies" | "validation" => {
+                    return Err(self.refused(at, &format!("generate.{key}"), NO_SCRIPT));
+                }
+                option => {
+                    let value = option_value(item).ok_or_else(|| {
+                        self.invalid(
+                            at,
+                            format!(
+                                "`generate.{option}` is not a string, a whole number, true or false, or an array of strings"
+                            ),
+                        )
+                    })?;
+                    generate.options.insert(option.to_owned(), value);
+                }
+            }
+        }
+        Ok(Some(generate))
+    }
+
+    /// `generate.files`: declaration keys to the output each receives.
+    fn generate_files(&self, item: &Item, at: &str) -> Result<BTreeMap<String, GenerateFile>> {
+        let table = item
+            .as_table_like()
+            .ok_or_else(|| self.invalid(at, "`generate.files` is not a table"))?;
+        let mut files: BTreeMap<String, GenerateFile> = BTreeMap::new();
+        for (key, item) in table.iter() {
+            let entry = names::entry_of(key).ok_or_else(|| {
+                self.invalid(
+                    at,
+                    format!("`generate.files` names `{key}`, which is not a declaration key"),
+                )
+            })?;
+            let here = format!("generate.files.{key}");
+            let fields = item
+                .as_table_like()
+                .ok_or_else(|| self.invalid(at, format!("`{here}` is not a table")))?;
+            let mut file = GenerateFile {
+                key: key.to_owned(),
+                output: None,
+                secret: None,
+            };
+            for (field, item) in fields.iter() {
+                match field {
+                    "output" => {
+                        file.output = Some(self.string(item, at, &format!("{here}.output"))?);
+                    }
+                    "secret" => {
+                        file.secret = Some(self.flag(item, at, &format!("{here}.secret"))?);
+                    }
+                    other => return Err(self.unknown(at, &format!("{here}.{other}"))),
+                }
+            }
+            if let Some(first) = files.insert(entry, file) {
+                return Err(self.invalid(
+                    at,
+                    format!(
+                        "`generate.files` names `{}` and `{key}`, which reach one entry",
+                        first.key
+                    ),
+                ));
+            }
+        }
+        Ok(files)
+    }
+}
+
+/// One option value, or `None` for a kind no option takes.
+fn option_value(item: &Item) -> Option<OptionValue> {
+    if let Some(flag) = item.as_bool() {
+        return Some(OptionValue::Bool(flag));
+    }
+    if let Some(number) = item.as_integer() {
+        return Some(OptionValue::Int(number));
+    }
+    if let Some(text) = item.as_str() {
+        return Some(OptionValue::Str(text.to_owned()));
+    }
+    let array = item.as_array()?;
+    array
+        .iter()
+        .map(|value| value.as_str().map(str::to_owned))
+        .collect::<Option<Vec<String>>>()
+        .map(OptionValue::List)
+}
+
+/// Whether `pointer` is a JSON pointer: empty, or `/`-separated tokens whose
+/// every `~` is followed by `0` or `1`.
+pub(crate) fn json_pointer(pointer: &str) -> bool {
+    (pointer.is_empty() || pointer.starts_with('/'))
+        && pointer
+            .split('~')
+            .skip(1)
+            .all(|after| after.starts_with('0') || after.starts_with('1'))
+}
+
+/// Whether `pointer` names an INI key: `/key` or `/section/key`.
+pub(crate) fn ini_pointer(pointer: &str) -> bool {
+    pointer.strip_prefix('/').is_some_and(|rest| {
+        let parts: Vec<&str> = rest.split('/').collect();
+        (1..=2).contains(&parts.len()) && parts.iter().all(|part| !part.is_empty())
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn refusal(text: &str) -> Error {
+        parse_named(text, "safix.toml").unwrap_err()
+    }
+
+    const HEAD: &str = "[project]\nname = \"demo\"\nrevision = \"1.0\"\n";
+
+    #[test]
+    fn a_minimal_file_reads() {
+        let file = parse_named(
+            &format!("{HEAD}[profiles.default]\nAPI_TOKEN = {{}}\n"),
+            "safix.toml",
+        )
+        .unwrap();
+        assert!(
+            file.profiles
+                .get("default")
+                .unwrap()
+                .declarations
+                .contains_key("api_token")
+        );
+    }
+
+    #[test]
+    fn a_provider_field_is_refused_by_name() {
+        let error = refusal(&format!(
+            "{HEAD}[profiles.default]\nAPI_TOKEN = {{ providers = [\"env\"] }}\n"
+        ));
+        assert_eq!(error.code().as_str(), "safix::declaration_field_refused");
+        assert!(error.to_string().contains("`providers`"));
+    }
+
+    #[test]
+    fn a_mistyped_default_is_refused_without_being_quoted() {
+        let error = refusal(&format!(
+            "{HEAD}[profiles.default]\nAPI_TOKEN = {{ default = 987654321 }}\n"
+        ));
+        assert_eq!(error.code().as_str(), "safix::declaration_invalid");
+        assert!(!error.to_string().contains("987654321"));
+    }
+
+    #[test]
+    fn a_syntax_error_names_its_position_and_not_its_line() {
+        let error = refusal(&format!(
+            "{HEAD}[profiles.default]\nAPI_TOKEN = {{ default = \"s3cret\" \n"
+        ));
+        assert_eq!(error.code().as_str(), "safix::declaration_file_unparsable");
+        assert!(!error.to_string().contains("s3cret"), "{error}");
+    }
+
+    #[test]
+    fn two_forms_of_one_name_collide() {
+        let error = refusal(&format!(
+            "{HEAD}[profiles.default]\nDB_URL = {{}}\ndb_url = {{}}\n"
+        ));
+        assert_eq!(error.code().as_str(), "safix::declaration_name_collision");
+    }
+
+    #[test]
+    fn pointers_are_judged_by_their_format() {
+        assert!(json_pointer(""));
+        assert!(json_pointer("/a/b~1c"));
+        assert!(!json_pointer("a"));
+        assert!(!json_pointer("/a~2"));
+        assert!(ini_pointer("/key"));
+        assert!(ini_pointer("/section/key"));
+        assert!(!ini_pointer("/a/b/c"));
+        assert!(!ini_pointer(""));
+    }
+
+    type Row = (String, &'static str, &'static str);
+
+    /// Every row of the refusal table: the text, the field it names, and the
+    /// reason it gives.
+    fn refused_rows() -> impl Iterator<Item = Row> {
+        provider_rows()
+            .into_iter()
+            .chain(nix_rows())
+            .chain(entry_rows())
+    }
+
+    /// Fields naming a provider, which safix, being the store, refuses.
+    fn provider_rows() -> [Row; 6] {
+        [
+            (
+                "[providers]\nenv = \"env://\"\n".into(),
+                "providers",
+                PROVIDERS,
+            ),
+            (
+                "[defaults]\nprovider = \"env\"\n".into(),
+                "defaults",
+                PROVIDERS,
+            ),
+            (
+                "[profiles.default.defaults]\nproviders = [\"env\"]\n".into(),
+                "providers",
+                PROVIDERS,
+            ),
+            (
+                "[profiles.default]\nA = { providers = [\"env\"] }\n".into(),
+                "providers",
+                PROVIDERS,
+            ),
+            (
+                "[profiles.default]\nA = { ref = \"x\" }\n".into(),
+                "ref",
+                PROVIDERS,
+            ),
+            (
+                "[profiles.default]\nA = { refs = [\"x\"] }\n".into(),
+                "refs",
+                PROVIDERS,
+            ),
+        ]
+    }
+
+    /// Fields a `safix.toml` leaves to the nix declaration.
+    fn nix_rows() -> [Row; 11] {
+        let user = "[users.alice]\nrecipient = \"age1x\"\n";
+        [
+            ("[machines.web]\n".into(), "machines", NIX_SUBJECTS),
+            (
+                "[organizations.acme]\n".into(),
+                "organizations",
+                NIX_SUBJECTS,
+            ),
+            ("[vault]\n".into(), "vault", NIX_ONLY),
+            ("[bitwarden]\n".into(), "bitwarden", NIX_ONLY),
+            (
+                format!("onboarding_hook = \"x\"\n{user}"),
+                "onboarding_hook",
+                NIX_ONLY,
+            ),
+            (
+                format!("extra_governed_files = []\n{user}"),
+                "extra_governed_files",
+                NIX_ONLY,
+            ),
+            (
+                format!("{user}escrowed_to = [\"acme\"]\n"),
+                "escrowed_to",
+                NIX_ESCROW,
+            ),
+            (
+                format!("{user}managed_by = [\"acme\"]\n"),
+                "managed_by",
+                NIX_ESCROW,
+            ),
+            (format!("{user}carries = [\"a\"]\n"), "carries", NIX_CUSTODY),
+            (
+                format!("{user}shared_with = {{}}\n"),
+                "shared_with",
+                NIX_CUSTODY,
+            ),
+            (format!("{user}per_host = {{}}\n"), "per_host", NIX_HOSTS),
+        ]
+    }
+
+    /// Entry fields a `safix.toml` refuses.
+    fn entry_rows() -> [Row; 7] {
+        [
+            (
+                "[profiles.default]\nA = { prompt = \"value?\" }\n".into(),
+                "prompt",
+                NO_PROMPT,
+            ),
+            (
+                "[profiles.default]\nA = { credentials = {} }\n".into(),
+                "credentials",
+                NO_CONVERSION,
+            ),
+            (
+                "[profiles.default]\nA = { path = \"/run/a\" }\n".into(),
+                "path",
+                NO_PATH,
+            ),
+            (
+                "[profiles.default]\nA = { generator = \"x\" }\n".into(),
+                "generator",
+                NO_SCRIPT,
+            ),
+            (
+                "[profiles.default]\nA = { type = \"password\", generate = { script = \"x\" } }\n"
+                    .into(),
+                "generate.script",
+                NO_SCRIPT,
+            ),
+            (
+                "[profiles.default]\nA = { format = \"pem\" }\n".into(),
+                "format",
+                NO_CONVERSION,
+            ),
+            (
+                "[profiles.default]\nA = {}\nB = { from = \"A\" }\n".into(),
+                "from",
+                NO_CONVERSION,
+            ),
+        ]
+    }
+
+    #[test]
+    fn every_refused_field_is_refused_by_name_with_its_reason() {
+        for (body, field, reason) in refused_rows() {
+            // A top-level key has to precede every table header to be one.
+            let text = if body.starts_with('[') {
+                format!("{HEAD}{body}")
+            } else {
+                format!("{body}{HEAD}")
+            };
+            let error = refusal(&text);
+            assert_eq!(
+                error.code().as_str(),
+                "safix::declaration_field_refused",
+                "{body}: {error}"
+            );
+            let rendered = error.to_string();
+            assert!(
+                rendered.contains(&format!("`{field}`")),
+                "{body}: {rendered}"
+            );
+            assert!(rendered.contains(reason), "{body}: {rendered}");
+        }
+    }
+
+    #[test]
+    fn an_unknown_field_and_a_later_revision_are_invalid() {
+        for body in [
+            "[profiles.default]\nA = { colour = \"red\" }\n",
+            "[profiles.default]\nA = {}\n[project.extra]\n",
+        ] {
+            let error = refusal(&format!("{HEAD}{body}"));
+            assert_eq!(
+                error.code().as_str(),
+                "safix::declaration_invalid",
+                "{body}: {error}"
+            );
+        }
+        let error = refusal("[project]\nname = \"demo\"\nrevision = \"2.0\"\n");
+        assert_eq!(
+            error.code().as_str(),
+            "safix::declaration_invalid",
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn variable_overrides_the_derived_one() {
+        let file = parse_named(
+            &format!("{HEAD}[profiles.default]\ndb-url = {{ variable = \"PGURL\" }}\n"),
+            "safix.toml",
+        )
+        .unwrap();
+        let declaration = file
+            .profiles
+            .get("default")
+            .and_then(|profile| profile.declarations.get("db-url"))
+            .unwrap();
+        assert_eq!(declaration.variable.as_deref(), Some("PGURL"));
+    }
+
+    #[test]
+    fn two_keys_of_one_variable_collide() {
+        let file = parse_named(
+            &format!(
+                "{HEAD}[users.alice]\nrecipient = \"age1x\"\n[profiles.default]\napi-token = {{}}\nAPI_TOKEN = {{}}\n"
+            ),
+            "safix.toml",
+        )
+        .unwrap();
+        let error = super::super::merge::Declarations::from_file(file).unwrap_err();
+        assert_eq!(error.code().as_str(), "safix::declaration_name_collision");
+    }
+
+    #[test]
+    fn a_profile_name_outside_the_alphabet_is_refused() {
+        let error = refusal(&format!("{HEAD}[profiles.Prod]\nA = {{}}\n"));
+        assert_eq!(error.code().as_str(), "safix::declaration_invalid");
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn accepted_keys_name_distinct_entries_and_variables(
+            first in "([A-Z][A-Z0-9_]{0,5})|([a-z0-9][a-z0-9_-]{0,5})",
+            second in "([A-Z][A-Z0-9_]{0,5})|([a-z0-9][a-z0-9_-]{0,5})",
+        ) {
+            proptest::prop_assume!(first != second);
+            proptest::prop_assume!(super::super::names::of_key(&first).is_some());
+            proptest::prop_assume!(super::super::names::of_key(&second).is_some());
+            let text = format!(
+                "{HEAD}[users.alice]\nrecipient = \"age1x\"\n[profiles.default]\n{first:?} = {{}}\n{second:?} = {{}}\n"
+            );
+            if let Ok(file) = parse_named(&text, "safix.toml")
+                && super::super::merge::Declarations::from_file(file.clone()).is_ok()
+            {
+                let profile = file.profiles.get("default").unwrap();
+                let entries: Vec<&String> = profile.declarations.keys().collect();
+                proptest::prop_assert_eq!(entries.len(), 2);
+                for entry in entries {
+                    proptest::prop_assert!(super::super::names::is_name(entry), "{}", entry);
+                }
+                let variables: std::collections::BTreeSet<&str> =
+                    profile
+                    .declarations
+                    .values()
+                    .map(|declaration| declaration.variable.as_deref().unwrap_or(&declaration.derived_variable))
+                    .collect();
+                proptest::prop_assert_eq!(variables.len(), 2);
+            }
+        }
+    }
+}

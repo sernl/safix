@@ -29,6 +29,27 @@
     # evaluation rather than the module evaluated on its own.
     home-manager.url = "github:nix-community/home-manager";
     home-manager.inputs.nixpkgs.follows = "nixpkgs";
+
+    # A check dependency only, and no output references it. The darwin module
+    # is held by evaluating a real nix-darwin system: its activation script is
+    # a fixed sequence of fragments defined in nix-darwin's own
+    # `activation-scripts.nix`, so where safix's installer lands in that
+    # sequence, and what launchd daemon it declares, can only be read off a
+    # real evaluation rather than off the module evaluated on its own. The
+    # evaluation forces no darwin build, so the checks run on every system.
+    # nix-darwin refuses to evaluate against a nixpkgs of another release, so
+    # this names the release branch matching the pinned nixpkgs; a lock update
+    # that moves nixpkgs to the next release reddens the darwin checks with
+    # nix-darwin's own mismatch message until this branch moves with it.
+    nix-darwin.url = "github:nix-darwin/nix-darwin/nix-darwin-26.11";
+    nix-darwin.inputs.nixpkgs.follows = "nixpkgs";
+
+    # A check dependency only, and no output references it. secretspec's IPC
+    # conformance runner is not in its nixpkgs package, so it is built from the
+    # source of the release the pinned nixpkgs packages; the check that runs it
+    # refuses a tag whose version differs from `pkgs.secretspec.version`.
+    secretspec-src.url = "github:cachix/secretspec/v0.21.1";
+    secretspec-src.flake = false;
   };
 
   outputs =
@@ -71,6 +92,13 @@
         ];
       };
 
+      darwinModule = {
+        imports = [
+          ./modules/consume/darwin.nix
+          installerPackageDefaults
+        ];
+      };
+
       nixosModule = {
         imports = [
           ./modules/consume/nixos.nix
@@ -93,6 +121,7 @@
       ];
 
       imports = [
+        ./modules/flake/checks/access-log.nix
         ./modules/flake/checks/bitwarden.nix
         ./modules/flake/checks/bridge.nix
         ./modules/flake/checks/bridge-sync.nix
@@ -100,16 +129,20 @@
         ./modules/flake/checks/consume-namespace.nix
         ./modules/flake/checks/consumption.nix
         ./modules/flake/checks/custody.nix
+        ./modules/flake/checks/darwin.nix
+        ./modules/flake/checks/declaration-file.nix
         ./modules/flake/checks/entrypoints.nix
         ./modules/flake/checks/envelope.nix
         ./modules/flake/checks/examples.nix
         ./modules/flake/checks/examples-profiles.nix
         ./modules/flake/checks/examples-quickstart.nix
+        ./modules/flake/checks/examples-tutorial.nix
         ./modules/flake/checks/exported.nix
         ./modules/flake/checks/gate-guard.nix
         ./modules/flake/checks/generators.nix
         ./modules/flake/checks/installer-vm.nix
         ./modules/flake/checks/installer.nix
+        ./modules/flake/checks/json.nix
         ./modules/flake/checks/keepassxc.nix
         ./modules/flake/checks/materialization.nix
         ./modules/flake/checks/namespace.nix
@@ -117,14 +150,20 @@
         ./modules/flake/checks/pass.nix
         ./modules/flake/checks/policy.nix
         ./modules/flake/checks/portability.nix
+        ./modules/flake/checks/process-delivery.nix
+        ./modules/flake/checks/secretspec-provider.nix
+        ./modules/flake/checks/import.nix
         ./modules/flake/checks/readme-snippets.nix
         ./modules/flake/checks/reserved-words.nix
         ./modules/flake/checks/single-runtime.nix
         ./modules/flake/checks/storage.nix
         ./modules/flake/checks/subjects.nix
+        ./modules/flake/checks/typed-generators.nix
+        ./modules/flake/checks/typed-generator-tools.nix
         ./modules/flake/checks/vault-projection.nix
         ./modules/flake/checks/vault.nix
         ./modules/flake/devshell.nix
+        ./modules/flake/fuzz.nix
         ./modules/flake/lib.nix
         ./modules/flake/rust.nix
         ./modules/flake/safix
@@ -161,6 +200,14 @@
         nixosModules = {
           safix = nixosModule;
           default = nixosModule;
+        };
+
+        # The system scope on nix-darwin: one value under both names, as for
+        # the other two scopes. The darwin store is weaker than the linux one
+        # and the module documents how; see `modules/consume/darwin.nix`.
+        darwinModules = {
+          safix = darwinModule;
+          default = darwinModule;
         };
       };
     };

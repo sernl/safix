@@ -12,7 +12,7 @@
 //! What it cannot establish is that those arguments mean to a real clan what
 //! this runtime thinks they mean. That was established separately, by driving
 //! the real clan CLI over a miniature clan built with it; the findings are
-//! recorded in `openspec/changes/clan-bridge/design.md`, and the stub's
+//! recorded in `openspec/changes/archive/2026-08-17-clan-bridge/design.md`, and the stub's
 //! behaviour is written against them rather than against a reading of the source
 //! alone.
 

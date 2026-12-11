@@ -69,6 +69,10 @@ pub struct Options {
     pub trust_declared_recipients: bool,
     /// How long the generator may say nothing before the run gives up.
     pub idle_limit: Duration,
+    /// The program that runs each card tool as the leader of a session whose
+    /// terminal is the wrapper's. `None` refuses every drive of a card tool,
+    /// rather than spawning one into the operator's session.
+    pub session_leader: Option<pty::SessionLeader>,
 }
 
 impl Default for Options {
@@ -83,6 +87,7 @@ impl Default for Options {
             allow_disk_staging: false,
             trust_declared_recipients: false,
             idle_limit: pty::DEFAULT_IDLE_LIMIT,
+            session_leader: None,
         }
     }
 }
@@ -143,6 +148,13 @@ pub fn run(
     user: &str,
     options: &Options,
 ) -> Result<Run> {
+    workspace.require_nix(
+        "enroll",
+        "it writes the enrolled key into nix declarations, and these are a declaration file",
+        format!(
+            "\n\nRecord the card's recipient by hand in safix.toml instead, under\n[users.{user}.recovery_recipients.<anchor>]"
+        ),
+    )?;
     if !terminal_present() {
         return Err(Error::NoTerminal);
     }
@@ -156,6 +168,7 @@ pub fn run(
     // out-of-scope run that had got that far would have changed something
     // irreversible while refusing to change anything reversible.
     workspace.require_user(user)?;
+    workspace.refuse_unwalkable_storage()?;
     let scope = delegation::over_person(workspace, user)?;
     scope.announce(progress);
     let before = recipients_before(workspace, options.trust_declared_recipients)?;
@@ -166,7 +179,7 @@ pub fn run(
         );
     }
 
-    let ykman = card::Ykman::from_environment();
+    let ykman = card::Ykman::from_environment().led_by(options.session_leader.clone());
     let mut ceremony = Ceremony {
         workspace: reload(workspace),
         progress,
@@ -298,7 +311,13 @@ impl Ceremony<'_> {
                 self.serial, self.user
             ),
         );
-        identity::generate(&request, pin, self.progress, self.options.idle_limit)
+        identity::generate(
+            &request,
+            pin,
+            self.progress,
+            self.options.session_leader.as_ref(),
+            self.options.idle_limit,
+        )
     }
 
     /// The block onto the end of the identity file sops already reads.
@@ -354,7 +373,7 @@ impl Ceremony<'_> {
             .collect();
         crate::set::refuse_bad_repository_state(&self.workspace, &touches)?;
 
-        let absolute = self.workspace.absolute(&relative);
+        let absolute = self.workspace.absolute(&relative)?;
         let original =
             self.workspace
                 .read_relative(&relative)?
@@ -408,14 +427,12 @@ impl Ceremony<'_> {
         // The governed files that exist, because a governed file is a path a
         // declaration implies rather than a file anybody has written yet, and
         // staging one that is not there refuses the whole commit.
-        let written_vault: Vec<String> = self
-            .workspace
-            .governed_files()?
-            .managed
-            .iter()
-            .filter(|governed| self.workspace.vault_absolute(governed).exists())
-            .cloned()
-            .collect();
+        let mut written_vault = Vec::new();
+        for governed in &self.workspace.governed_files()?.managed {
+            if self.workspace.vault_exists(governed)? {
+                written_vault.push(governed.clone());
+            }
+        }
         let written_declaration = vec![relative, String::from(".sops.yaml")];
         let mut message = format!(
             "feat(safix): enroll {} as a recovery recipient for {}",
@@ -661,7 +678,7 @@ fn recipients_before(
 ) -> Result<Vec<(String, Vec<String>)>> {
     let mut found = Vec::new();
     for relative in &workspace.governed_files()?.managed {
-        let path = workspace.vault_absolute(relative);
+        let path = workspace.vault_absolute(relative)?;
         if !path.exists() {
             continue;
         }
@@ -695,7 +712,7 @@ fn recipient_roster(
     relative: &str,
     trust_declared: bool,
 ) -> Result<Vec<String>> {
-    let path = workspace.vault_absolute(relative);
+    let path = workspace.vault_absolute(relative)?;
     if crate::ciphertext::Format::from_path(&path)? == crate::ciphertext::Format::Age {
         if !trust_declared {
             return Err(Error::RewrapUnschedulable {

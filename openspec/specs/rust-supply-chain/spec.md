@@ -28,6 +28,12 @@ The workspace SHALL declare a minimum supported rust version equal to the toolch
 - **THEN** the field is lowered together with a check that builds the workspace on that older toolchain
 - **AND** the stated number does not move ahead of the check
 
+#### Scenario: The fuzzing shell uses the same compiler with no unstable flags
+
+- **WHEN** the on-demand fuzzer is built
+- **THEN** it is compiled by the pinned compiler the checks use, with no unstable flag and no `RUSTC_BOOTSTRAP` in the fuzzing development shell, the fuzzing application, any check or the package build
+- **AND** an unstable feature used in any crate therefore fails the fuzzer's build as it fails the build and lint checks
+
 ### Requirement: Builds are locked and offline
 
 The dependency graph SHALL be committed as a lock file, and every build the flake performs SHALL use it without resolving or fetching anything at build time.
@@ -65,6 +71,12 @@ Clippy SHALL run with the pedantic group enabled and with the panicking construc
 - **THEN** it is in the program's entry point only
 - **AND** the alternative there would be unreachable code
 
+#### Scenario: The fuzz crate carries the same lint set
+
+- **WHEN** the fuzz crate, which sits outside the workspace with its own lock file, is linted
+- **THEN** its lint table is identical to the workspace's, unsafe code is forbidden in it, and clippy runs over it with warnings denied
+- **AND** a difference between the two lint tables fails a check
+
 ### Requirement: Dependencies are reviewed for licence, provenance and duplication
 
 A dependency check SHALL run offline over the locked graph and SHALL fail on a licence outside the allowed set, a source outside the allowed registries, or a duplicated dependency version.
@@ -80,6 +92,12 @@ A dependency check SHALL run offline over the locked graph and SHALL fail on a l
 - **WHEN** the configuration is read
 - **THEN** the permitted licences are listed explicitly
 - **AND** the repository's own dual licence is among them
+
+#### Scenario: The fuzz crate's graph is reviewed separately under the same rules
+
+- **WHEN** the fuzz crate's lock file is checked
+- **THEN** the same configuration's bans, licences and sources are evaluated over it, and the pinned advisory database is scanned against it, each as a check of its own
+- **AND** the fuzzing engine and its dependencies appear in neither the shipped lock file nor the shipped graph's review
 
 ### Requirement: Advisories are checked against a database pinned in the lock
 
@@ -134,3 +152,33 @@ The published library SHALL carry documentation on its public interface, and the
 - **WHEN** the contributor document is followed
 - **THEN** a fixture fleet with throwaway keys can be built and driven locally
 - **AND** the document states that no real recipient, host or user name may enter the repository
+
+### Requirement: The runtime's randomness comes from one named dependency
+
+The library SHALL obtain random bytes through exactly one dependency, named in the workspace manifest with the reason it was chosen, and SHALL contain no other source of randomness and no pseudo-random generator seeded from it.
+
+#### Scenario: One source in the graph
+
+- **WHEN** the library's normal dependency graph is listed
+- **THEN** exactly one crate supplies operating-system randomness to library code
+- **AND** the manifest comment beside it states why it was preferred to the alternatives the design records
+
+#### Scenario: Promotion is a decision rather than a lock update
+
+- **WHEN** a dependency already in the locked graph only for development becomes a runtime dependency
+- **THEN** the change that does it records the licence, the crates it brings into the runtime closure and the rejected alternatives
+- **AND** the offline dependency check passes without a new entry in the allowed-licence list
+
+### Requirement: Vendored data carries its source, licence and digest
+
+Data compiled into the library from outside the repository SHALL sit beside a record naming its source, the revision it was taken from, its licence and its SHA-256, and a test SHALL hold the data to that digest.
+
+#### Scenario: The word list is pinned
+
+- **WHEN** the vendored BIP-39 English word list is changed by one byte
+- **THEN** the library's tests fail naming the file and the expected digest
+
+#### Scenario: The licence is one the repository allows
+
+- **WHEN** a vendored file's licence is read
+- **THEN** it is in the allowed-licence set the dependency check enforces for crates

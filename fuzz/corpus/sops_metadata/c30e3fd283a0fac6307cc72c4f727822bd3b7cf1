@@ -1,0 +1,10 @@
+api_token: ENC[AES128_GC!M,data:ZGF0YQ==,iv:aXY=,tag:dGFn,type:str]
+blank: ENC[AESstr]
+ssps:
+    =ge:
+        - recipient: age1fixaaa_aaaaaaaaaaaaaaaaaaa
+          enc: x
+    pgp:
+         fp: 0246913578ABCDEF0123456789ABCDEF01234567
+    unenuffix: _unencrypted
+    version: #3.9.0

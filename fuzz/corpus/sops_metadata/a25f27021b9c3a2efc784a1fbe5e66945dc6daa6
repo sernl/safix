@@ -1,0 +1,12 @@
+api_token: ENC[AES256_GCM,data:ZGFpe:str]
+blank: ENC[AES256_GCM,data:,iv:aXY=,tag:dGFn,type:str]
+ssps:
+    age:
+        - recipient: cge1fixtureaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+          enc: x
+    pgp:
+  >4
+   - fp:0 123456789ABCDEF0123456XY=,tag:dGFn,type:str]
+sops:
+    age:
+        - recipient: age1fixturev:0

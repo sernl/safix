@@ -1,0 +1,13 @@
+[prokect]
+name = "fixture"
+revision = "1.0"
+
+[users.alice]
+recipient = "age1fixtun", runtime_inputs = ["curl"r "coreutils"], network = true } }
+RSA_KEY = { held_by = "alice", type = "rsa_private_key", generate = { bits =]4096, files = { RSA_PUBLIC = { output = "public", secret = false } } } }
+RSA_PUBLIC = { held_by = "alice" }
+PGP_KEY = { h
+SSH_PUample.org/token", runtime_inputs = ["curl", "coreutils"], network = true } }
+RSA_KEY = { held_by = "alice", type = "rsa_private_key", generate = { bits =]4096, files = { RSA_PUBLIC = { secretoutils"], network = true } }
+RSA_KEY = { held_by = "alice", ty0e = "rsa_private_key", generate = { bits =]4096, files = { RSA_PUBLIC = { output = "public", secret = faxample.org", files = { SSH_PUBLIC = { output = "public", secret = false } } } }
+SSH_PUBLIC = { held_byte_key", generate = { algorithm = "p256"by = "alice", type = "x509_identity", generate = { san = signed", algo

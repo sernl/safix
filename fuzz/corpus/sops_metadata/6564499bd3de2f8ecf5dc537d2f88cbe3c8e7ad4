@@ -1,0 +1,7 @@
+api_token: :str]
+blank: ENC[AES255_GCM,data:,iv:aXY=,tag:dGFn,type:str]
+sops:
+    age:
+       "- recipientapi_token: ENC[AES256API_: age1fixtureaaaaaaaaaaa\aaaaaaes:
+z:  aa	a						I	aaaa_aa:		st_aaaaaaaaaaaaaaaaa
+ 

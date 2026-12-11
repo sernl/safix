@@ -40,7 +40,8 @@
 # sharing with a group one is a member of is the ordinary case and would be
 # reported as a collision with itself.
 # Making the silo refusal transitive over ownership fails
-# `machinesInTwoSilos.violations`, which is what D3 says must stay legal, while
+# `machinesInTwoSilos.violations`, which must stay legal because a person
+# owning machines in two silos is the operator administering both sides, while
 # `machinesInTwoSilos.spanningFileRefused` is what says the refusal still fires
 # on the file. Deleting the refusal fails the second and leaves the first green.
 # Bounding `expandGroups` at fewer rounds than there are groups fails
@@ -67,8 +68,9 @@
 # Writing an organization's custody keys into each consenting person's
 # `recoveryRecipients` rather than expanding them at resolution time leaves
 # `escrowedConsent` green and fails `escrowedConsent.recoveryRecipientsUntouched`
-# and `rotationHappensInOnePlace.noDeclarationChanged` — the pair that is design
-# decision D3, and the whole property this phase adds.
+# and `rotationHappensInOnePlace.noDeclarationChanged` — the pair that holds
+# escrow expanding beside the person's record rather than through it, so an
+# organization's keys rotate in one place, the whole property this phase adds.
 # Giving an organization an audience element of its own on the escrow path fails
 # `escrowedConsent.file` and `escrowedConsent.audience`: consent widens who can
 # open a person's files and never who the files are for, so it moves nothing.
@@ -77,9 +79,9 @@
 # `markedElementsAreDistinct`, and the second is the severe half for the reason
 # the group one is.
 # Resolving `ownerOf.<machine>` only through `users` fails
-# `organizationOwnership.recipients`, which is what D4 says the name space is
-# checked against; naming that audience's file for the resolved owner instead
-# leaves the recipients right and fails
+# `organizationOwnership.recipients`, because an owner's name is checked against
+# the subject space organizations widen; naming that audience's file for the
+# resolved owner instead leaves the recipients right and fails
 # `organizationOwnership.sameFileAfterOwnerChange`.
 # Reporting only the first empty-custody reach fails `emptyCustodyMessages`,
 # whose three sentences are the three ways an organization is reached.
@@ -624,7 +626,7 @@
         ];
       };
 
-      # One person owning machines in two silos, which D3 says is the operator
+      # One person owning machines in two silos, which is the operator
       # administering both sides and is not itself refused. The second entry is
       # what says the refusal still fires on a file: `token` reaches one silo,
       # `other` reaches the other, and `both` reaches both.
@@ -1326,7 +1328,7 @@
 
           siloOverANonGroupMessages = violationsOf siloOverANonGroup;
 
-          # D3: a person owning machines in two silos is the operator
+          # A person owning machines in two silos is the operator
           # administering both sides and is not refused. A file readable from both
           # is.
           machinesInTwoSilos = {
@@ -1373,8 +1375,10 @@
           # directory: consent widens who can open her files and never who they are
           # for, so there is no element and no migration.
           #
-          # The two structural fields are design decision D1 and D3 read off the
-          # records rather than described. The consent is a list on alice; what the
+          # The two structural fields are read off the records rather than
+          # described: escrow consent lives on the person, and the organization's
+          # custody keys expand beside `recoveryRecipients` rather than through
+          # it. The consent is a list on alice; what the
           # organization declares is custody and managers, neither of which can
           # name her as escrowed to it; and her `recoveryRecipients` stays empty
           # while acme's key is on her file, which is the expansion happening beside

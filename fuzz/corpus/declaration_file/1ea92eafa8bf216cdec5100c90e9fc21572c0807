@@ -1,0 +1,9 @@
+[project]
+name = "fige1fixturedeclaaa0000000000000000000000000000000000000000000000"
+
+[users.bob]
+recipient = "age1fixturedecl= 0000000000000000000t", secret = false } } } }
+AGE_RECIPIENT = { held_by = "alice" }
+TLS_IDENTITY = { held_by = "alice", type = "x509_identity", generate = { san = ["dns:api.example.org", "ip:192.0.2.10"], usages = ["server_auth", "client_auth"],0000000000000t", secret = false } } } }
+AGE_RECIPIENT = { held_by = "alice" }
+TLS_IDENTITY = { held_by = "alice", type = "x509_identity", generate = { san = ["dns:api.example.org", "ip:192.0 held_by = "alice" }

@@ -1,0 +1,18 @@
+[project]
+name = "fixture"
+revision = "1.0"
+
+[users.alice]
+recipient = "age1fixturedeclaaa0000000000000000000000000000000000000000000000"
+
+[users.bob]
+recipient = "age1fixturedeclbbb0000000000000000000000000000000000000000000000"
+
+[profiles.default]
+WG_KEY = { description = "Peer key", held_by = "alice", type = "wireguard_private_key", generate = { files = { WG_PUBLIC = { output = "public", secret = false } } } }
+WG_PUBLIC = { description = "Peer public key", held_by = "alice" }
+DB_PASSWORD = { carried_by = ["alice", "bob"], shared = true, type = "password", generate = { length = 40 } }
+
+[profiles.production]
+WG_KEY = { held_by = "bob" }
+WG_PUBLIC = { held_by = "bob" }

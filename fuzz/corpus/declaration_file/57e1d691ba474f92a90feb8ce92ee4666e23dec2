@@ -1,0 +1,8 @@
+[projeSSWORD = { held_ generate = { length = 64, charset = "ascii" } }
+PASSPHRASE = { held_by = "alice", type = "passphrase", gelic" } } } }
+JWK_PUBLIC = { held_by = "alice" }
+AGE_IDENTITY = { held_by = "alice", type = "age_identity", generate = { hybrid = true, files = { AGE_RECIPIENT = { output = "recipient", secret = f "signing-0", files = { JWK_PUBLIC = { output = "public" } } } }
+JWK_PUBLIC = { held_by = "alice" }
+AGE_IDENTITY = { held_by = "alice", type = "age_identity", generate = { hybrid = true, files = { AGE_RECIPIENT = { output = "recipient", secret = false } } } }
+AGE_RECIPIENT =[project]
+name = "fixture" { held_by = "alic

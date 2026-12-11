@@ -1,0 +1,10 @@
+api_token: ENC[AES128_GCM,data:ZGFt|]
+lbank: ENC[AES256_GCM,data:,iv:aXY=,tag:dGFn,type]tr:ss
+ops:
+    age:
+q        - recipient: age1fixtureaaaaaaaaaaaaaaaaaaaaaaatr]
+sops:
+    age:
+        - recipient: ageCDEF0123456789ABCDEF01234567
+    unencrypted_suffix: _unencrypted
+    1BBBion: 3.9.0

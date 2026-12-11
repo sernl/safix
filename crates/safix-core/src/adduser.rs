@@ -32,7 +32,6 @@
 use std::process::{Command, Stdio};
 
 use crate::error::{Error, Result};
-use crate::nix::Attribute;
 use crate::progress::{Progress, log, note};
 use crate::workspace::Workspace;
 use crate::{git, scratch};
@@ -108,6 +107,14 @@ pub fn run(
     confirm: &mut dyn Confirm,
     request: &Request,
 ) -> Result<()> {
+    workspace.require_nix(
+        "adduser",
+        "it writes a person into nix declarations, and these are a declaration file",
+        format!(
+            "\n\nDeclare the person in safix.toml instead:\n\n[users.{}]\nrecipient = {:?}",
+            request.name, request.recipient
+        ),
+    )?;
     scratch::set_floor(workspace.root());
     scratch::set_floor(workspace.vault_root());
     let _guard = scratch::Guard;
@@ -130,7 +137,7 @@ pub fn run(
         return Err(Error::HostWithoutHook);
     }
 
-    let absolute = workspace.absolute(&relative);
+    let absolute = workspace.absolute(&relative)?;
     progress.write(&plan(&relative, request));
     if !request.assume_yes {
         progress.write("  scaffold this? [y/N] ");
@@ -181,14 +188,13 @@ pub fn run(
         .stage(workspace.root(), std::slice::from_ref(&relative))?;
 
     let root = workspace.root();
-    let staging = root.join(".sops.yaml.new");
+    let staging = workspace.absolute(".sops.yaml.new")?;
     workspace
-        .nix()
-        .eval_raw_to(root, Attribute::PolicyText, &staging)
+        .write_policy_to(&staging)
         .map_err(|_| Error::PolicyEvalAfterScaffold {
             root: root.display().to_string(),
         })?;
-    let policy = root.join(".sops.yaml");
+    let policy = workspace.absolute(".sops.yaml")?;
     std::fs::rename(&staging, &policy).map_err(|cause| Error::FileUnwritable {
         path: policy.display().to_string(),
         cause,
@@ -243,7 +249,7 @@ fn refuse_bad_name(workspace: &Workspace, name: &str) -> Result<()> {
 /// characters) or a PGP fingerprint. Nothing here can tell whether anyone holds
 /// the private half, and a recipient no one can decrypt with is the one error this
 /// command cannot catch.
-fn refuse_bad_recipient(recipient: &str) -> Result<()> {
+pub(crate) fn refuse_bad_recipient(recipient: &str) -> Result<()> {
     if recipient.starts_with(HARDWARE_PREFIX) {
         return Err(Error::HardwareRecipient {
             recipient: recipient.to_owned(),
@@ -286,7 +292,7 @@ fn refuse_existing(workspace: &Workspace, name: &str) -> Result<()> {
         });
     }
     let relative = scaffold_path(name);
-    if workspace.absolute(&relative).exists() {
+    if workspace.absolute(&relative)?.exists() {
         return Err(Error::ScaffoldExists { file: relative });
     }
     Ok(())

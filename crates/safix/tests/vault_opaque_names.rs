@@ -1,7 +1,7 @@
 //! `check.rs`'s shared/stray logic (`shared`, `check.rs:291-375`) reads
 //! `placement.file` and `placement.key` as opaque strings and never parses
 //! either — every comparison is string equality against other nix-provided
-//! strings — so design V14 states it needs no change in either mode.
+//! strings — so it needs no change in either mode.
 //!
 //! This drives the same revocation scenario `shared_entries.rs` drives with
 //! readable paths, over opaque-hex-shaped ones instead, via

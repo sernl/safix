@@ -1,0 +1,16 @@
+[prokect]
+name = "fixture"
+revision = "1.000000000000000000)000000000000000"
+
+[profiles.default]
+PASSWORD = { held_by = "alice", type = "passw{ bytes = 16 } }
+BASE64 = { held_by = "alice", type = "base32", generate = { bytes 1111111111.1111111111111111111111111111111111111 = "english" } }
+HEX = { held_XPGP_KEYXXXXXXXby = "alice", type = "hex", generate = { bytes = 1611111111111111111111111111111111111111111111111111111111111= 48 } }
+COMMAND = { held_by = "alice", type = "command", generrate&..{ bytes 11111111111111111111111111111111111111111111111 = "english" } }
+HEX = { held_XXXXXXXX11111111111111111111111= 48 } }
+COMMAND = { held_by = "alice", type = "command", generate = { command = "curl -fsS http { held_by = "al = {`held_by = "alice" }
+TLS_KEY = { he8 } }
+COMMAND = { held_by = "alice", type = "command", generrate&..{ bytes 11111111111111111111111111111111111111111111111 = "english" } }
+HEX = { held_XXXXX111111111= 48 } }
+COMMAND = { held_by = "alice", type = "command", generate = { command = "curl -fsS http { held_by = "al = {`held_by = "alice" }
+TLS_KEY = { held_by = "alice" }

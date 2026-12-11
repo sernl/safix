@@ -172,8 +172,8 @@ impl Git {
     ///
     /// `identity` forces `GIT_AUTHOR_NAME`/`GIT_AUTHOR_EMAIL`/
     /// `GIT_COMMITTER_NAME`/`GIT_COMMITTER_EMAIL` for this invocation alone,
-    /// rather than letting git resolve `root`'s own configuration — design V3
-    /// touch point 10 and V7's "authorship is always the declaration root's":
+    /// rather than letting git resolve `root`'s own configuration, because
+    /// authorship is always the declaration root's:
     /// a vault-root commit is authored by the declaration root's identity
     /// regardless of what, if anything, the vault repository itself has
     /// configured. `None` leaves git to resolve `root`'s own configuration,
@@ -250,6 +250,76 @@ impl Git {
         Ok(parse_identity(ident.trim_end_matches('\n')))
     }
 
+    /// The current commit and the tracked paths whose index entry or working
+    /// copy differ from it: what a git flake evaluates of this repository,
+    /// short of the files' contents.
+    ///
+    /// `None` when git cannot answer, a repository with no commit included.
+    /// Nothing is printed either way, because the one caller is drawing on an
+    /// interactive line.
+    #[must_use]
+    pub fn tracked_state(&self, root: &Path) -> Option<TrackedState> {
+        let quiet = |arguments: &[&str]| {
+            self.command(root)
+                .args(arguments)
+                .stdin(Stdio::null())
+                .stderr(Stdio::null())
+                .output()
+                .ok()
+                .filter(|output| output.status.success())
+                .map(|output| output.stdout)
+        };
+        let head = String::from_utf8(quiet(&["rev-parse", "HEAD"])?).ok()?;
+        let status = quiet(&["status", "--porcelain=v2", "-z", "--untracked-files=no"])?;
+        let changed = changed_paths(&status);
+        Some(TrackedState {
+            head: head.trim_end_matches('\n').to_owned(),
+            status,
+            changed,
+        })
+    }
+
+    /// What git knows of one path: whether it is tracked, whether an ignore
+    /// rule covers it, and how many commits reachable from any ref touch it.
+    ///
+    /// Read-only, and `None` when git cannot answer, so a caller disclosing
+    /// history never refuses for want of it. A repository with no commit counts
+    /// none.
+    #[must_use]
+    pub fn history_of(&self, root: &Path, relative: &Path) -> Option<PathHistory> {
+        let run = |arguments: &[&OsStr]| {
+            self.command(root)
+                .args(arguments)
+                .arg("--")
+                .arg(relative)
+                .stdin(Stdio::null())
+                .stderr(Stdio::null())
+                .output()
+                .ok()
+        };
+        let tracked = run(&[OsStr::new("ls-files"), OsStr::new("--error-unmatch")])?
+            .status
+            .success();
+        let ignored = run(&[OsStr::new("check-ignore"), OsStr::new("-q")])?
+            .status
+            .success();
+        let listed = run(&[
+            OsStr::new("rev-list"),
+            OsStr::new("--all"),
+            OsStr::new("--count"),
+        ])?;
+        let commits = if listed.status.success() {
+            String::from_utf8(listed.stdout).ok()?.trim().parse().ok()?
+        } else {
+            0
+        };
+        Some(PathHistory {
+            tracked,
+            ignored,
+            commits,
+        })
+    }
+
     fn command(&self, root: &Path) -> Command {
         let mut command = Command::new(&self.program);
         command.arg("-C").arg(root);
@@ -303,6 +373,53 @@ impl Git {
             })
         }
     }
+}
+
+/// What [`Git::history_of`] reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PathHistory {
+    /// The path is in the index.
+    pub tracked: bool,
+    /// An ignore rule covers the path.
+    pub ignored: bool,
+    /// How many commits reachable from any ref touch the path.
+    pub commits: u64,
+}
+
+/// What [`Git::tracked_state`] reads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrackedState {
+    /// The current commit's full object name.
+    pub head: String,
+    /// `git status --porcelain=v2 -z --untracked-files=no`, verbatim: every
+    /// changed tracked path with its index and commit object names.
+    pub status: Vec<u8>,
+    /// The paths that output names, relative to the repository root.
+    pub changed: Vec<PathBuf>,
+}
+
+/// The paths a `--porcelain=v2 -z` status names.
+///
+/// An ordinary entry carries eight fields before its path, a rename or copy
+/// nine and then its original path as the next record, an unmerged entry ten.
+fn changed_paths(status: &[u8]) -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    let mut records = status.split(|byte| *byte == 0);
+    while let Some(record) = records.next() {
+        let (pieces, renamed) = match record.first() {
+            Some(b'1') => (9, false),
+            Some(b'2') => (10, true),
+            Some(b'u') => (11, false),
+            _ => continue,
+        };
+        if let Some(path) = record.splitn(pieces, |byte| *byte == b' ').last() {
+            paths.push(PathBuf::from(String::from_utf8_lossy(path).into_owned()));
+        }
+        if renamed {
+            let _ = records.next();
+        }
+    }
+    paths
 }
 
 /// Stage these paths and commit them alone, or say that there was nothing to
@@ -364,7 +481,7 @@ fn trailer(vault_commit: &str) -> String {
 /// Commit a cross-root operation's writes: the vault root first, under its own
 /// message and the declaration root's own identity, then the declaration root,
 /// under a message carrying a `Safix-Vault:` trailer naming the vault commit —
-/// design V4's ordering and its half-landed refusal.
+/// the vault-first ordering and its half-landed refusal.
 ///
 /// Degrades to a single declaration-root commit, with no trailer, when
 /// `written_vault` is empty: `adduser` and `group` never write anything at the
@@ -460,7 +577,7 @@ pub struct Identity {
 /// hold spaces and an address may not hold a bracket, so the brackets are the one
 /// unambiguous boundary. A line that carries no brackets leaves the address empty
 /// rather than being guessed at from the words around it.
-fn parse_identity(ident: &str) -> Identity {
+pub(crate) fn parse_identity(ident: &str) -> Identity {
     let (name, rest) = ident.split_once('<').unwrap_or((ident, ""));
     Identity {
         name: name.trim().to_owned(),
@@ -683,7 +800,7 @@ mod tests {
         }
     }
 
-    /// Task 6.7's drill: the vault-root commit lands, the declaration-root
+    /// Drill: the vault-root commit lands, the declaration-root
     /// commit that was to follow it fails, and the error names the vault
     /// commit's id and the paths still pending at the declaration root.
     #[test]
@@ -740,7 +857,7 @@ mod tests {
         );
     }
 
-    /// Task 6.8's drill: re-running the same call after the shim is
+    /// Drill: re-running the same call after the shim is
     /// restored to succeeding makes no second vault-root commit, and the
     /// declaration-root commit lands carrying the trailer.
     #[test]
@@ -812,7 +929,7 @@ mod tests {
         );
     }
 
-    /// Task 6.9's clean case, at `commit_two_roots`' own level: a
+    /// The clean case, at `commit_two_roots`' own level: a
     /// single-root operation (an empty `written_vault`) commits once, at the
     /// declaration root, with no trailer.
     #[test]

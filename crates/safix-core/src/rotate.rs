@@ -22,7 +22,7 @@
 //! because a run that refused would leave the values it could mint unminted.
 
 use crate::error::{Error, Result};
-use crate::model::UserPlan;
+use crate::model::{GeneratorPlan, UserPlan};
 use crate::progress::{Progress, log, note};
 use crate::stamps::Deadline;
 use crate::workspace::Workspace;
@@ -123,13 +123,102 @@ pub fn one(
     )
 }
 
+/// The generators one holder's rotation runs, in the order it runs them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Run {
+    /// The holder whose generators run.
+    pub user: String,
+    /// The entries the generators are declared on, in the generator plan's
+    /// order.
+    pub order: Vec<String>,
+}
+
+/// What `rotate --due` would do: everything past its deadline, and the
+/// generators that re-mint what a generator can.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Plan {
+    /// Every entry past its deadline, as [`due`] lists them.
+    pub due: Vec<Due>,
+    /// One run per holder with at least one due generated entry, in the order
+    /// the holders were found.
+    pub runs: Vec<Run>,
+}
+
+/// Everything past its deadline and the generators a rotation of it runs.
+///
+/// [`all`] executes exactly this, so a listing of it is the order a rotation
+/// takes. See [`runs`] for how the order is chosen.
+///
+/// # Errors
+///
+/// Every refusal [`due`] raises, and every refusal [`runs`] raises.
+pub fn plan(workspace: &Workspace, only: Option<&str>) -> Result<Plan> {
+    let overdue = due(workspace, only)?;
+    if overdue.is_empty() {
+        return Ok(Plan {
+            due: overdue,
+            runs: Vec::new(),
+        });
+    }
+    let runs = runs(&overdue, workspace.generator_plan()?)?;
+    Ok(Plan { due: overdue, runs })
+}
+
+/// The generators a rotation of `overdue` runs, per holder.
+///
+/// The order of each run is the union of the due generators' cascades, taken
+/// in the plan's own order rather than the order the due entries were found
+/// in, so that a generator reading another's output still runs after it. A
+/// holder with no due generated entry has no run.
+///
+/// # Errors
+///
+/// [`Error::GeneratorCycle`] for a holder whose generator plan has a cycle,
+/// before any holder's run is returned.
+pub fn runs(overdue: &[Due], generators: &GeneratorPlan) -> Result<Vec<Run>> {
+    let mut users: Vec<&str> = overdue.iter().map(|entry| entry.user.as_str()).collect();
+    users.dedup();
+
+    let mut runs = Vec::new();
+    for user in users {
+        let Some(mine) = generators.for_user(user) else {
+            continue;
+        };
+        if let Some(cycle) = UserPlan::cycle(mine) {
+            return Err(Error::GeneratorCycle {
+                user: user.to_owned(),
+                cycle,
+            });
+        }
+        let marked: Vec<String> = overdue
+            .iter()
+            .filter(|entry| entry.user == user)
+            .filter_map(|entry| entry.producer.as_deref())
+            .flat_map(|producer| mine.cascade(producer))
+            .collect();
+        if marked.is_empty() {
+            continue;
+        }
+        let order: Vec<String> = mine
+            .order
+            .iter()
+            .filter(|name| marked.contains(name))
+            .cloned()
+            .collect();
+        runs.push(Run {
+            user: user.to_owned(),
+            order,
+        });
+    }
+    Ok(runs)
+}
+
 /// Re-mint everything past its deadline that a generator can mint, and list
 /// what it cannot.
 ///
-/// The order is the union of the due generators' cascades, taken in the plan's
-/// own order so that a generator reading another's output still runs after it.
-/// One confirmation covers the whole set, before the first commit: declining
-/// afterwards takes nothing back out of history.
+/// Runs [`plan`]'s runs in its order. One confirmation per holder covers that
+/// holder's whole set, before the first commit: declining afterwards takes
+/// nothing back out of history.
 ///
 /// Exits zero when nothing is due, and zero when the only due entries are ones
 /// no generator mints: both are reports rather than failures, and the second
@@ -137,8 +226,8 @@ pub fn one(
 ///
 /// # Errors
 ///
-/// [`Error::CascadeDeclined`] when the set is declined, and every refusal one
-/// generator's run can raise.
+/// [`Error::CascadeDeclined`] when the set is declined, and every refusal
+/// [`plan`] or one generator's run can raise.
 pub fn all(
     workspace: &Workspace,
     progress: &dyn Progress,
@@ -146,59 +235,21 @@ pub fn all(
     only: Option<&str>,
     options: generate::Options,
 ) -> Result<i32> {
-    let overdue = due(workspace, only)?;
-    if overdue.is_empty() {
+    let plan = plan(workspace, only)?;
+    if plan.due.is_empty() {
         note(progress, "Nothing is past its rotation deadline.");
         return Ok(0);
     }
 
-    let plan = workspace.generator_plan()?;
     let mut status = 0;
-    let users: Vec<String> = {
-        let mut names: Vec<String> = overdue.iter().map(|entry| entry.user.clone()).collect();
-        names.dedup();
-        names
-    };
-
-    for user in users {
-        let Some(mine) = plan.for_user(&user) else {
-            continue;
-        };
-        if let Some(cycle) = UserPlan::cycle(mine) {
-            return Err(Error::GeneratorCycle {
-                user: user.clone(),
-                cycle,
-            });
-        }
-        let producers: Vec<&str> = overdue
-            .iter()
-            .filter(|entry| entry.user == user)
-            .filter_map(|entry| entry.producer.as_deref())
-            .collect();
-        if producers.is_empty() {
-            continue;
-        }
-        // The union of the cascades, ordered by the plan rather than by the
-        // order the due entries were found in: a generator reading another's
-        // output has to run after it, and only the plan knows that.
-        let marked: Vec<String> = producers
-            .iter()
-            .flat_map(|producer| mine.cascade(producer))
-            .collect();
-        let order: Vec<String> = mine
-            .order
-            .iter()
-            .filter(|name| marked.contains(name))
-            .cloned()
-            .collect();
-
-        generate::confirm_rotation(progress, interaction, &order, options.assume_yes)?;
+    for run in &plan.runs {
+        generate::confirm_rotation(progress, interaction, &run.order, options.assume_yes)?;
         let ran = generate::run_order(
             workspace,
             progress,
             interaction,
-            &user,
-            &order,
+            &run.user,
+            &run.order,
             generate::Options {
                 regenerate: true,
                 ..options
@@ -209,7 +260,7 @@ pub fn all(
         }
     }
 
-    report_typed(progress, &overdue);
+    report_typed(progress, &plan.due);
     Ok(status)
 }
 
@@ -301,6 +352,7 @@ pub fn scaffold(
     user: &str,
     name: &str,
 ) -> Result<()> {
+    refuse_declaration_file(workspace, act, name)?;
     refuse_undeclared(workspace, act, user, name)?;
 
     let scope = delegation::over_person(workspace, user)?;
@@ -309,7 +361,7 @@ pub fn scaffold(
     let relative = declaration_path(user);
     crate::set::refuse_bad_repository_state(workspace, &[(workspace.root(), relative.as_str())])?;
 
-    let absolute = workspace.absolute(&relative);
+    let absolute = workspace.absolute(&relative)?;
     let original =
         workspace
             .read_relative(&relative)?
@@ -415,6 +467,24 @@ pub fn scaffold(
     Ok(())
 }
 
+/// Refuse under a declaration file, printing the `safix.toml` edit that does
+/// what the scaffold would.
+fn refuse_declaration_file(workspace: &Workspace, act: &Act, name: &str) -> Result<()> {
+    let remedy = match act {
+        Act::Set(policy) => format!(
+            "\n\nName the policy on the declaration of '{name}' in safix.toml instead:\n\n    rotation = {policy:?}"
+        ),
+        Act::Unset => format!(
+            "\n\nRemove the `rotation` field from the declaration of '{name}' in safix.toml instead."
+        ),
+    };
+    workspace.require_nix(
+        "rotation",
+        "it edits nix declarations, and these are a declaration file",
+        remedy,
+    )
+}
+
 /// Refuse an entry or a policy the declarations do not carry.
 ///
 /// Before the declaration is read and before the delegation is judged, for
@@ -426,12 +496,14 @@ fn refuse_undeclared(workspace: &Workspace, act: &Act, user: &str, name: &str) -
     let held = placements.held_by(user).ok_or_else(|| Error::UnknownUser {
         user: user.to_owned(),
         declared: placements.users().map(str::to_owned).collect(),
+        declarations: workspace.declared(),
     })?;
     if !held.contains_key(name) {
         return Err(Error::UnknownName {
             user: user.to_owned(),
             name: name.to_owned(),
             held: held.keys().cloned().collect(),
+            declarations: workspace.declared(),
         });
     }
     if let Act::Set(policy) = act {
@@ -479,5 +551,64 @@ fn report(act: &Act, user: &str, name: &str, relative: &str) -> String {
             readers keep it.\n\
             \n"
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn overdue(user: &str, name: &str, producer: Option<&str>) -> Due {
+        Due {
+            user: user.to_owned(),
+            name: name.to_owned(),
+            policy: String::from("monthly"),
+            overdue_seconds: 1,
+            producer: producer.map(str::to_owned),
+        }
+    }
+
+    /// `hash` reads `token`; `unrelated` reads nothing. The order puts
+    /// `unrelated` first, so an order taken from discovery rather than from the
+    /// plan would put `hash` before `token` below.
+    fn generators() -> GeneratorPlan {
+        serde_json::from_value(serde_json::json!({
+            "alice": {
+                "inputs": {
+                    "hash": { "token": { "kind": "dependency", "name": "token" } },
+                },
+                "order": ["unrelated", "token", "hash"],
+                "outputs": {
+                    "unrelated": ["unrelated"],
+                    "token": ["token"],
+                    "hash": ["hash"],
+                },
+            },
+        }))
+        .expect("the fixture is the shape the resolver emits")
+    }
+
+    #[test]
+    fn the_plan_orders_a_cascade_as_the_generator_plan_does() {
+        let found = [
+            overdue("alice", "hash", Some("hash")),
+            overdue("alice", "typed", None),
+            overdue("alice", "token", Some("token")),
+        ];
+        let planned = runs(&found, &generators()).expect("the plan has no cycle");
+        assert_eq!(
+            planned,
+            vec![Run {
+                user: String::from("alice"),
+                order: vec![String::from("token"), String::from("hash")],
+            }]
+        );
+    }
+
+    #[test]
+    fn typed_entries_alone_run_nothing() {
+        let planned =
+            runs(&[overdue("alice", "typed", None)], &generators()).expect("the plan has no cycle");
+        assert_eq!(planned.len(), 0, "a typed entry alone runs no generator");
     }
 }

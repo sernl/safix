@@ -3,11 +3,14 @@
 # import's `flake.safix.lib` holds. The definition itself lives in
 # `../../lib/default.nix`, a plain function of `{ lib }` with no flake-parts
 # and no flake in its own evaluation; this module is a thin publisher of that
-# one definition, so the two routes cannot drift. See design decision D1 in
-# `openspec/changes/support-plain-nix-consumers/design.md` for why the
-# published form lives at a new top-level `flake.lib.mkVault` rather than
-# inside `flake.safix.lib` itself, and D4 for the boundary between what it
-# returns and what an entry file built for the CLI declares beside it.
+# one definition, so the two routes cannot drift.
+#
+# It lives at a top-level `flake.lib.mkVault` rather than inside
+# `flake.safix.lib`, because `flake.safix.lib` is a read-only attribute set of
+# data, the projection each importer's own evaluation computes, and a consumer
+# without flake-parts has no `flake.safix` of their own to reach a function
+# through. It returns that projection alone: an entry file built for the CLI
+# declares `onboardingHook` and `enrollHook` beside it.
 { lib, ... }:
 {
   options.flake.lib.mkVault = lib.mkOption {

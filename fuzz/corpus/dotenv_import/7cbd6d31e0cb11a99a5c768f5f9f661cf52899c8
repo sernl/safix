@@ -1,0 +1,4 @@
+# comment
+export API_URL=https://example.org # note
+SINGLE='a "b" $c'
+DOUBLE="a \"b\" \Tc"

@@ -1,0 +1,6 @@
+[project]
+name = "fixture"
+revision = "1.0"
+
+[users.Alice]
+recipient = "age1fixturedeclaaa0000000000000000000000000000000000000000000000"

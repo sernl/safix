@@ -1,0 +1,6 @@
+[project]
+name = "fixture"
+revision = "2.0"
+
+[users.alice]
+reciN = { description = "The API token" }

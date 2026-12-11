@@ -1,0 +1,6 @@
+[project]
+namb = "fixture"
+revision = "2.0"
+
+[users.alice]
+rece1ficlaaa000000000000000000000N = { description = "The API token" }

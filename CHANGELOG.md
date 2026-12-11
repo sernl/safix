@@ -18,11 +18,138 @@ A change to it is a breaking change whether or not any rust changed.
 
 ## [Unreleased]
 
+## [0.5.0] — 2026-12-13
+
+These changes let a project use safix without Nix, deliver values to a process, and read safix's reports from a program.
+`Cargo.toml` reads `0.5.0`.
+
+**Breaking** (command): reading a value now writes a record to an access log, and a read is refused with `safix::access_log_unwritable` when the record cannot be written, unless the user's own `config.toml` sets `on_failure = "warn"`.
+**Breaking** (command): in a coding-agent session `get`, `view`, `edit`, `run`, `env` and `identity backup` refuse with `safix::reason_required` unless `--reason` is given.
+**Breaking** (command): `safix check` reads `safix.lib.contract`, so the command and the flake module must come from the same safix revision.
+**Breaking** (command): `rotate --due` checks every holder for a generator cycle before any generator runs.
+**Breaking** (`safix-core`): `Error` gains variants, `check::Finding` gains `ValuelessOptional`, `PresenceUnsatisfied` and `ToolResolvedFromPath`, and `rotate::all` is split into `rotate::plan` and its execution.
+**Breaking** (nix surface): a generator's `script` now defaults to the empty string, and a generator must declare either `script` or `type`.
+**Breaking** (command): every verb refuses a stored path that passes through a symbolic link or into `.git`, so a tree laid out that way stops working after upgrading; see Security.
+**Breaking** (command): `safix check` fails a tree that carries an encrypted file no placement names, so CI that runs `check` fails until each one is dealt with; see Security.
+**Breaking** (command): the comment header of the generated `.sops.yaml` changes once, so after upgrading `safix check` and the `safix-policy-drift` check report that `.sops.yaml` differs until `safix fix` runs.
+That run rewrites only the comment lines, every creation rule stays as it was and nothing is re-encrypted; no other verb is affected by the old header.
+**Breaking** (command): `safix keygen --kind age` mints the kind asked for whichever `age-keygen` it finds, classic X25519 unless `--hybrid` is given.
+Under age 1.4, which mints a hybrid identity when not told otherwise, a plain mint run outside the Nix-wrapped command used to produce a hybrid identity; it now produces a classic one.
+**Breaking** (command): a run interrupted while sops or another subprocess runs exits with the signal's own status, 130, 143, 129 or 131, where it could exit 1 with that subprocess's failure.
+**Breaking** (`safix-core`): `Workspace::absolute` and `Workspace::vault_absolute` return `Result<PathBuf>`; `enroll::pty::answering` takes the session leader and refuses without one, and `enroll::Options` gains `session_leader`; `check::Finding` gains `StrandedValue` and `StorageRootUnwalkable`.
+
+### A `safix.toml` declaration file, read with or without Nix
+
+A project can declare its users, entries, profiles, scopes and rotation policy in `safix.toml`.
+The command resolves it in Rust, so `fix`, `set`, `get`, `list`, `check`, `run`, `env`, `import` and typed `generate` need no Nix.
+A flake reads the same file through `flake.safix.declarationFile`, and the `safix-declaration-file-agreement` check holds the two resolvers to the same output over a fixture set.
+The file accepts secretspec's declaration vocabulary and refuses its provider vocabulary by name.
+Machines, services, groups, organizations, the vault, bridges and script generators stay Nix-only, and a verb that needs them refuses with `safix::needs_nix`.
+`--profile` and `SAFIX_PROFILE` select a profile.
+The reference is `docs/reference/declaration-file.md`.
+
+### `safix run` and `safix env` deliver values to a process
+
+`safix run --scope <s> | --only <names> | --all -- <command>` starts a command with the selected values in its environment, and `safix env` prints them as `shell`, `dotenv`, `json` or `gha`.
+A selection is always required.
+The values are plaintext in the child's environment and in whatever `env` writes to; `env` refuses a terminal unless `--allow-terminal` is given.
+The `gha` format writes a mask line for every decrypted value, components of a composed value included, before it appends to `GITHUB_ENV`.
+Identity variables are removed from the child unless `--inherit-identity` is given.
+File-delivered entries are staged in memory-backed storage; on macOS that needs `--allow-disk-staging`.
+A hangup or quit signal now cleans staging as an interrupt does.
+
+### Reports a program can read
+
+`check`, `list`, `audit`, `sync` and `rotate --due --dry-run` accept `--json`, and a refusal under `--json` is a document on standard output.
+Each document names its schema, the schemas are under `schema/`, and `safix schema <name>` prints one.
+Every `check` finding has a stable `safix::check::` code, and `check --explain` prints the remedy for each.
+
+### Fourteen typed generators
+
+An entry can declare `generate = { type = "password" }` and the other thirteen types instead of a script.
+Twelve of them mint without Nix and without the sandbox; `command` and `x509_identity` need Nix.
+Key types run the pinned `ssh-keygen`, `gpg` and `age-keygen`.
+
+### `init`, `import` and `set --missing`
+
+`safix init` writes a `safix.toml` and an identity for a project that has neither a `safix.toml` nor a `.sops.yaml`.
+`safix import` reads a dotenv or JSON file, commits one entry per key, and with `--delete-source` removes the file only after decrypting what it wrote and comparing it.
+It reports when the source file is in git history, where the plaintext remains.
+`safix set --missing` prompts for each required entry that has no value.
+
+### An access log and reasons
+
+Each read of a value appends a record to `$XDG_STATE_HOME/safix/access.jsonl`: the verb, the entry, the time, the reason and whether a coding agent was detected, and never the value.
+`safix log` prints it.
+The user's `$XDG_CONFIG_HOME/safix/config.toml` sets the reason level and the failure mode; a repository can raise the reason level and cannot lower it or turn the log off.
+
+### Shell completions
+
+`safix completions bash | zsh | fish | nushell` prints a completion script, and the package installs all four.
+Completion offers verbs, flags and declared names; names are cached under `$XDG_CACHE_HOME/safix/completion` with mode 0600.
+The parser, the help text and the completions are generated from one table.
+
+### A read-only secretspec provider
+
+`safix provider` answers secretspec's provider protocol for the address `safix://<holder>`, for repositories listed in `~/.config/safix/provider-roots`.
+It does not write, and each read is recorded in the access log.
+
+### A nix-darwin module
+
+`darwinModules.safix` installs secrets from a launchd daemon.
+The store is a RAM disk that macOS may write to encrypted swap; `reloadUnits` and `neededForUsers` are refused.
+The module is evaluated in the checks and has not been activated on a Mac.
+
+### Parser property tests and fuzz targets
+
+Each reader of untrusted bytes has a property test in the normal test run and a `cargo fuzz` target run by `nix run .#fuzz`.
+
+### Documentation
+
+The README is rewritten around two paths, a NixOS configuration and a project without Nix, and `docs/tutorials/first-secret-without-nix.md`, `docs/guides/ci.md` and `docs/concepts/threat-model.md` are new.
+The command reference is split by verb group under `docs/reference/cli/`.
+
 ### Fixed
 
 - The 0.4.0 notes said a raw-age entry's audience record "relocates and rolls back with its value".
   The record relocates and rolls back on its own, by the machinery that moves stamps; the vault migration test fixtures the record alone and establishes no value-and-record round trip, and the raw-age file's own relocation is unchanged by 0.4.0.
   `docs/concepts/storage-layout.md`, the `recipient-policy` spec and the test name now say so.
+- The first-secret tutorial and the quickstart example could not be built: grafana requires `secret_key`, and the quickstart never set the admin password.
+  Both are corrected, both are evaluated by checks, and those checks fail on any false NixOS assertion.
+- `safix log` and `safix view` refuse an unknown option with `safix::unknown_option`, and that refusal no longer names `adduser`'s options for every verb.
+- The help for `set`, `view`, `check` and `list` matched neither the keys nor the columns nor the commit the command makes.
+- Enrollment answers a card tool's PIN prompt only once the prompt is drawn.
+  On a loaded machine it could answer between the tool's progress line and its prompt, and the run ended with `safix::card_pin_rejected` for a PIN the card had not refused.
+- `safix enroll` started as a session leader, as `setsid`, a service manager or a CI runner starts it, no longer exits 129 between one card drive and the next, after the card's PIN was changed and before that PIN was kept.
+- On Linux, when a restart or reload hook fails after the installer publishes a new generation, the installer attempts every unit and then refuses once, saying the new values are published and naming each unit left behind with its verb and systemctl's exit status or the reason systemctl could not run.
+  It used to stop at the first failure without naming the unit.
+- `safix upload --to` accepts `--allow-disk-staging`, so it runs on macOS, where staging needs it; `upload --directory` stages nothing and refuses the flag.
+- `safix migrate` refusals name the entry or template they are about, for example `api-token: agenix deployment does not support restartUnits or reloadUnits`, and a duplicate or overlapping output path names the path.
+- `safix::document_operation` names the subprocess that failed and how it ended.
+  When sops finds no identity that opens a document's data key, it also names the identity file sops was given, or the three places safix looked: `SOPS_AGE_KEY_FILE`, then `$XDG_CONFIG_HOME/sops/age/keys.txt`, then `$HOME/.config/sops/age/keys.txt`.
+  The subprocess's own output is still never shown, because it can quote a value.
+- A write interrupted while sops encrypts always stops before it renames anything into place, also when the signal reaches the run alone.
+- `safix init` mints the kind of age identity asked for, as `keygen --kind age` does, and home-manager's `safix.identity.generateKey` mints a classic X25519 one, whichever `age-keygen` they find.
+  When the tool mints the other kind anyway, `keygen` and `init` refuse with `safix::keygen_kind_mismatch` and home-manager's activation step fails naming the key file; none of them installs or appends anything.
+- The `.sops.yaml` header of a project with formats other than keyed YAML, or with a PGP recipient, describes the rules that project gets: only ordinary keyed YAML uses the directory wildcard, other documents use exact file rules, and raw `.age` rules name recipients for safix and have no recipient roster to verify.
+  The anchoring section is headed "path rules stay anchored at both ends".
+- `flake.safix.lib.governedFiles` gains `encryptedRoot` and `readableRoot`, the trees `check` searches for stranded files, and each entry of `check --json --explain` gains `strandedIn`, the stranded files that hold an earlier value of it.
+- The fuzz corpus grown by a 60-second run of every target is committed.
+
+### Security
+
+- Every verb refuses, with `safix::storage_path_unwalkable`, a stored path under the repository or vault root that passes through a symbolic link, into `.git`, or through an empty, `.` or `..` component.
+  The refusal names the root, the path and the component, and comes before anything is minted, encrypted, written or read.
+  In 0.4.0, `safix set` with `secrets` replaced by a link to a directory outside the repository had sops write the ciphertext there before `git add` refused, and the ciphertext stayed outside the repository.
+  A `safix.toml` at the repository root that is a symbolic link is refused the same way, before it is read.
+- `safix check` reads nothing under a storage root that is, or sits under, a symbolic link or a `.git` directory, and reports it as the failing finding `safix::check::storage_root_unwalkable`.
+- Enrollment runs each card tool in a session of its own whose controlling terminal is safix's, so `ykman`'s PIN, PUK and management-key prompts reach safix.
+  Before, they went to the operator's own terminal: the generated PIN was never delivered, and whatever the operator typed became the card's credential.
+  When that session cannot be made, the tool is not run and enrollment refuses with `safix::card_session_unavailable`.
+- `safix check` reports every encrypted file under the storage roots that no placement names as the failing finding `safix::check::stranded_value`, with what it holds and who outside the current audience can still open it, read from the file's metadata without decrypting it.
+  Such a file is left behind when a grant, custody or carrier change moves an entry, and its old readers can still open the value.
+  The remedy names what mints a fresh value for each entry it holds, to run first, and then `git rm` of the file, and says that removing the file does not take it out of git history.
+  `safix fix` leaves such files in place.
 
 ## [0.4.0] — 2026-11-04
 

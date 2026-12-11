@@ -1,0 +1,5 @@
+ API_URL=ps://+exale.org # note
+SINGLE='a "b" $c'
+DOUBLE="a \"b\" \\c"
+
+SINGLE='a "b" 

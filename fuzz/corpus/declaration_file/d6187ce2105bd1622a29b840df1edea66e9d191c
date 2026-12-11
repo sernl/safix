@@ -1,0 +1,7 @@
+[prokect]
+name = "fixedeclaaa000000000000000000000000000000words rd", separator = " " } }
+MNEMONIC = { h0eld_by = "alice", type = "mnemo} }
+HEX = { held_by = "alice", type = "hex", generate = { bytes = 16 } }
+BASE64 = { held_by = "alice", type = "base64", generate = { bytes = 48 } }
+COMMAND = { held_by = "alice", type = "command", generate = { command = "curl -fsS https://example.org/token", runtime_inp:apie { hdth"], valid_for , issuer = "self_signed", IFICATE = { heldWby = "alice" }
+TLS_KEY = { held_by = "alice" }

@@ -1,0 +1,180 @@
+# Declaration file
+
+## What this page is for
+
+This page describes `safix.toml`, the file a project with no nix declares its users and secrets in.
+It lists every table and field, what each refuses, and where it differs from secretspec's `secretspec.toml`, whose declaration vocabulary it accepts.
+
+## Where safix finds it
+
+A run reads its declarations from the first of these that applies.
+
+1. `--entry <file>` or `SAFIX_ENTRY`: a file ending in `.toml` is a declaration file; any other file is a nix entry.
+2. A `safix.toml` in the working directory or a parent of it, up to the repository root. It must sit at the root; one found below it is refused with `safix::declaration_not_at_root`.
+3. The repository's flake.
+
+A declaration file is resolved by the resolver built into `safix`, and no `nix` is run.
+A file whose `[project] resolver` is `"nix"` is left to the flake instead, which reads it through `flake.safix.declarationFile`; see [Declarations](declarations.md#flakesafixdeclarationfile).
+Both resolvers compute the same placements, audiences and recipient policy from one file, and a flake check holds them to that over a set of fixtures.
+
+## The tables
+
+#### `[project]`
+
+*Required.* `name` (string) and `revision`, which must be `"1.0"`.
+`extends` (array of strings) names further declaration files or directories holding one, relative to this file.
+`resolver` is `"rust"`, the default, or `"nix"`.
+`require_reason` is `true`, `false` or `"agents"`; see [Differences from secretspec](#differences-from-secretspec).
+
+#### `[users.<name>]`
+
+One person.
+`recipient` (string) is the key their files are encrypted to; `recipient_note` (string) is a comment written beside it in the recipient policy.
+`[users.<name>.recovery_recipients.<anchor>]` adds a recovery identity, with `key` (string, required) and `note` (string).
+A user name and an anchor match `[a-z0-9][a-z0-9_-]*`.
+
+#### `[storage]`
+
+`encrypted`, `plaintext_outputs` and `generator_records` (strings) are the three storage roots, defaulting to `secrets/safix`, `public/safix` and `state/safix/definitions`.
+Each is a repository-relative directory, and no two may overlap.
+
+#### `[rotation.<policy>]`
+
+`every` (string, required) is how long a value governed by the policy may live: a positive whole number of hours, days or weeks, written `<n>h`, `<n>d` or `<n>w`.
+
+#### `[profiles.<profile>]`
+
+Every key of the table is one declaration, written as an inline table or as its own `[profiles.<profile>.<KEY>]` table.
+`[profiles.<profile>.defaults]` holds `inherit` (boolean), `required` (boolean) and `default` (string) for the profile.
+
+#### `[scopes.<scope>]`
+
+`secrets` (a non-empty array of keys, none twice) names the declarations a scope selects; `safix run --scope` and `safix env --scope` deliver those alone.
+
+## A declaration
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `description` | string | What the value is. Optional, unlike in secretspec. |
+| `required` | boolean or table | `true` by default, `false` when a `default` is given; the table form `{ at_least_one = …, exactly_one = … }` makes the declaration a member of presence groups. |
+| `default` | string | The value delivered when none is stored. It is committed plaintext. |
+| `type` | string | One of the fourteen secret types in [Typed generators](declarations.md#typed-generators). With `generate` it is what is minted; without it, nothing is minted. A conversion type is refused, and any other string is refused with `safix::declaration_invalid`. |
+| `generate` | boolean or table | `false`, the default, mints nothing. `true` mints the `type` with its default options. A table holds the type's options beside `files`, `runtime_inputs` and `network`; see [In `safix.toml`](declarations.md#in-safixtoml). `generate` without `type` is refused. |
+| `as_path` | boolean | Deliver a path to a file holding the value rather than the value. |
+| `composed` | string | A value built from others: `${NAME}` is the value of the declaration whose variable is `NAME`, and `$$` is a literal `$`. |
+| `encoding` | string | `base64`, `base64url` or `hex`: how the stored value is decoded before delivery. |
+| `extract` | table | `{ format = "json" \| "ini", pointer = … }`: one field of a structured value, read from this declaration's own stored value or, with `from`, from another declaration's. |
+| `from` | string | With `extract`, the declaration whose value is read. |
+| `variable` | string | The environment variable the value is delivered as, overriding the one the key yields. |
+| `held_by` | string | The one user who holds the value. |
+| `shared_with` | array | Users the holder grants a copy to. |
+| `carried_by` | array | Users who each carry the entry. |
+| `shared` | boolean | With `carried_by`, whether the carriers hold one value between them rather than one each. |
+| `format` | string | The ciphertext format: `yaml` (default), `json`, `dotenv`, `ini`, `binary` or `age`. |
+| `sops_key` | string | The key inside the encrypted file; empty selects the whole document. |
+| `rotation` | string | A policy of `[rotation]`. |
+| `mode`, `owner`, `group` | string | How the installed file lands on a host. |
+| `needed_for_users` | boolean | Install before user creation. |
+| `restart_units`, `reload_units` | array | Units to restart or reload when the value changes. |
+
+A declaration that is `composed`, or that reads `from` another, is derived: nothing is stored for it, and it takes no custody or storage field.
+
+## Custody
+
+`held_by` names the user whose file holds the value, and `shared_with` grants copies.
+`carried_by` names the users who carry it; with `shared = true` they hold one value in one file encrypted to them all, and without it each holds their own.
+With exactly one user declared, a declaration naming neither holds its value with that user; with more than one, it is refused.
+
+## Names
+
+A key is spelled like an environment variable, `[A-Z][A-Z0-9_]*`, or like a safix name, `[a-z0-9][a-z0-9_-]*`.
+An environment-shaped key is its variable, and its lowercase spelling is its entry name; a safix-shaped key is its entry name, and its uppercase spelling with `-` read as `_` is its variable.
+An entry name may not contain `--` or end in `-`.
+Two keys that reach one entry name, or one variable, are refused with `safix::declaration_name_collision`.
+
+## Profiles
+
+The `default` profile places each entry under its entry name; any other profile places it under `<entry>--<profile>`, so each profile's value is its own.
+A profile other than `default` inherits every declaration of `default`, field by field, unless its `defaults` set `inherit = false`.
+A field is taken from the declaration itself, then from the declaration it inherits, then from the profile's `defaults`.
+`--profile` or `SAFIX_PROFILE` selects the profile a run reads names in; with one selected, `list` and `check` report that profile alone.
+
+## Extends
+
+`extends` merges the named files in order, a later one winning and a shared ancestor applied once.
+A child's declaration replaces the parent's for the same entry and profile, and a child's scope replaces the parent's of the same name; profile `defaults` merge field by field, `[users]` and `[rotation]` replace per name, `[storage]` merges per field, and `[project]` is never inherited.
+A target that is missing, resolves outside the repository after symbolic links are followed, or forms a cycle is refused with `safix::declaration_extends_unresolvable`.
+
+## What is refused
+
+Each of these is refused with `safix::declaration_field_refused`, naming the field and the reason.
+
+| Field | Why |
+| --- | --- |
+| `providers`, `ref`, `refs`, `[providers]`, `[defaults]`, a profile's `defaults.providers` | safix is the store, so a declaration names no provider |
+| `[machines]`, `[services]`, `[groups]`, `[organizations]`, `[silos]` | declared in nix, beside the hosts that consume them |
+| `[vault]`, `[bridge]`, `[keepassxc]`, `[pass]`, `[bitwarden]`, `[onepassword]`, `onboarding_hook`, `enroll_hook`, `extra_governed_files` | declared in nix only |
+| a user's `escrowed_to`, `managed_by` | reach organizations, declared in nix only |
+| a user's `carries`, `private`, `shared_with` | custody is declared on each secret |
+| a user's `per_host`, `per_tag` | reach hosts, declared in nix only |
+| `path` | where a value lands is a host's choice |
+| `generator`, and `script`, `prompts`, `dependencies` or `validation` inside `generate` | a script generator is declared in nix only |
+| `prompt` | safix asks for no value from a declaration |
+| `from` without `extract`, `credentials`, a conversion `type` (`pkcs12`, `pkcs8_private_key`, `x509_certificate`, `x509_certificate_chain`, `x509_issuer_chain`), `format = "pem"` or `"der"` | safix does not convert between key formats |
+
+Any other unknown field is refused with `safix::declaration_invalid`.
+
+## Differences from secretspec
+
+`description` is optional.
+
+`[project] require_reason` takes `true`, `false` or `"agents"`, and sets the repository's reason level, as `flake.safix.requireReason` does: `always`, `never` or `agents`.
+The level in force is the stricter of it and the user's own `[reason] require`, so `require_reason = false` is accepted and means no strengthening; unlike secretspec, it never lowers what the user's config asks for.
+Any other value is refused with `safix::declaration_invalid`. See [The access log](../concepts/access-log.md).
+
+Provider vocabulary is refused rather than read, because the value lives in the repository, encrypted.
+`extract` without `from` reads the declaration's own stored value, where secretspec reads a provider document.
+The custody, storage and placement fields above are safix's own, and a secretspec reader would refuse them.
+A file with no profile at all is accepted, as the state `safix init` leaves.
+
+## What a declaration file exposes
+
+A `default` is plaintext in the repository and is delivered as the value when nothing is stored.
+No refusal and no report quotes one, but `safix.lib.contract` carries it, as it carries every field above, to the verbs that deliver values.
+Every other value stays encrypted to the audience its custody names.
+
+## Tools
+
+A run under a declaration file finds `sops`, `age`, `git` and `gpg` on `PATH` unless `SAFIX_SOPS` and `SAFIX_AGE` name them, and `safix check` notes a tool found that way.
+The versions the flake's own package pins are the floor this release is tested against: sops 3.13.3, age 1.3.2, git 2.56.0 and GnuPG 2.4.9.
+
+## Worked example
+
+```toml
+[project]
+name = "web"
+revision = "1.0"
+
+[users.alice]
+recipient = "age1fixturedeclaaa0000000000000000000000000000000000000000000000"
+
+[profiles.default]
+DB_USER = { description = "Database user", default = "app" }
+DB_PASSWORD = { description = "Database password", as_path = true }
+DB_HOST = { description = "Database host", required = false }
+DATABASE_URL = { description = "Connection string", composed = "postgres://${DB_USER}:${DB_PASSWORD}@${DB_HOST}/app?x=$$y" }
+GITHUB_TOKEN = { required = { at_least_one = "forge" } }
+GITLAB_TOKEN = { required = { at_least_one = "forge" } }
+SIGNING_KEY = { type = "ssh_private_key", encoding = "base64" }
+CONFIG = { description = "Service configuration", format = "binary" }
+PORT = { from = "CONFIG", extract = { format = "json", pointer = "/server/port" } }
+OWN_FIELD = { extract = { format = "ini", pointer = "/section/key" } }
+api-key = { variable = "SERVICE_API_KEY" }
+
+[profiles.production]
+DB_HOST = { required = true }
+DB_USER = { default = "prod" }
+
+[scopes.database]
+secrets = ["DB_USER", "DB_PASSWORD", "DB_HOST", "DATABASE_URL"]
+```

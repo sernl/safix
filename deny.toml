@@ -26,6 +26,14 @@ allow = [
 ]
 confidence-threshold = 0.93
 
+# libFuzzer's own sources, which the fuzzing engine vendors, are under the
+# University of Illinois/NCSA licence, a permissive one. Allowed for that crate
+# alone: only the separate fuzz lock file contains it, and the shipped graph
+# never reaches it.
+[[licenses.exceptions]]
+crate = "libfuzzer-sys"
+allow = ["NCSA"]
+
 [bans]
 multiple-versions = "deny"
 wildcards = "deny"

@@ -1,0 +1,20 @@
+[project]
+name = "fixture"
+revision = "1.0"
+
+[users.alice]
+recipient = "age1fixturedeclaaa0000000000000000000000000000000000000000000000"
+
+[rotation.quarterly]
+every = "90d"
+
+[rotation.weekly]
+every = "1w"
+
+[rotation.unused]
+every = "12h"
+
+[profiles.default]
+DB_PASSWORD = { rotation = "quarterly" }
+SESSION_KEY = { rotation = "weekly", format = "age" }
+STATIC = { }

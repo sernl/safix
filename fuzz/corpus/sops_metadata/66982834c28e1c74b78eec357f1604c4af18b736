@@ -1,0 +1,7 @@
+api_ops:
+    age:
+        - recipient: age1fixtureaaaaaaaaaaaaaa
+          enc: x
+    pgp:
+    x: _unensrypted
+    version: 4.9.0

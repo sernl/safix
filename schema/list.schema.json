@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://safix.invalid/schema/list.schema.json",
+  "title": "safix list report",
+  "description": "What `safix list --json` writes to standard output: every name one person holds and what serves it. Carries no secret value and no digest of one.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "safixVersion", "ok", "user", "declaration", "profile", "entries"],
+  "properties": {
+    "schema": { "const": "list/1" },
+    "safixVersion": { "type": "string" },
+    "ok": { "const": true },
+    "user": { "type": "string" },
+    "declaration": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source", "path"],
+      "properties": {
+        "source": { "enum": ["flake", "nix-entry", "declaration-file"] },
+        "path": { "type": "string" }
+      }
+    },
+    "profile": { "type": "string" },
+    "entries": {
+      "type": "array",
+      "description": "Every name the person holds, in name order.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "origin", "shared", "generator", "key", "file", "created", "updated", "rotation", "required", "description", "variable", "scopes"],
+        "properties": {
+          "name": { "type": "string" },
+          "origin": { "type": "string" },
+          "shared": { "type": "boolean" },
+          "generator": {
+            "oneOf": [
+              { "type": "null" },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["description"],
+                "properties": { "description": { "type": ["string", "null"] } }
+              }
+            ]
+          },
+          "key": { "type": "string" },
+          "file": { "type": "string" },
+          "created": { "type": ["integer", "null"], "minimum": 0, "description": "Unix seconds of the first recorded write; null when unrecorded." },
+          "updated": { "type": ["integer", "null"], "minimum": 0, "description": "Unix seconds of the latest recorded write; null when unrecorded." },
+          "rotation": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["policy", "state", "seconds"],
+            "properties": {
+              "policy": { "type": ["string", "null"] },
+              "state": { "enum": ["none", "remaining", "due"] },
+              "seconds": { "type": ["integer", "null"], "minimum": 0, "description": "Seconds left when remaining, seconds past when due, null when none." }
+            }
+          },
+          "required": { "type": "boolean" },
+          "description": { "type": ["string", "null"] },
+          "variable": { "type": "string" },
+          "scopes": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    }
+  }
+}

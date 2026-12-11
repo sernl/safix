@@ -1,0 +1,703 @@
+//! Every verb's words, flags and positional slots, stated once.
+//!
+//! The parsers in `main.rs` recognise a flag only through a spelling defined
+//! here, the completion engine offers what is here, and the checks hold the
+//! usage forms and the help text to it. This file is data and nothing else:
+//! the integration suite compiles it a second time to build one accepted
+//! invocation per form and run it through the shipped binary, so anything
+//! that needs the rest of the command lives beside the code that uses it.
+
+use safix_core::staging::ACKNOWLEDGEMENT;
+
+/// What a positional slot or a flag's value names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Kind {
+    /// A declared user.
+    User,
+    /// An entry held by the user named before it, or by the default user.
+    Entry,
+    /// A user when one by that name is declared, an entry of the default user
+    /// otherwise: the lone-argument rule.
+    UserOrEntry,
+    /// A sync or audit target keyword, one of [`TARGETS`].
+    Target,
+    /// A mapping of the target named before it.
+    Mapping,
+    /// A declared rotation policy.
+    Policy,
+    /// A declared machine.
+    Machine,
+    /// A declared group.
+    Group,
+    /// Any declared subject: a user, a machine, a service or a group.
+    Subject,
+    /// One of a fixed set of words.
+    Words(&'static [&'static str]),
+    /// A profile a declaration file declares.
+    Profile,
+    /// A scope the contract declares.
+    Scope,
+    /// A program to run, completed from the shell's command names. A slot of
+    /// this kind follows `--`, and every word after it is the program's.
+    Command,
+    /// A path, completed by the shell.
+    Path,
+    /// Free text, not completed.
+    Free,
+}
+
+/// One flag of one form.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Flag {
+    /// The spelling, including its dashes, and its `=` when the value is
+    /// joined to it.
+    pub(crate) spelling: &'static str,
+    /// What its value names, when it takes one.
+    pub(crate) value: Option<Kind>,
+    /// Whether it may be given more than once.
+    pub(crate) repeatable: bool,
+    /// Whether the value is joined to the spelling rather than the next word.
+    pub(crate) joined: bool,
+    /// Whether completion offers it. A spelling recognised only so that it can
+    /// be refused by name is not offered.
+    pub(crate) offered: bool,
+}
+
+impl Flag {
+    const fn switch(spelling: &'static str) -> Self {
+        Self {
+            spelling,
+            value: None,
+            repeatable: false,
+            joined: false,
+            offered: true,
+        }
+    }
+
+    const fn valued(spelling: &'static str, value: Kind) -> Self {
+        Self {
+            spelling,
+            value: Some(value),
+            repeatable: false,
+            joined: false,
+            offered: true,
+        }
+    }
+
+    const fn repeated(spelling: &'static str, value: Kind) -> Self {
+        Self {
+            spelling,
+            value: Some(value),
+            repeatable: true,
+            joined: false,
+            offered: true,
+        }
+    }
+
+    const fn refused(spelling: &'static str) -> Self {
+        Self {
+            spelling,
+            value: None,
+            repeatable: false,
+            joined: false,
+            offered: false,
+        }
+    }
+}
+
+/// One alternative of a verb's arguments.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Form {
+    /// The flags this alternative takes.
+    pub(crate) flags: &'static [Flag],
+    /// The positional slots, in order. Every slot may be left out unless the
+    /// verb refuses its absence.
+    pub(crate) slots: &'static [Kind],
+    /// Whether the last slot repeats.
+    pub(crate) repeats_last: bool,
+    /// Whether the verb stops reading flags at its first positional, so a flag
+    /// is only meaningful before every slot.
+    pub(crate) flags_first: bool,
+}
+
+/// One verb's whole grammar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Grammar {
+    /// The word that selects it.
+    pub(crate) name: &'static str,
+    /// The usage form a `safix::usage` refusal names.
+    pub(crate) form: &'static str,
+    /// The one-line meaning the help's verb list gives it.
+    pub(crate) summary: &'static str,
+    /// Its alternatives.
+    pub(crate) forms: &'static [Form],
+}
+
+/// The target keywords `sync` and `audit` read as their first argument.
+pub(crate) const TARGETS: &[&str] = &["clan", "keepassxc", "pass", "bitwarden", "1password"];
+
+/// `--entry <file>`.
+pub(crate) const ENTRY: Flag = Flag::valued("--entry", Kind::Path);
+/// `--nixpkgs <reference>`.
+pub(crate) const NIXPKGS: Flag = Flag::valued("--nixpkgs", Kind::Free);
+/// `--profile <name>`.
+pub(crate) const PROFILE: Flag = Flag::valued("--profile", Kind::Profile);
+/// `-h`.
+pub(crate) const HELP_SHORT: Flag = Flag::switch("-h");
+/// `--help`.
+pub(crate) const HELP: Flag = Flag::switch("--help");
+/// `--version`.
+pub(crate) const VERSION: Flag = Flag::switch("--version");
+
+/// The options read before the verb.
+pub(crate) const GLOBALS: &[Flag] = &[ENTRY, NIXPKGS, PROFILE, HELP_SHORT, HELP, VERSION];
+
+/// The internal word that runs this executable as a card tool's session leader:
+/// `__card-session -- <absolute program> <arguments>`.
+///
+/// Internal: no [`Grammar`] names it and [`ALL`] does not list it, so neither
+/// help, completion nor the refusal naming the verbs offers it. Only `enroll`
+/// passes it, to its own executable.
+pub(crate) const CARD_SESSION: &str = safix_core::enroll::pty::SESSION_WORD;
+
+/// `--allow-disk-staging`.
+pub(crate) const ALLOW_DISK_STAGING: Flag = Flag::switch(ACKNOWLEDGEMENT);
+/// `--yes`.
+pub(crate) const YES: Flag = Flag::switch("--yes");
+/// `--no-preview`.
+pub(crate) const NO_PREVIEW: Flag = Flag::switch("--no-preview");
+/// `--regenerate`.
+pub(crate) const REGENERATE: Flag = Flag::switch("--regenerate");
+/// `--vault-rollback`.
+pub(crate) const VAULT_ROLLBACK: Flag = Flag::switch("--vault-rollback");
+/// `--direction <value>`.
+pub(crate) const DIRECTION: Flag = Flag::valued(
+    "--direction",
+    Kind::Words(&["clan-to-safix", "safix-to-clan", "two-way"]),
+);
+/// `--for-someone-else`.
+pub(crate) const FOR_SOMEONE_ELSE: Flag = Flag::switch("--for-someone-else");
+/// `--show`.
+pub(crate) const SHOW: Flag = Flag::switch("--show");
+/// `--kind age`.
+pub(crate) const KIND_AGE: Flag = Flag::valued("--kind", Kind::Words(&["age"]));
+/// `--kind pgp`.
+pub(crate) const KIND_PGP: Flag = Flag::valued("--kind", Kind::Words(&["pgp"]));
+/// `--hybrid`.
+pub(crate) const HYBRID: Flag = Flag::switch("--hybrid");
+/// `--uid <identity>`.
+pub(crate) const UID: Flag = Flag::valued("--uid", Kind::Free);
+/// `--expires <duration>`.
+pub(crate) const EXPIRES: Flag = Flag::valued("--expires", Kind::Free);
+/// `--abandon`.
+pub(crate) const ABANDON: Flag = Flag::switch("--abandon");
+/// `--recipient <public-key>`, once per recipient.
+pub(crate) const RECIPIENT: Flag = Flag::repeated("--recipient", Kind::Free);
+/// `--age-key-file <recovery-key>`.
+pub(crate) const AGE_KEY_FILE: Flag = Flag::valued("--age-key-file", Kind::Path);
+/// `--gnupg-home <recovery-keyring>`.
+pub(crate) const GNUPG_HOME: Flag = Flag::valued("--gnupg-home", Kind::Path);
+/// `--host <hostname>`, once per host.
+pub(crate) const HOST: Flag = Flag::repeated("--host", Kind::Machine);
+/// `--serial <n>`.
+pub(crate) const SERIAL: Flag = Flag::valued("--serial", Kind::Free);
+/// `--slot <n>`.
+pub(crate) const SLOT: Flag = Flag::valued("--slot", Kind::Free);
+/// `--no-store-pin`.
+pub(crate) const NO_STORE_PIN: Flag = Flag::switch("--no-store-pin");
+/// `--mirror-to-store`.
+pub(crate) const MIRROR_TO_STORE: Flag = Flag::switch("--mirror-to-store");
+/// `--store-database <path>`.
+pub(crate) const STORE_DATABASE: Flag = Flag::valued("--store-database", Kind::Path);
+/// `--pin-policy <p>`.
+pub(crate) const PIN_POLICY: Flag = Flag::valued("--pin-policy", Kind::Free);
+/// `--touch-policy <p>`.
+pub(crate) const TOUCH_POLICY: Flag = Flag::valued("--touch-policy", Kind::Free);
+/// `--trust-declared-recipients`.
+pub(crate) const TRUST_DECLARED_RECIPIENTS: Flag = Flag::switch("--trust-declared-recipients");
+/// `--otp`, refused by name.
+pub(crate) const OTP: Flag = Flag::refused("--otp");
+/// `--otp-slot`, refused by name.
+pub(crate) const OTP_SLOT: Flag = Flag::refused("--otp-slot");
+/// `--challenge-response`, refused by name.
+pub(crate) const CHALLENGE_RESPONSE: Flag = Flag::refused("--challenge-response");
+/// `--program-otp`, refused by name.
+pub(crate) const PROGRAM_OTP: Flag = Flag::refused("--program-otp");
+/// `--hmac-sha1`, refused by name.
+pub(crate) const HMAC_SHA1: Flag = Flag::refused("--hmac-sha1");
+/// `--due`.
+pub(crate) const DUE: Flag = Flag::switch("--due");
+/// `--directory <dir>`.
+pub(crate) const DIRECTORY: Flag = Flag::valued("--directory", Kind::Path);
+/// `--identity <path>`.
+pub(crate) const IDENTITY: Flag = Flag::valued("--identity", Kind::Path);
+/// `--to <address>`.
+pub(crate) const TO: Flag = Flag::valued("--to", Kind::Free);
+/// `--force`.
+pub(crate) const FORCE: Flag = Flag::switch("--force");
+/// `--check-mode=<mode>`.
+pub(crate) const CHECK_MODE: Flag = Flag {
+    spelling: "--check-mode=",
+    value: Some(Kind::Words(&["off", "manifest", "document"])),
+    repeatable: false,
+    joined: true,
+    offered: true,
+};
+/// `--ignore-passwd`.
+pub(crate) const IGNORE_PASSWD: Flag = Flag::switch("--ignore-passwd");
+/// `--dry-run`.
+pub(crate) const DRY_RUN: Flag = Flag::switch("--dry-run");
+/// `--json`: print the report as one JSON document on standard output.
+pub(crate) const JSON: Flag = Flag::switch("--json");
+/// `--explain`: after `check`'s findings, what each entry resolved to.
+pub(crate) const EXPLAIN: Flag = Flag::switch("--explain");
+/// `--scope <name>`.
+pub(crate) const SCOPE: Flag = Flag::valued("--scope", Kind::Scope);
+/// `--only <name>`, once per entry.
+pub(crate) const ONLY: Flag = Flag::repeated("--only", Kind::Entry);
+/// `--all`.
+pub(crate) const ALL_ENTRIES: Flag = Flag::switch("--all");
+/// `--inherit-identity`.
+pub(crate) const INHERIT_IDENTITY: Flag = Flag::switch("--inherit-identity");
+/// `--format <shell|dotenv|json|gha>`.
+pub(crate) const FORMAT: Flag = Flag::valued(
+    "--format",
+    Kind::Words(safix_core::deliver::format::Format::NAMES),
+);
+/// `--allow-terminal`.
+pub(crate) const ALLOW_TERMINAL: Flag = Flag::switch("--allow-terminal");
+/// `--reason <text>`: why a value is being revealed, for the access log.
+pub(crate) const REASON: Flag = Flag::valued("--reason", Kind::Free);
+/// `--missing`: `set` for every required entry that holds no value.
+pub(crate) const MISSING: Flag = Flag::switch("--missing");
+/// `--from <dotenv>`: the file whose keys `init` declares.
+pub(crate) const FROM: Flag = Flag::valued("--from", Kind::Path);
+/// `--user <name>`: the person `init` declares.
+pub(crate) const USER: Flag = Flag::valued("--user", Kind::Free);
+/// `--recipient <public-key>`, once: the recipient `init` declares.
+pub(crate) const ONE_RECIPIENT: Flag = Flag::valued("--recipient", Kind::Free);
+/// `--project <name>`.
+pub(crate) const PROJECT: Flag = Flag::valued("--project", Kind::Free);
+/// `--format <dotenv|json>`: how `import` reads its source.
+pub(crate) const SOURCE_FORMAT: Flag =
+    Flag::valued("--format", Kind::Words(safix_core::import::Format::NAMES));
+/// `--only <key>`, once per key: the source keys `import` reads.
+pub(crate) const SOURCE_ONLY: Flag = Flag::repeated("--only", Kind::Free);
+/// `--declare`: declare a source's undeclared keys in `safix.toml`.
+pub(crate) const DECLARE: Flag = Flag::switch("--declare");
+/// `--delete-source`: remove the source once every key is verified.
+pub(crate) const DELETE_SOURCE: Flag = Flag::switch("--delete-source");
+
+/// A form with these flags and slots, reading flags anywhere.
+const fn form(flags: &'static [Flag], slots: &'static [Kind]) -> Form {
+    Form {
+        flags,
+        slots,
+        repeats_last: false,
+        flags_first: false,
+    }
+}
+
+/// A form whose verb stops reading flags at its first positional.
+const fn leading(flags: &'static [Flag], slots: &'static [Kind]) -> Form {
+    Form {
+        flags,
+        slots,
+        repeats_last: false,
+        flags_first: true,
+    }
+}
+
+/// `[<user>] <name>`.
+const USER_ENTRY: &[Kind] = &[Kind::UserOrEntry, Kind::Entry];
+
+/// `safix init`.
+pub(crate) const INIT: Grammar = Grammar {
+    name: "init",
+    form: "init [--from <dotenv>] [--user <name>] [--recipient <public-key>] \
+           [--project <name>] [--hybrid] [--yes]",
+    summary: "declare a project in safix.toml",
+    forms: &[form(
+        &[FROM, USER, ONE_RECIPIENT, PROJECT, HYBRID, YES],
+        &[],
+    )],
+};
+
+/// `safix set`.
+pub(crate) const SET: Grammar = Grammar {
+    name: "set",
+    form: "set [<user>] <name> | set --missing [<user>]",
+    summary: "write a value you type",
+    forms: &[form(&[], USER_ENTRY), leading(&[MISSING], &[Kind::User])],
+};
+
+/// `safix import`.
+pub(crate) const IMPORT: Grammar = Grammar {
+    name: "import",
+    form: "import [--only <key>]... [--format dotenv|json] [--declare] [--delete-source] \
+           [--yes] [<user>] <file>|-",
+    summary: "bring a dotenv or JSON file into custody",
+    forms: &[form(
+        &[SOURCE_ONLY, SOURCE_FORMAT, DECLARE, DELETE_SOURCE, YES],
+        &[Kind::User, Kind::Path],
+    )],
+};
+
+/// `safix edit`.
+pub(crate) const EDIT: Grammar = Grammar {
+    name: "edit",
+    form: "edit [--allow-disk-staging] [--no-preview] [--reason <text>] [<user>] <name>",
+    summary: "author a value in your editor",
+    forms: &[form(&[ALLOW_DISK_STAGING, NO_PREVIEW, REASON], USER_ENTRY)],
+};
+
+/// `safix get`.
+pub(crate) const GET: Grammar = Grammar {
+    name: "get",
+    form: "get [--reason <text>] [<user>] <name>",
+    summary: "decrypt one key to stdout",
+    forms: &[leading(&[REASON], USER_ENTRY)],
+};
+
+/// `safix view`.
+pub(crate) const VIEW: Grammar = Grammar {
+    name: "view",
+    form: "view [--no-preview] [--reason <text>] [<user>] [<name>]",
+    summary: "browse and read, with a preview",
+    forms: &[leading(&[NO_PREVIEW, REASON], USER_ENTRY)],
+};
+
+/// `safix run`, one form per way of selecting.
+pub(crate) const RUN: Grammar = Grammar {
+    name: "run",
+    form: "run --scope <scope> | --only <name>... | --all [--inherit-identity] \
+           [--allow-disk-staging] [--reason <text>] [<user>] -- <command> [<argument>...]",
+    summary: "start a command with entries in its environment",
+    forms: &[
+        run_form(&[SCOPE, INHERIT_IDENTITY, ALLOW_DISK_STAGING, REASON]),
+        run_form(&[ONLY, INHERIT_IDENTITY, ALLOW_DISK_STAGING, REASON]),
+        run_form(&[ALL_ENTRIES, INHERIT_IDENTITY, ALLOW_DISK_STAGING, REASON]),
+    ],
+};
+
+/// A `run` form: the flags, an optional user, then the command after `--`.
+const fn run_form(flags: &'static [Flag]) -> Form {
+    Form {
+        flags,
+        slots: &[Kind::User, Kind::Command],
+        repeats_last: true,
+        flags_first: true,
+    }
+}
+
+/// `safix env`, one form per way of selecting.
+pub(crate) const ENV: Grammar = Grammar {
+    name: "env",
+    form: "env --scope <scope> | --only <name>... | --all \
+           --format shell|dotenv|json|gha [--allow-terminal] [--reason <text>] [<user>]",
+    summary: "print entries for another program to read",
+    forms: &[
+        leading(&[SCOPE, FORMAT, ALLOW_TERMINAL, REASON], &[Kind::User]),
+        leading(&[ONLY, FORMAT, ALLOW_TERMINAL, REASON], &[Kind::User]),
+        leading(
+            &[ALL_ENTRIES, FORMAT, ALLOW_TERMINAL, REASON],
+            &[Kind::User],
+        ),
+    ],
+};
+
+/// `safix list`.
+pub(crate) const LIST: Grammar = Grammar {
+    name: "list",
+    form: "list [--json] [<user>]",
+    summary: "every name a user holds",
+    forms: &[form(&[JSON], &[Kind::User])],
+};
+
+/// `--name <entry>`: `log`'s filter by entry.
+pub(crate) const LOG_NAME: Flag = Flag::valued("--name", Kind::Entry);
+/// `--verb <verb>`: `log`'s filter by the verb that revealed a value.
+pub(crate) const LOG_VERB: Flag = Flag::valued(
+    "--verb",
+    Kind::Words(&[
+        "get",
+        "view",
+        "edit",
+        "run",
+        "env",
+        "provider",
+        "identity-backup",
+    ]),
+);
+/// `-n <count>`: `log`'s newest records only.
+pub(crate) const TAIL: Flag = Flag::valued("-n", Kind::Free);
+
+/// `safix log`.
+pub(crate) const LOG: Grammar = Grammar {
+    name: "log",
+    form: "log [--name <name>] [--verb <verb>] [-n <count>] [--json]",
+    summary: "what was revealed, when and why",
+    forms: &[form(&[LOG_NAME, LOG_VERB, TAIL, JSON], &[])],
+};
+
+/// `safix generate`.
+pub(crate) const GENERATE: Grammar = Grammar {
+    name: "generate",
+    form: "generate [--regenerate] [--yes] [--allow-disk-staging] [<user>] [<name>]",
+    summary: "mint values from generators",
+    forms: &[leading(&[REGENERATE, YES, ALLOW_DISK_STAGING], USER_ENTRY)],
+};
+
+/// `safix check`.
+pub(crate) const CHECK: Grammar = Grammar {
+    name: "check",
+    form: "check [--json | --explain] [<user>]",
+    summary: "report drift, change nothing",
+    forms: &[
+        form(&[JSON], &[Kind::User]),
+        form(&[EXPLAIN], &[Kind::User]),
+    ],
+};
+
+/// `safix fix`.
+pub(crate) const FIX: Grammar = Grammar {
+    name: "fix",
+    form: "fix [--yes] [--vault-rollback]",
+    summary: "converge policy and ciphertext",
+    forms: &[form(&[YES, VAULT_ROLLBACK], &[])],
+};
+
+/// The dispatch grammar `audit` and `sync` share.
+const DISPATCH: &[Form] = &[Form {
+    flags: &[DIRECTION, JSON],
+    slots: &[Kind::Target, Kind::Mapping],
+    repeats_last: true,
+    flags_first: false,
+}];
+
+/// `safix audit`.
+pub(crate) const AUDIT: Grammar = Grammar {
+    name: "audit",
+    form: "audit [clan|keepassxc|pass|bitwarden|1password] [<mapping>...] [--direction <value>] [--json]",
+    summary: "report bridge or mirror drift",
+    forms: DISPATCH,
+};
+
+/// `safix sync`.
+pub(crate) const SYNC: Grammar = Grammar {
+    name: "sync",
+    form: "sync [clan|keepassxc|pass|bitwarden|1password] [<mapping>...] [--direction <value>] [--json]",
+    summary: "converge declared relationships",
+    forms: DISPATCH,
+};
+
+/// `safix keygen`.
+pub(crate) const KEYGEN: Grammar = Grammar {
+    name: "keygen",
+    form: "keygen [--for-someone-else] [<user>] | keygen --show | keygen --kind age [--hybrid] | keygen --kind pgp --uid <identity> [--expires <2y>]",
+    summary: "create a protected local identity",
+    forms: &[
+        leading(&[FOR_SOMEONE_ELSE], &[Kind::User]),
+        leading(&[SHOW], &[]),
+        leading(&[KIND_AGE, HYBRID], &[]),
+        leading(&[KIND_PGP, UID, EXPIRES], &[]),
+    ],
+};
+
+/// `safix migrate`.
+pub(crate) const MIGRATE: Grammar = Grammar {
+    name: "migrate",
+    form: "migrate <plan.json> | migrate --abandon <plan.json>",
+    summary: "convert and verify before publishing",
+    forms: &[form(&[], &[Kind::Path]), leading(&[ABANDON], &[Kind::Path])],
+};
+
+/// `safix identity`.
+pub(crate) const IDENTITY_VERB: Grammar = Grammar {
+    name: "identity",
+    form: "identity backup <age|pgp> <destination> --recipient <public-key>... [--age-key-file <recovery-key>] [--gnupg-home <recovery-keyring>] [--reason <text>] | identity restore <backup> [--age-key-file <recovery-key>] [--gnupg-home <recovery-keyring>]",
+    summary: "verified independent recovery",
+    forms: &[
+        form(
+            &[RECIPIENT, AGE_KEY_FILE, GNUPG_HOME, REASON],
+            &[
+                Kind::Words(&["backup"]),
+                Kind::Words(&["age", "pgp"]),
+                Kind::Path,
+            ],
+        ),
+        form(
+            &[AGE_KEY_FILE, GNUPG_HOME],
+            &[Kind::Words(&["restore"]), Kind::Path],
+        ),
+    ],
+};
+
+/// `safix adduser`.
+pub(crate) const ADDUSER: Grammar = Grammar {
+    name: "adduser",
+    form: "adduser <name> <recipient> [--host <hostname>]... [--yes]",
+    summary: "declare a person who holds none",
+    forms: &[form(&[HOST, YES], &[Kind::Free, Kind::Free])],
+};
+
+/// `safix enroll`.
+pub(crate) const ENROLL: Grammar = Grammar {
+    name: "enroll",
+    form: "enroll [<user>] [--serial <n>] [--slot <n>] [--no-store-pin] \
+           [--mirror-to-store] [--store-database <path>] [--pin-policy <p>] \
+           [--touch-policy <p>] [--allow-disk-staging] [--trust-declared-recipients]",
+    summary: "a hardware key, proven",
+    forms: &[form(
+        &[
+            SERIAL,
+            SLOT,
+            NO_STORE_PIN,
+            MIRROR_TO_STORE,
+            STORE_DATABASE,
+            PIN_POLICY,
+            TOUCH_POLICY,
+            ALLOW_DISK_STAGING,
+            TRUST_DECLARED_RECIPIENTS,
+            OTP,
+            OTP_SLOT,
+            CHALLENGE_RESPONSE,
+            PROGRAM_OTP,
+            HMAC_SHA1,
+        ],
+        &[Kind::User],
+    )],
+};
+
+/// `safix group`.
+pub(crate) const GROUP: Grammar = Grammar {
+    name: "group",
+    form: "group add|remove <group> <subject>",
+    summary: "edit a group's membership",
+    forms: &[form(
+        &[],
+        &[Kind::Words(&["add", "remove"]), Kind::Group, Kind::Subject],
+    )],
+};
+
+/// `safix rotate`.
+pub(crate) const ROTATE: Grammar = Grammar {
+    name: "rotate",
+    form: "rotate [--yes] [--allow-disk-staging] [<user>] <name> | \
+           rotate --due [--yes] [--allow-disk-staging] [<user>] | \
+           rotate --due --dry-run [--json] [<user>]",
+    summary: "mint a new value for an aged one",
+    forms: &[
+        leading(&[YES, ALLOW_DISK_STAGING], USER_ENTRY),
+        leading(&[DUE, YES, ALLOW_DISK_STAGING], &[Kind::User]),
+        leading(&[DUE, DRY_RUN, JSON], &[Kind::User]),
+    ],
+};
+
+/// `safix rotation`.
+pub(crate) const ROTATION: Grammar = Grammar {
+    name: "rotation",
+    form: "rotation set <user> <name> <policy> | rotation unset <user> <name>",
+    summary: "declare how long a value lives",
+    forms: &[
+        form(
+            &[],
+            &[Kind::Words(&["set"]), Kind::User, Kind::Entry, Kind::Policy],
+        ),
+        form(&[], &[Kind::Words(&["unset"]), Kind::User, Kind::Entry]),
+    ],
+};
+
+/// `safix upload`.
+pub(crate) const UPLOAD: Grammar = Grammar {
+    name: "upload",
+    form: "upload <machine> --directory DIR --identity PATH | \
+           upload <machine> --to ADDRESS [--identity PATH] [--force] [--allow-disk-staging]",
+    summary: "seed a machine's host identity",
+    forms: &[
+        form(&[DIRECTORY, IDENTITY], &[Kind::Machine]),
+        form(&[TO, IDENTITY, FORCE, ALLOW_DISK_STAGING], &[Kind::Machine]),
+    ],
+};
+
+/// `safix provider`.
+pub(crate) const PROVIDER: Grammar = Grammar {
+    name: "provider",
+    form: "provider | provider register | provider allow|revoke <directory>",
+    summary: "serve secretspec's safix:// provider",
+    forms: &[
+        form(&[], &[]),
+        form(&[], &[Kind::Words(&["register"])]),
+        form(&[], &[Kind::Words(&["allow", "revoke"]), Kind::Path]),
+    ],
+};
+
+/// `safix install`.
+pub(crate) const INSTALL: Grammar = Grammar {
+    name: "install",
+    form: "install <manifest> [--check-mode=off|manifest|document] \
+           [--ignore-passwd] [--dry-run]",
+    summary: "what an activation runs",
+    forms: &[form(&[CHECK_MODE, IGNORE_PASSWD, DRY_RUN], &[Kind::Path])],
+};
+
+/// `safix schema`.
+pub(crate) const SCHEMA: Grammar = Grammar {
+    name: "schema",
+    form: "schema [<name>]",
+    summary: "print a published JSON Schema",
+    forms: &[form(&[], &[Kind::Free])],
+};
+
+/// The shells `safix completions` prints a script for.
+pub(crate) const SHELLS: &[&str] = &["bash", "zsh", "fish", "nushell"];
+/// `--candidates`: the callback a completion script makes.
+pub(crate) const CANDIDATES: Flag = Flag::switch("--candidates");
+
+/// `safix completions`.
+pub(crate) const COMPLETIONS: Grammar = Grammar {
+    name: "completions",
+    form: "completions bash|zsh|fish|nushell | completions --candidates -- <word>...",
+    summary: "print a shell's completion script",
+    forms: &[
+        form(&[], &[Kind::Words(SHELLS)]),
+        Form {
+            flags: &[CANDIDATES],
+            slots: &[Kind::Free],
+            repeats_last: true,
+            flags_first: true,
+        },
+    ],
+};
+
+/// Every verb, in the order the help lists them.
+pub(crate) const ALL: &[&Grammar] = &[
+    &INIT,
+    &SET,
+    &IMPORT,
+    &EDIT,
+    &GET,
+    &VIEW,
+    &RUN,
+    &ENV,
+    &LIST,
+    &LOG,
+    &GENERATE,
+    &CHECK,
+    &FIX,
+    &AUDIT,
+    &SYNC,
+    &KEYGEN,
+    &MIGRATE,
+    &IDENTITY_VERB,
+    &ADDUSER,
+    &ENROLL,
+    &GROUP,
+    &ROTATE,
+    &ROTATION,
+    &UPLOAD,
+    &COMPLETIONS,
+    &SCHEMA,
+    &PROVIDER,
+    &INSTALL,
+];

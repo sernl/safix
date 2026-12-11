@@ -1,0 +1,1057 @@
+//! From files as written to the declarations in force: `extends`, profile
+//! inheritance, and every rule that needs the whole of one profile to judge.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use super::composed;
+use super::parse::{
+    self, Declaration, DeclarationFile, Defaults, Extract, Generate, Profile, Project, Required,
+    User,
+};
+use super::{DEFAULT_PROFILE, FILE_NAME};
+use crate::model::TypedKind;
+use crate::{Error, Result};
+
+/// The three storage roots, with the defaults filled in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Storage {
+    pub(crate) encrypted: String,
+    pub(crate) plaintext_outputs: String,
+    pub(crate) generator_records: String,
+}
+
+/// Who holds a stored declaration's value.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Custody {
+    /// One holder, granting copies to the people named.
+    Held {
+        holder: String,
+        shared_with: Vec<String>,
+    },
+    /// Several carriers, each holding their own value or one value between them.
+    Carried { carriers: Vec<String>, shared: bool },
+}
+
+impl Custody {
+    /// Everyone a placement of this value reaches, in name order.
+    pub(crate) fn holders(&self) -> Vec<String> {
+        let mut holders: Vec<String> = match self {
+            Self::Held {
+                holder,
+                shared_with,
+            } => std::iter::once(holder)
+                .chain(shared_with)
+                .cloned()
+                .collect(),
+            Self::Carried { carriers, .. } => carriers.clone(),
+        };
+        holders.sort();
+        holders.dedup();
+        holders
+    }
+}
+
+/// Where a stored declaration's value is placed and how it lands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Storing {
+    pub(crate) custody: Custody,
+    pub(crate) format: String,
+    pub(crate) sops_key: Option<String>,
+    pub(crate) rotation: Option<String>,
+    pub(crate) mode: Option<String>,
+    pub(crate) owner: Option<String>,
+    pub(crate) group: Option<String>,
+    pub(crate) needed_for_users: bool,
+    pub(crate) restart_units: Vec<String>,
+    pub(crate) reload_units: Vec<String>,
+}
+
+/// What generates a stored declaration's value: its type and its `generate`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Generating {
+    pub(crate) kind: TypedKind,
+    pub(crate) written: Generate,
+}
+
+/// One declaration as it stands in one profile.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Effective {
+    pub(crate) key: String,
+    pub(crate) variable: String,
+    pub(crate) description: Option<String>,
+    pub(crate) required: bool,
+    pub(crate) at_least_one: Vec<String>,
+    pub(crate) exactly_one: Vec<String>,
+    pub(crate) default: Option<String>,
+    pub(crate) kind: Option<String>,
+    pub(crate) as_path: bool,
+    pub(crate) composed: Option<String>,
+    pub(crate) encoding: Option<String>,
+    pub(crate) extract: Option<Extract>,
+    /// `None` for a value derived rather than stored.
+    pub(crate) storing: Option<Storing>,
+    /// `None` for a value nothing generates.
+    pub(crate) generating: Option<Generating>,
+}
+
+/// The declarations in force: every file of the `extends` graph merged, and
+/// every profile expanded to the declarations it holds.
+///
+/// Produced by [`load`](super::load) or [`Declarations::from_file`]; every rule
+/// of the vocabulary has been judged, and what remains for
+/// [`resolve`](super::resolve) is what the reference resolver judges.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Declarations {
+    pub(crate) file: String,
+    pub(crate) project: Project,
+    pub(crate) users: BTreeMap<String, User>,
+    pub(crate) storage: Storage,
+    pub(crate) rotation: BTreeMap<String, String>,
+    pub(crate) profiles: BTreeMap<String, BTreeMap<String, Effective>>,
+    pub(crate) scopes: BTreeMap<String, Vec<String>>,
+}
+
+impl Declarations {
+    /// The declarations of one file that extends nothing.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a file whose `extends` is not empty, and every rule that needs
+    /// a whole profile to judge.
+    pub fn from_file(file: DeclarationFile) -> Result<Self> {
+        if let Some(target) = file.project.extends.first() {
+            return Err(Error::DeclarationExtendsUnresolvable {
+                file: file.file.clone(),
+                target: target.clone(),
+                reason: "cannot be followed from text alone; load the file from disk",
+            });
+        }
+        merge(vec![file])
+    }
+
+    /// The resolver `[project] resolver` of the root file selects.
+    #[must_use]
+    pub fn resolver(&self) -> parse::Resolver {
+        self.project.resolver
+    }
+
+    /// The project's name.
+    #[must_use]
+    pub fn project_name(&self) -> &str {
+        &self.project.name
+    }
+
+    /// Every declared profile, in name order.
+    #[must_use]
+    pub fn profiles(&self) -> Vec<&str> {
+        self.profiles.keys().map(String::as_str).collect()
+    }
+
+    /// The entry names one profile holds, in name order, or `None` for a
+    /// profile that is not declared.
+    #[must_use]
+    pub fn entries(&self, profile: &str) -> Option<Vec<&str>> {
+        self.profiles
+            .get(profile)
+            .map(|entries| entries.keys().map(String::as_str).collect())
+    }
+
+    /// Every declared scope, in name order.
+    #[must_use]
+    pub fn scopes(&self) -> Vec<&str> {
+        self.scopes.keys().map(String::as_str).collect()
+    }
+
+    /// Every declared user, in name order.
+    #[must_use]
+    pub fn users(&self) -> Vec<&str> {
+        self.users.keys().map(String::as_str).collect()
+    }
+}
+
+/// Read a declaration file and every file it extends.
+pub(crate) fn load(path: &Path, repository_root: &Path) -> Result<Declarations> {
+    let root = fs::canonicalize(repository_root).map_err(|_| Error::NotInsideRepository)?;
+    let mut order = Vec::new();
+    let mut stack = Vec::new();
+    let start = fs::canonicalize(path).map_err(|_| Error::DeclarationExtendsUnresolvable {
+        file: path.display().to_string(),
+        target: path.display().to_string(),
+        reason: "does not exist",
+    })?;
+    visit(&start, &root, &mut stack, &mut order)?;
+    merge(order)
+}
+
+fn label(path: &Path, root: &Path) -> String {
+    path.strip_prefix(root)
+        .unwrap_or(path)
+        .display()
+        .to_string()
+}
+
+fn visit(
+    path: &Path,
+    root: &Path,
+    stack: &mut Vec<PathBuf>,
+    order: &mut Vec<DeclarationFile>,
+) -> Result<()> {
+    let name = label(path, root);
+    if order.iter().any(|file| file.file == name) {
+        return Ok(());
+    }
+    let text = fs::read_to_string(path).map_err(|_| Error::DeclarationExtendsUnresolvable {
+        file: name.clone(),
+        target: name.clone(),
+        reason: "cannot be read",
+    })?;
+    let file = parse::parse_named(&text, &name)?;
+    stack.push(path.to_path_buf());
+    let directory = path.parent().unwrap_or(root);
+    for target in &file.project.extends {
+        let refuse = |reason| Error::DeclarationExtendsUnresolvable {
+            file: name.clone(),
+            target: target.clone(),
+            reason,
+        };
+        let written = directory.join(target);
+        let candidate = if written.is_dir() {
+            written.join(FILE_NAME)
+        } else {
+            written
+        };
+        let resolved = fs::canonicalize(&candidate).map_err(|_| refuse("does not exist"))?;
+        if !resolved.starts_with(root) {
+            return Err(refuse("resolves outside the repository"));
+        }
+        if stack.contains(&resolved) {
+            return Err(refuse("extends this file again, which is a cycle"));
+        }
+        visit(&resolved, root, stack, order)?;
+    }
+    stack.pop();
+    order.push(file);
+    Ok(())
+}
+
+/// Merge files given ancestors first; the last is the file the run named.
+fn merge(files: Vec<DeclarationFile>) -> Result<Declarations> {
+    let mut users = BTreeMap::new();
+    let mut storage = parse::Storage::default();
+    let mut rotation = BTreeMap::new();
+    let mut profiles: BTreeMap<String, Profile> = BTreeMap::new();
+    let mut scopes = BTreeMap::new();
+    let mut last = None;
+    for file in files {
+        users.extend(file.users);
+        storage.encrypted = file.storage.encrypted.or(storage.encrypted);
+        storage.plaintext_outputs = file.storage.plaintext_outputs.or(storage.plaintext_outputs);
+        storage.generator_records = file.storage.generator_records.or(storage.generator_records);
+        rotation.extend(file.rotation);
+        for (name, profile) in file.profiles {
+            let merged = profiles.entry(name).or_default();
+            merged.defaults = overlay_defaults(profile.defaults, &merged.defaults);
+            merged.declarations.extend(profile.declarations);
+        }
+        scopes.extend(file.scopes);
+        last = Some((file.file, file.project));
+    }
+    let Some((file, project)) = last else {
+        return Err(Error::DeclarationInvalid {
+            file: FILE_NAME.to_owned(),
+            table: "the top level".to_owned(),
+            rule: "no declaration file was read".to_owned(),
+        });
+    };
+    let storage = Storage {
+        encrypted: storage
+            .encrypted
+            .unwrap_or_else(|| "secrets/safix".to_owned()),
+        plaintext_outputs: storage
+            .plaintext_outputs
+            .unwrap_or_else(|| "public/safix".to_owned()),
+        generator_records: storage
+            .generator_records
+            .unwrap_or_else(|| "state/safix/definitions".to_owned()),
+    };
+    let judge = Judge {
+        file: &file,
+        users: &users,
+    };
+    let mut effective = BTreeMap::new();
+    for (name, profile) in &profiles {
+        let base = (name != DEFAULT_PROFILE && profile.defaults.inherit != Some(false))
+            .then(|| profiles.get(DEFAULT_PROFILE))
+            .flatten();
+        effective.insert(name.clone(), judge.profile(name, profile, base)?);
+    }
+    for (scope, entries) in &scopes {
+        for entry in entries {
+            if !effective
+                .values()
+                .any(|declared| declared.contains_key(entry))
+            {
+                return Err(judge.invalid(
+                    &format!("[scopes.{scope}]"),
+                    format!("`secrets` names '{entry}', which no profile declares"),
+                ));
+            }
+        }
+    }
+    Ok(Declarations {
+        file,
+        project,
+        users,
+        storage,
+        rotation,
+        profiles: effective,
+        scopes,
+    })
+}
+
+fn overlay_defaults(own: Defaults, base: &Defaults) -> Defaults {
+    Defaults {
+        inherit: own.inherit.or(base.inherit),
+        required: own.required.or(base.required),
+        default: own.default.or_else(|| base.default.clone()),
+    }
+}
+
+/// A declaration's own fields over the ones it inherits. The custody fields
+/// move as one group: a profile that says who holds its value says all of it.
+fn overlay(own: &Declaration, base: &Declaration) -> Declaration {
+    let custody_written = own.held_by.is_some()
+        || own.shared_with.is_some()
+        || own.carried_by.is_some()
+        || own.shared.is_some();
+    let custody = if custody_written { own } else { base };
+    Declaration {
+        key: own.key.clone(),
+        derived_variable: own.derived_variable.clone(),
+        variable: own.variable.clone().or_else(|| base.variable.clone()),
+        description: own.description.clone().or_else(|| base.description.clone()),
+        required: own.required.clone().or_else(|| base.required.clone()),
+        default: own.default.clone().or_else(|| base.default.clone()),
+        kind: own.kind.clone().or_else(|| base.kind.clone()),
+        generate: own.generate.clone().or_else(|| base.generate.clone()),
+        as_path: own.as_path.or(base.as_path),
+        composed: own.composed.clone().or_else(|| base.composed.clone()),
+        encoding: own.encoding.clone().or_else(|| base.encoding.clone()),
+        extract: own.extract.clone().or_else(|| base.extract.clone()),
+        held_by: custody.held_by.clone(),
+        shared_with: custody.shared_with.clone(),
+        carried_by: custody.carried_by.clone(),
+        shared: custody.shared,
+        format: own.format.clone().or_else(|| base.format.clone()),
+        sops_key: own.sops_key.clone().or_else(|| base.sops_key.clone()),
+        rotation: own.rotation.clone().or_else(|| base.rotation.clone()),
+        mode: own.mode.clone().or_else(|| base.mode.clone()),
+        owner: own.owner.clone().or_else(|| base.owner.clone()),
+        group: own.group.clone().or_else(|| base.group.clone()),
+        needed_for_users: own.needed_for_users.or(base.needed_for_users),
+        restart_units: own
+            .restart_units
+            .clone()
+            .or_else(|| base.restart_units.clone()),
+        reload_units: own
+            .reload_units
+            .clone()
+            .or_else(|| base.reload_units.clone()),
+    }
+}
+
+struct Judge<'a> {
+    file: &'a str,
+    users: &'a BTreeMap<String, User>,
+}
+
+impl Judge<'_> {
+    fn invalid(&self, table: &str, rule: impl Into<String>) -> Error {
+        Error::DeclarationInvalid {
+            file: self.file.to_owned(),
+            table: table.to_owned(),
+            rule: rule.into(),
+        }
+    }
+
+    fn profile(
+        &self,
+        name: &str,
+        profile: &Profile,
+        base: Option<&Profile>,
+    ) -> Result<BTreeMap<String, Effective>> {
+        let at = format!("[profiles.{name}]");
+        if profile.defaults.inherit == Some(false) && profile.declarations.is_empty() {
+            return Err(self.invalid(
+                &at,
+                "sets inherit = false and declares no secret of its own",
+            ));
+        }
+        let mut written: BTreeMap<&String, Declaration> = BTreeMap::new();
+        if let Some(base) = base {
+            for (entry, declaration) in &base.declarations {
+                written.insert(entry, declaration.clone());
+            }
+        }
+        for (entry, declaration) in &profile.declarations {
+            let merged = match written.get(entry) {
+                Some(inherited) => overlay(declaration, inherited),
+                None => declaration.clone(),
+            };
+            written.insert(entry, merged);
+        }
+        let mut effective = BTreeMap::new();
+        let mut variables: BTreeMap<String, String> = BTreeMap::new();
+        for (entry, declaration) in written {
+            let here = format!("[profiles.{name}.{}]", declaration.key);
+            let one = self.declaration(&here, declaration, &profile.defaults)?;
+            if let Some(first) = variables.insert(one.variable.clone(), one.key.clone()) {
+                return Err(Error::DeclarationNameCollision {
+                    at: format!("{}: {at}", self.file),
+                    first,
+                    second: one.key,
+                    what: "variable",
+                    name: one.variable,
+                });
+            }
+            effective.insert(entry.clone(), one);
+        }
+        self.graph(&at, &effective, &variables)?;
+        self.presence(&at, &effective)?;
+        self.generated_files(name, &effective)?;
+        Ok(effective)
+    }
+
+    fn declaration(
+        &self,
+        at: &str,
+        written: Declaration,
+        defaults: &Defaults,
+    ) -> Result<Effective> {
+        let derived = written.composed.is_some()
+            || written
+                .extract
+                .as_ref()
+                .is_some_and(|extract| extract.from.is_some());
+        if written.composed.is_some()
+            && (written.default.is_some()
+                || written.kind.is_some()
+                || written.encoding.is_some()
+                || written.extract.is_some())
+        {
+            return Err(self.invalid(
+                at,
+                "a `composed` declaration is derived, so it sets no default, type, encoding or extract",
+            ));
+        }
+        if derived && written.default.is_some() {
+            return Err(self.invalid(at, "a declaration derived with `from` sets no default"));
+        }
+        let explicit = written.required.clone();
+        if matches!(explicit, Some(Required::Flag(true))) && written.default.is_some() {
+            return Err(self.invalid(at, "sets both `default` and `required = true`"));
+        }
+        let default = if derived || explicit.is_some() {
+            written.default.clone()
+        } else {
+            written.default.clone().or_else(|| defaults.default.clone())
+        };
+        let (required, at_least_one, exactly_one) = match explicit {
+            Some(Required::Flag(flag)) => (flag, Vec::new(), Vec::new()),
+            Some(Required::Groups {
+                at_least_one,
+                exactly_one,
+            }) => (false, at_least_one, exactly_one),
+            None if default.is_some() => (false, Vec::new(), Vec::new()),
+            None => (defaults.required.unwrap_or(true), Vec::new(), Vec::new()),
+        };
+        let storing = if derived {
+            if placement_written(&written) {
+                return Err(self.invalid(
+                    at,
+                    "is derived rather than stored, so it has no placement; drop its custody and storage fields",
+                ));
+            }
+            None
+        } else {
+            Some(self.storing(at, &written)?)
+        };
+        let generating = match &written.generate {
+            None => None,
+            Some(_) if storing.is_none() => {
+                return Err(self.invalid(
+                    at,
+                    "is derived rather than stored, so nothing is generated into it; drop `generate`",
+                ));
+            }
+            Some(generate) => Some(Generating {
+                kind: written
+                    .kind
+                    .as_deref()
+                    .and_then(TypedKind::from_name)
+                    .ok_or_else(|| {
+                        self.invalid(
+                            at,
+                            "sets `generate` without a `type`; the type is what is generated",
+                        )
+                    })?,
+                written: generate.clone(),
+            }),
+        };
+        Ok(Effective {
+            variable: written
+                .variable
+                .clone()
+                .unwrap_or_else(|| written.derived_variable.clone()),
+            key: written.key,
+            description: written.description,
+            required,
+            at_least_one,
+            exactly_one,
+            default,
+            kind: written.kind,
+            as_path: written.as_path.unwrap_or(false),
+            composed: written.composed,
+            encoding: written.encoding,
+            extract: written.extract,
+            storing,
+            generating,
+        })
+    }
+
+    fn user(&self, at: &str, field: &str, user: &str) -> Result<()> {
+        if self.users.contains_key(user) {
+            Ok(())
+        } else {
+            Err(self.invalid(
+                at,
+                format!("`{field}` names '{user}', which is not a declared user of [users]"),
+            ))
+        }
+    }
+
+    fn distinct(&self, at: &str, field: &str, names: &[String]) -> Result<()> {
+        let unique: BTreeSet<&String> = names.iter().collect();
+        if unique.len() == names.len() {
+            Ok(())
+        } else {
+            Err(self.invalid(at, format!("`{field}` names one user twice")))
+        }
+    }
+
+    fn custody(&self, at: &str, written: &Declaration) -> Result<Custody> {
+        if written.held_by.is_some() && written.carried_by.is_some() {
+            return Err(self.invalid(
+                at,
+                "sets both `held_by` and `carried_by`; one value has one kind of custody",
+            ));
+        }
+        if let Some(carriers) = &written.carried_by {
+            if written.shared_with.is_some() {
+                return Err(self.invalid(
+                    at,
+                    "sets `shared_with` beside `carried_by`; the carriers are the whole of a carried value's audience",
+                ));
+            }
+            if carriers.is_empty() {
+                return Err(self.invalid(at, "`carried_by` names nobody"));
+            }
+            self.distinct(at, "carried_by", carriers)?;
+            for carrier in carriers {
+                self.user(at, "carried_by", carrier)?;
+            }
+            let mut carriers = carriers.clone();
+            carriers.sort();
+            return Ok(Custody::Carried {
+                carriers,
+                shared: written.shared.unwrap_or(false),
+            });
+        }
+        if written.shared.is_some() {
+            return Err(self.invalid(
+                at,
+                "sets `shared` without `carried_by`; `shared` says whether carriers hold one value",
+            ));
+        }
+        let holder = if let Some(holder) = &written.held_by {
+            holder.clone()
+        } else {
+            let mut users = self.users.keys();
+            let (Some(sole), None) = (users.next(), users.next()) else {
+                return Err(self.invalid(
+                    at,
+                    format!(
+                        "names no holder, and with {} users declared none is implied; set `held_by` or `carried_by`",
+                        self.users.len()
+                    ),
+                ));
+            };
+            sole.clone()
+        };
+        self.user(at, "held_by", &holder)?;
+        let mut shared_with = written.shared_with.clone().unwrap_or_default();
+        self.distinct(at, "shared_with", &shared_with)?;
+        for grantee in &shared_with {
+            self.user(at, "shared_with", grantee)?;
+            if *grantee == holder {
+                return Err(self.invalid(
+                    at,
+                    format!("`shared_with` names '{holder}', who already holds it, so the grant widens nothing"),
+                ));
+            }
+        }
+        shared_with.sort();
+        Ok(Custody::Held {
+            holder,
+            shared_with,
+        })
+    }
+
+    fn storing(&self, at: &str, written: &Declaration) -> Result<Storing> {
+        Ok(Storing {
+            custody: self.custody(at, written)?,
+            format: written.format.clone().unwrap_or_else(|| "yaml".to_owned()),
+            sops_key: written.sops_key.clone(),
+            rotation: written.rotation.clone(),
+            mode: written.mode.clone(),
+            owner: written.owner.clone(),
+            group: written.group.clone(),
+            needed_for_users: written.needed_for_users.unwrap_or(false),
+            restart_units: written.restart_units.clone().unwrap_or_default(),
+            reload_units: written.reload_units.clone().unwrap_or_default(),
+        })
+    }
+
+    /// `composed` references and `from` sources name declarations of this
+    /// profile, and together form no cycle.
+    fn graph(
+        &self,
+        at: &str,
+        effective: &BTreeMap<String, Effective>,
+        variables: &BTreeMap<String, String>,
+    ) -> Result<()> {
+        let entry_of_variable: BTreeMap<&str, &str> = effective
+            .iter()
+            .map(|(entry, one)| (one.variable.as_str(), entry.as_str()))
+            .collect();
+        let mut edges: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+        for (entry, one) in effective {
+            let mut targets = Vec::new();
+            if let Some(template) = &one.composed {
+                let segments = composed::parse(template)
+                    .map_err(|rule| self.invalid(at, format!("`{}` composed {rule}", one.key)))?;
+                for reference in composed::references(&segments) {
+                    let target = entry_of_variable.get(reference).ok_or_else(|| {
+                        self.invalid(
+                            at,
+                            format!("`{}` composes ${{{reference}}}, which no declaration of this profile is", one.key),
+                        )
+                    })?;
+                    targets.push(*target);
+                }
+            }
+            if let Some(source) = one
+                .extract
+                .as_ref()
+                .and_then(|extract| extract.from.as_ref())
+            {
+                let (target, _) = effective.get_key_value(source).ok_or_else(|| {
+                    self.invalid(
+                        at,
+                        format!(
+                            "`{}` reads from '{source}', which this profile does not declare",
+                            one.key
+                        ),
+                    )
+                })?;
+                targets.push(target.as_str());
+            }
+            edges.insert(entry, targets);
+        }
+        let _ = variables;
+        let mut done: BTreeSet<&str> = BTreeSet::new();
+        for start in edges.keys() {
+            let mut path = Vec::new();
+            if let Some(cycle) = find_cycle(start, &edges, &mut path, &mut done) {
+                return Err(self.invalid(
+                    at,
+                    format!("`composed` and `from` form a cycle through {cycle}"),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Every `generate.files` entry is a declaration of the same profile.
+    fn generated_files(
+        &self,
+        profile: &str,
+        effective: &BTreeMap<String, Effective>,
+    ) -> Result<()> {
+        for one in effective.values() {
+            let Some(generating) = &one.generating else {
+                continue;
+            };
+            for (entry, file) in &generating.written.files {
+                if !effective.contains_key(entry) {
+                    return Err(self.invalid(
+                        &format!("[profiles.{profile}.{}]", one.key),
+                        format!(
+                            "`generate.files` names `{}`, which profile '{profile}' does not declare",
+                            file.key
+                        ),
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Every presence group has one mode and at least two members.
+    fn presence(&self, at: &str, effective: &BTreeMap<String, Effective>) -> Result<()> {
+        let mut groups: BTreeMap<&str, (bool, Vec<&str>)> = BTreeMap::new();
+        for one in effective.values() {
+            for (exact, group) in one
+                .at_least_one
+                .iter()
+                .map(|group| (false, group))
+                .chain(one.exactly_one.iter().map(|group| (true, group)))
+            {
+                let (mode, members) = groups.entry(group).or_insert((exact, Vec::new()));
+                if *mode != exact {
+                    return Err(self.invalid(
+                        at,
+                        format!("presence group '{group}' is used both as at_least_one and as exactly_one"),
+                    ));
+                }
+                members.push(&one.key);
+            }
+        }
+        for (group, (_, members)) in groups {
+            if members.len() < 2 {
+                return Err(self.invalid(
+                    at,
+                    format!("presence group '{group}' has one member; a group is a choice between at least two"),
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+fn placement_written(written: &Declaration) -> bool {
+    written.held_by.is_some()
+        || written.shared_with.is_some()
+        || written.carried_by.is_some()
+        || written.shared.is_some()
+        || written.format.is_some()
+        || written.sops_key.is_some()
+        || written.rotation.is_some()
+        || written.mode.is_some()
+        || written.owner.is_some()
+        || written.group.is_some()
+        || written.needed_for_users.is_some()
+        || written.restart_units.is_some()
+        || written.reload_units.is_some()
+}
+
+/// A cycle reachable from `node`, named as `'a' -> 'b' -> 'a'`.
+fn find_cycle<'a>(
+    node: &'a str,
+    edges: &BTreeMap<&'a str, Vec<&'a str>>,
+    path: &mut Vec<&'a str>,
+    done: &mut BTreeSet<&'a str>,
+) -> Option<String> {
+    if done.contains(node) {
+        return None;
+    }
+    if let Some(at) = path.iter().position(|seen| *seen == node) {
+        let cycle: Vec<String> = path
+            .get(at..)
+            .unwrap_or_default()
+            .iter()
+            .chain(std::iter::once(&node))
+            .map(|name| format!("'{name}'"))
+            .collect();
+        return Some(cycle.join(" -> "));
+    }
+    path.push(node);
+    for next in edges.get(node).into_iter().flatten() {
+        if let Some(cycle) = find_cycle(next, edges, path, done) {
+            return Some(cycle);
+        }
+    }
+    path.pop();
+    done.insert(node);
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HEAD: &str =
+        "[project]\nname = \"demo\"\nrevision = \"1.0\"\n[users.alice]\nrecipient = \"age1x\"\n";
+
+    fn one<'d>(declared: &'d Declarations, profile: &str, entry: &str) -> &'d Effective {
+        declared
+            .profiles
+            .get(profile)
+            .and_then(|entries| entries.get(entry))
+            .unwrap()
+    }
+
+    fn declarations(body: &str) -> Result<Declarations> {
+        Declarations::from_file(parse::parse_named(&format!("{HEAD}{body}"), "safix.toml")?)
+    }
+
+    #[test]
+    fn a_profile_inherits_field_by_field_and_places_its_own_value() {
+        let declared = declarations(
+            "[profiles.default]\nAPI_TOKEN = { description = \"token\", format = \"json\" }\n\
+             [profiles.production]\nAPI_TOKEN = { rotation = \"q\" }\n",
+        )
+        .unwrap();
+        let production = one(&declared, "production", "api_token");
+        assert_eq!(production.description.as_deref(), Some("token"));
+        let storing = production.storing.as_ref().unwrap();
+        assert_eq!(storing.format, "json");
+        assert_eq!(storing.rotation.as_deref(), Some("q"));
+    }
+
+    #[test]
+    fn a_default_makes_a_declaration_optional() {
+        let declared =
+            declarations("[profiles.default]\nPORT = { default = \"8080\" }\nAPI = {}\n").unwrap();
+        assert!(!one(&declared, "default", "port").required);
+        assert!(one(&declared, "default", "api").required);
+    }
+
+    #[test]
+    fn a_default_beside_required_true_is_refused() {
+        let error =
+            declarations("[profiles.default]\nPORT = { default = \"1\", required = true }\n")
+                .unwrap_err();
+        assert_eq!(error.code().as_str(), "safix::declaration_invalid");
+    }
+
+    #[test]
+    fn a_composition_cycle_is_refused() {
+        let error = declarations(
+            "[profiles.default]\nA = { composed = \"${B}\" }\nB = { composed = \"${A}\" }\n",
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("cycle"), "{error}");
+    }
+
+    #[test]
+    fn a_presence_group_of_one_is_refused() {
+        let error =
+            declarations("[profiles.default]\nA = { required = { at_least_one = \"creds\" } }\n")
+                .unwrap_err();
+        assert!(error.to_string().contains("one member"), "{error}");
+    }
+
+    #[test]
+    fn two_users_and_no_holder_is_refused() {
+        let error =
+            declarations("[users.bob]\nrecipient = \"age1y\"\n[profiles.default]\nA = {}\n")
+                .unwrap_err();
+        assert!(error.to_string().contains("held_by"), "{error}");
+    }
+
+    #[test]
+    fn an_explicit_variable_colliding_with_another_key_is_refused() {
+        let error =
+            declarations("[profiles.default]\nA = {}\nb = { variable = \"A\" }\n").unwrap_err();
+        assert_eq!(error.code().as_str(), "safix::declaration_name_collision");
+    }
+
+    /// A fresh directory standing in for a repository, removed by the caller.
+    fn repository(name: &str) -> std::path::PathBuf {
+        let root = std::env::temp_dir().join(format!("safix-merge-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        root.canonicalize().unwrap()
+    }
+
+    fn write(root: &std::path::Path, relative: &str, body: &str) -> std::path::PathBuf {
+        let path = root.join(relative).join("safix.toml");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, body).unwrap();
+        path
+    }
+
+    fn head(extends: &[&str]) -> String {
+        let quoted: Vec<String> = extends.iter().map(|target| format!("{target:?}")).collect();
+        format!(
+            "[project]\nname = \"demo\"\nrevision = \"1.0\"\nextends = [{}]\n[users.alice]\nrecipient = \"age1x\"\n",
+            quoted.join(", ")
+        )
+    }
+
+    #[test]
+    fn a_diamond_applies_its_shared_ancestor_once() {
+        let root = repository("diamond");
+        write(
+            &root,
+            "base",
+            &format!(
+                "{}[profiles.default]\nA = {{ description = \"base\" }}\n",
+                head(&[])
+            ),
+        );
+        write(
+            &root,
+            "left",
+            &format!(
+                "{}[profiles.default]\nA = {{ description = \"left\" }}\n",
+                head(&["../base"])
+            ),
+        );
+        write(
+            &root,
+            "right",
+            &format!("{}[profiles.default]\nB = {{}}\n", head(&["../base"])),
+        );
+        let child = write(&root, "child", &head(&["../left", "../right"]));
+        let declared = load(&child, &root).unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(
+            one(&declared, "default", "a").description.as_deref(),
+            Some("left")
+        );
+        assert!(declared.profiles.get("default").unwrap().contains_key("b"));
+    }
+
+    #[test]
+    fn a_child_replaces_declarations_and_scopes_and_merges_storage() {
+        let root = repository("child");
+        write(
+            &root,
+            "parent",
+            &format!(
+                "{}[storage]\nencrypted = \"vault\"\n[profiles.default]\nA = {{ description = \"parent\", format = \"json\" }}\nB = {{}}\n[scopes.web]\nsecrets = [\"A\", \"B\"]\n",
+                head(&[])
+            ),
+        );
+        let child = write(
+            &root,
+            "child",
+            &format!(
+                "{}[storage]\nplaintext_outputs = \"out\"\n[profiles.default]\nA = {{ description = \"child\" }}\n[scopes.web]\nsecrets = [\"A\"]\n",
+                head(&["../parent"])
+            ),
+        );
+        let declared = load(&child, &root).unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+        let a = one(&declared, "default", "a");
+        assert_eq!(a.description.as_deref(), Some("child"));
+        assert_eq!(
+            a.storing.as_ref().unwrap().format,
+            "yaml",
+            "a replaced declaration keeps none of the parent's fields"
+        );
+        assert_eq!(
+            declared.scopes.get("web").unwrap(),
+            &vec![String::from("a")]
+        );
+        assert_eq!(declared.storage.encrypted, "vault");
+        assert_eq!(declared.storage.plaintext_outputs, "out");
+        assert_eq!(declared.project.name, "demo");
+    }
+
+    #[test]
+    fn an_extends_cycle_is_refused() {
+        let root = repository("cycle");
+        write(&root, "left", &head(&["../right"]));
+        let right = write(&root, "right", &head(&["../left"]));
+        let error = load(&right, &root).unwrap_err();
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(
+            error.code().as_str(),
+            "safix::declaration_extends_unresolvable"
+        );
+        assert!(error.to_string().contains("cycle"), "{error}");
+    }
+
+    #[test]
+    fn a_missing_target_is_refused() {
+        let root = repository("missing");
+        let child = write(&root, "child", &head(&["../nowhere"]));
+        let error = load(&child, &root).unwrap_err();
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(
+            error.code().as_str(),
+            "safix::declaration_extends_unresolvable"
+        );
+    }
+
+    #[test]
+    fn a_symlink_leading_outside_the_repository_is_refused() {
+        let outside = repository("symlink-outside");
+        write(&outside, "elsewhere", &head(&[]));
+        let root = repository("symlink");
+        std::os::unix::fs::symlink(outside.join("elsewhere"), root.join("inside")).unwrap();
+        let child = write(&root, "child", &head(&["../inside"]));
+        let error = load(&child, &root).unwrap_err();
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&outside);
+        assert_eq!(
+            error.code().as_str(),
+            "safix::declaration_extends_unresolvable"
+        );
+        assert!(error.to_string().contains("outside"), "{error}");
+    }
+
+    #[test]
+    fn a_sole_user_holds_what_names_no_holder() {
+        let declared = declarations("[profiles.default]\nA = {}\n").unwrap();
+        let custody = &one(&declared, "default", "a")
+            .storing
+            .as_ref()
+            .unwrap()
+            .custody;
+        assert_eq!(
+            custody,
+            &Custody::Held {
+                holder: String::from("alice"),
+                shared_with: Vec::new(),
+            }
+        );
+    }
+
+    #[test]
+    fn a_holder_grants_copies_and_carriers_share_or_hold_their_own() {
+        let declared = declarations(
+            "[users.bob]\nrecipient = \"age1y\"\n[profiles.default]\nA = { held_by = \"alice\", shared_with = [\"bob\"] }\nB = { carried_by = [\"alice\", \"bob\"], shared = true }\nC = { carried_by = [\"alice\", \"bob\"] }\n",
+        )
+        .unwrap();
+        let custody = |entry| {
+            one(&declared, "default", entry)
+                .storing
+                .as_ref()
+                .unwrap()
+                .custody
+                .clone()
+        };
+        assert_eq!(custody("a").holders(), ["alice", "bob"]);
+        assert!(matches!(
+            custody("b"),
+            Custody::Carried { shared: true, .. }
+        ));
+        assert!(matches!(
+            custody("c"),
+            Custody::Carried { shared: false, .. }
+        ));
+    }
+
+    #[test]
+    fn a_holder_naming_an_undeclared_user_is_refused() {
+        let error = declarations("[profiles.default]\nA = { held_by = \"carol\" }\n").unwrap_err();
+        assert_eq!(error.code().as_str(), "safix::declaration_invalid");
+        assert!(error.to_string().contains("carol"), "{error}");
+    }
+}

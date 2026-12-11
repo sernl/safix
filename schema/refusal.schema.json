@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://safix.invalid/schema/refusal.schema.json",
+  "title": "safix refusal",
+  "description": "What safix writes to standard output when an invocation carrying `--json` is refused. Standard error carries the usual rendering, and the exit status is the refusal's own.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "safixVersion", "code", "message", "help", "causes"],
+  "properties": {
+    "schema": { "const": "refusal/1" },
+    "safixVersion": { "type": "string", "description": "The command's version. Informational." },
+    "code": { "type": "string", "pattern": "^safix::[a-z0-9_]+$", "description": "The refusal's stable code. Branch on this." },
+    "message": { "type": "string", "description": "The refusal's message, as the plain rendering prints it. Informational wording." },
+    "help": { "type": ["string", "null"], "description": "The way out, where the refusal names one beyond its message." },
+    "causes": {
+      "type": "array",
+      "description": "What caused the refusal, outermost first.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["code", "message"],
+        "properties": {
+          "code": { "type": ["string", "null"], "pattern": "^safix::[a-z0-9_]+$" },
+          "message": { "type": "string" }
+        }
+      }
+    }
+  }
+}

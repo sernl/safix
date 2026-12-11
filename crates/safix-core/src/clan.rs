@@ -11,16 +11,16 @@
 //!
 //! Read is `clan vars get <machine> <generator>/<file>`, which writes the value
 //! to its standard output. It writes the raw bytes when that output is not a
-//! terminal and a *printable* rendering when it is, so the pipe below is
-//! load-bearing rather than incidental: a `get` inheriting a terminal would
+//! terminal and a *printable* rendering when it is, so the value read depends
+//! on the pipe below: a `get` inheriting a terminal would
 //! hand back a rendering of the value in place of the value. The pipe is
 //! established by the fixture rather than assumed — the stub records whether
 //! its standard output was a terminal, and the test asserts it was not.
 //!
 //! Write is `clan vars set <machine> <generator>/<file>`, which reads the value
-//! from its standard input. It prompts when that input is a terminal, so the
-//! pipe is load-bearing there too: a `set` inheriting a terminal would hang
-//! waiting for a person.
+//! from its standard input. It prompts when that input is a terminal, so a
+//! `set` finishing depends on the pipe too: a `set` inheriting a terminal would
+//! hang waiting for a person.
 //!
 //! Machine discovery is `clan machines list`, every machine name clan's own
 //! fleet declares. It exists solely to resolve the machine that addresses a
@@ -453,9 +453,9 @@ impl Clan {
     /// Every var clan's own command reports for one machine, as
     /// [`Self::var_id`] would build each one — the state half of each line is
     /// read and discarded, per [`crate::audit`]'s reasoning for never
-    /// surfacing it (design.md's D1 in `enumerate-clan-namespace`): a secret
-    /// var's state is masked in the same output clan writes it in, so reading
-    /// and discarding it changes nothing about what clan already disclosed.
+    /// surfacing it: a secret var's state is masked in the same output clan
+    /// writes it in, so reading and discarding it changes nothing about what
+    /// clan already disclosed.
     ///
     /// Never sent a machine's vars on standard input, and never asked to
     /// decrypt one: this is `clan vars list`, not `clan vars get` run once per

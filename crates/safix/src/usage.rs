@@ -6,9 +6,11 @@
 /// `safix set -h`.
 pub const SET: &str = "\
 safix set [<user>] <name>
+safix set --missing [<user>]
 
 Prompt for a value twice without echoing it, write it into the file the
-declarations place <name> in, then stage and commit that file alone.
+declarations place <name> in, then stage and commit that file together with the
+entry's .stamps record, which dates the write, and nothing else.
 
 Values are single-line and stored exactly as typed, with no trailing newline. A
 multi-line value is `sops <file>`, or a generator — `generate` stores what a
@@ -29,6 +31,78 @@ the piped form drops is the confirmation, and that is the point rather than a
 concession: the second prompt exists to catch a value mistyped invisibly, and a
 piped value has no typist. An empty pipe takes the same refusal an empty prompt
 takes, because it is what a failed upstream command leaves behind.
+
+\u{2500}\u{2500} --missing \u{2500}\u{2500}
+Ask, one after another, for every entry <user> holds in the selected profile
+that is required, holds no value and has no generator, in entry-name order. The
+file and key are printed before each prompt, and each value is committed as a
+plain set commits it. An empty first answer skips the entry, and the skipped
+entries are named at the end. It needs a terminal: several values from a stream
+are safix import -.
+";
+
+/// `safix init -h`.
+pub const INIT: &str = "\
+safix init [--from <dotenv>] [--user <name>] [--recipient <public-key>]
+           [--project <name>] [--hybrid] [--yes]
+
+Write safix.toml and .sops.yaml at the repository root and commit them, for a
+project that declares nothing yet. The file names the project (--project, else
+the root directory's name), one person (--user, else the login name) with their
+recipient, and, with --from, one declaration per key of that dotenv file, in
+source order, in the default profile. Only names are written: the source's
+values are read only to find where each assignment ends, and never reach the
+file, the output or a commit.
+
+The recipient is --recipient when given; else that of the identity this machine
+already holds; else an identity is minted and appended to the identity file,
+which is never replaced or truncated. The identity is classic X25519, or with
+--hybrid a post-quantum hybrid, asked of age-keygen by name whatever its own
+default; an age-keygen that mints the other kind is refused before anything is
+appended.
+
+It refuses when safix.toml or .sops.yaml already exists, or when --entry names
+a nix file. It edits no nix file: beside a flake.nix it prints the line that
+points the flake at safix.toml,
+
+  flake.safix.declarationFile = ./safix.toml;
+
+or, in a plain flake, the same module passed to mkVault. Until then, the file is
+resolved without nix. The path from a dotenv file to a running process is
+
+  safix init --from .env
+  safix import .env --delete-source
+  safix run --all -- <command>
+";
+
+/// `safix import -h`.
+pub const IMPORT: &str = "\
+safix import [--only <key>]... [--format dotenv|json] [--declare]
+             [--delete-source] [--yes] [<user>] <file>|-
+
+Bring the values of a plaintext source into custody: each key is written under
+the entry whose delivery variable it is, so safix run hands it back under the
+same name. One commit per entry, through set's own path. No value is ever
+printed: the plan lists each key with its line, its entry and one of import,
+held (same), held (different) or empty.
+
+The source is a dotenv file, a JSON object of strings (a path ending in .json,
+or --format json), or - for a dotenv stream on standard input. The dotenv
+reader expands nothing and refuses what it would have to guess: $ and backticks
+outside single quotes, escapes other than \\\" and \\\\ in double quotes,
+shell characters in an unquoted value, a repeated key. Single-quote such a value.
+
+A key no entry delivers stops the run before anything is written. --only
+narrows the run to the named source keys. --declare first adds the others to
+safix.toml, in place, and commits that with the regenerated .sops.yaml. An entry
+that already holds a value is never replaced: it is reported as the same or as
+different, and safix set replaces it.
+
+--delete-source removes the file once every key in it is verified from its
+committed ciphertext and the file is unchanged since it was read; it asks first
+on a terminal, and --yes answers. It unlinks and does not overwrite. A source
+committed to git is still in its history and in every clone: the run says so,
+and each of its values is to be replaced at its issuer and set again.
 ";
 
 /// `safix fix -h`.
@@ -80,7 +154,7 @@ declaration and unset SAFIX_VAULT_ROOT yourself once it finishes.
 
 /// `safix audit -h`.
 pub const AUDIT: &str = "\
-safix audit [clan|keepassxc|pass|bitwarden|1password] [<mapping>...] [--direction <value>]
+safix audit [clan|keepassxc|pass|bitwarden|1password] [<mapping>...] [--direction <value>] [--json]
 
 Compare declared mappings and change nothing. With no target it compares both
 clan and keepassxc; naming one narrows to that target's own mappings, and
@@ -88,6 +162,10 @@ mapping names after it narrow further, to as many as are named \u{2014} with non
 named it acts on every mapping of the target chosen. --direction narrows the
 clan target to mappings declared with that value; it is refused on
 keepassxc, whose mappings declare a mode instead of a direction.
+
+--json prints the report as one audit/1 document on standard output instead:
+each mapping's outcome word, whether it fails, and the names of diverged fields,
+never their contents. The exit status is the same with or without it.
 
 \u{2500}\u{2500} the clan target \u{2500}\u{2500}
 Both sides of each mapping are read and compared, and nothing is written. A
@@ -171,11 +249,14 @@ mappings agree`.
 
 Nothing here writes, on either target. No value, and no digest of one,
 reaches the report.
+
+This compares bridge mappings. The record of which values safix revealed, when
+and why is the access log, which `safix log` prints.
 ";
 
 /// `safix sync -h`.
 pub const SYNC: &str = "\
-safix sync [clan|keepassxc|pass|bitwarden|1password] [<mapping>...] [--direction <value>]
+safix sync [clan|keepassxc|pass|bitwarden|1password] [<mapping>...] [--direction <value>] [--json]
 
 Converge declared relationships. With no target it converges every mapping
 on both clan and keepassxc, each in its own declared direction or mode;
@@ -183,6 +264,10 @@ naming one target narrows to its own mappings, and mapping names after it
 narrow further, to as many as are named \u{2014} with none named it acts on every
 mapping of the target chosen. There is no all target: the bare form is the
 one spelling for everything.
+
+--json prints what each mapping did as one sync/1 document on standard output
+instead, with the same exit status. A refusal part-way through reports the
+refusal alone, in both modes.
 
 \u{2500}\u{2500} the clan target \u{2500}\u{2500}
 Moves values across the boundary to or from clan, one declared mapping at a
@@ -201,7 +286,7 @@ the bridge works whatever backend clan uses.
 Both sides are read and compared before either is written. A mapping whose
 two sides already agree is not written and not committed, so a second run
 immediately after a first writes nothing; on the safix-to-clan direction the
-comparison is load-bearing rather than an optimisation, because clan's write
+comparison is what keeps clan's history unchanged, because clan's write
 is unconditional and a re-encrypting backend produces fresh ciphertext for
 an unchanged value.
 
@@ -313,7 +398,7 @@ declare a YubiKey slot, a key file, or both; both open alongside the one
 password prompt, and reading a declared slot to answer the database's own
 unlock challenge is not the touching this heading forbids.
 
-\u{2500}\u{2500} convergence, and why it is load-bearing \u{2500}\u{2500}
+\u{2500}\u{2500} convergence, and why a kdbx depends on it \u{2500}\u{2500}
 A kdbx save rewrites and re-uploads the whole file. So both sides of every
 mapping are read and compared first, every database write of a run is issued
 consecutively, and a run over mappings that agree writes nothing anywhere.
@@ -556,7 +641,7 @@ command to run.
 
 /// `safix get -h`.
 pub const GET: &str = "\
-safix get [<user>] <name>
+safix get [--reason <text>] [<user>] <name>
 
 Decrypt that one key to stdout. The output is plaintext by design and is meant
 for piping. It needs an identity that opens the file, which is the owner's or a
@@ -564,12 +649,22 @@ recovery identity theirs names.
 
 `get` is the pipe. `safix view` is the verb that shows a value on a terminal and
 can offer a choice of what to show; a script wants this one.
+
+Under a safix.toml, <name> is the entry name (`DATABASE_URL` is `database_url`)
+and is read in the profile --profile selects. `get` prints the value as stored:
+a declaration's `encoding`, `extract` and `as_path` take effect in `safix run`,
+not here.
+
+--reason <text> says why the value is read, and is recorded beside the access
+in the access log; SAFIX_REASON supplies one where the flag is absent. A coding
+agent is asked for one by default, and must give it with the flag. See
+`safix log`.
 ";
 
 /// `safix view -h`.
 pub const VIEW: &str = "\
-safix view [--no-preview] [<user>] [<name>]
-safix view [--no-preview] [<user>]
+safix view [--no-preview] [--reason <text>] [<user>] [<name>]
+safix view [--no-preview] [--reason <text>] [<user>]
 
 Decrypt one key to the terminal. `safix get` writes the value to stdout and is
 what a pipeline calls; this writes it to the terminal, so a pipeline wants
@@ -577,11 +672,12 @@ what a pipeline calls; this writes it to the terminal, so a pipeline wants
 needs a terminal here is offering a choice, not writing a value.
 
 With no <name>, every entry <user> holds is offered for selection, showing seven
-of the eight columns `safix list` prints: the name, where it came from, whether
+of the nine columns `safix list` prints: the name, where it came from, whether
 one value serves every carrier, whether a generator mints it, the key it is read
-under, and when the value was created and last updated. Tab adds the eighth, the
-file serving it. Choosing is a way of naming: the run proceeds exactly as though
-the chosen name had been given.
+under, and when the value was created and last updated. Tab adds the last two,
+the file serving it and the time left before its rotation deadline. Choosing is
+a way of naming: the run proceeds exactly as though the chosen name had been
+given.
 
 The list is drawn from the bottom of the screen upwards, alphabetically, with
 the first entry as the bottom row under the cursor: the rows nearest the query
@@ -596,12 +692,16 @@ by naming both.
   enter          read the entry under the cursor
   escape, ^C     leave without choosing
   up, down       move the cursor; up is later in the alphabet
-  left, right    scroll the columns; neither leaves and neither wraps
-  tab            show or hide the FILE column
+  left, right    move the caret in the query
+  home, ^A       move the caret to the start of the query
+  end, ^E        move the caret to the end of the query
+  backspace      delete the character before the caret
+  del            delete the character under the caret
+  ^left, ^right  scroll the columns; neither leaves and neither wraps
+  tab            show or hide the FILE and ROTATES columns
   ^P             show or hide the value pane
-  backspace      edit the query
 Every other key is consumed and does nothing, including every function key and
-every editing key a terminal spells as an escape sequence: a key this does not
+every other key a terminal spells as an escape sequence: a key this does not
 bind cannot put bytes in the query and cannot leave the list.
 
 \u{2500}\u{2500} the query \u{2500}\u{2500}
@@ -639,6 +739,7 @@ whose scrollback you do not control.
 
 \u{2500}\u{2500} what the colours mean \u{2500}\u{2500}
   green    the decrypted value
+  red      an entry past its rotation deadline, ahead of the two below
   yellow   the entry you chose last, as this user
   cyan     the entry created most recently
   dim      a cell with nothing in it
@@ -655,15 +756,82 @@ ignored and overwritten rather than refused.
   left without choosing      one line, safix::selection_cancelled, and exit 1:
                              nothing written, nothing decrypted kept, the
                              terminal as it was found
+
+--reason <text> is recorded in the access log as get's is. Every preview
+decryption is one record, and so is the value finally shown; an entry the
+cursor passed over without resting was not decrypted and has none. See
+`safix log`.
+";
+
+/// `safix run -h`.
+pub const RUN: &str = "\
+safix run --scope <scope> [<user>] -- <command> [<argument>...]
+safix run --only <name>... [<user>] -- <command> [<argument>...]
+safix run --all [<user>] -- <command> [<argument>...]
+  [--inherit-identity] [--allow-disk-staging] [--reason <text>]
+
+Start <command> with the selected entries in its environment and exit with its
+status. Exactly one of --scope, --only or --all is given: a scope the
+declaration file declares, entries by name (--only repeats), or every entry
+<user> holds under the profile. Every word after -- is the command's.
+
+Each entry is delivered under its declared variable, or under its name in upper
+case with every other character an underscore. An entry declared as_path, and
+an age or binary entry, is written to a file readable by its owner alone in a
+memory-backed staging root, and its variable holds the file's path; the root is
+removed when the command exits. --allow-disk-staging accepts a disk-backed root
+where no memory-backed one exists.
+
+Refused before anything is decrypted: a variable the loader or the shell reads
+(PATH, LD_PRELOAD, BASH_ENV and the rest safix::variable_refused lists), two
+entries under one variable, a required entry that holds no value, and an
+unsatisfied presence group.
+
+The command inherits the environment safix was started with, less the
+variables of held entries the selection leaves out and, unless
+--inherit-identity, the variables naming the identity safix decrypted with
+(SOPS_AGE_KEY, SOPS_AGE_KEY_FILE and the rest). SIGTERM is forwarded to the
+command; a terminal's interrupt reaches it directly. A command that is not
+found exits 127, one that cannot be executed 126, and one ended by signal n
+exits 128 + n.
+
+--reason states why the values are being revealed; the access is recorded with
+it, before anything is decrypted, wherever the access log is enabled.
+
+The values are in the command's environment for its lifetime, readable by the
+same user through /proc/<pid>/environ and by every process it starts. safix
+writes no value to its own output.
+";
+
+/// `safix env -h`.
+pub const ENV: &str = "\
+safix env --scope <scope> --format <format> [<user>]
+safix env --only <name>... --format <format> [<user>]
+safix env --all --format <format> [<user>]
+  [--allow-terminal] [--reason <text>]
+
+Print the selected entries on standard output in one format, for another
+program to read: shell (export NAME='value' lines, for eval), dotenv
+(NAME='value' lines), json (one object of variable to value) or gha (a mask
+command per line of every value, then every variable appended to the file
+GITHUB_ENV names). Selection and variables are run's.
+
+The values are printed. A standard output that is a terminal is refused unless
+--allow-terminal is given, and an entry delivered as a file is refused, because
+nothing would remove the file. A value a format cannot spell is refused naming
+the entry and before anything is printed: dotenv takes no quote, line break or
+byte that is not UTF-8, json and gha no byte that is not UTF-8. --reason is
+run's.
 ";
 
 /// `safix list -h`.
 pub const LIST: &str = "\
-safix list [<user>]
+safix list [--json] [<user>]
 
-Every name <user> holds, where it came from, whether it has a generator, the key
-it is read under, when the value was created and last updated, and the file
-serving it.
+Every name <user> holds, where it came from, whether one value serves every
+carrier, whether it has a generator, the key it is read under, when the value
+was created and last updated, the file serving it, and when it is due for
+rotation.
 
 The GENERATOR column shows a generator's own description when it has one, `yes`
 when it has a generator and no description, and `-` when the value can only be
@@ -673,11 +841,18 @@ CREATED and UPDATED are read from the record written beside each value, in local
 time. They show `-` for a value written before that record existed: no record is
 no claim about when a value arrived, and a date invented for one would be worse
 than none.
+
+ROTATES is the time left before the deadline the entry's rotation policy sets:
+days, hours, minutes and seconds, days alone beyond a year, `due` once the
+deadline has passed, and `-` for an entry that names no policy.
+
+--json prints the same rows as one list/1 document on standard output, with
+the dates as whole seconds since the epoch, or null where the table shows `-`.
 ";
 
 /// `safix check -h`.
 pub const CHECK: &str = "\
-safix check [<user>]
+safix check [--json | --explain] [<user>]
 
 Report drift and change nothing. Each finding prints the command that resolves
 it, and the run exits non-zero when at least one finding fails:
@@ -690,24 +865,32 @@ it, and the run exits non-zero when at least one finding fails:
   - a raw age file whose audience record names an audience no longer declared
   - declared names with no value, saying which have a generator
   - values in a governed file that no declaration claims
+  - encrypted files under the storage roots that no placement names, with who
+    can still open them beyond the audience of what they hold
+  - a storage root that is, or sits under, a symbolic link or a .git
+    directory, which is not searched for such files
   - generated values minted under a generator that has changed since
   - generated values a dependency of which was written after them, by set,
     edit or sync
   - values past the deadline their rotation policy set
 
-A raw age file whose stanzas are all SSH and match its declared SSH recipients
-is a note rather than a finding: a four-byte tag can be collided with, so the
-match does not establish the keys. A note does not fail the run, and a report of
+Three findings are notes, which do not fail the run: a raw age file whose
+stanzas are all SSH and match its declared SSH recipients, because a four-byte
+tag can be collided with, so the match does not establish the keys; an optional
+entry that holds no value; and, under a declaration file, a sops or age program
+found on PATH because SAFIX_SOPS or SAFIX_AGE does not name one. A report of
 notes alone closes with \"no drift\" and exits zero.
 
 `fix` handles the policy and the recipients. The rest are decisions rather than
 convergences — a value is minted or typed, an unclaimed one is declared or
-deleted, a value whose generator has changed is either regenerated or the edit
-is reverted, and a value derived before its input changed is regenerated by its
-own entry — so nothing here does them for you.
+deleted, a file no placement names is removed after a new value if its readers
+are to lose it, a value whose generator has changed is either regenerated or
+the edit is reverted, and a value derived before its input changed is
+regenerated by its own entry — so nothing here does them for you.
 
 The generator classes are answered from the generator-record tree — plaintext
-files per value, under `flake.safix.storage.generatorRecords`, which defaults to
+files per value, under `flake.safix.storage.generatorRecords` or
+`generator_records` in the `[storage]` table of safix.toml, which defaults to
 state/safix/definitions/. `generate` writes a digest of the definition it minted
 under there, and every writer dates its write beside it, in the same commit as
 the value. A value with no record predates the record and is not a finding: no
@@ -718,6 +901,15 @@ reporting the whole tree as drifted.
 It needs no identity for any file it examines: every question above is answered
 from the document's structure, from a raw age file's header, and from plaintext
 records, and nothing on this path decrypts.
+
+--json prints the report as one check/1 document on standard output: every
+finding with its stable safix::check:: code, whether it fails, and the commands
+that resolve it, then what each entry resolved to. --explain prints that account
+after the findings instead: whether each entry's value is present or valueless,
+its generator, drift, the dependency written after it, an earlier value
+stranded in a file no placement names, and its deadline.
+Present means the file's structure holds the key; nothing is decrypted. Neither
+flag changes the exit status, and the two are refused together.
 ";
 
 /// `safix generate -h`.
@@ -813,10 +1005,12 @@ this refuses before the first fragment and names what it looked for.
 
 \u{2500}\u{2500} under --entry \u{2500}\u{2500}
 The sandbox above resolves its own tools through nix shell, a flake-only
-operation. Run under --entry with something to mint and neither --nixpkgs nor
-SAFIX_NIXPKGS declared, this refuses before the sandbox is probed, naming both
-remedies: drop --entry and run against the declaring flake, or add --nixpkgs
-<flake-ref>. A user with nothing to mint is unaffected either way.
+operation. Run under --entry with a script, a command or an x509_identity
+generator to run and neither --nixpkgs nor SAFIX_NIXPKGS declared, this refuses
+before the sandbox is probed, naming both remedies: drop --entry and run against
+the declaring flake, or add --nixpkgs <flake-ref>. The other typed generators
+need no sandbox and mint either way, and a user with nothing to mint is
+unaffected.
 
 Standard error and standard output both reach you, so diagnostics are free and
 neither is a value.
@@ -844,7 +1038,11 @@ An existing ssh key works instead: `ssh-to-age < ~/.ssh/id_ed25519.pub` prints
 the age recipient for it, and safix.identity.sshKeyPaths names the private half.
 
 The standalone --kind forms need no repository. Native age is the default key
-profile. The GnuPG profile uses an expiring Ed25519 certification primary and
+profile, and an age identity is classic X25519 unless --hybrid is given. The
+kind is asked of age-keygen by name, -pq=false or -pq=true, because its own
+default differs between versions (age 1.4 mints hybrid), and the recipient it
+mints is read back: an identity of the other kind is refused, naming both
+kinds, and nothing is appended. The GnuPG profile uses an expiring Ed25519 certification primary and
 cv25519 encryption subkey; pinentry handles the passphrase. Its protected
 keyring is SAFIX_GNUPGHOME or $XDG_DATA_HOME/safix/gnupg (defaulting to
 $HOME/.local/share/safix/gnupg). Existing compatible keys are not weakened or
@@ -862,7 +1060,7 @@ identity has been minted here yet.
 
 \u{2500}\u{2500} --hybrid \u{2500}\u{2500}
 Only after --kind age. Mints a hybrid X25519 + ML-KEM-768 identity with
-age-keygen -pq and appends it to the same file. Its recipient is age1pq1 and
+age-keygen -pq=true and appends it to the same file. Its recipient is age1pq1 and
 1952 more characters, about 2,000 in all, and each hybrid recipient adds about
 4.8 KB of metadata to every sops file wrapped to it, against about 0.57 KB for
 an X25519 one. Every reader needs sops 3.12.0 or later, or age 1.3.0 or later.
@@ -917,7 +1115,7 @@ recoverable error does and exits with the signal's own status.
 
 /// `safix identity -h`.
 pub const IDENTITY: &str = "\
-safix identity backup <age|pgp> <destination> --recipient <public-key>... [--age-key-file <recovery-key>] [--gnupg-home <recovery-keyring>]
+safix identity backup <age|pgp> <destination> --recipient <public-key>... [--age-key-file <recovery-key>] [--gnupg-home <recovery-keyring>] [--reason <text>]
 safix identity restore <backup> [--age-key-file <recovery-key>] [--gnupg-home <recovery-keyring>]
 
 Back up the local managed identity to an encrypted SOPS binary package, then
@@ -932,6 +1130,53 @@ including private files absent from the public keyring. Backup refuses shared
 recovery keygrips, unaccounted-for private files, hardware stubs and incomplete
 primary-key exports.
 Protect the recovery identity separately; safix does not escrow it for you.
+
+A backup reads the private identity, so it is recorded in the access log, with
+--reason <text> beside it, as get is. See `safix log`.
+";
+
+/// `safix log -h`.
+pub const LOG: &str = "\
+safix log [--name <name>] [--verb <verb>] [-n <count>] [--json]
+
+Print the access log: one line per value safix began to reveal through get,
+view, edit, run, env, the provider endpoint or identity backup, oldest first,
+with when, which verb, how it was reached (named, preview or chosen), whose
+entry, the outcome, the coding agent detected and the reason given. A refused
+request is a line too. No value, and no digest of one, is ever recorded.
+
+  --name <name>   only records naming this entry
+  --verb <verb>   only records of this verb (identity-backup for a backup)
+  -n <count>      only the newest <count> records
+  --json          the stored lines byte for byte, each an access-log-record/1
+
+The log is ${XDG_STATE_HOME:-$HOME/.local/state}/safix/access.jsonl, mode 0600
+in a 0700 directory. At 1 MiB it is renamed to access.jsonl.1, replacing an
+earlier one, so the newest records are kept. Entry names, holder names,
+repository paths and reasons are recorded, and can themselves be sensitive.
+
+A record is written before the value is decrypted. Where it cannot be written
+the run is refused before anything is decrypted, unless your own config says
+otherwise. ${XDG_CONFIG_HOME:-$HOME/.config}/safix/config.toml is the only place
+that can turn the log off, move it, cap it, make it warn instead of refuse, or
+lower the reason requirement:
+
+  [access_log]
+  enabled = true          # false writes no records
+  path = \"/abs/path\"      # never inside the repository
+  max_size = 1048576      # bytes, at least 4096
+  on_failure = \"refuse\"   # or \"warn\"
+  [reason]
+  require = \"agents\"      # never, agents or always
+
+A repository can raise the reason requirement (flake.safix.requireReason, or
+[project] require_reason in safix.toml) and never lower it; no environment
+variable lowers either setting.
+
+This is a record for the cooperative case, not a control. You own the file and
+can edit or delete it, and anything running as you can decrypt without safix
+and leave no record. Coding-agent detection reads environment variables a caller
+can unset; [reason] require = \"always\" does not depend on it.
 ";
 
 /// `safix adduser -h`.
@@ -1124,7 +1369,7 @@ attributed to cannot disagree.
 /// The shell runtime's own general usage, word for word: this binary implements
 /// every subcommand it lists.
 pub const EDIT: &str = "\
-safix edit [--allow-disk-staging] [--no-preview] [<user>] [<name>]
+safix edit [--allow-disk-staging] [--no-preview] [--reason <text>] [<user>] [<name>]
 
 Open $VISUAL, or $EDITOR when that is unset, on <name>'s value. Neither set is a
 refusal naming both: this command opens no editor of its own choosing, because
@@ -1180,12 +1425,15 @@ The three refusals are `safix view`'s: no terminal to choose on, naming both
 remedies; the user holds nothing editable; and leaving without choosing, which
 writes one line, safix::selection_cancelled, and leaves the terminal as it was
 found.
+
+--reason <text> is recorded in the access log as get's is, one record for the
+value staged and one for each preview decryption. See `safix log`.
 ";
 
 /// `safix upload -h`.
 pub const UPLOAD: &str = "\
 safix upload <machine> --directory DIR --identity PATH
-safix upload <machine> --to ADDRESS [--identity PATH] [--force]
+safix upload <machine> --to ADDRESS [--identity PATH] [--force] [--allow-disk-staging]
 
 Seed a machine's own ed25519 host key before its first activation, so the
 audience already wrapped to its declared recipient can be decrypted from the
@@ -1216,7 +1464,10 @@ A write streams a tarball built inside the same private staging root
 generation and editing use \u{2014} files at mode 0400, directories at 0700, as
 root \u{2014} and wipes the fixed destination before extracting into it. No value
 is decrypted, encrypted or read on this path: what travels is the identity
-material the operator supplied, once.
+material the operator supplied, once. Where no memory-backed filesystem is
+available the write refuses before staging anything, and --allow-disk-staging
+accepts a disk-backed root, where an unlink leaves the key's bytes in free
+blocks. --directory stages nothing and refuses the flag.
 
 \u{2500}\u{2500} what this does not cover \u{2500}\u{2500}
 Provisioning a person's own first identity. A machine name is all this verb
@@ -1227,6 +1478,74 @@ yet; --directory's output is a plain filesystem tree.
 
 Any deploy, switch or rebuild. Nothing here triggers one: the machine's own
 next rebuild is what activates what was written here.
+";
+
+/// `safix completions -h`.
+pub const COMPLETIONS: &str = "\
+safix completions bash|zsh|fish|nushell
+safix completions --candidates -- <word>...
+
+Print the completion script for one shell, to load once or install where the
+shell looks for completions:
+
+  bash      source <(safix completions bash)
+  zsh       safix completions zsh > \"${fpath[1]}/_safix\"
+  fish      safix completions fish > ~/.config/fish/completions/safix.fish
+  nushell   safix completions nushell | save -f ($nu.user-autoload-dirs | first | path join safix.nu)
+
+A package built with nix installs all four, and there is nothing to set up.
+
+The script is small and asks this command for every candidate:
+--candidates takes the words of the line up to the cursor and prints what the
+last one may be, one per line, as value or value<TAB>description; a line
+:files asks the shell to add its own file completion. Verbs, flags, flag
+values and targets come from the grammar the command parses with. User, entry,
+mapping, machine, group and policy names come from the declarations, read the
+way the verb would read them: a Tab evaluates only what Enter on the same line
+would, with no terminal and no standard error.
+
+Names a flake evaluation produced are kept under
+$XDG_CACHE_HOME/safix/completion (or ~/.cache/safix/completion), in a
+directory of mode 0700 and files of mode 0600 owned by you, until a tracked
+file of the repository changes; names read through --entry are also dropped
+after ten minutes. A cache another user owns or could write is ignored, and
+one inside the repository or the vault is never written.
+SAFIX_COMPLETION_CACHE=off evaluates on every Tab instead.
+
+Only names, never values. A name is offered only when it matches
+[A-Za-z0-9_][A-Za-z0-9_.@+-]*, so nothing offered can read as shell syntax or
+as an option; any other name is typed by hand. The nushell script is checked
+by calling its completer, not by inserting into a live line.
+
+Candidate mode prints nothing on standard error and always exits 0, so a
+broken declaration completes nothing rather than drawing over the line.
+";
+
+/// `safix provider -h`.
+pub const PROVIDER: &str = "\
+safix provider
+safix provider register
+safix provider allow|revoke <directory>
+
+Bare, this is the endpoint secretspec starts for a manifest naming safix://
+or safix://<holder>: it speaks secretspec.provider version 1 on standard input
+and output, serves reads of the holder's entries in the repository holding the
+manifest, and refuses every write. A person does not type it; with a terminal
+on standard input it refuses.
+
+  register          write the claim secretspec discovers the endpoint through:
+                    safix.secretspec.json in your secretspec providers.d
+                    directory, naming this executable and the variables the
+                    endpoint reads. An identical claim is left as it is.
+  allow <directory> add a repository root to your provider-roots list, the
+                    only repositories the endpoint serves
+  revoke <directory>
+                    remove one
+
+The list is $XDG_CONFIG_HOME/safix/provider-roots, or
+~/.config/safix/provider-roots, and is refused unless it is a regular file you
+own that nobody else can write. Every value served is recorded in your access
+log, with the reason secretspec passes.
 ";
 
 /// `safix install -h`.
@@ -1268,14 +1587,33 @@ external links, pruning generations or invoking service hooks. The candidate
 is removed afterwards. NIXOS_ACTION=dry-activate implies this mode.
 ";
 
+/// `safix schema -h`.
+pub const SCHEMA: &str = "\
+safix schema [<name>]
+
+Print the JSON Schema a --json report or a migration file is validated against,
+byte for byte as it is committed under schema/. With no name, list every schema
+name, one per line. It reads nothing outside the binary, so it needs no
+repository, no nix and no identity.
+";
+
 pub const SCAFFOLD: &str = "\
 safix \u{2014} secrets by declaration name, with explicit migration and key custody.
 
+  safix init     [--from <dotenv>] [...]            declare a project in safix.toml
   safix set      [<user>] <name>                    write a value you type
+  safix set      --missing [<user>]                 every required entry without a value
+  safix import   [--only <key>]... [<user>] <file>|-
+                                                    bring a dotenv or JSON file into custody
   safix edit     [<user>] [<name>]                  author a value in your editor
   safix get      [<user>] <name>                    decrypt one key to stdout
   safix view     [<user>] [<name>]                  browse and read, with a preview
+  safix run      --scope <s>|--only <n>...|--all [<user>] -- <command>
+                                                    start a command with entries in its environment
+  safix env      --scope <s>|--only <n>...|--all --format <f> [<user>]
+                                                    print entries for another program to read
   safix list     [<user>]                           every name a user holds
+  safix log      [--name <n>] [--verb <v>] [-n <c>] what was revealed, when and why
   safix generate [--regenerate] [--yes] [<user>] [<name>]
                                                     mint values from generators
   safix check    [<user>]                           report drift, change nothing
@@ -1294,6 +1632,11 @@ safix \u{2014} secrets by declaration name, with explicit migration and key cust
                                                     declare how long a value lives
   safix upload   <machine> --directory DIR | --to ADDRESS
                                                     seed a machine's host identity
+  safix completions bash|zsh|fish|nushell
+                                                    print a shell's completion script
+  safix schema   [<name>]                           print a published JSON Schema
+  safix provider [register | allow|revoke <directory>]
+                                                    serve secretspec's safix:// provider
   safix install  <manifest> [--check-mode=...] [--dry-run]
                                                     what an activation runs
 
@@ -1301,12 +1644,20 @@ safix \u{2014} secrets by declaration name, with explicit migration and key cust
   --entry <file>          evaluate <file> instead of the repository's flake
   --nixpkgs <flake-ref>   generate's sandbox resolves its tools against this
                           flake reference instead of the declaring one
+  --profile <name>        read the names of a declaration file's <name>
+                          profile rather than its default one
 
-SAFIX_ENTRY and SAFIX_NIXPKGS set the same two, and --entry and --nixpkgs win
-when both a flag and its variable are given. Every subcommand but generate
+SAFIX_ENTRY, SAFIX_NIXPKGS and SAFIX_PROFILE set the same three, and the flag
+wins when both a flag and its variable are given. An --entry ending in .toml
+is a declaration file, resolved without nix; without --entry, a safix.toml at
+the repository root is one. Under a declaration file adduser, enroll, group,
+rotation set, rotation unset and upload refuse, because they edit nix
+declarations; the refusal prints the safix.toml text to write instead where
+there is one. Every subcommand but generate
 behaves identically under --entry as against a flake; generate is
-the exception and refuses under --entry with neither --nixpkgs nor
-SAFIX_NIXPKGS set, naming both remedies. Neither option changes where a run
+the exception and, for a generator that runs in the sandbox, refuses under
+--entry with neither --nixpkgs nor SAFIX_NIXPKGS set, naming both remedies.
+Neither option changes where a run
 stages or commits: that root is still the one git reports for the current
 directory, or the one SAFIX_REPO_ROOT names instead.
 
@@ -1417,14 +1768,17 @@ of the three alone is sufficient, and none of them expires.
            vars folder to plaintext on disk, which is the bulk dump safix's
            design refuses to build on either side of the boundary; sync clan
            moves one declared mapping at a time, encrypted, and always did.
-  import   reserved rather than retired: a future, unbuilt feature \u{2014} ingesting
-           a value from an external plaintext source one entry at a time,
-           analogous to clan's own import-sops \u{2014} may use this word later.
-           There is no scaffold and no partial parser for it yet.
+           env prints a chosen selection to standard output for one program
+           to read, and run hands one to a child process; neither writes a
+           file a run leaves behind.
+  import   built, and narrower than a bulk restore: it reads a dotenv or JSON
+           source into memory and writes each key under the entry that
+           delivers it, one commit per entry, never replacing a held value.
+           Its inverse is run or env, not a file; export stays retired.
   upload   moves only a machine's own host identity, once, before that
            machine's first activation \u{2014} not clan's ongoing vars-delivery verb
-           of the same name. No verb here delivers a secret's value on an
-           ongoing basis: activation already does, through `safix install`
+           of the same name. No verb here delivers a secret's value to a
+           machine on an ongoing basis: activation already does, through `safix install`
            reading the manifest safix's own nix half built, once a machine
            holds the identity this verb seeds.
 ";
@@ -1433,6 +1787,7 @@ of the three alone is sufficient, and none of them expires.
 pub const ROTATE: &str = "\
 safix rotate [--yes] [--allow-disk-staging] [<user>] <name>
 safix rotate --due [--yes] [--allow-disk-staging] [<user>]
+safix rotate --due --dry-run [--json] [<user>]
 
 Mint a new value because the one there is too old. The named form rotates one
 entry now; --due rotates everything past the deadline its rotation policy set.
@@ -1457,6 +1812,14 @@ needs and exits zero, because refusing over one would leave the values it could
 mint unminted.
 
 Nothing due is a quiet success: it says so and exits zero.
+
+\u{2500}\u{2500} --dry-run \u{2500}\u{2500}
+--due --dry-run lists what --due would do and does none of it: the entries past
+their deadline, the generators that would run for each person in the order they
+would run, and the typed entries with the `safix set` each needs. It mints,
+stages and commits nothing, needs no identity, and exits zero. --json prints the
+listing as one rotate-due/1 document. A named entry, --yes and
+--allow-disk-staging are refused with it, and --json is refused without it.
 ";
 
 /// `safix rotation -h`.

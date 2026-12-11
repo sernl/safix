@@ -11,10 +11,21 @@
 //! attribute. Renaming `flake.safix.lib.placements`, or reading it `--raw` where
 //! it was `--json`, fails here rather than at an operator's terminal.
 //!
+//! What this stub cannot establish is that a real evaluation of a consumer's
+//! declarations yields the documents it answers with: it answers out of files
+//! the harness wrote, so it holds what the runtime asked for and what it did
+//! with the answer, never that the answer is the one the nix half would give.
+//! That is held elsewhere, by the flake checks that evaluate the real nix half,
+//! among them `safix-declaration-file-agreement`, which compares every
+//! attribute the runtime reads as the nix resolver and the Rust resolver
+//! compute it.
+//!
 //! It answers out of files the harness writes, named by environment:
 //! `SAFIX_FIXTURE_PLACEMENTS`, `_AUDIENCES`, `_GOVERNED`, `_RECIPIENTS`,
 //! `_DELEGATION`, `_GENPLAN`, `_BRIDGE`, `_KEEPASSXC`, `_HOOK`, `_ENROLL_HOOK`,
-//! `_SUBJECTS`, `_VAULT_DECLARED` and `_VAULT_RULES`. `safix.lib.policyText` is
+//! `_SUBJECTS`, `_VAULT_DECLARED`, `_VAULT_RULES` and, when a test sets one,
+//! `_CONTRACT`; without it `safix.lib.contract` is the contract of a flake
+//! with no declaration file. `safix.lib.policyText` is
 //! the exception and is computed here from what git tracks, because that is
 //! the property `adduser`'s staging order turns on: an evaluation reads the
 //! files git tracks, so a command that regenerates the policy before staging
@@ -22,8 +33,8 @@
 //! stub emitting a fixed document passes either order and notices nothing.
 //!
 //! `nix flake metadata`'s own answer, `SAFIX_FIXTURE_FLAKE_METADATA`, is a
-//! separate command rather than an attribute of the table above — design
-//! V6's lock-bump disclosure reads `.locks.nodes`, never `flake.safix.lib`.
+//! separate command rather than an attribute of the table above — the
+//! lock-bump disclosure reads `.locks.nodes`, never `flake.safix.lib`.
 
 use std::path::Path;
 use std::process::Command;
@@ -33,7 +44,7 @@ use std::process::Command;
 /// The read mode is part of the assertion: `--raw` is a string taken verbatim
 /// and `--json` is a document, and a runtime that swapped them would be reading
 /// a quoted string as a pattern.
-const ATTRIBUTES: [(&str, Mode, Source); 19] = [
+const ATTRIBUTES: [(&str, Mode, Source); 21] = [
     (
         "safix.lib.placements",
         Mode::Json,
@@ -119,6 +130,8 @@ const ATTRIBUTES: [(&str, Mode, Source); 19] = [
         Mode::Json,
         Source::Fixture("SAFIX_FIXTURE_VAULT_RULES"),
     ),
+    ("safix.lib.contract", Mode::Json, Source::Contract),
+    ("safix.lib.requireReason", Mode::Json, Source::RequireReason),
     ("safix.lib.nameRegex", Mode::Raw, Source::NameRegex),
     ("safix.lib.policyText", Mode::Raw, Source::PolicyText),
 ];
@@ -151,10 +164,16 @@ impl Mode {
 enum Source {
     /// A file the harness wrote, named by this environment variable.
     Fixture(&'static str),
+    /// The contract: `SAFIX_FIXTURE_CONTRACT` when the harness wrote one, and
+    /// otherwise the contract of a flake with no declaration file.
+    Contract,
     /// The name alphabet, which is a constant of the nix half.
     NameRegex,
     /// The policy the declarations git tracks imply, computed here.
     PolicyText,
+    /// The repository's reason level: `SAFIX_FIXTURE_REQUIRE_REASON` when the
+    /// harness set it, and otherwise the default of a flake that declares none.
+    RequireReason,
 }
 
 fn main() {
@@ -167,7 +186,7 @@ fn main() {
     }
 }
 
-/// Answer `nix flake metadata <root> --json` — design V6's lock-bump
+/// Answer `nix flake metadata <root> --json` — the lock-bump
 /// disclosure, distinct from [`eval`]'s attribute machinery because it reads
 /// `.locks.nodes` rather than a `flake.safix.lib` attribute.
 fn flake(arguments: &[String]) -> ! {
@@ -235,8 +254,16 @@ fn eval(arguments: &[String]) -> ! {
 
     match source {
         Source::Fixture(variable) => print!("{}", read(Path::new(&environment(variable)))),
+        Source::Contract => match std::env::var("SAFIX_FIXTURE_CONTRACT") {
+            Ok(file) => print!("{}", read(Path::new(&file))),
+            Err(_) => print!(r#"{{"project":null,"profiles":{{}},"scopes":{{}}}}"#),
+        },
         Source::NameRegex => print!("{NAME_REGEX}"),
         Source::PolicyText => print!("{}", policy_text(Path::new(root))),
+        Source::RequireReason => print!(
+            "\"{}\"",
+            std::env::var("SAFIX_FIXTURE_REQUIRE_REASON").unwrap_or_else(|_| "never".to_owned())
+        ),
     }
     std::process::exit(0)
 }

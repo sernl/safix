@@ -112,13 +112,14 @@ pub fn run_committing(
     scratch::set_floor(workspace.vault_root());
     let _guard = scratch::Guard;
 
-    let placement = workspace.resolve(user, name)?;
+    let placement = workspace.resolve_in_profile(user, name)?;
     let relative = placement.file.clone();
     let key = placement.key.clone();
 
+    workspace.refuse_unwalkable_storage()?;
     refuse_bad_repository_state(workspace, &[(workspace.vault_root(), relative.as_str())])?;
 
-    let absolute = workspace.vault_absolute(&relative);
+    let absolute = workspace.vault_absolute(&relative)?;
     let candidate = candidate_path(&absolute);
     scratch::register_file(&candidate);
 
@@ -233,6 +234,134 @@ pub fn run_committing(
     Ok(0)
 }
 
+/// Hands `set` a value read before the write began.
+pub(crate) struct Given(pub(crate) Option<Secret>);
+
+impl ValueSource for Given {
+    fn read(&mut self, _user: &str, _name: &str) -> Result<Secret> {
+        self.0.take().ok_or(Error::EmptyValue)
+    }
+}
+
+/// Whether a file holds a value under a key, answered from the document's
+/// structure as `check` answers it, without decrypting. An empty key is a
+/// whole-file value.
+pub(crate) fn holds_value(workspace: &Workspace, file: &str, key: &str) -> Result<bool> {
+    if key.is_empty() {
+        return Ok(crate::public::holds_a_value(
+            &workspace.vault_absolute(file)?,
+        ));
+    }
+    Ok(match workspace.read_vault_relative(file)? {
+        Some(text) => document::keys_of(&text)?
+            .get(key)
+            .is_some_and(|state| !state.empty),
+        None => false,
+    })
+}
+
+/// Where `set --missing` asks for each value.
+pub trait Prompt {
+    /// The value for this entry, or `None` to leave it without one.
+    ///
+    /// # Errors
+    ///
+    /// Whatever reading it failed with; [`Error::EntriesDiffer`] for two
+    /// entries that disagree.
+    fn value(&mut self, user: &str, name: &str) -> Result<Option<Secret>>;
+}
+
+/// The entries `set --missing` asks for: required in the selected profile,
+/// stored rather than derived, minted by no generator, and holding no value.
+/// In entry-name order, as the contract lists them.
+///
+/// # Errors
+///
+/// Whatever reading the declarations or a governed document refuses.
+pub fn missing_entries(workspace: &Workspace, user: &str) -> Result<Vec<(String, String)>> {
+    let mut missing = Vec::new();
+    for (entry, delivered) in crate::deliver::deliverable(workspace, user)? {
+        let Some(placement) = delivered.placement.as_deref() else {
+            continue;
+        };
+        if !delivered.required || delivered.generated {
+            continue;
+        }
+        let resolved = workspace.resolve(user, placement)?;
+        if resolved.public.is_some() || holds_value(workspace, &resolved.file, &resolved.key)? {
+            continue;
+        }
+        missing.push((entry, placement.to_owned()));
+    }
+    Ok(missing)
+}
+
+/// Ask for every entry [`missing_entries`] names, one at a time, committing
+/// each value as [`run`] does. An entry the prompt leaves empty is skipped and
+/// named at the end.
+///
+/// Every file the run may write is judged before the first prompt, so a
+/// refusal costs nothing typed.
+///
+/// # Errors
+///
+/// Every refusal of [`run`].
+pub fn run_missing(
+    workspace: &Workspace,
+    progress: &dyn Progress,
+    prompt: &mut dyn Prompt,
+    user: &str,
+) -> Result<i32> {
+    workspace.refuse_unwalkable_storage()?;
+    let wanted = missing_entries(workspace, user)?;
+    let mut files = Vec::new();
+    for (_, placement) in &wanted {
+        files.push(workspace.resolve(user, placement)?.file.clone());
+    }
+    let touches: Vec<(&Path, &str)> = files
+        .iter()
+        .map(|file| (workspace.vault_root(), file.as_str()))
+        .collect();
+    refuse_bad_repository_state(workspace, &touches)?;
+    if wanted.is_empty() {
+        progress.write(&format!(
+            "safix: every required entry {user} holds has a value or a generator\n"
+        ));
+        return Ok(0);
+    }
+
+    let mut skipped = Vec::new();
+    for (entry, placement) in &wanted {
+        let resolved = workspace.resolve(user, placement)?;
+        progress.write(&format!(
+            "safix: {entry} -> {} [{}]; an empty answer skips it\n",
+            resolved.file, resolved.key
+        ));
+        let Some(value) = prompt.value(user, entry)? else {
+            skipped.push(entry.clone());
+            continue;
+        };
+        let status = run_committing(
+            workspace,
+            progress,
+            &mut Given(Some(value)),
+            user,
+            placement,
+            &format!("chore(safix): set {entry} for {user}"),
+        )?;
+        if status != 0 {
+            return Ok(status);
+        }
+    }
+    if !skipped.is_empty() {
+        progress.write(&format!(
+            "safix: skipped, still without a value: {}\n",
+            skipped.join(", ")
+        ));
+    }
+    Ok(0)
+}
+
 /// Keep the candidate beside its target for an atomic final rename, retaining
 /// the extension for upstream tools that infer a format from the filename.
 pub(crate) fn candidate_path(absolute: &Path) -> PathBuf {
@@ -299,15 +428,19 @@ pub(crate) fn write_candidate(
 /// after they have typed a secret twice is a refusal that costs them the
 /// typing. Takes the whole set of `(root, relative)` pairs one operation is
 /// about to touch, checked in order and refusing on the first failure before
-/// any of them is written — design V4's preflight, generalized from a single
+/// any of them is written — the vault-root preflight, generalized from a single
 /// vault-root check to cover a cross-root operation's declaration-root paths
-/// too, in the same call.
+/// too, in the same call. Every pair is walked first, before git runs, so a
+/// path through a link or into `.git` is refused before anything else.
 ///
 /// # Errors
 ///
-/// [`Error::MidOperation`], [`Error::ConflictEntries`] or
-/// [`Error::UncommittedChanges`].
+/// [`Error::StoragePathUnwalkable`], [`Error::MidOperation`],
+/// [`Error::ConflictEntries`] or [`Error::UncommittedChanges`].
 pub fn refuse_bad_repository_state(workspace: &Workspace, touches: &[(&Path, &str)]) -> Result<()> {
+    for &(root, relative) in touches {
+        crate::workspace::beneath(root, relative, root != workspace.root())?;
+    }
     let git = workspace.git();
     for &(root, relative) in touches {
         if let Some(operation) = git.operation_in_progress(root)? {
@@ -407,20 +540,20 @@ mod tests {
     }
 }
 
-/// Task 6.9's three preflight cases, at [`refuse_bad_repository_state`]'s own
+/// The three preflight cases, at [`refuse_bad_repository_state`]'s own
 /// level rather than through a full command: both roots clean, the vault
 /// root dirty with the declaration root clean, and the reverse. Each dirty
 /// case is an untracked file sitting at the path the touch names — the
 /// simplest state [`crate::git::Git::status_of`]'s `--untracked-files=all`
 /// already reports as non-empty.
 ///
-/// Task 6.10's drill — narrowing the touch list to the declaration root
+/// The drill — narrowing the touch list to the declaration root
 /// alone turns the vault-dirty case green when it should refuse — was
 /// observed manually rather than encoded as a standing test: calling
 /// `refuse_bad_repository_state` with only `[(declaration_root, "user.nix")]`
 /// in [`the_vault_root_being_dirty_is_refused_naming_it`]'s own fixture
 /// returns `Ok(())`, which is the evidence the vault-root check is
-/// independently load-bearing rather than redundant with the declaration
+/// independently needed rather than redundant with the declaration
 /// root's.
 #[cfg(test)]
 mod preflight_tests {

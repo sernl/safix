@@ -14,8 +14,8 @@
 //!
 //! # Both directions read both sides before writing either
 //!
-//! For `clan-to-safix` the comparison saves a commit. For `safix-to-clan` it is
-//! load-bearing rather than an optimisation, and the reason is a property of
+//! For `clan-to-safix` the comparison saves a commit. For `safix-to-clan` an
+//! unchanged history depends on it, and the reason is a property of
 //! clan rather than a preference of ours: `clan vars set` writes
 //! unconditionally and commits what it wrote, and a re-encrypting backend — this
 //! fleet's is `age` — produces fresh ciphertext for an unchanged value. Without
@@ -596,7 +596,7 @@ pub(crate) fn held_by_safix(
     let placement = workspace.resolve(user, name)?;
     let key = placement.key.clone();
     let relative = placement.file.clone();
-    let absolute = workspace.vault_absolute(&relative);
+    let absolute = workspace.vault_absolute(&relative)?;
 
     if key.is_empty() {
         if !absolute
@@ -663,7 +663,7 @@ pub fn commit_subject(mapping: &Mapping) -> String {
 /// the `agrees` closure this target's own format tag builds.
 /// `push`/`pull` reuse the identical write paths a one-way transfer already
 /// has — [`Addressing::write`] under the same stale-generator refusal
-/// [`one_export`] carries (D9), and [`set::run_committing`] under the same
+/// [`one_export`] carries, and [`set::run_committing`] under the same
 /// discipline [`one_import`] carries — and record the agreement afterward as
 /// its own, separate commit, never folded into the value's own.
 ///
@@ -681,11 +681,12 @@ pub fn commit_subject(mapping: &Mapping) -> String {
 /// own, separately ordered commit. None of them is a question
 /// [`crate::endpoint::Endpoint`] asks.
 ///
-/// See `openspec/changes/sync-clan-vars-two-way/design.md`'s D6\u{2013}D11 for
-/// why the agreement lives in a companion entry inside safix's own
-/// sops-encrypted store rather than anywhere else, and
-/// `specs/bridge-sync/spec.md` for the five outcome classes this module's
-/// [`Outcome`] carries.
+/// The agreement lives in a companion entry inside safix's own sops-encrypted
+/// store and nowhere else, so the memory is only as readable as the value it
+/// is about: clan's own store is one this runtime never writes, and a
+/// committed digest of a value would let anyone holding the tree confirm a
+/// guess offline. `specs/bridge-sync/spec.md` names the five outcome classes
+/// this module's [`Outcome`] carries.
 pub mod bridge_sync {
     use super::{
         Addressing, Clan, Direction, Error, Held, Mapping, Progress, Reading, Result, Secret,
@@ -711,7 +712,7 @@ pub mod bridge_sync {
 
     /// What happened to one two-way mapping.
     ///
-    /// Five classes, exactly D8's. No `Debug`, for the reason
+    /// Five classes, and no sixth. No `Debug`, for the reason
     /// [`super::Outcome`] has none: nothing here holds a value, and keeping
     /// it that way is easier than proving each future variant does not.
     /// [`Self::Conflict`] carries no [`Error`]: a conflict is a finding the
@@ -832,8 +833,8 @@ pub mod bridge_sync {
     /// when they differ, and decide what to do about it.
     ///
     /// A read failure on either side is [`Outcome::Refused`] rather than a
-    /// `NotJudged` outcome: `bridge_sync::Outcome` has no unjudged variant,
-    /// per D8/D10's five classes.
+    /// `NotJudged` outcome: `bridge_sync::Outcome` has no unjudged variant
+    /// among its five classes.
     ///
     /// The decision itself is [`crate::endpoint::judge`]'s, and what happens
     /// here is the mapping of its verdict onto this target's own five words.
@@ -948,7 +949,7 @@ pub mod bridge_sync {
     ///
     /// The comparison that decides a write is happening at all already ran in
     /// [`decide`]; what remains here is the stale-generator refusal
-    /// [`one_export`] has (D9), so a two-way push into clan is refused under
+    /// [`one_export`] has, so a two-way push into clan is refused under
     /// the identical condition and the identical message a safix-to-clan
     /// write of the same mapping would be.
     fn push(
@@ -1050,7 +1051,7 @@ pub mod bridge_sync {
     /// Record the agreement, after the value it is about has landed, as its
     /// own, separate commit.
     ///
-    /// This order is load-bearing, per D8: a memory written first and not
+    /// This order matters: a memory written first and not
     /// followed by its value would say the two sides agreed on a value only
     /// one of them holds, and the next run would read that as "the side
     /// holding the new value never changed" and converge the other way \u{2014}
@@ -1271,7 +1272,7 @@ pub mod bridge_sync {
             ));
         }
 
-        /// The interruption case design.md's D8 names: a companion write
+        /// The interruption case: a companion write
         /// interrupted after the value landed leaves the companion holding
         /// an agreement older than either side's current bytes. Both sides
         /// here already differ from the stale companion — one because it

@@ -1,0 +1,7 @@
+api_token: ENC[AES256_=,tag:dGFn,type:str]
+blank: ENC[AES25dGFn,type:str]
+sops:
+    age:
+       ": recipient: agaaaaaaaaaaaaaaaaa_aaaaaaaaqaaaaaaaaaa
+          enc: x
+       - fp69994ABCDEF012n:si3. 9.0

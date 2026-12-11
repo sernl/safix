@@ -29,7 +29,7 @@ mod harness;
 use std::collections::BTreeSet;
 use std::time::Duration;
 
-use harness::{ALICE_FILE, Fixture, SHARED_FILE};
+use harness::{ALICE_FILE, Addressee, Fixture, SHARED_FILE};
 
 /// A file the declarations place a secret in, that nobody has run sops on yet,
 /// is created through sops so the creation rules choose its recipients.
@@ -527,7 +527,15 @@ fn an_aborted_run_leaves_no_file_no_scratch_and_no_value() {
     // A SIGINT while the prompt is waiting. Standard input is a pipe nobody
     // writes to, so the read blocks until the signal arrives, and the exit
     // status is what tells an interrupted run from one that ran out of input.
-    let interrupted = fixture.interrupt_after("2", "INT", &["set", "alice", "wifi-psk"], "", &[]);
+    // The signal is sent once the run has made its candidate and is waiting.
+    let interrupted = fixture.interrupt_when(
+        &|pid| fixture.waiting_with_a_candidate(pid),
+        rustix::process::Signal::INT,
+        Addressee::Group,
+        &["set", "alice", "wifi-psk"],
+        "",
+        &[],
+    );
     assert_eq!(interrupted.code, Some(130), "the run was not interrupted");
 
     assert!(

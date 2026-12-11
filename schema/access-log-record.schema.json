@@ -1,0 +1,105 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://safix.invalid/schema/access-log-record.schema.json",
+  "title": "safix access log record",
+  "description": "One line of the access log, as safix writes it before a value is decrypted and as `safix log --json` prints it. Carries no secret value and no digest of one.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "time", "run", "seq", "verb", "mode", "holder", "outcome", "reason", "reason_source", "actor", "ppid", "repository"],
+  "properties": {
+    "schema": { "const": "access-log-record/1" },
+    "time": {
+      "type": "string",
+      "description": "RFC 3339, UTC, to the second.",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+    },
+    "run": {
+      "type": "string",
+      "description": "Shared by every record of one invocation."
+    },
+    "seq": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The record's position within its invocation, from 0."
+    },
+    "verb": { "enum": ["get", "view", "edit", "run", "env", "provider", "identity-backup"] },
+    "mode": { "enum": ["named", "preview", "chosen"] },
+    "holder": {
+      "type": "string",
+      "description": "The declared holder whose entry it is."
+    },
+    "entry": {
+      "type": "string",
+      "description": "The entry, for a verb that reveals one."
+    },
+    "entries": {
+      "type": "array",
+      "description": "The entries, for run and env, which deliver several in one record.",
+      "items": { "type": "string" }
+    },
+    "command": {
+      "type": "string",
+      "description": "The first word of the command `safix run` started, and nothing after it."
+    },
+    "outcome": { "enum": ["allowed", "refused"] },
+    "code": {
+      "type": "string",
+      "pattern": "^safix::[a-z_]+$",
+      "description": "The refusal's code, present exactly when the outcome is refused."
+    },
+    "reason": {
+      "type": ["string", "null"],
+      "maxLength": 512
+    },
+    "reason_source": {
+      "oneOf": [
+        { "enum": ["flag", "environment", "protocol"] },
+        { "type": "null" }
+      ]
+    },
+    "actor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["uid", "user", "agent", "agent_variable"],
+      "properties": {
+        "uid": { "type": "integer", "minimum": 0 },
+        "user": {
+          "type": ["string", "null"],
+          "description": "USER as the environment gave it, unauthenticated."
+        },
+        "agent": {
+          "type": ["string", "null"],
+          "description": "The coding agent detected, by the name safix gives it."
+        },
+        "agent_variable": {
+          "type": ["string", "null"],
+          "description": "The variable that showed the agent."
+        }
+      }
+    },
+    "ppid": { "type": "integer" },
+    "repository": {
+      "type": "string",
+      "description": "The repository the run resolved against; empty for an identity backup outside one."
+    }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "outcome": { "const": "refused" } } },
+      "then": { "required": ["code"] },
+      "else": { "not": { "required": ["code"] } }
+    },
+    {
+      "not": { "required": ["entry", "entries"] }
+    },
+    {
+      "if": { "properties": { "verb": { "enum": ["run", "env"] } } },
+      "then": { "not": { "required": ["entry"] } },
+      "else": { "not": { "required": ["entries"] } }
+    },
+    {
+      "if": { "properties": { "verb": { "not": { "const": "run" } } } },
+      "then": { "not": { "required": ["command"] } }
+    }
+  ]
+}

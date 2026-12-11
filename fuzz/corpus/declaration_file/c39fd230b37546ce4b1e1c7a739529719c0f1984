@@ -1,0 +1,6 @@
+[project]
+name = "fixture"
+revision = "1.0"
+
+[users.aliptiiiiiiiiiiiiiiiiiiiiiiiii]
+API_TOKEN = { description = "The API tokenoken" }

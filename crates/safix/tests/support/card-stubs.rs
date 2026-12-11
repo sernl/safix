@@ -29,11 +29,17 @@
 //! What a stub cannot establish is that the arguments mean to `ykman` and to the
 //! plugin what safix thinks they mean, or that a real card accepts them. That is
 //! the operator's own first enrollment, and it is deliberately not automated.
+//! Nor can it establish that the vectors mean to `secret-tool` and to
+//! `keepassxc-cli` what safix thinks they mean. For `keepassxc-cli` that gap is
+//! closed elsewhere: `checks.safix-store-cli` runs `tests/store_cli.rs`, which
+//! drives the real command against a database it creates. No check in this
+//! repository drives a real secret service, because the one a test could reach
+//! is the operator's own.
 //!
 //! # The contracts these stand in for
 //!
 //! Read out of the tools rather than out of their documentation, at the revisions
-//! `openspec/changes/enroll-hardware-custody/design.md` records:
+//! `openspec/changes/archive/2026-08-17-enroll-hardware-custody/design.md` records:
 //!
 //! - `ykman list --serials` writes one serial per line to standard output.
 //! - `ykman --device <serial> piv info` reports, among other lines, whether the
@@ -121,6 +127,14 @@ const EXPECTED_PIN: &str = "SAFIX_CARD_STUB_EXPECTED_PIN";
 /// the echo stays off past the wrapper's polling interval. The drill that sets
 /// it proves the wrapper does not mistake that gap for a second prompt.
 const SLOW_READ_MS: &str = "SAFIX_CARD_STUB_SLOW_READ_MS";
+
+/// Prompt on `/dev/tty` when it opens, and on standard error and standard
+/// input only when it does not.
+///
+/// What Python's `getpass` does, and so what `ykman` does for every hidden
+/// prompt: the prompt goes to whatever terminal controls the tool's session,
+/// which is the wrapper's only when the wrapper made it so.
+const PROMPT_ON_TTY: &str = "SAFIX_CARD_STUB_PROMPT_ON_TTY";
 
 fn main() -> ! {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
@@ -777,6 +791,11 @@ fn following_flag(words: &[&str], flag: &str) -> Option<String> {
 /// reproduced is what `console` does, and spelling it with the tool every unix
 /// has keeps this stub from asserting anything about how the real one is written.
 fn read_unechoed(prompt: &str) -> String {
+    if named(PROMPT_ON_TTY).is_some()
+        && let Some(answer) = read_unechoed_on_the_controlling_terminal(prompt)
+    {
+        return answer;
+    }
     let _ = std::process::Command::new("stty").arg("-echo").status();
     eprint!("{prompt}");
     let _ = std::io::stderr().flush();
@@ -791,6 +810,38 @@ fn read_unechoed(prompt: &str) -> String {
         refuse("Error: could not read the PIN");
     }
     line.trim_end_matches(['\r', '\n']).to_owned()
+}
+
+/// One hidden read on `/dev/tty`, or `None` when this process has no
+/// controlling terminal to open.
+fn read_unechoed_on_the_controlling_terminal(prompt: &str) -> Option<String> {
+    use rustix::fs::{Mode, OFlags, open};
+    use std::io::BufRead as _;
+
+    let terminal =
+        std::fs::File::from(open("/dev/tty", OFlags::RDWR | OFlags::NOCTTY, Mode::empty()).ok()?);
+    let quiet = |setting: &str| {
+        let _ = std::process::Command::new("stty")
+            .arg(setting)
+            .stdin(
+                terminal
+                    .try_clone()
+                    .map_or_else(|_| std::process::Stdio::null(), Into::into),
+            )
+            .status();
+    };
+    quiet("-echo");
+    let mut writer = &terminal;
+    let _ = write!(writer, "{prompt}");
+    let _ = writer.flush();
+    let mut line = String::new();
+    let read = std::io::BufReader::new(&terminal).read_line(&mut line);
+    quiet("echo");
+    let _ = writeln!(writer);
+    if read.is_err() {
+        refuse("Error: could not read the PIN");
+    }
+    Some(line.trim_end_matches(['\r', '\n']).to_owned())
 }
 
 /// Whether one of this process's streams is a terminal.

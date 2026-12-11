@@ -211,6 +211,35 @@ impl Secret {
         std::str::from_utf8(self.0.expose_secret()).is_ok()
     }
 
+    /// Whether the value holds a NUL byte, which no environment variable can
+    /// carry.
+    #[must_use]
+    pub(crate) fn contains_nul(&self) -> bool {
+        self.0.expose_secret().contains(&0)
+    }
+
+    /// A second value holding the same bytes, zeroed independently.
+    #[must_use]
+    pub(crate) fn duplicate(&self) -> Self {
+        Self::from_slice(self.0.expose_secret())
+    }
+
+    /// Place the value in a delivery child's environment under `variable`.
+    ///
+    /// The type's one egress into an environment, and it takes the delivery
+    /// child rather than a process builder: [`crate::deliver::Child`] is
+    /// constructed only by the delivery module and cannot be rendered. The
+    /// bytes are handed over borrowed; the standard library's own copies, made
+    /// here and at spawn, are freed without zeroing, which the delivery module
+    /// documents.
+    pub(crate) fn set_in(&self, child: &mut crate::deliver::Child, variable: &str) {
+        use std::os::unix::ffi::OsStrExt as _;
+        child.set_environment(
+            variable,
+            std::ffi::OsStr::from_bytes(self.0.expose_secret()),
+        );
+    }
+
     /// Write a JSON string for a text-only destination.
     ///
     /// # Errors
@@ -500,7 +529,7 @@ fn write_preview_line(
 ///
 /// Returns the buffer and how much of it is the value; the buffer is longer
 /// than the value whenever it grew.
-fn read_zeroizing<R: Read>(source: &mut R) -> io::Result<(Zeroizing<Vec<u8>>, usize)> {
+pub(crate) fn read_zeroizing<R: Read>(source: &mut R) -> io::Result<(Zeroizing<Vec<u8>>, usize)> {
     let mut buffer = Zeroizing::new(vec![0_u8; INITIAL_BUFFER]);
     let mut filled: usize = 0;
 

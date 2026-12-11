@@ -1,0 +1,13 @@
+[project]
+name = "fixture"
+revision = "1.0"
+
+[users.alice]
+recipient = "age1fixturedeclaaa0000000000000000000000000000000000000000000000"
+
+[users.bob]
+recipient = "age1fixturedeclbbb0000000000000000000000000000000000000000000000"
+
+[profiles.default]
+A = { held_by = "alice" }
+X = { type = "password", extract = { format = "json", pointer = "/a" }, from = "A", generate = true }

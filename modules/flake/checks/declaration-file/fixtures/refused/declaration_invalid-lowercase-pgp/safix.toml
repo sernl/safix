@@ -1,0 +1,9 @@
+[project]
+name = "fixture"
+revision = "1.0"
+
+[users.alice]
+recipient = "pgp:0123456789abcdef0123456789abcdef01234567"
+
+[profiles.default]
+X = {}

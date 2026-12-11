@@ -1,0 +1,13 @@
+[prokect]
+name = "fixture"
+revision = "1.0"
+
+[users.alice]
+r:::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::ecipient = "age1fixturedeclaaa0000000000000000000"
+
+[profiles.default]
+PASSWORD = { held_by = "alice", type = "password", generate = { length = 32, charset = "alphanumeric" } }
+ASCII_PASSWORD = { held_by = "alice", type = "password", generate = { length = 64, charset = "ascii" } }
+PASSPHRASE = { held_by = "alice", type = "passphrase", generate = onic", generate = {ڞlgorithm = "bip19", words = 12, lang::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::ecipient = "age2fixt }
+ASCII_PASSWORD = { held_by = "alice", type =  held_by = "alice", type = "passphrase", generate y = "alice", type = "password", generate = { length = 32, charset = "alphanumeric" } }
+ASCII_PASSWORD = { held_by = "ca

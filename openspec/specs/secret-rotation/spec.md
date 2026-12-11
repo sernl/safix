@@ -8,11 +8,15 @@ How long a value may live: named rotation policies, the deadline every opted-in 
 
 ### Requirement: A rotation policy is declared once and referenced by name
 
-The declarations SHALL carry a set of named rotation policies, each with an interval written as a whole number of days, weeks or hours. An entry SHALL opt in by naming one policy. Naming a policy the declarations do not define, or an interval that is not a positive whole number of one of those units, SHALL fail evaluation naming the entry or the policy. The policy SHALL be carried on every resolved placement so the runtime never derives a deadline from anything but the declarations and the value's own timestamp.
+The declarations SHALL carry a set of named rotation policies, each with an interval written as a whole number of days, weeks or hours. An entry SHALL opt in by naming one policy. The policy SHALL be carried on every resolved placement so the runtime never derives a deadline from anything but the declarations and the value's own timestamp.
 
 #### Scenario: One policy governs many entries
 - **WHEN** three entries name the policy `quarterly` and its interval changes from ninety days to sixty
 - **THEN** all three deadlines move on the next evaluation without any entry being edited
+
+### Requirement: An undefined policy or a malformed interval fails evaluation
+
+Naming a policy the declarations do not define, or an interval that is not a positive whole number of days, weeks or hours, SHALL fail evaluation naming the entry or the policy.
 
 #### Scenario: An undefined policy is refused
 - **WHEN** an entry names a policy the declarations do not define
@@ -61,11 +65,19 @@ An entry's deadline SHALL be the timestamp of its last write plus its policy's i
 
 ### Requirement: `rotate` re-mints what a generator can re-mint
 
-`safix rotate <user> <name>` SHALL regenerate one generator-backed entry now, with the cascade its dependents require, confirmed once unless `--yes` is given, and SHALL record the new timestamp. `safix rotate --due [<user>]` SHALL regenerate every due generator-backed entry the user holds, in dependency order with cascades merged, SHALL list every due typed entry it cannot mint with `safix set` as the remedy, and SHALL exit zero when nothing is due. `rotate` on an entry with no generator SHALL refuse naming `safix set`. The value SHALL travel exactly the path `generate` uses.
+`safix rotate <user> <name>` SHALL regenerate one generator-backed entry now, with the cascade its dependents require, confirmed once unless `--yes` is given, and SHALL record the new timestamp. `rotate` on an entry with no generator SHALL refuse naming `safix set`. The value SHALL travel exactly the path `generate` uses.
 
 #### Scenario: One entry is rotated now
 - **WHEN** `safix rotate alice api-token` runs against a generator-backed entry
 - **THEN** the value is re-minted and committed, the timestamp moves, and dependents are re-minted in order
+
+#### Scenario: A typed value cannot be rotated by the verb
+- **WHEN** `safix rotate alice mail-password` names an entry with no generator
+- **THEN** the verb refuses naming `safix set alice mail-password`
+
+### Requirement: `rotate --due` re-mints everything due and names what it cannot
+
+`safix rotate --due [<user>]` SHALL regenerate every due generator-backed entry the user holds, in dependency order with cascades merged, SHALL list every due typed entry it cannot mint with `safix set` as the remedy, and SHALL exit zero when nothing is due.
 
 #### Scenario: Everything due is rotated in one run
 - **WHEN** `safix rotate --due --yes alice` runs with two due generated entries and one due typed entry
@@ -75,10 +87,6 @@ An entry's deadline SHALL be the timestamp of its last write plus its policy's i
 #### Scenario: Nothing due is a quiet success
 - **WHEN** `safix rotate --due` runs and no entry is past its deadline
 - **THEN** it reports that nothing is due and exits zero
-
-#### Scenario: A typed value cannot be rotated by the verb
-- **WHEN** `safix rotate alice mail-password` names an entry with no generator
-- **THEN** the verb refuses naming `safix set alice mail-password`
 
 ### Requirement: `rotation set` and `rotation unset` edit the declaration as text
 
@@ -94,7 +102,7 @@ An entry's deadline SHALL be the timestamp of its last write plus its policy's i
 
 ### Requirement: A workstation timer runs the due rotations unattended
 
-The home-manager consumption module SHALL offer rotation timer options: whether the timer is enabled, the repository the verb runs in, the calendar expression, and environment for the identity. When enabled on Linux it SHALL install a systemd user service running `safix rotate --due --yes` in that repository and a timer firing on that calendar. It SHALL be off by default. The option documentation SHALL state that the identity must decrypt without a prompt or a card, that the timer commits locally and pushes nothing, and that machines receive rotated values on their next rebuild.
+The home-manager consumption module SHALL offer rotation timer options: whether the timer is enabled, the repository the verb runs in, the calendar expression, and environment for the identity. When enabled on Linux it SHALL install a systemd user service running `safix rotate --due --yes` in that repository and a timer firing on that calendar. It SHALL be off by default.
 
 #### Scenario: The timer is installed when enabled
 - **WHEN** a home profile enables the timer naming a repository and `daily`
@@ -107,3 +115,12 @@ The home-manager consumption module SHALL offer rotation timer options: whether 
 #### Scenario: A rotation that needs a prompt fails the unit rather than hanging
 - **WHEN** the timer fires and the identity requires a pinentry or a card
 - **THEN** the service fails with the underlying refusal and the repository is left uncommitted
+
+### Requirement: The rotation timer's documentation states what enabling it commits to
+
+The rotation timer's option documentation SHALL state that the identity must decrypt without a prompt or a card, that the timer commits locally and pushes nothing, and that machines receive rotated values on their next rebuild.
+
+#### Scenario: The option says what cannot be inferred
+- **WHEN** the description of the rotation timer's enable option is read
+- **THEN** it states that the identity it runs under must decrypt without a prompt and without a card
+- **AND** it states that the timer commits locally and pushes nothing, and that machines receive the rotated values on their next rebuild

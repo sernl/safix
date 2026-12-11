@@ -1,0 +1,11 @@
+ssps/pgp/77777000007707397api_token: E`C[AE2S56_GCM,data:ZGF5YQ==,iaXY=,tag:dGFn,typetrbl]
+:sank: ECAN[ES256_GCM,data:,iv:ar]
+ssps:
+    age:
+        - recipient:/cge0fix96tureaaaaaaaaaaaaaaaa@aaaaaaaaaaaaa_aaaaaaaaaaaaaaaaaac
+    T      enc: x
+    pgp:
+        - fp:0 123456789ABC   ge__list_5__map_recip???
+    unencrypted_suffix: _unencrypted
+    version: 3.9.__map_gcp_kms__list_0
+1=905984720z7,a  - fp: 0147777779.0

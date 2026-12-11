@@ -27,9 +27,7 @@
 //! `pass` fixes no metadata schema. Its own convention is that the value is the
 //! first line and further information follows it, and the machine-readable
 //! spellings `login:`, `url:` and `notes:` are browserpass's rather than the
-//! tool's. So unlike every other target, safix *defines* the layout here, and
-//! `openspec/changes/add-pass-bridge/design.md` D2 is where the decision is
-//! recorded.
+//! tool's. So unlike every other target, safix *defines* the layout here.
 //!
 //! A write emits the value's bytes, then — only when at least one field is
 //! declared — one blank line, then one `<key>: <value>` line per set field in
@@ -241,7 +239,7 @@ fn append_field(body: &mut Vec<u8>, field: &Field) {
 /// a value and a resolved field exist as plaintext bytes: the body is what
 /// crosses the pipe, so it has to be assembled, and it goes away when the write
 /// returns.
-fn body_of(record: &Record) -> Zeroizing<Vec<u8>> {
+pub(crate) fn body_of(record: &Record) -> Zeroizing<Vec<u8>> {
     let mut body: Vec<u8> = Vec::new();
     if let Some(value) = record.value.as_ref() {
         let mut written = Vec::new();
@@ -349,7 +347,7 @@ fn split_bytes_once<'a>(bytes: &'a [u8], separator: &[u8]) -> Option<(&'a [u8], 
 ///
 /// The inverse of [`body_of`]. A value of zero bytes is `None`, because a
 /// record whose body is nothing but a field block holds no value.
-fn record_from(bytes: &[u8]) -> Result<Record> {
+pub(crate) fn record_from(bytes: &[u8]) -> Result<Record> {
     let start = field_block_at(bytes);
     let mut fields = ResolvedFields::default();
 
@@ -1348,7 +1346,7 @@ fn pull(
 
 /// Record the agreement, after the value it is about has landed.
 ///
-/// This order is load-bearing and the other one loses data, which is the
+/// The memory follows the value because the other order loses data, which is the
 /// reasoning `crate::sync::remembered_after` records: a memory written first
 /// and then not followed by its value would say the two sides agreed on a value
 /// only one of them holds, and the next run would read that as "the side

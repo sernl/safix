@@ -101,6 +101,8 @@
 # ceremony and is never something a rebuild does.
 { lib }:
 let
+  typed = import ./typed.nix { inherit lib; };
+
   mergeSets = lib.foldl' (a: b: a // b) { };
 
   sortNames = lib.sort (a: b: a < b);
@@ -291,7 +293,7 @@ let
   # configuration turned away.
   storageOverlap = a: b: a == b || lib.hasPrefix "${a}/" b || lib.hasPrefix "${b}/" a;
 
-  # The two refusals the three roots carry (design S4), reported at evaluation
+  # The two refusals the three roots carry, reported at evaluation
   # rather than at check time: an overlapping configuration would otherwise
   # place a plaintext output inside a tree a creation rule governs, and the
   # operator would learn of it from `nix flake check` rather than from the line
@@ -575,7 +577,7 @@ let
   # The custody keys one person's `escrowedTo` adds to every file their audience
   # covers, expanded here rather than written into their `recoveryRecipients`.
   #
-  # That is the whole of design decision D3. The person's record holds the consent
+  # The person's record holds the consent
   # and the organization's holds the keys, so rotating one re-wraps every
   # consenting person's files and no person's declaration changes; writing the keys
   # into each person's record instead would put the rotation in as many places as
@@ -793,7 +795,7 @@ let
   # default one. What the name promises is the consumer's to choose:
   # `storage.encrypted` is the option carrying "everything under here is
   # ciphertext", and a consumer who renames it to something that does not say so
-  # has moved that promise onto their own name (design S3).
+  # has moved that promise onto their own name.
   publicFileOf =
     storage: audience: name:
     if builtins.length audience == 1 && !(isMarkedElement (builtins.head audience)) then
@@ -802,10 +804,10 @@ let
       "${storage.plaintextOutputs}/shared/${lib.concatStringsSep audienceSeparator audience}/${name}/value";
 
   # Opaque names for the vault, computed only when a vault is declared.
-  # `namingKey` is the operator-minted key (V8); `logicalPath` is the readable
+  # `namingKey` is the operator-minted key; `logicalPath` is the readable
   # name relative to its own configured root — `users/alice/secrets.yaml`, not
   # `secrets/safix/users/alice/secrets.yaml` — so that renaming a root renames
-  # nothing in the vault (design S5). It is drawn from the same alphabet
+  # nothing in the vault. It is drawn from the same alphabet
   # `audienceMarkers` already excludes `|` from.
   #
   # `tag` domain-separates the four uses below. While the full path was hashed
@@ -834,7 +836,7 @@ let
   # `storage.encrypted`: the vault is a dedicated repository whose root is the
   # vault root, so a second naming layer inside it buys a consumer nothing, and
   # with the hash input root-relative there is no coupling left to configure
-  # away (design S6).
+  # away.
   secretsFileOf =
     storage: namingKey: audience:
     "secrets/${
@@ -900,7 +902,7 @@ let
           # Each is a full repository-relative path under its own configured
           # root, and each opaque name below hashes the same value stripped of
           # that root by `relativeTo`, so a root rename leaves every vault name
-          # untouched (design S5).
+          # untouched.
           format = entry.format or "yaml";
           logicalFile = entryFile r.storage audience name entry;
           logicalKey = entryKey entry name;
@@ -950,8 +952,8 @@ let
               logicalPublic;
 
           # `definitionRecord` is the path `definition::record_path` returns
-          # verbatim. Emitted on every placement rather than only in vault mode
-          # (design S8): the resolver is the one implementation of the layout,
+          # verbatim. Emitted on every placement rather than only in vault
+          # mode: the resolver is the one implementation of the layout,
           # and a root the consumer names is a root nothing in
           # `crates/safix-core` could reconstruct. No `nix.rs` `Attribute`
           # variant carries it — it rides the `placements` attribute the runtime
@@ -980,7 +982,7 @@ let
           # is `"stamps"` rather than `"state"`, so a stamp and the definition
           # record beside it hash to two distinct names under one bucket even
           # though their readable identities differ by a suffix alone. The hash
-          # input is root-relative like every other (design S5), so renaming
+          # input is root-relative like every other, so renaming
           # `generatorRecords` moves no vault name.
           stampRecord =
             if r.namingKey != null then
@@ -1028,6 +1030,18 @@ let
                 share = lib.all (output: sources ? ${output} && isShared r sources.${output}.owner output) (
                   [ name ] ++ builtins.attrNames entry.generator.files
                 );
+              }
+              # A typed generator carries its options with every default
+              # written out, which is what the runtime mints from and what the
+              # definition digest covers. Options its type refuses never reach
+              # here: `generatorViolations` names them.
+              // lib.optionalAttrs (entry.generator.type != null) {
+                options = (typed.effective entry.generator.type entry.generator.options).options;
+              }
+              # The x509 fragment is the runtime's, and so are the tools it
+              # needs from nixpkgs.
+              // lib.optionalAttrs (entry.generator.type == "x509_identity") {
+                runtimeInputs = typed.runtimeInputsOf "x509_identity";
               };
         }
       ) sources
@@ -1250,6 +1264,86 @@ let
             validationOf = n: p.${n}.generator.validation;
             outputsOf = n: [ n ] ++ files n;
 
+            # ── typed generators ──
+            # Judged on the authored record, because the projection replaces
+            # an `x509_identity`'s `runtimeInputs` with the fragment's own.
+            authored = n: (applyOverride raw.${n}.base raw.${n}.override).generator;
+            typeOf = n: p.${n}.generator.type;
+            scriptGens = lib.filter (n: typeOf n == null) gens;
+            typedGens = lib.filter (n: typeOf n != null) gens;
+            fileRecord = n: f: p.${n}.generator.files.${f};
+
+            # A script generator writes `$out/<name>` itself, so a role on one
+            # of its files names nothing; and a script generator with no script
+            # writes nothing at all.
+            scriptShape = lib.concatMap (
+              n:
+              lib.optional (
+                script n == ""
+              ) "${at n} declares neither a script nor a type, so it would mint nothing"
+              ++ map (
+                f:
+                "${at n} gives '${f}' the output role '${(fileRecord n f).output}', but roles belong to typed generators; a script writes $out/${f} itself"
+              ) (lib.filter (f: (fileRecord n f).output != null) (files n))
+            ) scriptGens;
+
+            typedShape = lib.concatMap (
+              n:
+              let
+                t = typeOf n;
+                g = authored n;
+                command = t == "command";
+                optionErrors = (typed.effective t g.options).errors;
+                roles = typed.roles.${t} or [ ];
+                claimed = lib.filter (f: (fileRecord n f).output != null) (files n);
+                unroled = lib.filter (f: (fileRecord n f).output == null) (files n);
+                roleOf = f: (fileRecord n f).output;
+                takes = field: "${at n} is a typed ${t} generator and takes no ${field}";
+              in
+              map (e: "${at n}: ${e}") optionErrors
+              ++ lib.optional (g.script != "") (
+                takes "script; a script generator is one with no type"
+                + lib.optionalString command ", and a command generator's command is options.command"
+              )
+              ++ lib.optional (g.prompts != { }) (
+                takes "prompts; a declaration that needs prompts is a script generator"
+              )
+              ++ lib.optional (g.dependencies != [ ]) (
+                takes "dependencies; a declaration that reads another value is a script generator"
+              )
+              ++ lib.optional (!command && g.network) (
+                takes "network grant; only command runs a fragment of its own"
+              )
+              ++ lib.optional (!command && g.runtimeInputs != [ "coreutils" ]) (
+                takes "runtimeInputs; only command runs a fragment of its own"
+              )
+              ++ map (
+                f:
+                "${at n} names '${f}' in its files without an output role; type ${t} writes ${
+                  if roles == [ ] then "no further output" else "only its roles: " + lib.concatStringsSep ", " roles
+                }"
+              ) unroled
+              ++ map (
+                f:
+                "${at n} gives '${f}' the output role '${roleOf f}', which type ${t} does not have; it has ${
+                  if roles == [ ] then "none" else lib.concatStringsSep ", " roles
+                }"
+              ) (lib.filter (f: !(builtins.elem (roleOf f) roles)) claimed)
+              ++ lib.concatLists (
+                lib.mapAttrsToList (
+                  role: by:
+                  lib.optional (builtins.length by > 1) (
+                    "${at n} names the output role '${role}' on more than one file: "
+                    + lib.concatMapStringsSep " and " (f: "'${f}'") by
+                  )
+                ) (lib.groupBy roleOf claimed)
+              )
+              ++ map (
+                f:
+                "${at n} publishes '${f}' with secret = false, but its role '${roleOf f}' is private material and stays encrypted"
+              ) (lib.filter (f: builtins.elem (roleOf f) typed.privateRoles && !(fileRecord n f).secret) claimed)
+            ) typedGens;
+
             crossUser = lib.concatMap (
               n:
               map (
@@ -1375,7 +1469,7 @@ let
               lib.optional (lib.hasInfix "$in_" (script n) || lib.hasInfix "\${in_" (script n)) (
                 "${at n} references an input as $in_<name>, which was the read-once descriptor interface safix 0.1 used and 0.2 removed (openspec change 'clan-generator-contract'). A prompt is now the file $prompts/<name>; a dependency is now the file $in/<generator>/<name>, where <generator> is the entry the generator producing it is declared on. Both are re-readable, which a descriptor was not."
               )
-            ) gens;
+            ) scriptGens;
 
             # `$out_name` is validation's, and validation is unchanged: it still
             # names the output under judgement and the candidate still arrives on
@@ -1388,7 +1482,7 @@ let
               lib.optional (lib.hasInfix "$out_name" (script n) || lib.hasInfix "\${out_name}" (script n)) (
                 "${at n} references $out_name in its script, where it names nothing. $out_name belongs to `validation`, which is unchanged: it names the output under judgement, and the candidate still arrives on standard input. A script addresses its outputs as $out/<name>."
               )
-            ) gens;
+            ) scriptGens;
 
             # A script that never mentions the output directory writes no output
             # file, and would otherwise be refused at run time by a message that
@@ -1398,7 +1492,7 @@ let
               lib.optional (!(lib.hasInfix "$out" (script n) || lib.hasInfix "\${out}" (script n))) (
                 "${at n} never references $out, so it would write no output file and be refused at run time with \"did not write a file for '${n}'\" — a message naming the symptom rather than the cause. Under the 0.2 contract (openspec change 'clan-generator-contract') a script writes each declared output to $out/<name>; standard output is no longer the value."
               )
-            ) gens;
+            ) (lib.filter (n: script n != "") scriptGens);
 
             unsafePromptName = lib.concatMap (
               n:
@@ -1427,7 +1521,9 @@ let
               ++ retiredInput
               ++ retiredOutputName
               ++ noOutputReference
-              ++ unsafePromptName;
+              ++ unsafePromptName
+              ++ scriptShape
+              ++ typedShape;
 
             cyclic =
               let
@@ -2608,7 +2704,7 @@ let
               # Recomputed here rather than read off `placementsIn`, which the
               # owner resolved separately: both close over the same `audience`
               # and `logicalKey`, so a key derived at one site and a key
-              # derived at the other agree bit for bit (design V9).
+              # derived at the other agree bit for bit.
               sopsKey =
                 if namingKey != null && logicalKey != "" then
                   opaqueKeyOf namingKey (relativeTo r.storage.encrypted logicalFile) logicalKey
@@ -2818,9 +2914,9 @@ let
       };
 
       # Where an ownership field on a resolved entry came from. A service declaring
-      # it is the case D4 extends the asymmetry to; a service declaring neither
-      # leaves the owner's own record standing, and that field is the entry's as it
-      # always was.
+      # it is refused at user scope, as any entry claiming ownership there is,
+      # rather than dropped; a service declaring neither leaves the owner's own
+      # record standing, and that field is the entry's as it always was.
       declaredBy =
         key: field:
         let

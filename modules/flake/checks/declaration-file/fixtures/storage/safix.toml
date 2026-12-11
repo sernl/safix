@@ -1,0 +1,18 @@
+[project]
+name = "fixture"
+revision = "1.0"
+
+[users.alice]
+recipient = "age1fixturedeclaaa0000000000000000000000000000000000000000000000"
+
+[users.bob]
+recipient = "age1fixturedeclbbb0000000000000000000000000000000000000000000000"
+
+[storage]
+encrypted = "vault.d/cipher+text"
+plaintext_outputs = "clear"
+generator_records = "book(keeping)"
+
+[profiles.default]
+TOKEN = { held_by = "alice", shared_with = ["bob"] }
+PAYLOAD = { held_by = "bob", format = "age" }

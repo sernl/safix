@@ -1,0 +1,134 @@
+---
+title: "JSON output"
+---
+
+## What this page is for
+
+This page lets a program read what safix reports: the documents `--json` prints, the schemas they are validated against, and what each one exposes.
+The verbs themselves are in [Command reference](cli.md), and the refusal codes in [Refusal codes](refusals.md).
+
+Six invocations print JSON on standard output:
+
+| Invocation | Schema |
+| --- | --- |
+| `safix check --json` | `check/1` |
+| `safix list --json` | `list/1` |
+| `safix audit --json` | `audit/1` |
+| `safix sync --json` | `sync/1` |
+| `safix rotate --due --dry-run --json` | `rotate-due/1` |
+| `safix log --json` | `access-log-record/1`, one per line |
+
+Any of them, refused, prints a `refusal/1` document instead.
+Every other verb refuses `--json` with `safix::usage` and prints a `refusal/1` document saying so, because a verb that writes or prints a value defines no report.
+
+Two schemas describe files rather than output: `safix migrate` reads a `migration-plan` and writes a `migrate-receipt` at the path the plan names.
+
+## The stream rule
+
+Standard output carries exactly one JSON object on one line, followed by one newline, and nothing else.
+`safix log --json` is the exception: it prints the stored access-log lines byte for byte, one record per line, oldest first, and nothing when no record matches.
+Progress lines, prompts, confirmations and what a subprocess says go to standard error or the terminal.
+The prose report is not printed beside the document.
+
+The flag may appear anywhere among the verb's own arguments.
+
+## The envelope
+
+Every report opens with three fields.
+A `refusal/1` document carries the first two and no `ok`, and an `access-log-record/1` line carries `schema` alone, because it is a stored record rather than a report.
+
+| Field | Meaning |
+| --- | --- |
+| `schema` | `<name>/<major>`, where `<name>` is the stem of the schema file and `<major>` its major version |
+| `safixVersion` | The version of the command that printed the document; informational |
+| `ok` | Whether the same invocation without `--json` exits zero |
+
+The exit status does not change under `--json`: a run exits non-zero exactly when it would without the flag, and `ok` is false exactly then.
+
+Documents that depend on the declarations also carry `declaration`, naming the source kind (`flake`, `nix-entry` or `declaration-file`) and its repository-relative path, and `profile`, the selected profile's name.
+Each entry of a `list/1` or `check/1` document carries what the selected profile's contract declares for it: `required`, `description`, `variable` and `scopes`.
+Under a declaration file these are read from `safix.toml`, and an entry of a profile other than `default` is matched through its placement `<entry>--<profile>`.
+Under a flake or a nix entry the contract is empty, so every entry is required, has no description and no scope, and takes the variable its name yields.
+A declared `default` is a value, and no document carries it.
+
+## Versions and stable fields
+
+The major stays the same across additive changes: a new optional field, a new finding code, a new outcome word.
+It increases when a field is removed, renamed or retyped, or when an existing code's meaning or its `fails` value changes.
+A consumer that checks the major and ignores fields it does not know keeps working across additive releases.
+
+The stable fields are the ones the schema requires: codes, names, keys, paths, outcome words, `fails`, `ok`, and the timestamps.
+`message`, `help` and `remedies` are prose for a person, and their wording may change between releases; branch on the code.
+`safixVersion` is informational.
+
+## Finding codes
+
+Each finding in a `check/1` document carries `code`, of the form `safix::check::<snake_case>`, and `fails`, the boolean that decides the exit status.
+A code keeps naming the same finding across releases.
+The finding codes live under their own `safix::check::` namespace and never collide with a refusal code.
+
+A consumer applies the exit rule without knowing any code: the run fails exactly when some finding has `fails` true.
+A code a consumer does not recognise is a finding a later release of the same major added; read its `fails` and its `remedies` and carry on.
+Three findings have `fails` false: `safix::check::recipient_roster_tag_matched`, the note that a raw age file's roster matched by tag only; `safix::check::valueless_optional`, an optional entry holding no value; and `safix::check::tool_resolved_from_path`, a run under a declaration file that found `sops` or `age` on `PATH` because `SAFIX_SOPS` or `SAFIX_AGE` does not name it.
+
+`safix::check::stranded_value` names an encrypted file under the storage roots that no placement names.
+`file` is relative to the vault root when `inVault` is true and to the declaration root otherwise.
+`entries` lists what the file holds a value under: a declared entry's name, or the key as it sits in the file where no declared entry answers to it.
+`beyond` lists who can open the file and is outside the current audience of at least one thing it holds, as `named` declared subjects and `orphaned` keys no declared subject holds.
+`mints` lists what mints a fresh value for each declared entry the file holds an earlier value of.
+
+`safix::check::storage_root_unwalkable` names a storage root that was not searched because `at`, one of its components, is a symbolic link or a `.git` directory; `root` and `at` are relative to the vault root when `inVault` is true.
+
+## What `present` means
+
+The `entries` of a `check/1` document, like the lines `check --explain` prints, say whether each entry's value is `present` or `valueless`.
+`present` is a structural claim: the document holds the key.
+It does not say the value decrypts, or that anyone could decrypt it; nothing on the path that builds the account decrypts anything, and it needs no identity.
+
+An entry's `strandedIn` lists the files no placement names that hold an earlier value of it, which `check --explain` prints as "an earlier value stranded in".
+
+## The refusal document
+
+A refused invocation carrying `--json` prints one `refusal/1` document on standard output.
+
+| Field | Meaning |
+| --- | --- |
+| `code` | The stable refusal code, `safix::<name>` |
+| `message` | What the refusal says |
+| `help` | The way out, where the refusal names one; otherwise `null` |
+| `causes` | What caused it, outermost first, each with its own `code` where it is one of safix's refusals, and its `message` |
+
+Standard error carries the same rendering it carries without `--json`, chosen by `SAFIX_ERROR_FORMAT` as always, and the exit status is the refusal's own.
+
+A refusal part-way through `sync` reports the refusal alone: the mappings converged before it are not listed, though their writes and commits stand.
+
+## What a report exposes
+
+A document holds what the prose report already prints: user names, entry names, keys, file paths, recipients, policy names, record timestamps, mapping names, field names and refusal messages.
+It never holds a secret value, a public output's contents, a mapped field's contents, or a digest, fingerprint or encoding of any of these.
+A declared default is never printed either.
+
+The record timestamps are whole seconds since the epoch, read from the plaintext record safix keeps beside each value; they say when a value was written, never what it is.
+Anyone who can read the repository can read them already.
+
+## The schemas
+
+Every shape is a hand-written JSON Schema, draft 2020-12, committed as `schema/<name>.schema.json` with `$id` `https://safix.invalid/schema/<name>.schema.json`.
+The `.invalid` host is deliberate: the identifier names the schema and resolves nowhere.
+
+`safix schema` lists the names, one per line, and `safix schema <name>` prints that file byte for byte.
+It reads nothing outside the binary, so it needs no repository, no `nix` and no identity:
+
+```console
+$ safix schema check > check.schema.json
+$ safix check --json > report.json
+$ check-jsonschema --schemafile check.schema.json report.json
+```
+
+The two migration files, `migration-plan` and `migrate-receipt`, are published the same way.
+They keep their own `version` field rather than `schema`; see [Migration plan schema](migration-plan.md).
+
+`schema/secretspec-provider.openrpc.json` is an OpenRPC description of the methods the `safix provider` endpoint answers on secretspec's provider protocol.
+`safix schema` does not print it; it is read from the repository.
+
+A flake check validates every committed schema against the metaschema, and every document the test suite emits against the schema it names, so a document the command prints and the schema it is published under cannot drift apart unnoticed.

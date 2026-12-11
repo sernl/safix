@@ -1,0 +1,8 @@
+[project]
+name = "fixture"
+revision = "1.0"
+
+[users.alice]
+
+[profiles.default]
+X = { held_by = "alice" }

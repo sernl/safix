@@ -1,9 +1,9 @@
-//! The vault's disposable creation rules (design V10, task group 5): a
+//! The vault's disposable creation rules: a
 //! scratch rendering that reaches `encrypt` and `updatekeys` through
 //! `--config`, never committed, never present outside the run that needed it.
 //!
 //! `.sops.yaml`'s own write and read sites stay at the declaration root
-//! unconditionally (task 5.1) — every test here that declares a vault also
+//! unconditionally — every test here that declares a vault also
 //! confirms the committed policy is untouched by it.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -176,7 +176,7 @@ fn setting_an_existing_vault_rooted_document_needs_no_scratch_rules() {
     );
 }
 
-/// Severity drill for task 5.12: creation rules pointed at the wrong
+/// Severity drill: creation rules pointed at the wrong
 /// directory turn the create into a no-matching-creation-rules refusal,
 /// which is the evidence sops's directory-relative `path_regex` matching is
 /// exercised rather than assumed.
@@ -185,8 +185,8 @@ fn setting_an_existing_vault_rooted_document_needs_no_scratch_rules() {
 /// helper, standing in for a config file that sits at the declaration root
 /// instead of the vault root: `create_empty_document`'s `--config` is always
 /// the path [`safix_core::workspace::Workspace::stage_vault_rules`] writes
-/// inside the vault, and this drill is what proves the vault-rootedness of
-/// that path is load-bearing rather than incidental, by driving the same
+/// inside the vault, and this drill is what proves the rules match only
+/// because that path is vault-rooted, by driving the same
 /// rule text through the declaration root instead.
 #[test]
 fn rules_staged_outside_the_vault_root_do_not_match() {
@@ -239,7 +239,7 @@ fn rules_staged_outside_the_vault_root_do_not_match() {
     );
 }
 
-/// Task 5.8: `check` reports a finding when a vault's `.gitignore` does not
+/// `check` reports a finding when a vault's `.gitignore` does not
 /// cover the scratch rules file, and reports nothing once it does.
 #[test]
 fn check_reports_a_vault_with_no_gitignore_entry_for_the_scratch_rules() {

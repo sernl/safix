@@ -124,10 +124,10 @@ fn borrowed(extra: &[(String, String)]) -> Vec<(&str, &str)> {
 /// Two sides holding different values are reported, naming the mapping and
 /// neither value.
 ///
-/// The claim task 4.4 asks for, and the state D5 names: an exported value clan
-/// has since replaced is invisible to anything that does not compare the two
-/// sides, so this is what makes it visible. Asserted in both directions,
-/// because a divergence is a divergence whichever way the mapping runs.
+/// An exported value clan has since replaced is invisible to anything that does
+/// not compare the two sides, so this is what makes it visible. Asserted in
+/// both directions, because a divergence is a divergence whichever way the
+/// mapping runs.
 #[test]
 fn a_diverged_mapping_is_reported_naming_the_mapping_and_no_value() {
     for direction in DIRECTIONS {
@@ -162,9 +162,9 @@ fn a_diverged_mapping_is_reported_naming_the_mapping_and_no_value() {
 
 /// Two sides holding the same value produce no finding.
 ///
-/// The other half of task 4.4, and the half that makes a clean report mean
-/// something: without it every assertion above would hold over a report that
-/// called every mapping diverged.
+/// The other half of the divergence claim, and the half that makes a clean
+/// report mean something: without it every assertion above would hold over a
+/// report that called every mapping diverged.
 #[test]
 fn a_mapping_whose_two_sides_agree_produces_no_finding() {
     for direction in DIRECTIONS {
@@ -384,7 +384,7 @@ fn a_var_no_mapping_names_is_reported_lingering() {
 /// names only the unclaimed one as lingering.
 ///
 /// Dropping the claimed-set computation would also name the claimed one —
-/// this is the test task 3.8 names, observed red before the claimed set was
+/// this test was observed red before the claimed set was
 /// checked and green after.
 #[test]
 fn only_the_unclaimed_var_on_a_machine_is_named_lingering() {
@@ -464,8 +464,8 @@ fn a_removed_mappings_var_keeps_appearing_in_a_later_run() {
 }
 
 /// A narrowed `audit clan <mapping>` enumerates only the machine that named
-/// mapping declares or resolves, per design.md's D5 — a lingering var on a
-/// machine no named mapping reaches is not reported.
+/// mapping declares or resolves — a lingering var on a machine no named mapping
+/// reaches is not reported.
 #[test]
 fn a_narrowed_audit_clan_enumerates_only_the_named_mappings_machine() {
     const OTHER_MACHINE: &str = "helios";

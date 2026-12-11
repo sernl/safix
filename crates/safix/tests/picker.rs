@@ -316,6 +316,7 @@ fn the_preview_never_reaches_stdout_or_stderr() {
     let picked = fixture.pick(&Pick {
         arguments: &["view"],
         keystrokes: &[&[], &["\x1b"]],
+        drawn_before: &[None, Some("VALUE-FOR-THE-ALIAS")],
         ..Pick::default()
     });
     // The first entry alice holds, which is the one the highlight rested on.
@@ -382,6 +383,14 @@ fn moving_through_entries_without_pausing_decrypts_only_where_the_cursor_rests()
     let picked = fixture.pick(&Pick {
         arguments: &["view"],
         keystrokes: &[&[], &["\x1b[A", "\x1b[A"], &["\x1b"]],
+        // Each group waits for the decryption the one before it rested for,
+        // so a starved run reads the movements after it has rested on the
+        // first entry, and leaving after it has rested on the last.
+        drawn_before: &[
+            None,
+            Some("VALUE-FOR-THE-ALIAS"),
+            Some("VALUE-FOR-THE-MAIL-PASSWORD"),
+        ],
         extra: &observed(&spool, &sops),
         ..Pick::default()
     });
@@ -531,6 +540,7 @@ fn nothing_is_staged_by_a_preview() {
     let picked = fixture.pick(&Pick {
         arguments: &["view"],
         keystrokes: &[&[], &["\x1b"]],
+        drawn_before: &[None, Some("VALUE-FOR-THE-ALIAS")],
         ..Pick::default()
     });
     assert!(
@@ -957,10 +967,10 @@ fn leaving_prints_one_refusal_and_no_paragraph() {
 
 /// ^C leaves the way escape does, as a keystroke rather than as a signal.
 ///
-/// The empty first group is load-bearing: raw mode is what clears `ISIG`, so a
-/// ^C that arrived before the picker had put the terminal in it would be a
-/// SIGINT to the process group and would exit 130 through the signal handler —
-/// a different claim, made by
+/// The empty first group is what this test depends on: raw mode is what clears
+/// `ISIG`, so a ^C that arrived before the picker had put the terminal in it
+/// would be a SIGINT to the process group and would exit 130 through the
+/// signal handler — a different claim, made by
 /// `an_interrupt_mid_picker_restores_the_terminal_and_exits_130`.
 #[test]
 fn control_c_leaves_without_choosing() {
@@ -970,6 +980,9 @@ fn control_c_leaves_without_choosing() {
     let picked = fixture.pick(&Pick {
         arguments: &["view", "--no-preview"],
         keystrokes: &[&[], &["\x03"]],
+        // The terminal stops turning ^C into a signal when the picker takes
+        // it over, which it has done by the time a row is drawn.
+        drawn_before: &[None, Some("mail-password")],
         graphical: true,
         ..Pick::default()
     });
@@ -1054,6 +1067,7 @@ fn the_preview_toggle_survives_into_the_next_run() {
     let off = fixture.pick(&Pick {
         arguments: &["view"],
         keystrokes: &[&[], &["\x10"], &["\x1b"]],
+        drawn_before: &[None, Some("VALUE-FOR-THE-ALIAS")],
         extra: &observed(&first, &sops),
         ..Pick::default()
     });
@@ -1262,6 +1276,7 @@ fn the_decrypted_value_is_green() {
     let picked = fixture.pick(&Pick {
         arguments: &["view"],
         keystrokes: &[&[], &["\x1b"]],
+        drawn_before: &[None, Some("VALUE-FOR-THE-ALIAS")],
         ..Pick::default()
     });
     assert!(

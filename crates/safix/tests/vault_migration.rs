@@ -1,6 +1,6 @@
-//! The migration mechanism design V13's dated note settles on: `check`'s
-//! `Finding::VaultRelocationPending` plus `fix`'s relocate phase, task group
-//! 11 (and task 5.8's migration-write half).
+//! The migration mechanism for a vault: `check`'s
+//! `Finding::VaultRelocationPending` plus `fix`'s relocate phase and its
+//! `.gitignore` write.
 //!
 //! Every fixture here starts from a populated *readable* layout — the state
 //! a consumer declaring a vault for the first time on an existing repository
@@ -183,11 +183,11 @@ fn populated_readable_fixture() -> (Fixture, std::path::PathBuf) {
     (fixture, vault)
 }
 
-/// Task 11.3: `fix` moves every readable-layout leaf into its opaque vault
+/// `fix` moves every readable-layout leaf into its opaque vault
 /// destination — every secret decrypts to the same plaintext, every public
 /// output, definition record and stamp record copies byte for byte, every
 /// physical name is the opaque one the placements declared, and the
-/// readable-layout source is gone. Folds task 11.6's drill: `check` reports
+/// readable-layout source is gone. Folds in a drill: `check` reports
 /// the pending relocations and the missing `.gitignore` entry beforehand,
 /// and reports neither afterward.
 #[test]
@@ -280,7 +280,7 @@ fn a_populated_readable_fixture_migrates_into_a_vault() {
     }
 
     // The vault's own `.gitignore` now covers the scratch rules file —
-    // task 5.8's migration-write half.
+    // the migration's `.gitignore` write.
     assert!(
         fixture
             .vault_read(".gitignore")
@@ -293,7 +293,7 @@ fn a_populated_readable_fixture_migrates_into_a_vault() {
     after.silent_about("does not cover");
 }
 
-/// Task 11.4: rolling the migration back with `--vault-rollback` restores
+/// Rolling the migration back with `--vault-rollback` restores
 /// the readable layout. Secrets are compared by decrypted value rather than
 /// by ciphertext bytes — a fresh encryption of the same plaintext carries a
 /// fresh nonce and `lastmodified`, so byte-identical ciphertext is not the
@@ -456,7 +456,7 @@ fn a_raw_age_audience_record_relocates_on_its_own() {
     );
 }
 
-/// Task 11.5: interrupted mid-document, the destination is left absent and
+/// Interrupted mid-document, the destination is left absent and
 /// the source untouched, and a re-run completes it — the same
 /// `SAFIX_SHIM_HOLD` pattern `vault_scratch_rules.rs`'s
 /// `the_scratch_rules_file_never_survives_a_run` uses, held on the final
@@ -591,16 +591,16 @@ fn stale_vault_fixture(
     (fixture, vault)
 }
 
-/// Tasks 8.3 and 8.7: the one-time opaque-name break, drilled.
+/// The one-time opaque-name break, drilled.
 ///
-/// The break is observable, which is the half of task 8.7 that holds. A
+/// The break is observable, which is the half of the claim that holds. A
 /// vault seeded under the pre-change, root-prefixed names reports every
 /// ciphertext document as holding no value, because each placement now
 /// names a post-change destination that is empty; the same vault seeded
 /// under the post-change names reports none of them. A `check` silent in
 /// both cases would mean the opaque names are not being compared at all.
 ///
-/// Two things this drill establishes that design S5 does not say, recorded
+/// Two things this drill establishes that the storage-roots design does not say, recorded
 /// here rather than asserted away:
 ///
 /// The break is *partial*, not total. `opaqueOf`'s `state` input was
@@ -611,7 +611,7 @@ fn stale_vault_fixture(
 /// constants above record, and it is why the rollback below brings the two
 /// records back and nothing else.
 ///
-/// And the break does not relocate itself. S5's migration plan says
+/// And the break does not relocate itself. That design's migration plan says
 /// `safix check` reports every affected document as *pending relocation*
 /// and `safix fix` relocates; it does not, and this machinery cannot.
 /// `relocation`'s candidates are `(opaque, readable)` pairs and

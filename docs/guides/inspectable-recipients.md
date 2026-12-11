@@ -4,11 +4,13 @@ title: "Inspectable recipients"
 
 ## What you will have
 
-This page shows you how to choose a format whose recipient roster can be audited, and what to do with the files you already have in a format that cannot be. At the end you can tell which of your entries `safix check` can judge, and which it reports as unverifiable.
+This page shows you how to choose a format whose recipient roster can be audited, and what to do with the files you already have in a format that cannot be.
+At the end you can tell which of your entries `safix check` can judge, and which it reports as unverifiable.
 
 ## Why the format decides
 
-A SOPS document records its own recipients. Each recipient gets a stanza in the file, so a reader with no identity at all can list who the data key was wrapped to.
+A SOPS document records its own recipients.
+Each recipient gets a stanza in the file, so a reader with no identity at all can list who the data key was wrapped to.
 
 That is what lets `safix check` compare a file's recipients against the audience the declarations compute, and report the two halves of a disagreement: keys that can open the file and are not in its audience, and subjects in the audience that cannot open it.
 
@@ -21,7 +23,8 @@ A file holding, or declared to hold, any recipient whose stanza names nobody is 
 
 ## Steps
 
-1. Leave entries in a SOPS format where the roster matters. The default is keyed YAML, and nothing needs declaring:
+1. Leave entries in a SOPS format where the roster matters.
+   The default is keyed YAML, and nothing needs declaring:
 
    ```nix
    {
@@ -37,7 +40,8 @@ A file holding, or declared to hold, any recipient whose stanza names nobody is 
    }
    ```
 
-   The whole document is the value, and the recipients stay inspectable. See the entry field `format` in [Declarations](../reference/declarations.md).
+   The whole document is the value, and the recipients stay inspectable.
+   See the entry field `format` in [Declarations](../reference/declarations.md).
 
 3. Choose raw `age` only where a consumer reads the file with `age` itself, and accept that its roster can be compared by SSH tag at best:
 
@@ -69,13 +73,16 @@ A file holding, or declared to hold, any recipient whose stanza names nobody is 
 
 ## What `check` can and cannot read
 
-`check` reads age and GnuPG recipients out of a SOPS document, and the SSH tags out of a raw age header. It decrypts nothing, which is what lets one machine judge files belonging to people whose keys it does not hold.
+`check` reads age and GnuPG recipients out of a SOPS document, and the SSH tags out of a raw age header.
+It decrypts nothing, which is what lets one machine judge files belonging to people whose keys it does not hold.
 
 `check` also reads the audience record `fix` leaves beside a raw age file.
 When the record names the file's current bytes and an audience other than the one declared now, the file is reported as wrapped to an audience that is no longer declared — the one case in which a raw age file's X25519 recipients are known to disagree with the declarations.
 An absent record, one this version cannot read, or one naming other bytes says nothing.
 
-Two shapes are reported as findings rather than folded into an ordinary audience. A threshold key group has a rule no flat recipient list expresses, and a recipient from a provider `check` cannot interpret is a key it cannot attribute to a subject. Both are named in the report.
+Two shapes are reported as findings rather than folded into an ordinary audience.
+A threshold key group has a rule no flat recipient list expresses, and a recipient from a provider `check` cannot interpret is a key it cannot attribute to a subject.
+Both are named in the report.
 
 A raw-age content write is in the same position as `fix --yes`: it writes to the declared audience and cannot compare that to the non-SSH recipients the file held before.
 
@@ -87,7 +94,8 @@ Enrolling a hardware key over a tree holding raw-age files needs `--trust-declar
 - `safix::age_header_unreadable` — the cause carried by `safix::recipients_unreadable` when a governed raw age file does not begin with the age v1 header, its ASCII armor does not decode, or its header has no closing MAC line.
 - `safix::stanza_unreadable` — one stanza inside a SOPS document is malformed.
 - `safix::candidate_recipients_unreadable` — a file `fix` was about to re-wrap did not disclose what it currently holds.
-- `safix::recipient_drift` — the file's recipients and its declared audience disagree. Where the drift is a narrowing, the report names who held the key and what mints a new value, because re-wrapping is not revocation — see the revocation rule in [Custody](../concepts/custody.md).
+- `safix::recipient_drift` — the file's recipients and its declared audience disagree.
+  Where the drift is a narrowing, the report names who held the key and what mints a new value, because re-wrapping is not revocation; see the revocation rule in [Custody](../concepts/custody.md).
 - `safix::no_creation_rule` — no rule in `.sops.yaml` covers the path, so a write would fail closed rather than pick up a default audience.
 
 Every code is listed in [Refusals](../reference/refusals.md).

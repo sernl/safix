@@ -194,7 +194,7 @@ pub fn read(workspace: &Workspace, placement: &Placement) -> Result<Option<Stamp
 /// written.
 pub fn touch(workspace: &Workspace, placement: &Placement, now: u64) -> Result<()> {
     let created = read(workspace, placement)?.map_or(now, |stamps| stamps.created);
-    let absolute = workspace.vault_absolute(&placement.stamp_record);
+    let absolute = workspace.vault_absolute(&placement.stamp_record)?;
 
     let mut name = absolute.as_os_str().to_owned();
     name.push(format!(".safix-tmp.{}", std::process::id()));
@@ -229,7 +229,7 @@ pub fn touch(workspace: &Workspace, placement: &Placement, now: u64) -> Result<(
 }
 
 /// The line a stamp record holds: the format tag, both stamps, and a newline.
-fn line(stamps: Stamps) -> String {
+pub(crate) fn line(stamps: Stamps) -> String {
     format!(
         "{FORMAT} created={} updated={}\n",
         stamps.created, stamps.updated
@@ -240,20 +240,31 @@ fn line(stamps: Stamps) -> String {
 /// [`line`] writes.
 ///
 /// Every deviation is nothing rather than a partial answer: an unknown tag, a
-/// field out of order, a field that is not a number, a missing field and a
-/// fourth field after the two. A record is two numbers whose meaning depends
-/// on which is which, so a tolerant reader here would be one that guesses.
-fn parse(text: &str) -> Option<Stamps> {
-    let mut fields = text.trim_end_matches('\n').split(' ');
+/// field out of order, a field that is not a number, a missing field, a
+/// fourth field after the two, a number spelled with a sign or a leading zero,
+/// and more than one trailing newline. A record is two numbers whose meaning
+/// depends on which is which, so a tolerant reader here would be one that
+/// guesses.
+pub(crate) fn parse(text: &str) -> Option<Stamps> {
+    let mut fields = text.strip_suffix('\n').unwrap_or(text).split(' ');
     if fields.next()? != FORMAT {
         return None;
     }
-    let created = fields.next()?.strip_prefix("created=")?.parse().ok()?;
-    let updated = fields.next()?.strip_prefix("updated=")?.parse().ok()?;
+    let created = number(fields.next()?.strip_prefix("created=")?)?;
+    let updated = number(fields.next()?.strip_prefix("updated=")?)?;
     if fields.next().is_some() {
         return None;
     }
     Some(Stamps { created, updated })
+}
+
+/// A number as [`line`] spells one: decimal digits, with no sign and no leading
+/// zero except for zero itself.
+fn number(field: &str) -> Option<u64> {
+    let canonical = !field.is_empty()
+        && field.bytes().all(|byte| byte.is_ascii_digit())
+        && (field == "0" || !field.starts_with('0'));
+    canonical.then(|| field.parse().ok()).flatten()
 }
 
 #[cfg(test)]
@@ -487,5 +498,22 @@ mod tests {
         assert_eq!(parse("v1 created=1\n"), None);
         assert_eq!(parse("v1 created=1 updated=2 extra=3\n"), None);
         assert_eq!(parse(""), None);
+    }
+
+    /// A number is spelled as the writer spells it or the record is nothing:
+    /// `str::parse` alone would read a sign and leading zeros.
+    #[test]
+    fn a_number_the_writer_never_spells_does_not_parse() {
+        assert_eq!(parse("v1 created=+5 updated=7\n"), None);
+        assert_eq!(parse("v1 created=05 updated=7\n"), None);
+        assert_eq!(parse("v1 created=5 updated=\n"), None);
+        assert_eq!(parse("v1 created=5 updated=7\n\n"), None);
+        assert_eq!(
+            parse("v1 created=0 updated=7"),
+            Some(Stamps {
+                created: 0,
+                updated: 7
+            })
+        );
     }
 }

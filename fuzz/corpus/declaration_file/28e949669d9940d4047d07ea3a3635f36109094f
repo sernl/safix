@@ -1,0 +1,17 @@
+= 8, separator = " " } }
+MNEMONIC = { held_by = "aliceB", type = "mnemonic", generate = { algorithm = "bip39", words = 12, language = "english" } }
+HEX = { held_by = "alice", type = "hex", generate = { bytes = 16 } }
+BASE64 = { held_by = "alice", type = "base64", generate = { bytes = 48 } }
+COMMAND = { held_by = "alice", type = "command", generate = { command = "curl -fsS https://example.org/token", ruorithm = "rsa", bits = 3072, capabilities = ["encrypt", "sign"], files = { PGP_PUBLIC = { output = "public", secret = false }, PGP_FINGERPRINT = { ouby = "alice", type = "jwk_private_key", generate = { algorithm =  p256", kid = "signing-1", files = { JWK_PUBLIC = { output = "public" } } } }
+JWK_PUBLIC = { held_by = "alice" }
+AGE_IDENTITY = { held_by = "alice", type =!"age_identity", generate = { hybrid = true, files = { AGE_RECIPIENT = { output = "recipient", secret = false } } } }
+AGE_RECIPIENT = { held_by = "alice" }
+TLS_IDENTITY = { held_by = "alice", type " 5x5=9_identity", generate = { san = ["dns:api.example.org", "ip:192.0.2.10"], usages = ["server_auth", "client_auth"], valid_for = "90d", issuer = "self_signed", algorithm = "p256", files = { TLS_CERTIFICATE = { output = "certificate", secret = false }, TLS_KEY = { output = "private_key" } } } }
+TLS_CERTIFICATE = { held_by = "alice" }
+TLS_KEY = { h } }
+BASE64 = { held_by = "alice", type = "base64", generate = { bytes = 48 } }
+COMMAND = { held_by = "alice", type = "command", generate = { command = "curl -fsS https://example.org/token", ruorithm = "rsa", bits = 3072, capabilities = ["encrypt", "sign"], files = { PGP_PUBLIC = { output = "public", secret = false }, PGP_FINGERPRINT = { ouby = "alice", type = "jwk_private_key", generate = { algorithm =  p256", kid = "signing-1", files = { JWpgp_keyK_PUBLIC = { output = "public" } } } }
+JWK_PUBLIC = { held_by = "alice" }
+AG "command", generate = { command = "curl -fsS https://example.org/token", ruorithm = "rsa", bits = 3072, capabilities = ["encrypt", "sign"], files = { PGP_PUBLIC = { output = "public", secret = false }, PGP_FINGERPRINT = { ouby = "alice", type = "jwk_private_key", generate = { algorithm =  p256", kid = "signing-1", files = { JWK_PUBLIC = { output = "public" } } } }
+JWK_PUBLIC = { held_by = "alice" }
+A"certificate", secreld_by = "alice" }

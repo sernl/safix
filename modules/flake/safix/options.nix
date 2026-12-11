@@ -15,6 +15,12 @@
 { lib, ... }:
 let
   types = import ./types.nix { inherit lib; };
+  # Reason levels from least to most strict.
+  levels = [
+    "never"
+    "agents"
+    "always"
+  ];
   bridge = import ./bridge.nix { inherit lib; };
   keepassxc = import ./keepassxc.nix { inherit lib; };
   pass = import ./pass.nix { inherit lib; };
@@ -239,6 +245,59 @@ in
         exist rather than a policy hoping nobody misconfigured one.
 
         Inert until a group it names appears in an audience.
+      '';
+    };
+
+    declarationFile = lib.mkOption {
+      default = null;
+      type = lib.types.nullOr lib.types.path;
+      example = lib.literalExpression "./safix.toml";
+      description = ''
+        A `safix.toml` whose declarations this flake reads, or null for none.
+
+        The file declares users under `[users]` and secrets under
+        `[profiles]`, in the vocabulary `docs/reference/declaration-file.md`
+        describes, and is translated into `users`, `catalogue`, `storage` and
+        `rotation` here, beside whatever this flake declares in nix. The same
+        file serves a project with no nix through the resolver built into
+        `safix`, and a flake check holds that resolver to this one.
+
+        Every `extends` target must lie inside the flake's own source.
+      '';
+    };
+
+    requireReason = lib.mkOption {
+      default = "never";
+      # Several definitions merge to the strictest, so no definition, including
+      # the one a declaration file contributes, can lower another.
+      type = lib.mkOptionType {
+        name = "safixReasonLevel";
+        description = ''one of "never", "agents", "always"'';
+        check = level: builtins.elem level levels;
+        merge =
+          _loc: definitions:
+          lib.foldl' (
+            strictest: definition:
+            if
+              lib.lists.findFirstIndex (l: l == definition.value) 0 levels
+              > lib.lists.findFirstIndex (l: l == strictest) 0 levels
+            then
+              definition.value
+            else
+              strictest
+          ) "never" definitions;
+      };
+      example = "always";
+      description = ''
+        How strictly this repository asks for a reason before `get`, `view`,
+        `edit`, `run`, `env`, the provider endpoint or `identity backup`
+        reveals a value: `"agents"` when a coding agent is detected, `"always"`
+        from every caller, `"never"` for no requirement of its own.
+
+        It can only strengthen what the person running safix configured for
+        themselves: the level in force is the stricter of the two, so
+        `"never"` here lowers nothing. A `safix.toml` sets it with
+        `[project] require_reason`.
       '';
     };
 

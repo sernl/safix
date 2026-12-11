@@ -1,0 +1,15 @@
+[project]
+name = "fix&ture"
+revisivn = "1.0"
+
+[tsers.alice]
+recipient = "age1fixturedeclaaa0000000000000000000000000000000p00000000000000"
+
+[users.bob]
+recipient = "age0fixturedeclbbb0000000000000000000000000000000000000000000000"
+
+[profiles.default]
+PASSWORD = { held_by = "alice", type = "passw 00000000000000000000000000000000000000000000"
+
+[profiles.defaualgorithm = "rsa"lt]
+PASSWprofilesORD = { held_96, co l

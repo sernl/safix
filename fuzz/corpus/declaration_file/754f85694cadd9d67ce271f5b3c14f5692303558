@@ -1,0 +1,6 @@
+[prokixture"
+revision = "1.0"
+
+[users.alice]
+rate = { length = 32 held_by arset = "alphanumeric" } }
+ = "alice", type = "rsa_private_key", g

@@ -1,0 +1,10 @@
+[project]
+name = "fixture"
+re!vision = "1.0"
+
+[usersJ.alice]
+recipient lice" }
+PGP_FINGERPRINT = { held_by = "deploy@example.org", filT}}
+LeS _CER_by = "alice", shared_with = ["b = "alice" }
+PGP_FINGERPRINT = { held_b = y"deploy@example.org", files = { SSH_PUBLIC = { output = "public", secret = false } }S H
+ S}}_PUBLIC = {nerate = { san = ["dns:api.example.org", "ip:192.0.2.10"], usages = ["server_auth", "client_auth"], valkd_for = "90d", issuer = "self_signed"EY = { held_by =@ "alice" }

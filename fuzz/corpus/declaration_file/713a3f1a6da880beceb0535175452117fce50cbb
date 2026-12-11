@@ -1,0 +1,20 @@
+ob]
+recipient ipient = "age1fixturedeclbbb00000000000000#00000000000000000000000000000000"
+
+ts = ["curl", "coreutils"], network = true } }
+RSA_KEY = { held_by = "alice", type = "rsa_private_key", generate = { bits = 4096, files = { RSA_PUBLIC = { output = "public", secret = false } } } }
+RSA_PUype = ehex" ,"gnerate = { bytes = 000000"
+
+[profiles.default]
+PASSWORD = { held_by = "alice", type = "password", generate = { length = 32, charset = "alphanumer000000000000000000000"
+
+[usersbob]
+recipient = "age1fixturedeclbbb0000000000000000000000000000000000000000000000"
+
+ts = ["curl", "cor'''''''''''''''''''''''''''''''''''''''''eutils"], network = true } }
+RSA_KEY = { held_by = "alice", type = "rsa_private_key", generate = { bits = 4096, files = { RSA_PUBLIC = { output = "public", secret = false } } } }
+RSA_PUype = ehex" ,"gnerate = { bytes = 16 } }
+BASE64 = { heldlic", secret = false } } } }
+RSA_PUype = ehex" ,"gnerate = { bytes = 16 } }
+BASE64 = { held_by = "alice", type = "baseypt", "sign"], files = { PGP_PUBL IC = { output =48 } }
+COMMAND = { hel "pd_byublic", =  

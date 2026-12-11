@@ -1,9 +1,12 @@
 [workspace]
 resolver = "3"
 members = ["crates/safix-core", "crates/safix"]
+# Its own workspace and lock file, so the fuzzing engine never enters the
+# shipped graph; `safix-fuzz-deny` and `safix-fuzz-audit` review it instead.
+exclude = ["fuzz"]
 
 [workspace.package]
-version = "0.4.0"
+version = "0.5.0"
 edition = "2024"
 # The toolchain the locked nixpkgs provides, and the only one anything here is
 # ever compiled with. This repository states the newest version it requires
@@ -20,7 +23,7 @@ categories = ["command-line-utilities", "cryptography"]
 keywords = ["sops", "age", "nix", "secrets"]
 
 [workspace.dependencies]
-safix-core = { path = "crates/safix-core", version = "0.4.0" }
+safix-core = { path = "crates/safix-core", version = "0.5.0" }
 
 miette = "7"
 secrecy = "0.10"
@@ -29,11 +32,27 @@ serde_json = "1"
 # The maintained YAML reader also accepts JSON. The document inspector uses it
 # for public SOPS metadata and encrypted shapes, never private identities.
 serde_norway = "0.9"
+# The syntax of `safix.toml`, and nothing above it: the vocabulary, the refusals
+# and the names are the library's own. `toml_edit` rather than `toml` because
+# the declaration file is also edited in place, and both crates sit on the same
+# parser. `parse` for reading: the reader walks the parsed tree itself, so no
+# refusal can quote a value a deserializer chose to repeat. `display` for the
+# one writer, `import --declare`'s in-place insertion, which keeps every other
+# byte of the operator's file; it adds `toml_writer` 1.2.0 (MIT OR Apache-2.0, same
+# repository as `toml_edit`, no dependencies, `forbid(unsafe_code)`).
+toml_edit = { version = "0.25", default-features = false, features = ["parse", "display"] }
 thiserror = "2"
 # No default features anywhere: the default set pulls a full runtime in, and
 # what is wanted is the multi-threaded scheduler, subprocesses and a semaphore.
 tokio = { version = "1", default-features = false }
 zeroize = "1"
+# The operating system's random source, for the typed generators that mint in
+# process. Already in the locked graph through `tempfile`, so promoting it adds
+# no crate and no licence. `rustix`'s `rand` is Linux-only and would leave
+# macOS reading `/dev/urandom` by hand; `rand` adds a generator abstraction the
+# rejection sampling in `crate::random` does not need. No default features:
+# `sys_rng` would pull `rand_core` in for an interface nothing here calls.
+getrandom = { version = "0.4", default-features = false }
 
 # Terminal control for the two prompts of `set`, the two signals an aborted
 # `set` has to shred its scratch file on, and `statfs`, which is how the staging
@@ -46,7 +65,7 @@ zeroize = "1"
 # plugin through one, because each reads a credential from a terminal and from
 # nowhere else, and an argument vector is not a channel a PIN may travel. All are
 # safe wrappers over what would otherwise be `unsafe` in a crate that forbids it.
-rustix = { version = "1", default-features = false, features = ["std", "termios", "pipe", "fs", "process", "pty", "mount"] }
+rustix = { version = "1", default-features = false, features = ["std", "termios", "pipe", "fs", "process", "pty", "mount", "stdio"] }
 signal-hook = { version = "0.3", default-features = false, features = ["iterator"] }
 
 proptest = "1"
@@ -59,6 +78,10 @@ missing_docs = "deny"
 # turning this lint on would report that absence as a defect and invite someone
 # to close it by deriving one.
 missing_debug_implementations = "allow"
+# `cargo fuzz` sets this on every crate it builds; the oracles in
+# `safix_core::fuzzing` are compiled under it and under `test`, and nowhere
+# else.
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }
 
 [workspace.lints.rustdoc]
 broken_intra_doc_links = "deny"

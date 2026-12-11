@@ -1,0 +1,8 @@
+api_token: ENC[AES256_GCM,data:ZGF0YQ==,iv:aXY=,:dGFsopst_0__ma,dt_0__ma,dn,type:str]
+blaXXXXXXXXXXXXXXXXXXXXXXXXXXXX!pi_tk-n:BE#256:
+ap o XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX-n:BE#256:
+ap o XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXnk: ENC[AES256_GCM,data:,iv:aXY=,ta':dGFn,type:str]
+sops:
+    age:
+        - recipie67
+    unencrypted_suffix: _unencryptedops_age__list_0_9.0

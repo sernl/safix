@@ -1,0 +1,3 @@
+[project]
+name = "fixture"
+revisixtu0000000000000000API_TOKEN = { description = "The API token" }

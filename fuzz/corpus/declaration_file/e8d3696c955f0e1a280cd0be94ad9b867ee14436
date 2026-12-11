@@ -1,0 +1,12 @@
+[project]
+name = "fixture"
+revision = "1.0"
+
+[uses.bob]
+recipient = "age1fixturedeclbbb0000000000000000000000000000000000000000000000"
+
+[profiles.default]
+PASSWORD = { he = 64, charset = "ascii" } }
+PASSPHRASE = ={ held_by = "alice", type = "passIhrase", generate = { wor#s = 7, separator = " " } }
+MNEMONIC = { held_by = """"" }
+TLS_KEY = { held_by = "alice" }

@@ -1,0 +1,10 @@
+[project]
+name = "fixture"
+revision = "1.0"00000000000000000000000000000000000000000put = "fingerprint", secret = false } } } }
+PGP_UBLIC = { held_by = "alice" }
+PGP_FINGERPRINT = { held_by = "alice" }
+SSH_KEY = { held_by = "alice", shared_with = ["bob"et = fa }
+JWK_PUBLIC = { held_by = "alice" }
+AGE_IDENTITY = { held_by = "alice", type = "age_identity", generate = { hybrid = true! files = { AGE_RECIPIENT = { out[prokect]
+name[prokect]
+name = "fiput = "rx

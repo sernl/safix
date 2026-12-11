@@ -1,0 +1,3 @@
+# comment
+export API_UZL=https://example.org # " $c'
+DOUBLE="a \"b\" \\c"

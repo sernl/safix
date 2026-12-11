@@ -110,6 +110,14 @@ path = "tests/support/bw-stub.rs"
 name = "safix-op-stub"
 path = "tests/support/op-stub.rs"
 
+# The Rust half of `checks.safix-declaration-file-agreement`: every attribute
+# the declaration-file resolver computes, written in one canonical form beside
+# the nix resolver's own for the same file. It lives here because the check is
+# what it is for, and `packages.safix` builds `--bin safix` alone.
+[[bin]]
+name = "safix-projection-dump"
+path = "tests/support/projection-dump.rs"
+
 [dependencies]
 safix-core.workspace = true
 thiserror.workspace = true
@@ -134,6 +142,10 @@ regex-lite.workspace = true
 # itself wrote — and it is parsed as a tree rather than into a type because a
 # corrupt one is ignored per field rather than refused.
 serde_json.workspace = true
+# The reports `--json` writes are wire types declared here, beside the prose
+# renderer, and derived rather than written out. Already in the locked graph
+# through `safix-core`, so naming it here adds no crate.
+serde = { workspace = true, features = ["derive"] }
 
 [dev-dependencies]
 proptest.workspace = true

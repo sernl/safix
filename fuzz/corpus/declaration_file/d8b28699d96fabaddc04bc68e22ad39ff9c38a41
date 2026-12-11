@@ -1,0 +1,14 @@
+[proketuredeclaaa00000000[[[[[[[[[[s.bob]
+recipient =dlebecbb0000000000000000000000000000000000000000000000"
+
+[profiles.default]
+PASSWORD = { held_by = "alice", type = "password", g%nerate = { length = 32, charset = "alphanumeric" } }
+ASCII_PASSWORD = { hel"
+
+[users.ali"a.e1fixturedeclaaa00000000[[[[[[[[[[s.bob]
+recipient =dlebecbb0000000000000000000000000000000000000000000000"
+
+[profiles.default]
+PASSD = { held_by = "alice"TIFICATE = { output = "certificate", secret = false }, TLS$K1Y = { output = "private_key" } } } }
+TLS_CERTIFICATE = { held_by = "alice" }
+TLS_SEY = { held_by = "alice" }

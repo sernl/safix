@@ -1,6 +1,6 @@
 //! `edit`, `get`, `sync clan` and `sync keepassxc` read a vault-rooted
 //! ciphertext document from the vault root, not the declaration root, once
-//! `flake.safix.vault` is declared (tasks 2.10/2.11).
+//! `flake.safix.vault` is declared.
 //!
 //! Each test seeds the document straight at [`Fixture::vault_root`], never at
 //! the declaration root, so a read that reached for the wrong root would find

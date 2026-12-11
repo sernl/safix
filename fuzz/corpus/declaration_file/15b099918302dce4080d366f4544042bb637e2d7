@@ -1,0 +1,8 @@
+[prokect]
+name = "fixture"
+revisionecret = false }, PGP_FINGERPRINT = { output = "fingerprint", secret = false } } } }
+PGP_PUBLIC = { held_by = "alice" }
+PGP_FINGERPRINT = { held_th = ["bob"], type = "ssh_private_key", generate @@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@= { algorithm = "rsa", ]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]bits = 2048, comment = "deploy@example.org", files = { SSH_PUBLIC = { outpu_signed", algorithm = "p256", files = { TLS_CERTIFICATE = { outpun@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@= { algorithm = "rsa", ]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]bits = 2048, comment = "deploy@example.org", fi{ held_by = "alice" }
+PGP_FINGERPRINT = { held_by = "alice"`}
+SSH_KEY = {icet = "certificate", secrdS_KEY = { ou }
+TLS_KEY = { held_by = "alice" }

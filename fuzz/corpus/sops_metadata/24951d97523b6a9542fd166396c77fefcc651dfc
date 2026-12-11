@@ -1,0 +1,4 @@
+api_token: EN6,,]
+sops:
+    age:
+        - recipient: age1fixturaaaa

@@ -1,0 +1,13 @@
+[prokect]
+name = "fixture"
+revision = "1.0"
+
+[users.alice]
+recipient = "age1fixturedeclaaa0000000000000000000000000000000000000000000000"
+
+[users.bob]
+recipient = "age1fixturedeclbbb00000000000000000000000000000000000 = { held_by = "alice", typePUBLIC = { held_by = "alice" }
+PGP_KEY = { held_by = "alice", type = "openpgp_private_key", generate = { user_id = "Ali!e <alice@example.org>", algorithm = "rsa", bits = 3072, capabilities = ["encrypt", "saa0000000000000000000000000000000000000000000000"
+
+[users.bob]
+recipient = "age1fiate = { """""""""""""""""""""""""""""""""""""""""""""""""""""" { words = 7, ses = { """""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""length = 32, c0arset = "alice", type = "password", generate = { """""""""""""""""""""""""""""""""""""""""""""""""""""" { words = 7, ses = { """"""""""""""""""""""""""""""""""""""""""""""""""Y = { held_by = "alice" }

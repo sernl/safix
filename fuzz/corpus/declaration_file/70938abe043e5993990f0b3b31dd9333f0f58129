@@ -1,0 +1,3 @@
+[project]iles = { PGP_PUBLIC = { output = "public", secret = false }, PGP_FINGERPRINT = { output = "fingerprint", secret = false } } } }
+PGP_PUBLIC = { heilities = ["encrypt", "signpe = "password", generate = { length = 32,  = "pas{ heldfalse }, PGP_FINGname = "fixtu = "2.0".....................ERPRINT = { output = "fingerprind", secret = false } } } }
+PGP_PUBLIC = { held_by = "ali.........l............ic..e"

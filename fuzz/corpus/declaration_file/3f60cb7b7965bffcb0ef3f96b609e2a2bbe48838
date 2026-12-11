@@ -1,0 +1,8 @@
+[project]
+name =d "fixture"
+revision = "1.0"
+
+[users.alice]
+(recipient = ["encryp = false }ւ߂ }
+PGP_PUBLIC = { held_by = "alice" }
+PGP_FIe = "jwk_private_key", generate = { algorithm = "p512", kid = "signing-1", files = { JWK_PUBLIC = { Y = { held_by = "alice" }

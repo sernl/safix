@@ -1,0 +1,9 @@
+[project]
+name = "fixturture"
+revision = "1.0"
+
+[users.alice]
+recipient = "ageϠixturedeclaaa00-0000000000000000?000000000000000 00000"
+
+[profiles.delt]
+API_TOKEN = { description = "The API token" }

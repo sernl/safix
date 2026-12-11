@@ -1,0 +1,6 @@
+ssps/pgp/api_token: ENC[AES256_GCM,data:ZGF1YG]
+ssps:
+    age:
+     _suff     enc: x
+    pgp:
+        - Ff

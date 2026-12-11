@@ -175,8 +175,7 @@ fn get(machine: &str, id: &str) -> ! {
 /// test declares a var for this to find the way it declares one for `get` to
 /// find: through [`Fixture::clan_seed`] or through a `set` the run itself
 /// performed. The state half is fixed at `********` for every entry: the
-/// runtime never reads it past the id (design.md's D1 in
-/// `enumerate-clan-namespace`), so nothing this stub could vary there is
+/// runtime never reads it past the id, so nothing this stub could vary there is
 /// observable, and pretending to distinguish "generated" from "not set" here
 /// would test the stub's own fiction rather than safix's parsing.
 fn list(machine: &str) -> ! {

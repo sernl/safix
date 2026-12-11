@@ -1,0 +1,333 @@
+## Purpose
+
+Delivery of decrypted entries to one process the operator starts, or to a standard output in a named format: which entries are selected, under which variable names, through which channel, with which environment, and what each channel exposes by design and to whom.
+
+## ADDED Requirements
+
+### Requirement: run starts exactly one child with the selected entries
+
+`safix run [<user>] <selection> -- <command> [args...]` SHALL decrypt the selected entries the user holds under the selected profile, start `<command>` once as a direct child with them, wait for it, and exit.
+Every refusal SHALL be raised before the child is started, and no refusal SHALL be raised after it.
+
+#### Scenario: The command receives the selected values
+
+- **WHEN** `safix run --only api-token -- printenv API_TOKEN` runs for a user holding `api-token`
+- **THEN** the child prints the stored value
+- **AND** exactly one child process was started
+
+#### Scenario: A refusal starts nothing
+
+- **WHEN** any refusal of this capability applies to a run
+- **THEN** the command is not started and no staging root exists afterwards
+
+#### Scenario: A missing command is refused
+
+- **WHEN** `safix run --all` is given with nothing after `--`, or without `--`
+- **THEN** the run refuses naming the form `safix run [<user>] <selection> -- <command> [args...]`
+
+### Requirement: Selection is explicit and never defaults to everything
+
+`run` and `env` SHALL require exactly one of `--scope <scope>`, one or more `--only <entry>`, or `--all`, and SHALL refuse with `safix::selection_required` when none or more than one kind is given.
+`--scope` SHALL name a key of the contract's `scopes`, and every entry it lists SHALL be held by the user; `--only` SHALL name an entry the user holds.
+
+#### Scenario: No selection is a refusal
+
+- **WHEN** `safix run -- make` is given with no selection flag
+- **THEN** the run refuses with `safix::selection_required`, naming the three flags
+
+#### Scenario: A scope selects its listed entries only
+
+- **WHEN** a declaration file declares `[scopes.api] secrets = ["api-token"]` and the user holds `api-token` and `db-password`
+- **THEN** `safix run --scope api -- cmd` delivers `API_TOKEN` and not `DB_PASSWORD`
+
+#### Scenario: An unknown scope is refused with the declared ones
+
+- **WHEN** `--scope` names no declared scope
+- **THEN** the run refuses with `safix::unknown_scope`, listing the declared scopes
+
+#### Scenario: An entry the user does not hold is refused
+
+- **WHEN** `--only` names an entry the user does not hold, or a scope lists one
+- **THEN** the run refuses with `safix::unknown_name`, listing what the user holds
+
+#### Scenario: A Nix consumer names a scope through the declaration file
+
+- **WHEN** a Nix consumer sets `flake.safix.declarationFile` to a `safix.toml` declaring `[scopes.api]`
+- **THEN** `--scope api` selects exactly the entries that file lists
+
+### Requirement: Each entry is delivered under one checked variable name
+
+Each selected entry SHALL be delivered under the contract's `variable` for it, which is the declaration's `variable` override where one is declared and otherwise the entry name uppercased with `-` replaced by `_`.
+A variable outside `[A-Za-z_][A-Za-z0-9_]*`, a reserved variable, and two selected entries sharing one variable SHALL each be refused, naming the entries, before anything is decrypted.
+
+#### Scenario: The derived name
+
+- **WHEN** the entry `grafana-admin-password` is delivered with no override
+- **THEN** its variable is `GRAFANA_ADMIN_PASSWORD`
+
+#### Scenario: An override wins
+
+- **WHEN** the declaration of `node-env` sets `variable = "NodeEnv"`
+- **THEN** the entry is delivered as `NodeEnv`
+
+#### Scenario: A name that is not a variable is refused
+
+- **WHEN** an entry named `1password-token` is selected with no override
+- **THEN** the run refuses with `safix::variable_refused`, naming the entry and the override that remedies it
+
+#### Scenario: A collision is refused before decryption
+
+- **WHEN** `foo-bar` and `foo_bar` are both selected and neither has an override
+- **THEN** the run refuses with `safix::variable_collision`, naming both entries and `FOO_BAR`
+- **AND** no decryption was attempted
+
+#### Scenario: A reserved variable is refused
+
+- **WHEN** an entry would be delivered as `PATH`, `IFS`, `ENV`, `BASH_ENV`, `PS4`, `PROMPT_COMMAND`, `NODE_OPTIONS`, `PYTHONSTARTUP`, a name beginning `LD_`, `DYLD_`, `BASH_FUNC_` or `SAFIX_`, or any other name on the reserved list the reference publishes
+- **THEN** the run refuses with `safix::variable_refused`
+- **AND** the reason is recorded: the dynamic loader, the shell or an interpreter treats these as code or as search paths, so a delivered value there changes what the child executes
+
+### Requirement: The contract's delivery fields are applied at delivery
+
+For each selected entry `run` and `env` SHALL apply, in order: decryption, `encoding` decoding, `extract`, then `composed`; and then deliver the result as a variable or, where `as_path` holds, as a file.
+A required entry with no stored value and no `default`, and a selection violating a presence group, SHALL be refused naming every such entry at once.
+
+#### Scenario: A default stands in for a missing optional value
+
+- **WHEN** a selected entry has no stored value and declares `default = "info"`
+- **THEN** its variable carries `info`
+
+#### Scenario: A missing optional value is omitted
+
+- **WHEN** a selected entry with `required = false` and no default has no stored value
+- **THEN** its variable is absent from the child's environment, including any value the operator's environment held under that name
+
+#### Scenario: Every missing required value is named at once
+
+- **WHEN** two selected required entries hold no value
+- **THEN** the run refuses with `safix::value_missing`, naming both and the verb that supplies each, `safix set` or `safix generate`
+
+#### Scenario: A presence group is checked over the selection
+
+- **WHEN** a presence group requires exactly one of two entries and the selection resolves both
+- **THEN** the run refuses with `safix::presence_violated`, naming the group's entries
+
+#### Scenario: An encoded value is decoded
+
+- **WHEN** an entry declares `encoding = "base64"` and stores `aGVsbG8=`
+- **THEN** it is delivered as `hello`
+- **AND** a stored value outside the encoding's alphabet is refused with `safix::encoding_invalid`, naming the entry and not the value
+
+#### Scenario: A field is extracted from a stored document
+
+- **WHEN** an entry declares `extract = { format = "json", pointer = "/database/password" }` with `from` naming another entry
+- **THEN** it is delivered as that field of the other entry's value
+- **AND** the other entry is decrypted but not itself delivered unless it is selected
+
+#### Scenario: A composed value is rendered from other entries
+
+- **WHEN** an entry declares `composed = "postgres://${DB_USER}:${DB_PASSWORD}@db/app"`
+- **THEN** it is delivered with each reference replaced by that entry's delivered value
+- **AND** referenced entries the selection excludes are decrypted as inputs and not delivered
+
+#### Scenario: A composed reference to a file-shaped entry inserts its path
+
+- **WHEN** a composed template references an entry with `as_path` set
+- **THEN** the path of that entry's staged file is inserted, and the file is staged for the child even when that entry is not selected
+
+### Requirement: Delivery never writes the repository
+
+`run` and `env` SHALL NOT generate, prompt for, store or commit any value, and SHALL NOT modify any file under the repository or vault root.
+
+#### Scenario: A declared generator does not run
+
+- **WHEN** a selected entry declares `generate` or a generator and holds no value
+- **THEN** the run refuses with `safix::value_missing`, naming `safix generate`
+- **AND** the repository's status is unchanged
+
+### Requirement: A value the environment cannot carry is delivered as a file or refused
+
+A value containing a NUL byte SHALL NOT be delivered as an environment variable; the run SHALL refuse with `safix::value_not_environment_safe`, naming the entry and `as_path`.
+Where the declaration names no `as_path`, an entry stored as a `binary` or `age` whole document SHALL be delivered as a file by default.
+
+#### Scenario: A binary document is a file by default
+
+- **WHEN** an entry stored with format `binary` is selected and no declaration file sets its `as_path`
+- **THEN** its variable carries the path of a staged file holding the decrypted bytes
+
+#### Scenario: NUL in an environment value is refused
+
+- **WHEN** a value delivered as a variable contains a NUL byte
+- **THEN** the run refuses with `safix::value_not_environment_safe`
+
+#### Scenario: Non-UTF-8 bytes reach the environment exactly
+
+- **WHEN** a value delivered as a variable is not valid UTF-8 and contains no NUL
+- **THEN** the child's environment holds exactly those bytes
+
+### Requirement: File-shaped values live in the run's staging root for the child's lifetime
+
+`run` SHALL write each file-shaped value into one staging root established for the run under the plaintext-staging rules, at mode `0400`, deliver the file's absolute path as the entry's variable, and remove the root once the child has exited.
+A run that selects no file-shaped value SHALL establish no staging root.
+
+#### Scenario: The file is private and read-only
+
+- **WHEN** a file-shaped value is delivered
+- **THEN** the file's mode is `0400`, its directory's mode is `0700`, and both are owned by the operator
+
+#### Scenario: The root goes when the child does
+
+- **WHEN** the child exits normally, exits non-zero, or is killed by `SIGKILL`
+- **THEN** after `run` returns no file of the staging root remains
+
+#### Scenario: Environment-only delivery stages nothing
+
+- **WHEN** every selected value is delivered as a variable
+- **THEN** no staging root is established, and the run succeeds on a host with no memory-backed mount without `--allow-disk-staging`
+
+#### Scenario: darwin requires the acknowledgement for a file
+
+- **WHEN** a file-shaped value is selected on darwin
+- **THEN** the run refuses with `safix::staging_not_memory_backed` unless `--allow-disk-staging` is given
+
+### Requirement: The child inherits the operator's environment less what the selection excludes
+
+The child's environment SHALL be the operator's environment with the delivered variables set, less every variable of an entry the user holds under the profile that the selection excludes, and less the identity variables `SOPS_AGE_KEY`, `SOPS_AGE_KEY_CMD`, `SOPS_AGE_KEY_FILE`, `SOPS_AGE_SSH_PRIVATE_KEY_FILE`, `SAFIX_AGE_KEY_FILE`, `SAFIX_AGE_SSH_KEY_PATHS` and `SAFIX_GNUPGHOME` unless `--inherit-identity` is given.
+
+#### Scenario: A delivered value replaces an inherited one
+
+- **WHEN** the operator's environment holds `API_TOKEN=old` and `api-token` is delivered
+- **THEN** the child sees the stored value under `API_TOKEN`
+
+#### Scenario: An excluded entry's variable is removed
+
+- **WHEN** the operator's environment holds `DB_PASSWORD` and the user holds `db-password` but the selection excludes it
+- **THEN** the child's environment has no `DB_PASSWORD`
+
+#### Scenario: The decrypting identity is not handed on
+
+- **WHEN** `run` is invoked with `SOPS_AGE_KEY_FILE` and `SOPS_AGE_KEY` set and without `--inherit-identity`
+- **THEN** the child's environment holds neither
+- **AND** with `--inherit-identity` both reach the child unchanged
+
+#### Scenario: Nothing else is added
+
+- **WHEN** the child's environment is compared with the operator's
+- **THEN** the only additions are the delivered variables
+
+### Requirement: Values reach the child's environment and files and nowhere else
+
+No delivered value SHALL appear in any process's argument vector, in safix's own process environment, in a refusal, on safix's standard error, or in any file outside the run's staging root.
+The child's three standard descriptors SHALL be inherited from `run` explicitly.
+
+#### Scenario: A canary is absent from every argument vector
+
+- **WHEN** a run delivers a canary value to a child that sleeps
+- **THEN** the canary is absent from the command line of safix, of the child, and of every process safix started on the way
+
+#### Scenario: A canary is absent from safix's own environment
+
+- **WHEN** the same run is inspected while the child sleeps
+- **THEN** the canary appears in the child's environment and not in safix's
+
+#### Scenario: A refusal names entries, never values
+
+- **WHEN** any refusal of this capability is raised after a value was decrypted
+- **THEN** its text and code contain the entry's name and no byte of its value
+
+### Requirement: run's exit status is the child's
+
+`run` SHALL exit with the child's exit code; with `128 + n` when the child was ended by signal `n`; with 127 when the command cannot be found and 126 when it cannot be executed; and SHALL remove the staging root before exiting in every case.
+
+#### Scenario: A failing command's code is reported
+
+- **WHEN** the child exits 3
+- **THEN** `run` exits 3
+
+#### Scenario: A killed child is reported in the shell's convention
+
+- **WHEN** the child is ended by `SIGKILL`
+- **THEN** `run` exits 137 and no staging root remains
+
+#### Scenario: A command that cannot start
+
+- **WHEN** `<command>` names nothing on `PATH`
+- **THEN** `run` exits 127, naming the command and no value
+
+### Requirement: Signals reach the child once
+
+While the child runs, `run` SHALL forward `SIGTERM` to it, and SHALL forward `SIGINT`, `SIGQUIT` and `SIGHUP` only when safix's process group is not the foreground process group of a controlling terminal.
+`run` SHALL NOT exit on a forwarded signal; it SHALL wait for the child and exit with the child's status.
+
+#### Scenario: A supervisor's termination reaches the child
+
+- **WHEN** `SIGTERM` is sent to safix's process alone while the child runs
+- **THEN** the child receives `SIGTERM` once, and `run` exits with the child's status after it exits
+
+#### Scenario: A keyboard interrupt is not doubled
+
+- **WHEN** the operator presses the interrupt key with `run` in the terminal's foreground
+- **THEN** the child receives `SIGINT` exactly once, from the terminal
+
+#### Scenario: An interrupt without a terminal is forwarded
+
+- **WHEN** `SIGINT` is sent to safix's process with no controlling terminal
+- **THEN** the child receives it once
+
+### Requirement: env prints the selection in one named format
+
+`safix env [<user>] <selection> --format shell|dotenv|json|gha` SHALL write the selected variables in that format and nothing else, SHALL refuse a file-shaped value with `safix::path_not_deliverable`, and SHALL refuse with `safix::env_to_terminal` when its standard output is a terminal unless `--allow-terminal` is given.
+
+#### Scenario: A terminal is refused by default
+
+- **WHEN** `safix env --all --format shell` runs with standard output on a terminal
+- **THEN** it refuses with `safix::env_to_terminal`, naming `--allow-terminal`, before decrypting
+
+#### Scenario: shell output round-trips arbitrary bytes
+
+- **WHEN** `eval "$(safix env --only k --format shell)"` runs in a POSIX shell for a value containing a single quote, a newline and non-UTF-8 bytes
+- **THEN** `printf %s "$K"` reproduces the stored bytes exactly
+- **AND** each line has the form `export NAME='…'` with every `'` in the value written as `'\''`
+
+#### Scenario: dotenv refuses what it cannot carry literally
+
+- **WHEN** a dotenv value contains `'`, a carriage return, a newline or a non-UTF-8 byte
+- **THEN** `env` refuses with `safix::value_not_representable`, naming the entry and the formats that carry it
+- **AND** every other value is written `NAME='value'`, single-quoted so that no dotenv reader expands `$`
+
+#### Scenario: json is one flat object
+
+- **WHEN** `--format json` is given
+- **THEN** standard output holds one JSON object mapping each variable to its value as a string
+- **AND** a non-UTF-8 value is refused with `safix::value_not_representable`
+
+#### Scenario: gha masks before it persists
+
+- **WHEN** `--format gha` runs with `GITHUB_ENV` naming a file
+- **THEN** standard output receives an `::add-mask::` command for every non-empty line of every value before anything is appended to that file
+- **AND** each value is then appended to the file in the multi-line delimiter form, with a delimiter that occurs in no value
+
+#### Scenario: gha masks the components of a composed value
+
+- **WHEN** `--format gha` delivers an entry `composed` from another entry that is not selected
+- **THEN** standard output receives an `::add-mask::` command for every non-empty line of the component's value as well as of the composed value, before anything is appended to the `GITHUB_ENV` file
+- **AND** the component's variable is not appended
+
+#### Scenario: gha without a runner is refused
+
+- **WHEN** `--format gha` runs with `GITHUB_ENV` unset or empty
+- **THEN** it refuses with `safix::github_env_unset` before decrypting
+
+### Requirement: What delivery exposes is stated where it is used
+
+The help for `run` and `env` and the command reference SHALL state, for each channel, what plaintext is exposed and to whom, and SHALL state that the child's output is not filtered for values.
+
+#### Scenario: The environment's readers are named
+
+- **WHEN** the help for `run` is read
+- **THEN** it states that a process environment is readable by processes running as the same user and by root for the child's lifetime, and is inherited by every process the child starts
+
+#### Scenario: Output is not redacted
+
+- **WHEN** the help for `run` is read
+- **THEN** it states that values the child prints reach the terminal or log unchanged

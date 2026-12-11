@@ -1,0 +1,6 @@
+api_token: ENC[AES256_GCMe:strbl]
+ank: ENC[AES<56_GCM,data:dGFn,type:str]
+sops:
+  
+    unencrypted_suffix: _unencrypted
+    version: 4.9.0

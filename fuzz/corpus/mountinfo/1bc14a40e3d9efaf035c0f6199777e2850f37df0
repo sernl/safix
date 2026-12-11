@@ -1,0 +1,2 @@
+22 1 0:21 / /proc rw,nosuid shared:96 95 ,nosuid,nodev,noexec shared:40 - ramfw,nosuid,nodev,noexec shared:40 - ramfs none rw
+96 95 0:46 / /run/my\041store rw - tmpfs none r‰Ó‘šs7aed

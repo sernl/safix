@@ -74,18 +74,14 @@ impl Outcome {
 /// cannot be read, and [`Error::NoFileToProveWith`] when the person's audience
 /// covers no file that exists.
 pub fn file_to_prove_with(workspace: &Workspace, user: &str) -> Result<String> {
-    workspace
-        .audiences()?
-        .0
-        .iter()
-        .find(|(file, record)| {
-            record.audience.iter().any(|member| member == user)
-                && workspace.vault_absolute(file).exists()
-        })
-        .map(|(file, _)| file.clone())
-        .ok_or_else(|| Error::NoFileToProveWith {
-            user: user.to_owned(),
-        })
+    for (file, record) in &workspace.audiences()?.0 {
+        if record.audience.iter().any(|member| member == user) && workspace.vault_exists(file)? {
+            return Ok(file.clone());
+        }
+    }
+    Err(Error::NoFileToProveWith {
+        user: user.to_owned(),
+    })
 }
 
 /// Write the isolated identity source, holding the card's stub and nothing else.
@@ -135,7 +131,7 @@ pub fn decrypt_with(
     relative: &str,
 ) -> Result<Outcome> {
     let source = crate::ciphertext::Source {
-        path: workspace.vault_absolute(relative),
+        path: workspace.vault_absolute(relative)?,
         format: crate::ciphertext::Format::from_path(Path::new(relative))?,
         key: String::new(),
     };

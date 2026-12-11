@@ -1,0 +1,184 @@
+//! The declaration file, `safix.toml`, and the resolver that reads it without
+//! nix.
+//!
+//! A project with no nix declares its users and secrets in `safix.toml`, in
+//! secretspec's declaration vocabulary plus the custody fields safix needs.
+//! [`load`] reads it and every file it extends into [`Declarations`];
+//! [`resolve`] turns those into the [`Projection`] the runtime reads, which is
+//! the same set of JSON values `nix eval` returns for `safix.lib.*` when a
+//! flake reads the same file through `flake.safix.declarationFile`. The nix
+//! resolver stays the reference, and a flake check holds the two to one
+//! answer over a set of fixtures.
+//!
+//! No value ever enters a refusal from here: a refusal names the file, the
+//! table and the key, and a `default` that a parse or a rule objected to is
+//! described and not quoted.
+
+pub mod composed;
+mod contract;
+pub mod edit;
+mod expand;
+mod merge;
+mod names;
+mod parse;
+mod policy;
+mod resolve;
+
+use std::path::{Path, PathBuf};
+
+use serde_json::Value;
+
+pub use merge::Declarations;
+pub use parse::{DeclarationFile, Resolver};
+
+use crate::nix::Attribute;
+use crate::{Error, Result};
+
+/// The name a declaration file is found under.
+pub const FILE_NAME: &str = "safix.toml";
+
+/// The profile every other profile inherits from, and whose placements carry
+/// the bare entry name.
+pub const DEFAULT_PROFILE: &str = "default";
+
+/// Read one declaration file's text, judging every rule the file alone decides.
+///
+/// No I/O: `extends` is recorded and not followed. Refusals name the file
+/// `safix.toml`.
+///
+/// # Errors
+///
+/// Refuses text that is not TOML, a refused or unknown field, and a key or
+/// value that breaks a rule of the vocabulary.
+pub fn parse(text: &str) -> Result<DeclarationFile> {
+    parse::parse_named(text, FILE_NAME)
+}
+
+/// Read a declaration file from disk, follow its `extends`, and merge.
+///
+/// `repository_root` bounds every `extends` target: one resolving outside it
+/// after symlinks is refused.
+///
+/// # Errors
+///
+/// Every refusal of [`parse`], an `extends` target that is missing, outside the
+/// repository or part of a cycle, and every rule that needs a whole profile.
+pub fn load(path: &Path, repository_root: &Path) -> Result<Declarations> {
+    merge::load(path, repository_root)
+}
+
+/// The `safix.toml` governing `start`: the nearest one in `start` or a parent,
+/// up to and including `repository_root`.
+///
+/// # Errors
+///
+/// Refuses one found below the repository root: a declaration file sits where
+/// the policy and every declared path are resolved. Refuses one at the root
+/// that is a symbolic link, with [`Error::StoragePathUnwalkable`]: a
+/// repository's own declarations are read from inside it, as everything its
+/// `extends` names already is.
+pub fn find(start: &Path, repository_root: &Path) -> Result<Option<PathBuf>> {
+    let canonical =
+        |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let start = canonical(start);
+    let repository_root = canonical(repository_root);
+    let repository_root = repository_root.as_path();
+    if !start.starts_with(repository_root) {
+        return Ok(None);
+    }
+    for directory in start.ancestors() {
+        let candidate = directory.join(FILE_NAME);
+        if candidate.is_file() {
+            if directory == repository_root {
+                crate::workspace::beneath(repository_root, FILE_NAME, false)?;
+                return Ok(Some(candidate));
+            }
+            return Err(Error::DeclarationNotAtRoot {
+                found: candidate.display().to_string(),
+                root: repository_root.display().to_string(),
+            });
+        }
+        if directory == repository_root {
+            break;
+        }
+    }
+    Ok(None)
+}
+
+/// What the Rust resolver computed from one set of declarations: every
+/// attribute the runtime reads, in the shapes the nix resolver gives them.
+#[derive(Debug, Clone)]
+pub struct Projection {
+    values: Vec<(Attribute, Value)>,
+    policy_text: String,
+}
+
+impl Projection {
+    /// One attribute, as `nix eval --json` would print it.
+    #[must_use]
+    pub fn json(&self, attribute: Attribute) -> Value {
+        if attribute == Attribute::PolicyText {
+            return Value::String(self.policy_text.clone());
+        }
+        self.values
+            .iter()
+            .find(|(held, _)| *held == attribute)
+            .map_or(Value::Null, |(_, value)| value.clone())
+    }
+
+    /// The recipient policy the declarations imply.
+    #[must_use]
+    pub fn policy_text(&self) -> &str {
+        &self.policy_text
+    }
+}
+
+/// The name of an attribute under `safix.lib`, or under `safix` for the two
+/// hooks.
+fn short_name(attribute: Attribute) -> &'static str {
+    let path = attribute.as_str();
+    path.rsplit('.').next().unwrap_or(path)
+}
+
+/// Resolve the declarations into the projection.
+///
+/// # Errors
+///
+/// Refuses what the reference resolver refuses of the same declarations: an
+/// anchor given two keys, a holder or grantee with no recipient, a recipient
+/// the policy cannot carry, an undeclared rotation policy, a raw age entry
+/// shared with a PGP recipient, two documents claiming one file, and storage
+/// roots that are malformed or overlap.
+pub fn resolve(declarations: &Declarations) -> Result<Projection> {
+    let registry = expand::registry(declarations);
+    let resolved = resolve::resolve(&declarations.file, &registry)?;
+    let mut values = Vec::new();
+    for attribute in Attribute::ALL {
+        let value = match attribute {
+            Attribute::Placements => resolved.placements(),
+            Attribute::Audiences => resolved.audiences(),
+            Attribute::GovernedFiles => resolved.governed_files(),
+            Attribute::Recipients => resolved.recipients(),
+            Attribute::Delegation => resolved.delegation(),
+            Attribute::GeneratorPlan => resolved.generator_plan(),
+            Attribute::Rotation => resolved.rotation(),
+            Attribute::Contract => contract::of(declarations),
+            Attribute::RequireReason => {
+                Value::String(declarations.project.require_reason.as_str().to_owned())
+            }
+            Attribute::PolicyText => continue,
+            other => resolve::fixed(short_name(other)).unwrap_or(Value::Null),
+        };
+        values.push((attribute, value));
+    }
+    Ok(Projection {
+        values,
+        policy_text: policy::render(&resolved),
+    })
+}
+
+/// The contract a run with no declaration file reads.
+#[must_use]
+pub fn empty_contract() -> Value {
+    contract::empty()
+}

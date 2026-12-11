@@ -29,7 +29,7 @@
 //! root called `.vault/` or `store/` carries no promise at all, so the
 //! promise moves to where the consumer states it: the option they set, and
 //! the subtree name `encrypted`, which describes the representation rather
-//! than the subject matter (design S3).
+//! than the subject matter.
 //!
 //! What stays mechanically enforced is stronger than a constant here ever
 //! was. Evaluation refuses any two of the three storage roots that overlap,

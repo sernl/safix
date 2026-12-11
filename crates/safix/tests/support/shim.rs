@@ -69,29 +69,21 @@ fn spy(arguments: &[String]) -> ! {
 
 /// Interrupt whoever invoked this, then be sops.
 ///
-/// Settled into waiting for this child before the signal arrives, and still
-/// running for a moment afterwards, so the window drilled is the one where the
-/// candidate document is open rather than either edge of it. Then the real work
-/// happens and this exits normally, which is what makes the run's own status the
-/// thing under test: a runtime that reported its child's failure would be
-/// answering a different question.
+/// The signal is sent from inside the window drilled — the candidate document
+/// is open because this is the sops invocation holding it — and the real work
+/// follows at once and succeeds. Nothing is waited for in between: `kill`
+/// returns once the signal is pending, and the run handles a pending signal
+/// before its thread returns from waiting on this one, so a run that renamed
+/// the candidate into place anyway would be one that read its own record of
+/// the signal too late. This exits normally, which is what makes the run's own
+/// status the thing under test: a runtime that reported its child's failure
+/// would be answering a different question.
 fn interrupt(arguments: &[String]) -> ! {
     let hold = environment("SAFIX_SHIM_HOLD");
     if arguments.first().is_some_and(|first| *first == hold) {
-        pause();
-        signal_parent();
-        pause();
+        signal_parent(std::os::unix::process::parent_id());
     }
     become_sops(arguments)
-}
-
-/// Long enough that the run is waiting rather than arriving or leaving.
-fn pause() {
-    let millis = std::env::var("SAFIX_SHIM_PAUSE_MS")
-        .ok()
-        .and_then(|value| value.parse().ok())
-        .unwrap_or(500);
-    std::thread::sleep(std::time::Duration::from_millis(millis));
 }
 
 /// `SIGINT` to the process that invoked this, and to nothing else.
@@ -104,8 +96,7 @@ fn pause() {
 /// `kill` is coreutils', which the suite already needs for `timeout` and `id`,
 /// and `parent_id` is the standard library's — so no signal-sending dependency
 /// is added to a crate whose shipped binary needs none.
-fn signal_parent() {
-    let parent = std::os::unix::process::parent_id();
+fn signal_parent(parent: u32) {
     match Command::new("kill")
         .arg("-INT")
         .arg(parent.to_string())

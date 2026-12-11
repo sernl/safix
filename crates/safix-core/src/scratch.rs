@@ -20,9 +20,10 @@
 
 use std::fs::OpenOptions;
 use std::io::Write as _;
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicI32, Ordering};
-use std::sync::{Mutex, OnceLock, PoisonError};
+use std::sync::atomic::{AtomicI32, AtomicU32, AtomicUsize, Ordering};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock, PoisonError};
 
 /// How much is written at a time when overwriting a scratch file.
 const SHRED_CHUNK: usize = 4096;
@@ -139,6 +140,33 @@ impl Drop for Quiet {
     }
 }
 
+/// The process a delivery is waiting on, or zero.
+static DELIVERY: AtomicU32 = AtomicU32::new(0);
+
+/// Record that the run is waiting on a delivery child.
+///
+/// While one is recorded, a caught signal is the child's to act on: the
+/// handler forwards it rather than sweeping and exiting, because the child is
+/// still reading what the sweep would remove. The run sweeps once the child has
+/// been waited on.
+pub fn deliver_to(pid: u32) {
+    DELIVERY.store(pid, Ordering::SeqCst);
+}
+
+/// The delivery child the run is waiting on, if it is waiting on one.
+#[must_use]
+pub fn delivered() -> Option<u32> {
+    match DELIVERY.load(Ordering::SeqCst) {
+        0 => None,
+        pid => Some(pid),
+    }
+}
+
+/// Record that the delivery child has been waited on.
+pub fn delivery_done() {
+    DELIVERY.store(0, Ordering::SeqCst);
+}
+
 /// Record that this run has been asked to stop, and with which status.
 ///
 /// The first request wins: a second signal arriving while the first is waiting
@@ -153,12 +181,44 @@ pub fn interrupt(status: i32) {
 /// where bash's own trap would have run. Reaching it means the run stops before
 /// it renames anything into place, so an interruption during encryption leaves
 /// the target file as it was and nothing in the history.
+///
+/// Either the handler thread's request or the status [`signal_record`] holds,
+/// which is written inside the signal handler itself, at delivery. The second
+/// is what makes the check sound on a loaded machine: a signal sent to this
+/// process while it waits on a subprocess is delivered to the waiting thread,
+/// whose handler runs before its wait returns, whereas the handler thread may
+/// not have been scheduled yet when the subprocess finishes.
 #[must_use]
 pub fn interrupted() -> Option<i32> {
-    match INTERRUPTED_WITH.load(Ordering::SeqCst) {
-        0 => None,
+    stop_status(
+        INTERRUPTED_WITH.load(Ordering::SeqCst),
+        signal_record().load(Ordering::SeqCst),
+    )
+}
+
+/// The status a run stops with, from what the handler thread `requested` and
+/// what the signal handler `recorded` at delivery; zero is neither.
+fn stop_status(requested: i32, recorded: usize) -> Option<i32> {
+    match requested {
+        0 => match recorded {
+            0 => None,
+            status => i32::try_from(status).ok(),
+        },
         status => Some(status),
     }
+}
+
+/// Where a signal handler records the status an interrupting signal ends the
+/// run with, zero until one has.
+///
+/// Shared so the handler can be registered with it directly: the record has to
+/// be written inside the handler, not by a thread that runs when it is
+/// scheduled. A caller that forwards a signal to a delivery child instead
+/// clears it, because that signal is the child's.
+#[must_use]
+pub fn signal_record() -> &'static Arc<AtomicUsize> {
+    static RECORD: LazyLock<Arc<AtomicUsize>> = LazyLock::new(|| Arc::new(AtomicUsize::new(0)));
+    &RECORD
 }
 
 /// Shred every registered file and remove every registered directory that is
@@ -241,6 +301,18 @@ pub fn sweep_tree(root: &Path) {
 fn shred(path: &Path) {
     if let Ok(metadata) = std::fs::symlink_metadata(path)
         && metadata.is_file()
+    {
+        // A file staged for a child to read is mode 0400, which its owner
+        // cannot open for writing; restoring owner write first is what lets it
+        // be overwritten rather than only unlinked.
+        let mut permissions = metadata.permissions();
+        if permissions.mode() & 0o200 == 0 {
+            permissions.set_mode(permissions.mode() | 0o200);
+            let _ = std::fs::set_permissions(path, permissions);
+        }
+    }
+    if let Ok(metadata) = std::fs::symlink_metadata(path)
+        && metadata.is_file()
         && let Ok(mut file) = OpenOptions::new().write(true).open(path)
     {
         let zeroes = [0_u8; SHRED_CHUNK];
@@ -313,6 +385,18 @@ pub(crate) fn exclusive() -> std::sync::MutexGuard<'static, ()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A signal recorded at delivery stops a write at its next check even when
+    /// the handler thread has requested nothing yet; the first request wins.
+    ///
+    /// Drill: ignoring the record turns the first assertion red.
+    #[test]
+    fn a_signal_recorded_at_delivery_stops_the_next_check() {
+        assert_eq!(stop_status(0, 143), Some(143));
+        assert_eq!(stop_status(0, 0), None);
+        assert_eq!(stop_status(130, 143), Some(130));
+        assert_eq!(stop_status(130, 0), Some(130));
+    }
 
     /// One test per behaviour would race: the registry is process-wide and
     /// `cargo test` runs a module's tests on several threads, so the whole
@@ -394,6 +478,31 @@ mod tests {
         );
         assert!(second.exists(), "the sweep walked past the second floor");
 
+        std::fs::remove_dir_all(&root).expect("the fixture can be removed");
+    }
+
+    // Drill: deleting the `set_permissions` call in `shred` turns this test
+    // red, because a mode-0400 file then cannot be opened for writing and is
+    // only unlinked, its bytes intact behind the link.
+    #[test]
+    fn a_read_only_file_is_overwritten_before_removal() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let root = std::env::temp_dir().join(format!("safix-shred-{}", std::process::id()));
+        let tree = root.join("tree");
+        std::fs::create_dir_all(&tree).expect("a temporary directory can be made");
+        let staged = tree.join("value");
+        std::fs::write(&staged, b"read-only canary").expect("a temporary file can be written");
+        std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o400))
+            .expect("the mode can be set");
+        let witness = root.join("witness");
+        std::fs::hard_link(&staged, &witness).expect("a hard link can be taken");
+
+        sweep_tree(&tree);
+
+        assert!(!staged.exists(), "the staged file survived the sweep");
+        let left = std::fs::read(&witness).expect("the link still reads");
+        assert_eq!(left, vec![0_u8; b"read-only canary".len()]);
         std::fs::remove_dir_all(&root).expect("the fixture can be removed");
     }
 }

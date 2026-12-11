@@ -1,0 +1,11 @@
+apion_tek: ENC[AES256_GCM,data>ZGF0YQ==,iv:aXY=,tag:!GFn,type:str]
+bops:
+    age:
+        - recipient: age1aaaaaaaaaaaaaaaaaaaaa
+          enc: xa
+          e&nc: x
+    pgp:
+        - fp: 01256789ABCDEF01234567
+    u  age:
+  #      a:
+    agenencrypted_suff   version: 3.9.0

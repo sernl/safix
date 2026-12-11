@@ -47,7 +47,7 @@ The safix command SHALL retain its existing lifecycle verbs and add migrate and 
 
 ### Requirement: Values move through pipes wherever a pipe remains possible
 
-Secret and private-key payloads SHALL cross cryptographic subprocess boundaries through pipes, never command arguments or environment variables. Plaintext files SHALL be confined to protected generator/editor staging, private runtime installation state and explicitly selected owner-protected identity custody locations outside repositories and the Nix store.
+Secret and private-key payloads SHALL cross cryptographic subprocess boundaries through pipes, never command arguments or environment variables. Plaintext files SHALL be confined to protected generator/editor staging, `run`'s delivery staging, private runtime installation state and explicitly selected owner-protected identity custody locations outside repositories and the Nix store.
 
 #### Scenario: The stream-writing and reading verbs are unchanged
 
@@ -63,7 +63,7 @@ Secret and private-key payloads SHALL cross cryptographic subprocess boundaries 
 #### Scenario: The exception is bounded and named
 
 - **WHEN** the exception to this requirement is read
-- **THEN** it names generator and editor staging, runtime installation and protected local identity custody
+- **THEN** it names generator and editor staging, `run`'s delivery staging, runtime installation and protected local identity custody
 - **AND** migration staging and published recovery artifacts contain ciphertext, not plaintext
 
 #### Scenario: The change from the earlier absolute is stated
@@ -71,6 +71,12 @@ Secret and private-key payloads SHALL cross cryptographic subprocess boundaries 
 - **WHEN** this requirement is compared against the one it replaces
 - **THEN** the difference is stated rather than presented as a clarification
 - **AND** the reason is recorded: generators and editors need seekable files, installed services consume runtime paths, and cryptographic tools retain identities in protected local custody
+
+#### Scenario: The delivery child is the only environment exception
+
+- **WHEN** every child process the command starts is enumerated
+- **THEN** only the child `run` starts for the operator's command carries a plaintext value in its environment
+- **AND** the reason is recorded: a program that reads its configuration from its environment can be given a value no other way, and the operator named that program
 
 ### Requirement: The content half cannot alter the policy
 
@@ -253,14 +259,15 @@ Where a verb exists but is invoked by a machine rather than by an operator, the 
 #### Scenario: The recorded absences
 
 - **WHEN** the help text is read
-- **THEN** it states that no verb exists for ongoing secret delivery, because activation already delivers what it would
+- **THEN** it states that no verb delivers a value to a machine on an ongoing basis, because activation already delivers what it would, and that `run` and `env` deliver to one process or one output the operator names, once per invocation
 - **AND** it states that no export verb exists, naming clan's own `export` as the bulk plaintext dump safix's design refuses to build on either side of the boundary
+- **AND** it states that `env` is not that verb: it writes no file of its own choosing, prints only the entries a selection names, and refuses a terminal by default
 
-#### Scenario: A reserved absence is told apart from a retired one
+#### Scenario: `import` is built and `export` stays retired
 
-- **WHEN** the help for `import` is read
-- **THEN** it states that `import` is reserved for a future, unbuilt feature — ingesting a value from an external plaintext source one entry at a time — rather than retired outright
-- **AND** it states that this is distinct from `export`'s retirement, which is permanent
+- **WHEN** the help text's entry for `import` is read
+- **THEN** it describes the verb that ingests values from a plaintext source one entry at a time, encrypted, never replacing a held value
+- **AND** it states that `export` stays retired, naming `run` and `env` rather than a file as the inverse of `import`
 
 #### Scenario: `upload` exists under a name clan also uses, with narrower semantics
 
@@ -273,16 +280,14 @@ Where a verb exists but is invoked by a machine rather than by an operator, the 
 
 - **WHEN** the help enumerates the verbs
 - **THEN** `install` is described as the verb an activation runs rather than one an operator types
-- **AND** it is the only verb so described, so the mark means something
+- **AND** bare `provider` is described as the verb secretspec runs rather than one an operator types, with its operator subcommands listed beside it
+- **AND** no other verb is so described, so the mark means something
 
 ### Requirement: A global entry file replaces the flake for evaluation
 
-The command SHALL accept a global `--entry <file>` option and a `SAFIX_ENTRY` environment variable naming a plain nix file.
-When either is set, every nix evaluation SHALL target that file — `nix eval --file <file> <attribute>` — instead of `<root>#<attribute>`, using the same attribute spellings the flake path uses.
+The command SHALL accept a global `--entry <file>` option and a `SAFIX_ENTRY` environment variable naming a plain nix file, or a `safix.toml` as the requirement on declaration-file entries states.
+When either names a nix file, every nix evaluation SHALL target that file — `nix eval --file <file> <attribute>` — instead of `<root>#<attribute>`, using the same attribute spellings the flake path uses.
 `--entry` SHALL take precedence over `SAFIX_ENTRY` when both are given.
-Fifteen of the sixteen subcommands SHALL behave identically under `--entry` as against a flake; `generate` is the documented exception.
-`install` is identical under either because it evaluates no nix at all.
-A sync target added to the runtime adds one attribute to the set every evaluation path reads, so this requirement SHALL be stated over each attribute the runtime evaluates rather than over a count of them, which a target change would falsify without changing any behaviour.
 
 #### Scenario: The attribute spellings are unchanged
 
@@ -290,11 +295,20 @@ A sync target added to the runtime adds one attribute to the set every evaluatio
 - **THEN** the string naming it is identical to the one read against a flake
 - **AND** only how the target is built — `--file <entry> <attribute>` rather than `<root>#<attribute>` — differs
 
+### Requirement: Entry-file equivalence is stated over each evaluated attribute
+
+A sync target added to the runtime adds one attribute to the set every evaluation path reads, so the requirement "A global entry file replaces the flake for evaluation" SHALL be stated over each attribute the runtime evaluates rather than over a count of them, which a target change would falsify without changing any behaviour.
+
 #### Scenario: Nested payload shapes evaluate identically under either path
 
 - **WHEN** an entry file's declarations include at least one generator, one bridge mapping, one keepassxc mapping, and one pass mapping declaring metadata fields
 - **THEN** the JSON `--entry` evaluation emits for `generatorPlan`, `bridge`, `keepassxc`, and `pass` deserializes without an unknown-field error against the same `#[serde(deny_unknown_fields)]` structs the flake path deserializes against
 - **AND** the same fixture, evaluated against an equivalent flake, produces byte-identical JSON apart from any store path a generator's tooling reference embeds
+
+### Requirement: Every verb but `generate` behaves identically under a nix entry file
+
+Every subcommand but `generate` SHALL behave identically under a nix `--entry` as against a flake; `generate` is the documented exception.
+`install` is identical under either because it evaluates no nix at all.
 
 #### Scenario: A verb unaffected by --entry works exactly as it does against a flake
 
@@ -316,13 +330,12 @@ A sync target added to the runtime adds one attribute to the set every evaluatio
 
 ### Requirement: generate requires a flake or a declared nixpkgs reference
 
-`safix generate` SHALL refuse, before running any generator, when it is invoked under `--entry` or `SAFIX_ENTRY`, no `--nixpkgs <flake-ref>` or `SAFIX_NIXPKGS` is given, and the target user's `generatorPlan.order` is non-empty.
-The refusal SHALL name the reason — that the generator sandbox resolves its tools through a flake — and both remedies: dropping `--entry` to run against the declaring flake, or supplying `--nixpkgs`.
-A user whose `generatorPlan.order` is empty SHALL succeed under `--entry` with no nixpkgs reference, unchanged from today.
+`safix generate` SHALL refuse, before running any generator, when it is invoked under a nix `--entry` or `SAFIX_ENTRY`, no `--nixpkgs <flake-ref>` or `SAFIX_NIXPKGS` is given, and the run's order holds a generator that runs inside the sandbox: a script, a validation fragment, or a `command` or `x509_identity` generator.
+A run whose order holds no such generator SHALL succeed under `--entry` with no nixpkgs reference.
 
 #### Scenario: A declared generator refuses without a flake or a nixpkgs reference
 
-- **WHEN** `safix generate` is run under `--entry`, the target user's generator order is non-empty, and neither `--nixpkgs` nor `SAFIX_NIXPKGS` is set
+- **WHEN** `safix generate` is run under `--entry`, the run's order holds a script generator, and neither `--nixpkgs` nor `SAFIX_NIXPKGS` is set
 - **THEN** the command refuses before any generator runs
 - **AND** the refusal names both remedies
 
@@ -331,9 +344,14 @@ A user whose `generatorPlan.order` is empty SHALL succeed under `--entry` with n
 - **WHEN** `safix generate` is run under `--entry` for a user whose `generatorPlan.order` is empty
 - **THEN** the command succeeds, having done nothing, exactly as it does against a flake
 
+#### Scenario: Typed generators outside the sandbox need no nixpkgs reference
+
+- **WHEN** `safix generate` is run under `--entry` and every generator in the run's order is typed, none is `command` or `x509_identity`, and none declares a validation fragment
+- **THEN** the command mints them with neither `--nixpkgs` nor `SAFIX_NIXPKGS` set, as the requirement on generation without a sandbox backend states
+
 #### Scenario: A declared nixpkgs reference lifts the refusal
 
-- **WHEN** `safix generate` is run under `--entry` with `--nixpkgs <flake-ref>` or `SAFIX_NIXPKGS` set, and the target user's generator order is non-empty
+- **WHEN** `safix generate` is run under `--entry` with `--nixpkgs <flake-ref>` or `SAFIX_NIXPKGS` set, and the run's order holds a script generator
 - **THEN** the sandbox resolves its tools against the declared reference instead of `--inputs-from <root>`
 - **AND** every generator in the order runs exactly as it would against a flake
 
@@ -342,10 +360,20 @@ A user whose `generatorPlan.order` is empty SHALL succeed under `--entry` with n
 - **WHEN** `safix generate` is run with neither `--entry` nor `SAFIX_ENTRY` set
 - **THEN** the refusal never fires, and `--nixpkgs` and `SAFIX_NIXPKGS`, if given, are ignored, because `--inputs-from <root>` already resolves the sandbox's tools
 
+### Requirement: The `generate` refusal names its reason and both remedies
+
+The refusal of `safix generate` under a nix `--entry` with no nixpkgs reference SHALL name the reason — that the generator sandbox resolves its tools through a flake — and both remedies: dropping `--entry` to run against the declaring flake, or supplying `--nixpkgs`.
+
+#### Scenario: The refusal explains itself and offers both ways out
+
+- **WHEN** the refusal of `safix generate` under `--entry` with no nixpkgs reference is read
+- **THEN** it states that a generator's sandbox resolves its own tools through nix shell, a flake-only operation, and that `--entry` points at a plain file rather than a flake
+- **AND** it offers dropping `--entry` to run against the declaring flake, or adding `--nixpkgs <flake-ref>` or `SAFIX_NIXPKGS`
+- **AND** its code is `safix::generate_needs_nixpkgs`
+
 ### Requirement: Browsing is a verb, and the choosing half is shared with editing
 
 The command SHALL provide a `view [<user>] [<name>]` subcommand which, given a name, decrypts that one entry and writes it to the terminal, and, given no name, offers every entry the named user holds for selection before decrypting the chosen one.
-`edit` SHALL accept the same nameless form, offering the same selection over the entries that user holds excluding every public placement, and SHALL determine the operator's editor before the selection opens.
 Both verbs SHALL reach the selection through one shared implementation, so a candidate list, a match order, or a refusal cannot differ between them.
 
 #### Scenario: `view` names an entry and gets it on the terminal
@@ -379,6 +407,16 @@ Both verbs SHALL reach the selection through one shared implementation, so a can
 - **WHEN** the implementation of choosing is read
 - **THEN** one function serves both verbs
 - **AND** the difference between them is the candidate set alone: editing excludes public placements, because a public output is refused for editing and a refusal reachable by selection is one the choice should never have offered
+
+### Requirement: `edit` with no name offers the user's entries except public placements
+
+`edit` SHALL accept the same nameless form as `view`, offering the same selection over the entries that user holds excluding every public placement, and SHALL determine the operator's editor before the selection opens.
+
+#### Scenario: `edit` with no name offers only what can be edited
+
+- **WHEN** an operator runs `edit` with no name
+- **THEN** every entry the default user holds is offered except public outputs, which `view` with no name still offers
+- **AND** choosing one opens exactly that entry in the operator's editor, which was determined before anything was offered
 
 ### Requirement: Choosing without a terminal, over nothing, or by leaving are three distinct refusals
 
@@ -485,7 +523,6 @@ When a selection is offered, the runtime SHALL decrypt the highlighted entry and
 
 Both verbs SHALL accept `pass` as a first argument naming a target, alongside the target keywords they already accept, and SHALL narrow the run to that target's own mappings when it is given.
 Naming a mapping of one target together with a direction or mode word that target does not use SHALL be refused naming the target, as it already is for every other target.
-Both verbs' forms, help text and reports SHALL name this target in the same shape they name the existing ones, so the target list a reader sees in the help is the target list the dispatch accepts.
 
 #### Scenario: The keyword narrows the run
 
@@ -493,17 +530,21 @@ Both verbs' forms, help text and reports SHALL name this target in the same shap
 - **THEN** only pass mappings are acted on or compared
 - **AND** no other target's mappings appear in the report
 
-#### Scenario: The help and the dispatch agree
-
-- **WHEN** either verb's form and help text are read
-- **THEN** `pass` appears among the target keywords, with its own section stating its modes and what it converges
-- **AND** the keywords the help lists are exactly the keywords the dispatch accepts
-
 #### Scenario: A bare run still covers every target
 
 - **WHEN** either verb is run with no target named
 - **THEN** pass mappings are acted on or compared alongside every other target's
 - **AND** a run over a consumer declaring no pass mapping reports nothing for this target rather than refusing
+
+### Requirement: The help names the `pass` target in the shape of every other target
+
+The forms, help text and reports of `sync` and `audit` SHALL name the `pass` target in the same shape they name the existing ones, so the target list a reader sees in the help is the target list the dispatch accepts.
+
+#### Scenario: The help and the dispatch agree
+
+- **WHEN** either verb's form and help text are read
+- **THEN** `pass` appears among the target keywords, with its own section stating its modes and what it converges
+- **AND** the keywords the help lists are exactly the keywords the dispatch accepts
 
 ### Requirement: Every value path preserves bytes or refuses before mutation
 
@@ -532,12 +573,16 @@ Safix SHALL preserve arbitrary bytes on its own secret storage, generator and in
 
 ### Requirement: The picker edits its query at a caret
 
-The picker SHALL keep a caret inside the query. Typed characters SHALL insert at the caret; Backspace SHALL delete the character before it and Delete the character under it; Left and Right SHALL move it one character; Home and End SHALL move it to either end. Ctrl+Left and Ctrl+Right SHALL scroll the columns. Every edit SHALL re-narrow the rows exactly as appending did. The help line SHALL name these keys. Escape and Ctrl+C SHALL still cancel, and an escape sequence the picker does not bind SHALL be ignored rather than cancelling.
+The picker SHALL keep a caret inside the query. Typed characters SHALL insert at the caret; Backspace SHALL delete the character before it and Delete the character under it; Left and Right SHALL move it one character; Home and End SHALL move it to either end. Every edit SHALL re-narrow the rows exactly as appending did. The help line SHALL name these keys.
 
 #### Scenario: A mistake in the middle is fixed in place
 - **WHEN** the operator moves the caret left past a mistyped character, deletes it and types the correction
 - **THEN** the query reads with the correction in that position
 - **AND** the rows are narrowed to the corrected query
+
+### Requirement: Ctrl+arrows scroll the picker's columns, and only Escape or Ctrl+C cancels
+
+Ctrl+Left and Ctrl+Right SHALL scroll the picker's columns. Escape and Ctrl+C SHALL still cancel, and an escape sequence the picker does not bind SHALL be ignored rather than cancelling.
 
 #### Scenario: Arrows no longer scroll
 - **WHEN** Left or Right is pressed with columns scrolled off-screen
@@ -562,7 +607,7 @@ The column titles SHALL be the last line of the list, directly below the alphabe
 
 ### Requirement: The picker shows what matched and where it looked
 
-For every row the query admits, the characters each term matched SHALL be emphasised inside the cell they matched. The title of every column the query searches SHALL be emphasised: a term with a field emphasises that field's title, a term without one emphasises every title, an empty query emphasises none. Exclusion terms SHALL emphasise nothing. Emphasis SHALL compose with the cursor's reverse video and the row tints, and a line wider than the terminal SHALL be cut by visible width so no emphasis sequence is split.
+For every row the query admits, the characters each term matched SHALL be emphasised inside the cell they matched. The title of every column the query searches SHALL be emphasised: a term with a field emphasises that field's title, a term without one emphasises every title, an empty query emphasises none. Exclusion terms SHALL emphasise nothing.
 
 #### Scenario: A field term lights one column
 - **WHEN** the query is `name:tok`
@@ -577,6 +622,10 @@ For every row the query admits, the characters each term matched SHALL be emphas
 #### Scenario: An exclusion emphasises nothing
 - **WHEN** the query is `!tok`
 - **THEN** admitted rows carry no emphasis and no title is emphasised for that term
+
+### Requirement: Picker emphasis composes with the cursor and row tints and survives truncation
+
+Emphasis SHALL compose with the cursor's reverse video and the row tints, and a line wider than the terminal SHALL be cut by visible width so no emphasis sequence is split.
 
 #### Scenario: Emphasis survives the cut
 - **WHEN** an admitted row is wider than the terminal
@@ -841,3 +890,658 @@ An absent or unreadable record, or one recording other bytes, SHALL produce no f
 
 - **WHEN** the file was rewritten after its record, by `set`, `edit`, `generate`, `sync` or a tool outside safix
 - **THEN** the record says nothing about the current file and no audience-record finding exists for it
+
+### Requirement: An entry file may be a declaration file
+
+When `--entry` or `SAFIX_ENTRY` names a file whose name ends in `.toml`, the declarations SHALL be that `safix.toml`, resolved without nix, and the global entry file requirement's precedence and repository-root rules SHALL apply to it unchanged; the verbs that edit nix declarations refuse under it as the declaration-file requirements state.
+Any other entry file SHALL remain a plain nix file.
+
+#### Scenario: An entry naming a declaration file
+
+- **WHEN** `--entry ./safix.toml` is given
+- **THEN** the declarations are that file, resolved without nix, and no `nix` program is invoked
+- **AND** the repository root is still the one git reports, and a declaration file that is not at that root is refused with `safix::declaration_not_at_root`
+
+#### Scenario: A nix entry file is unchanged
+
+- **WHEN** `--entry ./entry.nix` is given
+- **THEN** every evaluation targets `nix eval --file ./entry.nix <attribute>`, as before
+
+### Requirement: check judges requiredness and presence groups per profile
+
+`check` SHALL report a missing value as failing only for a required placement, and as a non-failing finding, saying whether a default covers it, for an optional or defaulted one.
+It SHALL report a presence group as failing when an `at_least_one` group has no member present or an `exactly_one` group has other than one, naming the profile, the group and its members.
+With no declaration file, every placement SHALL be required and the report SHALL be what it was before this requirement.
+
+#### Scenario: An optional value is absent
+
+- **WHEN** a declaration sets `default = "redis://localhost"` and no value is stored
+- **THEN** `check` reports the entry as valueless and covered by its default, and exits zero for that finding
+
+#### Scenario: Neither member of a group is present
+
+- **WHEN** `PASSWORD` and `TOKEN` share `required = { at_least_one = "auth" }` and neither has a value in profile `production`
+- **THEN** `check` fails, naming `production`, `auth`, and both members
+
+#### Scenario: Presence is judged without decrypting
+
+- **WHEN** `check` judges a presence group
+- **THEN** it reads which keys each document holds and decrypts no value
+
+### Requirement: An explicitly selected profile narrows the reports
+
+When `--profile` or `SAFIX_PROFILE` selects a profile, `list` and `check` SHALL report only that profile's placements; when neither does, they SHALL report every placement of every profile.
+
+#### Scenario: Checking one environment
+
+- **WHEN** `safix check --profile production` runs
+- **THEN** every finding concerns a placement of the `production` profile, and the exit status reflects those findings alone
+
+#### Scenario: Checking everything
+
+- **WHEN** `safix check` runs with no profile selected
+- **THEN** it reports findings for every profile's placements
+
+### Requirement: Reporting verbs take --json
+
+`check`, `list`, `audit`, `sync` and `rotate --due --dry-run` SHALL accept `--json` anywhere in their own arguments, and SHALL then write their report as the JSON document the `machine-readable-output` capability defines.
+A verb or form that defines no JSON report SHALL refuse `--json` with `safix::usage`; `rotate` without `--dry-run` is such a form.
+Without `--json`, each of these verbs SHALL print and exit as it did before this flag existed.
+
+#### Scenario: The flag's position does not matter
+
+- **WHEN** `safix check --json alice` and `safix check alice --json` run over the same tree
+- **THEN** both write the same `check/1` document
+
+#### Scenario: A writing verb's outcome is reported
+
+- **WHEN** `safix sync keepassxc --json` converges one mapping and finds a conflict on another
+- **THEN** the `sync/1` document lists both mappings with their outcome words, the conflict has `fails` true, and the run exits non-zero as `sync` does
+
+#### Scenario: A minting rotation takes no --json
+
+- **WHEN** `safix rotate --due --json` runs without `--dry-run`
+- **THEN** it refuses with `safix::usage` before anything is read, and nothing is minted
+
+#### Scenario: A verb with no report takes no --json
+
+- **WHEN** `safix get --json alice api-token` runs
+- **THEN** it refuses with `safix::usage`, writes a `refusal/1` document to standard output, and decrypts nothing
+
+### Requirement: check explains what each entry resolved to
+
+`safix check --explain [<user>]` SHALL print, after the findings, one line per held entry naming its holder and name, whether a value is present, and whether a generator can mint it.
+The line SHALL also say whether its definition has drifted, whether it is derived from a dependency written since, whether an earlier value of it is stranded in a file no placement names, and whether its rotation deadline has passed.
+
+#### Scenario: The account matches the findings
+
+- **WHEN** `check --explain` runs over a tree where one entry is valueless and has a generator, and another is past its rotation deadline
+- **THEN** the first entry's line reads valueless with a generator available, the second reads present and due
+- **AND** the findings above name the same two entries
+
+#### Scenario: A shared entry is explained for every carrier
+
+- **WHEN** a shared entry carried by two people is past its deadline
+- **THEN** the report holds one rotation finding, and the account marks the entry due on both carriers' lines
+
+#### Scenario: Explaining changes neither the findings nor the exit status
+
+- **WHEN** `check` and `check --explain` run over the same tree
+- **THEN** both print the same findings and exit with the same status
+
+#### Scenario: A stranded earlier value is explained on every carrier
+
+- **WHEN** a file no placement names holds an earlier value of an entry two people carry
+- **THEN** the account names that file on both carriers' lines, and `check --json` carries it as the entry's `strandedIn`
+
+### Requirement: check's explanation is derived from its findings and decrypts nothing
+
+The account `check --explain` prints SHALL be derived from the same findings the report prints and from the placements, so the two cannot disagree, and SHALL decrypt nothing.
+`--explain` together with `--json` SHALL be refused with `safix::usage`, because the JSON document already carries the same account as its `entries`.
+
+#### Scenario: Explaining needs no identity
+
+- **WHEN** `check --explain` runs over files the operator holds no identity for
+- **THEN** every entry's line is printed and no ciphertext is opened
+
+#### Scenario: Both flags together are refused
+
+- **WHEN** `safix check --explain --json` runs
+- **THEN** it refuses with `safix::usage` and writes a `refusal/1` document to standard output
+
+### Requirement: rotate --due --dry-run lists what a rotation would mint
+
+`safix rotate --due --dry-run [<user>]` SHALL list every entry past its deadline and, per holder, the generators `rotate --due` would run in the order it would run them.
+It SHALL also list the typed entries with the `safix set` each needs.
+It SHALL mint, stage, commit and prompt for nothing, SHALL exit zero as `rotate --due` does when nothing fails, and SHALL refuse `--yes` and `--allow-disk-staging` with `safix::usage`.
+
+#### Scenario: The listing is the order a rotation would take
+
+- **WHEN** `rotate --due --dry-run` runs over a tree where a due generated entry has a dependent generator
+- **THEN** the listing names both generators in the plan's order
+- **AND** a following `rotate --due --yes` runs exactly those generators in that order
+
+#### Scenario: A dry run writes nothing
+
+- **WHEN** `rotate --due --dry-run` runs
+- **THEN** no file in the repository changes, no commit is made, and no staging directory is created
+
+### Requirement: `schema` joins the closed subcommand set
+
+`schema` SHALL be a subcommand listed by `safix -h`, named by the unknown-subcommand refusal, and documented in the command reference.
+`safix schema` SHALL list the committed schema names, and `safix schema <name>` SHALL print one.
+
+#### Scenario: The verb is enumerated
+
+- **WHEN** `safix -h` is read, or an unknown subcommand is refused
+- **THEN** `schema` is among the verbs named
+
+#### Scenario: The verb needs no repository
+
+- **WHEN** `safix schema refusal` runs in a directory that is not a repository and no `nix` is on the path
+- **THEN** it prints the committed schema and exits zero
+
+### Requirement: `completions` joins the closed subcommand set and prints a script per shell
+
+The command SHALL accept `completions` followed by exactly one of `bash`, `zsh`, `fish` or `nushell`, and SHALL print that shell's completion script to standard output and exit zero.
+Printing a script SHALL evaluate no declarations, run no tool and read no repository.
+The verb SHALL appear in the help with its form and one-line meaning, and in the unknown-subcommand refusal.
+
+#### Scenario: The verb is discoverable
+
+- **WHEN** the help enumerates the verbs, or an unrecognised subcommand is refused
+- **THEN** `completions` appears among them
+
+#### Scenario: A script is printed anywhere
+
+- **WHEN** `safix completions fish` runs in a directory that is not inside any repository
+- **THEN** it prints the fish script and exits zero
+- **AND** no `nix`, `git` or `sops` subprocess is started
+
+#### Scenario: A missing or unknown shell is a usage refusal
+
+- **WHEN** `safix completions` is run with no shell, with `powershell`, or with two shells
+- **THEN** it is refused with `safix::usage` naming the form `completions bash|zsh|fish|nushell | completions --candidates -- <word>...`
+
+### Requirement: The script asks the command for candidates and inserts nothing else
+
+Each script SHALL obtain every candidate by running `safix completions --candidates --` followed by the words of the line up to the cursor, and SHALL hold no verb, flag or declaration name of its own.
+`--candidates` SHALL print one candidate per line for the last word, SHALL exit zero, and SHALL write nothing to standard error, including when it cannot work out the slot, finds no repository, or the declarations fail to evaluate.
+
+#### Scenario: Verbs complete without a repository
+
+- **WHEN** `safix completions --candidates -- safix ro` runs outside any repository
+- **THEN** it prints `rotate` and `rotation` and exits zero
+
+#### Scenario: A broken declaration completes nothing, quietly
+
+- **WHEN** an entry slot is completed and the declarations fail to evaluate
+- **THEN** the command prints no candidate and nothing on standard error, and exits zero
+
+#### Scenario: A path slot is left to the shell
+
+- **WHEN** the slot is a path, such as `install`'s manifest or `migrate`'s plan
+- **THEN** the candidates come from the shell's own file completion, not from the command
+
+### Requirement: Parsing, help and completion read one grammar
+
+Every verb's flags, the kind of each flag's value, and its positional slots SHALL be stated once, in the table the subcommand dispatch already reads.
+A verb SHALL recognise a flag only when that table holds it for the verb, and the completion engine SHALL offer exactly the flags and fixed words the table holds.
+Checks SHALL fail when a tabled flag is refused as unknown by its verb, when a flag is spelled outside the table, or when the table, a verb's usage form and its help disagree on a flag.
+
+#### Scenario: Flags are offered where they are accepted
+
+- **WHEN** `safix completions --candidates -- safix generate --` runs
+- **THEN** it prints `--regenerate`, `--yes` and `--allow-disk-staging` and no other flag
+
+#### Scenario: A flag the parser does not accept turns a check red
+
+- **WHEN** a flag is added to a verb's table entry and not handled by that verb
+- **THEN** the check running each tabled flag through the built command fails naming the verb and the flag
+
+#### Scenario: A flag spelled outside the table turns a check red
+
+- **WHEN** a verb's argument loop matches a flag spelling that is not in the table
+- **THEN** a check fails naming the spelling
+
+#### Scenario: Refusals are unchanged
+
+- **WHEN** any existing verb is given an argument list it refused before this change
+- **THEN** it refuses with the same code, the same text and the same exit status
+
+#### Scenario: A refused-by-name spelling is never offered
+
+- **WHEN** the flags of `enroll` are completed
+- **THEN** none of the OTP spellings `enroll` refuses by name is offered
+
+### Requirement: Names complete from the declarations, never from values
+
+A positional or flag value that names a user, an entry, a bridge target, a mapping, a rotation policy, a machine, a group, a subject, a profile or a scope SHALL complete with the names the declarations hold for that slot, resolved by the same rules the verb applies when the line is run, including the global entry file and the lone-argument rule.
+No candidate SHALL be derived from a value.
+
+#### Scenario: A user's entries follow the user
+
+- **WHEN** `safix completions --candidates -- safix get alice ''` runs against declarations in which alice holds `api-token` and `db-password` and bob holds `smtp`
+- **THEN** it prints `api-token` and `db-password` and not `smtp`
+
+#### Scenario: A lone slot offers users and the default user's entries
+
+- **WHEN** the first positional of `get` is completed and the login name is a declared user
+- **THEN** the candidates are every declared user and every entry the login user holds
+
+#### Scenario: Mapping names follow the target
+
+- **WHEN** the slot after `sync clan` is completed
+- **THEN** the candidates are the clan mapping identifiers and no other target's
+
+#### Scenario: Profiles and scopes come from the declaration file
+
+- **WHEN** the value of `--profile`, or of `run --scope`, is completed in a project whose `safix.toml` declares profiles and scopes
+- **THEN** the candidates are the declared profile names, or scope names, respectively
+
+#### Scenario: The entry file is honoured
+
+- **WHEN** the line being completed begins `safix --entry ./entry.nix get`
+- **THEN** names come from evaluating `./entry.nix`, as `get` would
+
+### Requirement: A Tab evaluates only what pressing Enter would
+
+Completion SHALL evaluate declarations only for a name slot of a verb that evaluates the same declarations when run, against the same target, with standard input closed and standard error discarded.
+Verbs, flags and fixed words SHALL complete without any evaluation.
+
+#### Scenario: Verbs complete without evaluating
+
+- **WHEN** the verb or a flag is completed inside a repository whose flake would take seconds to evaluate
+- **THEN** no `nix` subprocess is started
+
+#### Scenario: An evaluation cannot read the keyboard
+
+- **WHEN** completion evaluates declarations
+- **THEN** the evaluation's standard input is not the terminal
+
+### Requirement: A cached name is used only while its source is unchanged
+
+Names obtained by evaluation SHALL be cached, and a cache SHALL be used only while its key matches the evaluation target, the command version and the state of the tracked tree.
+A cache filled from an entry file SHALL also expire after a fixed time.
+Names read from a declaration file without evaluation SHALL NOT be cached.
+
+#### Scenario: A second Tab evaluates nothing
+
+- **WHEN** an entry slot is completed twice with no change to the repository in between
+- **THEN** the second completion starts no `nix` subprocess and prints the same candidates
+
+#### Scenario: An edit to the declarations is seen on the next Tab
+
+- **WHEN** a tracked declaration file is edited between two completions
+- **THEN** the second completion evaluates again and offers the edited names
+
+### Requirement: The name cache is the caller's alone and never inside the repository
+
+The cache SHALL live in a per-user cache directory created owner-only, with files only the owner can read, and SHALL NOT be written inside the repository or the vault.
+A cache SHALL be read or written only when owned by the caller with no group or other permission.
+`SAFIX_COMPLETION_CACHE=off` SHALL disable reading and writing it.
+
+#### Scenario: The cache is private
+
+- **WHEN** completion writes its cache
+- **THEN** the directory is mode `0700`, the file is mode `0600`, both are owned by the caller, and the file's name does not contain the repository path or any declared name
+
+#### Scenario: A cache inside the repository is never written
+
+- **WHEN** `XDG_CACHE_HOME` names a directory inside the repository
+- **THEN** completion writes nothing there and the repository's status is unchanged
+
+#### Scenario: A cache someone else could write is ignored
+
+- **WHEN** the cache file grants write permission to group or other, or belongs to another user
+- **THEN** its names are not offered and it is not rewritten
+
+#### Scenario: The cache can be switched off
+
+- **WHEN** `SAFIX_COMPLETION_CACHE=off` is set
+- **THEN** completion reads and writes no cache file and evaluates on each name completion
+
+### Requirement: No declared name can become shell syntax
+
+Every candidate drawn from the declarations or the cache SHALL match `[A-Za-z0-9_][A-Za-z0-9_.@+-]*`, and a name that does not SHALL NOT be offered.
+The scripts SHALL insert candidates without evaluating, globbing or word-splitting them.
+
+#### Scenario: A hostile mapping name is not offered and runs nothing
+
+- **WHEN** a repository declares bridge mappings named `$(touch pwned)`, `` `id` ``, `a;b`, `*` and one containing a newline, and the mapping slot is completed in each of bash, zsh, fish and nushell
+- **THEN** none of those names is offered, no file named `pwned` exists afterwards, and the well-formed mapping names declared beside them are offered
+
+#### Scenario: A planted cache cannot inject
+
+- **WHEN** a cache file with a matching key and correct permissions holds a hostile name
+- **THEN** that name is not offered
+
+#### Scenario: A hostile name in a declaration file is not offered
+
+- **WHEN** a `safix.toml` declares a profile, scope or secret whose name contains shell syntax
+- **THEN** no completion offers that name
+
+### Requirement: The package installs the completion scripts
+
+The packaged command SHALL install the bash, zsh, fish and nushell scripts into the standard vendor completion directories, each identical to what `safix completions <shell>` prints.
+
+#### Scenario: The scripts are where shells look
+
+- **WHEN** the package output is inspected
+- **THEN** it contains `share/bash-completion/completions/safix.bash`, `share/zsh/site-functions/_safix`, `share/fish/vendor_completions.d/safix.fish` and `share/nushell/vendor/autoload/safix.nu`
+- **AND** each equals the output of `safix completions` for its shell
+
+### Requirement: `run` and `env` join the closed subcommand set
+
+The command SHALL accept `run` and `env` as subcommands, listed in its help with their forms and one line each, placed after `view` among the reading verbs.
+Neither verb SHALL be described as machine-facing.
+
+#### Scenario: The verbs are discoverable
+
+- **WHEN** the help enumerates the verbs
+- **THEN** `run` and `env` appear with their forms and one-line meanings
+- **AND** the unknown-subcommand refusal names both
+
+#### Scenario: Each verb's help states its exposure
+
+- **WHEN** `safix run -h` or `safix env -h` is read
+- **THEN** it states what plaintext the verb exposes and to whom, as the process-delivery capability requires
+
+### Requirement: `run` and `env` evaluate as every other reading verb does
+
+`run` and `env` SHALL read placements and the contract through the same evaluation seam every other verb uses, and SHALL behave identically under `--entry` or `SAFIX_ENTRY` as against an equivalent flake.
+
+#### Scenario: The same delivery under either evaluation path
+
+- **WHEN** `safix env --all --format json` runs once against a flake and once under `--entry` naming an equivalent entry file
+- **THEN** the two outputs are byte-identical
+
+### Requirement: `log` joins the closed subcommand set and `audit` keeps its meaning
+
+The command SHALL accept `log`, listed in its help with one line, which prints the access log and changes nothing.
+`audit` SHALL keep its existing meaning, the comparison of declared bridge mappings, and its help SHALL name `log` as the reader of the access log.
+
+#### Scenario: The verb is discoverable
+
+- **WHEN** the help enumerates the verbs, or an unknown subcommand is refused
+- **THEN** `log` appears with its form and one-line meaning, among the read verbs
+
+#### Scenario: `audit` is unchanged
+
+- **WHEN** `safix audit` runs
+- **THEN** its behaviour, output and exit status are those it had before this change
+- **AND** its help states that the access log is read with `safix log`
+
+### Requirement: `log` prints the access log, filtered, and never a value
+
+`safix log [--name <name>] [--verb <verb>] [-n <count>] [--json]` SHALL print records oldest first across both generations, one aligned line each in prose, or the stored JSON lines unchanged with `--json`; the entry filter is `--name` because `--entry` is the global option that selects a declaration entrypoint.
+It SHALL read the path the user config names and SHALL write no record of its own.
+
+#### Scenario: The last records
+
+- **WHEN** `safix log -n 5` runs
+- **THEN** the five newest records are printed oldest first, each showing time, verb, mode, holder, entry, outcome, agent and reason
+
+#### Scenario: Filters combine
+
+- **WHEN** `safix log --entry api-token --verb get` runs
+- **THEN** only records whose entry is `api-token` and whose verb is `get` are printed
+
+#### Scenario: Raw lines for a program
+
+- **WHEN** `safix log --json` runs
+- **THEN** each stored line is printed byte for byte, so `jq` reads what safix wrote
+
+#### Scenario: A reason is printed inertly
+
+- **WHEN** a record's reason or entry name contains a character a terminal would interpret
+- **THEN** the prose rendering shows it as a visible placeholder, as the picker's preview does
+
+#### Scenario: No log yet
+
+- **WHEN** no log file exists
+- **THEN** `log` prints that nothing has been recorded, names the path it looked at, and exits zero
+
+#### Scenario: A line that is not a record
+
+- **WHEN** a line in the log does not parse as a record of a version this release reads
+- **THEN** it is reported by line number as unreadable, the remaining records are still printed, and the exit status is non-zero
+
+### Requirement: `get`, `view` and `edit` accept `--reason` before their positional arguments
+
+`get`, `view` and `edit` SHALL accept `--reason <text>` among their options, and their help and usage forms SHALL show it.
+A `--reason` with no following value SHALL be refused as an option needing a value.
+
+#### Scenario: The usage forms
+
+- **WHEN** the help for `get`, `view` and `edit` is read
+- **THEN** the forms are `get [--reason <text>] [<user>] <name>`, `view [--no-preview] [--reason <text>] [<user>] [<name>]` and `edit [--allow-disk-staging] [--no-preview] [--reason <text>] [<user>] <name>`
+- **AND** each help names `SAFIX_REASON`, the access log, and `safix log`
+
+#### Scenario: get's output is unchanged
+
+- **WHEN** `safix get --reason "deploy" alice api-token` runs with the log enabled
+- **THEN** standard output carries exactly the value bytes it carried before this change, and nothing about the record is written to standard output
+
+### Requirement: set fills every missing value in one sitting
+
+`safix set --missing [<user>]` SHALL prompt, on a terminal, for each entry the person holds in the selected profile that is required, holds no value and has no generator, in entry-name order, printing the file and key before each prompt and committing each value as `set` does.
+An empty first answer SHALL skip that entry; `check` SHALL remain read-only.
+
+#### Scenario: Each missing value is asked for once
+
+- **WHEN** a person holds four entries, one with a value, one with a generator and two required and empty
+- **THEN** `safix set --missing` prompts twice, for the two empty required entries, and makes two commits
+
+#### Scenario: Skipping leaves the entry valueless
+
+- **WHEN** the operator answers the first prompt for an entry with nothing
+- **THEN** that entry is left without a value, the run moves to the next one, and the closing line names it as skipped
+
+#### Scenario: No terminal, no prompts
+
+- **WHEN** `safix set --missing` runs with standard input that is not a terminal
+- **THEN** it refuses before prompting, naming `safix import` as the way to fill several values from a stream
+
+#### Scenario: check still asks for nothing
+
+- **WHEN** `safix check` runs with required entries empty
+- **THEN** it reports them as findings naming `safix set --missing` among the remedies, and prompts for nothing
+
+### Requirement: `provider` joins the closed subcommand set
+
+The command SHALL accept `provider` as a subcommand.
+Bare `provider` SHALL be the secretspec provider endpoint; `provider register`, `provider allow <directory>` and `provider revoke <directory>` SHALL be its operator subcommands, and any other word after `provider` SHALL be refused naming the three.
+
+#### Scenario: The verb is discoverable
+
+- **WHEN** the help enumerates the verbs
+- **THEN** `provider` appears with its forms and one-line meanings
+
+#### Scenario: An unknown provider subcommand
+
+- **WHEN** `safix provider list` runs
+- **THEN** the command fails naming `register`, `allow` and `revoke`
+
+### Requirement: The endpoint refuses a terminal
+
+Bare `safix provider` SHALL refuse with `safix::provider_on_terminal` when its standard input is a terminal, stating that secretspec runs it and naming `safix provider register`.
+
+#### Scenario: A person types the verb
+
+- **WHEN** `safix provider` runs with a terminal on standard input
+- **THEN** it exits non-zero with `safix::provider_on_terminal`
+- **AND** it reads nothing from standard input
+
+### Requirement: `provider register` writes the user claim and refuses to replace another
+
+`safix provider register` SHALL write the user claim naming the path it was invoked through and the environment list the endpoint reads, and SHALL refuse with `safix::provider_claim_conflict`, changing nothing, when a claim naming a different executable or environment exists.
+
+#### Scenario: Registering twice
+
+- **WHEN** `safix provider register` runs twice through the same path
+- **THEN** both runs succeed and the claim is unchanged by the second
+
+#### Scenario: A claim for another executable
+
+- **WHEN** the user claim names `/opt/other/bin/safix` and `safix provider register` runs through another path
+- **THEN** it fails with `safix::provider_claim_conflict`
+- **AND** the existing claim is byte-identical
+
+### Requirement: `provider allow` and `revoke` edit the user's provider roots
+
+`safix provider allow <directory>` SHALL add the canonical root of the repository containing the directory to the user's provider-roots file, and `revoke` SHALL remove it; each SHALL rewrite the file atomically and refuse with `safix::provider_roots_unsafe` when the file or its directory is unsafe.
+
+#### Scenario: Allowing from a subdirectory
+
+- **WHEN** `safix provider allow ./src` runs inside the repository rooted at `/home/alice/app`
+- **THEN** the provider-roots file lists `/home/alice/app` exactly once
+
+#### Scenario: An unsafe roots file
+
+- **WHEN** the provider-roots file is world-writable and `safix provider allow .` runs
+- **THEN** it fails with `safix::provider_roots_unsafe`
+- **AND** the file is unchanged
+
+### Requirement: An interrupted run ends with the signal's own status
+
+A run that receives `SIGINT`, `SIGTERM`, `SIGHUP` or `SIGQUIT` SHALL sweep its scratch registry and exit 130, 143, 129 or 131 respectively.
+Where the run's own thread ends in a refusal after such a signal was received, the run SHALL exit with that signal's status and SHALL NOT report the refusal.
+
+#### Scenario: A keyboard interrupt while sops creates the file
+
+- **WHEN** the interrupt key is pressed while `set` waits on sops to create a file that does not exist yet, so sops dies of the same signal
+- **THEN** the run exits 130
+- **AND** it does not report that sops could not create the file
+- **AND** no candidate document, no created directory and no commit remain
+
+### Requirement: A signal received during a subprocess stops the write after it
+
+The status of an interrupting signal SHALL be recorded inside the signal handler, at delivery.
+A run that receives such a signal while it waits on a subprocess SHALL see it at the check it makes once that subprocess has been waited on, before it renames, commits or records anything.
+A signal the run forwards to a `safix run` child SHALL NOT be read as the run's own.
+
+#### Scenario: A signal to the run alone while sops finishes encrypting
+
+- **WHEN** the run alone receives `SIGINT` while `set` waits on sops to encrypt the candidate, and sops then finishes successfully at once
+- **THEN** the run exits 130
+- **AND** the file it was writing and its value are unchanged
+
+#### Scenario: A signal forwarded to a delivery child
+
+- **WHEN** `safix run` forwards a `SIGTERM` to the command it is running
+- **THEN** the signal is cleared from the run's own record
+- **AND** no later check of the run reads it as an interruption of the run
+
+### Requirement: check reports an encrypted file no placement names
+
+`check` SHALL report, as the failing finding `safix::check::stranded_value`, every file under the encrypted root, and under a vault the declaration-root tree a migration empties, that a ciphertext format claims and no placement names.
+The finding SHALL name the file, what it holds, and every reader its metadata names who is outside the current audience of something it holds: a declared subject by name, any other by key.
+Nothing SHALL be decrypted.
+
+#### Scenario: A narrowed shared entry strands its old file
+
+- **WHEN** an entry alice and bob held in a file holding nothing else is narrowed to alice, under a flake or under `safix.toml`
+- **THEN** `check` exits non-zero with one `safix::check::stranded_value` finding naming the old file, the entry, and bob as able to open it outside the entry's current audience
+
+#### Scenario: A removed user is named by their key
+
+- **WHEN** the user who could open the old file is removed from the declarations altogether
+- **THEN** the finding lists that user's key among the readers answering to no declared subject
+
+#### Scenario: A file no entry answers to has everyone beyond
+
+- **WHEN** a stranded file holds a key no declared entry answers to, or is plaintext with no recipient metadata
+- **THEN** everyone its metadata names is listed beyond the audience, and plaintext is listed as carrying no recipient metadata
+
+### Requirement: A stranded file's remedy is honest and fix leaves the file alone
+
+The remedy for a stranded file SHALL state that removing it keeps later checkouts from carrying it and does not take it out of git history.
+It SHALL name `safix set` or `safix generate --regenerate` for each declared entry the file holds an earlier value of, before `git rm` of the file.
+`fix` SHALL neither re-wrap nor remove such a file, whether or not its value matches the one now placed.
+
+#### Scenario: The remedy mints first and removes second
+
+- **WHEN** `check` reports a stranded file holding an earlier value of alice's entry that bob can open
+- **THEN** its remedy names `safix set alice <entry>`, states that git history still holds the file, and names `git rm -- <file>`
+
+#### Scenario: An old file is reported and left in place whatever its value
+
+- **WHEN** the entry's new file holds a different value from the old file, or the identical one
+- **THEN** `check` reports the old file the same way
+- **AND** `fix --yes` leaves its bytes unchanged
+
+### Requirement: Files the layout puts outside placements are not stranded
+
+`check` SHALL NOT report as stranded anything under the plaintext-output and generator-record roots, a file named through `extraGovernedFiles`, the vault's own files outside its ciphertext bucket, a readable twin a vault migration has not moved yet, a name no ciphertext format claims, a symbolic link, or anything under `.git`.
+
+#### Scenario: Files the layout places outside placements are left alone
+
+- **WHEN** the tree holds the files placements name, a file named through `extraGovernedFiles`, records and public outputs, the policy, a note and a `.gitkeep` beside the ciphertext, a symbolic link, a `.git` directory, and, under a vault, the vault's own files and a readable twin awaiting relocation
+- **THEN** no `safix::check::stranded_value` finding is reported for any of them
+
+### Requirement: A storage root behind a link or inside .git is reported and not walked
+
+Before any read under a storage root, `check` SHALL examine the components of each root, and of each directory a placement names a file in, without following any link.
+When a component is a symbolic link or is named `.git`, `check` SHALL report the failing finding `safix::check::storage_root_unwalkable` naming it, SHALL read no stored value, and SHALL NOT refuse over a file beyond it.
+
+#### Scenario: A linked or .git storage root is reported and not followed
+
+- **WHEN** the storage root, or an ancestor of it, is a symbolic link to a directory outside the repository holding unreadable bytes at a declared placement, or a placement names a file inside `.git`
+- **THEN** `check` exits non-zero with a `safix::check::storage_root_unwalkable` finding naming the offending component
+- **AND** it refuses nothing, reads nothing beyond that component, and reports no stranded file from outside the repository
+
+### Requirement: No verb reads or writes a stored path through a link or inside .git
+
+Every path safix reads or writes under the repository root or the vault root SHALL be walked from that root without following a symbolic link.
+The walk SHALL refuse with `safix::storage_path_unwalkable`, naming the root, the path and the component, when an existing component is a symbolic link, the last one included, or when any component is named `.git` or is empty, `.` or `..`.
+A component that does not exist yet SHALL pass, and the names below it SHALL still be judged.
+
+#### Scenario: A read through a link is refused
+
+- **WHEN** a decryptable document for the entry lies beyond a linked ancestor or a linked root, and `get` or `run` asks for the entry
+- **THEN** the run exits non-zero with `safix::storage_path_unwalkable`, prints no value, and starts no command
+
+#### Scenario: A placement inside .git is refused
+
+- **WHEN** an entry is placed at `.git/safix/secrets.yaml`
+- **THEN** `set`, `generate`, `fix`, `import`, `get` and `run` for it exit non-zero with `safix::storage_path_unwalkable`, and nothing under `.git` changes
+
+#### Scenario: A vault's storage behind a link is refused
+
+- **WHEN** a vault is declared and the vault's `secrets` or `secrets/safix` is a link out of it, or an entry is placed inside the vault's `.git`
+- **THEN** `set` and `get` for the entry refuse with `safix::storage_path_unwalkable` and leave the vault and the outside directory unchanged
+
+#### Scenario: A repository without links is unaffected
+
+- **WHEN** every component on the way to every stored path is a plain directory or file
+- **THEN** every verb behaves as before
+
+### Requirement: A writer refuses before anything is minted, encrypted or written
+
+A verb that writes SHALL walk every path the declarations name under either root, and the recipient policy, before any subprocess runs and before any staging root is created.
+
+#### Scenario: A write through a linked ancestor is refused before anything is written
+
+- **WHEN** `secrets` is a symbolic link to a directory outside the repository and `set`, `generate`, `fix` or `import` is run for an entry stored under it
+- **THEN** the run exits non-zero with `safix::storage_path_unwalkable`, the directory outside the repository is byte for byte as it was, no staging root and no write candidate remains, and no value appears in the output
+
+#### Scenario: A linked storage root is refused
+
+- **WHEN** `secrets/safix`, the encrypted root itself, is such a link
+- **THEN** the same verbs refuse the same way and leave the outside directory unchanged
+
+### Requirement: check reports what the other verbs refuse, and a linked declaration file is not read
+
+`check` SHALL report the paths the other verbs refuse as `safix::check::storage_root_unwalkable` rather than refuse, using the same walk.
+A `safix.toml` at the repository root that is a symbolic link SHALL be refused with `safix::storage_path_unwalkable` before it is read.
+
+#### Scenario: check reports a linked root
+
+- **WHEN** `secrets/safix` is a symbolic link out of the repository and `check` runs
+- **THEN** it fails with a `safix::check::storage_root_unwalkable` finding naming `secrets/safix`, refuses nothing, and reads nothing beyond the link
+
+#### Scenario: A linked declaration file is not read
+
+- **WHEN** `safix.toml` at the repository root is a symbolic link to a file outside the repository
+- **THEN** any verb refuses with `safix::storage_path_unwalkable` and nothing the outside file holds appears in the output

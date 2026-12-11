@@ -1,0 +1,9 @@
+[project]
+name = "fixture"
+revision = "1.0"
+
+[users.alice]
+recipient = "age1fixturedecla00B00000000000000000000 00000"
+
+[profiles.default]
+API_TOKEN = { description = "Theken" }

@@ -1,0 +1,9 @@
+[project]
+name = "fixture"
+revision = "1.0"
+
+[users.alice]
+recipient = "age1fixturedeclaaa0000000000000000000000000000000000000000000000"
+
+[users.alice.recovery_recipients."Paper"]
+key = "age1fixturedeclbbb0000000000000000000000000000000000000000000000"

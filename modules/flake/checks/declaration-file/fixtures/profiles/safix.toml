@@ -1,0 +1,25 @@
+[project]
+name = "fixture"
+revision = "1.0"
+
+[users.alice]
+recipient = "age1fixturedeclaaa0000000000000000000000000000000000000000000000"
+
+[users.bob]
+recipient = "age1fixturedeclbbb0000000000000000000000000000000000000000000000"
+
+[profiles.default]
+DATABASE_URL = { description = "Database", held_by = "alice" }
+API_KEY = { held_by = "alice", shared_with = ["bob"], format = "json" }
+LOG_LEVEL = { held_by = "bob", default = "info" }
+
+[profiles.production]
+DATABASE_URL = { held_by = "bob", shared_with = ["alice"] }
+EXTRA = { held_by = "alice" }
+
+[profiles.staging.defaults]
+inherit = false
+required = false
+
+[profiles.staging]
+ONLY_STAGING = { held_by = "bob" }

@@ -1,0 +1,8 @@
+[prokect]
+name = "fixture"
+revision = "1.0"
+
+[uOrs.alice]
+recipient = "age1fihanuLIC = { held_by = "alice" }
+PGP_KEY = { held_by@= "alice", type = "openpgp_private_key", generate = { user_id =FINGERPRINT } { ehld_by = "alice" }
+SSH_KEY = { held_by= 12, language = "english" }  }= "a

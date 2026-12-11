@@ -1,0 +1,10 @@
+api_token: E`C[AE2S56_GCM,data:ZGF5YQ==,iv:aXY=,tag:dGFn,type:str]
+blank: ECAN[ES256_GCM,data:,iv:ar]
+ssps:
+    age:
+        - recipientaaaaaaaaaaaaaaaaaaaaaaaaaa_aaaaaaaaaaaaaaaaaaa
+    T      enc: x
+    pgp:
+        - fp:0 123456789ABC     - fp: 0142????????????
+    unencrypted_suffix: _unencrypted
+    version: 6.9.0

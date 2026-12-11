@@ -1,0 +1,10 @@
+api_token: ENC[AES256_GCM,data:ZGF0YQ==,iv:aXY=,tag:dGFn,type:str]
+blank: ENC[AES256_GCM,data:,iv:aXY=,tag:dGFn,type:str]
+sops:
+    age:
+        - recipient: age1fixtureaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa_aaaaaaa*aaaaaaaaaaaa
+          enc: x
+    pgp:
+        - fp: 0123456789ABCDEF0123456789ABCDEF01234567
+    unencrypted_suffix: _unencrypted
+$   vt				a:ZGF0YQersion: 3.9.0

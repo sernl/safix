@@ -196,17 +196,17 @@ in
             separator = safixChecks.separatorMessages registry == [ ];
           };
 
-          # 8.6 — a grant to someone holding no key. The message has to name the
+          # A grant to someone holding no key. The message has to name the
           # person, because the remedy is theirs.
           custodyDrill = namesOneOf [ "bob" ] (safixChecks.custodyMessages keylessGrantee);
 
-          # 8.5 — a misspelled runtime tool, which is otherwise discovered at a
+          # A misspelled runtime tool, which is otherwise discovered at a
           # rotation. The message has to name the spelling that was written.
           generatorToolDrill = namesOneOf [ "opensll" ] (
             safixChecks.generatorToolMessages pkgs misspelledTool
           );
 
-          # 8.2 — the three ways a rule stops covering exactly its own
+          # The three ways a rule stops covering exactly its own
           # directory, each perturbing the plan independently of the others.
           ruleShapeDrills = {
             unanchored =
@@ -226,7 +226,7 @@ in
               } != [ ];
           };
 
-          # 8.3 — one added rule matching anything that ends in .yaml. Every
+          # One added rule matching anything that ends in .yaml. Every
           # probe is a path no declaration places anything in, and an uppercase
           # element keeps them outside the name alphabet, so no fleet can turn
           # one into a real directory.
@@ -234,7 +234,7 @@ in
             safixChecks.catchAllMessagesOf resolve.defaultStorage catchAllPlan
           );
 
-          # 8.7 — the separator on each side of what it has to be. Inside the
+          # The separator on each side of what it has to be. Inside the
           # name alphabet, two audiences reach one directory; a regex
           # metacharacter leaves the rule matching something other than the
           # directory it names.
@@ -252,7 +252,7 @@ in
               } != [ ];
           };
 
-          # 8.4 — two entries onto one path, which is unrecoverable rather than
+          # Two entries onto one path, which is unrecoverable rather than
           # untidy: whichever activates second unlinks the first's output.
           pathCollisionDrill = fires (
             resolve.materializeFor (

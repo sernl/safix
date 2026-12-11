@@ -1,0 +1,246 @@
+//! The declarations in force, expanded into the shape the reference resolver
+//! reads: people with what they carry, hold privately and grant, and a
+//! catalogue of the entries several people carry.
+//!
+//! One placement name per stored declaration and profile, so every expansion
+//! below writes each name once: no rule of the reference resolver about one
+//! name declared twice can be reached from a declaration file.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use super::merge::{Custody, Declarations, Generating, Storage, Storing};
+use super::names;
+use super::parse::Recovery;
+use crate::model::{OptionValue, TypedKind};
+
+/// One further output of a generator, under its placement name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct GeneratorFile {
+    pub(crate) secret: bool,
+    pub(crate) output: Option<String>,
+}
+
+/// A typed generator, with every name expanded to its placement name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Generator {
+    pub(crate) kind: TypedKind,
+    /// The options as written; the resolver judges them and fills defaults.
+    pub(crate) options: BTreeMap<String, OptionValue>,
+    pub(crate) files: BTreeMap<String, GeneratorFile>,
+    pub(crate) runtime_inputs: Vec<String>,
+    pub(crate) network: bool,
+}
+
+/// What a placement carries about the entry it places.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Entry {
+    pub(crate) format: String,
+    pub(crate) sops_key: Option<String>,
+    pub(crate) rotation: Option<String>,
+    pub(crate) shared: bool,
+    pub(crate) needed_for_users: bool,
+    pub(crate) restart_units: Vec<String>,
+    pub(crate) reload_units: Vec<String>,
+    pub(crate) generator: Option<Generator>,
+}
+
+/// One person, as the reference resolver reads them.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) struct Person {
+    pub(crate) recipient: Option<String>,
+    pub(crate) recipient_note: Option<String>,
+    pub(crate) recovery: BTreeMap<String, Recovery>,
+    pub(crate) carries: BTreeSet<String>,
+    pub(crate) private: BTreeMap<String, Entry>,
+    /// Grantee to the names granted to them.
+    pub(crate) shared_with: BTreeMap<String, BTreeSet<String>>,
+}
+
+/// The registry the resolver reads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Registry {
+    pub(crate) users: BTreeMap<String, Person>,
+    pub(crate) catalogue: BTreeMap<String, Entry>,
+    pub(crate) storage: Storage,
+    pub(crate) rotation: BTreeMap<String, String>,
+}
+
+fn entry_of(storing: &Storing, shared: bool, generator: Option<Generator>) -> Entry {
+    Entry {
+        format: storing.format.clone(),
+        sops_key: storing.sops_key.clone(),
+        rotation: storing.rotation.clone(),
+        shared,
+        needed_for_users: storing.needed_for_users,
+        restart_units: storing.restart_units.clone(),
+        reload_units: storing.reload_units.clone(),
+        generator,
+    }
+}
+
+/// A generator under one profile: its `files` named as the entries they place.
+fn generator_of(generating: &Generating, profile: &str) -> Generator {
+    let written = &generating.written;
+    Generator {
+        kind: generating.kind,
+        options: written.options.clone(),
+        files: written
+            .files
+            .iter()
+            .map(|(entry, file)| {
+                (
+                    names::placement_name(entry, profile),
+                    GeneratorFile {
+                        secret: file.secret.unwrap_or(true),
+                        output: file.output.clone(),
+                    },
+                )
+            })
+            .collect(),
+        runtime_inputs: written
+            .runtime_inputs
+            .clone()
+            .unwrap_or_else(|| vec!["coreutils".to_owned()]),
+        network: written.network.unwrap_or(false),
+    }
+}
+
+/// Expand the declarations into the registry.
+pub(crate) fn registry(declarations: &Declarations) -> Registry {
+    let mut users: BTreeMap<String, Person> = declarations
+        .users
+        .iter()
+        .map(|(name, user)| {
+            (
+                name.clone(),
+                Person {
+                    recipient: user.recipient.clone(),
+                    recipient_note: user.recipient_note.clone(),
+                    recovery: user.recovery.clone(),
+                    ..Person::default()
+                },
+            )
+        })
+        .collect();
+    let mut catalogue = BTreeMap::new();
+    for (profile, entries) in &declarations.profiles {
+        for (entry, effective) in entries {
+            let Some(storing) = &effective.storing else {
+                continue;
+            };
+            let name = names::placement_name(entry, profile);
+            let generator = effective
+                .generating
+                .as_ref()
+                .map(|generating| generator_of(generating, profile));
+            match &storing.custody {
+                Custody::Held {
+                    holder,
+                    shared_with,
+                } => {
+                    if let Some(person) = users.get_mut(holder) {
+                        person
+                            .private
+                            .insert(name.clone(), entry_of(storing, false, generator));
+                        for grantee in shared_with {
+                            person
+                                .shared_with
+                                .entry(grantee.clone())
+                                .or_default()
+                                .insert(name.clone());
+                        }
+                    }
+                }
+                Custody::Carried { carriers, shared } => {
+                    catalogue.insert(name.clone(), entry_of(storing, *shared, generator));
+                    for carrier in carriers {
+                        if let Some(person) = users.get_mut(carrier) {
+                            person.carries.insert(name.clone());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Registry {
+        users,
+        catalogue,
+        storage: declarations.storage.clone(),
+        rotation: declarations.rotation.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::declaration_file::merge::Declarations;
+    use crate::declaration_file::parse::parse_named;
+
+    fn registry_of(body: &str) -> Registry {
+        let text = format!(
+            "[project]\nname = \"demo\"\nrevision = \"1.0\"\n\
+             [users.alice]\nrecipient = \"age1a\"\n[users.bob]\nrecipient = \"age1b\"\n{body}"
+        );
+        registry(&Declarations::from_file(parse_named(&text, "safix.toml").unwrap()).unwrap())
+    }
+
+    fn person<'r>(registry: &'r Registry, user: &str) -> &'r Person {
+        registry.users.get(user).unwrap()
+    }
+
+    /// The `profiles` shape: one placement name per profile, the default
+    /// profile's bare, and nothing for a derived declaration.
+    #[test]
+    fn every_profile_places_its_own_copy_and_a_derived_one_none() {
+        let registry = registry_of(
+            "[profiles.default]\nTOKEN = { held_by = \"alice\" }\nURL = { composed = \"x${TOKEN}\" }\n\
+             [profiles.production]\n",
+        );
+        let names: Vec<&str> = person(&registry, "alice")
+            .private
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(names, ["token", "token--production"]);
+        assert!(registry.catalogue.is_empty());
+        assert_eq!(
+            person(&registry, "bob"),
+            &Person {
+                recipient: Some(String::from("age1b")),
+                ..Person::default()
+            }
+        );
+    }
+
+    /// The `custody` shape: a holder's grant, carriers sharing one value, and
+    /// carriers holding their own.
+    #[test]
+    fn custody_becomes_private_entries_grants_and_the_catalogue() {
+        let registry = registry_of(
+            "[profiles.default]\n\
+             HELD = { held_by = \"alice\", shared_with = [\"bob\"] }\n\
+             ONE = { carried_by = [\"alice\", \"bob\"], shared = true }\n\
+             EACH = { carried_by = [\"alice\", \"bob\"] }\n",
+        );
+        let alice = person(&registry, "alice");
+        assert_eq!(alice.private.keys().collect::<Vec<_>>(), ["held"]);
+        assert_eq!(
+            alice
+                .shared_with
+                .get("bob")
+                .map(|names| names.iter().map(String::as_str).collect::<Vec<_>>()),
+            Some(vec!["held"])
+        );
+        for user in ["alice", "bob"] {
+            assert_eq!(
+                person(&registry, user).carries.iter().collect::<Vec<_>>(),
+                ["each", "one"],
+                "{user}"
+            );
+        }
+        assert!(person(&registry, "bob").private.is_empty());
+        assert!(registry.catalogue.get("one").unwrap().shared);
+        assert!(!registry.catalogue.get("each").unwrap().shared);
+        assert!(!registry.catalogue.contains_key("held"));
+    }
+}

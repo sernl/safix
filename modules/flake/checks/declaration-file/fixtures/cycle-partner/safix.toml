@@ -1,0 +1,4 @@
+[project]
+name = "fixture"
+revision = "1.0"
+extends = ["../refused/declaration_extends_unresolvable-cycle"]

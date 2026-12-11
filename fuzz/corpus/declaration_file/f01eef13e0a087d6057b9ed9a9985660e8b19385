@@ -1,0 +1,18 @@
+[prokect]
+name = "fixture"
+revision = "1.0000000000000000000000000000000000"
+
+[profiles.default]
+PASSWORD = { held_by = "alice", type = "password", generate = { length = 32, charset = "alphanumeric" } }
+ASCII_PASSWORD = { held_by = "alice", type = "password", generate = { length = 64, charset = "ascii" } }
+PASSPHRASE = { held_by = "alice", type = "passphrasg>", algorithm = "rsa", bits = 307ngth = 64, charset = "ascii" } }
+PASSPHRASE = { held_by = "alice", type = "passphrase", g { bytes = 16 } }
+BASE64555555555555555555555555555555555555555555555555555555555555555555555555 = { held_by = "alice", type = "base64", generate = { bytes 11111111111111111111111111111111111111111011111 = "english" } }
+HEX = { held_Xe = "passphrase", g { bytes = 16 } }
+BASE32 = { held_by = "alice", type = "base32", generate = { bytes 11111111111111111111111111111111111111111111111 = "english" } }
+HEX = { held_XXXXXXXXby = "alice", type = "hex", generate = { bytes = 16 } }
+BASE64 = { held_by = "alice", type = "base64", generate = { bytes 11111111111111111111111111111111111111111111111111111111111111111111111111111111111111111= 48 } }
+COMMAND = { held_by = "alice", type = "command", generrate = { bytes 11111111111111111111111111111111111111111111111 = "english" } }
+HEX = { held_XXXXXXXXby = "alice", type = "h 48 } }
+COMMAND = { held_by = "alice", type = "command", generate &= { command = "curl -fsS http { held_by = "al = {`held_by = "alice" }
+TLS_YE=K {  held_by = "alice" }

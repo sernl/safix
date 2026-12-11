@@ -15,6 +15,7 @@
 
 use safix_core::audit::{self, Disagreement, Side};
 use safix_core::check::{Finding, Mint};
+use safix_core::declared::Declared;
 use safix_core::model::{Direction, Holders};
 
 use crate::reporter::PROGRAM;
@@ -27,10 +28,10 @@ use crate::reporter::PROGRAM;
 /// blank line and a closing that says there is no drift and that the notes
 /// qualify it, and the caller exits zero.
 #[must_use]
-pub fn report(findings: &[Finding]) -> String {
+pub fn report(findings: &[Finding], declared: &Declared) -> String {
     let mut out = String::new();
     for finding in findings {
-        push_finding(&mut out, finding);
+        push_finding(&mut out, finding, declared);
     }
     let failing = findings.iter().filter(|finding| finding.fails()).count();
     if findings.is_empty() {
@@ -43,6 +44,75 @@ pub fn report(findings: &[Finding]) -> String {
     } else {
         let closing = format!("\n{PROGRAM}: {failing} finding(s).\n");
         out.push_str(&closing);
+    }
+    out
+}
+
+/// The remedy lines the prose prints under one finding, trimmed, in order.
+///
+/// Read off the paragraph [`report`] prints rather than kept beside it, so the
+/// remedies a JSON report lists are the prose's own and cannot drift from
+/// them. A remedy line is indented four spaces and is not a `- ` item.
+#[must_use]
+pub fn remedies(finding: &Finding, declared: &Declared) -> Vec<String> {
+    let mut paragraph = String::new();
+    push_finding(&mut paragraph, finding, declared);
+    paragraph
+        .lines()
+        .filter(|line| line.starts_with("    ") && !line.starts_with("    - "))
+        .map(|line| line.trim().to_owned())
+        .collect()
+}
+
+/// The account `check --explain` prints after the findings: one line per held
+/// entry, saying what the report found about it.
+///
+/// Read off the same findings the report prints, so a line never says what the
+/// paragraphs above it contradict.
+#[must_use]
+pub fn explanation(entries: &[crate::json::explain::Entry]) -> String {
+    let mut out = String::from(
+        "\nWhat each entry resolved to. `present` means the file's structure holds a key for it; \
+         nothing was decrypted.\n\n",
+    );
+    if entries.is_empty() {
+        out.push_str("  no entry is held\n");
+    }
+    for entry in entries {
+        let mut states = vec![entry.value.to_owned()];
+        states.push(entry.generator.as_ref().map_or_else(
+            || String::from("typed"),
+            |generator| format!("generator {generator}"),
+        ));
+        if entry.definition_drift {
+            states.push(String::from("definition changed"));
+        }
+        if !entry.stale_since.is_empty() {
+            states.push(format!("stale since {}", entry.stale_since.join(", ")));
+        }
+        if !entry.stranded_in.is_empty() {
+            states.push(format!(
+                "an earlier value stranded in {}",
+                entry.stranded_in.join(", ")
+            ));
+        }
+        if let Some(due) = &entry.due {
+            states.push(format!(
+                "due ({}, deadline passed {})",
+                due.policy,
+                elapsed(due.overdue_seconds)
+            ));
+        }
+        if !entry.contract.required {
+            states.push(String::from("optional"));
+        }
+        out.push_str("  ");
+        out.push_str(&entry.user);
+        out.push(' ');
+        out.push_str(&entry.name);
+        out.push_str(": ");
+        out.push_str(&states.join("; "));
+        out.push('\n');
     }
     out
 }
@@ -90,14 +160,14 @@ fn mint_command(mint: &Mint) -> String {
 /// Split by family rather than written as one arm per variant, because the five
 /// families are the five questions `check` asks and each one's prose is a
 /// paragraph that reads as a whole.
-fn push_finding(out: &mut String, finding: &Finding) {
+fn push_finding(out: &mut String, finding: &Finding, declared: &Declared) {
     match finding {
         Finding::PolicyMissing
         | Finding::PolicyDiffers
         | Finding::UngovernableExtra { .. }
         | Finding::VaultGitignoreMissing
         | Finding::VaultRelocationPending { .. } => {
-            push_policy(out, finding);
+            push_policy(out, finding, declared);
         }
         Finding::RecipientDrift { .. } => push_recipients(out, finding),
         Finding::RecipientTagDrift { .. }
@@ -105,20 +175,83 @@ fn push_finding(out: &mut String, finding: &Finding) {
         | Finding::RecipientRosterUnverifiable { .. }
         | Finding::AgeAudienceChanged { .. } => push_raw_age(out, finding),
         Finding::SharedStrayMigration { .. } | Finding::SharedStrayRevocation { .. } => {
-            push_shared(out, finding);
+            push_shared(out, finding, declared);
         }
         Finding::ValuelessName { .. }
         | Finding::ValuelessPublic { .. }
-        | Finding::UnclaimedValue { .. } => push_values(out, finding),
-        Finding::DefinitionDrift { .. } => push_definition(out, finding),
-        Finding::DerivedValueStale { .. } => push_stale(out, finding),
-        Finding::RotationDue { .. } => push_rotation(out, finding),
+        | Finding::UnclaimedValue { .. } => push_values(out, finding, declared),
+        Finding::StrandedValue { .. } => push_stranded(out, finding, declared),
+        Finding::StorageRootUnwalkable { .. } => push_unwalkable(out, finding),
+        Finding::DefinitionDrift { .. } => push_definition(out, finding, declared),
+        Finding::DerivedValueStale { .. } => push_stale(out, finding, declared),
+        Finding::RotationDue { .. } => push_rotation(out, finding, declared),
+        Finding::ValuelessOptional { .. }
+        | Finding::PresenceUnsatisfied { .. }
+        | Finding::ToolResolvedFromPath { .. } => push_declaration_file(out, finding),
+        _ => {}
+    }
+}
+
+/// What a declaration file's own promises make of the tree: optional values,
+/// presence groups, and tools nothing pinned.
+fn push_declaration_file(out: &mut String, finding: &Finding) {
+    match finding {
+        Finding::ValuelessOptional {
+            user,
+            name,
+            file,
+            profile,
+            defaulted,
+        } => {
+            let clause = if *defaulted {
+                "Its default is delivered instead."
+            } else {
+                "Nothing is delivered for it."
+            };
+            headline(
+                out,
+                &format!(
+                    "'{name}' of {user} in profile {profile} is optional and {file} holds no value for it. {clause}"
+                ),
+            );
+        }
+        Finding::PresenceUnsatisfied {
+            profile,
+            group,
+            mode,
+            members,
+            present,
+        } => {
+            let wanted = if *mode == "exactly_one" {
+                "exactly one"
+            } else {
+                "at least one"
+            };
+            headline(
+                out,
+                &format!(
+                    "Profile {profile} wants {wanted} of presence group '{group}' present, and {} are.",
+                    present.len()
+                ),
+            );
+            for member in members {
+                item(out, member);
+            }
+        }
+        Finding::ToolResolvedFromPath { tool, variable } => {
+            headline(
+                out,
+                &format!(
+                    "{tool} is the one found on PATH, because no flake pins it here. Set {variable} to pin one."
+                ),
+            );
+        }
         _ => {}
     }
 }
 
 /// The policy artifact, and the files no rule can reach.
-fn push_policy(out: &mut String, finding: &Finding) {
+fn push_policy(out: &mut String, finding: &Finding, declared: &Declared) {
     match finding {
         Finding::PolicyMissing => {
             headline(
@@ -131,7 +264,10 @@ fn push_policy(out: &mut String, finding: &Finding) {
         Finding::PolicyDiffers => {
             headline(
                 out,
-                ".sops.yaml differs from the policy flake.safix.users implies.",
+                &format!(
+                    ".sops.yaml differs from the policy {} implies.",
+                    declared.users()
+                ),
             );
             remedy(out, &format!("{PROGRAM} fix"));
             remedy(out, "git diff .sops.yaml");
@@ -394,16 +530,16 @@ fn push_tag_drift(out: &mut String, finding: &Finding) {
 ///
 /// The two kinds are rendered apart because they are different events with
 /// different remedies, and the report says which it is in its first sentence.
-fn push_shared(out: &mut String, finding: &Finding) {
+fn push_shared(out: &mut String, finding: &Finding, declared: &Declared) {
     match finding {
-        Finding::SharedStrayMigration { .. } => push_migration(out, finding),
-        Finding::SharedStrayRevocation { .. } => push_revocation(out, finding),
+        Finding::SharedStrayMigration { .. } => push_migration(out, finding, declared),
+        Finding::SharedStrayRevocation { .. } => push_revocation(out, finding, declared),
         _ => {}
     }
 }
 
 /// Every reader of the copy is still in the audience, so no value has escaped.
-fn push_migration(out: &mut String, finding: &Finding) {
+fn push_migration(out: &mut String, finding: &Finding, declared: &Declared) {
     if let Finding::SharedStrayMigration {
         name,
         audience_file,
@@ -415,8 +551,9 @@ fn push_migration(out: &mut String, finding: &Finding) {
         headline(
             out,
             &format!(
-                "flake.safix.catalogue.{name} is shared, so one value in {audience_file} \
-                 serves every carrier, but {stray_file} holds a value under '{key}' of its own."
+                "{} is shared, so one value in {audience_file} \
+                 serves every carrier, but {stray_file} holds a value under '{key}' of its own.",
+                declared.entry(name)
             ),
         );
         detail(
@@ -452,7 +589,7 @@ fn push_migration(out: &mut String, finding: &Finding) {
 
 /// Someone outside the audience can open the copy, so a value has escaped and
 /// only a new one revokes it.
-fn push_revocation(out: &mut String, finding: &Finding) {
+fn push_revocation(out: &mut String, finding: &Finding, declared: &Declared) {
     if let Finding::SharedStrayRevocation {
         name,
         audience_file,
@@ -466,9 +603,10 @@ fn push_revocation(out: &mut String, finding: &Finding) {
         headline(
             out,
             &format!(
-                "flake.safix.catalogue.{name} is shared and its audience reads \
+                "{} is shared and its audience reads \
                  {audience_file}, but {stray_file} still holds a value under '{key}' that \
-                 someone outside that audience can open. This is a revocation."
+                 someone outside that audience can open. This is a revocation.",
+                declared.entry(name)
             ),
         );
         if !named.is_empty() {
@@ -514,7 +652,7 @@ fn push_revocation(out: &mut String, finding: &Finding) {
 }
 
 /// Declared names with no value, and values no declaration claims.
-fn push_values(out: &mut String, finding: &Finding) {
+fn push_values(out: &mut String, finding: &Finding, declared: &Declared) {
     match finding {
         Finding::ValuelessName {
             user,
@@ -530,13 +668,18 @@ fn push_values(out: &mut String, finding: &Finding) {
             headline(
                 out,
                 &format!(
-                    "flake.safix.users.{user} declares '{name}' and {file} holds no value for it. {clause}"
+                    "{} declares '{name}' and {file} holds no value for it. {clause}",
+                    declared.user(user)
                 ),
             );
             if *generated {
                 remedy(out, &format!("{PROGRAM} generate {user} {name}"));
             } else {
                 remedy(out, &format!("{PROGRAM} set {user} {name}"));
+                remedy(
+                    out,
+                    &format!("or every required entry without one: {PROGRAM} set --missing {user}"),
+                );
             }
         }
 
@@ -549,8 +692,9 @@ fn push_values(out: &mut String, finding: &Finding) {
             headline(
                 out,
                 &format!(
-                    "flake.safix.users.{user} declares '{name}' and {file} holds no value for it. \
-                     It is a public output of the '{generator}' generator."
+                    "{} declares '{name}' and {file} holds no value for it. \
+                     It is a public output of the '{generator}' generator.",
+                    declared.user(user)
                 ),
             );
             remedy(out, &format!("{PROGRAM} generate {user} {generator}"));
@@ -563,12 +707,145 @@ fn push_values(out: &mut String, finding: &Finding) {
             );
             remedy(
                 out,
-                &format!("declare it in flake.safix.users, or remove it with: sops {file}"),
+                &format!(
+                    "declare it in {}, or remove it with: sops {file}",
+                    declared.secrets()
+                ),
             );
         }
 
         _ => {}
     }
+}
+
+/// An encrypted file nothing names, and who can still open it.
+///
+/// The remedy says what removing the file does and what it does not: it
+/// leaves every later checkout without the file, and every earlier commit
+/// still carries it, readable by everyone listed. So the new value comes
+/// first when the readers listed are to lose it, and the file goes after.
+fn push_stranded(out: &mut String, finding: &Finding, declared: &Declared) {
+    let Finding::StrandedValue {
+        file,
+        in_vault,
+        entries,
+        beyond,
+        mints,
+    } = finding
+    else {
+        return;
+    };
+    let held = if entries.is_empty() {
+        String::from("no value")
+    } else {
+        let quoted: Vec<String> = entries.iter().map(|entry| format!("'{entry}'")).collect();
+        format!("a value of {}", quoted.join(", "))
+    };
+    let repository = if *in_vault {
+        " in the vault repository"
+    } else {
+        ""
+    };
+    headline(
+        out,
+        &format!(
+            "{file}{repository} holds {held}, and nothing declared in {} places a value in that file.",
+            declared.secrets()
+        ),
+    );
+    detail(
+        out,
+        &format!("{PROGRAM} fix re-wraps only files a placement names, so this one stays"),
+    );
+    detail(
+        out,
+        "encrypted to whoever it was encrypted to when it was written.",
+    );
+    let Holders { named, orphaned } = beyond;
+    if !named.is_empty() {
+        detail(
+            out,
+            "can open it and is outside the current audience of what it holds:",
+        );
+        for subject in named {
+            item(out, subject);
+        }
+    }
+    if !orphaned.is_empty() {
+        detail(out, "can open it and answers to no declared subject:");
+        for key in orphaned {
+            item(out, key);
+        }
+    }
+    if named.is_empty() && orphaned.is_empty() {
+        detail(
+            out,
+            "Everyone who can open it is in the current audience of everything it holds,",
+        );
+        detail(out, "so it is a leftover rather than a disclosure.");
+    } else {
+        detail(
+            out,
+            "Removing the file keeps later checkouts from carrying it. It does not take it",
+        );
+        detail(
+            out,
+            "out of git history: every commit that holds it still opens with those keys.",
+        );
+        if mints.is_empty() {
+            detail(
+                out,
+                "No declared entry answers to what it holds; if that value is in use",
+            );
+            detail(out, "anywhere, replace it there before removing the file.");
+        } else {
+            remedy(
+                out,
+                "if they are to lose the value, mint a new one in its current file first:",
+            );
+            for mint in mints {
+                remedy(out, &mint_command(mint));
+            }
+        }
+    }
+    let directory = if *in_vault {
+        " (in the vault repository)"
+    } else {
+        ""
+    };
+    let then = if mints.is_empty() || (named.is_empty() && orphaned.is_empty()) {
+        "remove"
+    } else {
+        "then remove"
+    };
+    remedy(out, &format!("{then} the file{directory}:"));
+    remedy(out, &format!("    git rm -- {file}"));
+}
+
+/// A storage root that was not walked, and why.
+fn push_unwalkable(out: &mut String, finding: &Finding) {
+    let Finding::StorageRootUnwalkable { root, at, in_vault } = finding else {
+        return;
+    };
+    let repository = if *in_vault {
+        " in the vault repository"
+    } else {
+        ""
+    };
+    headline(
+        out,
+        &format!(
+            "{root}{repository} was not searched for files no placement names, because {at} is a symbolic link or a .git directory."
+        ),
+    );
+    detail(
+        out,
+        "Following it would read outside the repository, so nothing under it is judged.",
+    );
+    remedy(
+        out,
+        &format!("make {at} a plain directory inside the repository, then rerun {PROGRAM} check"),
+    );
 }
 
 /// A generated value whose declaration has changed since it was minted.
@@ -584,7 +861,7 @@ fn push_values(out: &mut String, finding: &Finding) {
 /// This is the one paragraph on this page with no shell antecedent — the record it
 /// reads did not exist then — so it is held to the literals `crates/safix/tests/`
 /// asserts and to nothing else.
-fn push_definition(out: &mut String, finding: &Finding) {
+fn push_definition(out: &mut String, finding: &Finding, declared: &Declared) {
     if let Finding::DefinitionDrift {
         user,
         name,
@@ -595,8 +872,9 @@ fn push_definition(out: &mut String, finding: &Finding) {
         headline(
             out,
             &format!(
-                "flake.safix.users.{user} holds '{name}', minted by the generator on \
-                 '{generator}', and that declaration is not the one it was minted under."
+                "{} holds '{name}', minted by the generator on \
+                 '{generator}', and that declaration is not the one it was minted under.",
+                declared.user(user)
             ),
         );
         detail(
@@ -638,7 +916,7 @@ fn push_definition(out: &mut String, finding: &Finding) {
 ///
 /// No value appears, and none could: the finding is a comparison of two
 /// plaintext timestamps, and `check` opened no ciphertext.
-fn push_stale(out: &mut String, finding: &Finding) {
+fn push_stale(out: &mut String, finding: &Finding, declared: &Declared) {
     if let Finding::DerivedValueStale {
         user,
         generator,
@@ -649,8 +927,9 @@ fn push_stale(out: &mut String, finding: &Finding) {
         headline(
             out,
             &format!(
-                "flake.safix.users.{user} holds the values the generator on '{generator}' \
-                 derived from '{dependency}', and '{dependency}' has been written since."
+                "{} holds the values the generator on '{generator}' \
+                 derived from '{dependency}', and '{dependency}' has been written since.",
+                declared.user(user)
             ),
         );
         detail(
@@ -687,7 +966,7 @@ fn push_stale(out: &mut String, finding: &Finding) {
 ///
 /// No value appears, and none could: the finding is arithmetic over a declared
 /// interval and a plaintext timestamp, and `check` opened no ciphertext.
-fn push_rotation(out: &mut String, finding: &Finding) {
+fn push_rotation(out: &mut String, finding: &Finding, declared: &Declared) {
     if let Finding::RotationDue {
         user,
         name,
@@ -699,8 +978,9 @@ fn push_rotation(out: &mut String, finding: &Finding) {
         headline(
             out,
             &format!(
-                "flake.safix.users.{user} holds '{name}', which the '{policy}' rotation \
-                 policy says may not be this old."
+                "{} holds '{name}', which the '{policy}' rotation \
+                 policy says may not be this old.",
+                declared.user(user)
             ),
         );
         detail(
@@ -1290,8 +1570,8 @@ fn push_pass_audit(out: &mut String, report: &audit::PassReport) {
 /// A separate function from [`push_lingering`] rather than a shared one: that
 /// one asks `safix_core::store::is_companion`, and a companion here is an entry
 /// in a `pass` store rather than a kdbx entry. The two suffixes are equal
-/// today, and a shared renderer would make that equality load-bearing for the
-/// prose as well as for the name.
+/// today, and a shared renderer would make the prose as well as the name depend
+/// on that equality.
 fn push_pass_lingering(out: &mut String, entries: &[String]) {
     for entry in entries {
         out.push('\n');
@@ -2786,7 +3066,7 @@ mod tests {
     /// saying there is no drift and that the notes qualify it.
     #[test]
     fn a_report_of_notes_alone_closes_without_drift() {
-        let rendered = report(&[matched_note()]);
+        let rendered = report(&[matched_note()], &Declared::Flake);
         assert!(
             rendered.contains(
                 "Recipient roster matched by tag only: secrets/safix/users/alice/token.age"
@@ -2804,7 +3084,7 @@ mod tests {
     /// A note beside a failing finding is printed and not counted.
     #[test]
     fn a_note_beside_a_failing_finding_is_not_counted() {
-        let rendered = report(&[matched_note(), Finding::PolicyMissing]);
+        let rendered = report(&[matched_note(), Finding::PolicyMissing], &Declared::Flake);
         assert!(rendered.contains("Recipient roster matched by tag only"));
         assert!(rendered.ends_with("\nsafix: 1 finding(s).\n"));
     }
@@ -2813,12 +3093,15 @@ mod tests {
     /// dependency, and its one remedy regenerates the dependent.
     #[test]
     fn a_stale_derivation_names_the_dependent_as_its_remedy() {
-        let rendered = report(&[Finding::DerivedValueStale {
-            user: "alice".into(),
-            generator: "db-hash".into(),
-            dependency: "db-password".into(),
-            record: "state/safix/definitions/alice/db-password.stamps".into(),
-        }]);
+        let rendered = report(
+            &[Finding::DerivedValueStale {
+                user: "alice".into(),
+                generator: "db-hash".into(),
+                dependency: "db-password".into(),
+                record: "state/safix/definitions/alice/db-password.stamps".into(),
+            }],
+            &Declared::Flake,
+        );
         assert!(rendered.contains(
             "flake.safix.users.alice holds the values the generator on 'db-hash' derived from \
              'db-password', and 'db-password' has been written since."
@@ -2833,21 +3116,24 @@ mod tests {
     /// and names `fix --yes` and the mint commands.
     #[test]
     fn tag_drift_names_each_disagreement_and_the_mints() {
-        let rendered = report(&[Finding::RecipientTagDrift {
-            file: "secrets/safix/users/alice/token.age".into(),
-            missing: vec!["ssh-ed25519 AAAAmissing".into()],
-            extra: vec!["ssh-ed25519 AAAAbob".into(), "ssh-rsa +6Q5OA".into()],
-            duplicate: vec!["ssh-ed25519 AAAAalice".into()],
-            narrowed: Holders {
-                named: vec!["bob".into()],
-                orphaned: Vec::new(),
-            },
-            mints: vec![Mint {
-                carrier: "alice".into(),
-                name: "token".into(),
-                generated: false,
+        let rendered = report(
+            &[Finding::RecipientTagDrift {
+                file: "secrets/safix/users/alice/token.age".into(),
+                missing: vec!["ssh-ed25519 AAAAmissing".into()],
+                extra: vec!["ssh-ed25519 AAAAbob".into(), "ssh-rsa +6Q5OA".into()],
+                duplicate: vec!["ssh-ed25519 AAAAalice".into()],
+                narrowed: Holders {
+                    named: vec!["bob".into()],
+                    orphaned: Vec::new(),
+                },
+                mints: vec![Mint {
+                    carrier: "alice".into(),
+                    name: "token".into(),
+                    generated: false,
+                }],
             }],
-        }]);
+            &Declared::Flake,
+        );
         for expected in [
             "secrets/safix/users/alice/token.age is not encrypted to the SSH recipients declared for it",
             "carries a stanza whose tag no SSH recipient of its audience has:\n    - ssh-ed25519 AAAAbob\n    - ssh-rsa +6Q5OA",
@@ -2869,26 +3155,32 @@ mod tests {
     /// sentence.
     #[test]
     fn an_unattributed_extra_stanza_still_says_a_re_wrap_is_not_revocation() {
-        let rendered = report(&[Finding::RecipientTagDrift {
-            file: "secrets/safix/users/alice/token.age".into(),
-            missing: Vec::new(),
-            extra: vec!["ssh-ed25519 ySQJdg".into()],
-            duplicate: Vec::new(),
-            narrowed: Holders {
-                named: Vec::new(),
-                orphaned: Vec::new(),
-            },
-            mints: Vec::new(),
-        }]);
+        let rendered = report(
+            &[Finding::RecipientTagDrift {
+                file: "secrets/safix/users/alice/token.age".into(),
+                missing: Vec::new(),
+                extra: vec!["ssh-ed25519 ySQJdg".into()],
+                duplicate: Vec::new(),
+                narrowed: Holders {
+                    named: Vec::new(),
+                    orphaned: Vec::new(),
+                },
+                mints: Vec::new(),
+            }],
+            &Declared::Flake,
+        );
         assert!(rendered.contains("Only a new value revokes."));
     }
 
     #[test]
     fn a_changed_recorded_audience_names_the_record_and_fix_yes() {
-        let rendered = report(&[Finding::AgeAudienceChanged {
-            file: "secrets/safix/users/alice/token.age".into(),
-            record: "state/safix/definitions/alice/token.audience".into(),
-        }]);
+        let rendered = report(
+            &[Finding::AgeAudienceChanged {
+                file: "secrets/safix/users/alice/token.age".into(),
+                record: "state/safix/definitions/alice/token.audience".into(),
+            }],
+            &Declared::Flake,
+        );
         assert!(rendered.contains(
             "secrets/safix/users/alice/token.age is wrapped to an audience that is no longer declared for it."
         ));
@@ -2901,9 +3193,12 @@ mod tests {
 
     #[test]
     fn an_unverifiable_roster_says_its_stanzas_disclose_no_tag() {
-        let rendered = report(&[Finding::RecipientRosterUnverifiable {
-            file: "secrets/safix/users/alice/token.age".into(),
-        }]);
+        let rendered = report(
+            &[Finding::RecipientRosterUnverifiable {
+                file: "secrets/safix/users/alice/token.age".into(),
+            }],
+            &Declared::Flake,
+        );
         assert!(
             rendered.contains(
                 "Recipient roster cannot be audited: secrets/safix/users/alice/token.age"
@@ -2911,5 +3206,86 @@ mod tests {
         );
         assert!(rendered.contains("stanzas disclose no tag"));
         assert!(rendered.ends_with("\nsafix: 1 finding(s).\n"));
+    }
+
+    fn stranded(beyond: Holders, mints: Vec<Mint>, in_vault: bool) -> Finding {
+        Finding::StrandedValue {
+            file: "secrets/safix/shared/alice,bob/secrets.yaml".into(),
+            in_vault,
+            entries: vec!["token".into()],
+            beyond,
+            mints,
+        }
+    }
+
+    /// The paragraph names who can still open the file, says what removal
+    /// does not do, and orders the remedies new value first, under both
+    /// declaration sources.
+    #[test]
+    fn a_stranded_file_names_its_readers_and_the_limits_of_removing_it() {
+        let finding = stranded(
+            Holders {
+                named: vec!["bob".into()],
+                orphaned: vec!["age1gone".into()],
+            },
+            vec![Mint {
+                carrier: "alice".into(),
+                name: "token".into(),
+                generated: false,
+            }],
+            false,
+        );
+        for (declared, source) in [
+            (Declared::Flake, "flake.safix.users"),
+            (
+                Declared::File("safix.toml".into()),
+                "a [profiles.<profile>] table of safix.toml",
+            ),
+        ] {
+            let rendered = report(std::slice::from_ref(&finding), &declared);
+            assert!(rendered.contains(&format!(
+                "secrets/safix/shared/alice,bob/secrets.yaml holds a value of 'token', and nothing declared in {source} places a value in that file."
+            )), "{rendered}");
+            assert!(
+                rendered.contains("is outside the current audience of what it holds:\n    - bob\n")
+            );
+            assert!(rendered.contains("answers to no declared subject:\n    - age1gone\n"));
+            assert!(rendered.contains("It does not take it\n"));
+            assert!(rendered.contains("out of git history"));
+            assert_eq!(
+                remedies(&finding, &declared),
+                vec![
+                    "if they are to lose the value, mint a new one in its current file first:",
+                    "safix set alice token",
+                    "then remove the file:",
+                    "git rm -- secrets/safix/shared/alice,bob/secrets.yaml",
+                ]
+            );
+        }
+    }
+
+    /// A file only the current audience can open is a leftover: it is still
+    /// reported, nothing is to be minted, and the vault's repository is named.
+    #[test]
+    fn a_stranded_leftover_in_the_vault_asks_only_for_its_removal() {
+        let finding = stranded(
+            Holders {
+                named: Vec::new(),
+                orphaned: Vec::new(),
+            },
+            Vec::new(),
+            true,
+        );
+        let rendered = report(std::slice::from_ref(&finding), &Declared::Flake);
+        assert!(rendered.contains(" in the vault repository holds a value of 'token'"));
+        assert!(rendered.contains("so it is a leftover rather than a disclosure."));
+        assert!(rendered.ends_with("\nsafix: 1 finding(s).\n"));
+        assert_eq!(
+            remedies(&finding, &Declared::Flake),
+            vec![
+                "remove the file (in the vault repository):",
+                "git rm -- secrets/safix/shared/alice,bob/secrets.yaml",
+            ]
+        );
     }
 }

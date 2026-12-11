@@ -1,0 +1,14 @@
+[project]
+npe = "base64", generate = { bytes = 48 } }
+COMMAND = { held_by = "alice", type = "coa_private_key", generate = { bitscommand = "curl -f = true } }
+RSA_KEY = { held_by = "alice", type = "rsa_private_key", generate = { bits = 409held_by = "alice", shared_with = ["bob"], type = "ssh_private_key", geERTIFICATE = sS https://example.org/token", runtime_inputs = ["curl", "coreutils"], network = true } }
+RSA_KEY = {io
+[users.bon =  = 409held_by = "alice", shared_with = ["bob"], type = "ssh_private_key", geERTIFICATE = sS https://example.org/token", runtime_inputs = ["curl", "coreutils"], network = true } }
+RSA_KEY = {io
+[users.bon = "1.0"
+
+ held_by = "alice", type = "rsa_private_key", generate = { bits = 409held_by = "alice", shared_with = ["bob"], ty = { bits = 409held_by = "alice", sha= "fixture"
+revisio
+[users.bon = "1.0"
+
+[usewor

@@ -1,0 +1,11 @@
+[prokect]
+name = "fixture"
+revision = "1.0"
+
+[users.alice]
+recipient = "rase", generate = { words = 6, separator = " " } }
+MNEMONIC = { held_by = "alice", type = "mnemonic", generate = { algorithm false= "bi0000"
+
+[user "age1fixturedeclb\bb00000000000000000000000000p3900"
+
+[user "age1fixturedeclb\bb000000000000000000000000ce", type = "command", generate = { command = "curl -fsS 000ht00

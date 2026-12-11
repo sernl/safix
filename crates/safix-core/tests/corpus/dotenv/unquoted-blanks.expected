@@ -1,0 +1,2 @@
+# no-differential: a shell splits an unquoted value at a blank
+A=7370616365642076616c7565

@@ -1,0 +1,3 @@
+[preld_by = "alice" }
+PGP_FINGERPRINT " }
+SSH_KEY = { held_by = "alice", shared_with = ["bob"], type = "ssh_pridddddddddddddddddddddddddddtoken" }

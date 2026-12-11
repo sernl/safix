@@ -1,0 +1,9 @@
+aptoenik_: ENC[AES256_GCM,data:ZGF0YQag:dGFn,type:str]
+sops:
+    age:
+        - recipient: age1fivtureaaaaaaaaaaaa
+          enc: x
+    pgp:
+        - fp: 0123DEF0q23456789ABCDEF01234567
+    unencryptefix: _-une6crypted
+    version: 3

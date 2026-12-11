@@ -20,6 +20,20 @@ let
     { cfg, resolved }:
     "safix: this system has ${toString (builtins.length (builtins.attrNames resolved))} secrets but no configured or derivable decryption identity. Set safix.identity.keyFile, safix.identity.sshKeyPaths or safix.identity.gnupgHome, or enable host key derivation.";
   installerPackageMessage = "safix: safix.installer.package is unset and pkgs.safix does not exist. Set the package explicitly; under cross compilation also set validationPackage.";
+  # launchd has no reload verb, so on darwin a reload hook is refused by name
+  # at either scope rather than accepted and dropped.
+  darwinReloadRefusals =
+    cfg:
+    map
+      (
+        name:
+        "safix: '${name}' names reloadUnits, which launchd has no verb for. Name the job's label in restartUnits instead, or deliver the signal the program expects from a script of your own."
+      )
+      (
+        map (e: e.name) (
+          lib.filter (e: e.reloadUnits != [ ]) (builtins.attrValues cfg.secrets ++ templateManifests cfg)
+        )
+      );
   sopsFileMissingMessage =
     { name, file }:
     "safix: cannot find '${toString file}', the ciphertext file of resolved entry '${name}'";
@@ -57,12 +71,12 @@ let
     restartUnits = mkOption {
       type = types.listOf types.str;
       default = [ ];
-      description = "Units restarted when the installed value changes; user installations use systemctl --user.";
+      description = "Units restarted when the installed value changes. On linux these are systemd units, through systemctl --user at home scope; on darwin they are launchd labels, restarted with launchctl kickstart -k in the system domain, or the user's gui domain at home scope.";
     };
     reloadUnits = mkOption {
       type = types.listOf types.str;
       default = [ ];
-      description = "Units reloaded when the installed value changes; user installations use systemctl --user.";
+      description = "Units reloaded when the installed value changes; user installations use systemctl --user. Refused at evaluation on darwin, where launchd has no reload verb.";
     };
   };
   secretEntryType =
@@ -105,7 +119,7 @@ let
           neededForUsers = mkOption {
             type = types.bool;
             default = false;
-            description = "Install before user creation in an independent root-only store. Unsupported at home scope.";
+            description = "Install before user creation in an independent root-only store. Unsupported at home scope, and refused on nix-darwin, which sets no user password from a file.";
           };
         };
       }
@@ -436,6 +450,23 @@ let
       unset safixIdentityFailed
     '';
 
+  # The claim secretspec discovers the provider endpoint through, written by
+  # the binary itself so the variable list it names is the one the endpoint
+  # reads. `exec -a` sets the path the claim names: the stable profile path a
+  # switch keeps, not the store path it replaces.
+  secretspecClaim =
+    {
+      pkgs,
+      package,
+      executable,
+    }:
+    pkgs.runCommand "safix-secretspec-claim.json" { } ''
+      export HOME="$TMPDIR" XDG_CONFIG_HOME="$TMPDIR/config"
+      (exec -a ${lib.escapeShellArg executable} ${package}/bin/safix provider register)
+      claim=$(find "$TMPDIR" -name safix.secretspec.json -print -quit)
+      cp "$claim" "$out"
+    '';
+
   installerOptions = { cfg, pkgs }: {
     package = mkOption {
       type = types.package;
@@ -547,6 +578,10 @@ let
       templates,
       sshKeyPaths,
       early ? false,
+      # The store type the manifest declares. The NixOS installer reads its
+      # own option; the nix-darwin module, whose store is always a tmpfs and
+      # which declares no such option, states it.
+      useTmpfs ? (scope == "system" && cfg.installer.useTmpfs),
     }:
     let
       errors = deploymentErrors cfg;
@@ -583,7 +618,7 @@ let
             keepGenerations = cfg.installer.keepGenerations;
             ageKeyFile = if cfg.identity.keyFile == null then null else toString cfg.identity.keyFile;
             ageSshKeyPaths = sshKeyPaths;
-            useTmpfs = if scope == "system" then cfg.installer.useTmpfs else false;
+            inherit useTmpfs;
             userMode = scope != "system";
             logging = {
               keyImport = builtins.elem "keyImport" cfg.installer.log;
@@ -626,9 +661,11 @@ in
     deploymentErrors
     identityPreflight
     installerOptions
+    secretspecClaim
     toolEnvironment
     exportEnvironment
     makeManifest
     privatePath
+    darwinReloadRefusals
     ;
 }

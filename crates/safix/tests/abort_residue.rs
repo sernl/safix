@@ -28,7 +28,10 @@
 
 mod harness;
 
-use harness::{ALICE_FILE, Fixture, SHARED_FILE, real_sops, shim};
+use harness::{
+    ALICE_FILE, Addressee, Fixture, SHARED_FILE, descendants, process_name, real_sops, shim,
+};
+use rustix::process::Signal;
 
 /// The directory the shared file would need, which no run before this one has
 /// made.
@@ -45,7 +48,14 @@ fn a_signal_at_the_value_prompt_leaves_the_repository_as_it_found_it() {
     let fixture = Fixture::new();
     let before = fixture.head();
 
-    let run = fixture.interrupt_after("2", "INT", &["set", "alice", "wifi-psk"], "", &[]);
+    let run = fixture.interrupt_when(
+        &|pid| fixture.waiting_with_a_candidate(pid),
+        Signal::INT,
+        Addressee::Group,
+        &["set", "alice", "wifi-psk"],
+        "",
+        &[],
+    );
 
     assert_eq!(
         run.code,
@@ -70,9 +80,10 @@ fn a_signal_at_the_confirmation_leaves_no_trace_of_the_value_already_typed() {
     let fixture = Fixture::new();
     let before = fixture.head();
 
-    let run = fixture.interrupt_after(
-        "2",
-        "INT",
+    let run = fixture.interrupt_when(
+        &|pid| fixture.waiting_with_a_candidate(pid),
+        Signal::INT,
+        Addressee::Group,
         &["set", "alice", "wifi-psk"],
         "CANARY-typed-once\n",
         &[],
@@ -95,10 +106,58 @@ fn a_termination_is_answered_the_same_way_and_exits_143() {
     let fixture = Fixture::new();
     let before = fixture.head();
 
-    let run = fixture.interrupt_after("2", "TERM", &["set", "alice", "wifi-psk"], "", &[]);
+    let run = fixture.interrupt_when(
+        &|pid| fixture.waiting_with_a_candidate(pid),
+        Signal::TERM,
+        Addressee::Group,
+        &["set", "alice", "wifi-psk"],
+        "",
+        &[],
+    );
 
     assert_eq!(run.code, Some(143), "a terminated run exits 143");
     assert_pristine(&fixture, &before, "CANARY-never-typed");
+}
+
+/// A keyboard interrupt while sops is creating the file is an interruption, not
+/// a sops failure.
+///
+/// A terminal delivers `SIGINT` to the whole foreground group, so sops dies of
+/// it at the same instant the runtime is signalled. The runtime's own thread
+/// then finds a child that failed, and the handler thread is told of the
+/// signal on its own schedule; whichever reaches its exit first decides
+/// whether the operator sees their Ctrl-C answered with 130 or a sops failure
+/// answered with 1.
+#[test]
+fn a_keyboard_interrupt_while_sops_creates_the_file_is_an_interruption() {
+    let fixture = Fixture::new();
+    let before = fixture.head();
+
+    let run = fixture.interrupt_when(
+        &|pid| {
+            descendants(pid)
+                .into_iter()
+                .any(|child| process_name(child) == "sops")
+        },
+        Signal::INT,
+        Addressee::Group,
+        &["set", "alice", "wifi-psk"],
+        "",
+        &[],
+    );
+
+    assert_eq!(
+        run.code,
+        Some(130),
+        "an interrupted run exits 130; stderr: {}",
+        run.stderr
+    );
+    run.silent_about("sops could not create");
+    assert_pristine(&fixture, &before, "CANARY-never-typed");
+    assert!(
+        !fixture.exists(SHARED_DIR),
+        "the directory the run made for the file it did not write survived it"
+    );
 }
 
 /// `SIGINT` while sops holds the candidate document open.
@@ -217,13 +276,14 @@ fn assert_pristine(fixture: &Fixture, before: &str, value: &str) {
 ///
 /// The script sleeps so the signal has somewhere to land, and writes its output
 /// first so the root is populated when it does — a sweep that skipped a
-/// non-empty directory would pass over exactly the case this exists for.
+/// non-empty directory would pass over exactly the case this exists for. The
+/// signal is sent once that output is seen in the staging root.
 ///
 /// Both signals, because they take different paths out: `SIGINT` exits 130 and
 /// `SIGTERM` exits 143, and the sweep is what they share.
 #[test]
 fn a_signal_during_a_generator_leaves_no_staging_root() {
-    for (signal, status) in [("INT", 130), ("TERM", 143)] {
+    for (signal, name, status) in [(Signal::INT, "INT", 130), (Signal::TERM, "TERM", 143)] {
         let mut fixture = Fixture::new();
         let before = fixture.head();
 
@@ -241,25 +301,69 @@ fn a_signal_during_a_generator_leaves_no_staging_root() {
             }),
         );
 
-        let run = fixture.interrupt_after("2", signal, &["generate", "alice", "slow"], "", &[]);
+        let run = fixture.interrupt_when(
+            &|_| fixture.holds_staged("CANARY-mid-generation"),
+            signal,
+            Addressee::Group,
+            &["generate", "alice", "slow"],
+            "",
+            &[],
+        );
 
         assert_eq!(
             run.code,
             Some(status),
-            "a generator interrupted by SIG{signal} exited {:?}\n{}",
+            "a generator interrupted by SIG{name} exited {:?}\n{}",
             run.code,
             run.combined()
         );
         assert_eq!(
             fixture.head(),
             before,
-            "a generator interrupted by SIG{signal} committed"
+            "a generator interrupted by SIG{name} committed"
         );
         assert!(
             fixture.staging_roots().is_empty(),
-            "a generator interrupted by SIG{signal} left a staging root"
+            "a generator interrupted by SIG{name} left a staging root"
         );
         assert_pristine(&fixture, &before, "CANARY-mid-generation");
+    }
+}
+
+/// `SIGHUP`, from a terminal that went away, and `SIGQUIT`, from `^\`, take
+/// the same sweep and exit as a shell reports them. A caught `SIGQUIT` writes
+/// no core image of a process that may hold plaintext.
+///
+/// Drill: removing `SIGQUIT` from the signals `abort::catch_signals` catches
+/// turns this test red: the run dies by the signal and leaves its candidate
+/// document in the working tree.
+#[test]
+fn a_hangup_and_a_quit_leave_the_repository_as_they_found_it() {
+    for (signal, name, status) in [(Signal::HUP, "HUP", 129), (Signal::QUIT, "QUIT", 131)] {
+        let fixture = Fixture::new();
+        let before = fixture.head();
+        let run = fixture.interrupt_when(
+            &|pid| fixture.waiting_with_a_candidate(pid),
+            signal,
+            Addressee::Group,
+            &["set", "alice", "wifi-psk"],
+            "",
+            &[],
+        );
+        assert_eq!(
+            run.code,
+            Some(status),
+            "a run interrupted by SIG{name} exited {:?}\n{}",
+            run.code,
+            run.combined()
+        );
+        let cores: Vec<_> = std::fs::read_dir(&fixture.repo)
+            .unwrap()
+            .flatten()
+            .filter(|entry| entry.file_name().to_string_lossy().starts_with("core"))
+            .collect();
+        assert!(cores.is_empty(), "SIG{name} left a core image");
+        assert_pristine(&fixture, &before, "CANARY-never-typed");
     }
 }
 
@@ -273,10 +377,12 @@ fn a_signal_during_a_generator_leaves_no_staging_root() {
 ///
 /// Making that observable takes two things the earlier drill did not have.
 ///
-/// The signal goes to the command alone rather than to its process group. Under
-/// `timeout` the script dies at the same instant the runtime is signalled, so
-/// there is no window in which a child of the runtime is still running — which
-/// is exactly the window under test.
+/// The signal goes to the command alone rather than to its process group.
+/// Signalled as a group, the script dies at the same instant the runtime does,
+/// so there is no window in which a child of the runtime is still running —
+/// which is exactly the window under test. It is sent once the script's output
+/// is seen in the staging root, so the script is inside its pause when it
+/// lands.
 ///
 /// And the assertion is inside the window rather than after it. Both the fixed
 /// and the broken runtime exit 130 here, because the handler thread exits with
@@ -327,10 +433,12 @@ fn a_signal_during_a_generator_does_not_sweep_the_root_the_script_is_using() {
         }),
     );
 
-    let run = fixture.interrupt_command_after(
-        std::time::Duration::from_millis(700),
-        rustix::process::Signal::INT,
+    let run = fixture.interrupt_when(
+        &|_| fixture.holds_staged("CANARY-mid-generation"),
+        Signal::INT,
+        Addressee::Command,
         &["generate", "alice", "slow"],
+        "",
         &[],
     );
 
@@ -355,7 +463,7 @@ fn a_signal_during_a_generator_does_not_sweep_the_root_the_script_is_using() {
 /// A generator interrupted while sops holds its candidate open leaves no
 /// definition record.
 ///
-/// The window task 1.4 of `settle-clan-vars-parity` names, and the only one in
+/// The window after the script has run and before the rename, the only one in
 /// which the claim is not vacuous. Every window above it stops before the values
 /// exist, so no record was ever due; here the script has run, the values are in
 /// memory, the candidate document is staged, and the run is one rename away from
@@ -418,7 +526,10 @@ fn a_generator_interrupted_during_encryption_leaves_no_definition_record() {
 /// the candidate — so there is no in-window observable of the kind the test
 /// above uses, and both readings exit 130. What it holds is that the run says
 /// nothing about a rejection, over the window that the quiescence lock the test
-/// above proves is what keeps the run's own thread the one that answers.
+/// above proves is what keeps the run's own thread the one that answers. The
+/// signal is sent once the validation's `sleep` is seen running, so it lands
+/// inside the judgement rather than before it, where the claim would hold for
+/// a run that never judged anything.
 #[test]
 fn a_signal_during_a_validation_is_not_reported_as_a_rejection() {
     let mut fixture = Fixture::new();
@@ -438,10 +549,16 @@ fn a_signal_during_a_validation_is_not_reported_as_a_rejection() {
         }),
     );
 
-    let run = fixture.interrupt_command_after(
-        std::time::Duration::from_millis(700),
-        rustix::process::Signal::TERM,
+    let run = fixture.interrupt_when(
+        &|pid| {
+            descendants(pid)
+                .into_iter()
+                .any(|child| process_name(child) == "sleep")
+        },
+        Signal::TERM,
+        Addressee::Command,
         &["generate", "alice", "judged"],
+        "",
         &[],
     );
 

@@ -27,9 +27,9 @@
 # directory.
 #
 # And whether a record round-trips through the store's own command. The layout
-# is safix's own (design D2) and its properties are byte-level ones, which is
-# what `crates/safix-core/src/pass.rs`'s own unit tests and `safix-pass-cli`
-# assert; nothing about a body's bytes is visible at evaluation.
+# is safix's own and its properties are byte-level ones, which is what
+# `crates/safix-core/src/pass.rs`'s own unit tests and `safix-pass-cli` assert;
+# nothing about a body's bytes is visible at evaluation.
 #
 # ── severity: proven by perturbation, one drill per claim ──
 # Dropping `unresolvableSafixSide` from the list `violationsOf` returns empties

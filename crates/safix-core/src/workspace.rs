@@ -12,15 +12,19 @@
 //! operator's terminal, and the flake's evaluation cache makes the later calls
 //! cheap.
 
+use crate::declared::Declared;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 
+use serde::de::DeserializeOwned;
+
+use crate::declaration_file::{self, DEFAULT_PROFILE, Projection, Resolver};
 use crate::error::{Error, Result};
 use crate::git::Git;
 use crate::model::{
-    Audiences, Bitwarden, Bridge, Delegation, GeneratorPlan, GovernedFiles, Keepassxc, OnePassword,
-    Pass, Placement, Placements, Recipients, RotationPolicies, Subjects,
+    Audiences, Bitwarden, Bridge, Contract, Delegation, GeneratorPlan, GovernedFiles, Keepassxc,
+    OnePassword, Pass, Placement, Placements, Recipients, RotationPolicies, Subjects,
 };
 use crate::nix::{Attribute, Nix};
 use crate::sops::Sops;
@@ -47,10 +51,34 @@ pub struct Workspace {
     subjects: OnceLock<Subjects>,
     rotation: OnceLock<RotationPolicies>,
     vault_creation_rules_text: OnceLock<Option<String>>,
+    source: DeclarationSource,
+    profile: Option<String>,
+    projection: OnceLock<Projection>,
+    contract: OnceLock<Contract>,
+}
+
+/// Where a run's declarations come from, and so which resolver answers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DeclarationSource {
+    /// The flake at the repository root, evaluated by nix.
+    Flake {
+        /// The repository root the flake is.
+        root: PathBuf,
+    },
+    /// A plain nix file `--entry` or `SAFIX_ENTRY` named, evaluated by nix.
+    NixEntry {
+        /// The file, as named.
+        path: PathBuf,
+    },
+    /// A `safix.toml`, resolved by the resolver built into this crate.
+    DeclarationFile {
+        /// The file, as named or found.
+        path: PathBuf,
+    },
 }
 
 /// The scratch rules file's name, chosen to read unmistakably as generated
-/// and disposable rather than as a second `.sops.yaml` — design V10.
+/// and disposable rather than as a second `.sops.yaml`.
 pub const VAULT_RULES_FILE: &str = ".sops-vault-rules.yaml";
 
 impl Workspace {
@@ -69,9 +97,9 @@ impl Workspace {
     ///
     /// [`Workspace::discover`] is the environment-only form this specializes;
     /// this exists so that the command can apply `--entry`'s precedence over
-    /// `SAFIX_ENTRY` before building the `Nix` root discovery reads through —
-    /// see D8 in `support-plain-nix-consumers`'s design: `--entry` changes only
-    /// how declarations are evaluated, never where a run stages or commits.
+    /// `SAFIX_ENTRY` before building the `Nix` root discovery reads through:
+    /// `--entry` changes only how declarations are evaluated, never where a run
+    /// stages or commits.
     ///
     /// # Errors
     ///
@@ -79,20 +107,233 @@ impl Workspace {
     pub fn discover_with(nix: Nix) -> Result<Self> {
         let git = Git::from_environment();
         let root = git.repository_root()?;
-        let vault_root = resolve_vault_root(&git, &nix, &root)?;
-        Ok(Self::at(
-            root,
-            vault_root,
-            git,
-            nix,
-            Sops::from_environment(),
-        ))
+        let source = declaration_source(&nix, &root)?;
+        let vault_root = if matches!(source, DeclarationSource::DeclarationFile { .. }) {
+            root.clone()
+        } else {
+            resolve_vault_root(&git, &nix, &root)?
+        };
+        let profile = std::env::var("SAFIX_PROFILE")
+            .ok()
+            .filter(|profile| !profile.is_empty());
+        Ok(
+            Self::at(root, vault_root, git, nix, Sops::from_environment())
+                .with_source(source)
+                .with_profile(profile),
+        )
+    }
+
+    /// The same workspace, reading its declarations from `source`.
+    #[must_use]
+    pub fn with_source(mut self, source: DeclarationSource) -> Self {
+        self.source = source;
+        self
+    }
+
+    /// The same workspace, with a profile selected, or the default profile
+    /// when `profile` is `None`. `--profile` is applied through this after
+    /// discovery has read `SAFIX_PROFILE`, so the flag wins.
+    #[must_use]
+    pub fn with_profile(mut self, profile: Option<String>) -> Self {
+        if profile.is_some() {
+            self.profile = profile;
+        }
+        self
+    }
+
+    /// Where this run's declarations come from.
+    #[must_use]
+    pub fn declaration_source(&self) -> &DeclarationSource {
+        &self.source
+    }
+
+    /// Where the declarations are written, as a message names it: the
+    /// declaration file by its path relative to the repository root, or the
+    /// `flake.safix` namespace.
+    #[must_use]
+    pub fn declared(&self) -> Declared {
+        match &self.source {
+            DeclarationSource::DeclarationFile { path } => Declared::File(
+                path.strip_prefix(&self.root)
+                    .unwrap_or(path)
+                    .display()
+                    .to_string(),
+            ),
+            DeclarationSource::Flake { .. } | DeclarationSource::NixEntry { .. } => Declared::Flake,
+        }
+    }
+
+    /// Whether the declarations are a declaration file resolved without nix.
+    #[must_use]
+    pub fn resolved_without_nix(&self) -> bool {
+        matches!(self.source, DeclarationSource::DeclarationFile { .. })
+    }
+
+    /// Refuse a verb that edits nix declarations when there are none to edit.
+    ///
+    /// Called by such a verb before it reads or writes anything, so a refusal
+    /// leaves the tree as it found it. `remedy` is what to write in
+    /// `safix.toml` instead, starting with its own separator, or empty.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::NeedsNix`] under a declaration file.
+    pub fn require_nix(
+        &self,
+        verb: &'static str,
+        reason: &'static str,
+        remedy: String,
+    ) -> Result<()> {
+        if self.resolved_without_nix() {
+            return Err(Error::NeedsNix {
+                verb,
+                reason,
+                remedy,
+            });
+        }
+        Ok(())
+    }
+
+    /// The selected profile: `--profile`, else `SAFIX_PROFILE`, else
+    /// `default`.
+    #[must_use]
+    pub fn profile(&self) -> &str {
+        self.profile.as_deref().unwrap_or(DEFAULT_PROFILE)
+    }
+
+    /// Whether a profile was selected explicitly rather than defaulted.
+    #[must_use]
+    pub fn profile_selected(&self) -> bool {
+        self.profile.is_some()
+    }
+
+    /// Refuse a selected profile the declarations do not declare.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::UnknownProfile`], or whatever reading the contract refuses.
+    pub fn require_profile(&self) -> Result<()> {
+        let Some(profile) = &self.profile else {
+            return Ok(());
+        };
+        let contract = self.contract()?;
+        if contract.profiles.contains_key(profile) {
+            return Ok(());
+        }
+        Err(Error::UnknownProfile {
+            profile: profile.clone(),
+            declared: contract.profiles().map(str::to_owned).collect(),
+        })
+    }
+
+    /// What each declaration promises its consumer, per profile.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::NixEvalFailed`] or [`Error::NixSchemaMismatch`] from nix, or a
+    /// declaration-file refusal from the resolver built in.
+    pub fn contract(&self) -> Result<&Contract> {
+        cached(&self.contract, || self.eval(Attribute::Contract))
+    }
+
+    /// How strictly the repository requires a reason before a value is
+    /// revealed, as the declarations state it.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::NixEvalFailed`] or [`Error::NixSchemaMismatch`] from nix, or a
+    /// declaration-file refusal from the resolver built in.
+    pub fn require_reason(&self) -> Result<crate::access::Level> {
+        self.eval(Attribute::RequireReason)
+    }
+
+    /// The placement name `name` is stored under in the selected profile.
+    ///
+    /// The name itself in the default profile and for an entry the selected
+    /// profile does not declare, so a name a declaration file does not reach
+    /// resolves exactly as it always has.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::UnknownProfile`], or whatever reading the contract refuses.
+    pub fn placement_name(&self, name: &str) -> Result<String> {
+        if self.profile() == DEFAULT_PROFILE {
+            return Ok(name.to_owned());
+        }
+        self.require_profile()?;
+        Ok(self
+            .contract()?
+            .entry(self.profile(), name)
+            .and_then(|entry| entry.placement.clone())
+            .unwrap_or_else(|| name.to_owned()))
+    }
+
+    /// [`Workspace::resolve`], with `name` read in the selected profile.
+    ///
+    /// # Errors
+    ///
+    /// Every refusal of [`Workspace::resolve`] and of
+    /// [`Workspace::placement_name`].
+    pub fn resolve_in_profile(&self, user: &str, name: &str) -> Result<&Placement> {
+        let placement = self.placement_name(name)?;
+        self.resolve(user, &placement)
+    }
+
+    /// The projection of the declaration file, resolved once.
+    fn projection(&self) -> Result<&Projection> {
+        cached(&self.projection, || {
+            let DeclarationSource::DeclarationFile { path } = &self.source else {
+                return Err(Error::NeedsNix {
+                    verb: "resolve",
+                    reason: "these declarations are evaluated by nix",
+                    remedy: String::new(),
+                });
+            };
+            declaration_file::resolve(&declaration_file::load(path, &self.root)?)
+        })
+    }
+
+    /// One attribute, from whichever resolver this run's declarations need.
+    fn eval<T: DeserializeOwned>(&self, attribute: Attribute) -> Result<T> {
+        if self.resolved_without_nix() {
+            serde_json::from_value(self.projection()?.json(attribute)).map_err(|cause| {
+                Error::NixSchemaMismatch {
+                    attribute: attribute.declared_as(),
+                    cause: cause.to_string(),
+                }
+            })
+        } else {
+            self.nix.eval_json(&self.root, attribute)
+        }
+    }
+
+    /// Write the recipient policy to `destination`, creating it first.
+    ///
+    /// The file is left behind when the evaluation fails, as
+    /// [`Nix::eval_raw_to`] leaves it; the caller renames it into place on
+    /// success.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::FileUnwritable`], or whatever the resolver refuses.
+    pub fn write_policy_to(&self, destination: &Path) -> Result<()> {
+        if self.resolved_without_nix() {
+            let text = self.projection()?.policy_text();
+            std::fs::write(destination, text).map_err(|cause| Error::FileUnwritable {
+                path: destination.display().to_string(),
+                cause,
+            })
+        } else {
+            self.nix
+                .eval_raw_to(&self.root, Attribute::PolicyText, destination)
+        }
     }
 
     /// A workspace at a named root, with drivers given rather than discovered.
     #[must_use]
     pub fn at(root: PathBuf, vault_root: PathBuf, git: Git, nix: Nix, sops: Sops) -> Self {
         Self {
+            source: DeclarationSource::Flake { root: root.clone() },
             root,
             vault_root,
             nix,
@@ -112,6 +353,9 @@ impl Workspace {
             subjects: OnceLock::new(),
             rotation: OnceLock::new(),
             vault_creation_rules_text: OnceLock::new(),
+            profile: None,
+            projection: OnceLock::new(),
+            contract: OnceLock::new(),
         }
     }
 
@@ -139,10 +383,19 @@ impl Workspace {
         &self.nix
     }
 
-    /// The absolute path of a repository-relative one.
-    #[must_use]
-    pub fn absolute(&self, relative: &str) -> PathBuf {
-        self.root.join(relative)
+    /// The absolute path of a repository-relative one, after walking it.
+    ///
+    /// Every component is read with `symlink_metadata` from the repository
+    /// root down, so no link is followed to find out; the first missing one
+    /// ends the walk, since a writer creates what is below it.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::StoragePathUnwalkable`] when a component is a symbolic link,
+    /// is named `.git`, or is not a plain name, and [`Error::FileUnreadable`]
+    /// when one cannot be read.
+    pub fn absolute(&self, relative: &str) -> Result<PathBuf> {
+        beneath(&self.root, relative, false)
     }
 
     /// The vault repository root, which equals [`Workspace::root`] when no
@@ -152,10 +405,24 @@ impl Workspace {
         &self.vault_root
     }
 
-    /// The absolute path of a vault-relative one.
-    #[must_use]
-    pub fn vault_absolute(&self, relative: &str) -> PathBuf {
-        self.vault_root.join(relative)
+    /// The absolute path of a vault-relative one, walked as
+    /// [`Workspace::absolute`] walks a repository-relative one.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Workspace::absolute`].
+    pub fn vault_absolute(&self, relative: &str) -> Result<PathBuf> {
+        beneath(&self.vault_root, relative, self.vault_root != self.root)
+    }
+
+    /// Whether a vault-relative file exists, answered after the walk
+    /// [`Workspace::vault_absolute`] makes.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Workspace::absolute`].
+    pub fn vault_exists(&self, relative: &str) -> Result<bool> {
+        Ok(self.vault_absolute(relative)?.exists())
     }
 
     /// `user -> name -> placement`.
@@ -164,9 +431,7 @@ impl Workspace {
     ///
     /// [`Error::NixEvalFailed`] or [`Error::NixSchemaMismatch`].
     pub fn placements(&self) -> Result<&Placements> {
-        cached(&self.placements, || {
-            self.nix.eval_json(&self.root, Attribute::Placements)
-        })
+        cached(&self.placements, || self.eval(Attribute::Placements))
     }
 
     /// `file -> who can open it`.
@@ -175,9 +440,7 @@ impl Workspace {
     ///
     /// [`Error::NixEvalFailed`] or [`Error::NixSchemaMismatch`].
     pub fn audiences(&self) -> Result<&Audiences> {
-        cached(&self.audiences, || {
-            self.nix.eval_json(&self.root, Attribute::Audiences)
-        })
+        cached(&self.audiences, || self.eval(Attribute::Audiences))
     }
 
     /// `policy -> { every_seconds }`, every declared rotation policy.
@@ -186,9 +449,7 @@ impl Workspace {
     ///
     /// [`Error::NixEvalFailed`] or [`Error::NixSchemaMismatch`].
     pub fn rotation_policies(&self) -> Result<&RotationPolicies> {
-        cached(&self.rotation, || {
-            self.nix.eval_json(&self.root, Attribute::Rotation)
-        })
+        cached(&self.rotation, || self.eval(Attribute::Rotation))
     }
 
     /// Which files the recipient policy governs.
@@ -197,9 +458,7 @@ impl Workspace {
     ///
     /// [`Error::NixEvalFailed`] or [`Error::NixSchemaMismatch`].
     pub fn governed_files(&self) -> Result<&GovernedFiles> {
-        cached(&self.governed_files, || {
-            self.nix.eval_json(&self.root, Attribute::GovernedFiles)
-        })
+        cached(&self.governed_files, || self.eval(Attribute::GovernedFiles))
     }
 
     /// `user -> every age key that user can open a file with`.
@@ -208,9 +467,7 @@ impl Workspace {
     ///
     /// [`Error::NixEvalFailed`] or [`Error::NixSchemaMismatch`].
     pub fn recipients(&self) -> Result<&Recipients> {
-        cached(&self.recipients, || {
-            self.nix.eval_json(&self.root, Attribute::Recipients)
-        })
+        cached(&self.recipients, || self.eval(Attribute::Recipients))
     }
 
     /// Who may scaffold for whom, and over which groups.
@@ -219,9 +476,7 @@ impl Workspace {
     ///
     /// [`Error::NixEvalFailed`] or [`Error::NixSchemaMismatch`].
     pub fn delegation(&self) -> Result<&Delegation> {
-        cached(&self.delegation, || {
-            self.nix.eval_json(&self.root, Attribute::Delegation)
-        })
+        cached(&self.delegation, || self.eval(Attribute::Delegation))
     }
 
     /// `user -> what may run, in which order, reading and writing what`.
@@ -230,9 +485,7 @@ impl Workspace {
     ///
     /// [`Error::NixEvalFailed`] or [`Error::NixSchemaMismatch`].
     pub fn generator_plan(&self) -> Result<&GeneratorPlan> {
-        cached(&self.generator_plan, || {
-            self.nix.eval_json(&self.root, Attribute::GeneratorPlan)
-        })
+        cached(&self.generator_plan, || self.eval(Attribute::GeneratorPlan))
     }
 
     /// The clan this consumer bridges to, and every mapping declared for it.
@@ -241,9 +494,7 @@ impl Workspace {
     ///
     /// [`Error::NixEvalFailed`] or [`Error::NixSchemaMismatch`].
     pub fn bridge(&self) -> Result<&Bridge> {
-        cached(&self.bridge, || {
-            self.nix.eval_json(&self.root, Attribute::Bridge)
-        })
+        cached(&self.bridge, || self.eval(Attribute::Bridge))
     }
 
     /// The password database this consumer mirrors into, and every mapping
@@ -253,9 +504,7 @@ impl Workspace {
     ///
     /// [`Error::NixEvalFailed`] or [`Error::NixSchemaMismatch`].
     pub fn keepassxc(&self) -> Result<&Keepassxc> {
-        cached(&self.keepassxc, || {
-            self.nix.eval_json(&self.root, Attribute::Keepassxc)
-        })
+        cached(&self.keepassxc, || self.eval(Attribute::Keepassxc))
     }
 
     /// The `pass` store this consumer mirrors into, and every mapping declared
@@ -265,9 +514,7 @@ impl Workspace {
     ///
     /// [`Error::NixEvalFailed`] or [`Error::NixSchemaMismatch`].
     pub fn pass(&self) -> Result<&Pass> {
-        cached(&self.pass, || {
-            self.nix.eval_json(&self.root, Attribute::Pass)
-        })
+        cached(&self.pass, || self.eval(Attribute::Pass))
     }
 
     /// The vault this consumer mirrors into, and every mapping declared for
@@ -277,9 +524,7 @@ impl Workspace {
     ///
     /// [`Error::NixEvalFailed`] or [`Error::NixSchemaMismatch`].
     pub fn bitwarden(&self) -> Result<&Bitwarden> {
-        cached(&self.bitwarden, || {
-            self.nix.eval_json(&self.root, Attribute::Bitwarden)
-        })
+        cached(&self.bitwarden, || self.eval(Attribute::Bitwarden))
     }
 
     /// The 1Password mirror this consumer declares, and every mapping declared
@@ -289,9 +534,7 @@ impl Workspace {
     ///
     /// [`Error::NixEvalFailed`] or [`Error::NixSchemaMismatch`].
     pub fn onepassword(&self) -> Result<&OnePassword> {
-        cached(&self.onepassword, || {
-            self.nix.eval_json(&self.root, Attribute::OnePassword)
-        })
+        cached(&self.onepassword, || self.eval(Attribute::OnePassword))
     }
 
     /// The subject records: every declared machine, service and group.
@@ -300,9 +543,7 @@ impl Workspace {
     ///
     /// [`Error::NixEvalFailed`] or [`Error::NixSchemaMismatch`].
     pub fn subjects(&self) -> Result<&Subjects> {
-        cached(&self.subjects, || {
-            self.nix.eval_json(&self.root, Attribute::Subjects)
-        })
+        cached(&self.subjects, || self.eval(Attribute::Subjects))
     }
 
     /// The alphabet a declared name is drawn from, unanchored.
@@ -313,6 +554,9 @@ impl Workspace {
     ///
     /// [`Error::NixEvalFailed`] or [`Error::NixSchemaMismatch`].
     pub fn name_regex(&self) -> Result<String> {
+        if self.resolved_without_nix() {
+            return self.eval(Attribute::NameRegex);
+        }
         self.nix.eval_raw(&self.root, Attribute::NameRegex)
     }
 
@@ -327,7 +571,7 @@ impl Workspace {
     ///
     /// [`Error::NixEvalFailed`] or [`Error::NixSchemaMismatch`].
     pub fn onboarding_hook(&self) -> Result<String> {
-        let hook: Option<String> = self.nix.eval_json(&self.root, Attribute::OnboardingHook)?;
+        let hook: Option<String> = self.eval(Attribute::OnboardingHook)?;
         Ok(hook.unwrap_or_default())
     }
 
@@ -342,7 +586,7 @@ impl Workspace {
     ///
     /// [`Error::NixEvalFailed`] or [`Error::NixSchemaMismatch`].
     pub fn enroll_hook(&self) -> Result<String> {
-        let hook: Option<String> = self.nix.eval_json(&self.root, Attribute::EnrollHook)?;
+        let hook: Option<String> = self.eval(Attribute::EnrollHook)?;
         Ok(hook.unwrap_or_default())
     }
 
@@ -356,6 +600,9 @@ impl Workspace {
     ///
     /// [`Error::NixEvalFailed`] or [`Error::NixSchemaMismatch`].
     pub fn policy_text(&self) -> Result<String> {
+        if self.resolved_without_nix() {
+            return Ok(self.projection()?.policy_text().to_owned());
+        }
         self.nix.eval_raw(&self.root, Attribute::PolicyText)
     }
 
@@ -374,16 +621,19 @@ impl Workspace {
     pub fn default_user(&self) -> Result<String> {
         let placements = self.placements()?;
         let login = login_name();
-        if placements.declares(&login) {
-            return Ok(login);
-        }
-        let holders: Vec<&str> = placements.holders().collect();
-        if let [only] = holders.as_slice() {
-            return Ok((*only).to_owned());
-        }
-        Err(Error::NoDefaultUser {
+        default_user_among(
+            &login,
+            placements.users().map(|user| {
+                let holds = placements
+                    .held_by(user)
+                    .is_some_and(|held| !held.is_empty());
+                (user, holds)
+            }),
+        )
+        .map_err(|holders| Error::NoDefaultUser {
             login,
-            holders: holders.len(),
+            holders,
+            declarations: self.declared(),
         })
     }
 
@@ -399,11 +649,13 @@ impl Workspace {
         let held = placements.held_by(user).ok_or_else(|| Error::UnknownUser {
             user: user.to_owned(),
             declared: placements.users().map(str::to_owned).collect(),
+            declarations: self.declared(),
         })?;
         let placement = held.get(name).ok_or_else(|| Error::UnknownName {
             user: user.to_owned(),
             name: name.to_owned(),
             held: held.keys().cloned().collect(),
+            declarations: self.declared(),
         })?;
 
         if placement.file.is_empty() {
@@ -439,6 +691,7 @@ impl Workspace {
         Err(Error::UnknownUser {
             user: user.to_owned(),
             declared: placements.users().map(str::to_owned).collect(),
+            declarations: self.declared(),
         })
     }
 
@@ -447,34 +700,21 @@ impl Workspace {
     ///
     /// # Errors
     ///
-    /// [`Error::FileUnreadable`] when it exists and cannot be read.
+    /// [`Error::StoragePathUnwalkable`] as [`Workspace::absolute`] raises it,
+    /// and [`Error::FileUnreadable`] when the file exists and cannot be read.
     pub fn read_relative(&self, relative: &str) -> Result<Option<String>> {
-        let path = self.absolute(relative);
-        match std::fs::read_to_string(&path) {
-            Ok(text) => Ok(Some(text)),
-            Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(cause) => Err(Error::FileUnreadable {
-                path: path.display().to_string(),
-                cause,
-            }),
-        }
+        read_text(&self.absolute(relative)?)
     }
 
     /// The text of a vault-relative file, or nothing when it does not exist.
     ///
     /// # Errors
     ///
-    /// [`Error::FileUnreadable`] when it exists and cannot be read.
+    /// [`Error::StoragePathUnwalkable`] as [`Workspace::vault_absolute`]
+    /// raises it, and [`Error::FileUnreadable`] when the file exists and
+    /// cannot be read.
     pub fn read_vault_relative(&self, relative: &str) -> Result<Option<String>> {
-        let path = self.vault_absolute(relative);
-        match std::fs::read_to_string(&path) {
-            Ok(text) => Ok(Some(text)),
-            Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(cause) => Err(Error::FileUnreadable {
-                path: path.display().to_string(),
-                cause,
-            }),
-        }
+        read_text(&self.vault_absolute(relative)?)
     }
 
     /// The vault's disposable creation rules, `null` exactly when
@@ -490,15 +730,14 @@ impl Workspace {
     /// [`Error::NixEvalFailed`] or [`Error::NixSchemaMismatch`].
     fn vault_creation_rules_text(&self) -> Result<Option<&str>> {
         cached(&self.vault_creation_rules_text, || {
-            self.nix
-                .eval_json(&self.root, Attribute::VaultCreationRulesText)
+            self.eval(Attribute::VaultCreationRulesText)
         })
         .map(Option::as_deref)
     }
 
     /// Render the vault's disposable creation rules to a scratch file inside
     /// the vault working tree, registered for removal before it is created —
-    /// design V10's mechanism for reaching a vault-rooted document with
+    /// the mechanism for reaching a vault-rooted document with
     /// `encrypt` or `updatekeys` when no committed `.sops.yaml` sits there.
     ///
     /// `None` when no vault is declared, which is also when the caller's
@@ -514,7 +753,7 @@ impl Workspace {
         let Some(text) = self.vault_creation_rules_text()? else {
             return Ok(None);
         };
-        let path = self.vault_absolute(VAULT_RULES_FILE);
+        let path = self.vault_absolute(VAULT_RULES_FILE)?;
         crate::scratch::register_file(&path);
         std::fs::write(&path, text).map_err(|cause| Error::FileUnwritable {
             path: path.display().to_string(),
@@ -524,12 +763,12 @@ impl Workspace {
     }
 
     /// Whether the vault's `.gitignore` already covers the scratch rules
-    /// file [`Workspace::stage_vault_rules`] writes — design V10's second,
+    /// file [`Workspace::stage_vault_rules`] writes — the second,
     /// independent guarantee beside the scratch registry's own
     /// sweep-on-every-exit-path guarantee.
     ///
     /// Read by both [`crate::check`]'s drift finding and [`crate::fix`]'s
-    /// migration-write half of task 5.8, so the two ask the same question
+    /// `.gitignore` write during migration, so the two ask the same question
     /// rather than two that could disagree. Always `false` where no vault is
     /// declared, since nothing is ever created there for a `.gitignore` to
     /// have to cover — a caller wanting that distinction reads
@@ -548,7 +787,7 @@ impl Workspace {
         }))
     }
 
-    /// The lock-bump disclosure design V6 prints after a vault-root commit
+    /// The lock-bump disclosure printed after a vault-root commit
     /// lands: the requirement that a consuming build sees nothing until the
     /// declaring flake's lock entry for the vault is updated, plus the exact
     /// `nix flake lock --update-input` line when the declaring flake's lock
@@ -563,6 +802,67 @@ impl Workspace {
     pub fn disclose_lock_bump(&self) -> String {
         crate::lock_bump::disclosure(&self.nix, &self.root, &self.vault_root)
     }
+
+    /// Refuse when any path under a storage root the declarations name, or
+    /// the recipient policy beside them, passes through a symbolic link, a
+    /// `.git` directory or a component that is not a plain name.
+    ///
+    /// Every verb that writes asks this first, before any subprocess runs and
+    /// before any staging is created, so a run that would have to refuse
+    /// part-way through its writes refuses before the first instead. The
+    /// paths are the ones [`crate::check`] reports on.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::StoragePathUnwalkable`] for the first such path, and whatever
+    /// evaluating the placements or the governed set refuses with.
+    pub fn refuse_unwalkable_storage(&self) -> Result<()> {
+        let in_vault = self.vault_root != self.root;
+        for (relative, vault) in storage_paths(in_vault, self.governed_files()?, self.placements()?)
+        {
+            if vault {
+                self.vault_absolute(&relative)?;
+            } else {
+                self.absolute(&relative)?;
+            }
+        }
+        self.absolute(".sops.yaml")?;
+        self.absolute(".sops.yaml.new")?;
+        if in_vault {
+            self.vault_absolute(".gitignore")?;
+            self.vault_absolute(VAULT_RULES_FILE)?;
+        }
+        Ok(())
+    }
+}
+
+/// The user a bare invocation means, given the login name and, for each
+/// declared user, whether they hold anything: the login name when it is
+/// declared, the sole holder otherwise.
+///
+/// Shared by [`Workspace::default_user`] and by anything that has the same
+/// names from somewhere other than an evaluation, so the rule is stated once.
+///
+/// # Errors
+///
+/// The number of holders when neither rule picks one.
+pub fn default_user_among<'a>(
+    login: &str,
+    users: impl IntoIterator<Item = (&'a str, bool)>,
+) -> std::result::Result<String, usize> {
+    let mut holders = Vec::new();
+    for (user, holds) in users {
+        if user == login {
+            return Ok(login.to_owned());
+        }
+        if holds {
+            holders.push(user);
+        }
+    }
+    match holders.as_slice() {
+        [only] => Ok((*only).to_owned()),
+        _ => Err(holders.len()),
+    }
 }
 
 /// `$USER`, or what `id -un` says when it is unset or empty.
@@ -570,7 +870,8 @@ impl Workspace {
 /// A subprocess rather than a library call because that is what the shell
 /// runtime does, and the two have to answer the same on a machine where the
 /// environment and the password database disagree.
-pub(crate) fn login_name() -> String {
+#[must_use]
+pub fn login_name() -> String {
     if let Ok(user) = std::env::var("USER")
         && !user.is_empty()
     {
@@ -598,12 +899,53 @@ fn cached<T>(cell: &OnceLock<T>, load: impl FnOnce() -> Result<T>) -> Result<&T>
     Ok(cell.get_or_init(|| value))
 }
 
-/// The vault root discovery and cross-validation design V1 and V2 specify.
+/// The vault root discovery and cross-validation.
 ///
 /// Resolved once, at [`Workspace::discover_with`], because both mismatch
 /// refusals and the git-repository check below must run before anything is
-/// evaluated or written — see V1's "refuse before evaluating or writing
-/// anything".
+/// evaluated or written.
+/// Which declarations a run reads: a `.toml` entry is a declaration file, any
+/// other entry is nix; without one, a `safix.toml` at the repository root is
+/// a declaration file unless it asks for the nix resolver, and otherwise the
+/// flake is.
+fn declaration_source(nix: &Nix, root: &Path) -> Result<DeclarationSource> {
+    if let Some(entry) = nix.entry() {
+        let path = entry.to_path_buf();
+        return Ok(
+            if entry
+                .extension()
+                .is_some_and(|extension| extension == "toml")
+            {
+                DeclarationSource::DeclarationFile { path }
+            } else {
+                DeclarationSource::NixEntry { path }
+            },
+        );
+    }
+    let start = std::env::current_dir().unwrap_or_else(|_| root.to_path_buf());
+    declaration_source_from(&start, root)
+}
+
+/// The declarations a run started in `start` reads when no entry is named: the
+/// root's `safix.toml` unless it defers to nix, and otherwise the flake.
+fn declaration_source_from(start: &Path, root: &Path) -> Result<DeclarationSource> {
+    let Some(path) = declaration_file::find(start, root)? else {
+        return Ok(DeclarationSource::Flake {
+            root: root.to_path_buf(),
+        });
+    };
+    let text = std::fs::read_to_string(&path).map_err(|cause| Error::FileUnreadable {
+        path: path.display().to_string(),
+        cause,
+    })?;
+    Ok(match declaration_file::parse(&text)?.resolver() {
+        Resolver::Rust => DeclarationSource::DeclarationFile { path },
+        Resolver::Nix => DeclarationSource::Flake {
+            root: root.to_path_buf(),
+        },
+    })
+}
+
 fn resolve_vault_root(git: &Git, nix: &Nix, root: &Path) -> Result<PathBuf> {
     let named = std::env::var_os("SAFIX_VAULT_ROOT").map(PathBuf::from);
     let declared: bool = nix.eval_json(root, Attribute::VaultDeclared)?;
@@ -621,7 +963,7 @@ fn resolve_vault_root(git: &Git, nix: &Nix, root: &Path) -> Result<PathBuf> {
     Ok(vault_root)
 }
 
-/// The vault-is-a-git-repository refusal design V2 specifies.
+/// The vault-is-a-git-repository refusal.
 ///
 /// Applied to every resolved vault root, including the default one — where no
 /// vault is declared `vault_root` equals `root`, and this is what would catch
@@ -657,9 +999,244 @@ pub(crate) fn canonicalized(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
+/// The text of a file, or nothing when it does not exist.
+fn read_text(path: &Path) -> Result<Option<String>> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => Ok(Some(text)),
+        Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(cause) => Err(Error::FileUnreadable {
+            path: path.display().to_string(),
+            cause,
+        }),
+    }
+}
+
+/// `base` joined with `relative`, refused when [`unwalkable`] stops at a
+/// component of `relative`.
+///
+/// `pub(crate)` for the writer of the declaration file, which is handed a
+/// path rather than a workspace.
+pub(crate) fn beneath(base: &Path, relative: &str, in_vault: bool) -> Result<PathBuf> {
+    if let Some(blocked) = unwalkable(base, relative)? {
+        return Err(Error::StoragePathUnwalkable {
+            root: base.display().to_string(),
+            path: relative.to_owned(),
+            at: blocked.at,
+            reason: blocked.barrier.reason(),
+            in_vault,
+        });
+    }
+    Ok(base.join(relative))
+}
+
+/// Every path under a storage root the declarations name, each with whether
+/// it is vault-relative: the storage roots, then every directory a placement
+/// names a file in, then the files themselves — each placement's document,
+/// public output, definition record, stamp record and audience record, every
+/// governed file, and with a vault declared every readable-layout path a
+/// migration moves.
+///
+/// The set [`crate::check`] reports on and [`Workspace::refuse_unwalkable_storage`]
+/// refuses on, so the two cannot disagree about which paths are walked.
+pub(crate) fn storage_paths(
+    in_vault: bool,
+    governed: &GovernedFiles,
+    placements: &Placements,
+) -> Vec<(String, bool)> {
+    let mut directories = vec![(governed.encrypted_root.clone(), in_vault)];
+    if let Some(readable) = &governed.readable_root {
+        directories.push((readable.clone(), false));
+    }
+    let mut files: Vec<(String, bool)> = governed
+        .managed
+        .iter()
+        .chain(&governed.required)
+        .map(|file| (file.clone(), in_vault))
+        .collect();
+    for user in placements.users() {
+        for (_, placement) in placements.held_by(user).into_iter().flatten() {
+            let record = crate::definition::record_path(placement);
+            for path in [
+                Some(&placement.file),
+                placement.public.as_ref(),
+                Some(&record),
+                Some(&placement.stamp_record),
+                placement.audience_record.as_ref(),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                if let Some((directory, _)) = path.rsplit_once('/') {
+                    directories.push((directory.to_owned(), in_vault));
+                }
+                files.push((path.clone(), in_vault));
+            }
+        }
+    }
+    if in_vault {
+        files.extend(
+            crate::relocation::secret_documents(placements)
+                .into_iter()
+                .map(|document| (document.logical_file, false)),
+        );
+        files.extend(
+            crate::relocation::public_leaves(placements)
+                .into_iter()
+                .chain(crate::relocation::record_leaves(placements))
+                .chain(crate::relocation::stamp_leaves(placements))
+                .chain(crate::relocation::audience_leaves(placements))
+                .map(|leaf| (leaf.logical, false)),
+        );
+    }
+    directories.extend(files);
+    directories
+}
+
+/// Why a walk stopped at a component.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Barrier {
+    /// The component is a symbolic link.
+    Link,
+    /// The component is named `.git`.
+    GitDirectory,
+    /// The component is empty, `.` or `..`, or the path is absolute.
+    NotPlain,
+}
+
+impl Barrier {
+    /// The clause a refusal names the component with.
+    pub(crate) const fn reason(self) -> &'static str {
+        match self {
+            Self::Link => "a symbolic link",
+            Self::GitDirectory => "a .git directory",
+            Self::NotPlain => "not a plain name",
+        }
+    }
+}
+
+/// The component a walk stopped at, and why.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Blocked {
+    /// `relative` up to and including the component.
+    pub(crate) at: String,
+    /// Why it stopped there.
+    pub(crate) barrier: Barrier,
+}
+
+/// The first component of `relative`, walked from `base`, that is a symbolic
+/// link, is named `.git`, or is not a plain name; nothing when every component
+/// is neither.
+///
+/// The one walk every read and write under a repository root and
+/// [`crate::check`]'s storage-root finding share. Each component is read with
+/// `symlink_metadata`, so no link is followed to find out, and the last
+/// component is walked like the rest: a governed file that is itself a link is
+/// refused, since a reader would follow it and a writer would replace or
+/// follow it depending on how it writes. Below a component that does not exist
+/// nothing is read, since there is nothing there and a writer creates it, and
+/// the names alone are still judged.
+pub(crate) fn unwalkable(base: &Path, relative: &str) -> Result<Option<Blocked>> {
+    let mut walked = String::new();
+    let mut present = true;
+    for component in relative.split('/') {
+        if !walked.is_empty() {
+            walked.push('/');
+        }
+        walked.push_str(component);
+        let barrier = match component {
+            "" | "." | ".." => Some(Barrier::NotPlain),
+            ".git" => Some(Barrier::GitDirectory),
+            _ if !present => None,
+            _ => {
+                let path = base.join(&walked);
+                match std::fs::symlink_metadata(&path) {
+                    Ok(metadata) if metadata.file_type().is_symlink() => Some(Barrier::Link),
+                    Ok(_) => None,
+                    Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => {
+                        present = false;
+                        None
+                    }
+                    Err(cause) => {
+                        return Err(Error::FileUnreadable {
+                            path: path.display().to_string(),
+                            cause,
+                        });
+                    }
+                }
+            }
+        };
+        if let Some(barrier) = barrier {
+            return Ok(Some(Blocked {
+                at: walked,
+                barrier,
+            }));
+        }
+    }
+    Ok(None)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn scratch(name: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("safix-source-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("sub")).unwrap();
+        root.canonicalize().unwrap()
+    }
+
+    const DECLARED: &str = "[project]\nname = \"demo\"\nrevision = \"1.0\"\n";
+
+    #[test]
+    fn a_toml_entry_is_a_declaration_file_and_any_other_a_nix_entry() {
+        let root = Path::new("/nonexistent");
+        let toml = Nix::from_environment().with_entry(PathBuf::from("/x/safix.toml"));
+        assert!(matches!(
+            declaration_source(&toml, root).unwrap(),
+            DeclarationSource::DeclarationFile { .. }
+        ));
+        let nix = Nix::from_environment().with_entry(PathBuf::from("/x/entry.nix"));
+        assert!(matches!(
+            declaration_source(&nix, root).unwrap(),
+            DeclarationSource::NixEntry { .. }
+        ));
+    }
+
+    #[test]
+    fn the_roots_file_is_found_from_below_and_its_absence_is_the_flake() {
+        let root = scratch("found");
+        assert!(matches!(
+            declaration_source_from(&root.join("sub"), &root).unwrap(),
+            DeclarationSource::Flake { .. }
+        ));
+        std::fs::write(root.join(declaration_file::FILE_NAME), DECLARED).unwrap();
+        let source = declaration_source_from(&root.join("sub"), &root).unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(matches!(source, DeclarationSource::DeclarationFile { .. }));
+    }
+
+    #[test]
+    fn a_file_deferring_to_nix_is_the_flake() {
+        let root = scratch("deferring");
+        std::fs::write(
+            root.join(declaration_file::FILE_NAME),
+            format!("{DECLARED}resolver = \"nix\"\n"),
+        )
+        .unwrap();
+        let source = declaration_source_from(&root, &root).unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(matches!(source, DeclarationSource::Flake { .. }));
+    }
+
+    #[test]
+    fn a_file_below_the_root_is_refused() {
+        let root = scratch("below");
+        std::fs::write(root.join("sub").join(declaration_file::FILE_NAME), DECLARED).unwrap();
+        let error = declaration_source_from(&root.join("sub"), &root).unwrap_err();
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(error.code().as_str(), "safix::declaration_not_at_root");
+    }
 
     fn workspace(root: &Path, vault_root: &Path) -> Workspace {
         Workspace::at(
@@ -692,9 +1269,12 @@ mod tests {
 
         assert_eq!(space.root(), root.as_path());
         assert_eq!(space.vault_root(), vault_root.as_path());
-        assert_eq!(space.absolute("marker.txt"), root.join("marker.txt"));
         assert_eq!(
-            space.vault_absolute("marker.txt"),
+            space.absolute("marker.txt").expect("the path walks"),
+            root.join("marker.txt")
+        );
+        assert_eq!(
+            space.vault_absolute("marker.txt").expect("the path walks"),
             vault_root.join("marker.txt")
         );
         assert_eq!(
@@ -718,5 +1298,49 @@ mod tests {
         );
 
         std::fs::remove_dir_all(&scratch).expect("the fixture can be removed");
+    }
+
+    /// The walk stops at the first link, `.git` or non-plain component, the
+    /// last component included, and passes a path whose missing tail a
+    /// writer would create.
+    #[test]
+    fn the_walk_stops_at_links_git_and_non_plain_components() {
+        let root = scratch("walk");
+        let outside = root.join("outside");
+        std::fs::create_dir_all(root.join("secrets/plain")).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("secrets/linked")).unwrap();
+        std::os::unix::fs::symlink(outside.join("x"), root.join("secrets/plain/file.yaml"))
+            .unwrap();
+        let stop = |relative: &str| unwalkable(&root, relative).unwrap();
+        let blocked = |at: &str, barrier| {
+            Some(Blocked {
+                at: at.to_owned(),
+                barrier,
+            })
+        };
+        let outcomes = [
+            stop("secrets/linked/alice/x.yaml"),
+            stop("secrets/plain/file.yaml"),
+            stop("secrets/.git/x.yaml"),
+            stop("secrets/../x.yaml"),
+            stop("/etc/x.yaml"),
+            stop("secrets/plain/new/dir/x.yaml"),
+            stop("secrets/missing/.git/x.yaml"),
+        ];
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(outcomes[0], blocked("secrets/linked", Barrier::Link));
+        assert_eq!(
+            outcomes[1],
+            blocked("secrets/plain/file.yaml", Barrier::Link)
+        );
+        assert_eq!(outcomes[2], blocked("secrets/.git", Barrier::GitDirectory));
+        assert_eq!(outcomes[3], blocked("secrets/..", Barrier::NotPlain));
+        assert_eq!(outcomes[4], blocked("", Barrier::NotPlain));
+        assert_eq!(outcomes[5], None);
+        assert_eq!(
+            outcomes[6],
+            blocked("secrets/missing/.git", Barrier::GitDirectory)
+        );
     }
 }

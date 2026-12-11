@@ -9,8 +9,6 @@ The recipient policy the encryption tool reads off disk: that it is generated fr
 ### Requirement: The policy file is generated and never hand-edited
 
 The recipient policy SHALL be rendered from the same declarations the resolver reads, SHALL be committed to the declaring repository because the encryption tool reads the committed file from there — whether or not a vault is declared — and SHALL carry a header stating that it is generated and naming the command that regenerates it.
-Every path the header's worked examples spell SHALL be derived from the configured storage roots, because a committed header documenting a layout the repository does not have is a false statement in the one file a reviewer reads to learn who can open what.
-For a command that needs creation rules to reach a vault-rooted document, the runtime SHALL additionally render a disposable, uncommitted copy of the rules into the vault working tree, scoped to that command alone.
 
 #### Scenario: One declaration, two projections
 
@@ -30,6 +28,16 @@ For a command that needs creation rules to reach a vault-rooted document, the ru
 - **THEN** every declared person's rule is present in the output, because the people are the generator's input
 - **AND** regeneration cannot drop a rule that no declaration removed
 
+#### Scenario: A vault does not move the committed file
+
+- **WHEN** a consumer declares a vault
+- **THEN** the committed policy file still lives in the declaring repository, exactly where it lives with no vault declared
+- **AND** the vault repository never carries a committed policy file of its own
+
+### Requirement: The policy header's worked examples follow the configured storage roots
+
+Every path the header's worked examples spell SHALL be derived from the configured storage roots, because a committed header documenting a layout the repository does not have is a false statement in the one file a reviewer reads to learn who can open what.
+
 #### Scenario: A renamed encrypted root moves the rules and the header together
 
 - **WHEN** the encrypted root is renamed and the policy is regenerated
@@ -37,11 +45,9 @@ For a command that needs creation rules to reach a vault-rooted document, the ru
 - **AND** every path the header's worked examples spell names the new root
 - **AND** the drift check reports the committed file until it is regenerated
 
-#### Scenario: A vault does not move the committed file
+### Requirement: A vault-rooted command gets a disposable rendering of the rules
 
-- **WHEN** a consumer declares a vault
-- **THEN** the committed policy file still lives in the declaring repository, exactly where it lives with no vault declared
-- **AND** the vault repository never carries a committed policy file of its own
+For a command that needs creation rules to reach a vault-rooted document, the runtime SHALL additionally render a disposable, uncommitted copy of the rules into the vault working tree, scoped to that command alone.
 
 #### Scenario: A vault-rooted command reads a disposable rendering, not the committed file
 
@@ -51,7 +57,7 @@ For a command that needs creation rules to reach a vault-rooted document, the ru
 
 ### Requirement: One rule per audience, naming exactly that audience's recipients
 
-Every format-specific file rule SHALL name exactly the recipients of its audience. Native age and explicit GnuPG fingerprints SHALL be rendered in the corresponding recipient groups without introducing extra recipients or a threshold between recipient kinds. Raw age declarations SHALL reject GnuPG recipients and SHALL NOT claim a raw-age recipient roster is verified: SSH recipients SHALL be compared only by the tag age writes into their stanzas, and every other recipient kind SHALL be reported as unverifiable. Governed metadata checks SHALL report unsupported recipient providers and threshold groups explicitly rather than treating their recipient union as an ordinary audience.
+Every format-specific file rule SHALL name exactly the recipients of its audience. Native age and explicit GnuPG fingerprints SHALL be rendered in the corresponding recipient groups without introducing extra recipients or a threshold between recipient kinds. Governed metadata checks SHALL report unsupported recipient providers and threshold groups explicitly rather than treating their recipient union as an ordinary audience.
 
 #### Scenario: Mixed age and GnuPG custody
 - **WHEN** an audience declares both kinds of recipient for a SOPS document
@@ -76,6 +82,10 @@ Every format-specific file rule SHALL name exactly the recipients of its audienc
 - **THEN** a recipient-update sweep would re-encrypt that file to recipients its owner did not choose
 - **AND** the arrangement records that the owner's operator cannot undo it, because they cannot decrypt the file to restore it
 
+### Requirement: A raw-age recipient roster is never claimed as verified
+
+Raw age declarations SHALL reject GnuPG recipients and SHALL NOT claim a raw-age recipient roster is verified: SSH recipients SHALL be compared only by the tag age writes into their stanzas, and every other recipient kind SHALL be reported as unverifiable.
+
 #### Scenario: Reconciliation cannot inspect a raw-age roster
 - **WHEN** fix or enrollment is about to re-wrap a raw-age file
 - **THEN** it requires explicit trust in the declared recipients before rewrapping that file
@@ -98,19 +108,19 @@ A pattern violating any of the three SHALL fail a check that names the offending
 - **AND** ends with the literal file extension anchored at end of string
 - **AND** matches a single directory level, admitting no nested path and no prefixed path
 
-#### Scenario: Why the start anchor is load-bearing
+#### Scenario: What the start anchor prevents
 
 - **WHEN** a pattern omits the start anchor
 - **THEN** it also matches the same suffix under any prefix, because the encryption tool matches patterns unanchored against the path relative to the policy file
 - **AND** the check fails naming the rule
 
-#### Scenario: Why the extension anchor is load-bearing
+#### Scenario: What the extension anchor prevents
 
 - **WHEN** a pattern omits the extension anchor
 - **THEN** it can match encrypted material this package did not place, whose recipients a sweep would silently rewrite
 - **AND** the check fails naming the rule
 
-#### Scenario: Why one directory level is load-bearing
+#### Scenario: What one directory level prevents
 
 - **WHEN** a pattern admits nested paths through an unrestricted wildcard
 - **THEN** a file dropped in a subdirectory would inherit a person's recipients rather than failing closed
@@ -236,3 +246,71 @@ In vault mode it SHALL be an opaque name with its readable form carried beside i
 - **WHEN** `fix` relocates a vault-mode fleet into or out of a vault
 - **THEN** a raw-age entry's audience record moves between its readable and opaque names and rolls back with the other records, and `check` reports a readable-layout record left at the declaration root as pending relocation
 - **AND** this says nothing about the raw-age file itself, whose relocation is the document relocation's own contract
+
+### Requirement: The policy header names the declaration file when one is in play
+
+When a declaration file contributes to the declarations, the generated policy's header SHALL name `safix.toml`'s `[users]` and `[profiles]` tables, together with any `flake.safix` declarations beside them, as its input.
+When none does, the header SHALL name the `flake.safix` options as its input and no table of a declaration file, and SHALL otherwise be byte-identical to the header a declaration file gets.
+
+#### Scenario: A project with no Nix
+
+- **WHEN** `safix fix` writes `.sops.yaml` for a `safix.toml` resolved without nix
+- **THEN** the header names `safix.toml` as the input and names no option the project does not have
+
+#### Scenario: An existing consumer
+
+- **WHEN** a flake consumer that sets no declaration file regenerates its policy
+- **THEN** the header names `flake.safix.users` and `flake.safix.catalogue` as its input
+- **AND** it names no table of `safix.toml`
+
+### Requirement: The policy header describes the rules the file carries
+
+The header SHALL describe the rules the same file carries: a policy whose every rule is a directory-wildcard keyed YAML rule, naming no PGP recipient, SHALL explain the directory wildcard, and any other policy SHALL say which documents use the wildcard, which use exact file rules, and what a raw `.age` rule does and does not declare.
+The Nix resolver and the resolver built into `safix` SHALL render the header byte for byte alike, for either kind of policy.
+
+#### Scenario: A keyed YAML policy explains the directory wildcard
+
+- **WHEN** a policy holds only directory-wildcard keyed YAML rules and no PGP recipient
+- **THEN** its header says that every pattern ends in a literal `\.yaml$`
+- **AND** it says a file placed beside a person's secrets rides the same custody instead of being stranded with no rule
+
+#### Scenario: Any other policy describes no wildcard it lacks
+
+- **WHEN** a policy holds a rule for a format other than keyed YAML, or a PGP recipient
+- **THEN** its header says that only ordinary keyed YAML uses the directory wildcard and that other documents use exact file rules
+- **AND** it says that raw `.age` rules declare recipients for the safix driver, not SOPS operations, and that raw age has no verifiable recipient roster
+- **AND** it carries no sentence saying a file placed beside a person's secrets rides the same custody
+
+#### Scenario: Both resolvers render one header
+
+- **WHEN** the same declarations are resolved by the Nix resolver and by the resolver built into `safix`
+- **THEN** the two policies' headers are byte-identical, for a keyed YAML policy and for any other
+
+### Requirement: The header's anchoring section is headed by what it holds
+
+The section of the header that explains why every path rule is anchored SHALL be headed by what the section holds, that path rules stay anchored at both ends, rather than by a claim about its own importance.
+
+#### Scenario: The anchoring section says what it holds
+
+- **WHEN** any policy is rendered
+- **THEN** the section on anchoring is headed "path rules stay anchored at both ends"
+- **AND** it opens by saying that every rule is anchored at both ends and that each end guards against a different failure
+
+### Requirement: A difference in the header alone converges in one fix without re-encryption
+
+When the committed policy differs from the generated one only in comment lines, `check` SHALL report the policy as drifted and name `safix fix` as the remedy, and no other verb SHALL refuse because of the difference.
+`fix` SHALL then write the generated policy in one run, changing only comment lines, and SHALL rewrite no ciphertext, because no creation rule and no recipient changed.
+
+#### Scenario: A policy written by 0.4.0
+
+- **WHEN** a repository's committed policy carries the header 0.4.0 wrote and the creation rules the current declarations imply
+- **THEN** `check` reports that `.sops.yaml` differs from the policy the declarations imply, naming `safix fix`
+- **AND** `set`, `get` and `list` succeed under it as they did before
+
+#### Scenario: One fix converges it
+
+- **WHEN** `safix fix` runs on that repository
+- **THEN** `.sops.yaml` equals the generated policy
+- **AND** every line of it that is not a comment is byte-identical to the committed file's
+- **AND** no ciphertext file changes
+- **AND** a second `check` reports no policy drift

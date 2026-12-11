@@ -53,7 +53,9 @@
 
 mod harness;
 
-use harness::{ALICE_FILE, Fixture};
+#[cfg(target_os = "linux")]
+use harness::Run;
+use harness::{ALICE_FILE, Fixture, safix};
 use safix_core::enroll::{custody, proof};
 
 /// The serial the fixture's one card answers with.
@@ -64,7 +66,7 @@ const BACKUP: &str = "87654321";
 
 /// The recipient the stubbed generator prints for the first card.
 ///
-/// Synthetic: the `age1yubikey1` prefix is the load-bearing part — it is what
+/// Synthetic: the `age1yubikey1` prefix is the part the test depends on — it is what
 /// makes the captured block a card's rather than a software key's — and nothing
 /// here encrypts to it, for the reason the module head gives.
 const CARD: &str = "age1yubikey1qfixture000000000000000000000000000000000000000000000000";
@@ -998,6 +1000,165 @@ fn a_card_tool_slow_to_restore_its_terminal_is_not_judged_to_have_asked_again() 
         fixture.card_recorded("pin-attempt").lines().count(),
         1,
         "the generator's PIN was not answered exactly once"
+    );
+}
+
+/// A run that leads its own session, with no controlling terminal, drives
+/// every card tool to the end.
+///
+/// That is how a service manager, a CI runner or `setsid` starts a program, and
+/// it is the one arrangement in which a terminal the run opens can become its
+/// controlling terminal. The wrapper's pseudo-terminal must not: closing it at
+/// the end of the first drive would hang the run up, which ends it with 129
+/// between one drive and the next — on a real card, after its PIN was changed
+/// and before that PIN was kept anywhere. The run ends as the shared-session
+/// one does, with the proof outstanding because no card is here to make it.
+///
+/// Drill: opening the wrapper's slave without `NOCTTY` turns this red with 129.
+#[test]
+#[cfg(target_os = "linux")]
+fn a_run_leading_its_own_session_drives_every_card_tool_to_the_end() {
+    let mut fixture = Fixture::new();
+    fixture.seed_declarations();
+    fixture.seed_card_custody(SERIAL);
+
+    let environment = card_env(&fixture, SERIAL, CARD);
+    let run = fixture.run_leading_a_session(&["enroll", "alice"], "", &as_pairs(&environment));
+    assert_eq!(
+        run.code,
+        Some(1),
+        "a run leading its own session did not end at the outstanding proof\n{}",
+        run.combined()
+    );
+    assert_eq!(
+        fixture.card_recorded("ykman-prompt").lines().count(),
+        5,
+        "the five ykman prompts were not each answered exactly once"
+    );
+    assert_eq!(
+        fixture.card_recorded("pin-attempt").lines().count(),
+        1,
+        "the generator's PIN was not answered exactly once"
+    );
+}
+
+/// What the operator types on their own terminal during a run whose card tools
+/// prompt on `/dev/tty`: a line no card tool may ever read.
+#[cfg(target_os = "linux")]
+const OPERATOR_TYPED: &str = "CANARY-typed-on-the-operators-terminal";
+
+/// Every card tool prompting on `/dev/tty`, as `ykman` does through Python's
+/// `getpass`, with the operator's terminal holding a line of its own.
+#[cfg(target_os = "linux")]
+fn prompting_on_dev_tty(fixture: &mut Fixture) -> Vec<(String, String)> {
+    fixture.seed_declarations();
+    fixture.seed_card_custody(SERIAL);
+    let mut environment = card_env(fixture, SERIAL, CARD);
+    environment.push(("SAFIX_CARD_STUB_PROMPT_ON_TTY".to_owned(), "1".to_owned()));
+    environment
+}
+
+/// The generated PIN reached every card tool through the wrapper, and nothing
+/// the operator typed reached any of them.
+#[cfg(target_os = "linux")]
+fn answered_through_the_wrapper(fixture: &Fixture, run: &Run) {
+    assert_eq!(
+        run.code,
+        Some(1),
+        "the run did not end at the outstanding proof\n{}",
+        run.combined()
+    );
+    let prompts = fixture.card_recorded("ykman-prompt");
+    assert_eq!(
+        prompts.lines().count(),
+        5,
+        "the five ykman prompts were not each answered exactly once\n{prompts}"
+    );
+    let attempts = fixture.card_recorded("pin-attempt");
+    assert_eq!(
+        attempts.lines().count(),
+        1,
+        "the generator's PIN was not answered exactly once"
+    );
+    assert!(
+        !prompts.contains(OPERATOR_TYPED) && !attempts.contains(OPERATOR_TYPED),
+        "a card tool read the operator's terminal"
+    );
+}
+
+/// A card tool that prompts on `/dev/tty` is answered by the wrapper when the
+/// run's own session is controlled by the operator's terminal.
+///
+/// The tool leads a session of its own whose controlling terminal is the
+/// wrapper's, so its `/dev/tty` is that and not the operator's. Spawned into
+/// the run's session instead, it would prompt the operator's terminal for a
+/// PIN the run generated, read what the operator typed as that PIN, and never
+/// receive the generated one.
+///
+/// Drill: spawning the tool directly rather than through the session leader
+/// turns this red, the tool reading the operator's line.
+#[test]
+#[cfg(target_os = "linux")]
+fn a_card_tool_prompting_on_dev_tty_is_answered_by_the_wrapper_and_not_the_operator() {
+    let mut fixture = Fixture::new();
+    let environment = prompting_on_dev_tty(&mut fixture);
+    let run = fixture.run_with_a_controlling_terminal(
+        &["enroll", "alice"],
+        &format!("{OPERATOR_TYPED}\n"),
+        &as_pairs(&environment),
+    );
+    answered_through_the_wrapper(&fixture, &run);
+}
+
+/// The same with no controlling terminal on the run's side: the tool's
+/// `/dev/tty` is still the wrapper's, because the session leader made it so.
+#[test]
+#[cfg(target_os = "linux")]
+fn a_card_tool_prompting_on_dev_tty_is_answered_when_the_run_has_no_terminal_of_its_own() {
+    let mut fixture = Fixture::new();
+    let environment = prompting_on_dev_tty(&mut fixture);
+    let run = fixture.run_leading_a_session(
+        &["enroll", "alice"],
+        &format!("{OPERATOR_TYPED}\n"),
+        &as_pairs(&environment),
+    );
+    answered_through_the_wrapper(&fixture, &run);
+}
+
+/// The session leader refuses, and runs nothing, when its standard input is not
+/// a terminal it could make its session's own.
+///
+/// Fail closed: a tool it ran anyway would be in a session with no terminal
+/// the wrapper controls, which is the arrangement the leader exists to prevent.
+#[test]
+fn the_card_session_leader_runs_nothing_without_a_terminal() {
+    let fixture = Fixture::new();
+    let witness = fixture.scratch("leader-ran");
+    let touch = std::env::var_os("PATH")
+        .and_then(|path| {
+            std::env::split_paths(&path)
+                .map(|directory| directory.join("touch"))
+                .find(|candidate| candidate.is_file())
+        })
+        .expect("no touch on the path");
+    let output = std::process::Command::new(safix())
+        .arg("__card-session")
+        .arg("--")
+        .arg(&touch)
+        .arg(&witness)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .expect("the binary cannot be run");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+
+    assert_eq!(output.status.code(), Some(125), "{stderr}");
+    assert!(
+        stderr.starts_with("safix card session: could not make standard input"),
+        "{stderr}"
+    );
+    assert!(
+        !witness.exists(),
+        "the leader ran its program without a terminal"
     );
 }
 

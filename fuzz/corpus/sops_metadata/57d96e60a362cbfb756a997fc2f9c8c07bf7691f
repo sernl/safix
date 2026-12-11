@@ -1,0 +1,9 @@
+apken: ENC[AES256_GCM,dattag:dGFn,type:str]
+blank: ENC[AES256_GCM,data:,iv:aXn,type:str]
+sops:
+    a%1fi	rrr5otge:
+        -23456789ABCDEF0123456789ABCDEF01234567
+    unencrypted_suffix: _unencrypted
+    versinc: |
+    pgp:
+    

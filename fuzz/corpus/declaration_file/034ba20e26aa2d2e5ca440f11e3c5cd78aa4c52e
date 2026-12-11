@@ -1,0 +1,3 @@
+[project]
+nam = "base64", generate = { bytes = 48 } }
+COMMAND = { held_by = "!alice", type = = { held_by = "alice" }"""

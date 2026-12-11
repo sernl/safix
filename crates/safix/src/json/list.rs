@@ -1,0 +1,136 @@
+//! `list --json`: every name a person holds and what serves it, the same cells
+//! the table prints.
+
+use std::collections::BTreeMap;
+
+use serde::Serialize;
+
+use safix_core::model::Placement;
+use safix_core::stamps::{Deadline, Stamps};
+
+use super::Envelope;
+use super::context::{Contract, Declaration};
+
+/// The schema a `list` document names.
+pub const SCHEMA: &str = "list/1";
+
+/// The generator that mints an entry.
+#[derive(Debug, Serialize)]
+pub struct Generator {
+    /// Its own description, where it has one.
+    pub description: Option<String>,
+}
+
+/// How long an entry has before its rotation deadline.
+#[derive(Debug, Serialize)]
+pub struct Rotation {
+    /// The policy that sets the deadline, or none.
+    pub policy: Option<String>,
+    /// `none`, `remaining` or `due`.
+    pub state: &'static str,
+    /// Seconds left when `remaining`, seconds past when `due`, and none when
+    /// `none`.
+    pub seconds: Option<u64>,
+}
+
+/// One held name.
+#[derive(Debug, Serialize)]
+pub struct Entry {
+    /// Its name.
+    pub name: String,
+    /// Where it came from.
+    pub origin: &'static str,
+    /// Whether one value serves every carrier.
+    pub shared: bool,
+    /// The generator that mints it, when one is declared on it.
+    pub generator: Option<Generator>,
+    /// The key it is read under.
+    pub key: String,
+    /// The file serving it.
+    pub file: String,
+    /// The unix second its first write landed in, when recorded.
+    pub created: Option<u64>,
+    /// The unix second its latest write landed in, when recorded.
+    pub updated: Option<u64>,
+    /// Its rotation deadline.
+    pub rotation: Rotation,
+    /// What the selected profile's contract declares for it.
+    #[serde(flatten)]
+    pub contract: Contract,
+}
+
+/// A whole `list` report.
+#[derive(Debug, Serialize)]
+pub struct Document {
+    /// The envelope; a listing is always `ok`.
+    #[serde(flatten)]
+    pub envelope: Envelope,
+    /// The person listed.
+    pub user: String,
+    /// Where the declarations came from.
+    pub declaration: Declaration,
+    /// The selected profile.
+    pub profile: String,
+    /// Every name they hold, in name order.
+    pub entries: Vec<Entry>,
+}
+
+impl Document {
+    /// The listing of `held`, with each entry's recorded stamps and contract,
+    /// judged against the clock at `now`.
+    #[must_use]
+    pub fn new(
+        user: String,
+        declaration: Declaration,
+        profile: String,
+        held: &BTreeMap<String, Placement>,
+        stamps: impl Fn(&str) -> Option<Stamps>,
+        contract: impl Fn(&str) -> Contract,
+        now: u64,
+    ) -> Self {
+        let entries = held
+            .iter()
+            .map(|(name, placement)| {
+                let recorded = stamps(name);
+                Entry {
+                    name: name.clone(),
+                    origin: placement.origin.as_str(),
+                    shared: placement.shared,
+                    generator: placement.generator.as_ref().map(|generator| Generator {
+                        description: generator.description.clone(),
+                    }),
+                    key: placement.key.clone(),
+                    file: placement.file.clone(),
+                    created: recorded.map(|stamps| stamps.created),
+                    updated: recorded.map(|stamps| stamps.updated),
+                    rotation: rotation(placement, recorded, now),
+                    contract: contract(name),
+                }
+            })
+            .collect();
+        Self {
+            envelope: Envelope::new(SCHEMA, true),
+            user,
+            declaration,
+            profile,
+            entries,
+        }
+    }
+}
+
+fn rotation(placement: &Placement, recorded: Option<Stamps>, now: u64) -> Rotation {
+    let policy = placement
+        .rotation
+        .as_ref()
+        .map(|rotation| rotation.policy.clone());
+    let (state, seconds) = match Deadline::at(recorded, placement, now) {
+        Deadline::None => ("none", None),
+        Deadline::Remaining(left) => ("remaining", Some(left)),
+        Deadline::Due(past) => ("due", Some(past)),
+    };
+    Rotation {
+        policy,
+        state,
+        seconds,
+    }
+}

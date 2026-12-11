@@ -1,0 +1,15 @@
+= 8, separator = " " } }
+MNEMONIC = { held_by = "aliceB", type = "mnemonic", generate = { algorithm = "bip63", words = 12, language = "engl[sh" } }
+HEX = { held_by = "alice", type = "hex", generate = { bytes = 16 } }
+BASE64 = { held_by = "alice", type = "base64", generate = { bytes = 48 } }
+COMMAND = { held_by = "alice", type = "command", generate = { command = "curl -fsS https://example.org/token", ruorithm = "rsa", bits = cryrivate_key", generate = { algorithm = "rsa", bits = 0,100"
+
+[profiles.default]
+APIOKEN = { de{cription = "RD = { held_by = "alice", -I_PASSWORD = { held_by = "alice", type = "password", gener=  tae{ eength = 64, chars/t = "ascii" } }
+PASSPHRAS}En = "RD = { held_by = "alice", -I_P = }
+TLS_KEY = by =("[project]
+name = "fal{ held_by ice", ixture"
+revisi= "alice" }on = "1.t0"ype
+
+
+[

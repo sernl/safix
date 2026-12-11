@@ -1,0 +1,3 @@
+# no-differential: a shell keeps the carriage return
+A=31
+B=32

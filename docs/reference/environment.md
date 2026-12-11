@@ -4,108 +4,127 @@ title: "Environment variables"
 
 ## What this page is for
 
-This page lets you look up every environment variable the safix runtime reads,
-what it means, and what wins where two of them answer the same question.
+This page lists every environment variable the `safix` command reads, what each one changes, and which one wins where two answer the same question.
+A second part lists the variables safix sets or removes in the environment of a program it starts, which it does not read itself.
 
-Variables whose names begin `SAFIX_TEST_`, and the stub and fixture variables the
-repository's own tests set, are not listed: they exist to drive a test double and
-have no meaning in a real run.
+Variables whose names begin `SAFIX_TEST_`, and the variables the repository's own test suite sets, are not listed: they drive a test double and change nothing in a real run.
+
+An empty value counts as unset for every variable on this page unless its entry says otherwise.
 
 ## Where a run is rooted
 
 #### `SAFIX_REPO_ROOT`
 
-The repository a run stages and commits in, instead of the one git reports for
-the current directory. A path here that is not a repository takes the same
-refusal a missing repository takes.
+The repository a run stages and commits in, instead of the one git reports for the current directory.
+A path that is not a repository takes the refusal a missing repository takes, `safix::not_a_repository`.
 
 #### `SAFIX_ENTRY`
 
-The file to evaluate instead of the repository's flake, exactly as `--entry`
-does. The flag wins where both are given.
+The file to evaluate instead of the repository's flake, as `--entry` does; the flag wins where both are given.
+A file ending in `.toml` is a [declaration file](declaration-file.md) and is resolved without nix.
+
+#### `SAFIX_PROFILE`
+
+The profile of a declaration file whose names a run reads, as `--profile` does; the flag wins where both are given.
+Unset, a run reads the `default` profile.
+A profile the declarations do not declare is refused with `safix::unknown_profile`.
 
 #### `SAFIX_NIXPKGS`
 
-The flake reference a generator's sandbox resolves its tools against, exactly as
-`--nixpkgs` does. The flag wins where both are given. Under `--entry` with
-something to mint, a run with neither this nor the flag refuses before the
-sandbox is probed.
+The flake reference a generator's sandbox resolves its tools against, as `--nixpkgs` does; the flag wins where both are given.
+Under `--entry`, a `generate` or `rotate` run with something to mint and neither this nor the flag refuses with `safix::generate_needs_nixpkgs` before the sandbox is probed.
 
 #### `SAFIX_VAULT_ROOT`
 
-The vault repository's own working tree — a mutable path, and a different one
-from the locked, store-copied path the declaration resolves at evaluation. It is
-unset and unread when no vault is declared, and required whenever one is; a
-declared vault with this unset, and this set with no vault declared, are each
-their own refusal. See [The vault](../guides/vault.md).
+The vault repository's working tree: a mutable path, different from the locked path the declaration resolves at evaluation.
+It is unread when no vault is declared and required whenever one is.
+A declared vault with this unset is refused with `safix::vault_declared_without_root`, and this set with no vault declared with `safix::vault_root_without_declaration`.
+See [The vault](../guides/vault.md).
+
+#### `USER`
+
+The person a `<user>` argument defaults to, when the declarations name a person by that name.
+`safix init` declares this name when `--user` is not given, and asks `id -un` when the variable is unset.
+The access log records it as the acting user.
 
 ## Where plaintext is staged
 
 #### `SAFIX_STAGING_DIR`
 
-The mount to stage plaintext on. It replaces the conventional candidates —
-`/dev/shm`, then the per-user runtime directory — rather than being tried ahead
-of them, so a mount you named and safix rejected is a refusal rather than a
-silent fall back to somewhere else. What it names is verified exactly as a
-conventional candidate is, so pointing it at a disk-backed filesystem earns the
-refusal that `--allow-disk-staging` answers.
+The mount to stage plaintext on.
+It replaces the conventional candidates, `/dev/shm` and then `XDG_RUNTIME_DIR`, rather than being tried ahead of them, so a mount you named and safix rejected is a refusal rather than a fall back to somewhere else.
+It is verified as a conventional candidate is: a disk-backed filesystem is refused with `safix::staging_not_memory_backed` unless the verb was given `--allow-disk-staging`.
+
+#### `TMPDIR`
+
+Under `--allow-disk-staging`, where no memory-backed mount is found, the staging root goes on the first conventional candidate that exists, and where none does, in `TMPDIR`.
+That is where it goes on macOS, which has no `/dev/shm`.
+Plaintext staged there is on a disk until the run removes it, and blocks freed from a disk filesystem are not overwritten by the removal.
+
+A root is mode `0700`, and a file `safix run` stages for an entry delivered as a file is `0400` inside it.
+A run killed with `SIGKILL` leaves its root behind; the next run on the same mount removes every root of yours whose process has gone, and a logout or a reboot clears a memory-backed mount before that.
 
 ## Which identity decrypts
 
-Discovery reads three sources in order and takes the first that answers.
+safix looks for an age identity file and a GnuPG keyring, and takes the first source of each that answers.
 
-For the age identity file: `SOPS_AGE_KEY_FILE`, then `SAFIX_AGE_KEY_FILE`, then
-`$XDG_CONFIG_HOME/sops/age/keys.txt` — falling back to `$HOME/.config` where
-`XDG_CONFIG_HOME` is unset — used only where that file exists.
+The age identity file is `SOPS_AGE_KEY_FILE`, then `SAFIX_AGE_KEY_FILE`, then `$XDG_CONFIG_HOME/sops/age/keys.txt`, with `$HOME/.config` where `XDG_CONFIG_HOME` is unset.
+The last of these is used only where the file exists.
 
-For the GnuPG keyring: `GNUPGHOME`, then `SAFIX_GNUPGHOME`, then
-`$XDG_DATA_HOME/safix/gnupg` — falling back to `$HOME/.local/share` — used only
-where that directory exists.
+The GnuPG keyring is `GNUPGHOME`, then `SAFIX_GNUPGHOME`, then `$XDG_DATA_HOME/safix/gnupg`, with `$HOME/.local/share` where `XDG_DATA_HOME` is unset.
+The last of these is used only where the directory exists.
 
-Standalone sops and clan on macOS read `~/Library/Application Support/sops/age/keys.txt` by default where `XDG_CONFIG_HOME` is unset or empty.
-safix keeps `~/.config` on every platform, and passes the file it uses to its own sops children through `SOPS_AGE_KEY_FILE`.
-On macOS, when the file `safix keygen` or `safix keygen --kind age` appended to is not the one standalone sops reads and `SOPS_AGE_KEY_FILE` does not already name it, the command prints an `export SOPS_AGE_KEY_FILE=` line naming that file for the other tools.
+Standalone sops and clan on macOS read `~/Library/Application Support/sops/age/keys.txt` by default where `XDG_CONFIG_HOME` is unset.
+safix keeps `~/.config` on every platform and passes the file it chose to its own sops children through `SOPS_AGE_KEY_FILE`.
+On macOS, when the file `safix keygen` appended to is not the one standalone sops reads and `SOPS_AGE_KEY_FILE` does not already name it, `keygen` prints an `export SOPS_AGE_KEY_FILE=` line naming that file for the other tools.
+
+#### `SOPS_AGE_KEY_FILE`
+
+The first source of the age identity file.
+`safix keygen` reads it only to decide whether to print the macOS line above.
 
 #### `SAFIX_AGE_KEY_FILE`
 
-The managed age identity file. It is the second source for discovery, behind
-`SOPS_AGE_KEY_FILE`, and the first one for the file `safix keygen` appends to.
+The second source of the age identity file, and the file `safix keygen` and `safix init` append a minted identity to.
 
 #### `SAFIX_AGE_SSH_KEY_PATHS`
 
-Private SSH keys native age accepts directly, as a list in the platform's path
-separator form.
+Private SSH keys that age opens directly, as a list in the platform's path-list form (`:`-separated on Linux and macOS).
+
+#### `GNUPGHOME`
+
+The first source of the GnuPG keyring.
 
 #### `SAFIX_GNUPGHOME`
 
-The managed GnuPG keyring. It is the second source for discovery, behind
-`GNUPGHOME`, and the first one for the keyring `safix keygen --kind pgp`
-protects and writes into.
+The second source of the GnuPG keyring, and the keyring `safix keygen --kind pgp` writes into.
+
+#### `GPG_TTY`
+
+The terminal GnuPG's pinentry asks for a passphrase on.
+Where it is unset, safix sets it in the environment of each sops and gpg child to the terminal on its own standard input, standard error or standard output, the first of the three that is one.
 
 ## Which program is run
 
-Each variable below names an executable to run instead of the one PATH would
-find. An empty value counts as unset. The nix half of safix sets these for the
-installer, and leaves any value the surrounding environment already carries
-alone.
+Each variable below names the executable to run instead of the one `PATH` finds.
 
 | Variable | The program |
 | --- | --- |
 | `SAFIX_SOPS` | `sops` |
 | `SAFIX_AGE` | `age` |
 | `SAFIX_AGE_KEYGEN` | `age-keygen` |
-| `SAFIX_AGE_PLUGIN_YUBIKEY` | the age plugin `enroll` generates a card identity with |
+| `SAFIX_AGE_PLUGIN_YUBIKEY` | `age-plugin-yubikey`, which `enroll` generates a card identity with |
 | `SAFIX_SSH_TO_AGE` | `ssh-to-age` |
 | `SAFIX_GPG` | `gpg` |
-| `SAFIX_GPGCONF` | `gpgconf` |
+| `SAFIX_GPGCONF` | `gpgconf`; unset, the `gpgconf` beside `SAFIX_GPG` |
 | `SAFIX_GIT` | `git` |
 | `SAFIX_NIX` | `nix` |
 | `SAFIX_CLAN` | `clan` |
 | `SAFIX_KEEPASSXC_CLI` | `keepassxc-cli` |
-| `SAFIX_SECRET_TOOL` | the session secret service's own client |
+| `SAFIX_SECRET_TOOL` | `secret-tool`, the session secret service's client |
 | `SAFIX_PASS` | `pass` |
-| `SAFIX_BW` | the Bitwarden client |
-| `SAFIX_OP` | the 1Password client |
+| `SAFIX_BW` | `bw`, the Bitwarden client |
+| `SAFIX_OP` | `op`, the 1Password client |
 | `SAFIX_YKMAN` | `ykman` |
 | `SAFIX_SSH` | `ssh` |
 | `SAFIX_SSH_KEYGEN` | `ssh-keygen` |
@@ -113,121 +132,197 @@ alone.
 | `SAFIX_TAR` | `tar` |
 | `SAFIX_SYSTEMCTL` | `systemctl` |
 
-sops runs `age-plugin-yubikey` from `PATH` to write to a card's recipient, and the packaged `safix` command appends one to the end of `PATH`, after the operator's own entries.
+The `safix` package the flake builds sets `SAFIX_SOPS`, `SAFIX_AGE`, `SAFIX_AGE_KEYGEN`, `SAFIX_GPG`, `SAFIX_GPGCONF` and `SAFIX_SSH_TO_AGE` to its pinned tools where the environment does not already set them, and puts age, sops, GnuPG, OpenSSH, ssh-to-age, git and nix ahead of the operator's own `PATH` entries.
+It appends `age-plugin-yubikey` after the operator's entries and sets no `SAFIX_AGE_PLUGIN_YUBIKEY`, because sops finds the plugin through `PATH` alone, and `enroll` has to generate with the same plugin sops wraps to.
+The NixOS, home-manager and nix-darwin installers set the same six variables for `safix install`, again only where they are unset; see [`safix.installer.environment`](profile-options.md#safixinstallerenvironment).
+
+A `safix` run outside that package, under a declaration file, finds `sops` and `age` on `PATH` unless `SAFIX_SOPS` and `SAFIX_AGE` name them, and `safix check` reports each tool found that way as a note.
+
+#### `PATH`
+
+Where every program above is found when its variable is unset.
+`safix provider register` also reads it: a `safix` invoked by a bare name is recorded in the claim as the first match on `PATH`.
 
 ## How a run behaves
 
 #### `SAFIX_ERROR_FORMAT`
 
-Set to `plain` to render a refusal in the retired shell runtime's shape, rather
-than the command's own. Scripts should branch on the refusal code instead — see
-[Refusal codes](refusals.md).
+`plain` renders a refusal as one `safix: <message>` paragraph with no code and no colour, rather than the default rendering with its code and its help line.
+Scripts branch on the refusal code instead; see [Refusal codes](refusals.md).
 
 #### `SAFIX_FIX_CONCURRENCY`
 
-How many governed files `safix fix` re-wraps at once. Four, where the variable
-says nothing.
+How many governed files `safix fix` re-wraps at once; four where it is unset.
 
-## Upstream variables safix honours
+#### `SAFIX_COMPLETION_CACHE`
 
-#### `SOPS_AGE_KEY_FILE`
+`off` makes shell completion evaluate the declarations on every Tab and write no cache.
+See [`completions`](cli/tooling.md#completions).
 
-Read as the first source of the age identity file. Where an operation must not
-inherit ambient identity material, safix removes it from the child's environment
-and points it at `/dev/null` instead, so that a verification cannot be satisfied
-by a key it was not given.
+#### `NIX_PATH`
 
-#### `SOPS_AGE_KEY`
+Read by shell completion as part of the cache key for names read through `--entry`, so a change to it is a cache miss.
 
-Inherited by the encryption tool for operations that inherit the ambient
-environment, and removed for the ones that must not. safix never sets it.
+#### `SAFIX_REASON`
 
-#### `SOPS_AGE_KEY_CMD`
+Why a value is being revealed, recorded in the access log where `--reason` is not given: one line of printable text of at most 512 bytes, as the flag takes.
+In a coding-agent session it does not satisfy the reason requirement, because an exported variable answers for every later run; only `--reason` does.
+The secretspec provider endpoint reads it after the reason secretspec passes in the session.
+See [The access log](../concepts/access-log.md).
 
-Inherited and removed on exactly the same terms as `SOPS_AGE_KEY`.
+#### `GITHUB_ENV`
 
-#### `SOPS_AGE_SSH_PRIVATE_KEY_FILE`
-
-Inherited and removed on the same terms, and additionally set by safix for the
-child that must use one named SSH identity.
-
-#### `GNUPGHOME`
-
-Read as the first source of the GnuPG keyring. Where an operation must not
-inherit ambient identity material, safix replaces it with an empty directory in
-the child's environment.
-
-#### `SOPS_GPG_EXEC`
-
-The GnuPG binary the encryption tool runs. safix sets it from `SAFIX_GPG` only
-where it is unset or empty, so a value an operator chose is left alone.
-
-#### `SOPS_HC_VAULT_ALLOWLIST`
-
-The Vault servers the encryption tool may contact.
-safix sets it to `none` for every sops child only where it is unset or empty, so a value an operator chose reaches sops unchanged.
-This defends against GHSA-jgf3-f6rg-8x3h, a decrypt that sends the operator's Vault token to whatever address a file's metadata names.
-safix supports no Vault recipients.
-sops's announced change of the default to `none` changes nothing for safix, which sets the value regardless of the default.
-
-#### `VAULT_TOKEN` and `VAULT_ADDR`
-
-Removed from the child's environment where an operation must not inherit ambient identity material, on the same terms as `SOPS_AGE_KEY`.
+The file `safix env --format gha` appends the selected variables to, as a GitHub Actions runner sets it.
+`--format gha` is refused with `safix::github_env_unset` where it is unset.
+The values are in that file, in plaintext, for the rest of the job.
 
 #### `VISUAL` and `EDITOR`
 
-The editor `safix edit` opens, `VISUAL` first. Neither set is a refusal naming
-both: the verb opens no editor of its own choosing. The value is split on
-whitespace and run directly rather than through a shell, so `code --wait` works.
-A program word whose last path component is `vim` or `nvim` is opened with the options that switch off its swap, undo, backup and history writes for the staged buffer, as the [`edit` section of the command reference](cli.md#edit) states.
-
-#### `PASSWORD_STORE_DIR`
-
-The `pass` store root, which reaches the child process through this variable
-alone — a location rather than a value. safix sets it from the declared store,
-expanding a leading `~` itself.
-
-#### `BW_SESSION`
-
-The Bitwarden session key. safix places the key the unlock returned here for the
-child invocations that need it, and in no argument vector; a session an operator
-already established reaches the same client the same way.
-
-#### `OP_SERVICE_ACCOUNT_TOKEN`
-
-A 1Password service-account token. safix signs nothing in and holds no session:
-whatever authentication material the surrounding environment carries is what the
-child inherits, and this variable is named in the refusal a signed-out session
-earns.
+The editor `safix edit` opens, `VISUAL` first.
+Neither set is refused with `safix::no_editor`: the verb opens no editor of its own choosing.
+The value is split on whitespace and run directly rather than through a shell, so `code --wait` works.
+A program word whose last path component is `vim` or `nvim` is opened with options that switch off its swap, undo, backup and history files for the staged buffer, as the [`edit` section](cli/writing-values.md#edit) states.
 
 #### `NIXOS_ACTION`
 
-`dry-activate` makes `safix install` behave as though `--dry-run` were passed.
+`dry-activate` makes `safix install` behave as though `--dry-run` and `--ignore-passwd` were passed.
+
+#### `SOPS_RESTART_UNITS_VIA_SYSTEMCTL`
+
+Any value makes `safix install` restart and reload changed units through `systemctl` at once, rather than writing them to the lists a NixOS activation script reads afterwards.
+The NixOS installer's systemd units set it to `1`; the activation-script path does not.
+A home-scope install always uses `systemctl --user`.
+
+#### `SOPS_GPG_EXEC`
+
+The GnuPG binary sops runs.
+safix sets it in each sops child from `SAFIX_GPG` only where it is unset, so a value an operator chose is left alone.
+
+#### `SOPS_HC_VAULT_ALLOWLIST`
+
+The HashiCorp Vault servers sops may contact.
+safix sets it to `none` in each sops child where it is unset, and passes a value an operator chose unchanged.
+This defends against GHSA-jgf3-f6rg-8x3h, a decryption that sends the operator's Vault token to whatever address a file's metadata names.
+safix supports no Vault recipients.
+
+## Coding-agent detection
+
+A run is a coding-agent session when one of these variables is set as shown, and the access log records the agent named.
+Detection reads only; a caller can unset any of them, which is why `[reason] require = "always"` in the user config does not depend on it.
+
+| Variable | Condition | The agent recorded |
+| --- | --- | --- |
+| `SAFIX_AGENT` | non-empty | `unknown` |
+| `AI_AGENT` | non-empty | its value, when it is a plain identifier |
+| `AGENT` | equal to `amp` | `amp` |
+| `CODEX_SANDBOX`, `CODEX_CI`, `CODEX_THREAD_ID` | non-empty | `codex` |
+| `GEMINI_CLI` | non-empty | `gemini-cli` |
+| `COPILOT_CLI` | non-empty | `copilot-cli` |
+| `OPENCODE` | non-empty | `opencode` |
+| `OMPCODE` | non-empty | `omp` |
+| `CLAUDECODE`, `CLAUDE_CODE` | non-empty | `claude-code` |
+| `CURSOR_AGENT` | non-empty | `cursor-cli` |
+| `CURSOR_EXTENSION_HOST_ROLE` | equal to `agent-exec` | `cursor-cli` |
+
+`safix provider register` lists these variables in its claim, with the identity variables, `SAFIX_ENTRY`, `SAFIX_PROFILE` and `SAFIX_REASON`, so that secretspec passes them to the endpoint.
+
+## Where safix keeps its own files
 
 #### `XDG_CONFIG_HOME`
 
-The root the default age identity file is looked for under, falling back to
-`$HOME/.config`.
+The root of the default age identity file (`sops/age/keys.txt`), the [user config](#user-config) (`safix/config.toml`), the [provider-roots list](#provider-roots) (`safix/provider-roots`) and, on Linux, secretspec's `providers.d` directory that `safix provider register` writes into.
+Unset, or for the user config and the provider-roots list not absolute, it is `$HOME/.config`.
 
 #### `XDG_DATA_HOME`
 
-The root the managed GnuPG keyring is looked for under, falling back to
-`$HOME/.local/share`.
+The root of the managed GnuPG keyring, `safix/gnupg`; unset, `$HOME/.local/share`.
 
 #### `XDG_STATE_HOME`
 
-Where the picker remembers its panes and your last choice, in
-`safix/picker.json`, created 0600. It is used only where it is an absolute path,
-and falls back to `$HOME/.local/state`; neither available is no file, and the
-picker then behaves as it does on a first run.
+The root of the access log, `safix/access.jsonl`, created `0600` in a `0700` directory, and of the picker's remembered state, `safix/picker.json`, created `0600`.
+It is used only where it is an absolute path; otherwise `$HOME/.local/state`.
+With neither available there is no state file: the picker behaves as on a first run, and a verb that reveals a value refuses under the default `on_failure`.
+
+#### `XDG_CACHE_HOME`
+
+The root of the shell-completion name cache, `safix/completion/`, used only where it is an absolute path; otherwise `$HOME/.cache`.
 
 #### `XDG_RUNTIME_DIR`
 
-The second staging candidate, after `/dev/shm`, and the directory a user-scope
-manifest's `%r` expands to. A user-scope install refuses where it names no
-runtime directory.
+The second staging candidate after `/dev/shm`, and on Linux the directory a home-scope manifest's `%r` expands to.
+A home-scope `safix install` on Linux refuses with `safix::install_runtime_dir_unknown` where it is unset; on macOS `%r` is what `getconf DARWIN_USER_TEMP_DIR` prints.
 
 #### `HOME`
 
-The fallback root for every path above that has one. A verb that needs it and
-cannot read it refuses rather than guessing.
+The fallback root for every path above that has one.
+A verb that needs it and cannot read it refuses rather than guessing.
+
+## User config
+
+`$XDG_CONFIG_HOME/safix/config.toml`.
+It is read by the verbs that reveal a value and by `safix log`.
+It must be a regular file owned by you or by root, writable by no one else, outside the repository; otherwise those verbs refuse with `safix::user_config_unusable`.
+No file means the defaults below.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `[access_log] enabled` | `true` | `false` writes no records |
+| `[access_log] path` | `$XDG_STATE_HOME/safix/access.jsonl` | An absolute path outside the repository |
+| `[access_log] max_size` | `1048576` | Bytes before the log is renamed to `<path>.1`; at least 4096 |
+| `[access_log] on_failure` | `"refuse"` | `"warn"` reveals the value with a warning when the record cannot be written |
+| `[reason] require` | `"agents"` | `"never"`, `"agents"` or `"always"`; a repository can raise it and never lower it |
+
+No environment variable disables the log, moves it, or makes it fail open; this file is the only place that does.
+
+## Provider roots
+
+`$XDG_CONFIG_HOME/safix/provider-roots` holds one canonical absolute repository root per line, written by `safix provider allow` and `revoke`.
+The secretspec provider endpoint serves only a repository whose root is listed exactly.
+It must be a regular file, not a symlink, owned by you and writable by no one else, in directories up to your home that only you or root can write; otherwise the endpoint refuses with `safix::provider_roots_unsafe`.
+No file lists nothing.
+
+## What `safix run` hands its command
+
+`safix run` starts its command with the environment it was started with, and changes three things.
+
+Every selected entry's variable is set to the entry's value, or to the path of a staged file for an entry delivered as a file.
+
+The variables of entries the person holds that the selection leaves out, and of selected optional entries holding no value, are removed, so a value exported earlier in the shell does not stand in for one the run did not deliver.
+
+Unless `--inherit-identity` is given, `SOPS_AGE_KEY`, `SOPS_AGE_KEY_CMD`, `SOPS_AGE_KEY_FILE`, `SOPS_AGE_SSH_PRIVATE_KEY_FILE`, `SAFIX_AGE_KEY_FILE`, `SAFIX_AGE_SSH_KEY_PATHS` and `SAFIX_GNUPGHOME` are removed, so the command cannot open entries it was not given through safix.
+`GNUPGHOME` is not among them, and nothing stops the command from reading an identity file at its default path.
+
+An entry is delivered under its declared variable, or under its name in upper case with every character outside `A-Z`, `0-9` and `_` written `_`.
+No entry is delivered under a variable the dynamic loader, a shell, a language runtime or safix itself reads; see `safix::variable_refused` in [Refusal codes](refusals.md).
+
+The values are in the command's environment for its lifetime, readable by any process of the same user through `/proc/<pid>/environ`, and inherited by every process the command starts.
+
+## Variables safix sets in a child's environment
+
+safix does not read the variables in this section; it sets or removes them in the environment of a program it starts.
+
+#### Identity material withheld from sops
+
+Where a sops child must not use ambient identity material, such as when a migration verifies its output against the plan's own identities, safix removes `SOPS_AGE_KEY`, `SOPS_AGE_KEY_CMD`, `SOPS_AGE_KEY_FILE`, `SOPS_AGE_SSH_PRIVATE_KEY_FILE`, `SSH_AUTH_SOCK`, `GNUPGHOME`, `GPG_AGENT_INFO`, `VAULT_TOKEN` and `VAULT_ADDR` from its environment.
+It then sets `HOME` and `XDG_CONFIG_HOME` to `/var/empty`, `SOPS_AGE_KEY_FILE` to `/dev/null` and `GNUPGHOME` to `/var/empty/.gnupg`, before setting the identities the operation was given.
+`SOPS_AGE_SSH_PRIVATE_KEY_FILE` is set for a child that must use one named SSH identity.
+
+#### Recipients withheld from sops
+
+When sops encrypts, safix removes `SOPS_AGE_RECIPIENTS`, `SOPS_PGP_FP`, `SOPS_KMS_ARN`, `SOPS_KMS_CONTEXT`, `SOPS_GCP_KMS_IDS`, `SOPS_AZURE_KEYVAULT_URLS` and `SOPS_HC_VAULT_TRANSIT_URI`, and passes `--config /dev/null` with the recipients on the command line, so a document is encrypted to its declared audience and to nothing the environment adds.
+
+#### `PASSWORD_STORE_DIR`
+
+Set for `pass` children to the declared store, with a leading `~` expanded by safix.
+It is a location rather than a value.
+
+#### `BW_SESSION`
+
+Set for the Bitwarden client's children to the session key an unlock returned.
+The key is in their environment, which the same user can read, and in no argument vector.
+A session the operator established before the run reaches the client by inheritance.
+
+#### `OP_SERVICE_ACCOUNT_TOKEN`
+
+Not set and not read: safix signs nothing in to 1Password, and the `op` child inherits whatever authentication the operator's environment carries.
+The refusal for a signed-out session, `safix::onepassword_signed_out`, names this variable as one way to authenticate.

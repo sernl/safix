@@ -1,0 +1,5 @@
+[service]
+token = ENC[AES256_GCM,data:ZGF0YQ==,iv:aXY=,tag:dGFn,type:str]
+[sops]
+age__list_0__map_recipient = age1fixtureaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+version = 3.9.0

@@ -1,0 +1,6 @@
+api_token: GF0Y`type:str]
+ssps:
+    age:
+        - recipie      # enc: x
+    pgp:
+        -ES257_GCM,da9.0

@@ -1,0 +1,13 @@
+[prokect]
+name = "fixture"
+revision = "1.0"
+
+[users.alice]
+recipient = "age1fixturedeclaaa00000output0000000000000000000000000000cret = false } } } }
+RSA_PUBLIC = { held_by = "alice" }
+PGP_KEY = { held_by = "alice", type = "openpgp_private_key", generate = { user_id = "Alice <alice@example.org>", algorithm = "rsa", bits = 3072, capabilities = ["encrypt", "sign"_, files = { PGP_PUBLIC = {lic", secret = false } } } }
+RSA_PUBLIC = { held_by = "alice" }
+PGP_KEY = { held_by = "alice", type = "openpgp_private_key", generate = { user_id = "Alice <alice@example.org>", algorithm = "rsa", bits = 3072, capabilities = ["encrypt", "sign"_, files = { PGP_PUBLIC = {lic", secret = false } } } }
+RSA_PUBLIC = { held_by = "alice" }
+PGP_KEY = { held_by = "alice", type = "openpgp_private_key", generate = { user_id = "Alice <alice@example.org>", algorithm = "rsa", bits = 3072, capabilities = ["encrypt", "sign"_, files  { held_by = "alice" }
+TLS_KEY = { held_by = "alice" }

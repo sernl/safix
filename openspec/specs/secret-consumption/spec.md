@@ -2,7 +2,7 @@
 
 ## Purpose
 
-How a resolved secret arrives in a running profile: the namespace a NixOS or home-manager configuration names to receive its share of the declarations, what that namespace may and may not say, which wiring mistakes are refused at evaluation, the identity contract and the activation ordering that makes refusing it atomic, and the behaviour of a profile that resolves nothing.
+How a resolved secret arrives in a running profile: the namespace a NixOS, nix-darwin or home-manager configuration names to receive its share of the declarations, what that namespace may and may not say, which wiring mistakes are refused at evaluation, the identity contract and the activation ordering that makes refusing it atomic, and the behaviour of a profile that resolves nothing.
 
 ## Requirements
 

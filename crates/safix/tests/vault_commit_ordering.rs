@@ -1,13 +1,14 @@
-//! The vault-first, two-commit sequence group 6 adds, driven end to end
+//! The vault-first, two-commit sequence, driven end to end
 //! through `enroll` — the one operation that genuinely writes at both roots
 //! (a re-wrapped governed file at the vault root, the recovery-recipient
 //! scaffold at the declaration root) — with `tests/support/git-shim.rs`
 //! standing in for `git` to refuse the declaration-root commit on purpose.
 //!
 //! `adduser` and `group` write nothing at the vault root (their `.sops.yaml`
-//! stays at the declaration root per design V10), so a half-landed state is
-//! not reachable through either of them; `git.rs`'s own unit tests hold the
-//! underlying `commit_two_roots` logic (tasks 6.7-6.9) directly, and this
+//! stays at the declaration root, because the committed policy never moves
+//! into the vault), so a half-landed state is not reachable through either of
+//! them; `git.rs`'s own unit tests hold the underlying `commit_two_roots` logic
+//! directly, and this
 //! file is the one integration-level check that `enroll`'s call site is
 //! wired to it correctly.
 
@@ -40,11 +41,11 @@ fn as_pairs(environment: &[(String, String)]) -> Vec<(&str, &str)> {
         .collect()
 }
 
-/// Task 6.7's drill, driven through `enroll`: the vault-root commit (the
+/// The half-landed drill, driven through `enroll`: the vault-root commit (the
 /// re-wrapped governed file) lands, the declaration-root commit (the
 /// recovery-recipient scaffold) is forced to fail by the git shim, and the
 /// run reports the half-landed state naming the vault commit and the paths
-/// still pending. Task 6.8's drill follows in the same test: a retry with the
+/// still pending. The retry drill follows in the same test: a retry with the
 /// shim no longer refusing makes no second vault commit and the declaration
 /// commit lands carrying the `Safix-Vault:` trailer.
 #[test]
@@ -57,7 +58,7 @@ fn a_forced_declaration_commit_failure_reports_the_half_landed_state_and_a_retry
     // A governed file for `fix`'s re-wrap (inside `enroll`'s ceremony) to have
     // something to write at the vault root — an enrollment over a fleet
     // holding nothing yet re-wraps nothing, and `written_vault` would be
-    // empty, which is 6.9's single-root case rather than this one.
+    // empty, which is the single-root case rather than this one.
     fixture
         .run_env(
             &["set", "alice", "mail-password"],
@@ -146,9 +147,9 @@ fn a_forced_declaration_commit_failure_reports_the_half_landed_state_and_a_retry
     );
 }
 
-/// Task 6.9's single-root case, driven through `adduser`: a vault is
+/// The single-root case, driven through `adduser`: a vault is
 /// declared, but `adduser` writes nothing at the vault root — `.sops.yaml`
-/// stays at the declaration root per design V10 — so exactly one commit
+/// stays at the declaration root — so exactly one commit
 /// lands, at the declaration root, and it carries no `Safix-Vault:` trailer.
 #[test]
 fn adduser_with_a_vault_declared_still_commits_once_with_no_trailer() {

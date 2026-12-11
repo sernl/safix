@@ -1,0 +1,14 @@
+[project]
+name = "fixture"
+revision = "1.0"
+extends = ["../base/safix.toml"]
+
+[storage]
+generator_records = "right/records"
+
+[profiles.default]
+RIGHT = { held_by = "alice", shared_with = ["bob"] }
+OVERRIDDEN = { held_by = "alice", shared_with = ["bob"], description = "from right" }
+
+[scopes.web]
+secrets = ["RIGHT"]

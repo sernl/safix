@@ -4,11 +4,91 @@ title: "Generators"
 
 ## What you will have
 
-This page shows you how to declare a value that writes itself, chain one generator onto another, publish a public half in the clear, and rotate the result. At the end `safix generate` mints every declared value that is still empty, and the repository records which declaration minted each one.
+This page shows you how to declare a value that writes itself: first from a type safix mints on its own, then from a script of your own, chained onto another, with a public half published in the clear.
+At the end `safix generate` mints every declared value that is still empty, and the repository records which declaration minted each one.
 
-## The script's contract
+A typed generator covers passwords, passphrases, random bytes, UUIDs and the common key pairs, and apart from `command` and `x509_identity` needs nothing but `safix` and the tool the type names.
+A script generator is the general case: any program nixpkgs carries, run in a sandbox, writing as many outputs as it likes.
+Rotation, cascades and drift reporting behave the same for both.
 
-A generator's `script` writes files. It does not print a value.
+## Typed generators
+
+A generator can name a type instead of carrying a script.
+safix then mints the value itself, from the operating system's random source or through the tool the type names, and apart from `command` runs no code the declaration wrote.
+
+The smallest one is a password, here in `safix.toml` with a rotation policy beside it:
+
+```toml
+[rotation.quarterly]
+every = "90d"
+
+[profiles.default]
+API_TOKEN = { type = "password", generate = true, rotation = "quarterly" }
+```
+
+```console
+$ safix generate --yes
+safix: generating api_token for alice
+  committed ed72c32 — the value is not in the message.
+  1 generator(s) ran.
+```
+
+`generate = true` takes the type's defaults, here 32 alphanumeric characters; `generate = { length = 64 }` sets an option.
+In nix the same entry is `flake.safix.users.alice.private.api-token.generator.type = "password";`, with options under `generator.options`.
+
+A key type writes two halves, and each file of the generator names the half it receives:
+
+```nix
+{
+  flake.safix.users.alice.private.wg-key.generator = {
+    type = "wireguard_private_key";
+    files.wg-public = {
+      secret = false;
+      output = "public";
+    };
+  };
+  flake.safix.users.alice.private.wg-public = { };
+
+  flake.safix.users.alice.private.deploy-key.generator = {
+    type = "ssh_private_key";
+    options = {
+      algorithm = "ed25519";
+      comment = "deploy@example.org";
+    };
+    files.deploy-key-pub = {
+      secret = false;
+      output = "public";
+    };
+  };
+  flake.safix.users.alice.private.deploy-key-pub = { };
+}
+```
+
+`wg-key` holds the encrypted private key, and `wg-public` holds the public key in the clear, readable at evaluation with `flake.safix.lib.publicValue`.
+`output` names which half a file receives; the halves each type writes, its options and their bounds are listed in the [declarations reference](../reference/declarations.md#typed-generators).
+A public half is published only where `secret = false` says so.
+
+The same declarations in `safix.toml`:
+
+```toml
+[profiles.default]
+WG_KEY = { type = "wireguard_private_key", generate = { files = { WG_PUBLIC = { output = "public", secret = false } } } }
+WG_PUBLIC = {}
+DEPLOY_KEY = { type = "ssh_private_key", generate = { comment = "deploy@example.org", files = { DEPLOY_KEY_PUB = { output = "public", secret = false } } } }
+DEPLOY_KEY_PUB = {}
+```
+
+Every type but `command` and `x509_identity` mints without nix, so a project declaring in `safix.toml` alone can run `safix generate`.
+A run whose order holds one of those two refuses with `safix::needs_nix` before anything mints, and names the entries; each other entry can still be minted alone with `safix generate <user> <name>`.
+A key type checks that its two halves belong together before anything is written.
+The key types that call `ssh-keygen` or `gpg` work in a staging root, which on macOS needs `--allow-disk-staging`, as described under [The sandbox](#the-sandbox).
+A typed generator rotates, cascades and reports definition drift exactly as a script generator does, and changing one of its options is drift.
+The memory of a tool that mints a value is the tool's and outside safix's zeroing; the files it writes stay inside the staging root and are shredded with it.
+
+## Script generators
+
+A script generator needs nix: its tools resolve through nixpkgs, and the sandbox it runs in is built from them.
+Its `script` writes files; it does not print a value.
 
 ```nix
 {
@@ -20,7 +100,8 @@ A generator's `script` writes files. It does not print a value.
 }
 ```
 
-The script runs under `bash -euo pipefail`, with the staging root as its working directory. Three directories are addressed from there:
+The script runs under `bash -euo pipefail`, with the staging root as its working directory.
+Three directories are addressed from there:
 
 | path | what it holds |
 |---|---|
@@ -28,15 +109,20 @@ The script runs under `bash -euo pipefail`, with the staging root as its working
 | `$prompts/<name>` | one answered prompt each, present only where prompts are declared |
 | `$in/<generator>/<name>` | a dependency's plaintext, keyed by the entry its generator is declared on |
 
-Those are clan's own directories, so a script written for either system runs under the other. One difference is deliberate: only the dependencies this generator declares appear under `$in`.
+Those are clan's own directories, so a script written for either system runs under the other.
+One difference is deliberate: only the dependencies this generator declares appear under `$in`.
 
-Every declared output has to exist when the script exits. A missing one refuses the whole run and lists what `$out` did contain.
+Every declared output has to exist when the script exits.
+A missing one refuses the whole run and lists what `$out` did contain.
 
-Bytes are stored exactly as written. `echo` leaves a trailing newline and `printf` does not, and nothing removes one.
+Bytes are stored exactly as written.
+`echo` leaves a trailing newline and `printf` does not, and nothing removes one.
 
-## Steps
+## Building a script generator
 
-1. Name the tools. The generator field `runtimeInputs` holds nixpkgs attribute names as strings, because the whole generator reaches the command as JSON and a derivation cannot cross that boundary. Each string is resolved against the package set at build time, so a misspelling fails then rather than at a rotation.
+1. Name the tools.
+   The generator field `runtimeInputs` holds nixpkgs attribute names as strings, because the whole generator reaches the command as JSON and a derivation cannot cross that boundary.
+   Each string is resolved against the package set at build time, so a misspelling fails then rather than at a rotation.
 
 2. Grant the network where the value comes from outside:
 
@@ -50,7 +136,9 @@ Bytes are stored exactly as written. `echo` leaves a trailing newline and `print
    }
    ```
 
-   The generator field `network` lives on the declaration rather than on the invocation, so which generators may reach out is a question your tree answers in a line a reviewer sees. It governs the script and the validation fragments alike. Both fields are described in [Declarations](../reference/declarations.md).
+   The generator field `network` lives on the declaration rather than on the invocation, so which generators may reach out is a question your tree answers in a line a reviewer sees.
+   It governs the script and the validation fragments alike.
+   Both fields are described in [Declarations](../reference/declarations.md).
 
 3. Chain one onto another, and ask where computing is not enough:
 
@@ -71,7 +159,9 @@ Bytes are stored exactly as written. `echo` leaves a trailing newline and `print
    }
    ```
 
-   `dependencies` names other entries of the same person whose plaintext this generator reads. Depending on another person's secret is refused at evaluation: your machine holds no identity that opens their file. A prompt asks instead of computing, and its answer arrives as a file under `$prompts`.
+   `dependencies` names other entries of the same person whose plaintext this generator reads.
+   Depending on another person's secret is refused at evaluation: your machine holds no identity that opens their file.
+   A prompt asks instead of computing, and its answer arrives as a file under `$prompts`.
 
 4. Write several outputs from one run, and publish the ones that are not secret:
 
@@ -88,9 +178,11 @@ Bytes are stored exactly as written. `echo` leaves a trailing newline and `print
    }
    ```
 
-   Each name under `files` is a registry entry in its own right, with its own mode, path and key. Both halves land in one commit, because a keypair split across two commits is an incoherent state.
+   Each name under `files` is a registry entry in its own right, with its own mode, path and key.
+   Both halves land in one commit, because a keypair split across two commits is an incoherent state.
 
-   An entry named there may carry no generator of its own and may not be named by a second generator. Two producers for one value is a race.
+   An entry named there may carry no generator of its own and may not be named by a second generator.
+   Two producers for one value is a race.
 
 5. Read a public output while nix evaluates, from a flake-parts module of your own:
 
@@ -103,7 +195,9 @@ Bytes are stored exactly as written. `echo` leaves a trailing newline and `print
    }
    ```
 
-   `publicValue` is for a public key, a fingerprint or a derived identifier. `outputPath` answers for every output and is a path rather than a value. Asking for a value on a secret output fails with a sentence naming the entry.
+   `publicValue` is for a public key, a fingerprint or a derived identifier.
+   `outputPath` answers for every output and is a path rather than a value.
+   Asking for a value on a secret output fails with a sentence naming the entry.
 
 6. Judge a candidate before anything is written:
 
@@ -115,7 +209,9 @@ Bytes are stored exactly as written. `echo` leaves a trailing newline and `print
    }
    ```
 
-   The candidate arrives on standard input and `$out_name` names the output under judgement. A non-zero exit refuses the whole run while the values are still only in memory. The generator field `validation` is described in [Declarations](../reference/declarations.md).
+   The candidate arrives on standard input and `$out_name` names the output under judgement.
+   A non-zero exit refuses the whole run while the values are still only in memory.
+   The generator field `validation` is described in [Declarations](../reference/declarations.md).
 
 7. Mint:
 
@@ -133,11 +229,13 @@ Bytes are stored exactly as written. `echo` leaves a trailing newline and `print
 
 Otherwise a rotation would leave values derived from the value it replaced, and a hash of a retired password reads exactly like a hash of the current one.
 
-The set is listed before anything runs and confirmed once, because each re-run commits as it goes. `--yes` answers that confirmation in advance. A generator nothing reads is not a cascade and asks nothing.
+The set is listed before anything runs and confirmed once, because each re-run commits as it goes.
+`--yes` answers that confirmation in advance.
+A generator nothing reads is not a cascade and asks nothing.
 
 A value written by `set`, `edit` or `sync` cascades nothing, because none of them runs a generator.
 `safix check` reports every generator that read such a value since it last ran, naming the dependency, and fails.
-The remedy regenerates the dependent entry rather than the dependency — `safix generate --regenerate <user> <entry>` — and that regeneration's own cascade re-runs everything derived from it in turn.
+The remedy regenerates the dependent entry rather than the dependency, with `safix generate --regenerate <user> <entry>`, and that regeneration's own cascade re-runs everything derived from it in turn.
 
 The comparison reads the stamp records alone and decrypts nothing: a dependency is reported when its last write is dated strictly later than the earliest write among the values the generator wrote.
 The stamps are wall-clock seconds from whichever machine wrote them, so a skewed clock can report a derivation that is current or miss one that is not; regenerating clears a false report.
@@ -145,15 +243,22 @@ An entry with no stamp record on either side is not reported.
 
 ## The sandbox
 
-A script and its validation fragments run confined. The staging root is the only writable path, the nix store is readable, and there is no network unless the declaration grants it.
+A script and its validation fragments run confined.
+The staging root is the only writable path, the nix store is readable, and there is no network unless the declaration grants it.
 
-A write outside `$out` fails, so a fragment cannot leave plaintext somewhere safix does not look and cannot shred. `runtimeInputs` is therefore the whole of what a fragment can run.
+A write outside `$out` fails, so a fragment cannot leave plaintext somewhere safix does not look and cannot shred.
+`runtimeInputs` is therefore the whole of what a fragment can run.
 
 A validation fragment has no writable path at all: the staging root is already shredded by the time a candidate is judged.
 
 The staging directory is created mode `0700` on a filesystem safix asks the kernel about rather than infers from its name, and it is overwritten and removed however the run ends.
 
-There is no fallback to `/tmp`. On a host whose `/tmp` is disk-backed that would leave plaintext in free blocks under a code path that looked like success. Where no memory-backed filesystem is found the run refuses, and `--allow-disk-staging` accepts a disk-backed one.
+There is no fallback to `/tmp`.
+On a host whose `/tmp` is disk-backed that would leave plaintext in free blocks under a code path that looked like success.
+Where no memory-backed filesystem is found the run refuses, and `--allow-disk-staging` accepts a disk-backed one.
+
+safix accepts a mount as memory-backed only when the kernel reports tmpfs or ramfs, which only Linux does.
+On macOS every staging root therefore needs `--allow-disk-staging`, and lands on disk, under `$TMPDIR` unless `SAFIX_STAGING_DIR` or `XDG_RUNTIME_DIR` names a directory.
 
 `SAFIX_STAGING_DIR` names the mount to use instead of the conventional ones, replacing them rather than being tried first — see [Environment](../reference/environment.md).
 
@@ -165,26 +270,40 @@ A generated value carries nothing saying which declaration produced it, so `gene
 
 The record sits under [`flake.safix.storage.generatorRecords`](../reference/declarations.md#flakesafixstoragegeneratorrecords), at `<generatorRecords>/<user>/<name>` or `<generatorRecords>/shared/<audience>/<name>`, as one plaintext line holding a format tag and a digest.
 
-It covers the script, its `runtimeInputs`, its network grant, its prompts, its dependencies, the outputs it writes with their secrecy, and the validation fragment. No value and no derivative of a value is in it, which is what lets it be committed in the clear.
+For a script generator it covers the script, its `runtimeInputs`, its network grant, its prompts, its dependencies, the outputs it writes with their secrecy, and the validation fragment.
+For a typed generator it covers the type, its options with every default written out, and the role each file receives, so writing a default out is not a change; a script generator's digest is the same as before typed generators existed.
+No value and no derivative of a value is in it, which is what lets it be committed in the clear.
 
-`safix check` reads it back and reports a value whose declaration has changed since it was minted. It names regeneration and reverting the edit as the two remedies and recommends neither. A value with no record predates the record and is not a finding.
+`safix check` reads it back and reports a value whose declaration has changed since it was minted.
+It names regeneration and reverting the edit as the two remedies and recommends neither.
+A value with no record predates the record and is not a finding.
 
-Beside each definition record sits one stamp record per value, named for the value with a `.stamps` suffix. It holds the seconds the value was first written and the seconds it last changed, and it is what `safix view` prints as `CREATED` and `UPDATED`.
+Beside each definition record sits one stamp record per value, named for the value with a `.stamps` suffix.
+It holds the seconds the value was first written and the seconds it last changed, and it is what `safix view` prints as `CREATED` and `UPDATED`.
 
 ## What can go wrong
 
 - `safix::no_generator` — the name you asked to regenerate has no generator declared on it.
-- `safix::generator_cycle` — the declared dependencies form a cycle, named with its participants. Self-reference is the same finding.
+- `safix::generator_cycle` — the declared dependencies form a cycle, named with its participants.
+  Self-reference is the same finding.
 - `safix::dependency_has_no_value` — an upstream entry the script reads holds nothing yet.
-- `safix::generate_needs_nixpkgs` — running under `--entry` with neither `--nixpkgs` nor `SAFIX_NIXPKGS` set. The sandbox resolves its tools through a flake.
+- `safix::generate_needs_nixpkgs` — a run that holds a script, a validation, or a `command` or `x509_identity` generator, under `--entry` with neither `--nixpkgs` nor `SAFIX_NIXPKGS` set.
+  The sandbox resolves its tools through a flake; a run of other typed generators needs neither.
+- `safix::needs_nix` — a `safix.toml` resolved without nix declares a script, a validation, or a `command` or `x509_identity` generator in the run's order.
+  The message names the entries; mint the others alone with `safix generate <user> <name>`.
 - `safix::sandbox_unavailable` and `safix::sandbox_unsupported` — no confinement backend was found, named before the first fragment runs.
-- `safix::staging_not_memory_backed` — no memory-backed filesystem was available. `--allow-disk-staging` is the explicit acceptance.
+- `safix::staging_not_memory_backed` — no memory-backed filesystem was available.
+  `--allow-disk-staging` is the explicit acceptance.
 - `safix::staging_unusable` — the staging mount exists and cannot be used as required.
 - `safix::prompt_unanswered` and `safix::no_value_for_prompt` — a declared prompt got no answer.
 - `safix::generator_failed` — the script exited non-zero.
 - `safix::generator_output_missing` — the script exited cleanly without writing a declared output.
-- `safix::generator_produced_nothing` — the run wrote nothing at all.
-- `safix::validation_rejected` — a validation fragment refused the candidate. Nothing was written.
+- `safix::generator_produced_nothing` — the run wrote nothing at all, or a `command` generator printed nothing but whitespace.
+- `safix::randomness_unavailable` — the operating system's random source failed while a typed generator was minting; nothing was written.
+- `safix::generator_tool_failed` — a tool a typed generator drives could not be started or exited non-zero, named with the variable that overrides it.
+- `safix::typed_generator_mismatch` — a key type's public half did not belong to its private half; nothing was written.
+- `safix::validation_rejected` — a validation fragment refused the candidate.
+  Nothing was written.
 - `safix::cascade_declined` — the cascade set was shown and declined.
 - `safix::generator_definition_drifted` — a command that needs the minted definition found a different one recorded.
 - `safix::stamp_record_unparsable` — a stamp record is not in a shape this build reads.

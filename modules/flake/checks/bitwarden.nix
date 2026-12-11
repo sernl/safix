@@ -41,9 +41,9 @@
 # one per reserved word a mapping id may collide with; replacing `reserved.ids`
 # with an inline literal `[ "clan" "keepassxc" "all" ]` empties its `bitwarden`
 # field alone while the other two stay populated, which is the evidence the list
-# is read from one place rather than restated per module (task 1.15).
+# is read from one place rather than restated per module.
 # Dropping `unsupportedField` empties `tagsMessages` and the field half of
-# `bothFaultsMessages` and moves no other field (task 1.14), which is the
+# `bothFaultsMessages` and moves no other field, which is the
 # evidence a declared `tags` is refused rather than dropped; and changing
 # ../safix/fields.nix's `channels.bitwarden.tags` from `"unsupported"` to
 # `"stdin"` empties `tagsMessages` alone — which is the evidence the refusal is
@@ -87,7 +87,7 @@
 # nothing was measured — the exact failure ./integration.nix names.
 #
 # What would unblock it, and what was measured toward it on 2026-09-16 against
-# `bitwarden-cli` 2026.8.0 (task 9.4). This flake's pin is now 2026.10.1, and the
+# `bitwarden-cli` 2026.8.0. This flake's pin is now 2026.10.1, and the
 # measurements below were not repeated against it:
 #
 #   - Measured, out of the shipped bundle at
@@ -350,8 +350,8 @@
           # sourced from another entry. Without this the field above is vacuous:
           # a rule that refused every declaration would satisfy it. `{ entry = …
           # }` is permitted here where the keepassxc target refuses it, because
-          # this transport's fields travel standard input — B7 records why, and
-          # this field is what holds it.
+          # this transport's fields travel standard input and never an argument
+          # vector, and this field is what holds that.
           soundFieldsMessages = violations fleet {
             mappings.a = mappingWith null {
               username = "alice@example.com";
@@ -374,8 +374,8 @@
           emptyMirrorMessages = violations fleet { };
 
           # A mapping with no server named produces no message either, and this
-          # is the whole of B2 at evaluation: an undeclared server is a working
-          # configuration rather than a missing declaration.
+          # is the whole of the optional server at evaluation: an undeclared
+          # server is a working configuration rather than a missing declaration.
           noServerMessages = violations fleet {
             mappings.a = mapping "safix-to-bitwarden" "alice" "tok" "pushed";
           };

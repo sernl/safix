@@ -20,12 +20,15 @@ use std::io;
 
 pub use code::Code;
 
+use crate::declared::Declared;
+
 use prose::{
     HOST_WITHOUT_HOOK, NO_TERMINAL, OTP_REFUSED, PCSCD_UNAVAILABLE, actor_undeclared,
-    already_declared, bad_recipient, bad_user_name, bulleted, card_pin_rejected, cards_ambiguous,
-    drifted, generator_cycle, hardware_recipient, keygen_for_someone_else, no_declaration_file,
-    no_entry_declaration, no_file_to_prove_with, no_generator, no_group_declaration,
-    recipients_lost, scaffold_out_of_scope, unknown_subject, vault_commit_half_landed,
+    already_declared, bad_recipient, bad_user_name, bulleted, bulleted_remedy, card_pin_rejected,
+    cards_ambiguous, drifted, generator_cycle, hardware_recipient, keygen_for_someone_else,
+    no_declaration_file, no_entry_declaration, no_file_to_prove_with, no_generator,
+    no_group_declaration, recipients_lost, scaffold_out_of_scope, unknown_subject,
+    vault_commit_half_landed,
 };
 
 /// A refusal from the safix runtime.
@@ -106,7 +109,8 @@ pub enum Error {
 
     /// The declarations name no such user.
     #[error(
-        "'{user}' is not a declared user of flake.safix.users.\n\nDeclared users:{}",
+        "'{user}' is not a declared user of {}.\n\nDeclared users:{}",
+        .declarations.users(),
         bulleted(.declared)
     )]
     UnknownUser {
@@ -114,32 +118,12 @@ pub enum Error {
         user: String,
         /// Every user the declarations do name, in name order.
         declared: Vec<String>,
+        /// Where the declarations are written.
+        declarations: Declared,
     },
 
     /// This user holds no secret by that name.
-    #[error(
-        "'{name}' is not a secret flake.safix.users.{user} holds.\n\
-        \n\
-        A secret is declared in exactly one of three places, and this resolves\n\
-        the owning file from all three:\n\
-        \n\
-        \x20 1. flake.safix.catalogue.{name} — the shared catalogue — selected by\n\
-        \x20    flake.safix.users.{user}.carries.{name}\n\
-        \x20 2. flake.safix.users.{user}.private.{name} — this user's own entry\n\
-        \x20 3. flake.safix.users.<owner>.sharedWith.{user}.{name} — granted from outside\n\
-        \n\
-        Declare it in one of them, then re-run. A name reaching a set only\n\
-        through a perHost.<host> or perTag.<tag> add or force is refused here\n\
-        too: placement is derived from those three sources alone, and the\n\
-        per-host and per-tag scopes sit outside it deliberately, because they\n\
-        adjust a secret for one machine rather than declare who holds it. One\n\
-        file serves every host that resolves the secret, so a value set through\n\
-        a single host's adjustment would apply everywhere that secret\n\
-        resolves rather than only where the adjustment does.\n\
-        \n\
-        Names flake.safix.users.{user} holds:{}",
-        bulleted(.held)
-    )]
+    #[error("{}", prose::unknown_name(.declarations, user, name, held))]
     UnknownName {
         /// The user whose custody was asked about.
         user: String,
@@ -147,6 +131,8 @@ pub enum Error {
         name: String,
         /// Every name that user does hold, in name order.
         held: Vec<String>,
+        /// Where the declarations are written.
+        declarations: Declared,
     },
 
     /// The placement record carries no file, so there is nowhere to read or
@@ -176,14 +162,17 @@ pub enum Error {
 
     /// No user can be assumed, so one has to be named.
     #[error(
-        "no default user: '{login}' is not declared in flake.safix.users, and the declarations \
-        name {holders} holders. Name one: safix <subcommand> <user> <name>"
+        "no default user: '{login}' is not declared in {}, and the declarations name {holders} \
+        holders. Name one: safix <subcommand> <user> <name>",
+        .declarations.users()
     )]
     NoDefaultUser {
         /// The login name this process is running under.
         login: String,
         /// How many declared users hold at least one secret.
         holders: usize,
+        /// Where the declarations are written.
+        declarations: Declared,
     },
 
     /// The file the name resolves to does not exist, so the name has no value.
@@ -674,9 +663,10 @@ pub enum Error {
     /// named neither one.
     ///
     /// Raised in [`crate::generate::run`], immediately after the empty-order
-    /// return and before [`crate::sandbox::Envelope::probe`] — see D5 in
-    /// `support-plain-nix-consumers`'s design — so a user with nothing to mint
-    /// is unaffected by `--entry` exactly as before this refusal existed.
+    /// return and before [`crate::sandbox::Envelope::probe`], because the
+    /// sandbox's tools resolve through `nix shell`, a flake-only operation; a
+    /// user with nothing to mint is unaffected by `--entry` exactly as before
+    /// this refusal existed.
     #[error(
         "generate needs a flake or a declared nixpkgs reference.\n\
         \n\
@@ -829,6 +819,46 @@ pub enum Error {
         output: String,
     },
 
+    /// The operating system's random source refused to supply bytes.
+    ///
+    /// There is no fallback source, so nothing was minted.
+    #[error(
+        "the operating system's random source failed ({cause}); nothing was minted, \
+        and no weaker source is consulted"
+    )]
+    RandomnessUnavailable {
+        /// What the source reported.
+        cause: String,
+    },
+
+    /// A tool a typed generator drives could not be run, or refused.
+    #[error(
+        "the generator for '{generator}' could not mint: {tool} {outcome}; nothing was \
+        written. {variable} names the {tool} to run instead."
+    )]
+    GeneratorToolFailed {
+        /// The generator that was minting.
+        generator: String,
+        /// The tool, as its program name.
+        tool: &'static str,
+        /// The environment variable that overrides it.
+        variable: &'static str,
+        /// What happened: could not be started, or the status it exited with.
+        outcome: String,
+    },
+
+    /// The halves of a typed keypair did not belong together.
+    #[error(
+        "the generator for '{generator}' minted a '{role}' that does not belong to its \
+        private half; nothing was written"
+    )]
+    TypedGeneratorMismatch {
+        /// The generator that minted the pair.
+        generator: String,
+        /// The role whose value did not match.
+        role: String,
+    },
+
     /// The entry's own validation refused a candidate value.
     ///
     /// The values are still only in this process's memory when this is raised,
@@ -913,6 +943,21 @@ pub enum Error {
     KeygenNoPublicKey {
         /// The identity file it was appending to.
         file: String,
+    },
+
+    /// `age-keygen` minted a kind of identity other than the one asked for.
+    ///
+    /// Raised after the mint and before anything is appended, from the
+    /// recipient the program printed, so a program that cannot honour the
+    /// request is refused rather than its default kind accepted silently.
+    #[error("{}", prose::keygen_kind_mismatch(program, requested, minted))]
+    KeygenKindMismatch {
+        /// The `age-keygen` that was run.
+        program: String,
+        /// The kind asked for: classic X25519 or hybrid post-quantum.
+        requested: String,
+        /// The kind its recipient shows it minted.
+        minted: String,
     },
 
     /// `keygen --show` was asked and no identity has been minted on this
@@ -1091,10 +1136,12 @@ pub enum Error {
     PickerNeedsTerminal,
 
     /// A choice was needed and the user holds nothing to choose from.
-    #[error("{}", prose::nothing_to_pick(user))]
+    #[error("{}", prose::nothing_to_pick(user, .declarations))]
     NothingToPick {
         /// The user whose entries were looked for.
         user: String,
+        /// Where the declarations are written.
+        declarations: Declared,
     },
 
     /// The operator left the choice without making one.
@@ -1107,6 +1154,21 @@ pub enum Error {
         /// What the kernel objected to.
         #[source]
         cause: io::Error,
+    },
+
+    /// A card tool could not be given a session whose terminal is the
+    /// wrapper's, so it was not run.
+    ///
+    /// Not run rather than run in the operator's session, because there a
+    /// tool that prompts on `/dev/tty` would ask the operator for a PIN this
+    /// run generated and means to supply.
+    #[error(
+        "could not give the card tool a session of its own ({detail}), so it was not run: \
+        its PIN prompt would have reached your terminal instead of safix"
+    )]
+    CardSessionUnavailable {
+        /// What stopped it.
+        detail: String,
     },
 
     /// The age plugin could not be run.
@@ -1811,7 +1873,7 @@ pub enum Error {
     },
 
     /// A vault-root commit landed, but the declaration-root commit that was
-    /// to follow it then failed — design V4's half-landed state.
+    /// to follow it then failed, the state committing the vault first allows.
     ///
     /// Re-running the same command is the remedy and repeats no work: the
     /// vault content the retry stages is unchanged from `HEAD`, so
@@ -1826,7 +1888,7 @@ pub enum Error {
     },
 
     /// A source key would not decrypt while `fix` relocated it into or out
-    /// of the vault — design V13's migration mechanism, task group 11.
+    /// of the vault during the readable-to-opaque migration.
     ///
     /// sops's own standard error is inherited by
     /// [`crate::sops::Sops::decrypt_key`] and has already said why; this
@@ -2018,6 +2080,504 @@ pub enum Error {
         /// than a failure of one.
         asked: String,
     },
+
+    /// A declaration file is not a TOML document.
+    ///
+    /// The message is the parser's own description and its position, never the
+    /// text of the line: a line of `safix.toml` may carry a `default` value.
+    #[error("{file} is not a TOML document: {message} (line {line}, column {column})")]
+    DeclarationFileUnparsable {
+        /// The declaration file, as the run named it.
+        file: String,
+        /// The line the parser stopped at, counted from one.
+        line: usize,
+        /// The column the parser stopped at, counted from one.
+        column: usize,
+        /// What the parser objected to.
+        message: String,
+    },
+
+    /// A declaration file carries a field safix does not honour.
+    #[error("{file}: `{field}` in {table} is not accepted: {reason}")]
+    DeclarationFieldRefused {
+        /// The declaration file, as the run named it.
+        file: String,
+        /// The table the field sits in, as TOML spells its path.
+        table: String,
+        /// The refused field.
+        field: String,
+        /// Why safix does not accept it.
+        reason: String,
+    },
+
+    /// A declaration file breaks a rule of the declarations.
+    #[error("{file}: {table}: {rule}")]
+    DeclarationInvalid {
+        /// The declaration file, as the run named it.
+        file: String,
+        /// The table the rule concerns, as TOML spells its path.
+        table: String,
+        /// The rule, and what broke it, naming keys and never values.
+        rule: String,
+    },
+
+    /// Two keys of a declaration file reach one entry name or one variable.
+    #[error(
+        "{at}: `{first}` and `{second}` both reach the {what} '{name}'; one name is one entry, so \
+        one of the two has to be renamed"
+    )]
+    DeclarationNameCollision {
+        /// The declaration file and the table both keys sit in, as
+        /// `<file>: <table>`.
+        at: String,
+        /// The first key, as written.
+        first: String,
+        /// The second key, as written.
+        second: String,
+        /// `entry name` or `variable`.
+        what: &'static str,
+        /// The name both reach.
+        name: String,
+    },
+
+    /// A `safix.toml` sits below the repository root.
+    #[error(
+        "{found} is below the repository root {root}. A declaration file sits at the repository \
+        root, where every path it declares, the recipient policy and every commit are; move it \
+        there, or name it with --entry from the root"
+    )]
+    DeclarationNotAtRoot {
+        /// The file that was found.
+        found: String,
+        /// The repository root.
+        root: String,
+    },
+
+    /// An `extends` target of a declaration file cannot be followed.
+    #[error("{file}: [project] extends names {target}, which {reason}")]
+    DeclarationExtendsUnresolvable {
+        /// The declaration file naming the target.
+        file: String,
+        /// The target, as written.
+        target: String,
+        /// Why it cannot be followed.
+        reason: &'static str,
+    },
+
+    /// The selected profile is not declared.
+    #[error(
+        "'{profile}' is not a declared profile.\n\nDeclared profiles:{}",
+        bulleted(.declared)
+    )]
+    UnknownProfile {
+        /// The profile that was selected.
+        profile: String,
+        /// Every declared profile, in name order.
+        declared: Vec<String>,
+    },
+
+    /// A verb needs nix and the declarations are a file resolved without it.
+    #[error("safix {verb} needs nix: {reason}{remedy}")]
+    NeedsNix {
+        /// The verb that refused.
+        verb: &'static str,
+        /// Why it needs nix.
+        reason: &'static str,
+        /// What to do instead, starting with its own separator, or empty.
+        remedy: String,
+    },
+
+    /// A delivering verb was given no selection, or more than one kind.
+    #[error(
+        "safix {verb} needs exactly one selection.\n\n\
+        Name the entries to deliver with one of:\n  \
+        --scope <scope>   the entries a declared scope lists\n  \
+        --only <entry>    one entry, repeated for more\n  \
+        --all             every entry the person holds"
+    )]
+    SelectionRequired {
+        /// The verb that refused.
+        verb: &'static str,
+    },
+
+    /// `--scope` named a scope the declarations do not declare.
+    #[error(
+        "'{scope}' is not a declared scope.\n\nDeclared scopes:{}",
+        bulleted(.declared)
+    )]
+    UnknownScope {
+        /// The scope that was named.
+        scope: String,
+        /// Every declared scope, in name order.
+        declared: Vec<String>,
+    },
+
+    /// An entry would be delivered under a variable that is refused.
+    #[error(
+        "{entry} cannot be delivered as {variable}: {reason}.\n\n\
+        Declare another name for it with variable = \"<NAME>\" in safix.toml."
+    )]
+    VariableRefused {
+        /// The entry.
+        entry: String,
+        /// The variable it would have been delivered as.
+        variable: String,
+        /// Why that variable is refused.
+        reason: &'static str,
+    },
+
+    /// Two selected entries would be delivered under one variable.
+    #[error(
+        "{variable} would carry more than one entry:{}\n\n\
+        Declare another name for all but one with variable = \"<NAME>\" in safix.toml.",
+        bulleted(.entries)
+    )]
+    VariableCollision {
+        /// The variable they share.
+        variable: String,
+        /// Every entry reaching it, in name order.
+        entries: Vec<String>,
+    },
+
+    /// Selected entries that must be delivered hold no value and no default.
+    #[error(
+        "these entries hold no value yet:{}{}",
+        bulleted_remedy(.to_set, "safix set <user> <name>"),
+        bulleted_remedy(.to_generate, "safix generate <user>")
+    )]
+    ValueMissing {
+        /// Entries a person stores a value for.
+        to_set: Vec<String>,
+        /// Entries a generator mints.
+        to_generate: Vec<String>,
+    },
+
+    /// A presence group is not satisfied by the selection.
+    #[error("{rule} of these entries must hold a value:{}", bulleted(.entries))]
+    PresenceViolated {
+        /// `at least one` or `exactly one`.
+        rule: &'static str,
+        /// The group's members, in name order.
+        entries: Vec<String>,
+    },
+
+    /// A stored value is not in the encoding its declaration names.
+    #[error("the value of {entry} is not valid {encoding}")]
+    EncodingInvalid {
+        /// The entry.
+        entry: String,
+        /// The declared encoding.
+        encoding: String,
+    },
+
+    /// A declared field could not be selected out of a structured value.
+    #[error("{pointer} selects no text value out of {entry}'s {format} document")]
+    ExtractionFailed {
+        /// The entry being delivered.
+        entry: String,
+        /// `json` or `ini`.
+        format: String,
+        /// The pointer naming the field.
+        pointer: String,
+    },
+
+    /// A composed value references a variable no entry of the profile carries,
+    /// or its template does not parse.
+    #[error(
+        "{entry} is composed from ${{{reference}}}, which no entry of this profile is delivered as"
+    )]
+    CompositionUnresolved {
+        /// The composed entry.
+        entry: String,
+        /// The reference, or what the template parser objected to.
+        reference: String,
+    },
+
+    /// A value bound for the environment contains a NUL byte.
+    #[error(
+        "{entry} holds a NUL byte, which no environment variable can carry.\n\n\
+        Declare as_path = true for it in safix.toml to deliver it as a file."
+    )]
+    ValueNotEnvironmentSafe {
+        /// The entry.
+        entry: String,
+    },
+
+    /// A value cannot be written in the format that was asked for.
+    #[error("{entry} cannot be written as {format}: {reason}")]
+    ValueNotRepresentable {
+        /// The entry.
+        entry: String,
+        /// The format.
+        format: &'static str,
+        /// What the format cannot carry, and which formats can.
+        reason: &'static str,
+    },
+
+    /// `env` was asked for an entry that is delivered as a file.
+    #[error(
+        "{entry} is delivered as a file, which only safix run can provide:\n\
+        nothing would remove the file once safix env had returned."
+    )]
+    PathNotDeliverable {
+        /// The entry.
+        entry: String,
+    },
+
+    /// `env` was about to print values to a terminal.
+    #[error(
+        "safix env writes values, and its standard output is a terminal.\n\n\
+        Pipe it, redirect it, or pass --allow-terminal to print them anyway;\n\
+        safix view shows one value on a terminal."
+    )]
+    EnvToTerminal,
+
+    /// `env --format gha` ran with no runner environment file.
+    #[error("--format gha appends to the file GITHUB_ENV names, and GITHUB_ENV is unset or empty")]
+    GithubEnvUnset,
+
+    /// The command `run` was asked to start could not be started.
+    #[error("could not start {command}: {reason}")]
+    CommandUnavailable {
+        /// The command word, as given.
+        command: String,
+        /// `not found` or `not executable`, or the operating system's answer.
+        reason: String,
+        /// The status `run` exits with: 127 or 126.
+        status: i32,
+    },
+
+    /// An import source holds a construct its readers disagree on, or is not
+    /// the shape the reader takes. Carries the line and key, never a value.
+    #[error("{}", prose::import_source_unparsable(*.line, .key.as_deref(), .reason))]
+    ImportSourceUnparsable {
+        /// The line the refused construct starts on, for a dotenv source.
+        line: Option<usize>,
+        /// The key, where one was read before the refusal.
+        key: Option<String>,
+        /// What was refused, and the rewrite that every reader agrees on.
+        reason: String,
+    },
+
+    /// An import source is not a regular file safix will read.
+    #[error("{path} is not read as an import source: {reason}")]
+    ImportSourceNotRegular {
+        /// The path as given.
+        path: String,
+        /// What it is instead.
+        reason: &'static str,
+    },
+
+    /// A source key cannot become an entry that `run` would deliver.
+    #[error("{key}{}: {reason}", prose::on_line(*.line))]
+    ImportKeyUnmappable {
+        /// The key, as written.
+        key: String,
+        /// Its line in a dotenv source.
+        line: Option<usize>,
+        /// Why it cannot be declared or delivered.
+        reason: &'static str,
+    },
+
+    /// Source keys that no declaration covers.
+    #[error("{}", prose::import_undeclared(.keys, .remedy))]
+    ImportUndeclared {
+        /// Each key, with its line where the source has lines.
+        keys: Vec<String>,
+        /// The remedies that apply to these declarations.
+        remedy: String,
+    },
+
+    /// A source key matches an entry whose value is derived, not stored.
+    #[error(
+        "{key} is delivered as {entry}, whose value is composed or extracted from other \
+        entries rather than stored; import the entries it is made from instead"
+    )]
+    ImportEntryDerived {
+        /// The source key.
+        key: String,
+        /// The entry it matched.
+        entry: String,
+    },
+
+    /// `--declare` with declarations that are nix code.
+    #[error(
+        "--declare adds entries to safix.toml, and these declarations are nix code, which \
+        safix does not edit.\n\nAdd the declarations the refusal without --declare prints, \
+        or point the nix surface at a safix.toml with flake.safix.declarationFile."
+    )]
+    ImportDeclareNeedsFile,
+
+    /// `--delete-source` with standard input as the source.
+    #[error("--delete-source deletes a file, and the source is standard input")]
+    ImportDeleteFromStream,
+
+    /// Keys remain whose only copy may be the source.
+    #[error("{}", prose::import_delete_unaccounted(file, keys))]
+    ImportDeleteUnaccounted {
+        /// The source file, which is kept.
+        file: String,
+        /// Each key not accounted for, with why.
+        keys: Vec<String>,
+    },
+
+    /// A committed entry does not decrypt to the source's bytes.
+    #[error(
+        "{entry} in {file} does not decrypt to the value the source holds, so {source_file} \
+        was kept"
+    )]
+    ImportVerificationFailed {
+        /// The entry.
+        entry: String,
+        /// The file holding it.
+        file: String,
+        /// The source file, which is kept.
+        source_file: String,
+    },
+
+    /// The source is not the file that was read.
+    #[error("{file} changed after it was read, so it was kept")]
+    ImportSourceChanged {
+        /// The source file.
+        file: String,
+    },
+
+    /// No confirmation to delete, and no `--yes`.
+    #[error(
+        "every key is in custody, and {file} was kept: deleting it needs a confirmation on a \
+        terminal, or --yes"
+    )]
+    ImportDeleteUnconfirmed {
+        /// The source file.
+        file: String,
+    },
+
+    /// `init` found declarations already in place.
+    #[error("{file} already declares this project's secrets; init writes nothing over it")]
+    InitDeclarationsExist {
+        /// The declaration file.
+        file: String,
+    },
+
+    /// `set --missing` without a terminal to prompt on.
+    #[error(
+        "set --missing prompts for each value on a terminal, and standard input is not one.\n\n\
+        safix import - reads several values from a stream, each under its own key."
+    )]
+    MissingNeedsTerminal,
+
+    /// A value-revealing verb ran without the reason the settings require.
+    #[error("safix {verb} needs a reason before it reveals a value: {required}.\n\n{remedy}")]
+    ReasonRequired {
+        /// The verb that refused.
+        verb: &'static str,
+        /// The setting that required the reason, and the agent variable that
+        /// matched where detection fired.
+        required: String,
+        /// How to supply one.
+        remedy: &'static str,
+    },
+
+    /// The reason given cannot be recorded as one.
+    #[error(
+        "the reason given {problem}. A reason is one line of printable text, at most 512 bytes; \
+        it is recorded in the access log as given"
+    )]
+    ReasonUnusable {
+        /// What is wrong with it, never the text itself.
+        problem: &'static str,
+    },
+
+    /// The access log could not be appended to and the user config fails closed.
+    #[error(
+        "the access log {path} could not be written: {cause}.\n\nNothing was decrypted. Make the \
+        log writable, or set on_failure = \"warn\" under [access_log] in {config} to reveal values \
+        without a record when it cannot be written."
+    )]
+    AccessLogUnwritable {
+        /// The log file.
+        path: String,
+        /// Why it could not be written.
+        cause: String,
+        /// The user config file that would carry the setting.
+        config: String,
+    },
+
+    /// The user config cannot be used.
+    #[error(
+        "{path}: {problem}.\n\nThis file is the only place that can turn the access log off, move \
+        it, or lower the reason requirement, so nothing is revealed until it is fixed or removed."
+    )]
+    UserConfigUnusable {
+        /// The config file, or the path it names.
+        path: String,
+        /// What is wrong with it.
+        problem: String,
+    },
+
+    /// `safix provider` was started with a terminal on standard input.
+    #[error(
+        "safix provider speaks the secretspec provider protocol on standard input and output, and \
+        standard input is a terminal.\n\nsecretspec starts it. To let secretspec find it, run \
+        `safix provider register`."
+    )]
+    ProviderOnTerminal,
+
+    /// The repository a provider session would read is not on the user's
+    /// provider-roots list.
+    #[error(
+        "{root} is not on your provider-roots list, so the secretspec provider does not serve \
+        it.\n\nTo allow it:\n  safix provider allow {root}"
+    )]
+    ProviderRootNotAllowed {
+        /// The repository root.
+        root: String,
+    },
+
+    /// The provider-roots list cannot be trusted.
+    #[error(
+        "{path}: {problem}.\n\nThe provider-roots list decides which repositories secretspec may \
+        read through safix, so it must be a regular file you own that nobody else can write, in \
+        directories nobody else can write."
+    )]
+    ProviderRootsUnsafe {
+        /// The file, or the ancestor that fails the rule.
+        path: String,
+        /// What is wrong with it.
+        problem: String,
+    },
+
+    /// A provider claim for the `safix` scheme exists and says something else.
+    #[error(
+        "{path} already registers a provider for safix:// and it differs from this one.\n\n\
+        Remove it or make it match, then run `safix provider register` again."
+    )]
+    ProviderClaimConflict {
+        /// The existing claim file.
+        path: String,
+    },
+
+    /// A path safix was about to read or write under a repository root passes
+    /// through a symbolic link, a `.git` directory or a component that is not
+    /// a plain name.
+    ///
+    /// Raised by the path resolution every verb shares, before any subprocess
+    /// touches the path and before any staging is created, so nothing is
+    /// minted, encrypted, written or read.
+    #[error("{}", prose::storage_path_unwalkable(root, path, at, reason, *in_vault))]
+    StoragePathUnwalkable {
+        /// The root the path is relative to: the repository's, or the
+        /// vault's.
+        root: String,
+        /// The path as the declarations name it.
+        path: String,
+        /// The path up to and including the component that stopped the walk.
+        at: String,
+        /// What that component is.
+        reason: &'static str,
+        /// Whether `root` is a declared vault's rather than the repository's.
+        in_vault: bool,
+    },
 }
 
 /// The result type this crate returns.
@@ -2025,6 +2585,38 @@ pub type Result<T> = std::result::Result<T, Error>;
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn under_a_declaration_file_a_refusal_names_its_tables() {
+        let declarations = Declared::File(String::from("safix.toml"));
+        let refusals = [
+            Error::UnknownUser {
+                user: "carol".into(),
+                declared: vec!["alice".into()],
+                declarations: declarations.clone(),
+            },
+            Error::UnknownName {
+                user: "alice".into(),
+                name: "token".into(),
+                held: vec!["api_token".into()],
+                declarations: declarations.clone(),
+            },
+            Error::NoDefaultUser {
+                login: "zed".into(),
+                holders: 2,
+                declarations: declarations.clone(),
+            },
+            Error::NothingToPick {
+                user: "alice".into(),
+                declarations,
+            },
+        ];
+        for refusal in refusals {
+            let rendered = refusal.to_string();
+            assert!(!rendered.contains("flake.safix"), "{rendered}");
+            assert!(rendered.contains("safix.toml"), "{rendered}");
+        }
+    }
     use super::*;
 
     #[test]
@@ -2032,6 +2624,7 @@ mod tests {
         let refusal = Error::UnknownUser {
             user: "dave".into(),
             declared: vec!["alice".into(), "bob".into(), "carol".into()],
+            declarations: Declared::Flake,
         };
         assert_eq!(
             refusal.to_string(),
@@ -2044,6 +2637,7 @@ mod tests {
         let refusal = Error::UnknownUser {
             user: "dave".into(),
             declared: Vec::new(),
+            declarations: Declared::Flake,
         };
         assert!(refusal.to_string().ends_with("Declared users:"));
     }
@@ -2054,6 +2648,7 @@ mod tests {
             user: "carol".into(),
             name: "api-token".into(),
             held: Vec::new(),
+            declarations: Declared::Flake,
         };
         let rendered = refusal.to_string();
         assert!(rendered.contains(

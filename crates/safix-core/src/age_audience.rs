@@ -147,7 +147,7 @@ pub(crate) fn record_for<'a>(placements: &'a Placements, file: &str) -> Option<&
 /// [`Error::FileUnwritable`] when the record or a directory above it cannot be
 /// written.
 pub(crate) fn write(workspace: &Workspace, relative: &str, line: &str) -> Result<()> {
-    let absolute = workspace.vault_absolute(relative);
+    let absolute = workspace.vault_absolute(relative)?;
 
     let mut name = absolute.as_os_str().to_owned();
     name.push(format!(".safix-tmp.{}", std::process::id()));

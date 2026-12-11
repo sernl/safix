@@ -114,22 +114,25 @@ pub fn run(
 /// [`Error::KeygenNoIdentityYet`] when no identity has been minted on this
 /// machine yet, naming plain `keygen` as the remedy.
 pub fn show(progress: &dyn Progress) -> Result<()> {
-    let keyfile = identity_file();
-    let no_identity_yet = || Error::KeygenNoIdentityYet {
-        file: keyfile.display().to_string(),
-    };
-    let text =
-        zeroize::Zeroizing::new(std::fs::read_to_string(&keyfile).map_err(|_| no_identity_yet())?);
-    let public = text
-        .lines()
-        .rev()
-        .find_map(|line| line.strip_prefix(PUBLIC_KEY_COMMENT_PREFIX))
-        .ok_or_else(no_identity_yet)?;
-
-    let mut printed = public.as_bytes().to_vec();
+    let public = existing_recipient().ok_or_else(|| Error::KeygenNoIdentityYet {
+        file: identity_file().display().to_string(),
+    })?;
+    let mut printed = public.into_bytes();
     printed.push(b'\n');
     progress.write_output(&printed);
     Ok(())
+}
+
+/// The public recipient of the identity most recently minted on this machine,
+/// read from the comment `age-keygen` writes ahead of it, or `None` when the
+/// identity file holds none.
+#[must_use]
+pub fn existing_recipient() -> Option<String> {
+    let text = zeroize::Zeroizing::new(std::fs::read_to_string(identity_file()).ok()?);
+    text.lines()
+        .rev()
+        .find_map(|line| line.strip_prefix(PUBLIC_KEY_COMMENT_PREFIX))
+        .map(str::to_owned)
 }
 
 /// Where sops looks for identities, or what the environment names instead.

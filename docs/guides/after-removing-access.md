@@ -4,13 +4,16 @@ title: "After removing access"
 
 ## What you will have
 
-This page shows you the sequence that follows taking somebody out of an audience. At the end the declarations, the recipient policy and the ciphertext agree again, the value they could read has been replaced, and the machines that use it have picked up the new one.
+This page shows you the sequence that follows taking somebody out of an audience.
+At the end the declarations, the recipient policy and the ciphertext agree again, the value they could read has been replaced, and the machines that use it have picked up the new one.
 
-Re-wrapping is not the point of the sequence; minting a new value is. See the revocation rule in [Custody](../concepts/custody.md).
+Re-wrapping is not the point of the sequence; minting a new value is.
+See the revocation rule in [Custody](../concepts/custody.md).
 
 ## Steps
 
-1. Remove the access. For a group, the command edits the `members` list in that group's own module file and commits it with a regenerated `.sops.yaml`:
+1. Remove the access.
+   For a group, the command edits the `members` list in that group's own module file and commits it with a regenerated `.sops.yaml`:
 
    ```console
    $ safix group remove oncall bob
@@ -26,13 +29,19 @@ Re-wrapping is not the point of the sequence; minting a new value is. See the re
 
    See [`flake.safix.groups.<name>.members`](../reference/declarations.md#flakesafixgroupsnamemembers) and [`flake.safix.users.<name>.sharedWith`](../reference/declarations.md#flakesafixusersnamesharedwith).
 
+   In `safix.toml`, remove the person from the entry's `shared_with` or `carried_by` list and commit; `safix group` refuses there, because groups are declared in nix.
+
 2. Read the shrink:
 
    ```console
    $ safix check
    ```
 
-   The report names each file whose recipients the declarations no longer carry, lists whose keys those are, and names what mints a new value for each name the file holds.
+   For a group, the file stays where it is and its audience narrows: the report names each file whose recipients the declarations no longer carry, lists whose keys those are, and names what mints a new value for each name the file holds.
+
+   A removed grant changes the entry's audience, so the entry moves to the file of its new audience, and `check` reports it as holding no value there.
+   When the old file held nothing else, no placement names it any more, and `check` reports it as a stranded file: it names the file, the entries it holds, and everyone who can open it outside their current audience, by name or, for someone no longer declared, by key.
+   The old file stays in the tree, still encrypted to the old audience, until you remove it in step 4.
 
 3. Align the ciphertext with the policy:
 
@@ -40,9 +49,12 @@ Re-wrapping is not the point of the sequence; minting a new value is. See the re
    $ safix fix
    ```
 
-   This regenerates `.sops.yaml`, then re-wraps each governed file's data key to the audience the policy declares. It commits nothing, so the diff is yours to read first.
+   This regenerates `.sops.yaml`, then re-wraps each governed file's data key to the audience the policy declares.
+   A stranded file is not governed, so `fix` neither re-wraps nor removes it.
+   It commits nothing, so the diff is yours to read first.
 
-4. Mint a new value for every name that person could read. For a hand-typed value:
+4. Mint a new value for every name that person could read.
+   For a hand-typed value:
 
    ```console
    $ safix set alice deploy-key
@@ -56,11 +68,21 @@ Re-wrapping is not the point of the sequence; minting a new value is. See the re
 
    [Rotating secrets](rotating-secrets.md) covers the scheduled form of this step, and what `rotate` refuses for a value no generator mints.
 
-5. Let the machines take the new value. Each profile's next rebuild installs it, and the units you declared on the entry are acted on because the installed value changed:
+   After a removed grant, the new value lands in the entry's new file.
+   Once every name the old file held has a new value, remove the old file, here for a grant from alice to bob, by the command the stranded-file finding names:
+
+   ```console
+   $ git rm -- 'secrets/safix/shared/alice,bob/secrets.yaml'
+   ```
+
+   Removing it keeps later checkouts from carrying it and takes nothing out of history: every earlier commit still opens with bob's identity, which is why the values are new.
+
+5. Let the machines take the new value.
+   Each profile's next rebuild installs it, and the units you declared on the entry are acted on because the installed value changed:
 
    ```nix
    {
-     flake.safix.catalogue.deploy-key.restartUnits = [ "deploy.service" ];
+     flake.safix.users.alice.private.deploy-key.restartUnits = [ "deploy.service" ];
    }
    ```
 
@@ -68,9 +90,11 @@ Re-wrapping is not the point of the sequence; minting a new value is. See the re
 
 ## Which names need a new value
 
-Every name in every file whose audience that subject was in. One document has one data key, so the whole file was readable, not only the entry you had in mind.
+Every name in every file whose audience that subject was in.
+One document has one data key, so the whole file was readable, not only the entry you had in mind.
 
-`safix check` answers this for you: each finding of a narrowed audience carries the list of names the file holds and how each is minted. Work that list rather than your memory of what they used.
+`safix check` answers this for you: each finding of a narrowed audience carries the list of names the file holds and how each is minted.
+Work that list rather than your memory of what they used.
 
 A value nobody outside the remaining audience has ever held is not on the list, because the file never named them.
 
@@ -78,10 +102,14 @@ A value nobody outside the remaining audience has ever held is not on the list, 
 
 - `safix::unknown_group` and `safix::unknown_subject` — the group or the member you named is not declared.
 - `safix::no_group_declaration` — no module file declares that group's `members`, so there is nothing to edit.
-- `safix::unparsable` — the group's module file is not in a shape the editor can rewrite. Edit it by hand and rerun `safix fix`.
-- `safix::actor_undeclared` — the commit identity the repository resolves is not a person the declarations name. `git config user.name` is the remedy.
-- `safix::recipient_drift` — raised by `check` for exactly the shrink from step 1; it clears after step 3.
-- `safix::cascade_declined` — you were shown the set of downstream generators the rotation would re-run and declined. Nothing ran.
+- `safix::unparsable` — the group's module file is not in a shape the editor can rewrite.
+  Edit it by hand and rerun `safix fix`.
+- `safix::actor_undeclared` — the commit identity the repository resolves is not a person the declarations name.
+  `git config user.name` is the remedy.
+- `safix::check::recipient_drift` — reported by `check` for exactly the shrink from step 1; it clears after step 3.
+- `safix::check::stranded_value` — raised by `check` for an old file no placement names; `fix` does not clear it, and removing the file in step 4 does.
+- `safix::cascade_declined` — you were shown the set of downstream generators the rotation would re-run and declined.
+  Nothing ran.
 - `safix::no_value_yet` — the name has no value to replace, which is a state of the declarations rather than of the removal.
 
 Every code is listed in [Refusals](../reference/refusals.md).

@@ -45,7 +45,7 @@ const SERIAL: &str = "12345678";
 /// The recipient the stubbed generator prints for it.
 ///
 /// Synthetic, and nothing here encrypts to it: the `age1yubikey1` prefix is the
-/// load-bearing part, because it is what makes the captured block a card's.
+/// part the test depends on, because it is what makes the captured block a card's.
 const CARD: &str = "age1yubikey1qfixture000000000000000000000000000000000000000000000000";
 
 /// The environment one enrollment run needs, with the card's own switches.

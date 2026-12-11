@@ -2,8 +2,11 @@
 #
 # It declares no custody of its own: `safix.flake` reaches the flake output
 # `safix.lib`, which is where `../secrets.nix` was bound. What is here is
-# arrival — which declared machine this configuration is, which identity opens
+# arrival: which declared machine this configuration is, which identity opens
 # the files, and what reads the values once they land.
+#
+# A real host also carries its hardware configuration (file systems, boot
+# loader); this file is the part safix adds to one.
 { config, inputs, ... }:
 {
   # --8<-- [start:bind]
@@ -23,12 +26,20 @@
 
   # --8<-- [start:service]
   services.grafana.enable = true;
+  services.grafana.settings.security = {
+    admin_password = "$__file{/run/credentials/grafana.service/admin-password}";
+    secret_key = "$__file{/run/credentials/grafana.service/secret-key}";
+  };
 
   systemd.services.grafana.serviceConfig.LoadCredential = [
     "admin-password:${config.safix.secrets."grafana-admin-password".path}"
+    "secret-key:${config.safix.secrets."grafana-secret-key".path}"
   ];
   # --8<-- [end:service]
 
+  # A template, for a program that reads one file holding several values.
+  # grafana above reads its two values as credentials instead, so nothing on
+  # this host reads the rendered file; it is here to show the shape.
   # --8<-- [start:template]
   safix.templates."grafana.env" = {
     content = ''

@@ -71,8 +71,8 @@ pub enum Refusal {
     #[error("--host takes a hostname")]
     HostNeedsHostname,
 
-    /// An option `adduser` does not take.
-    #[error("unknown option '{option}' (expected --host or --yes)")]
+    /// An option the subcommand does not take.
+    #[error("unknown option '{option}'")]
     UnknownOption {
         /// What was asked for.
         option: String,
@@ -83,6 +83,25 @@ pub enum Refusal {
     OptionNeedsValue {
         /// The option that was left without one.
         option: String,
+    },
+
+    /// `safix schema` was asked for a schema no file under `schema/` defines.
+    #[error(
+        "no schema is named '{name}' (expected one of {})",
+        crate::json::schemas::known()
+    )]
+    UnknownSchema {
+        /// What was asked for.
+        name: String,
+    },
+
+    /// An option that counts was given something other than a whole number.
+    #[error("{option} takes a whole number, not '{value}'")]
+    NotACount {
+        /// The option.
+        option: String,
+        /// What it was given.
+        value: String,
     },
 }
 
@@ -95,6 +114,8 @@ impl Diagnostic for Refusal {
             Self::HostNeedsHostname => Box::new("safix::host_needs_hostname"),
             Self::UnknownOption { .. } => Box::new("safix::unknown_option"),
             Self::OptionNeedsValue { .. } => Box::new("safix::option_needs_value"),
+            Self::UnknownSchema { .. } => Box::new("safix::unknown_schema"),
+            Self::NotACount { .. } => Box::new("safix::not_a_count"),
         })
     }
 
@@ -106,6 +127,8 @@ impl Diagnostic for Refusal {
             | Self::HostNeedsHostname
             | Self::UnknownOption { .. }
             | Self::OptionNeedsValue { .. } => "`safix <subcommand> -h` explains one of them.",
+            Self::UnknownSchema { .. } => "`safix schema` lists every schema it prints.",
+            Self::NotACount { .. } => "`safix log -n 20` prints the newest twenty records.",
         };
         Some(Box::new(help))
     }

@@ -124,6 +124,39 @@ impl Confirm for Prompted {
     }
 }
 
+impl safix_core::set::Prompt for Prompted {
+    /// Twice and unechoed, as `set` reads one value; an empty first answer
+    /// leaves the entry for later rather than refusing the sitting.
+    fn value(&mut self, user: &str, name: &str) -> Result<Option<Secret>> {
+        let mut source = open_source("safix: no terminal; reading the value from stdin.");
+        eprintln!("safix: setting {name} for {user}. The value is not echoed.");
+        let value = one_line(&mut source, "  value: ")?.ok_or(Error::NoValueRead)?;
+        if value.is_empty() {
+            return Ok(None);
+        }
+        let again = one_line(&mut source, "  again: ")?.ok_or(Error::NoConfirmationRead)?;
+        if !value.equals(&again) {
+            return Err(Error::EntriesDiffer);
+        }
+        Ok(Some(value))
+    }
+}
+
+impl safix_core::import::Confirm for Prompted {
+    /// Asked on the terminal only: the command passes no confirmation at all
+    /// when there is none, and the source is then kept.
+    fn delete(&mut self, file: &str, keys: usize) -> Result<bool> {
+        let mut source = open_source("safix: no terminal; reading the confirmation from stdin.");
+        Ok(affirmative(
+            plain_line(
+                &mut source,
+                &format!("  every one of its {keys} key(s) is in custody; delete {file}? [y/N] "),
+            )
+            .as_deref(),
+        ))
+    }
+}
+
 impl Operator for Prompted {
     /// The PIN of a card safix did not provision, read once and unechoed.
     ///

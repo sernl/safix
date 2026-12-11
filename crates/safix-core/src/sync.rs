@@ -262,8 +262,7 @@ enum Decision {
 /// same command would be a second whole-file save of the same entry.
 ///
 /// A struct rather than four fields on the variant so that [`push`] takes one
-/// parameter for them rather than four; the four are what
-/// `openspec/changes/extend-bridge-fields/tasks.md` names.
+/// parameter for them rather than four.
 struct Pushing {
     /// The value the entry will hold, which is the one it already holds when
     /// only the fields moved.
@@ -793,7 +792,7 @@ fn pull(
 
 /// Record the agreement, after the value it is about has landed.
 ///
-/// This order is load-bearing and the other one loses data. A memory written
+/// The memory follows the value because the other order loses data. A memory written
 /// first and then not followed by its value would say the two sides agreed on a
 /// value only one of them holds, and the next run would read that as "the side
 /// holding the new value never changed" and converge the other way — overwriting

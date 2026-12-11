@@ -1,0 +1,13 @@
+[project]
+name = "fixture"
+revision = "1.0"
+
+[users.alice]
+recipient = "age1fixturedeclaaa00000000000000000000000000"
+
+[profiles.default]
+PASSWORD = { held_by = "alice", typenerate = { algorithm = "bip39", words = 12, language = "english" } }
+HEX = { held_by = "alice", type = "hex", generate = { bytes = 16 } }
+BASE64 = { held_by = "alice", type = "base64", generate = { bytes = 48 } }
+COMMAND = { held_by = "alice", type = "c_key", generate============================================================== = { algorithm = "p256", kid = "signing-1", files = { JWK_PUBice" }
+TLS_IDENTITY = { held_by = "alice", type =e = { length = 16 "x509_identity", generat, ce h

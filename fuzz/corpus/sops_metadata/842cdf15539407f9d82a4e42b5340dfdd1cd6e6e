@@ -1,0 +1,7 @@
+api_token: ENC[AES256_GCM,data:ZG0FYQ==,iv:aXY ENCS128_GCM,data:,iv:aXY=,tag:dGFn,type:str]
+ssps:
+    age:
+        - recipient: age1fixtuaaaaaaaaaaaaaaaa
+         nce : x
+    pgp:
+        - f9ǽCDunencaaaaa3.9sion: 3.9.0

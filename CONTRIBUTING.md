@@ -144,6 +144,12 @@ cargo test --locked --workspace
 cargo-deny --offline --all-features check bans licenses sources
 ```
 
+## Fuzzing the hand-written readers
+
+Every reader safix wrote itself over bytes someone else can write has an oracle in `crates/safix-core/src/fuzzing/`, run as a seeded property test and a replay of committed inputs by `safix-rs-test`.
+A change that adds such a reader adds its oracle, its row in `INVENTORY` and its seed inputs in the same change.
+Fuzzing proper runs on demand with `nix run .#fuzz -- <target>`; `fuzz/README.md` says how to run a target, read a finding and promote it to a committed regression input.
+
 ## Commits and changes
 
 Commits are atomic and use conventional-commit subjects; the existing log is the reference.

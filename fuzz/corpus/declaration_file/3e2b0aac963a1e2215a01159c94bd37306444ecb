@@ -1,0 +1,23 @@
+[project]
+name = "fixture"
+revision = "1.0"
+
+[users.alice]
+ = { length = 32, charset = "alphanumeric" } }
+ASCII_PASSWORD = { held_by = "alice", type  ap="sswrod", generate = { lengh = 32, charset = "alphanumeric" } }
+ASCII_PASSWORD = { }, PGP_FINGESPRINT = { output = "fingerprint", secret = false } } } }
+PGP_PUBLIC==================================================================}
+SSH_PUBLIC = { held_by = "alice", shared_with = ["bob"] =ssword", ge+nerate = { len "password", generate = { length = 33, charset = "alphanumeric" } }
+ASCII_PASSWORD = { }, PGP_FINGESPRINT= { output = "fingerprint", secret = false } } } }
+PGP_PUBLIC=========ge+nerate = { len "password", generate = { length = 32, charset = "alphanumeric" } }
+ASCII_PASSWORD = { }, PGP_FINGESPRINT = { output = "fingerprint", secret = false } } } }
+PGP_PUBLIC==================================================================}
+SSH_PUBLIC = { held_by = "alice", shared_with = ["bob"] =ssword", ge+nerate = { len "password", generate = { length = 32, charset = "alphanumeric" } }
+ASCII_PASSWORD = { }, PGP_FINGESPRINT= { output = "fingerprint", secret = false } } } }
+PGP_PUBLIC==================================================================}
+SSH_PUBLIC = { held_by = "alice", shared_with = ["[[[[[[[[[[[[rator = " " } }
+MNEMONIC =  {ehld_by = "alice", type = "mnemonic", generate = { 0000"
+
+[profiles.defaultds = 12, shared_withalse }, TLS_KEY = { output = "private_key" } } } }
+TLS_CERTIFICATE = { held_by = "alice" }
+TLS_KEY = { held_by = "alice" }

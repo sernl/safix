@@ -36,7 +36,6 @@
 //! can commit, exactly as it was before delegation was recorded.
 
 use crate::error::{Error, Result};
-use crate::nix::Attribute;
 use crate::progress::{Progress, log, note};
 use crate::workspace::Workspace;
 use crate::{declaration, delegation, git};
@@ -90,6 +89,11 @@ pub fn run(
     group: &str,
     subject: &str,
 ) -> Result<()> {
+    workspace.require_nix(
+        "group",
+        "groups are declared in nix only, and these declarations are a declaration file",
+        String::new(),
+    )?;
     refuse_undeclared(workspace, group, subject)?;
 
     let scope = delegation::over_group(workspace, group)?;
@@ -104,7 +108,7 @@ pub fn run(
         ],
     )?;
 
-    let absolute = workspace.absolute(&relative);
+    let absolute = workspace.absolute(&relative)?;
     let original =
         workspace
             .read_relative(&relative)?
@@ -238,14 +242,13 @@ fn refuse_undeclared(workspace: &Workspace, group: &str, subject: &str) -> Resul
 /// one.
 fn regenerate_policy(workspace: &Workspace) -> Result<()> {
     let root = workspace.root();
-    let staging = root.join(".sops.yaml.new");
+    let staging = workspace.absolute(".sops.yaml.new")?;
     workspace
-        .nix()
-        .eval_raw_to(root, Attribute::PolicyText, &staging)
+        .write_policy_to(&staging)
         .map_err(|_| Error::PolicyEvalAfterScaffold {
             root: root.display().to_string(),
         })?;
-    let policy = root.join(".sops.yaml");
+    let policy = workspace.absolute(".sops.yaml")?;
     std::fs::rename(&staging, &policy).map_err(|cause| Error::FileUnwritable {
         path: policy.display().to_string(),
         cause,

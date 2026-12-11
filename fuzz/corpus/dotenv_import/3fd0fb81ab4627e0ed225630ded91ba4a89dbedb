@@ -1,0 +1,3 @@
+# comment
+exportSINGLE='a "b" $c'
+DOUBLE="a \"b\" \\c"

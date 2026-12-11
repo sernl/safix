@@ -17,6 +17,8 @@ keywords.workspace = true
 thiserror.workspace = true
 secrecy.workspace = true
 zeroize.workspace = true
+# Random bytes for the typed generators; see the workspace manifest.
+getrandom.workspace = true
 # `derive` because the schemas this reads are the nix half's output and are
 # declared as types here; the probe asserting `Secret` is not serializable needs
 # the trait in scope besides, and an absence probe against a trait no crate in
@@ -24,6 +26,9 @@ zeroize.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 serde_norway.workspace = true
+# `safix.toml`'s syntax, which a project with no nix declares in; see the
+# workspace manifest for why this crate and these features.
+toml_edit.workspace = true
 # The one asynchronous corner: the bounded fan-out `fix --yes` re-wraps
 # governed files through. Every other path is sequential because the staging
 # discipline is sequential, so the feature list is the three that fan-out needs

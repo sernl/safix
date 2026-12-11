@@ -1,0 +1,9 @@
+[project]
+name = "fixture"
+revision = "1.0"
+
+[users.alice]
+recipient = "age1x\nkeys:"
+
+[profiles.default]
+X = {}

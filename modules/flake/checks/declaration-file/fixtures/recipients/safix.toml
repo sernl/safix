@@ -1,0 +1,28 @@
+[project]
+name = "fixture"
+revision = "1.0"
+
+[users.alice]
+recipient = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFixtureKeyAlice alice@fixture"
+recipient_note = """
+Alice's workstation.
+
+Rotated yearly."""
+
+[users.alice.recovery_recipients.alice-paper]
+key = "age1fixturedeclaaa0000000000000000000000000000000000000000000000"
+note = "Paper backup in the safe."
+
+[users.bob]
+recipient = "pgp:0123456789ABCDEF0123456789ABCDEF01234567"
+
+[users.bob.recovery_recipients.shared-card]
+key = "age1fixturedeclccc0000000000000000000000000000000000000000000000"
+
+[users.carol]
+recipient = "age1fixturedeclccc0000000000000000000000000000000000000000000000"
+
+[profiles.default]
+ALICE_ONLY = { held_by = "alice" }
+TO_BOB = { held_by = "alice", shared_with = ["bob"] }
+CARD = { held_by = "carol" }

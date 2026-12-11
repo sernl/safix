@@ -1,0 +1,7 @@
+[project]
+name =}
+HEX = { held_b|y = "alice", type = "hetype "caonmd"m, generate = { command = "curl -fsS https://example.org/token", runtime_i = true }' }
+RSA_KEY = { held_by = "alice", typ  e"=rsa_priv%ate_key", generate = {bit = 48 } }
+COMMAND = { held_by = "alice", type = "command", genera ["curl", "coreutils"], network = true }' }
+RSA_KEY = { held_by = "= { held_by = "alice" }
+TLS_KEY = { held_by = "alice" }

@@ -1,0 +1,26 @@
+[project]
+name = "web"
+revision = "1.0"
+
+[users.alice]
+recipient = "age1fixturedeclaaa0000000000000000000000000000000000000000000000"
+
+[profiles.default]
+DB_USER = { description = "Database user", default = "app" }
+DB_PASSWORD = { description = "Database password", as_path = true }
+DB_HOST = { description = "Database host", required = false }
+DATABASE_URL = { description = "Connection string", composed = "postgres://${DB_USER}:${DB_PASSWORD}@${DB_HOST}/app?x=$$y" }
+GITHUB_TOKEN = { required = { at_least_one = "forge" } }
+GITLAB_TOKEN = { required = { at_least_one = "forge" } }
+SIGNING_KEY = { type = "ssh_private_key", encoding = "base64" }
+CONFIG = { description = "Service configuration", format = "binary" }
+PORT = { from = "CONFIG", extract = { format = "json", pointer = "/server/port" } }
+OWN_FIELD = { extract = { format = "ini", pointer = "/section/key" } }
+api-key = { variable = "SERVICE_API_KEY" }
+
+[profiles.production]
+DB_HOST = { required = true }
+DB_USER = { default = "prod" }
+
+[scopes.database]
+secrets = ["DB_USER", "DB_PASSWORD", "DB_HOST", "DATABASE_URL"]

@@ -26,6 +26,10 @@
 //! that a program embedding this crate gets the finding rather than the
 //! paragraph.
 
+mod codes;
+
+pub use codes::{FindingCode, NAMESPACE as FINDING_NAMESPACE};
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 
@@ -33,10 +37,10 @@ use crate::age_audience;
 use crate::age_header;
 use crate::definition;
 use crate::error::{Error, Result};
-use crate::model::{Audiences, Holders, Placements, Recipients};
+use crate::model::{Audiences, GovernedFiles, Holders, Placements, Recipients};
 use crate::sops::document::{self, KeyState};
 use crate::stamps::{self, Deadline};
-use crate::workspace::Workspace;
+use crate::workspace::{self, Workspace};
 
 /// How the value a finding asks for is minted.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -236,6 +240,56 @@ pub enum Finding {
         key: String,
     },
 
+    /// An encrypted file under a storage root that no placement names.
+    ///
+    /// What a grant, custody or carrier change leaves behind when it moves an
+    /// entry to the file of its new audience and nothing else is placed in the
+    /// old one, and what a hand edit or a merge leaves too. The file is no
+    /// longer governed, so `fix` does not re-wrap it, and it stays encrypted to
+    /// whoever it was encrypted to when it was written: every one of them can
+    /// still open the value it holds, out of the working tree and out of every
+    /// commit that carries it.
+    StrandedValue {
+        /// The path, relative to the vault root when `in_vault` and to the
+        /// declaration root otherwise.
+        file: String,
+        /// Whether the path is under the vault repository rather than the
+        /// declaration repository.
+        in_vault: bool,
+        /// What the file holds a value under: the declared entry each of its
+        /// keys answers to, or the key as it sits in the file where none does;
+        /// for a whole-document file, its name. Sorted and distinct.
+        entries: Vec<String>,
+        /// Who can open the file and is outside the current audience of at
+        /// least one thing it holds: declared subjects, and keys answering to no
+        /// declared subject — a removed user's among them. A recipient the
+        /// file's metadata does not name, such as a raw age stanza with no tag,
+        /// is listed as an orphan, because nothing shows it is in an audience.
+        beyond: Holders,
+        /// What mints a fresh value for each declared entry the file holds an
+        /// old value of, which is the only thing that takes it from the readers
+        /// above.
+        mints: Vec<Mint>,
+    },
+
+    /// A storage root `check` walks for stranded files that is, or sits
+    /// under, a symbolic link or a `.git` directory, so it was not walked.
+    ///
+    /// Following a link would read wherever it points, outside the
+    /// repository, and a root laid out that way is itself out of the
+    /// ordinary, so it is named rather than walked or passed over.
+    StorageRootUnwalkable {
+        /// The configured root, or the directory a placement names a file
+        /// in, relative to the vault root when `in_vault` and to the
+        /// declaration root otherwise.
+        root: String,
+        /// The first component of it, as a path from the same base, that is a
+        /// symbolic link or is named `.git`.
+        at: String,
+        /// Whether the root is under the vault repository.
+        in_vault: bool,
+    },
+
     /// A generated value whose recorded definition is not the one the
     /// declarations carry now.
     ///
@@ -291,7 +345,7 @@ pub enum Finding {
     },
 
     /// A vault is declared, but its own `.gitignore` does not cover the
-    /// scratch creation rules file — design V10's second, independent
+    /// scratch creation rules file — the second, independent
     /// guarantee beside the scratch registry's own sweep-on-every-exit-path
     /// guarantee, catching a scratch file that happens to still exist at the
     /// moment `git add`/`git commit` runs.
@@ -308,6 +362,50 @@ pub enum Finding {
         /// The declaration-root, repository-relative path still pending.
         file: String,
     },
+
+    /// A declared name with no value that its declaration does not require.
+    ///
+    /// Reported rather than silent, because an optional value nobody set is
+    /// still a statement about the profile; it does not fail the run.
+    ValuelessOptional {
+        /// The user whose copy has no value.
+        user: String,
+        /// The placement name.
+        name: String,
+        /// The file that would hold the value.
+        file: String,
+        /// The profile the declaration belongs to.
+        profile: String,
+        /// Whether a `default` covers the missing value. The default itself is
+        /// never part of the finding.
+        defaulted: bool,
+    },
+
+    /// A presence group of a profile whose members are not present the way
+    /// its mode asks.
+    PresenceUnsatisfied {
+        /// The profile.
+        profile: String,
+        /// The group's name.
+        group: String,
+        /// `at_least_one` or `exactly_one`.
+        mode: &'static str,
+        /// Every member, as declared.
+        members: Vec<String>,
+        /// The members that are present.
+        present: Vec<String>,
+    },
+
+    /// A tool safix delegates to was found on `PATH` rather than pinned.
+    ///
+    /// Raised only under a declaration file, where no flake pins the tools;
+    /// it does not fail the run.
+    ToolResolvedFromPath {
+        /// The tool.
+        tool: &'static str,
+        /// The variable that would pin it.
+        variable: &'static str,
+    },
 }
 
 impl Finding {
@@ -317,7 +415,12 @@ impl Finding {
     /// qualifies a run that found no drift rather than reporting any.
     #[must_use]
     pub const fn fails(&self) -> bool {
-        !matches!(self, Self::RecipientRosterTagMatched { .. })
+        !matches!(
+            self,
+            Self::RecipientRosterTagMatched { .. }
+                | Self::ValuelessOptional { .. }
+                | Self::ToolResolvedFromPath { .. }
+        )
     }
 }
 
@@ -336,14 +439,131 @@ pub fn run(workspace: &Workspace, only: Option<&str>) -> Result<Vec<Finding>> {
     let mut documents = Documents::default();
 
     policy(workspace, &mut findings)?;
+    let fences = fenced(
+        workspace,
+        workspace.governed_files()?,
+        workspace.placements()?,
+    )?;
+    if !fences.is_empty() {
+        findings.extend(fences);
+        vault_gitignore(workspace, &mut findings)?;
+        tools(workspace, &mut findings);
+        return Ok(findings);
+    }
     recipients(workspace, &mut documents, &mut findings)?;
     let strays = shared(workspace, &mut documents, &mut findings)?;
     values(workspace, &mut documents, &strays, only, &mut findings)?;
+    stranded(workspace, &mut findings)?;
     entry_records(workspace, only, &mut findings)?;
     vault_gitignore(workspace, &mut findings)?;
     vault_relocation(workspace, &mut findings)?;
+    presence(workspace, &mut documents, &mut findings)?;
+    tools(workspace, &mut findings);
 
     Ok(findings)
+}
+
+/// The tools a declaration-file run reads from `PATH` because nothing pinned
+/// them. A flake's wrapper pins both, so this is silent everywhere else.
+fn tools(workspace: &Workspace, findings: &mut Vec<Finding>) {
+    if !workspace.resolved_without_nix() {
+        return;
+    }
+    for (tool, variable) in [("sops", "SAFIX_SOPS"), ("age", "SAFIX_AGE")] {
+        if std::env::var_os(variable).is_none() {
+            findings.push(Finding::ToolResolvedFromPath { tool, variable });
+        }
+    }
+}
+
+/// What the contract says of one placement: its profile, whether it is
+/// required, and whether a default covers it.
+fn promised<'c>(
+    contract: &'c crate::model::Contract,
+    placement: &str,
+) -> Option<(&'c str, &'c crate::model::ContractEntry)> {
+    contract.profiles.iter().find_map(|(profile, entries)| {
+        entries
+            .values()
+            .find(|entry| entry.placement.as_deref() == Some(placement))
+            .map(|entry| (profile.as_str(), entry))
+    })
+}
+
+/// Whether a profile is reported: every profile, or the selected one when the
+/// selection was explicit.
+fn in_scope(workspace: &Workspace, profile: &str) -> bool {
+    !workspace.profile_selected() || workspace.profile() == profile
+}
+
+/// Every presence group, judged per profile.
+///
+/// A member is present when any of its holders' copies holds a value, or when
+/// a default covers it.
+fn presence(
+    workspace: &Workspace,
+    documents: &mut Documents,
+    findings: &mut Vec<Finding>,
+) -> Result<()> {
+    let contract = workspace.contract()?;
+    let placements = workspace.placements()?;
+    for (profile, entries) in &contract.profiles {
+        if !in_scope(workspace, profile) {
+            continue;
+        }
+        let mut groups: BTreeMap<(&str, &'static str), Vec<&str>> = BTreeMap::new();
+        for (entry, promise) in entries {
+            for group in &promise.presence.at_least_one {
+                groups
+                    .entry((group, "at_least_one"))
+                    .or_default()
+                    .push(entry);
+            }
+            for group in &promise.presence.exactly_one {
+                groups
+                    .entry((group, "exactly_one"))
+                    .or_default()
+                    .push(entry);
+            }
+        }
+        for ((group, mode), members) in groups {
+            let mut present = Vec::new();
+            for member in &members {
+                let Some(promise) = entries.get(*member) else {
+                    continue;
+                };
+                let mut has = promise.default.is_some();
+                if let Some(name) = &promise.placement {
+                    for holder in &promise.holders {
+                        if let Some(placement) =
+                            placements.held_by(holder).and_then(|held| held.get(name))
+                            && documents.has_value(workspace, &placement.file, &placement.key)?
+                        {
+                            has = true;
+                        }
+                    }
+                }
+                if has {
+                    present.push((*member).to_owned());
+                }
+            }
+            let satisfied = if mode == "exactly_one" {
+                present.len() == 1
+            } else {
+                !present.is_empty()
+            };
+            if !satisfied {
+                findings.push(Finding::PresenceUnsatisfied {
+                    profile: profile.clone(),
+                    group: group.to_owned(),
+                    mode,
+                    members: members.iter().map(|member| (*member).to_owned()).collect(),
+                    present,
+                });
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The vault's `.gitignore` covers the scratch creation rules file.
@@ -363,7 +583,7 @@ fn vault_gitignore(workspace: &Workspace, findings: &mut Vec<Finding>) -> Result
 /// Every readable-layout path a vault migration has not yet moved.
 ///
 /// A no-op when no vault is declared, for the reason [`vault_gitignore`]
-/// gives: every placement's `logical_*` field is `null` then (design V14),
+/// gives: every placement's `logical_*` field is `null` then,
 /// so [`crate::relocation`]'s enumerations find nothing to group.
 ///
 /// One finding per distinct readable path — a ciphertext document, a public
@@ -378,7 +598,7 @@ fn vault_relocation(workspace: &Workspace, findings: &mut Vec<Finding>) -> Resul
     let placements = workspace.placements()?;
     let mut pending = BTreeSet::new();
     for document in crate::relocation::secret_documents(placements) {
-        if workspace.absolute(&document.logical_file).exists() {
+        if workspace.absolute(&document.logical_file)?.exists() {
             pending.insert(document.logical_file);
         }
     }
@@ -388,7 +608,7 @@ fn vault_relocation(workspace: &Workspace, findings: &mut Vec<Finding>) -> Resul
         .chain(crate::relocation::stamp_leaves(placements))
         .chain(crate::relocation::audience_leaves(placements))
     {
-        if workspace.absolute(&leaf.logical).exists() {
+        if workspace.absolute(&leaf.logical)?.exists() {
             pending.insert(leaf.logical);
         }
     }
@@ -407,7 +627,7 @@ fn vault_relocation(workspace: &Workspace, findings: &mut Vec<Finding>) -> Resul
 /// be stale in a way nothing else here can.
 fn policy(workspace: &Workspace, findings: &mut Vec<Finding>) -> Result<()> {
     let generated = workspace.policy_text()?;
-    let path = workspace.absolute(".sops.yaml");
+    let path = workspace.absolute(".sops.yaml")?;
     let committed = match std::fs::read(&path) {
         Ok(bytes) => bytes,
         Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => {
@@ -501,7 +721,7 @@ fn raw_age(
     file: &str,
     findings: &mut Vec<Finding>,
 ) -> Result<()> {
-    let path = workspace.vault_absolute(file);
+    let path = workspace.vault_absolute(file)?;
     let bytes = match std::fs::read(&path) {
         Ok(bytes) => bytes,
         Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => return Ok(()),
@@ -872,17 +1092,36 @@ fn values(
     findings: &mut Vec<Finding>,
 ) -> Result<()> {
     let placements = workspace.placements()?;
+    let contract = workspace.contract()?;
 
     for user in placements.users() {
         if only.is_some_and(|wanted| wanted != user) {
             continue;
         }
         for (name, placement) in placements.held_by(user).into_iter().flatten() {
+            let promise = promised(contract, name);
+            if promise.is_some_and(|(profile, _)| !in_scope(workspace, profile)) {
+                continue;
+            }
             if let Some(public) = placement.public.as_deref() {
-                findings.extend(public_finding(workspace, placements, user, name, public));
+                findings.extend(public_finding(workspace, placements, user, name, public)?);
                 continue;
             }
             if documents.has_value(workspace, &placement.file, &placement.key)? {
+                continue;
+            }
+            if let Some((profile, entry)) = promise
+                && (!entry.required
+                    || !entry.presence.at_least_one.is_empty()
+                    || !entry.presence.exactly_one.is_empty())
+            {
+                findings.push(Finding::ValuelessOptional {
+                    user: user.to_owned(),
+                    name: name.clone(),
+                    file: placement.file.clone(),
+                    profile: profile.to_owned(),
+                    defaulted: entry.default.is_some(),
+                });
                 continue;
             }
             findings.push(Finding::ValuelessName {
@@ -921,6 +1160,347 @@ fn values(
     Ok(())
 }
 
+/// Every path [`workspace::storage_paths`] names that is or sits under a
+/// symbolic link or a `.git` directory: one finding per first offending
+/// component, in the order met, directories before files.
+///
+/// The walk is [`workspace::unwalkable`] over the paths
+/// [`Workspace::refuse_unwalkable_storage`] refuses on; here its answer is
+/// reported rather than refused.
+/// [`run`] asks this before any other read under a storage root and reads
+/// nothing under one when it answers anything, so no link is followed out of
+/// the repository and no entry under a fenced root is reported as merely
+/// absent: the finding stands for everything below it, and fails the run.
+fn fenced(
+    workspace: &Workspace,
+    governed: &GovernedFiles,
+    placements: &Placements,
+) -> Result<Vec<Finding>> {
+    let in_vault = workspace.vault_root() != workspace.root();
+    let mut seen = BTreeSet::new();
+    let mut found = Vec::new();
+    for (root, vault) in workspace::storage_paths(in_vault, governed, placements) {
+        let base = if vault {
+            workspace.vault_root()
+        } else {
+            workspace.root()
+        };
+        if let Some(blocked) = workspace::unwalkable(base, &root)?
+            && seen.insert((vault, blocked.at.clone()))
+        {
+            found.push(Finding::StorageRootUnwalkable {
+                root,
+                at: blocked.at,
+                in_vault: vault,
+            });
+        }
+    }
+    Ok(found)
+}
+
+/// Every encrypted file under a storage root that no placement names.
+///
+/// The governed set is computed from the audiences the declarations imply now,
+/// so a file a changed audience left behind is in none of its lists, and
+/// neither [`recipients`] nor [`values`] ever reads it. This walks the trees a
+/// placement can name a ciphertext document in instead — the encrypted root,
+/// and with a vault declared the declaration-root tree a migration empties —
+/// and reports what is there that nothing names.
+///
+/// Never narrowed by user, for the reason the unclaimed half of [`values`]
+/// is not: a file nothing names has no custody to filter it by.
+fn stranded(workspace: &Workspace, findings: &mut Vec<Finding>) -> Result<()> {
+    let judge = Strays::new(
+        workspace.placements()?,
+        workspace.audiences()?,
+        workspace.recipients()?,
+    );
+    findings.extend(judge.findings(workspace, workspace.governed_files()?)?);
+    Ok(())
+}
+
+/// What [`stranded`] judges a file against: the placements, the audience of
+/// each file they name, and every declared subject's keys.
+struct Strays<'a> {
+    placements: &'a Placements,
+    audiences: &'a Audiences,
+    holders: &'a Recipients,
+    everywhere: Vec<Tagged>,
+}
+
+/// One placement an encrypted file holds an old value of, and who holds it.
+struct Held<'a> {
+    user: &'a str,
+    name: &'a str,
+    placement: &'a crate::model::Placement,
+}
+
+impl<'a> Strays<'a> {
+    fn new(placements: &'a Placements, audiences: &'a Audiences, holders: &'a Recipients) -> Self {
+        Self {
+            placements,
+            audiences,
+            holders,
+            everywhere: tagged(holders.0.values().flatten()),
+        }
+    }
+
+    /// One finding per file nothing names, in path order: the encrypted root
+    /// first, then the readable root a vault migration has not emptied.
+    ///
+    /// Under the encrypted root a file is named when a placement's `file` or
+    /// the governed set names it; the governed set is what carries a file
+    /// named through `extraGovernedFiles`, which no placement names and which
+    /// is governed by being named there. Under the readable root a file is
+    /// named when a placement's readable twin names it, and that file is
+    /// [`Finding::VaultRelocationPending`]'s rather than this one's.
+    ///
+    /// [`run`] does not come here when either root is fenced.
+    fn findings(&self, workspace: &Workspace, governed: &GovernedFiles) -> Result<Vec<Finding>> {
+        let in_vault = workspace.vault_root() != workspace.root();
+        let named: BTreeSet<&str> = self
+            .placed()
+            .map(|held| held.placement.file.as_str())
+            .chain(governed.managed.iter().map(String::as_str))
+            .collect();
+        let mut found = Vec::new();
+        for file in ciphertext_files(workspace.vault_root(), &governed.encrypted_root)? {
+            if !named.contains(file.as_str()) {
+                let bytes = read_bytes(&workspace.vault_absolute(&file)?)?;
+                found.push(self.judge(file, &bytes, in_vault, false)?);
+            }
+        }
+        if let Some(readable) = governed.readable_root.as_deref() {
+            let twins: BTreeSet<&str> = self
+                .placed()
+                .filter_map(|held| held.placement.logical_file.as_deref())
+                .collect();
+            for file in ciphertext_files(workspace.root(), readable)? {
+                if !twins.contains(file.as_str()) {
+                    let bytes = read_bytes(&workspace.absolute(&file)?)?;
+                    found.push(self.judge(file, &bytes, false, true)?);
+                }
+            }
+        }
+        Ok(found)
+    }
+
+    /// Every placement of an encrypted value, public outputs left out: a
+    /// public output's `file` names a document that is never written.
+    fn placed(&self) -> impl Iterator<Item = Held<'a>> {
+        let placements = self.placements;
+        placements.users().flat_map(move |user| {
+            placements
+                .held_by(user)
+                .into_iter()
+                .flatten()
+                .filter(|(_, placement)| placement.public.is_none())
+                .map(move |(name, placement)| Held {
+                    user,
+                    name,
+                    placement,
+                })
+        })
+    }
+
+    /// One file nothing names, judged.
+    ///
+    /// What it holds is read off its structure and never decrypted. A file
+    /// whose name is a declared whole-document entry's holds that entry. A
+    /// YAML file otherwise holds one entry per key with a value in it: the
+    /// declared entry whose key it is — its readable key, under the readable
+    /// root — or the key itself where no declared entry's key it is. Any
+    /// other file holds the entry its name is, declared or not.
+    ///
+    /// A reader is beyond the audience unless the current audience of every
+    /// declared entry the file holds names it, and anything the file holds
+    /// that no declaration answers to has no audience at all. Where one name
+    /// is two entries — a private entry two people each declare — both
+    /// audiences have to name the reader. Both rules can list a reader who
+    /// never held the value, and neither can omit one who did.
+    fn judge(&self, file: String, bytes: &[u8], in_vault: bool, readable: bool) -> Result<Finding> {
+        let path = Path::new(&file);
+        let format = crate::ciphertext::Format::from_path(path)?;
+        let readers = self.readers(&file, bytes, format)?;
+        let stem = path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or_default();
+
+        let whole: Vec<Held<'a>> = self
+            .placed()
+            .filter(|held| held.placement.key.is_empty() && held.name == stem)
+            .collect();
+        let mut entries = BTreeSet::new();
+        let mut matched = Vec::new();
+        let mut unanswered = false;
+        if format == crate::ciphertext::Format::Yaml && whole.is_empty() {
+            let keys = std::str::from_utf8(bytes)
+                .ok()
+                .map(document::keys_of)
+                .transpose()
+                .map_err(|cause| Error::RecipientsUnreadable {
+                    file: file.clone(),
+                    cause: Box::new(cause),
+                })?
+                .unwrap_or_default();
+            for (key, _) in keys.into_iter().filter(|(_, state)| !state.empty) {
+                let answering: Vec<Held<'a>> = self
+                    .placed()
+                    .filter(|held| {
+                        let placed = if readable {
+                            held.placement.logical_key.as_deref()
+                        } else {
+                            Some(held.placement.key.as_str())
+                        };
+                        !held.placement.key.is_empty() && placed == Some(key.as_str())
+                    })
+                    .collect();
+                if let Some(first) = answering.first() {
+                    entries.insert(first.name.to_owned());
+                    matched.extend(answering);
+                } else {
+                    entries.insert(key);
+                    unanswered = true;
+                }
+            }
+        } else {
+            entries.insert(stem.to_owned());
+            unanswered = whole.is_empty();
+            matched = whole;
+        }
+
+        let mut within: Option<BTreeSet<&str>> = unanswered.then(BTreeSet::new);
+        let mut mints: BTreeMap<(&str, &str), Mint> = BTreeMap::new();
+        for held in &matched {
+            let audience: BTreeSet<&str> = self
+                .audiences
+                .for_file(&held.placement.file)
+                .map(|audience| audience.recipients.iter().map(String::as_str).collect())
+                .unwrap_or_default();
+            within = Some(match within {
+                None => audience,
+                Some(so_far) => so_far.intersection(&audience).copied().collect(),
+            });
+            mints
+                .entry((held.placement.file.as_str(), held.placement.key.as_str()))
+                .or_insert_with(|| Mint {
+                    carrier: held.user.to_owned(),
+                    name: held.name.to_owned(),
+                    generated: held.placement.generator.is_some(),
+                });
+        }
+        let within = within.unwrap_or_default();
+        let beyond: Vec<String> = readers
+            .into_iter()
+            .filter(|reader| !within.contains(reader.as_str()))
+            .collect();
+        let mut mints: Vec<Mint> = mints.into_values().collect();
+        mints.sort_by(|a, b| (&a.name, &a.carrier).cmp(&(&b.name, &b.carrier)));
+
+        Ok(Finding::StrandedValue {
+            file,
+            in_vault,
+            entries: entries.into_iter().collect(),
+            beyond: self.holders.holders_of(&beyond),
+            mints,
+        })
+    }
+
+    /// Everyone the file's own metadata says can open it, sorted and distinct.
+    ///
+    /// A SOPS document names each recipient in full. A raw age header names an
+    /// SSH recipient by its tag, which is read back to the one declared key
+    /// carrying it, as [`judge_age`] reads an extra stanza, or left as
+    /// `<type> <tag>` when no single declared key carries it; any other stanza
+    /// names nobody and is listed by its type. Bytes that are not text carry
+    /// no SOPS metadata at all, which [`document::NO_METADATA`] says.
+    fn readers(
+        &self,
+        file: &str,
+        bytes: &[u8],
+        format: crate::ciphertext::Format,
+    ) -> Result<Vec<String>> {
+        let unreadable = |cause: Error| Error::RecipientsUnreadable {
+            file: file.to_owned(),
+            cause: Box::new(cause),
+        };
+        if format == crate::ciphertext::Format::Age {
+            let known = by_tag(&self.everywhere);
+            let readers: BTreeSet<String> = age_header::stanzas(bytes)
+                .map_err(unreadable)?
+                .iter()
+                .map(|stanza| {
+                    if !stanza.is_ssh() {
+                        return format!("<{} stanza names no recipient>", stanza.kind);
+                    }
+                    let tag = (
+                        stanza.kind.as_str(),
+                        stanza.first_argument.as_deref().unwrap_or(""),
+                    );
+                    match known.get(&tag) {
+                        Some(keys) if keys.len() == 1 => {
+                            keys.first().map_or_else(String::new, |&key| key.to_owned())
+                        }
+                        _ => format!("{} {}", tag.0, tag.1),
+                    }
+                })
+                .collect();
+            return Ok(readers.into_iter().collect());
+        }
+        match std::str::from_utf8(bytes) {
+            Ok(text) => document::recipients_of(text).map_err(unreadable),
+            Err(_) => Ok(vec![document::NO_METADATA.to_owned()]),
+        }
+    }
+}
+
+/// Every file under `root` whose name is a ciphertext format's, as
+/// `root/...` paths relative to `base`, in path order.
+///
+/// A name no format claims is not one a placement can carry, so a note or a
+/// `.gitkeep` beside the ciphertext is left alone. Symbolic links are not
+/// followed and `.git` is not entered: neither is a file a writer placed.
+fn ciphertext_files(base: &Path, root: &str) -> Result<Vec<String>> {
+    let unreadable = |path: &Path, cause| Error::FileUnreadable {
+        path: path.display().to_string(),
+        cause,
+    };
+    let mut found = Vec::new();
+    let mut open = vec![root.to_owned()];
+    while let Some(dir) = open.pop() {
+        let path = base.join(&dir);
+        let listing = match std::fs::read_dir(&path) {
+            Ok(listing) => listing,
+            Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(cause) => return Err(unreadable(&path, cause)),
+        };
+        for item in listing {
+            let item = item.map_err(|cause| unreadable(&path, cause))?;
+            let kind = item.file_type().map_err(|cause| unreadable(&path, cause))?;
+            let Some(name) = item.file_name().to_str().map(str::to_owned) else {
+                continue;
+            };
+            if kind.is_dir() && name != ".git" {
+                open.push(format!("{dir}/{name}"));
+            } else if kind.is_file()
+                && crate::ciphertext::Format::from_path(Path::new(&name)).is_ok()
+            {
+                found.push(format!("{dir}/{name}"));
+            }
+        }
+    }
+    found.sort();
+    Ok(found)
+}
+
+fn read_bytes(path: &Path) -> Result<Vec<u8>> {
+    std::fs::read(path).map_err(|cause| Error::FileUnreadable {
+        path: path.display().to_string(),
+        cause,
+    })
+}
+
 /// What one public output's own file says, and who to name when it says
 /// nothing.
 ///
@@ -942,18 +1522,18 @@ fn public_finding(
     user: &str,
     name: &str,
     public: &str,
-) -> Option<Finding> {
-    if crate::public::holds_a_value(&workspace.vault_absolute(public)) {
-        return None;
+) -> Result<Option<Finding>> {
+    if crate::public::holds_a_value(&workspace.vault_absolute(public)?) {
+        return Ok(None);
     }
-    Some(Finding::ValuelessPublic {
+    Ok(Some(Finding::ValuelessPublic {
         user: user.to_owned(),
         name: name.to_owned(),
         file: public.to_owned(),
         generator: placements
             .producer_of(user, name)
             .map_or_else(|| name.to_owned(), |(entry, _)| entry.to_owned()),
-    })
+    }))
 }
 
 /// The three questions asked of one entry at a time: whether a generated
@@ -1219,7 +1799,7 @@ impl Documents {
     fn has_value(&mut self, workspace: &Workspace, file: &str, key: &str) -> Result<bool> {
         if key.is_empty() {
             return Ok(crate::public::holds_a_value(
-                &workspace.vault_absolute(file),
+                &workspace.vault_absolute(file)?,
             ));
         }
         Ok(self
@@ -1353,7 +1933,8 @@ mod tests {
         let tree = Tree::new("minted");
         tree.mint(PUBLIC, "CANARY-a-public-key\n");
         assert_eq!(
-            public_finding(&tree.workspace(), &keypair(), "alice", "wg-public", PUBLIC),
+            public_finding(&tree.workspace(), &keypair(), "alice", "wg-public", PUBLIC)
+                .expect("the path walks"),
             None
         );
     }
@@ -1367,7 +1948,9 @@ mod tests {
         let tree = Tree::new("empty");
         tree.mint(PUBLIC, "");
         assert!(
-            public_finding(&tree.workspace(), &keypair(), "alice", "wg-public", PUBLIC).is_some()
+            public_finding(&tree.workspace(), &keypair(), "alice", "wg-public", PUBLIC)
+                .expect("the path walks")
+                .is_some()
         );
     }
 
@@ -1378,7 +1961,8 @@ mod tests {
     fn an_unminted_public_output_names_the_generator_that_writes_it() {
         let tree = Tree::new("unminted");
         assert_eq!(
-            public_finding(&tree.workspace(), &keypair(), "alice", "wg-public", PUBLIC),
+            public_finding(&tree.workspace(), &keypair(), "alice", "wg-public", PUBLIC)
+                .expect("the path walks"),
             Some(Finding::ValuelessPublic {
                 user: String::from("alice"),
                 name: String::from("wg-public"),
@@ -1797,6 +2381,480 @@ mod tests {
             ),
             None,
             "the declared audience, in any order, is no finding"
+        );
+    }
+
+    const ALICE_DOC: &str = "secrets/safix/users/alice/secrets.yaml";
+    const SHARED_DOC: &str = "secrets/safix/shared/alice,bob/secrets.yaml";
+
+    /// A SOPS document's public shape: one encrypted leaf per key, and the
+    /// metadata naming each age recipient.
+    fn sops_doc(keys: &[&str], recipients: &[&str]) -> String {
+        let mut text = String::new();
+        for key in keys {
+            text.push_str(key);
+            text.push_str(": ENC[AES256_GCM,data:dmFsdWU=,iv:aXY=,tag:dGFn,type:str]\n");
+        }
+        text.push_str("sops:\n    age:\n");
+        for recipient in recipients {
+            text.push_str("        - recipient: ");
+            text.push_str(recipient);
+            text.push_str("\n          enc: opaque\n");
+        }
+        text
+    }
+
+    fn at(user: &str, name: &str, file: &str, key: &str) -> serde_json::Value {
+        serde_json::json!({
+            "file": file, "key": key,
+            "origin": "private", "owner": user, "shared": false,
+            "generator": null, "public": null,
+            "definitionRecord": format!("state/safix/definitions/{user}/{name}"),
+            "logicalFile": null, "logicalKey": null, "logicalPublic": null,
+            "logicalRecord": null,
+            "stampRecord": format!("state/safix/definitions/{user}/{name}.stamps"),
+            "logicalStamp": null, "rotation": null,
+        })
+    }
+
+    fn parsed<T: serde::de::DeserializeOwned>(value: serde_json::Value) -> T {
+        serde_json::from_value(value).expect("the fixture is the shape the resolver emits")
+    }
+
+    /// alice's own file is read by alice alone; bob is declared beside her.
+    fn alone(file: &str, keys: &[&str]) -> Audiences {
+        parsed(serde_json::json!({
+            file: { "audience": ["alice"], "dir": parent_of(file), "recipients": keys },
+        }))
+    }
+
+    fn both() -> Recipients {
+        parsed(serde_json::json!({ "alice": ["age1alice"], "bob": ["age1bob"] }))
+    }
+
+    fn governed(encrypted: &str, readable: Option<&str>, managed: &[&str]) -> GovernedFiles {
+        parsed(serde_json::json!({
+            "encryptedRoot": encrypted, "readableRoot": readable,
+            "extra": [], "managed": managed, "required": managed,
+        }))
+    }
+
+    fn token_for_alice() -> Placements {
+        parsed(
+            serde_json::json!({ "alice": { "token": at("alice", "token", ALICE_DOC, "token") } }),
+        )
+    }
+
+    fn minted(carrier: &str, name: &str) -> Mint {
+        Mint {
+            carrier: carrier.into(),
+            name: name.into(),
+            generated: false,
+        }
+    }
+
+    fn stranded_in(
+        workspace: &Workspace,
+        placements: &Placements,
+        audiences: &Audiences,
+        recipients: &Recipients,
+        governed: &GovernedFiles,
+    ) -> Vec<Finding> {
+        Strays::new(placements, audiences, recipients)
+            .findings(workspace, governed)
+            .expect("the tree reads")
+    }
+
+    /// An entry alice and bob held in their shared file, narrowed to alice:
+    /// the entry's placement now names alice's own file, nothing names the
+    /// shared one, and bob can still open the value it holds.
+    #[test]
+    fn a_narrowed_entry_strands_its_old_file_and_names_who_is_beyond_the_new_audience() {
+        let tree = Tree::new("stranded-narrowed");
+        tree.mint(ALICE_DOC, &sops_doc(&["token"], &["age1alice"]));
+        tree.mint(SHARED_DOC, &sops_doc(&["token"], &["age1alice", "age1bob"]));
+        assert_eq!(
+            stranded_in(
+                &tree.workspace(),
+                &token_for_alice(),
+                &alone(ALICE_DOC, &["age1alice"]),
+                &both(),
+                &governed("secrets/safix", None, &[ALICE_DOC]),
+            ),
+            vec![Finding::StrandedValue {
+                file: SHARED_DOC.into(),
+                in_vault: false,
+                entries: vec!["token".into()],
+                beyond: Holders {
+                    named: vec!["bob".into()],
+                    orphaned: Vec::new(),
+                },
+                mints: vec![minted("alice", "token")],
+            }]
+        );
+    }
+
+    /// A user removed from the declarations altogether still holds the key
+    /// the old file is wrapped to, and it is reported as answering to nobody.
+    #[test]
+    fn a_removed_users_key_is_reported_as_an_orphan() {
+        let tree = Tree::new("stranded-removed");
+        tree.mint(SHARED_DOC, &sops_doc(&["token"], &["age1alice", "age1bob"]));
+        let only_alice: Recipients = parsed(serde_json::json!({ "alice": ["age1alice"] }));
+        let findings = stranded_in(
+            &tree.workspace(),
+            &token_for_alice(),
+            &alone(ALICE_DOC, &["age1alice"]),
+            &only_alice,
+            &governed("secrets/safix", None, &[ALICE_DOC]),
+        );
+        let beyond: Vec<&Holders> = findings
+            .iter()
+            .filter_map(|finding| {
+                if let Finding::StrandedValue { beyond, .. } = finding {
+                    Some(beyond)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        assert_eq!(
+            beyond,
+            vec![&Holders {
+                named: Vec::new(),
+                orphaned: vec!["age1bob".into()],
+            }],
+            "{findings:?}"
+        );
+    }
+
+    /// A file readable only by the entry's current audience is still a file
+    /// nothing names, and is reported with nobody beyond; a key no entry
+    /// answers to has no audience, so everyone who can open it is beyond; and
+    /// plaintext under the encrypted root names no recipient at all.
+    #[test]
+    fn what_a_stranded_file_holds_decides_who_is_beyond() {
+        let tree = Tree::new("stranded-holdings");
+        let leftover = "secrets/safix/users/alice/old/secrets.yaml";
+        let unanswered = "secrets/safix/users/alice/gone/secrets.yaml";
+        let plaintext = "secrets/safix/users/alice/notes.yaml";
+        tree.mint(leftover, &sops_doc(&["token"], &["age1alice"]));
+        tree.mint(unanswered, &sops_doc(&["gone", "token"], &["age1alice"]));
+        tree.mint(plaintext, "password: CANARY-plaintext\n");
+        let findings = stranded_in(
+            &tree.workspace(),
+            &token_for_alice(),
+            &alone(ALICE_DOC, &["age1alice"]),
+            &both(),
+            &governed("secrets/safix", None, &[ALICE_DOC]),
+        );
+        let nobody = Holders {
+            named: Vec::new(),
+            orphaned: Vec::new(),
+        };
+        assert_eq!(
+            findings,
+            vec![
+                Finding::StrandedValue {
+                    file: unanswered.into(),
+                    in_vault: false,
+                    entries: vec!["gone".into(), "token".into()],
+                    beyond: Holders {
+                        named: vec!["alice".into()],
+                        orphaned: Vec::new(),
+                    },
+                    mints: vec![minted("alice", "token")],
+                },
+                Finding::StrandedValue {
+                    file: plaintext.into(),
+                    in_vault: false,
+                    entries: vec!["password".into()],
+                    beyond: Holders {
+                        named: Vec::new(),
+                        orphaned: vec![document::NO_METADATA.into()],
+                    },
+                    mints: Vec::new(),
+                },
+                Finding::StrandedValue {
+                    file: leftover.into(),
+                    in_vault: false,
+                    entries: vec!["token".into()],
+                    beyond: nobody,
+                    mints: vec![minted("alice", "token")],
+                },
+            ]
+        );
+    }
+
+    const PINNED_ED25519: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMUA89S5n5XLYHBkf8mURxfcJhDmBuQ1/4PB7m/AjIGR pinned-ed25519";
+
+    /// A raw age file names an SSH reader by tag, read back to the one
+    /// declared key carrying it, and any other reader by nothing, which no
+    /// audience can be shown to cover.
+    #[test]
+    fn a_stranded_raw_age_file_names_its_readers_by_tag() {
+        let tree = Tree::new("stranded-age");
+        let current = "secrets/safix/users/alice/deploy.age";
+        let old = "secrets/safix/shared/alice,bob/deploy.age";
+        tree.mint(
+            old,
+            "age-encryption.org/v1\n\
+             -> ssh-ed25519 ySQJdg bAjIJIyPF5GzDkegI84A6vNpZAehOxCzhD4hgfBcxW0\n\
+             5UsE6Z0Qb7BA3od5KDaCsyfy9Z3P/D+Er8//t5reWLI\n\
+             -> X25519 c2hhcmU\n\
+             Ym9keQ\n\
+             --- 5x6v1f6TtDu3Vrv6c0n3bCqVQqrOM4Z7ePg+o1fswGI\n\
+             payload",
+        );
+        let placements: Placements = parsed(
+            serde_json::json!({ "alice": { "deploy": at("alice", "deploy", current, "") } }),
+        );
+        let recipients: Recipients =
+            parsed(serde_json::json!({ "alice": ["age1alice"], "bob": [PINNED_ED25519] }));
+        assert_eq!(
+            stranded_in(
+                &tree.workspace(),
+                &placements,
+                &alone(current, &["age1alice"]),
+                &recipients,
+                &governed("secrets/safix", None, &[current]),
+            ),
+            vec![Finding::StrandedValue {
+                file: old.into(),
+                in_vault: false,
+                entries: vec!["deploy".into()],
+                beyond: Holders {
+                    named: vec!["bob".into()],
+                    orphaned: vec!["<X25519 stanza names no recipient>".into()],
+                },
+                mints: vec![minted("alice", "deploy")],
+            }]
+        );
+    }
+
+    /// Everything the storage layout puts outside a placement's file is left
+    /// alone: the file a placement names, a raw age file and its audience
+    /// record, a file named through `extraGovernedFiles`, definition and stamp
+    /// records, public outputs, the policy, a note and a `.gitkeep` beside the
+    /// ciphertext, a repository's own store, and a link.
+    #[test]
+    fn files_the_layout_places_outside_placements_are_not_stranded() {
+        let tree = Tree::new("stranded-legitimate");
+        let age = "secrets/safix/users/alice/deploy.age";
+        let extra = "secrets/safix/users/alice/ops-tooling.yaml";
+        let outside = sops_doc(&["token"], &["age1alice", "age1bob"]);
+        tree.mint(ALICE_DOC, &sops_doc(&["token"], &["age1alice"]));
+        tree.mint(age, "not read: a placement names it");
+        tree.mint(extra, &outside);
+        tree.mint(".sops.yaml", "creation_rules: []\n");
+        tree.mint("secrets/safix/README.md", "notes\n");
+        tree.mint("secrets/safix/users/alice/.gitkeep", "");
+        tree.mint("secrets/safix/.git/objects/stray.yaml", &outside);
+        tree.mint("state/safix/definitions/alice/token", "v1 digest\n");
+        tree.mint(
+            "state/safix/definitions/alice/token.stamps",
+            "v1 created=1 updated=1\n",
+        );
+        tree.mint(
+            "state/safix/definitions/alice/deploy.audience",
+            "safix-age-audience-v1 a b\n",
+        );
+        tree.mint("public/safix/users/alice/wg-public/value", "public\n");
+        tree.mint("elsewhere.yaml", &outside);
+        std::os::unix::fs::symlink(
+            tree.0.join("elsewhere.yaml"),
+            tree.0.join("secrets/safix/users/alice/link.yaml"),
+        )
+        .expect("a link can be made");
+        let placements: Placements = parsed(serde_json::json!({
+            "alice": {
+                "token": at("alice", "token", ALICE_DOC, "token"),
+                "deploy": at("alice", "deploy", age, ""),
+            }
+        }));
+        let mut managed = vec![ALICE_DOC, age, extra];
+        managed.sort_unstable();
+        let governed: GovernedFiles = parsed(serde_json::json!({
+            "encryptedRoot": "secrets/safix", "readableRoot": null,
+            "extra": [extra], "managed": managed, "required": [ALICE_DOC, age],
+        }));
+        assert_eq!(
+            stranded_in(
+                &tree.workspace(),
+                &placements,
+                &alone(ALICE_DOC, &["age1alice"]),
+                &both(),
+                &governed,
+            ),
+            Vec::new()
+        );
+    }
+
+    /// With a vault declared both trees are walked: the vault's bucket by
+    /// the opaque names placements carry, and the declaration-root tree by
+    /// their readable twins. A twin still there is a pending relocation, the
+    /// vault's own files sit outside its bucket, and an opaque key nothing
+    /// carries answers to no entry.
+    #[test]
+    fn under_a_vault_both_trees_are_walked_and_the_vaults_own_files_are_not() {
+        let tree = Tree::new("stranded-vault");
+        let declaration = tree.0.join("declaration");
+        let vault = tree.0.join("vault");
+        let opaque = "secrets/0aa1.yaml";
+        let mint = |root: &std::path::Path, relative: &str, text: &str| {
+            let path = root.join(relative);
+            std::fs::create_dir_all(path.parent().expect("a parent")).expect("a directory");
+            std::fs::write(path, text).expect("a file");
+        };
+        mint(&vault, opaque, &sops_doc(&["k0aa1"], &["age1alice"]));
+        mint(
+            &vault,
+            "secrets/0bb2.yaml",
+            &sops_doc(&["k0bb2"], &["age1alice", "age1bob"]),
+        );
+        mint(&vault, ".gitignore", "/.sops-vault-rules.yaml\n");
+        mint(
+            &vault,
+            crate::workspace::VAULT_RULES_FILE,
+            "creation_rules: []\n",
+        );
+        mint(&vault, "state/0cc3.stamps", "v1 created=1 updated=1\n");
+        mint(
+            &declaration,
+            ALICE_DOC,
+            &sops_doc(&["token"], &["age1alice"]),
+        );
+        mint(
+            &declaration,
+            SHARED_DOC,
+            &sops_doc(&["token"], &["age1alice", "age1bob"]),
+        );
+        let mut token = at("alice", "token", opaque, "k0aa1");
+        let fields = token.as_object_mut().expect("a placement is an object");
+        fields.insert("logicalFile".into(), serde_json::json!(ALICE_DOC));
+        fields.insert("logicalKey".into(), serde_json::json!("token"));
+        let placements: Placements = parsed(serde_json::json!({ "alice": { "token": token } }));
+        let workspace = Workspace::at(
+            declaration,
+            vault,
+            crate::git::Git::default(),
+            crate::nix::Nix::from_environment(),
+            crate::sops::Sops::from_environment(),
+        );
+        assert_eq!(
+            stranded_in(
+                &workspace,
+                &placements,
+                &alone(opaque, &["age1alice"]),
+                &both(),
+                &governed("secrets", Some("secrets/safix"), &[opaque]),
+            ),
+            vec![
+                Finding::StrandedValue {
+                    file: "secrets/0bb2.yaml".into(),
+                    in_vault: true,
+                    entries: vec!["k0bb2".into()],
+                    beyond: Holders {
+                        named: vec!["alice".into(), "bob".into()],
+                        orphaned: Vec::new(),
+                    },
+                    mints: Vec::new(),
+                },
+                Finding::StrandedValue {
+                    file: SHARED_DOC.into(),
+                    in_vault: false,
+                    entries: vec!["token".into()],
+                    beyond: Holders {
+                        named: vec!["bob".into()],
+                        orphaned: Vec::new(),
+                    },
+                    mints: vec![minted("alice", "token")],
+                },
+            ]
+        );
+    }
+
+    /// A repository at `tree/repo`, and a directory outside it holding a
+    /// ciphertext-shaped file bob can open under every path `check` could
+    /// reach it by.
+    fn outside_and_repository(tree: &Tree) -> (std::path::PathBuf, std::path::PathBuf) {
+        let repository = tree.0.join("repo");
+        let outside = tree.0.join("outside");
+        let doc = sops_doc(&["token"], &["age1alice", "age1bob"]);
+        for relative in ["secrets.yaml", "safix/shared/alice,bob/secrets.yaml"] {
+            let path = outside.join(relative);
+            std::fs::create_dir_all(path.parent().expect("a parent")).expect("a directory");
+            std::fs::write(path, &doc).expect("a file");
+        }
+        std::fs::create_dir_all(&repository).expect("a directory");
+        (repository, outside)
+    }
+
+    fn unwalked(repository: std::path::PathBuf, root: &str) -> Vec<Finding> {
+        let workspace = Workspace::at(
+            repository.clone(),
+            repository,
+            crate::git::Git::default(),
+            crate::nix::Nix::from_environment(),
+            crate::sops::Sops::from_environment(),
+        );
+        fenced(
+            &workspace,
+            &governed(root, None, &[ALICE_DOC]),
+            &token_for_alice(),
+        )
+        .expect("the tree reads")
+    }
+
+    /// A storage root that is itself a link to a directory outside the
+    /// repository is reported, and nothing under the link is read.
+    #[test]
+    fn a_linked_storage_root_is_reported_and_not_followed() {
+        let tree = Tree::new("stranded-linked-root");
+        let (repository, outside) = outside_and_repository(&tree);
+        std::fs::create_dir_all(repository.join("secrets")).expect("a directory");
+        std::os::unix::fs::symlink(&outside, repository.join("secrets/safix")).expect("a link");
+        assert_eq!(
+            unwalked(repository, "secrets/safix"),
+            vec![Finding::StorageRootUnwalkable {
+                root: "secrets/safix".into(),
+                at: "secrets/safix".into(),
+                in_vault: false,
+            }]
+        );
+    }
+
+    /// A link anywhere above the root is the same escape, and is named.
+    #[test]
+    fn a_linked_ancestor_of_the_storage_root_is_reported_and_not_followed() {
+        let tree = Tree::new("stranded-linked-ancestor");
+        let (repository, outside) = outside_and_repository(&tree);
+        std::os::unix::fs::symlink(&outside, repository.join("secrets")).expect("a link");
+        assert_eq!(
+            unwalked(repository, "secrets/safix"),
+            vec![Finding::StorageRootUnwalkable {
+                root: "secrets/safix".into(),
+                at: "secrets".into(),
+                in_vault: false,
+            }]
+        );
+    }
+
+    /// A root inside a repository's own store is not walked either.
+    #[test]
+    fn a_storage_root_inside_git_is_reported_and_not_walked() {
+        let tree = Tree::new("stranded-git-root");
+        let (repository, _) = outside_and_repository(&tree);
+        let stored = repository.join(".git/safix/users/alice/secrets.yaml");
+        std::fs::create_dir_all(stored.parent().expect("a parent")).expect("a directory");
+        std::fs::write(stored, sops_doc(&["token"], &["age1alice", "age1bob"])).expect("a file");
+        assert_eq!(
+            unwalked(repository, ".git/safix"),
+            vec![Finding::StorageRootUnwalkable {
+                root: ".git/safix".into(),
+                at: ".git".into(),
+                in_vault: false,
+            }]
         );
     }
 }

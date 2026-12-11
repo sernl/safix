@@ -20,6 +20,9 @@
 /// The sixty-four characters, in value order.
 const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
+/// The URL- and filename-safe alphabet of RFC 4648 §5, in value order.
+const URL_ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+
 /// The base64 of these bytes, padded with `=` to a multiple of four.
 #[must_use]
 pub(crate) fn encode(bytes: &[u8]) -> String {
@@ -57,7 +60,26 @@ pub(crate) fn encode_unpadded(bytes: &[u8]) -> String {
 /// four characters. See the module note for what else is refused.
 #[must_use]
 pub(crate) fn decode(text: &str) -> Option<Vec<u8>> {
-    let bytes = text.as_bytes();
+    decode_in(text.as_bytes(), ALPHABET)
+}
+
+/// The bytes this text encodes in the URL-safe alphabet of RFC 4648 §5, or
+/// nothing when it is not that encoding, refused on the same terms as
+/// [`decode`].
+#[must_use]
+pub(crate) fn decode_url(text: &[u8]) -> Option<Vec<u8>> {
+    decode_in(text, URL_ALPHABET)
+}
+
+/// Standard base64 over bytes rather than text, for a caller holding a value
+/// that is not yet known to be text.
+#[must_use]
+pub(crate) fn decode_bytes(text: &[u8]) -> Option<Vec<u8>> {
+    decode_in(text, ALPHABET)
+}
+
+/// The decoder both alphabets share.
+fn decode_in(bytes: &[u8], alphabet: &[u8; 64]) -> Option<Vec<u8>> {
     let body = match bytes.len().checked_rem(4)? {
         0 => bytes
             .strip_suffix(b"==")
@@ -69,7 +91,7 @@ pub(crate) fn decode(text: &str) -> Option<Vec<u8>> {
     for group in body.chunks(4) {
         let mut sextets = [0_u32; 4];
         for (slot, &byte) in sextets.iter_mut().zip(group) {
-            *slot = value_of(byte)?;
+            *slot = value_of(byte, alphabet)?;
         }
         let [first, second, third, fourth] = sextets;
         let triple = (first << 18) | (second << 12) | (third << 6) | fourth;
@@ -85,8 +107,8 @@ pub(crate) fn decode(text: &str) -> Option<Vec<u8>> {
 }
 
 /// The value of one alphabet character, or nothing for any other byte.
-fn value_of(byte: u8) -> Option<u32> {
-    ALPHABET
+fn value_of(byte: u8, alphabet: &[u8; 64]) -> Option<u32> {
+    alphabet
         .iter()
         .position(|&candidate| candidate == byte)
         .and_then(|at| u32::try_from(at).ok())
@@ -94,7 +116,7 @@ fn value_of(byte: u8) -> Option<u32> {
 
 #[cfg(test)]
 mod tests {
-    use super::{decode, encode, encode_unpadded};
+    use super::{decode, decode_url, encode, encode_unpadded};
 
     /// RFC 4648 §10, the independent oracle a hand-written codec needs.
     const VECTORS: [(&[u8], &str); 7] = [
@@ -132,6 +154,17 @@ mod tests {
             "Zg===", "=",
         ] {
             assert_eq!(decode(text), None, "{text:?} decoded");
+        }
+    }
+
+    /// RFC 4648 §5's alphabet decodes the two characters §4 does not have, and
+    /// refuses the two it replaces.
+    #[test]
+    fn the_url_alphabet_decodes_its_own_characters() {
+        assert_eq!(decode_url(b"-_8").as_deref(), Some(&[0xfb, 0xff][..]));
+        assert_eq!(decode_url(b"+/8"), None);
+        for (bytes, text) in VECTORS {
+            assert_eq!(decode_url(text.as_bytes()).as_deref(), Some(bytes));
         }
     }
 }

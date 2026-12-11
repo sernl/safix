@@ -96,7 +96,6 @@ The command SHALL refuse before writing anything when it is not.
 ### Requirement: Every vault-rooted name is opaque
 
 When a vault is declared, every ciphertext document, public output, generator definition record, and in-document key name the vault holds SHALL be derived from the naming key, a use-specific tag, and the corresponding logical name, rather than from the logical name alone.
-The logical name a derivation consumes SHALL be the entry's name relative to its configured storage root, never the root-prefixed name, so that a vault-rooted name is a function of the entry's identity and not of the readable tree's spelling.
 No vault-rooted physical name or directory listing SHALL disclose an audience's membership, a secret's name, or a definition record's owner.
 
 #### Scenario: A ciphertext document's name is opaque
@@ -121,18 +120,6 @@ No vault-rooted physical name or directory listing SHALL disclose an audience's 
 - **THEN** the top-level key it is stored under is a hash of the naming key, the document's readable identity, and the secret's readable name
 - **AND** this holds whether or not the entry declares a custom key name
 
-#### Scenario: Renaming a readable root does not rename a vault name
-
-- **WHEN** a storage root is changed and a vault is declared
-- **THEN** every opaque file name, public leaf, definition record and in-document key is unchanged
-- **AND** the change costs no decryption, because the derivation's input never carried the root
-
-#### Scenario: The tags remain the separator between the uses
-
-- **WHEN** two entries in different trees share one root-relative readable identity
-- **THEN** their opaque names differ
-- **AND** the use-specific tag is what distinguishes them, which is why it is load-bearing rather than decorative once the root is no longer part of the input
-
 #### Scenario: The vault's own buckets are not configurable
 
 - **WHEN** the vault's layout is inspected
@@ -144,12 +131,27 @@ No vault-rooted physical name or directory listing SHALL disclose an audience's 
 - **WHEN** no vault is declared
 - **THEN** every ciphertext document, public output, definition record, and in-document key resolves to its readable name under its configured storage root
 
+### Requirement: A vault-rooted name derives from the root-relative logical name
+
+The logical name a derivation consumes SHALL be the entry's name relative to its configured storage root, never the root-prefixed name, so that a vault-rooted name is a function of the entry's identity and not of the readable tree's spelling.
+
+#### Scenario: Renaming a readable root does not rename a vault name
+
+- **WHEN** a storage root is changed and a vault is declared
+- **THEN** every opaque file name, public leaf, definition record and in-document key is unchanged
+- **AND** the change costs no decryption, because the derivation's input never carried the root
+
+#### Scenario: The tags remain the separator between the uses
+
+- **WHEN** two entries in different trees share one root-relative readable identity
+- **THEN** their opaque names differ
+- **AND** the use-specific tag is what distinguishes them, so it carries the separation on its own once the root is no longer part of the input
+
 ### Requirement: What lands at the vault root and what stays at the declaration root
 
 The runtime SHALL write catalogue, user, and group declarations, and every scaffold it generates for them, at the declaration root.
-It SHALL write ciphertext, generated public values, and generator definition records at the vault root, under the opaque names the previous requirement derives.
+It SHALL write ciphertext, generated public values, and generator definition records at the vault root, under the opaque names the requirement "Every vault-rooted name is opaque" derives.
 The recipient policy SHALL NOT be written at the vault root; see "The recipient policy stays at the declaration root" below.
-Git authorship for every commit the runtime makes SHALL be read from the declaration root, regardless of which root the commit's content lands in.
 
 #### Scenario: A new user's scaffold lands at the declaration root
 
@@ -161,6 +163,10 @@ Git authorship for every commit the runtime makes SHALL be read from the declara
 - **WHEN** an operator sets a secret's value
 - **THEN** the encrypted document is written, staged, and committed at the vault root, under its opaque name
 - **AND** nothing is written at the declaration root for that operation
+
+### Requirement: Commit authorship is read from the declaration root
+
+Git authorship for every commit the runtime makes SHALL be read from the declaration root, regardless of which root the commit's content lands in.
 
 #### Scenario: Authorship is always the declaration root's
 

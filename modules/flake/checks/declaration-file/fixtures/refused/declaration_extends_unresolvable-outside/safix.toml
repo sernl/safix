@@ -1,0 +1,10 @@
+[project]
+name = "fixture"
+revision = "1.0"
+extends = ["../../../../../../.."]
+
+[users.alice]
+recipient = "age1fixturedeclaaa0000000000000000000000000000000000000000000000"
+
+[users.bob]
+recipient = "age1fixturedeclbbb0000000000000000000000000000000000000000000000"

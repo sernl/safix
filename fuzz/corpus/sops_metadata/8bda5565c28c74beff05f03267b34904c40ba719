@@ -1,0 +1,7 @@
+api_token: ENC[AES256_GCM,data:ZGF0YQ=str]
+sops:
+    age:
+       - recipient: age1fixtureaaaaaaaaaaaaaaaaa
+    
+    unencrypted_suffix: _unencrypted
+    version: 3.9.0

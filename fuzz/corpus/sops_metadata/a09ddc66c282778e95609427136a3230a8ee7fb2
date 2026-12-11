@@ -1,0 +1,8 @@
+api_token: ENC[AES256_Ga:,iv:aXYi_tokedGFn,type:str]
+ssps:
+    age:
+       - fp:0 123456789ABe:str]
+sops:
+    age:
+        - recipient: a
+        - rec

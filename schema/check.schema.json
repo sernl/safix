@@ -1,0 +1,469 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://safix.invalid/schema/check.schema.json",
+  "title": "safix check report",
+  "description": "What `safix check --json` writes to standard output: every finding with its stable code, and what every held entry resolved to. Carries no secret value and no digest of one.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "safixVersion", "ok", "user", "declaration", "profile", "findings", "entries"],
+  "properties": {
+    "schema": { "const": "check/1" },
+    "safixVersion": { "type": "string", "description": "The command's version. Informational." },
+    "ok": { "type": "boolean", "description": "True exactly when no finding has `fails` true, which is when the run exits zero." },
+    "user": { "type": ["string", "null"], "description": "The one person the report was narrowed to, or null." },
+    "declaration": { "$ref": "#/$defs/declaration" },
+    "profile": { "type": "string", "description": "The selected profile." },
+    "findings": {
+      "type": "array",
+      "description": "Every finding, in report order.",
+      "items": {
+        "anyOf": [
+          { "$ref": "#/$defs/policyMissing" },
+          { "$ref": "#/$defs/policyDiffers" },
+          { "$ref": "#/$defs/ungovernableExtra" },
+          { "$ref": "#/$defs/recipientRosterUnverifiable" },
+          { "$ref": "#/$defs/recipientTagDrift" },
+          { "$ref": "#/$defs/recipientRosterTagMatched" },
+          { "$ref": "#/$defs/ageAudienceChanged" },
+          { "$ref": "#/$defs/recipientDrift" },
+          { "$ref": "#/$defs/sharedStrayMigration" },
+          { "$ref": "#/$defs/sharedStrayRevocation" },
+          { "$ref": "#/$defs/valuelessName" },
+          { "$ref": "#/$defs/valuelessPublic" },
+          { "$ref": "#/$defs/unclaimedValue" },
+          { "$ref": "#/$defs/strandedValue" },
+          { "$ref": "#/$defs/storageRootUnwalkable" },
+          { "$ref": "#/$defs/definitionDrift" },
+          { "$ref": "#/$defs/derivedValueStale" },
+          { "$ref": "#/$defs/rotationDue" },
+          { "$ref": "#/$defs/vaultGitignoreMissing" },
+          { "$ref": "#/$defs/vaultRelocationPending" },
+          { "$ref": "#/$defs/valuelessOptional" },
+          { "$ref": "#/$defs/presenceUnsatisfied" },
+          { "$ref": "#/$defs/toolResolvedFromPath" },
+          { "$ref": "#/$defs/unknownFinding" }
+        ]
+      }
+    },
+    "entries": {
+      "type": "array",
+      "description": "One element per held entry, in list order.",
+      "items": { "$ref": "#/$defs/entry" }
+    }
+  },
+  "$defs": {
+    "declaration": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source", "path"],
+      "properties": {
+        "source": { "enum": ["flake", "nix-entry", "declaration-file"] },
+        "path": { "type": "string", "description": "Relative to the repository root; `.` for the repository's own flake." }
+      }
+    },
+    "remedies": {
+      "type": "array",
+      "description": "The remedy lines the prose prints under the finding. Informational wording.",
+      "items": { "type": "string" }
+    },
+    "names": { "type": "array", "items": { "type": "string" } },
+    "mint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["carrier", "name", "generated"],
+      "properties": {
+        "carrier": { "type": "string" },
+        "name": { "type": "string" },
+        "generated": { "type": "boolean" }
+      }
+    },
+    "holders": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["named", "orphaned"],
+      "properties": {
+        "named": { "$ref": "#/$defs/names" },
+        "orphaned": { "$ref": "#/$defs/names" }
+      }
+    },
+    "policyMissing": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "fails", "remedies"],
+      "properties": {
+        "code": { "const": "safix::check::policy_missing" },
+        "fails": { "const": true },
+        "remedies": { "$ref": "#/$defs/remedies" }
+      }
+    },
+    "policyDiffers": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "fails", "remedies"],
+      "properties": {
+        "code": { "const": "safix::check::policy_differs" },
+        "fails": { "const": true },
+        "remedies": { "$ref": "#/$defs/remedies" }
+      }
+    },
+    "ungovernableExtra": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "fails", "remedies", "file"],
+      "properties": {
+        "code": { "const": "safix::check::ungovernable_extra" },
+        "fails": { "const": true },
+        "remedies": { "$ref": "#/$defs/remedies" },
+        "file": { "type": "string" }
+      }
+    },
+    "recipientRosterUnverifiable": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "fails", "remedies", "file"],
+      "properties": {
+        "code": { "const": "safix::check::recipient_roster_unverifiable" },
+        "fails": { "const": true },
+        "remedies": { "$ref": "#/$defs/remedies" },
+        "file": { "type": "string" }
+      }
+    },
+    "recipientTagDrift": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "fails", "remedies", "file", "missing", "extra", "duplicate", "narrowed", "mints"],
+      "properties": {
+        "code": { "const": "safix::check::recipient_tag_drift" },
+        "fails": { "const": true },
+        "remedies": { "$ref": "#/$defs/remedies" },
+        "file": { "type": "string" },
+        "missing": { "$ref": "#/$defs/names" },
+        "extra": { "$ref": "#/$defs/names" },
+        "duplicate": { "$ref": "#/$defs/names" },
+        "narrowed": { "$ref": "#/$defs/holders" },
+        "mints": { "type": "array", "items": { "$ref": "#/$defs/mint" } }
+      }
+    },
+    "recipientRosterTagMatched": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "fails", "remedies", "file", "matched"],
+      "properties": {
+        "code": { "const": "safix::check::recipient_roster_tag_matched" },
+        "fails": { "const": false },
+        "remedies": { "$ref": "#/$defs/remedies" },
+        "file": { "type": "string" },
+        "matched": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "ageAudienceChanged": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "fails", "remedies", "file", "record"],
+      "properties": {
+        "code": { "const": "safix::check::age_audience_changed" },
+        "fails": { "const": true },
+        "remedies": { "$ref": "#/$defs/remedies" },
+        "file": { "type": "string" },
+        "record": { "type": "string" }
+      }
+    },
+    "recipientDrift": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "fails", "remedies", "file", "extra", "missing", "narrowed", "mints"],
+      "properties": {
+        "code": { "const": "safix::check::recipient_drift" },
+        "fails": { "const": true },
+        "remedies": { "$ref": "#/$defs/remedies" },
+        "file": { "type": "string" },
+        "extra": { "$ref": "#/$defs/names" },
+        "missing": { "$ref": "#/$defs/names" },
+        "narrowed": { "$ref": "#/$defs/holders" },
+        "mints": { "type": "array", "items": { "$ref": "#/$defs/mint" } }
+      }
+    },
+    "sharedStrayMigration": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "fails", "remedies", "name", "audienceFile", "strayFile", "key", "mint"],
+      "properties": {
+        "code": { "const": "safix::check::shared_stray_migration" },
+        "fails": { "const": true },
+        "remedies": { "$ref": "#/$defs/remedies" },
+        "name": { "type": "string" },
+        "audienceFile": { "type": "string" },
+        "strayFile": { "type": "string" },
+        "key": { "type": "string" },
+        "mint": { "$ref": "#/$defs/mint" }
+      }
+    },
+    "sharedStrayRevocation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "fails", "remedies", "name", "audienceFile", "strayFile", "key", "named", "orphaned", "mint"],
+      "properties": {
+        "code": { "const": "safix::check::shared_stray_revocation" },
+        "fails": { "const": true },
+        "remedies": { "$ref": "#/$defs/remedies" },
+        "name": { "type": "string" },
+        "audienceFile": { "type": "string" },
+        "strayFile": { "type": "string" },
+        "key": { "type": "string" },
+        "named": { "$ref": "#/$defs/names" },
+        "orphaned": { "$ref": "#/$defs/names" },
+        "mint": { "$ref": "#/$defs/mint" }
+      }
+    },
+    "valuelessName": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "fails", "remedies", "user", "name", "file", "generated"],
+      "properties": {
+        "code": { "const": "safix::check::valueless_name" },
+        "fails": { "const": true },
+        "remedies": { "$ref": "#/$defs/remedies" },
+        "user": { "type": "string" },
+        "name": { "type": "string" },
+        "file": { "type": "string" },
+        "generated": { "type": "boolean" }
+      }
+    },
+    "valuelessOptional": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "fails", "remedies", "user", "name", "file", "profile", "defaulted"],
+      "properties": {
+        "code": { "const": "safix::check::valueless_optional" },
+        "fails": { "const": false },
+        "remedies": { "$ref": "#/$defs/remedies" },
+        "user": { "type": "string" },
+        "name": { "type": "string" },
+        "file": { "type": "string" },
+        "profile": { "type": "string" },
+        "defaulted": { "type": "boolean", "description": "Whether a default covers the missing value. The default is never part of a report." }
+      }
+    },
+    "presenceUnsatisfied": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "fails", "remedies", "profile", "group", "mode", "members", "present"],
+      "properties": {
+        "code": { "const": "safix::check::presence_unsatisfied" },
+        "fails": { "const": true },
+        "remedies": { "$ref": "#/$defs/remedies" },
+        "profile": { "type": "string" },
+        "group": { "type": "string" },
+        "mode": { "enum": ["at_least_one", "exactly_one"] },
+        "members": { "$ref": "#/$defs/names" },
+        "present": { "$ref": "#/$defs/names" }
+      }
+    },
+    "toolResolvedFromPath": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "fails", "remedies", "tool", "variable"],
+      "properties": {
+        "code": { "const": "safix::check::tool_resolved_from_path" },
+        "fails": { "const": false },
+        "remedies": { "$ref": "#/$defs/remedies" },
+        "tool": { "type": "string" },
+        "variable": { "type": "string" }
+      }
+    },
+    "valuelessPublic": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "fails", "remedies", "user", "name", "file", "generator"],
+      "properties": {
+        "code": { "const": "safix::check::valueless_public" },
+        "fails": { "const": true },
+        "remedies": { "$ref": "#/$defs/remedies" },
+        "user": { "type": "string" },
+        "name": { "type": "string" },
+        "file": { "type": "string" },
+        "generator": { "type": "string" }
+      }
+    },
+    "unclaimedValue": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "fails", "remedies", "file", "key"],
+      "properties": {
+        "code": { "const": "safix::check::unclaimed_value" },
+        "fails": { "const": true },
+        "remedies": { "$ref": "#/$defs/remedies" },
+        "file": { "type": "string" },
+        "key": { "type": "string" }
+      }
+    },
+    "strandedValue": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "fails", "remedies", "file", "inVault", "entries", "beyond", "mints"],
+      "description": "An encrypted file under a storage root that no placement names. It stays encrypted to whoever it was encrypted to when written; removing it does not take it out of git history.",
+      "properties": {
+        "code": { "const": "safix::check::stranded_value" },
+        "fails": { "const": true },
+        "remedies": { "$ref": "#/$defs/remedies" },
+        "file": { "type": "string", "description": "Relative to the vault root when `inVault`, and to the declaration root otherwise." },
+        "inVault": { "type": "boolean" },
+        "entries": { "$ref": "#/$defs/names", "description": "What the file holds a value under: declared entry names, or keys as they sit in the file where no declared entry answers to them." },
+        "beyond": { "$ref": "#/$defs/holders", "description": "Who can open the file and is outside the current audience of at least one thing it holds." },
+        "mints": { "type": "array", "items": { "$ref": "#/$defs/mint" } }
+      }
+    },
+    "storageRootUnwalkable": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "fails", "remedies", "root", "at", "inVault"],
+      "description": "A storage root that is, or sits under, a symbolic link or a `.git` directory, so it was not walked for stranded files.",
+      "properties": {
+        "code": { "const": "safix::check::storage_root_unwalkable" },
+        "fails": { "const": true },
+        "remedies": { "$ref": "#/$defs/remedies" },
+        "root": { "type": "string", "description": "The configured storage root, or the directory a placement names a file in; relative to the vault root when `inVault`, and to the declaration root otherwise." },
+        "at": { "type": "string", "description": "The first component of the root that is a symbolic link or is named `.git`." },
+        "inVault": { "type": "boolean" }
+      }
+    },
+    "definitionDrift": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "fails", "remedies", "user", "name", "generator", "record"],
+      "properties": {
+        "code": { "const": "safix::check::definition_drift" },
+        "fails": { "const": true },
+        "remedies": { "$ref": "#/$defs/remedies" },
+        "user": { "type": "string" },
+        "name": { "type": "string" },
+        "generator": { "type": "string" },
+        "record": { "type": "string" }
+      }
+    },
+    "derivedValueStale": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "fails", "remedies", "user", "generator", "dependency", "record"],
+      "properties": {
+        "code": { "const": "safix::check::derived_value_stale" },
+        "fails": { "const": true },
+        "remedies": { "$ref": "#/$defs/remedies" },
+        "user": { "type": "string" },
+        "generator": { "type": "string" },
+        "dependency": { "type": "string" },
+        "record": { "type": "string" }
+      }
+    },
+    "rotationDue": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "fails", "remedies", "user", "name", "policy", "overdueSeconds", "generator"],
+      "properties": {
+        "code": { "const": "safix::check::rotation_due" },
+        "fails": { "const": true },
+        "remedies": { "$ref": "#/$defs/remedies" },
+        "user": { "type": "string" },
+        "name": { "type": "string" },
+        "policy": { "type": "string" },
+        "overdueSeconds": { "type": "integer", "minimum": 0 },
+        "generator": { "type": "boolean", "description": "Whether a generator can re-mint it." }
+      }
+    },
+    "vaultGitignoreMissing": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "fails", "remedies"],
+      "properties": {
+        "code": { "const": "safix::check::vault_gitignore_missing" },
+        "fails": { "const": true },
+        "remedies": { "$ref": "#/$defs/remedies" }
+      }
+    },
+    "vaultRelocationPending": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "fails", "remedies", "file"],
+      "properties": {
+        "code": { "const": "safix::check::vault_relocation_pending" },
+        "fails": { "const": true },
+        "remedies": { "$ref": "#/$defs/remedies" },
+        "file": { "type": "string" }
+      }
+    },
+    "unknownFinding": {
+      "description": "A finding a later release of the same major added. A consumer applies the exit rule through `fails` without knowing the code.",
+      "type": "object",
+      "required": ["code", "fails", "remedies"],
+      "properties": {
+        "code": {
+          "type": "string",
+          "pattern": "^safix::check::[a-z0-9_]+$",
+          "not": {
+            "enum": [
+              "safix::check::policy_missing",
+              "safix::check::policy_differs",
+              "safix::check::ungovernable_extra",
+              "safix::check::recipient_roster_unverifiable",
+              "safix::check::recipient_tag_drift",
+              "safix::check::recipient_roster_tag_matched",
+              "safix::check::age_audience_changed",
+              "safix::check::recipient_drift",
+              "safix::check::shared_stray_migration",
+              "safix::check::shared_stray_revocation",
+              "safix::check::valueless_name",
+              "safix::check::valueless_public",
+              "safix::check::unclaimed_value",
+              "safix::check::stranded_value",
+              "safix::check::storage_root_unwalkable",
+              "safix::check::definition_drift",
+              "safix::check::derived_value_stale",
+              "safix::check::rotation_due",
+              "safix::check::vault_gitignore_missing",
+              "safix::check::vault_relocation_pending",
+              "safix::check::valueless_optional",
+              "safix::check::presence_unsatisfied",
+              "safix::check::tool_resolved_from_path"
+            ]
+          }
+        },
+        "fails": { "type": "boolean" },
+        "remedies": { "$ref": "#/$defs/remedies" }
+      }
+    },
+    "entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["user", "name", "file", "key", "value", "generator", "definitionDrift", "staleSince", "strandedIn", "due", "required", "description", "variable", "scopes"],
+      "properties": {
+        "user": { "type": "string" },
+        "name": { "type": "string" },
+        "file": { "type": "string", "description": "The file serving the value: the public output's own file for a public output." },
+        "key": { "type": "string" },
+        "value": { "enum": ["present", "valueless"], "description": "`present` means the file's structure holds a key for the entry; nothing was decrypted." },
+        "generator": { "type": ["string", "null"], "description": "The entry the generator minting it is declared on." },
+        "definitionDrift": { "type": "boolean" },
+        "staleSince": { "$ref": "#/$defs/names", "description": "Dependencies written after the generator that minted it last ran." },
+        "strandedIn": { "$ref": "#/$defs/names", "description": "Files no placement names that hold an earlier value of this entry." },
+        "due": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["policy", "overdueSeconds"],
+              "properties": {
+                "policy": { "type": "string" },
+                "overdueSeconds": { "type": "integer", "minimum": 0 }
+              }
+            }
+          ]
+        },
+        "required": { "type": "boolean" },
+        "description": { "type": ["string", "null"] },
+        "variable": { "type": "string" },
+        "scopes": { "$ref": "#/$defs/names" }
+      }
+    }
+  }
+}

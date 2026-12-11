@@ -1,0 +1,8 @@
+apken: ENC[AC[AES256_GCM,data:,iv:aXn,type:str]
+sops:
+    a%1fi	rrr5otge:
+     789ABCDEF0123456789ABCDEF01234567
+    unencrypted_suffix: _unencrypted
+    versinc: |
+    pgp:
+    

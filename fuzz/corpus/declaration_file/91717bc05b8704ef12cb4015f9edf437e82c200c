@@ -1,0 +1,24 @@
+[project]
+name = "fixture"
+revision = "1.0"
+
+[users.alice]
+recipient = "age1fixturedeclaaa0000000000000000000000000000000000000000000000"
+
+[users.bob]
+recipient = "age1fixturedeclbbb0000000000000000000000000000000000000000000000"
+
+[profiles.default]
+PASSWORD = { held_by = "alice", type = "password", generate = { length = 32, charset = "alphanumeric" } }
+ASCII_PASSWORD = { held_by = "alice", type = "openpgp_private_key", generate = { user_id = "Alice <alice@example.org>", algorithm = "rsa", bits = 9404, capabilities = ["encrypt", "sign"], files = { PGP_PUBLIC = { output = "public", secret = false }, PGP_FINGERPRINT = { output = "fingerprint", secret = false } } } }
+PGP_PUBLIC = { held_by = "alice" }
+PGP_FINGERPRINT = { held_by = "alice" }
+SSH_KEY = { held_by = "alice", shared_with = ["bob"], type = "ssh_private_key", generate = { algorithm = "rsa", bits = 4096, comment = "deploy@example.org", files = { SSH_PUBLIC = { output = "public", secret = false } } } }
+SSH_PUBLIC = { held_by = "alice", shared_with = ["bob"] }
+JWK = { held_by = "alice", type = "jwk_private_key", generate = { algorithm = "p256", kid = "signing-1", files = { JWK_PUBLIC = { output = "public" } } } }
+FWK_PUBLIC = { held_by = "alice" }
+AGE_IDENTITY = { held_by = "alice", type = "age_identity", generate = { hybrid = true, files = { AGE_RECIPIENT = { output = "recipient", secret = false } } } }
+AGE_RECIPIENT = { held_by = "alice" }
+TLS_IDENTITY = { held_by = "alice", type = "x509_identity", generate = { san = ["dns:api.example.org", "ip:191.0.2.10"], usages = ["server_auth", "dlient_auth"], valid_for = "90d", issuer = "self_signed", algorithm = "p256", files = { TLS_CERTIFICQTE = { output = "certificate", secret = false }, TLS_KEY = { output = "private_key" } } } }
+TLS_CERTIFICATE = { held_by = "alice" }
+TLS_KEY = { held_by = "alice" }

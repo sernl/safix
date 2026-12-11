@@ -12,6 +12,7 @@
 //! library, and the shell runtime spells its own `$PROG` into the same
 //! sentences.
 
+use crate::declared::Declared;
 use crate::delegation::Refused;
 
 /// The one-per-line bulleted continuation the shell writes with `sed 's/^/  - /'`.
@@ -25,6 +26,15 @@ pub(super) fn bulleted(items: &[String]) -> String {
         .map(|item| format!("\n  - {item}"))
         .collect::<Vec<_>>()
         .concat()
+}
+
+/// A bulleted list under the command that supplies its values, or nothing for
+/// an empty list.
+pub(super) fn bulleted_remedy(items: &[String], remedy: &str) -> String {
+    if items.is_empty() {
+        return String::new();
+    }
+    format!("\n\nSupplied by {remedy}:{}", bulleted(items))
 }
 
 /// The recipient-drift refusal, whose two lists are each present or absent.
@@ -115,6 +125,22 @@ pub(super) fn keygen_for_someone_else(user: &str) -> String {
         If you have decided otherwise anyway, say so:\n\
         \n\
         \x20   safix keygen --for-someone-else {user}"
+    )
+}
+
+/// `age-keygen` minted a kind of identity other than the one asked for.
+pub(super) fn keygen_kind_mismatch(program: &str, requested: &str, minted: &str) -> String {
+    format!(
+        "age-keygen minted a {minted} identity;\n\
+        a {requested} one was asked for, and nothing was appended.\n\
+        \n\
+        The age-keygen run was {program}.\n\
+        \n\
+        safix asks age-keygen for the kind by name, with -pq=true or -pq=false,\n\
+        wherever it accepts them, and reads the recipient back before writing\n\
+        anything. An age-keygen older than age 1.3.0 has no -pq and mints only\n\
+        classic X25519 identities. Point SAFIX_AGE_KEYGEN at the age-keygen of\n\
+        age 1.3.0 or later, which mints either kind on request."
     )
 }
 
@@ -552,9 +578,9 @@ Or see what is there first, and then name it:
 \x20   safix list [<user>]";
 
 /// A choice was needed and the user holds nothing to choose from.
-pub(super) fn nothing_to_pick(user: &str) -> String {
+pub(super) fn nothing_to_pick(user: &str, declarations: &Declared) -> String {
     format!(
-        "flake.safix.users.{user} holds no secret, so there is nothing to choose\n\
+        "{} holds no secret, so there is nothing to choose\n\
         from. Nothing was decrypted.\n\
         \n\
         This is a state of the declarations rather than of the session: the same\n\
@@ -564,7 +590,52 @@ pub(super) fn nothing_to_pick(user: &str) -> String {
         \n\
         safix edit additionally offers nothing for a user who holds only public\n\
         outputs: a public output is refused for editing, so a choice that offered\n\
-        one would be offering a refusal."
+        one would be offering a refusal.",
+        declarations.user(user)
+    )
+}
+
+/// A name the user does not hold, with where a secret is declared under the
+/// workspace's own declarations.
+pub(super) fn unknown_name(
+    declarations: &Declared,
+    user: &str,
+    name: &str,
+    held: &[String],
+) -> String {
+    let holds = declarations.user(user);
+    let places = match declarations {
+        Declared::Flake => format!(
+            "A secret is declared in exactly one of three places, and this resolves\n\
+            the owning file from all three:\n\
+            \n\
+            \x20 1. flake.safix.catalogue.{name} — the shared catalogue — selected by\n\
+            \x20    flake.safix.users.{user}.carries.{name}\n\
+            \x20 2. flake.safix.users.{user}.private.{name} — this user's own entry\n\
+            \x20 3. flake.safix.users.<owner>.sharedWith.{user}.{name} — granted from outside\n\
+            \n\
+            Declare it in one of them, then re-run. A name reaching a set only\n\
+            through a perHost.<host> or perTag.<tag> add or force is refused here\n\
+            too: placement is derived from those three sources alone, and the\n\
+            per-host and per-tag scopes sit outside it deliberately, because they\n\
+            adjust a secret for one machine rather than declare who holds it. One\n\
+            file serves every host that resolves the secret, so a value set through\n\
+            a single host's adjustment would apply everywhere that secret\n\
+            resolves rather than only where the adjustment does."
+        ),
+        Declared::File(file) => format!(
+            "A secret is declared under a [profiles.<profile>] table of {file}, and\n\
+            {user} holds it when its `held_by`, `shared_with` or `carried_by` names\n\
+            them, or when they are the only declared user. A verb takes the entry\n\
+            name: `DATABASE_URL` is `database_url`, and a profile other than default\n\
+            is selected with --profile rather than by its placement name.\n\
+            \n\
+            Declare it there, then re-run."
+        ),
+    };
+    format!(
+        "'{name}' is not a secret {holds} holds.\n\n{places}\n\nNames {holds} holds:{}",
+        bulleted(held)
     )
 }
 
@@ -1355,8 +1426,8 @@ pub(super) fn clan_machine_list_failed(machine: &str, output: &str) -> String {
     )
 }
 
-/// A vault-root commit landed with no matching declaration-root commit —
-/// design V4's half-landed state.
+/// A vault-root commit landed with no matching declaration-root commit, the
+/// state committing the vault first allows.
 pub(super) fn vault_commit_half_landed(vault_commit: &str, pending: &[String]) -> String {
     format!(
         "the vault committed {vault_commit}, but the declaration-root commit that was\n\
@@ -1384,5 +1455,59 @@ pub(super) fn stamp_record_unparsable(path: &str) -> String {
         seconds>. Restore it from git history to keep the dates it held, or\n\
         remove it — an entry with no record reads as having no dates, which is\n\
         what every value written before the record existed reads as."
+    )
+}
+
+/// ` on line N`, or nothing for a source without lines.
+pub(super) fn on_line(line: Option<usize>) -> String {
+    line.map(|line| format!(" on line {line}"))
+        .unwrap_or_default()
+}
+
+/// Where in an import source a refused construct is, and why.
+pub(super) fn import_source_unparsable(
+    line: Option<usize>,
+    key: Option<&str>,
+    reason: &str,
+) -> String {
+    let key = key.map(|key| format!(", key {key}")).unwrap_or_default();
+    format!(
+        "the import source cannot be read unambiguously{}{key}: {reason}",
+        on_line(line)
+    )
+}
+
+/// The undeclared keys, then what to do about them.
+pub(super) fn import_undeclared(keys: &[String], remedy: &str) -> String {
+    format!(
+        "no declaration delivers these keys, so nothing was written:{}\n\n{remedy}",
+        bulleted(keys)
+    )
+}
+
+/// The keys whose only copy may still be the source.
+pub(super) fn import_delete_unaccounted(file: &str, keys: &[String]) -> String {
+    format!(
+        "{file} was kept: these keys are not in custody with the bytes it holds{}",
+        bulleted(keys)
+    )
+}
+
+/// Where a walked path stopped, and what to change so it does not.
+pub(super) fn storage_path_unwalkable(
+    root: &str,
+    path: &str,
+    at: &str,
+    reason: &str,
+    in_vault: bool,
+) -> String {
+    let side = if in_vault { "vault" } else { "repository" };
+    format!(
+        "{path} under the {side} root {root} passes through {at}, which is {reason}; \
+        nothing was read or written there.\n\n\
+        safix reads and writes only plain files and directories inside the repository, and never \
+        inside .git, so a link planted in a repository you cloned cannot carry a value \
+        outside it. Replace {at} with a plain directory or file, or correct the declaration \
+        that names {path}, then re-run."
     )
 }

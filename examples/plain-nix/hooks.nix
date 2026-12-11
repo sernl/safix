@@ -1,7 +1,7 @@
 # `onboardingHook` and `enrollHook`, declared here and merged into ./entry.nix's
-# `safix` attrset directly rather than returned by `mkVault` — design decision
-# D4: they are siblings of `flake.safix.lib`, not fields inside it, and
-# `mkVault` returns only the `.lib` half.
+# `safix` attrset directly rather than returned by `mkVault`: they are siblings
+# of `flake.safix.lib`, not fields inside it, and `mkVault` returns only the
+# `.lib` half.
 {
   onboardingHook = ''
     name="$1"

@@ -1,13 +1,13 @@
-//! The lock-bump disclosure a vault-root commit prints (design V6, task
-//! group 9): the requirement that no consuming build sees the change until
+//! The lock-bump disclosure a vault-root commit prints: the requirement that
+//! no consuming build sees the change until
 //! the declaring flake's lock entry for the vault is updated, and the exact
 //! `nix flake lock --update-input <name>` line when the declaring flake's
 //! lock file settles on exactly one input matching the vault root.
 //!
 //! Every test here drives `set`, which reaches `set.rs`'s `run_committing` —
-//! one of the three vault-root commit success paths task 9.2 wires the
-//! disclosure into, alongside `generate.rs`'s `write` and `enroll/mod.rs`'s
-//! `wire()`. Task 9's own fixture shape is a set of `(name, path)` lock
+//! one of the three vault-root commit success paths the disclosure is wired
+//! into, alongside `generate.rs`'s `write` and `enroll/mod.rs`'s
+//! `wire()`. The fixture shape is a set of `(name, path)` lock
 //! nodes — [`Fixture::set_flake_lock_nodes`] — standing in for
 //! `nix flake metadata`'s `.locks.nodes`, which the stub answers verbatim.
 
@@ -19,7 +19,7 @@ use std::path::Path;
 
 use harness::{ALICE_FILE, Fixture};
 
-/// Task 9.3: a lock naming exactly one input whose path matches the vault
+/// A lock naming exactly one input whose path matches the vault
 /// root — the disclosure names that input and the exact
 /// `nix flake lock --update-input` command.
 #[test]
@@ -40,7 +40,7 @@ fn a_lock_naming_exactly_one_matching_input_names_it_in_the_disclosure() {
         .says("nix flake lock --update-input vault");
 }
 
-/// Task 9.4, the zero-match half: a lock naming no input whose path matches
+/// The zero-match half: a lock naming no input whose path matches
 /// the vault root — the disclosure states the general requirement and names
 /// no input.
 #[test]
@@ -61,7 +61,7 @@ fn a_lock_naming_no_matching_input_falls_back_to_the_general_disclosure() {
         .silent_about("--update-input");
 }
 
-/// Task 9.4, the more-than-one half: a lock naming two inputs whose path
+/// The more-than-one half: a lock naming two inputs whose path
 /// both match the vault root — ambiguous, so the disclosure falls back the
 /// same way the zero-match case does.
 #[test]

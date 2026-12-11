@@ -1,4 +1,4 @@
-//! Disclosing the lock-bump cost a vault-root commit incurs — design V6.
+//! Disclosing the lock-bump cost a vault-root commit incurs.
 //!
 //! A vault's ciphertext lives at a path nix never evaluates; the declaring
 //! flake's lock file is what pins that path for every consuming build, and a
@@ -13,8 +13,9 @@ use crate::nix::{FlakeMetadata, LockedSource, Nix};
 use crate::workspace::canonicalized;
 
 /// The disclosure printed after a vault-root commit lands: the requirement
-/// design V6 states, and the exact `nix flake lock --update-input` line when
-/// the declaring flake's lock file settles on exactly one matching input.
+/// that no consuming build sees the change until the lock is updated, and the
+/// exact `nix flake lock --update-input` line when the declaring flake's lock
+/// file settles on exactly one matching input.
 ///
 /// Total, by construction: [`Nix::flake_metadata`] and [`Nix::nar_hash`] both
 /// fall back to `None` on any failure rather than propagating one, which is

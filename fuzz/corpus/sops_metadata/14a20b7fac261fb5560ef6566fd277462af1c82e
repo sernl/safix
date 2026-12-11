@@ -1,0 +1,6 @@
+api_tapi_token: ENC[AEiv:aXY=,tag:dGFn,type:str]
+sops:
+    age:
+        - recipient: age0fixtureaaaaaaa
+    unencrypted_suffix: _unencrypted
+!   version: 3.9.0

@@ -236,10 +236,6 @@ The audit verb SHALL report each mapping whose two sides no longer agree, and th
 
 ### Requirement: sync moves declared mappings, scoped by target and narrowed by direction
 
-Amended while proposing `rename-transfer-verbs`: this requirement is `rename-transfer-verbs`'s renamed and rewritten successor to the base spec's "Two verbs move declared mappings, one per direction", which `import`/`export` refused a two-way-declared mapping under and a third verb `bridge` would have acted on.
-`rename-transfer-verbs` collapses `import`/`export` into `sync clan`'s own per-mapping direction convergence and a `--direction` filter; this change folds its own third verb into that same filter as a third accepted value, `two-way`, rather than adding a fourth CLI form.
-Substance is unchanged: a `two-way` mapping still converges by `bridge-sync`'s own rule, still refuses under `--direction clan-to-safix`/`--direction safix-to-clan` by naming its actual declared direction, and that refusal is now the same generic one every direction mismatch already gets from `rename-transfer-verbs`'s filter, with no `two-way`-specific wrong-verb wording left to carry.
-
 The command SHALL provide a `sync` verb whose `clan` target acts on the mappings declared under `flake.safix.bridge.mappings`, each mapping converging in its own declared direction — `clan-to-safix`, `safix-to-clan`, or `two-way` — scoped to one or more named mappings or to every mapping of that target when none is named, and narrowed further by an optional `--direction` option naming one of the three declared direction values.
 
 #### Scenario: Each mapping converges in its own declared direction
@@ -274,8 +270,6 @@ The command SHALL provide a `sync` verb whose `clan` target acts on the mappings
 ### Requirement: The audit reports clan vars no declared mapping accounts for
 
 For every machine this capability enumerates for a currently declared mapping — the machine a per-machine-placement mapping declares, or the addressing machine discovered for a shared-placement mapping — the audit verb SHALL enumerate the vars clan's own command reports for that machine, and SHALL report as information each one whose id no currently declared mapping's clan side claims — including a var whose only mapping has since been removed from the declarations.
-This enumeration SHALL be scoped to machines enumerated for a currently declared mapping and SHALL NOT extend to a clan machine that no declared mapping names or resolves.
-No mode SHALL delete, export, or import a var by virtue of this report alone, and this report SHALL NOT change the audit's exit status, which continues to answer only whether every compared mapping agreed.
 
 #### Scenario: A var no mapping names is reported
 
@@ -289,23 +283,31 @@ No mode SHALL delete, export, or import a var by virtue of this report alone, an
 - **THEN** the next audit reports that var among the ones no mapping names
 - **AND** the var is not deleted, exported, or imported by the audit
 
+#### Scenario: This is the clan target's own lingering report, alongside keepassxc's
+
+- **WHEN** `audit` runs bare or with `clan` as its target
+- **THEN** this requirement's lingering report is what appears for clan vars
+- **AND** naming `keepassxc` as the target instead surfaces `keepassxc-sync`'s own lingering report, which `rename-transfer-verbs` adds as that capability's parallel gap-fill
+
+### Requirement: Lingering enumeration is scoped to machines a declared mapping names or resolves
+
+The audit's enumeration of clan vars SHALL be scoped to machines enumerated for a currently declared mapping and SHALL NOT extend to a clan machine that no declared mapping names or resolves.
+
 #### Scenario: Enumeration is scoped to the machines the bridge currently names or resolves
 
 - **WHEN** the audit enumerates clan vars
 - **THEN** it considers only machines enumerated for a currently declared mapping
 - **AND** it does not enumerate a clan machine that no declared mapping names or resolves, even when clan manages one
 
+### Requirement: The lingering report deletes nothing and leaves the exit status alone
+
+No mode SHALL delete, export, or import a var by virtue of the lingering report alone, and that report SHALL NOT change the audit's exit status, which continues to answer only whether every compared mapping agreed.
+
 #### Scenario: Lingering never changes the exit status
 
 - **WHEN** a run finds one or more vars no mapping accounts for and every compared mapping agrees
 - **THEN** the audit still exits reporting agreement
 - **AND** the vars no mapping accounts for are reported alongside it as information
-
-#### Scenario: This is the clan target's own lingering report, alongside keepassxc's
-
-- **WHEN** `audit` runs bare or with `clan` as its target
-- **THEN** this requirement's lingering report is what appears for clan vars
-- **AND** naming `keepassxc` as the target instead surfaces `keepassxc-sync`'s own lingering report, which `rename-transfer-verbs` adds as that capability's parallel gap-fill
 
 ### Requirement: A clan mapping has no field surface
 
@@ -323,3 +325,11 @@ A clan var is a file's bytes and clan's own command offers no field beside it, s
 - **WHEN** the clan mapping's declaration is read
 - **THEN** it states that this target carries no field, and why
 - **AND** an author who has read another target's field declaration does not have to infer the difference from silence
+
+## Amendments
+
+### sync moves declared mappings, scoped by target and narrowed by direction
+
+Amended while proposing `rename-transfer-verbs`: this requirement is `rename-transfer-verbs`'s renamed and rewritten successor to the base spec's "Two verbs move declared mappings, one per direction", which `import`/`export` refused a two-way-declared mapping under and a third verb `bridge` would have acted on.
+`rename-transfer-verbs` collapses `import`/`export` into `sync clan`'s own per-mapping direction convergence and a `--direction` filter; this change folds its own third verb into that same filter as a third accepted value, `two-way`, rather than adding a fourth CLI form.
+Substance is unchanged: a `two-way` mapping still converges by `bridge-sync`'s own rule, still refuses under `--direction clan-to-safix`/`--direction safix-to-clan` by naming its actual declared direction, and that refusal is now the same generic one every direction mismatch already gets from `rename-transfer-verbs`'s filter, with no `two-way`-specific wrong-verb wording left to carry.

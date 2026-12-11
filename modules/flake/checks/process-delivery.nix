@@ -1,0 +1,62 @@
+# `safix run` and `safix env`, one claim per check, each run out of the
+# integration suite `checks.safix-integration` compiles once.
+{ ... }:
+{
+  perSystem =
+    {
+      config,
+      pkgs,
+      ...
+    }:
+    let
+      integration = import ./integration.nix { inherit pkgs; };
+
+      run = name: test: integration.runOne config.checks.safix-integration name "process_delivery" test;
+      env = name: test: integration.runOne config.checks.safix-integration name "env_formats" test;
+    in
+    {
+      checks = {
+        # A delivered value is in no process's argument vector and not in
+        # safix's own environment, and is in the child's, which is what makes
+        # the scan mean something.
+        # Drill: appending the first delivered value to the child's arguments
+        # turns it red on the argument-vector scan.
+        safix-run-canary = run "safix-run-canary" "a_canary_reaches_no_argument_vector";
+
+        # A child killed by a signal leaves no staged file behind.
+        # Drill: exiting with the child's status before the delivery is
+        # dropped turns it red on the leftover root.
+        safix-run-killed-child = run "safix-run-killed-child" "no_file_survives_a_killed_child";
+
+        # A root left by a run killed with SIGKILL is removed by the next run
+        # on the same mount.
+        # Drill: deleting the orphan sweep turns it red.
+        safix-run-orphan-sweep = run "safix-run-orphan-sweep" "a_killed_runs_root_is_swept_by_the_next";
+
+        # The variables naming the decrypting identity are not handed to the
+        # child unless --inherit-identity is given.
+        # Drill: skipping the identity removal turns it red.
+        safix-run-identity = run "safix-run-identity" "the_identity_is_withheld_unless_asked_for";
+
+        # SIGTERM to safix reaches the child exactly once, and run exits with
+        # the child's status.
+        safix-run-signals = run "safix-run-signals" "a_termination_reaches_the_child_once";
+
+        # An interrupt typed at the terminal reaches the child once, and run
+        # exits with the child's status.
+        safix-run-foreground-interrupt = run "safix-run-foreground-interrupt" "a_foreground_interrupt_reaches_the_child_once";
+
+        # Every mask command reaches standard output before the runner's
+        # environment file is opened: the file is a FIFO the test opens only
+        # once the masks have arrived.
+        # Drill: writing the append before the masks turns it red on the
+        # timeout.
+        safix-env-gha-order = env "safix-env-gha-order" "gha_masks_every_line_before_appending";
+
+        # env refuses a terminal on standard output in every format, and
+        # nothing reaches the terminal or the runner's file.
+        # Drill: disabling the terminal test turns it red.
+        safix-env-terminal = env "safix-env-terminal" "a_terminal_is_refused";
+      };
+    };
+}

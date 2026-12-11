@@ -277,6 +277,7 @@ pub enum State {
 #[derive(Debug, Clone)]
 pub struct Ykman {
     program: PathBuf,
+    leader: Option<pty::SessionLeader>,
 }
 
 impl Default for Ykman {
@@ -445,7 +446,17 @@ impl Ykman {
             program: std::env::var_os(PROGRAM_OVERRIDE)
                 .filter(|value| !value.is_empty())
                 .map_or_else(|| PathBuf::from("ykman"), PathBuf::from),
+            leader: None,
         }
+    }
+
+    /// The same, with every prompted drive run through `leader`, which leads the
+    /// drive's session. Without one, a prompted drive is refused rather than
+    /// run in this process's session.
+    #[must_use]
+    pub fn led_by(mut self, leader: Option<pty::SessionLeader>) -> Self {
+        self.leader = leader;
+        self
     }
 
     /// The program name, for a refusal that has to name it.
@@ -590,17 +601,25 @@ impl Ykman {
         let mut command = Command::new(&self.program);
         command.args(arguments);
 
-        let session = pty::answering(&mut command, answer, limit, serial, progress, idle_limit)
-            // The wrapper names the program it could not run as the plugin,
-            // because the plugin is its other caller; here it is ykman, and a
-            // refusal that named the wrong binary would send the operator to the
-            // wrong missing tool.
-            .map_err(|refusal| match refusal {
-                Error::PluginUnavailable { program, cause } => {
-                    Error::YkmanUnavailable { program, cause }
-                }
-                other => other,
-            })?;
+        let session = pty::answering(
+            &command,
+            self.leader.as_ref(),
+            answer,
+            limit,
+            serial,
+            progress,
+            idle_limit,
+        )
+        // The wrapper names the program it could not run as the plugin,
+        // because the plugin is its other caller; here it is ykman, and a
+        // refusal that named the wrong binary would send the operator to the
+        // wrong missing tool.
+        .map_err(|refusal| match refusal {
+            Error::PluginUnavailable { program, cause } => {
+                Error::YkmanUnavailable { program, cause }
+            }
+            other => other,
+        })?;
 
         if session.status == 0 {
             return Ok(());
@@ -843,6 +862,7 @@ CHUID:  no data available
     fn an_absent_command_is_refused_by_name() {
         let ykman = Ykman {
             program: PathBuf::from("safix-no-such-ykman-command"),
+            leader: None,
         };
         assert!(matches!(
             ykman.serials(),
@@ -854,6 +874,7 @@ CHUID:  no data available
     fn a_named_serial_is_taken_without_asking_the_readers() {
         let ykman = Ykman {
             program: PathBuf::from("safix-no-such-ykman-command"),
+            leader: None,
         };
         assert_eq!(
             ykman.select(Some("12345678")).ok(),

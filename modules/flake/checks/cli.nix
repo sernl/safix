@@ -135,7 +135,9 @@
 # Setting the hybrid recipient's body length to 1951 fails `adduser-hybrid` on
 # its first refusal: a recipient one character short of what the pinned
 # `age-keygen -pq` prints is accepted. Observed during this change.
-# Dropping `-pq` from the `age-keygen` invocation fails `keygen-hybrid` on the
+# Asking for `-pq=false` where `--hybrid` asks for `-pq=true` fails
+# `keygen-hybrid` with `safix::keygen_kind_mismatch`; before the kind was read
+# back, dropping `-pq` from the `age-keygen` invocation failed it on the
 # assertion that the appended identity is `AGE-SECRET-KEY-PQ-1`, and admitting
 # only `AGE-SECRET-KEY-1` lines to the identity reader fails it on the mint
 # itself, which reads back the line it just generated. Both observed during this
@@ -249,23 +251,23 @@
 # convention to be remembered.
 #
 # ── the upload drills ──
-# `safix-upload-remote-match`'s claim is the one this whole change exists for
-# (task 3.6): that a matching probe opens no write-capable session, asserted
+# `safix-upload-remote-match`'s claim is the one `upload` exists for: that a
+# matching probe opens no write-capable session, asserted
 # against the transport stub's own recorded role list rather than against file
 # state alone — a bug that opened a session and happened to write nothing would
 # still pass a check that only looked at the filesystem. Recording `ssh` in
 # `transport_invocations()` when `Host::write` runs and never on the match
 # branch of `write_remote` is what a regression there turns red on.
-# `safix-upload-remote-flip-drill` (task 3.7) is the same claim's other half:
+# `safix-upload-remote-flip-drill` is the same claim's other half:
 # flipping one byte of the declared recipient in the fixture, with the same
 # presented key `safix-upload-remote-match` used, turns the honest no-op into a
 # refusal — proving the branch follows the comparison rather than a
 # fixture-specific shortcut a stub could satisfy by coincidence.
-# `safix-upload-directory-drift-drill` (task 2.6, first) derives an identity one
+# `safix-upload-directory-drift-drill` derives an identity one
 # byte off the declared recipient under this suite's own conversion and asserts
 # the write still refuses; comparing with anything looser than exact string
 # equality — a prefix match, a truncated comparison — passes it and fails this.
-# `safix-upload-directory-null-recipient-drill` (task 2.6, second) is ordering
+# `safix-upload-directory-null-recipient-drill` is ordering
 # rather than comparison: a null-recipient machine refuses before an identity
 # with an otherwise-matching derivation is ever read, asserted by the transport
 # stub recording no invocation at all — reordering `resolve_machine` after the
@@ -277,50 +279,52 @@
 # `destination_is_safe` at a two-component path turns it red, which is what
 # shows the check this integration test relies on is live rather than
 # trivially satisfied by the fixed constant.
-# `safix-upload-unknown-machine` (task 1.4, first) holds the undeclared-name
+# `safix-upload-unknown-machine` holds the undeclared-name
 # refusal: no subprocess runs and no output directory is created before
 # `resolve_machine` returns. Reading `--identity` before resolving the machine
 # would leave a spurious `ssh-keygen` invocation in the recorded list even
 # though the run still refuses.
-# `safix-upload-no-recipient` (task 1.4, second) holds the null-recipient
+# `safix-upload-no-recipient` holds the null-recipient
 # refusal, distinct from the undeclared-name one, and — like the directory-mode
 # drill above — asserts it fires before any identity is read.
-# `safix-upload-not-a-machine` (task 1.4, third) holds design decision D6: a
-# declared person's name is refused with the identical undeclared-machine
-# message rather than a distinct one, so a message that grew a
-# person-specific branch would fail this check's exact-string assertion.
-# `safix-upload-directory` (tasks 2.1-2.3) holds the write itself: a matching
+# `safix-upload-not-a-machine` holds the rule that a declared
+# person's name is refused with the identical undeclared-machine message rather
+# than a distinct one, because the refusal already has the right shape and a
+# second message for the same answer would be two answers to one question; a
+# message that grew a person-specific branch would fail this check's
+# exact-string assertion.
+# `safix-upload-directory` holds the write itself: a matching
 # identity derives its recipient, confirms it against the declared one, and
-# lands at exactly the two paths 2.3 names, at 0600 and 0644, with no other
+# lands at exactly `DIR/etc/ssh/ssh_host_ed25519_key` at 0600 and its `.pub`
+# at 0644, with no other
 # path under DIR — asserted by `std::fs::metadata` and a full directory
 # listing rather than by the two paths' presence alone.
-# `safix-upload-directory-needs-identity` (task 2.4) holds `--directory`
+# `safix-upload-directory-needs-identity` holds `--directory`
 # without `--identity` refusing before the filesystem is touched.
-# `safix-upload-directory-mismatch` (task 2.2) holds the ordinary mismatch
+# `safix-upload-directory-mismatch` holds the ordinary mismatch
 # refusal, naming both recipients, before DIR is created.
-# `safix-upload-remote-match-force` (task 3.4) holds `--force` staying inert on
+# `safix-upload-remote-match-force` holds `--force` staying inert on
 # the match branch: given alongside a matching probe, the run still reports the
 # honest no-op and still opens no write-capable session, distinguishing an
 # override that is inert on a match from one that would have short-circuited
 # the comparison.
-# `safix-upload-remote-write` (task 3.3, second branch) holds the write path
-# when the probe presents no key: the recorded invocation order
+# `safix-upload-remote-write` holds the write path when the probe presents no
+# key, the second of the probe's three outcomes: the recorded invocation order
 # (`ssh-keyscan`, `ssh-keygen`, `ssh-to-age`, `ssh`) and the `ssh` argv itself
 # — the destination, `BatchMode=yes`, and the wipe-then-extract sequence — are
 # asserted directly rather than inferred from success.
-# `safix-upload-remote-needs-identity` (task 3.3, second branch without
-# `--identity`) holds the same branch's refusal, with the probe
-# (`ssh-keyscan`) the only invocation recorded.
-# `safix-upload-remote-mismatch` (task 3.3, third branch without `--force`)
-# holds the default refusal on an unrelated presented key, naming both
+# `safix-upload-remote-needs-identity` holds the same outcome's refusal without
+# `--identity`, with the probe (`ssh-keyscan`) the only invocation recorded.
+# `safix-upload-remote-mismatch` holds the default refusal on the third outcome,
+# a presented key unequal to the declared one, without `--force`, naming both
 # recipients, with no write-capable session opened.
-# `safix-upload-remote-force` (task 3.3, third branch with `--force` and
-# `--identity`) holds the override reaching the transport.
-# `safix-upload-tarball-modes` (tasks 4.1-4.2, 4.7) holds the tarball's own
+# `safix-upload-remote-force` holds that outcome's override, `--force` with
+# `--identity`, reaching the transport.
+# `safix-upload-tarball-modes` holds the tarball's own
 # contents: both staged files at file mode 0400 and root ownership, read back
 # from the real archive with `tar -tvzf` rather than trusted from the writer
 # that built it.
-# `safix-upload-staging-cleanup` (task 4.5) holds the `Staging` root's
+# `safix-upload-staging-cleanup` holds the `Staging` root's
 # lifecycle on both the success path and a simulated transport failure
 # (`SAFIX_TRANSPORT_STUB_SSH_REFUSES=1`): created before the tarball is
 # written, gone after the run either way.
@@ -625,11 +629,11 @@
 
         # Typing a query that narrows to one entry and pressing enter reads that
         # one and no other: choosing is a way of naming.
-        # Dropping `--ctty` from the run the test spawns — drill 7.17 — turns
+        # Dropping `--ctty` from the run the test spawns turns
         # this red, because the picker draws on the controlling terminal and a
         # run without one has nothing to draw on.
-        # Standard output is a pipe in every picker run, which is what drill
-        # 7.17 established the old draw-on-stdout branch was holding: nothing.
+        # Standard output is a pipe in every picker run, which is what the
+        # same drill established the old draw-on-stdout branch was holding: nothing.
         checks.safix-view-selection =
           mode "safix-view-selection" "picker"
             "a_typed_query_and_enter_prints_the_chosen_value";
@@ -651,9 +655,9 @@
 
         # `edit` with no name offers the same selection and opens the editor on
         # the entry chosen, with the staged path reaching the editor and the
-        # edited value landing. Passing `Scope::Everything` from `edit` — drill
-        # 6.9 — turns the sibling public-output test red instead, and moving the
-        # editor probe after the selection — drill 6.8 — turns the no-editor test
+        # edited value landing. Passing `Scope::Everything` from `edit` turns
+        # the sibling public-output test red instead, and moving the
+        # editor probe after the selection turns the no-editor test
         # red; both of those run under `safix-picker`.
         checks.safix-edit-nameless =
           mode "safix-edit-nameless" "picker"
@@ -771,6 +775,19 @@
         checks.safix-keygen-hybrid-usage =
           mode "safix-keygen-hybrid-usage" "keygen"
             "keygen_hybrid_outside_the_age_profile_is_a_usage_error";
+
+        # Plain `keygen --kind age` asks `age-keygen` for a classic identity by
+        # name and `--hybrid` for a hybrid one, so the kind minted does not
+        # follow the default of whichever age is on `PATH`.
+        checks.safix-keygen-kind-by-name =
+          mode "safix-keygen-kind-by-name" "keygen"
+            "the_kind_minted_is_the_kind_asked_for_by_name";
+
+        # An `age-keygen` that mints the other kind than the one asked for is
+        # refused with `safix::keygen_kind_mismatch` and nothing is appended.
+        checks.safix-keygen-kind-mismatch =
+          mode "safix-keygen-kind-mismatch" "keygen"
+            "an_age_keygen_that_cannot_honour_the_kind_is_refused_and_appends_nothing";
 
         # Host attachment reaches a consumer through the hook or not at all.
         # `--host` with no hook configured is refused naming the hook and saying
@@ -926,7 +943,7 @@
         # no digest of one reaches the repository.
         checks.safix-sync = mode "safix-sync" "sync_path" "each_mode_converges_exactly_as_its_name_says";
 
-        # Convergence, which is load-bearing rather than an optimisation here: a kdbx
+        # Convergence, which an unchanged database file depends on here: a kdbx
         # save rewrites the whole file. A second run over the same tree reports every
         # mapping unchanged, commits nothing, moves no ciphertext, and issues no
         # write of any kind against the database — asserted from the store's own
@@ -1040,9 +1057,9 @@
         # meet the tool.
 
         # The value and every declared field cross in one record body, in the
-        # layout design D2 fixes: the value's bytes, a blank line, then the four
-        # field lines in order. Reddened by dropping the blank separator from
-        # `body_of`, which moves the asserted literal.
+        # layout the pass target writes: the value's bytes, a blank line, then
+        # the four field lines in order. Reddened by dropping the blank separator
+        # from `body_of`, which moves the asserted literal.
         checks.safix-pass-push =
           mode "safix-pass-push" "pass_path"
             "a_push_writes_the_value_and_the_declared_fields_in_one_record";
@@ -1243,7 +1260,7 @@
             "a_locked_client_with_no_terminal_refuses_before_any_read";
 
         # An unauthenticated client is told apart from a locked one, and the run
-        # never tries to unlock it. Reddened by task 3.8's drill: making
+        # never tries to unlock it. Reddened by a drill making
         # `prose::bitwarden_locked` ignore its `state` and print one sentence for
         # both collapses the two states and turns this red while the locked check
         # above stays green.
@@ -1260,7 +1277,7 @@
             "a_declared_server_that_is_not_reached_refuses_before_any_read";
 
         # A failed refresh refuses every mapping, and nothing is read or written.
-        # Reddened by task 8.24's drill: making the pre-read `sync` non-fatal
+        # Reddened by a drill making the pre-read `sync` non-fatal
         # turns this red while `safix-bitwarden-suite`'s refresh-ordering test
         # stays green, which is what separates "the refresh happens" from "a
         # failed refresh refuses".
@@ -1277,7 +1294,7 @@
             "an_ambiguous_address_is_refused_rather_than_resolved";
 
         # An absent item is created by a pushing mode and refused by a pulling
-        # one, which is B8's asymmetry: safix authors what safix mints and does
+        # one, because safix authors what safix mints and does
         # not author what a person types. Reddened by creating the item for the
         # pulling mode too, which turns the refusal into an empty item.
         checks.safix-bitwarden-absent =
@@ -1286,7 +1303,7 @@
 
         # No payload is ever a positional argument, on a create or on an edit:
         # every write's payload is on standard input and no argument is base64 of
-        # a JSON object. Reddened by task 7.11's drill — making the stand-in
+        # a JSON object. Reddened by a drill making the stand-in
         # accept a positional payload — and by using the documented
         # `<encodedJson>` form, either of which turns this red.
         checks.safix-bitwarden-argv =
@@ -1297,8 +1314,8 @@
         # environment of every invocation after the unlock, in no argument vector,
         # on no output stream, and in no file safix writes. This is the one
         # invariant this change narrows rather than inherits, and it is the check
-        # that holds the narrowing. Reddened by task 4.13's drill, moving the key
-        # into `--session <key>`.
+        # that holds the narrowing. Reddened by a drill moving the key into
+        # `--session <key>`.
         checks.safix-bitwarden-session =
           mode "safix-bitwarden-session" "bitwarden"
             "the_session_key_is_in_the_environment_and_nowhere_else";
@@ -1306,7 +1323,7 @@
         # An edit preserves every member of the item the declaration does not
         # govern — a totp, a second URI, somebody's own custom field — and the
         # three declared fields still reach their documented homes. Reddened by
-        # task 4.12's drill: constructing a fresh payload instead of mutating the
+        # a drill constructing a fresh payload instead of mutating the
         # fetched item, which deletes all three.
         checks.safix-bitwarden-edit =
           mode "safix-bitwarden-edit" "bitwarden"
@@ -1314,7 +1331,7 @@
 
         # A two-way mapping records its agreement in a hidden custom field of the
         # item itself, in the same write as the value, with no companion object
-        # and nothing in the repository. Reddened by task 8.25's drill: writing
+        # and nothing in the repository. Reddened by a drill writing
         # the memory in a second `edit` after the value's own leaves the field
         # assertion green and adds a second write to the spool, which the count
         # assertion catches.
@@ -1386,9 +1403,11 @@
             "safix_only_bootstraps_toward_clan_and_records_the_agreement_as_a_second_commit";
 
         # A bootstrap pull lands the value as its own commit, and the agreement
-        # as a second, separate one afterward — the load-bearing order D8
-        # states, held against the repository's own commit history rather than
-        # against a reading of the code.
+        # as a second, separate one afterward: the value lands before the
+        # agreement, so an interruption between the two leaves an older
+        # agreement whose next divergence is a conflict rather than a guess. Held
+        # against the repository's own commit history rather than against a
+        # reading of the code.
         checks.safix-bridge-sync-pull =
           mode "safix-bridge-sync-pull" "bridge_sync"
             "clan_only_bootstraps_toward_safix_and_records_the_agreement_as_a_second_commit";
@@ -1490,109 +1509,120 @@
             "a_widened_audience_is_re_wrapped_by_fix";
 
         # An undeclared machine name is refused before any subprocess runs, with
-        # no output directory created (tasks 1.1, 1.4).
+        # no output directory created.
         checks.safix-upload-unknown-machine =
           mode "safix-upload-unknown-machine" "upload"
             "an_undeclared_machine_is_refused_before_anything_else_runs";
 
         # A declared machine with no recipient is refused distinctly, before any
-        # identity is read (task 1.4).
+        # identity is read.
         checks.safix-upload-no-recipient =
           mode "safix-upload-no-recipient" "upload"
             "a_declared_machine_with_no_recipient_is_refused_distinctly";
 
         # A person's declared name is refused with the same message an
-        # undeclared machine gets, per D6 (task 1.4).
+        # undeclared machine gets: person identities are not an `upload` target,
+        # and a second message for the same answer would be two answers to one
+        # question.
         checks.safix-upload-not-a-machine =
           mode "safix-upload-not-a-machine" "upload"
             "a_persons_name_is_refused_the_same_way_as_an_undeclared_machine";
 
         # `--directory` writes exactly the two host-identity files, at the
-        # declared paths and modes, and touches no network tool (tasks 2.1-2.3,
-        # 2.5).
+        # declared paths and modes, and touches no network tool.
         checks.safix-upload-directory =
           mode "safix-upload-directory" "upload"
             "directory_mode_writes_the_matching_identity_at_the_declared_paths_and_modes";
 
         # `--directory` without `--identity` refuses before touching the
-        # filesystem (task 2.4).
+        # filesystem.
         checks.safix-upload-directory-needs-identity =
           mode "safix-upload-directory-needs-identity" "upload"
             "directory_without_identity_is_refused_before_touching_the_filesystem";
 
         # A supplied identity that derives to the wrong recipient is refused
-        # before DIR is created, naming both recipients (task 2.2).
+        # before DIR is created, naming both recipients.
         checks.safix-upload-directory-mismatch =
           mode "safix-upload-directory-mismatch" "upload"
             "a_mismatched_identity_is_refused_before_directory_is_created_naming_both_recipients";
 
-        # 2.6, first drill: a recipient one character off the declared one still
+        # First drill: a recipient one character off the declared one still
         # refuses.
         checks.safix-upload-directory-drift-drill =
           mode "safix-upload-directory-drift-drill" "upload"
             "a_recipient_one_character_different_still_refuses";
 
-        # 2.6, second drill: a null-recipient machine refuses before any identity
+        # Second drill: a null-recipient machine refuses before any identity
         # is read, even one that would otherwise derive to something plausible.
         checks.safix-upload-directory-null-recipient-drill =
           mode "safix-upload-directory-null-recipient-drill" "upload"
             "a_null_recipient_machine_refuses_before_reading_any_identity";
 
-        # 3.6: a matching probe is an honest no-op that opens no write-capable
+        # A matching probe is an honest no-op that opens no write-capable
         # session, asserted against the recorded invocation list rather than
         # against file state alone — the claim this whole change exists for.
         checks.safix-upload-remote-match =
           mode "safix-upload-remote-match" "upload"
             "a_matching_presented_key_is_an_honest_no_op_and_opens_no_session";
 
-        # 3.4: `--force` is inert on the match branch.
+        # `--force` is inert on the match branch.
         checks.safix-upload-remote-match-force =
           mode "safix-upload-remote-match-force" "upload"
             "force_is_inert_on_a_match";
 
-        # 3.3, second branch: no key presented writes the given identity, with
+        # Second branch: no key presented writes the given identity, with
         # the recorded invocation order and the `ssh` argv both asserted.
         checks.safix-upload-remote-write =
           mode "safix-upload-remote-write" "upload"
             "no_key_presented_writes_given_identity";
 
-        # 3.3, second branch without `--identity`: refuses before opening a
+        # Second branch without `--identity`: refuses before opening a
         # write-capable session.
         checks.safix-upload-remote-needs-identity =
           mode "safix-upload-remote-needs-identity" "upload"
             "no_key_presented_without_identity_refuses_before_opening_a_session";
 
-        # 3.3, third branch without `--force`: refused by default, naming both
+        # Third branch without `--force`: refused by default, naming both
         # recipients.
         checks.safix-upload-remote-mismatch =
           mode "safix-upload-remote-mismatch" "upload"
             "a_different_presented_key_is_refused_by_default";
 
-        # 3.3, third branch with `--force` and `--identity`: the override reaches
+        # Third branch with `--force` and `--identity`: the override reaches
         # the transport.
         checks.safix-upload-remote-force =
           mode "safix-upload-remote-force" "upload"
             "a_mismatched_presented_key_is_overridden_with_force_and_identity";
 
-        # 3.7: flipping one byte of the declared recipient turns 3.6's match into
+        # Flipping one byte of the declared recipient turns the match above into
         # a mismatch, proving the branch follows the comparison.
         checks.safix-upload-remote-flip-drill =
           mode "safix-upload-remote-flip-drill" "upload"
             "flipping_the_declared_recipient_turns_a_match_into_a_mismatch";
 
-        # 4.1-4.2, 4.7: the tarball's own contents — both files at mode 0400,
+        # The tarball's own contents — both files at mode 0400,
         # root-owned — read back from the real archive.
         checks.safix-upload-tarball-modes =
           mode "safix-upload-tarball-modes" "upload"
             "the_tarball_carries_the_declared_modes_and_root_ownership";
 
-        # 4.5: the staging root is created before the tarball is written and gone
+        # The staging root is created before the tarball is written and gone
         # after both a success and a simulated transport failure.
         checks.safix-upload-staging-cleanup =
           mode "safix-upload-staging-cleanup" "upload"
             "the_staging_root_is_gone_after_a_success_and_after_a_simulated_failure";
 
-        # 4.3-4.4, 4.6: the wipe-then-extract sequence names the fixed
+        # A remote write stages only under `--allow-disk-staging` where no
+        # memory-backed filesystem is available, refusing before any session
+        # opens without it; `--directory` stages nothing and refuses the flag.
+        checks.safix-upload-disk-staging =
+          mode "safix-upload-disk-staging" "upload"
+            "a_remote_write_stages_only_under_the_acknowledgement_on_a_disk";
+        checks.safix-upload-directory-refuses-disk-staging =
+          mode "safix-upload-directory-refuses-disk-staging" "upload"
+            "the_directory_form_refuses_the_staging_acknowledgement";
+
+        # The wipe-then-extract sequence names the fixed
         # destination; the depth-safety constant it depends on is drilled at the
         # unit level in `upload.rs` itself.
         checks.safix-upload-destination =
@@ -1603,14 +1633,14 @@
         # `generate`'s flakeless refusal, over one fixture fleet declared once as
         # nix source text and evaluated two ways: `nix eval --file <entry>`
         # against a plain expression outside any repository, the same mechanism
-        # D1's `mkVault` wraps, and `nix eval <flakeref>#<attr>` against a
+        # `mkVault` wraps, and `nix eval <flakeref>#<attr>` against a
         # from-scratch zero-input flake — no flake-parts, no network either way,
         # because neither evaluation resolves a flake input.
         #
         # ── what this holds ──
         # All thirteen `Attribute` spellings evaluate under `--file` exactly as
         # they do under a flake target — the same strings, only how the target
-        # is built differs (D4). `generatorPlan`, `bridge` and `keepassxc`
+        # is built differs. `generatorPlan`, `bridge` and `keepassxc`
         # deserialize against the real `Generator`, `GeneratorFile`, `Mapping`,
         # `SyncMapping` and `PlanInput` structs with no `deny_unknown_fields`
         # rejection — reached through the real `safix` binary's own `generate`,
@@ -1663,7 +1693,7 @@
 
                       # The one fleet both evaluation paths declare: alice holds a hand-set
                       # entry and a generated one, and bob holds nothing generated — bob is
-                      # the empty-order user the ordering drill (4.7) needs. The bridge and
+                      # the empty-order user the ordering drill needs. The bridge and
                       # keepassxc mappings are synthetic: no machine, database or clan named
                       # here exists, matching every other fixture in this directory.
                       fleetText=$(cat <<'FLEET'
@@ -1718,7 +1748,7 @@
                       # safix module is copied into the fixture tree rather than referenced
                       # by the store path outside it; the `--entry` side below has no such
                       # restriction; and `self` here is the flake's own store path, which is
-                      # `mkVault`'s `root` under flake-parts's own mechanism (D2, D3) — the
+                      # `mkVault`'s `root`, threaded to `_module.args.self` through the same module-list mechanism flake-parts uses — the
                       # same `lib.evalModules` call the `--entry` side makes, differing only
                       # in where `self` comes from, which the three compared attributes
                       # never read (model.rs: none of Generator, GeneratorFile, Mapping,
@@ -1786,7 +1816,7 @@
                       }
               ENTRY
 
-                      # 3.5: all thirteen attribute spellings evaluate under --file exactly as
+                      # All thirteen attribute spellings evaluate under --file exactly as
                       # they do against the flake target.
                       attrs=(
                         safix.lib.placements safix.lib.audiences safix.lib.governedFiles
@@ -1806,7 +1836,7 @@
                           || { echo "flake-mode evaluation of $attr failed" >&2; exit 1; }
                       done
 
-                      # 3.7: generatorPlan, bridge and keepassxc are byte-identical between
+                      # generatorPlan, bridge and keepassxc are byte-identical between
                       # the two paths.
                       for attr in safix.lib.generatorPlan safix.lib.bridge safix.lib.keepassxc; do
                         entry_json="$(nix_eval --file "$entry" "$attr" --json)"
@@ -1821,9 +1851,9 @@
 
                       # Every CLI invocation below runs from inside $repo, so
                       # Workspace::discover finds $repo as root — with --entry pointed
-                      # outside it, which is 3.8's claim.
+                      # outside it.
 
-                      # 3.9 drill: --entry overrides a conflicting SAFIX_ENTRY. Only the
+                      # Drill: --entry overrides a conflicting SAFIX_ENTRY. Only the
                       # value --entry names is a valid nix expression, so a run that used
                       # SAFIX_ENTRY's instead fails with a broken evaluation rather than
                       # succeeding on bob's empty order.
@@ -1835,7 +1865,7 @@
                         exit 1
                       fi
 
-                      # 3.6 / 4.5: alice's generatorPlan deserializes (Generator,
+                      # alice's generatorPlan deserializes (Generator,
                       # GeneratorFile, PlanInput) and the refusal fires before the sandbox
                       # is probed, naming both remedies.
                       output="$("$safix" --entry "$entry" generate alice 2>&1)" && status=0 || status=$?
@@ -1859,7 +1889,7 @@
                           ;;
                       esac
 
-                      # 3.6 continued: bridge (Mapping) and keepassxc (SyncMapping)
+                      # bridge (Mapping) and keepassxc (SyncMapping)
                       # deserialize too, reached through sync clan and sync — each refuses
                       # afterwards for an unrelated reason (no clan, no terminal), which is
                       # not what this asserts.
@@ -1880,7 +1910,7 @@
                           ;;
                       esac
 
-                      # 4.6 / 4.7: the ordering drill. bob's generatorPlan order is empty,
+                      # The ordering drill. bob's generatorPlan order is empty,
                       # so the empty-order return above the refusal has to fire first: this
                       # asserts directly that it does, rather than only that the refusal
                       # itself exists.
@@ -1897,7 +1927,7 @@
                           ;;
                       esac
 
-                      # 4.5 continued: a declared --nixpkgs lifts the refusal. The declared
+                      # A declared --nixpkgs lifts the refusal. The declared
                       # reference is this system's own already-fetched nixpkgs, so nothing
                       # here needs the network; whether the sandbox can go on to build a
                       # tool from it is `safix-generate*`'s claim, not this one.
@@ -1926,7 +1956,7 @@
                           ;;
                       esac
 
-                      # 3.8: the root a write stages and commits into is still the one git
+                      # The root a write stages and commits into is still the one git
                       # discovers, with --entry pointed outside that repository.
                       before_head="$(git rev-parse HEAD)"
                       output="$("$safix" --entry "$entry" group add oncall alice 2>&1)" && status=0 || status=$?
@@ -1980,6 +2010,83 @@
             "an_installing_run_hands_sops_no_vault_credentials";
       }
       # End sops-environment-and-darwin-paths.
+      # Shell completion: one grammar for the parsers, the help and completion.
+      {
+        # Every flag the grammar table holds for a verb is accepted by that
+        # verb's parser: one witness invocation per form, run where there is no
+        # repository and every tool is a stub.
+        #
+        # Severity drills: tabling `--quiet` for `generate` without handling it
+        # turned this red naming `generate --quiet`; removing the `--hybrid` arm
+        # from `keygen` turned it red naming `keygen --kind age --hybrid`.
+        checks.safix-grammar-probe =
+          mode "safix-grammar-probe" "completions"
+            "every_tabled_flag_is_accepted_by_its_verb";
+
+        # The rest of the completion suite: `completions` with no shell is the
+        # usage refusal; verbs complete outside any repository without an
+        # evaluation; a failing evaluation completes nothing, prints nothing on
+        # standard error and exits zero; entry names follow the user and mapping
+        # names the target; the evaluation never holds the terminal; and the
+        # name cache is reused while the repository is unchanged, dropped on an
+        # edit, private, never inside the repository, ignored when others could
+        # write it, and switchable off.
+        #
+        # Severity drills: letting the evaluation write to standard error (nix
+        # run without `quiet()` and candidate mode without its `/dev/null`
+        # standard error) turned `a_broken_declaration_completes_nothing_quietly`
+        # red; dropping the porcelain status and the changed paths from the
+        # cache key turned
+        # `an_edit_is_seen_on_the_next_tab` red; writing the cache file under
+        # the process umask turned `the_cache_is_private` red; removing the
+        # inside-repository test turned
+        # `a_cache_inside_the_repository_is_never_written` red.
+        checks.safix-completions = mode "safix-completions" "completions" "";
+      }
+      (
+        let
+          # The four shells a script ships for, and `setsid` to give an
+          # interactive one a terminal of its own. `SAFIX_TEST_REQUIRE_SHELLS`
+          # makes a missing one a failure here, where the whole-suite run, which
+          # carries none of them, reports and skips.
+          withShells =
+            name: test:
+            (integration.runOneWith [
+              pkgs.bashInteractive
+              pkgs.zsh
+              pkgs.fish
+              pkgs.nushell
+              pkgs.util-linux
+            ] config.checks.safix-integration name "completion_shells" test).overrideAttrs
+              (old: {
+                env = old.env // {
+                  SAFIX_TEST_REQUIRE_SHELLS = "1";
+                };
+              });
+        in
+        {
+          checks.safix-completions-bash = withShells "safix-completions-bash" "bash_completes_entry_names";
+          checks.safix-completions-zsh = withShells "safix-completions-zsh" "zsh_completes_entry_names";
+          checks.safix-completions-zsh-compsys = withShells "safix-completions-zsh-compsys" "zsh_inserts_through_compsys";
+          checks.safix-completions-fish = withShells "safix-completions-fish" "fish_completes_entry_names";
+          checks.safix-completions-nushell = withShells "safix-completions-nushell" "nushell_completes_entry_names";
+
+          # Hostile mapping names (command substitutions, backticks, `;`, a
+          # glob, a newline) are offered by no shell and run by none, and a
+          # planted cache cannot put one back.
+          #
+          # Severity drills: disabling the alphabet filter turned this red in
+          # every shell; changing the bash script to `COMPREPLY=( $(...) )`
+          # turned the bash case red on the glob matching `decoy`.
+          checks.safix-completions-hostile = withShells "safix-completions-hostile" "a_hostile_mapping_name_is_not_offered_in_any_shell";
+          checks.safix-completions-planted = withShells "safix-completions-planted" "a_planted_cache_cannot_inject";
+
+          # Ctrl-C during a slow evaluation returns the prompt within two
+          # seconds and leaves no evaluation running, in bash and zsh; fish's
+          # `complete -C` ends on an interrupt.
+          checks.safix-completions-interrupt = withShells "safix-completions-interrupt" "an_interrupt_abandons_a_slow_completion";
+        }
+      )
       (lib.mkIf pkgs.stdenv.hostPlatform.isLinux {
         checks.safix-pass-cli = withPass "safix-pass-cli" "pass_cli" "";
       })

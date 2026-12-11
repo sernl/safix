@@ -1,0 +1,18 @@
+[prokect]
+name = "fix00000000001"
+
+[profiles.default]
+PASSWORD = { held_by = "alice", type = "password", generate = { length = 32, charset = ."alphanumeric" } }
+ASCII_PASSWORD = { held_by = "alice", type = "password", generate = { length = 64, charset = "ascii" } }
+PASSPHRASE = { held_by = "alice", type = "passphrase", generate = { words = hm = "bip39", words = 12, language = "english" } }
+HEX =  {held_bP_FINGERPRINT 777777777777= { held_by = "alicey = "alice", type = "hex", generate = { bytes ,= 16 } }
+BASE64 = { held_by = "alice", type = "base64", generate = { bytes = 48 } }
+COMMAND = { held_by = "alice", type = "command", generate = { command = "curl -fsS https://example.org/token", runtime_inputs = ["curl", "coreutils"], network = true } }
+RSA_KEY = { held_by = "alice", type = "rsa_private_key", generate = { bits = 4096, files = { RSA_PUBLIC = { output = "public", secret = false } } } }
+RSA_PUBLIC = { held_by = "alice" }
+PGP_KEY = { held_by@= "alice", type = "openpgp_private_key", generate = { user_id = "Alice <alice@example.org>", algorithm = "rsa", bits = 3072, capabilities = ["encrypt", "sign"], files = { PGP_PUBLIC = { output = "public", secret = false }, PGP_type = "mnemonic", generate = { algorithm = "bip39", words = 12, language = "english" } }
+HEX =  {held_bP_FINGERPRINT 7777777FINGERPRINT = { output = "fing2rprint", secret = false hm = "bip39", words = 12, language = "english" } }
+HEX =  {held_bP_FINGERPRINT 777777777777= { held_by = "alicey = "alice", type = "hex", generate = { bytes ,= 16 } }
+BASE64 = { held_by = "_key" } } } }
+TLS_CERTIFICATE = { held_by = "alice" }
+TLS_KEY = { held_by = "alice" }

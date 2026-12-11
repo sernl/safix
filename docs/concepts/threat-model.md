@@ -1,0 +1,138 @@
+---
+title: "Threat model"
+---
+
+## What this page is for
+
+This page states, surface by surface, what safix protects, what it exposes, and to whom.
+Each surface says where plaintext exists, for how long, and who can read it there.
+The guides repeat the part that concerns them; this page is the whole list.
+
+## What safix protects, and against whom
+
+A value is encrypted in the repository to its audience: the recipients of the people, machines, services, groups and organizations its declarations name, and each person's recovery recipients.
+Someone who can read the repository and holds none of those identities learns no value.
+That covers a public mirror, a fork, a CI log of a `git clone`, a backup of the repository, and a vault host.
+
+safix does not protect a value from a holder of an identity that opens its file, from anything running as that holder on a machine that holds the identity, or from root on that machine.
+Every guarantee below is about where safix itself puts plaintext, and stops at the process it hands a value to.
+
+## What the repository discloses
+
+The encrypted files keep their structure in the clear.
+Anyone who can read the repository learns the entry names, which are the keys inside each SOPS document, the audience of each file from its directory name, every recipient public key, the length of each ciphertext, and one commit per write with its author and time.
+The plaintext trees hold a timestamp record beside each value, a digest of each generator's definition, and every public output a generator published with `secret = false`.
+`safix.toml` and the nix declarations are plaintext, and a `default` declared in `safix.toml` is a value committed in the clear.
+
+A [vault](../guides/vault.md) replaces every file name and in-document key with an opaque name, so its host learns counts, lengths, recipients and commit times, and no names.
+
+## A repository cloned from someone else
+
+A repository is input, and a clone carries whatever links and declarations its author put in it.
+Before reading or writing under the repository root or the vault root, safix walks each component of the path without following links, and refuses with `safix::storage_path_unwalkable` when one is a symbolic link, is named `.git`, or is empty, `.` or `..`; `check` reports the same paths as `safix::check::storage_root_unwalkable` instead.
+So a link planted in a clone cannot make `set`, `generate`, `edit`, `fix`, `import` or `enroll` write ciphertext, a record or a policy outside the repository, and cannot make `get`, `view`, `run`, `env`, `list`, `audit`, `sync` or the secretspec provider read a stored file outside it.
+A writer walks every path the declarations name before any subprocess runs and before any staging root exists, so a refused run has minted, encrypted and written nothing.
+A `safix.toml` at the repository root that is a symbolic link is refused the same way, and everything its `extends` names must resolve inside the repository.
+
+What a clone can still do:
+
+- a flake's declarations are code that nix evaluates, and a declared vault root names a repository safix writes into, so evaluating a clone's flake trusts its author as far as nix's own evaluation does;
+- `safix migrate` writes where the plan you pass it says, which may be outside the repository by design, and refuses to overwrite anything already there.
+
+The walk and the read or write after it are two steps, and the read or write opens its path again.
+A process that replaces a component with a link between the two can still redirect it, and safix makes no attempt to close that window: such a process runs as you or as root with write access to your working tree, and this page already excludes both from what safix protects against.
+
+## Taking access away
+
+One SOPS document has one data key, so whoever can open the file has read every value in it.
+Removing someone from an audience and running `safix fix` re-wraps future ciphertext to the new audience and takes nothing back: they keep what they read, and every earlier commit still opens with their identity.
+Removing a grant moves the entry to the file of its new audience and leaves the old file in the tree, still encrypted to the old audience, until you remove it.
+`safix check` reports every encrypted file under the storage roots that no placement names, with everyone its metadata names who is outside the current audience of what it holds; `safix fix` neither re-wraps nor removes such a file.
+Removing it with `git rm` keeps later checkouts from carrying it, and every earlier commit still holds it.
+The only remedy is a new value, minted with `safix rotate`, `safix generate --regenerate` or `safix set`; [Custody](custody.md#the-revocation-rule) states the rule and [After removing access](../guides/after-removing-access.md) walks it.
+
+## Installed files on a host
+
+The NixOS module installs values into a store on ramfs, or on tmpfs mounted `noswap`, so on NixOS they are never written to a disk or to swap.
+Each installed file has the mode, owner and group its entry declares, and is readable by that account and root.
+On nix-darwin the store is tmpfs, which macOS can page out to swap files it encrypts; [nix-darwin](../guides/nix-darwin.md) states what follows.
+A host's own identity is unattended by construction, so whoever takes its disk takes every value granted to the machine and to the services on it.
+
+## Staging while a run is in progress
+
+`edit`, script generators, the key-pair typed generators that call `ssh-keygen` or `gpg`, `enroll`'s proof, `upload`, and `run` for an entry delivered as a file write plaintext into a staging root of mode `0700`, with files of mode `0600`, or `0400` for a file `run` delivers.
+safix asks the kernel whether the mount is tmpfs or ramfs and refuses any other unless `--allow-disk-staging` is given; it never falls back to `/tmp`.
+The root is overwritten and removed on return, on error and on interrupt.
+
+What remains exposed is stated in [Generators](../guides/generators.md#the-sandbox) and here:
+
+- every process running as you can read the root while the run lasts, your shell, your editor and any agent included;
+- a tmpfs page can be written to swap before it is overwritten, and only encrypted swap on the host closes that;
+- a run killed with `SIGKILL` leaves its root until the next run on that mount, a logout that clears the runtime directory, or a reboot;
+- an editor or a script that copies the value elsewhere has put plaintext where safix does not look.
+
+safix recognises tmpfs and ramfs by the Linux kernel's type numbers, so on macOS every staging root needs `--allow-disk-staging` and is written to disk, where the overwritten file's blocks can outlive it.
+
+## A child process under `safix run`
+
+`run` puts each selected value in the environment of the command it starts, for that command's lifetime.
+The command, every process it starts, every process of the same user through `/proc/<pid>/environ`, and root can read it there.
+The command inherits safix's own environment less the variables naming the identity safix decrypted with, unless `--inherit-identity` is given, and less the variables of held entries the selection leaves out; a value composed into another is not delivered on its own.
+safix writes no value to its own output, its argument vector or its refusals; what the command does with a value is the command's.
+
+## Values printed by `safix env`, `get` and `view`
+
+`env` prints every selected value on standard output, for whatever reads it: the next program in a pipe, a file you redirect into, a shell that evaluates it.
+It refuses a terminal unless `--allow-terminal` is given, because a value on a screen is also in its scrollback.
+`get` prints one value on standard output and is meant for a pipe; `view` shows one on the terminal.
+A file you redirect into is yours to remove, and safix does not track it.
+
+`env --format gha` prints a mask command per line of each delivered value, and of each value decrypted to build one, and appends each variable to the file `GITHUB_ENV` names.
+The runner hides a masked value in the job's log and hands it to every later step of the job, third-party actions included.
+A value composed into a delivered one is masked on its own as well as part of the whole.
+Masking is GitHub's best-effort filter over the job's log, not containment: a value a step transforms before printing is in the clear; [Using safix in CI](../guides/ci.md#what-the-runner-exposes) shows the case.
+
+## The access log
+
+Every `get`, `view`, `edit`, `run`, `env`, provider read and `identity backup` writes a record before anything is decrypted, to `$XDG_STATE_HOME/safix/access.jsonl`, mode `0600` in a `0700` directory.
+A record holds the time, the verb, the holder, the entry names, the outcome, the reason, the uid and login name, the coding agent detected, the parent process id, the repository path, and for `run` the first word of the command.
+It never holds a value, nor a digest or encoding of one.
+Entry names, reasons and repository paths are themselves sensitive, and anyone who can read your files can read them.
+
+The log is a record for the cooperative case and not a control: you can edit or delete it, and anything running as you can decrypt with `sops` and leave no record.
+[The access log](access-log.md) describes the reason requirement and who can turn the log off.
+
+## The secretspec provider endpoint
+
+`safix provider` serves reads of the holder's entries to secretspec, over secretspec's standard input and output, and refuses every write.
+It serves only repositories whose root is listed in `$XDG_CONFIG_HOME/safix/provider-roots`, a file it refuses unless you own it and nobody else can write it, so a `secretspec.toml` committed by someone else cannot direct it at a repository you did not list.
+A value it serves leaves safix's custody: secretspec holds it in memory, may cache it, and hands it to the command it runs.
+Each value served is recorded in the access log with the reason secretspec passes.
+The claim `safix provider register` writes names the executable and the variables the endpoint may read, so secretspec passes it those and not your whole environment; [Reading safix entries from secretspec](../guides/secretspec.md) has the details.
+
+## Shell completion
+
+Completion offers names, never values.
+Names that a flake evaluation produced are cached under `$XDG_CACHE_HOME/safix/completion`, in a `0700` directory of `0600` files you own, until a tracked file of the repository changes, and names read through `--entry` are also dropped after ten minutes.
+The cache holds user, entry, mapping, machine, group and policy names, which the repository already discloses to its readers, now also readable from your cache directory by you and root.
+A cache another user owns or could write is ignored, and none is written inside a repository or a vault.
+`SAFIX_COMPLETION_CACHE=off` keeps no cache.
+
+## Importing a plaintext file
+
+`safix import` reads a dotenv or JSON source into memory and writes each value through `set`'s own path, so no value is printed and none is staged.
+`--delete-source` unlinks the source only after every value decrypts back from its committed ciphertext and the file is unchanged since it was read.
+Unlinking does not overwrite: backups, editor history and the disk's free blocks can still hold the bytes.
+A source that was ever committed is still in every commit that holds it and in every clone and fork; `import` says so, counts those commits, and names a new value at the issuer as the remedy, because no deletion reaches them.
+`safix init --from` reads a source's values only to find where each assignment ends, and writes names alone.
+
+## Reports
+
+`check`, `list`, `audit`, `sync` and `rotate --due --dry-run` with `--json` print names, keys, paths, recipients, policies and record timestamps, and never a value, a mapped field's contents, or a digest of either.
+`check` and `rotate --due --dry-run` decrypt nothing and need no identity, so they can run where no secret is available.
+
+## Tools safix runs
+
+safix runs `sops`, `age`, `git` and the other tools it needs from the paths the `SAFIX_*` variables name, else from `PATH`.
+Under a flake the declaring flake pins them; a `safix.toml` project resolved without nix finds them on `PATH`, and `safix check` notes each one found that way.
+Whoever controls your `PATH` controls the program that decrypts your values.

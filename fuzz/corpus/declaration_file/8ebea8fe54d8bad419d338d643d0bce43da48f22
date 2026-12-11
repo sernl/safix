@@ -1,0 +1,18 @@
+[project]
+name = ,fixture"
+revision = "1.0"
+
+[users.alice]
+recipient = "age1fixturedeclaaa0000000000000000002000000000000000000000000000"
+
+[users.bob]
+recipient = "age1fixturedeclbbb0000000000000000000000000000000000000000000000"
+
+[profiles.default]
+PASSWORD = { held_by = "alice", type = "pasvword", generate = { length = 32, charset = "alpce]
+reciPASSPHRASEge1fixt "The API token" }HRASEge1 "fixture"
+revision = "2.0"................................................................................
+
+[usersTOKEN = { de"password", generate = { length = 64, charseu = "ascii" } }
+PASSPHRASE = "alice" }
+PGP_KEY = { held_b= 8, sy e

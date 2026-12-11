@@ -72,6 +72,50 @@ mod linux {
     const BRIDGE_MACHINE: &str = "meridian";
     const BRIDGE_VAR: &str = "ntfy/token";
 
+    /// The values the two import readings carry, one per source, so that
+    /// neither reading can be satisfied by the other's write.
+    const FROM_FILE: &str = "CANARY-import-file-traced";
+    const FROM_STREAM: &str = "CANARY-import-stream-traced";
+
+    /// No program by this name exists, so an import run that evaluated nix
+    /// would fail rather than trace something other than the import.
+    const NO_NIX: (&str, &str) = ("SAFIX_NIX", "/nonexistent/safix-test/nix");
+
+    /// A repository declaring `API_KEY` for alice in `safix.toml`, its policy
+    /// written and everything committed.
+    fn declared() -> Fixture {
+        let fixture = Fixture::new();
+        std::fs::write(
+            fixture.repo.join("safix.toml"),
+            format!(
+                "[project]\nname = \"demo\"\nrevision = \"1.0\"\n\n\
+                 [users.alice]\nrecipient = \"{}\"\n\n\
+                 [profiles.default]\nAPI_KEY = {{}}\n",
+                fixture.alice
+            ),
+        )
+        .unwrap();
+        fixture.git(&["add", "-A"]);
+        fixture.git(&["commit", "-q", "-m", "declare in safix.toml"]);
+        fixture
+            .run_env(&["fix", "--yes"], None, &[NO_NIX])
+            .expect_success("fix writes the policy");
+        fixture.git(&["add", "-A"]);
+        fixture.git(&["commit", "-q", "-m", "policy"]);
+        fixture
+    }
+
+    /// What the imported entry decrypts to.
+    fn imported(fixture: &Fixture) -> String {
+        String::from_utf8(
+            fixture
+                .run_env(&["get", "alice", "api_key"], None, &[NO_NIX])
+                .expect_success("get")
+                .stdout,
+        )
+        .unwrap()
+    }
+
     /// A fixture carrying one mapping of the given direction.
     fn bridged(direction: &str) -> Fixture {
         let mut fixture = Fixture::new();
@@ -88,17 +132,19 @@ mod linux {
     /// nothing else.
     #[test]
     fn every_plaintext_write_of_a_typed_value_goes_to_a_pipe() {
-        let fixture = Fixture::new();
-
-        let observed = trace(
-            &fixture,
-            safix(),
-            &["set", "alice", "api-token"],
-            Some(TYPED),
-            &[],
-            &[TYPED],
-        )
-        .unwrap_or_else(|reason| panic!("{reason}"));
+        let (fixture, observed) = afresh(|| {
+            let fixture = Fixture::new();
+            trace(
+                &fixture,
+                safix(),
+                &["set", "alice", "api-token"],
+                Some(TYPED),
+                &[],
+                &[TYPED],
+            )
+            .map(|observed| (fixture, observed))
+        });
+        let observed = observed.unwrap_or_else(|reason| panic!("{reason}"));
 
         assert_eq!(
             fixture.value(ALICE_FILE, "api-token"),
@@ -114,30 +160,32 @@ mod linux {
     /// A minted value reaches a pipe and the staging root, and nothing else.
     #[test]
     fn every_plaintext_write_of_a_minted_value_goes_to_a_pipe_or_the_staging_root() {
-        let mut fixture = Fixture::new();
-        fixture.seed_generator(
-            "api-token",
-            ALICE_FILE,
-            &[],
-            &serde_json::json!({
-                "dependencies": [], "description": "a value minted from nothing",
-                "files": {}, "prompts": {}, "share": false,
-                "network": false,
-                "runtimeInputs": [],
-                "script": format!("printf '{MINTED}' > \"$out/api-token\""),
-                "validation": null,
-            }),
-        );
-
-        let observed = trace(
-            &fixture,
-            safix(),
-            &["generate", "alice"],
-            None,
-            &[],
-            &[MINTED],
-        )
-        .unwrap_or_else(|reason| panic!("{reason}"));
+        let (fixture, observed) = afresh(|| {
+            let mut fixture = Fixture::new();
+            fixture.seed_generator(
+                "api-token",
+                ALICE_FILE,
+                &[],
+                &serde_json::json!({
+                    "dependencies": [], "description": "a value minted from nothing",
+                    "files": {}, "prompts": {}, "share": false,
+                    "network": false,
+                    "runtimeInputs": [],
+                    "script": format!("printf '{MINTED}' > \"$out/api-token\""),
+                    "validation": null,
+                }),
+            );
+            trace(
+                &fixture,
+                safix(),
+                &["generate", "alice"],
+                None,
+                &[],
+                &[MINTED],
+            )
+            .map(|observed| (fixture, observed))
+        });
+        let observed = observed.unwrap_or_else(|reason| panic!("{reason}"));
 
         assert_eq!(
             fixture.value(ALICE_FILE, "api-token"),
@@ -165,23 +213,25 @@ mod linux {
     /// make "the export's value was observed" satisfiable by the import's write.
     #[test]
     fn every_plaintext_write_of_a_bridged_value_goes_to_a_pipe() {
-        let down = bridged("clan-to-safix");
-        down.clan_seed(BRIDGE_MACHINE, BRIDGE_VAR, IMPORTED);
-
-        let mut environment = down.clan_env();
-        let borrowed: Vec<(&str, &str)> = environment
-            .iter_mut()
-            .map(|(name, value)| (name.as_str(), value.as_str()))
-            .collect();
-        let observed = trace(
-            &down,
-            safix(),
-            &["sync", "clan", "ntfy-token"],
-            None,
-            &borrowed,
-            &[IMPORTED],
-        )
-        .unwrap_or_else(|reason| panic!("{reason}"));
+        let (down, observed) = afresh(|| {
+            let down = bridged("clan-to-safix");
+            down.clan_seed(BRIDGE_MACHINE, BRIDGE_VAR, IMPORTED);
+            let environment = down.clan_env();
+            let borrowed: Vec<(&str, &str)> = environment
+                .iter()
+                .map(|(name, value)| (name.as_str(), value.as_str()))
+                .collect();
+            trace(
+                &down,
+                safix(),
+                &["sync", "clan", "ntfy-token"],
+                None,
+                &borrowed,
+                &[IMPORTED],
+            )
+            .map(|observed| (down, observed))
+        });
+        let observed = observed.unwrap_or_else(|reason| panic!("{reason}"));
 
         assert_eq!(
             down.value(ALICE_FILE, "api-token"),
@@ -193,24 +243,26 @@ mod linux {
             "no plaintext write was observed on the import leg, so the assertion is vacuous"
         );
 
-        let up = bridged("safix-to-clan");
-        up.set("alice", "api-token", EXPORTED)
-            .expect_success("seeding the export's source");
-
-        let mut environment = up.clan_env();
-        let borrowed: Vec<(&str, &str)> = environment
-            .iter_mut()
-            .map(|(name, value)| (name.as_str(), value.as_str()))
-            .collect();
-        let observed = trace(
-            &up,
-            safix(),
-            &["sync", "clan", "ntfy-token"],
-            None,
-            &borrowed,
-            &[EXPORTED],
-        )
-        .unwrap_or_else(|reason| panic!("{reason}"));
+        let (up, observed) = afresh(|| {
+            let up = bridged("safix-to-clan");
+            up.set("alice", "api-token", EXPORTED)
+                .expect_success("seeding the export's source");
+            let environment = up.clan_env();
+            let borrowed: Vec<(&str, &str)> = environment
+                .iter()
+                .map(|(name, value)| (name.as_str(), value.as_str()))
+                .collect();
+            trace(
+                &up,
+                safix(),
+                &["sync", "clan", "ntfy-token"],
+                None,
+                &borrowed,
+                &[EXPORTED],
+            )
+            .map(|observed| (up, observed))
+        });
+        let observed = observed.unwrap_or_else(|reason| panic!("{reason}"));
 
         assert_eq!(
             up.clan_holds(BRIDGE_MACHINE, BRIDGE_VAR).as_deref(),
@@ -223,6 +275,65 @@ mod linux {
         );
     }
 
+    /// An imported value goes into sops down a pipe, whether the source is a
+    /// file or standard input.
+    ///
+    /// The file is read and never written, and it lives beside the repository
+    /// rather than in the temporary directory, so the residue sweep cannot
+    /// mistake the source for something the run left behind.
+    #[test]
+    fn every_plaintext_write_of_an_imported_value_goes_to_a_pipe() {
+        let (from_file, observed) = afresh(|| {
+            let from_file = declared();
+            let source = from_file.work.join("source.env");
+            std::fs::write(&source, format!("API_KEY='{FROM_FILE}'\n")).unwrap();
+            trace(
+                &from_file,
+                safix(),
+                &["import", source.to_str().unwrap()],
+                None,
+                &[NO_NIX],
+                &[FROM_FILE],
+            )
+            .map(|observed| (from_file, observed))
+        });
+        let observed = observed.unwrap_or_else(|reason| panic!("{reason}"));
+        assert_eq!(
+            imported(&from_file),
+            FROM_FILE,
+            "the traced import from a file did not store the value, so the trace proves nothing"
+        );
+        assert!(
+            observed > 0,
+            "no plaintext write was observed importing a file, so the assertion is vacuous"
+        );
+
+        let (from_stream, observed) = afresh(|| {
+            let from_stream = declared();
+            trace(
+                &from_stream,
+                safix(),
+                &["import", "-"],
+                Some(&format!("API_KEY='{FROM_STREAM}'\n")),
+                &[NO_NIX],
+                &[FROM_STREAM],
+            )
+            .map(|observed| (from_stream, observed))
+        });
+        let observed = observed.unwrap_or_else(|reason| panic!("{reason}"));
+        assert_eq!(
+            imported(&from_stream),
+            FROM_STREAM,
+            "the traced import from standard input did not store the value, so the trace \
+             proves nothing"
+        );
+        assert!(
+            observed > 0,
+            "no plaintext write was observed importing standard input, so the assertion is \
+             vacuous"
+        );
+    }
+
     /// The pipe assertion shown to fail, on the mutation it exists to catch.
     ///
     /// A runtime that writes a plaintext value to a regular file is exactly what
@@ -232,21 +343,23 @@ mod linux {
     /// reading passes, nothing catches it.
     #[test]
     fn a_plaintext_write_to_a_regular_file_is_caught_by_the_pipe_assertion() {
-        let fixture = Fixture::new();
-
-        let outcome = trace(
-            &fixture,
-            shim(),
-            &["set", "alice", "api-token"],
-            Some(TYPED),
-            &[
-                ("SAFIX_SHIM_ROLE", "mutate"),
-                ("SAFIX_SHIM_TARGET", safix()),
-                ("SAFIX_SHIM_MUTATION", "plaintext"),
-                ("SAFIX_SHIM_VALUE", TYPED),
-            ],
-            &[TYPED],
-        );
+        let (fixture, outcome) = afresh(|| {
+            let fixture = Fixture::new();
+            trace(
+                &fixture,
+                shim(),
+                &["set", "alice", "api-token"],
+                Some(TYPED),
+                &[
+                    ("SAFIX_SHIM_ROLE", "mutate"),
+                    ("SAFIX_SHIM_TARGET", safix()),
+                    ("SAFIX_SHIM_MUTATION", "plaintext"),
+                    ("SAFIX_SHIM_VALUE", TYPED),
+                ],
+                &[TYPED],
+            )
+            .map(|outcome| (fixture, outcome))
+        });
 
         let reason = outcome.expect_err("a plaintext write to a regular file was not caught");
         assert!(
@@ -283,33 +396,36 @@ mod linux {
         /// other fixture in this file writes.
         const ESCAPE: &str = "leaked-by-the-traced-fragment";
 
-        let mut fixture = Fixture::new();
-        let escape = fixture.repo.join(ESCAPE);
-        fixture.seed_generator(
-            "api-token",
-            ALICE_FILE,
-            &[],
-            &serde_json::json!({
-                "dependencies": [], "description": null,
-                "files": {}, "prompts": {}, "share": false,
-                "network": false,
-                "runtimeInputs": [],
-                "script": format!(
-                    "printf '{MINTED}' > \"$out/api-token\"\n\
-                     printf '{MINTED}' > \"$SAFIX_TEST_ESCAPE\""
-                ),
-                "validation": null,
-            }),
-        );
-
-        let (run, text) = traced(
-            &fixture,
-            safix(),
-            &["generate", "alice"],
-            None,
-            &[("SAFIX_TEST_ESCAPE", &escape.to_string_lossy())],
-            "trace=open,openat,write",
-        );
+        let ((_fixture, escape), run, text) = afresh(|| {
+            let mut fixture = Fixture::new();
+            let escape = fixture.repo.join(ESCAPE);
+            let named = escape.to_string_lossy().into_owned();
+            fixture.seed_generator(
+                "api-token",
+                ALICE_FILE,
+                &[],
+                &serde_json::json!({
+                    "dependencies": [], "description": null,
+                    "files": {}, "prompts": {}, "share": false,
+                    "network": false,
+                    "runtimeInputs": [],
+                    "script": format!(
+                        "printf '{MINTED}' > \"$out/api-token\"\n\
+                         printf '{MINTED}' > \"$SAFIX_TEST_ESCAPE\""
+                    ),
+                    "validation": null,
+                }),
+            );
+            traced(
+                &fixture,
+                safix(),
+                &["generate", "alice"],
+                None,
+                &[("SAFIX_TEST_ESCAPE", &named)],
+                "trace=open,openat,write",
+            )
+            .map(|(run, text)| ((fixture, escape), run, text))
+        });
         assert!(
             !run.succeeded(),
             "a fragment that wrote outside its staging root was not refused\n{}",
@@ -354,11 +470,58 @@ mod linux {
     /// has the name and not the constant.
     const STAGING: &str = "safix-stage-";
 
+    /// How many times a run strace lost is made again, each on a fixture of its
+    /// own.
+    const TRACE_ATTEMPTS: usize = 3;
+
+    /// One traced run, or strace's own report that it stopped following it.
+    enum Traced<T> {
+        /// strace followed every process of the run to its end.
+        Followed(T),
+        /// strace failed a ptrace request and ended the trace early, so the
+        /// trace covers part of the run and says nothing about the rest.
+        Lost(String),
+    }
+
+    impl<T> Traced<T> {
+        fn map<U>(self, reading: impl FnOnce(T) -> U) -> Traced<U> {
+            match self {
+                Self::Followed(value) => Traced::Followed(reading(value)),
+                Self::Lost(reason) => Traced::Lost(reason),
+            }
+        }
+    }
+
+    /// One reading made again from a fresh fixture for as long as strace loses
+    /// the run, up to [`TRACE_ATTEMPTS`].
+    ///
+    /// strace 7.3 reads a failed `PTRACE_GETSIGINFO` as a group-stop and answers
+    /// it with `PTRACE_LISTEN`, which the kernel refuses with `EIO` when the
+    /// thread has meanwhile left its signal-delivery stop for its exit stop
+    /// (strace/strace#433). sops is a Go program, whose runtime signals its own
+    /// threads to preempt them, so a sops exiting under load is that thread.
+    /// strace then exits 1 and the rest of the run goes untraced: no claim about
+    /// what it wrote can be read from that trace, so the run is made again.
+    /// Only strace's own report counts as lost; a run that fails, and a write
+    /// that lands somewhere it must not, come back as they are.
+    fn afresh<T>(mut attempt: impl FnMut() -> Traced<T>) -> T {
+        let mut lost = Vec::new();
+        for _ in 0..TRACE_ATTEMPTS {
+            match attempt() {
+                Traced::Followed(value) => return value,
+                Traced::Lost(reason) => lost.push(reason),
+            }
+        }
+        panic!("strace lost the traced run on every attempt: {lost:?}")
+    }
+
     /// Run one invocation under `strace` and hand back what it did and what the
     /// trace holds.
     ///
     /// The two readings in this file differ in which syscalls they ask for and in
     /// whether the run is expected to succeed, and share everything else.
+    /// `--kill-on-exit` ends the run with strace when strace gives up, so a lost
+    /// run does not go on writing into a fixture nothing reads any more.
     fn traced(
         fixture: &Fixture,
         program: &str,
@@ -366,9 +529,10 @@ mod linux {
         stdin: Option<&str>,
         extra: &[(&str, &str)],
         syscalls: &str,
-    ) -> (Run, Result<String, String>) {
+    ) -> Traced<(Run, Result<String, String>)> {
         let log = fixture.scratch("trace");
         let mut traced = vec![
+            "--kill-on-exit",
             "-f",
             "-y",
             "-s",
@@ -382,9 +546,16 @@ mod linux {
         traced.extend_from_slice(arguments);
 
         let run = fixture.run_program("strace", &traced, stdin, extra);
+        if let Some(reason) = run
+            .stderr
+            .lines()
+            .find(|line| line.starts_with("strace: ptrace("))
+        {
+            return Traced::Lost(reason.to_owned());
+        }
         let text = std::fs::read_to_string(&log)
             .map_err(|cause| format!("strace produced no trace: {cause}"));
-        (run, text)
+        Traced::Followed((run, text))
     }
 
     /// Run one invocation under `strace`, and hold every write carrying one of
@@ -400,9 +571,20 @@ mod linux {
         stdin: Option<&str>,
         extra: &[(&str, &str)],
         values: &[&str],
+    ) -> Traced<Result<usize, String>> {
+        traced(fixture, program, arguments, stdin, extra, "trace=write")
+            .map(|(run, text)| writes(fixture, &run, text, values))
+    }
+
+    /// Every write in one trace carrying one of the values, held to a pipe or
+    /// the staging root, and the number of them.
+    fn writes(
+        fixture: &Fixture,
+        run: &Run,
+        text: Result<String, String>,
+        values: &[&str],
     ) -> Result<usize, String> {
-        let (run, text) = traced(fixture, program, arguments, stdin, extra, "trace=write");
-        report(&run)?;
+        report(run)?;
         let text = text?;
 
         let mut seen = 0;

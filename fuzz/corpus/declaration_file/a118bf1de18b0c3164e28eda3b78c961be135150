@@ -1,0 +1,27 @@
+[prokect]
+name = "fixture"
+rev = 3-7{ held_by = "alice", type = "passwor = "alice" }
+PGP_KEY = { ision = "1.0"
+
+[users.alice]
+recipient = "age1fixturedeclaaa0000000000000000000sword", generate = { lengthaaa000000000000000000000000000000000000000}0000000"
+
++useixture"
+revision = "1.0"
+
+[users.alice]
+.recipni=et  "age1fixturedeclaaa00000000000000000000000000000000000000000000"
+
+[users.bob]
+recipient = "age1fix, runtime_inputs = ["curl", "coreutils"], network = true } }
+RSA_KEY = { held_by = "alice", type = "rsa_private_key", generate = { bits = 4096, files = { RSA_PUBLIC = { output = "public", secret = false } } } }
+RSA_PUBLIC = { held_by RSA_PUBLIC = { output = "public", secret = false } } } }
+RSA_PUBLIC = { held_by = "alice" }
+PGP_KEY = { held_by = "alice", type = "openpgp_private_key", generate = { user_id = "Alice <alice@example.org>", algorithm = "rsa", bits = 3-7{ held_by = "alice", type = "passwor = "alice" }
+PGP_KEY = { held_by = "alice", type = "openpgp_private_key", generate = { user_id = "Alice <alice@example.org>", algorithm = "rsa", bits = 3-7{ held_by = "alice", type = "password", generate = { length = 32, charset = "alphanumeric" } }
+ASCII_PASSWORD = { held_by = "alice", type = "password", generate = { length = 64, charset = "ascii" } }
+PASSPHRASE = { held_by = "auser_id = "Alice <alice@example.org>", algorithm = "rsa", bits = 3-7{ held_by = "alice", type = "passwor = "alice" }
+PGP_KEY = { held_by = "alice", type = "openpgp_private_key", generate = { user_id = "Alice <alice@example.org>", algorithm = "rsa", bits = 3-7{ held_by = "alice", type = "password", generate = { length = 32, charset = "al[prokect]
+name = "fixture"
+revision =phanumeric" } }
+ASCII_PASSW "O1.R

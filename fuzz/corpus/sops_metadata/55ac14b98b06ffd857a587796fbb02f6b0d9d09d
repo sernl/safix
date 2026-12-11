@@ -1,0 +1,6 @@
+api_token: ENC[AES256_GCM,data:ZGF0YQ==,iv:aXY=,tag:dGFn,type:str]
+blank: ENC[AES128_GCM,dataGCM,`ata:,iv:aXAPY=`thg:dGFn
+==,iv:aXY=tr]
+[sops]
+age__list_0__map_recipient =O:,iv:aXAPY=,thg:dGFn
+==,iv:aXY==,ta

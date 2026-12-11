@@ -1,0 +1,20 @@
+[project]
+name = "fixture"
+revision = "1.0"
+
+[users.alice]
+recipient = "age1fixturedeclaaa0000000000000000000000000000000000000000000000"
+
+[users.bob]
+recipient = "age1fixturedeclbbb0000000000000000000000000000000000000000000000"
+
+[profiles.default]
+keyed = { held_by = "alice" }
+renamed-key = { held_by = "bob", sops_key = "inner" }
+whole-yaml = { held_by = "alice", sops_key = "" }
+as-json = { held_by = "alice", format = "json" }
+as-dotenv = { format = "dotenv", shared_with = ["bob"], held_by = "alice" }
+as-ini = { format = "ini", held_by = "bob" }
+as-binary = { format = "binary", held_by = "alice" }
+as-age = { format = "age", held_by = "alice", shared_with = ["bob"] }
+units = { held_by = "alice", needed_for_users = true, restart_units = ["web.service"], reload_units = ["proxy.service"], mode = "0440", owner = "web", group = "web" }
