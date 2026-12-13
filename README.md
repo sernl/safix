@@ -201,11 +201,11 @@ The project publishes no prebuilt binaries.
 Build the command-line tool with cargo, Rust 1.99 or later, either from a release tag or from a checkout of this repository:
 
 ```console
-$ cargo install --locked --git https://github.com/sernl/safix --tag v0.5.0 --bin safix safix
+$ cargo install --locked --git https://github.com/sernl/safix --tag v0.5.1 --bin safix safix
 $ cargo install --locked --path crates/safix --bin safix
 ```
 
-The first command builds release 0.5.0; the second builds the checkout you have.
+The first command builds release 0.5.1; the second builds the checkout you have.
 `init`, `import`, `run`, `env` and `safix.toml` need 0.5.0 or later.
 `--bin safix` installs the command alone, because the package also defines test helper binaries.
 safix runs `sops`, `age`, `age-keygen` and `git` from your `PATH`; install them from their own releases at or above the versions this release is tested against: sops 3.13.3, age 1.3.2 and git 2.56.0, and GnuPG 2.4.9 if you use GnuPG identities.

@@ -18,6 +18,10 @@ A change to it is a breaking change whether or not any rust changed.
 
 ## [Unreleased]
 
+## [0.5.1] — 2026-12-13
+
+`Cargo.toml` reads `0.5.1`.
+
 ### Fixed
 
 - `Cargo.lock` and `fuzz/Cargo.lock` no longer pin releases yanked from crates.io: `serde`, `serde_core` and `serde_derive` move from 1.0.229 to 1.0.230 and `pin-project-lite` from 0.2.17 to 0.2.19, so `cargo install --locked` no longer warns about them.
