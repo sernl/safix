@@ -194,11 +194,11 @@
             nativeBuildInputs = integration.backends ++ [ pkgs.jq ];
             doInstallCargoArtifacts = false;
 
-            # Empty on linux, where `/dev/shm` is the tmpfs the harness asks for.
-            # On darwin it carries the acknowledgement the platform's own contract
-            # leaves as the only way to stage anything — the reason is recorded
-            # where the value is defined, in ./checks/integration.nix.
-            env = integration.stagingEnv;
+            # `SAFIX_TEST_DISK_STAGING` on darwin, where no mount is memory-backed,
+            # and `SAFIX_TEST_REQUIRE_SANDBOX` on linux, where a test skipped for
+            # want of the generator envelope is a failure. Both are defined, with
+            # their reasons, in ./checks/integration.nix.
+            env = integration.suiteEnv;
 
             buildPhaseCargoCommand = ''
               cargoWithProfile test --locked --no-run --message-format json >artifacts.json
@@ -207,11 +207,22 @@
             doCheck = true;
             # Every JSON document the suite emits is kept, so
             # `checks.safix-json-schemas` can validate each against its schema.
+            #
+            # Every test skipped for want of the generator envelope appends its
+            # name to `envelope-skips`. The count is printed whether the run
+            # passed or not, and the file is kept in the output, which is where
+            # the workflow reads which tests a runner did not run.
             checkPhaseCargoCommand = ''
               export HOME="$PWD"
               export SAFIX_JSON_CORPUS="$PWD/json-corpus"
               mkdir -p "$SAFIX_JSON_CORPUS"
-              cargoWithProfile test --locked --no-fail-fast
+              export SAFIX_TEST_SKIP_LOG="$PWD/envelope-skips"
+              : > "$SAFIX_TEST_SKIP_LOG"
+              status=0
+              cargoWithProfile test --locked --no-fail-fast || status=$?
+              echo "$(wc -l < "$SAFIX_TEST_SKIP_LOG" | tr -d ' ') test(s) skipped for want of the envelope"
+              sed 's/^skipped for want of the envelope: /  /' "$SAFIX_TEST_SKIP_LOG"
+              [ "$status" = 0 ] || exit "$status"
             '';
 
             # The test binaries carry a hash in their file name and the programs
@@ -221,6 +232,7 @@
             installPhaseCommand = ''
               install -d "$out/bin" "$out/libexec" "$out/share/safix"
               cp -r json-corpus "$out/share/safix/json-corpus"
+              sort envelope-skips > "$out/share/safix/envelope-skips"
 
               jq -r 'select(.reason == "compiler-artifact" and .executable != null
                             and .profile.test == true

@@ -17,6 +17,8 @@ An empty value counts as unset for every variable on this page unless its entry 
 
 The repository a run stages and commits in, instead of the one git reports for the current directory.
 A path that is not a repository takes the refusal a missing repository takes, `safix::not_a_repository`.
+A path any component of which is a symbolic link, as `/tmp` is on macOS, is refused with `safix::storage_path_unwalkable`, which names the path it resolves to; set the variable to that path.
+Any other path is used in its canonical form, the one git reports.
 
 #### `SAFIX_ENTRY`
 
@@ -157,6 +159,12 @@ How many governed files `safix fix` re-wraps at once; four where it is unset.
 #### `SAFIX_COMPLETION_CACHE`
 
 `off` makes shell completion evaluate the declarations on every Tab and write no cache.
+See [`completions`](cli/tooling.md#completions).
+
+#### `SAFIX_COMPLETION_DEADLINE`
+
+A whole number of seconds above zero after which a completion kills the evaluation it is waiting on and offers no names from it; any other value sets no deadline.
+The nushell script sets it, to ten unless you set it yourself.
 See [`completions`](cli/tooling.md#completions).
 
 #### `NIX_PATH`

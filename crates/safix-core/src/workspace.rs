@@ -1024,6 +1024,7 @@ pub(crate) fn beneath(base: &Path, relative: &str, in_vault: bool) -> Result<Pat
             at: blocked.at,
             reason: blocked.barrier.reason(),
             in_vault,
+            resolved: None,
         });
     }
     Ok(base.join(relative))
@@ -1099,8 +1100,12 @@ pub(crate) enum Barrier {
     Link,
     /// The component is named `.git`.
     GitDirectory,
-    /// The component is empty, `.` or `..`, or the path is absolute.
+    /// The component is `.` or `..`.
     NotPlain,
+    /// The path is absolute or empty, or holds an empty component; the
+    /// blocked path is then the whole path, so a message never names an
+    /// empty component.
+    NotRelative,
 }
 
 impl Barrier {
@@ -1110,6 +1115,9 @@ impl Barrier {
             Self::Link => "a symbolic link",
             Self::GitDirectory => "a .git directory",
             Self::NotPlain => "not a plain name",
+            Self::NotRelative => {
+                "not a relative path of plain names: it is absolute or empty, or has an empty component"
+            }
         }
     }
 }
@@ -1144,7 +1152,13 @@ pub(crate) fn unwalkable(base: &Path, relative: &str) -> Result<Option<Blocked>>
         }
         walked.push_str(component);
         let barrier = match component {
-            "" | "." | ".." => Some(Barrier::NotPlain),
+            "" => {
+                return Ok(Some(Blocked {
+                    at: relative.to_owned(),
+                    barrier: Barrier::NotRelative,
+                }));
+            }
+            "." | ".." => Some(Barrier::NotPlain),
             ".git" => Some(Barrier::GitDirectory),
             _ if !present => None,
             _ => {
@@ -1327,6 +1341,8 @@ mod tests {
             stop("/etc/x.yaml"),
             stop("secrets/plain/new/dir/x.yaml"),
             stop("secrets/missing/.git/x.yaml"),
+            stop("secrets//x.yaml"),
+            stop(""),
         ];
         let _ = std::fs::remove_dir_all(&root);
         assert_eq!(outcomes[0], blocked("secrets/linked", Barrier::Link));
@@ -1336,11 +1352,16 @@ mod tests {
         );
         assert_eq!(outcomes[2], blocked("secrets/.git", Barrier::GitDirectory));
         assert_eq!(outcomes[3], blocked("secrets/..", Barrier::NotPlain));
-        assert_eq!(outcomes[4], blocked("", Barrier::NotPlain));
+        assert_eq!(outcomes[4], blocked("/etc/x.yaml", Barrier::NotRelative));
         assert_eq!(outcomes[5], None);
         assert_eq!(
             outcomes[6],
             blocked("secrets/missing/.git", Barrier::GitDirectory)
         );
+        assert_eq!(
+            outcomes[7],
+            blocked("secrets//x.yaml", Barrier::NotRelative)
+        );
+        assert_eq!(outcomes[8], blocked("", Barrier::NotRelative));
     }
 }

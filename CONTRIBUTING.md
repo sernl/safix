@@ -56,9 +56,12 @@ darwin has no tmpfs, so `Staging::establish` refuses there and `--allow-disk-sta
 The suite runs under that flag on darwin, and the refusal itself is asserted.
 The tmpfs guarantee needs a memory-backed mount to compare against, so it is claimed on linux and absent on darwin rather than half-made there.
 
-A GitHub macOS runner refuses `sandbox_apply`, so the envelope a generator fragment runs inside cannot be applied on that runner.
-That leg builds the checks which do not need the integration suite, derived from the store rather than listed by hand, and says in its own summary what it left out.
-The narrowing belongs to the runner and lives in the workflow: a Mac that can apply a sandbox profile gets the whole surface under `nix flake check`.
+A GitHub macOS runner applies a trivial `sandbox-exec` profile and refuses the deny-by-default one a generator fragment runs inside, so the envelope cannot be applied on that runner.
+Each test that runs a fragment asks the runtime's own probe first, and where the probe says no it prints `skipped for want of the envelope:` with its name and asserts nothing.
+`SAFIX_TEST_REQUIRE_SANDBOX` turns that skip into a failure, and every linux check sets it.
+The macOS leg builds the integration suite and every check built on it, lists the skipped tests in its summary, and leaves out only the checks whose single test was skipped.
+Where the suite itself fails there, the leg leaves it and every check built from it out of the build, builds the rest, and fails the job for the suite afterwards, so the failure is reported once rather than rebuilt for each of them.
+A Mac that can apply a sandbox profile skips nothing and gets the whole surface under `nix flake check`.
 
 Two things were retired and are worth knowing about, because their absence looks like an omission otherwise.
 The shell runtime and its two python helpers are deleted, and `packages.safix` is the rust binary that replaced them.
@@ -149,6 +152,27 @@ cargo-deny --offline --all-features check bans licenses sources
 Every reader safix wrote itself over bytes someone else can write has an oracle in `crates/safix-core/src/fuzzing/`, run as a seeded property test and a replay of committed inputs by `safix-rs-test`.
 A change that adds such a reader adds its oracle, its row in `INVENTORY` and its seed inputs in the same change.
 Fuzzing proper runs on demand with `nix run .#fuzz -- <target>`; `fuzz/README.md` says how to run a target, read a finding and promote it to a committed regression input.
+
+## Cutting a release
+
+A release is a signed tag on `main`, and the archives a user without Nix installs are attached to it by `.github/workflows/release.yml`.
+The flake builds them: `nix build .#safix-release-archive` gives this platform's archive, and the checks `safix-release-archive`, plus `safix-release-static` on linux and `safix-release-system-libraries` on darwin, hold what it must be.
+
+1. Land the release commit on `main`: the version in `[workspace.package]` and in the `safix-core` entry of `[workspace.dependencies]`, `Cargo.lock`, `CHANGELOG.md`, and the tag named in the README's install section.
+2. Wait for that commit to be green in `check.yml` on all three platforms, and for `release.yml`, which the version change triggers, to have built all three archives without publishing.
+3. Create an annotated tag `v<version>` on that commit, signed with the release SSH key, and push it to GitHub; `git verify-tag v<version>` checks the signature first.
+4. The tag's run refuses a tag whose version is not `Cargo.toml`'s or whose commit is not on `main`, builds the archives again, and publishes them with `SHA256SUMS` and a provenance attestation.
+5. Write the release notes with `gh release create v<version> --verify-tag --notes-file <notes>` before the run publishes, or `gh release edit v<version> --notes-file <notes>` after it.
+
+Step 5 is safe in either order.
+The run creates the release with a placeholder note when none exists, and otherwise uploads to the existing one with `--clobber`, so the release ends with the same assets either way.
+Re-running a tag's run replaces every asset and the checksums file together, and attests the new digests.
+
+Check what was published as a user would, following `docs/guides/verifying-a-release.md`: `sha256sum --check` against `SHA256SUMS`, and `gh attestation verify <archive> --repo sernl/safix`.
+
+The workflow also runs on every push and pull request that touches the crates, the flake or the workflow, building and checking the archives and keeping them as workflow artefacts for fourteen days.
+Only a `v*` tag publishes.
+Release 0.5.2 is the first with archives; the flake at `v0.5.1` defines none, so that tag cannot be given any.
 
 ## Commits and changes
 

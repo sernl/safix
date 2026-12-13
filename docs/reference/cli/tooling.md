@@ -32,6 +32,10 @@ Names a flake evaluation produced are cached under `$XDG_CACHE_HOME/safix/comple
 A cache another user owns or could write is ignored, and one inside the repository or the vault is never written.
 `SAFIX_COMPLETION_CACHE=off` evaluates on every Tab instead.
 
+Ctrl-C during a Tab that is waiting on an evaluation ends the evaluation and gives the line back in bash, zsh and fish.
+nushell reads the keyboard itself while a completer runs, so there Ctrl-C reaches no process: nushell 0.116.1 held the line until the evaluation ended.
+The nushell script therefore sets `SAFIX_COMPLETION_DEADLINE`, ten seconds unless you set it, after which the evaluation is killed and the Tab offers no names; raise it for a flake whose evaluation takes longer, or let one Tab in another shell fill the cache.
+
 Completion offers names, never values.
 A name is offered only when it matches `[A-Za-z0-9_][A-Za-z0-9_.@+-]*`, so nothing offered can read as shell syntax or as an option.
 

@@ -56,18 +56,21 @@
         "safix-installer-vm"
         "safix-memory-backing"
         "safix-pass-cli"
-
-        # Not this change's check: `safix-picker` needs a controlling
-        # terminal, which `setsid --ctty` supplies and darwin has no `setsid`
-        # for at all. Listed here by the slice that noticed the guard reddening
-        # on it rather than left for the next one to trip over.
-        "safix-picker"
         "safix-portability-system"
+        # Declared linux-only in the release module: static linkage is a
+        # property of the musl builds; the darwin archive has its own check.
+        "safix-release-static"
+        # Declared linux-only in process-delivery.nix: one scans other
+        # processes' environments through /proc, the other needs `setsid`.
+        "safix-run-canary"
+        "safix-run-foreground-interrupt"
         # The conformance runner is built from secretspec's workspace and the
         # provider's end-to-end run is a NixOS VM; both are declared linux-only
         # in secretspec-provider.nix.
         "safix-secretspec-conformance"
         "safix-secretspec-provider-vm"
+        # A NixOS VM, as the provider's own end-to-end run is.
+        "safix-secretspec-walk"
         # Declared linux-only in typed-generator-tools.nix: `wireguard-tools`
         # and the bubblewrap sandbox the `x509_identity` mint runs in.
         "safix-typed-generator-tools"
@@ -105,7 +108,9 @@
         else
           {
             missingHere = linuxOnlyChecks;
-            extraHere = [ ];
+            # The darwin archive is held to loading system libraries only,
+            # which has no counterpart for a static linux executable.
+            extraHere = [ "safix-release-system-libraries" ];
           };
     in
     {

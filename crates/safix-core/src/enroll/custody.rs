@@ -1,4 +1,4 @@
-//! Where the generated PIN and PUK go once the card has them.
+//! Where the generated PIN and PUK go, before the card takes them.
 //!
 //! Two homes, and they answer different questions. The safix secret is the
 //! default: the credentials land in the person's own custody, encrypted to the
@@ -26,9 +26,9 @@
 //! cannot be both a pipe and a keyboard. Nothing in either transport puts a
 //! credential in an argument vector or an environment variable.
 //!
-//! The one exception in this change is `ykman`'s own flags, and it is
-//! [`card`](super::card)'s to explain, not this module's: nothing here writes
-//! one.
+//! `ykman`'s argument vectors carry no credential either: a new PIN or PUK
+//! reaches it through its own prompt, and the only values in an argument vector
+//! are the published factory defaults [`card`](super::card) names.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};

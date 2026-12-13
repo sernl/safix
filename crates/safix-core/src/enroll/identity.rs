@@ -59,6 +59,30 @@ pub const DEFAULT_TOUCH_POLICY: &str = "cached";
 /// The touch policy that is refused rather than accepted.
 pub const REFUSED_TOUCH_POLICY: &str = "never";
 
+/// The PIN policies the plugin accepts.
+const PIN_POLICIES: [&str; 3] = ["never", "once", "always"];
+
+/// The touch policies enrollment accepts: the plugin's, less the refused one.
+const TOUCH_POLICIES: [&str; 2] = ["always", "cached"];
+
+/// The retired slots the plugin numbers, one through twenty.
+const SLOTS: std::ops::RangeInclusive<u8> = 1..=20;
+
+/// The plugin releases enrollment accepts, as a version prefix.
+///
+/// 0.5, because that is the release whose identity block and `age1yubikey1`
+/// recipient [`capture`] reads. 0.6 prints a tagged recipient instead, which no
+/// enrollment can record, so it is refused before the card is touched rather
+/// than after an identity is on it.
+pub const SUPPORTED_RELEASE: &str = "0.5.";
+
+/// The words the plugin's refusal of a PIN begins with.
+///
+/// `err-yk-wrong-pin` in `i18n/en-US/age_plugin_yubikey.ftl` at 0.5.1, which
+/// ships that one locale, printed after `Error: ` as the generation ends: the
+/// plugin asks once and does not ask again.
+const WRONG_PIN: &str = "Invalid PIN (";
+
 /// The line prefix the identity block names the recipient on.
 ///
 /// Matched with its surrounding whitespace stripped, because it is a comment the
@@ -123,10 +147,40 @@ pub struct Captured {
 ///
 /// # Errors
 ///
-/// [`Error::TouchPolicyNever`] when the touch is asked to be skipped.
+/// [`Error::TouchPolicyNever`] when the touch is asked to be skipped, and
+/// [`Error::CardOptionInvalid`] for a policy or a slot the plugin does not
+/// accept.
 pub fn generate_arguments(request: &Request) -> Result<Vec<String>> {
     if request.touch_policy == REFUSED_TOUCH_POLICY {
         return Err(Error::TouchPolicyNever);
+    }
+    let invalid = |flag: &'static str, value: &str, accepted: String| Error::CardOptionInvalid {
+        flag,
+        value: value.to_owned(),
+        accepted,
+    };
+    if !TOUCH_POLICIES.contains(&request.touch_policy.as_str()) {
+        return Err(invalid(
+            "--touch-policy",
+            &request.touch_policy,
+            TOUCH_POLICIES.join(", "),
+        ));
+    }
+    if !PIN_POLICIES.contains(&request.pin_policy.as_str()) {
+        return Err(invalid(
+            "--pin-policy",
+            &request.pin_policy,
+            PIN_POLICIES.join(", "),
+        ));
+    }
+    if let Some(slot) = &request.slot
+        && slot_number(slot).is_none()
+    {
+        return Err(invalid(
+            "--slot",
+            slot,
+            format!("{} to {}", SLOTS.start(), SLOTS.end()),
+        ));
     }
 
     let mut arguments = vec![
@@ -140,14 +194,115 @@ pub fn generate_arguments(request: &Request) -> Result<Vec<String>> {
         "--touch-policy".to_owned(),
         request.touch_policy.clone(),
     ];
-    // Absent rather than computed: the plugin picks the first empty retired slot
-    // itself, and a slot this side chose would be a second answer to a question
-    // only the card can answer.
+    // Absent only when the request names none; enrollment always names one,
+    // chosen from the card's own report, so that the slot noted in custody
+    // before the plugin runs is the one the key lands in.
     if let Some(slot) = &request.slot {
         arguments.push("--slot".to_owned());
         arguments.push(slot.clone());
     }
     Ok(arguments)
+}
+
+/// A `--slot` value as the retired slot it names, when it names one.
+#[must_use]
+pub fn slot_number(slot: &str) -> Option<u8> {
+    slot.parse::<u8>()
+        .ok()
+        .filter(|number| SLOTS.contains(number))
+}
+
+/// One identity block an identity file already holds for a card.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Held {
+    /// The card's serial, from the block's own `Serial:` comment.
+    pub serial: String,
+    /// The retired slot the block points at.
+    pub slot: u8,
+    /// The block and its recipient.
+    pub captured: Captured,
+}
+
+/// Every card identity block in an identity file, in file order.
+///
+/// What lets a run that stopped after appending a block finish from it rather
+/// than generate a second identity on the same card. A block is the comment
+/// lines before one stub line; one whose `Serial:` comment, slot or recipient
+/// cannot be read is not counted.
+#[must_use]
+pub fn held_in(text: &str) -> Vec<Held> {
+    let mut held = Vec::new();
+    let mut block = String::new();
+    for line in text.lines() {
+        block.push_str(line);
+        block.push('\n');
+        if !line.trim_start().starts_with(STUB_PREFIX) {
+            continue;
+        }
+        let location = block.lines().find_map(|line| {
+            let rest = line
+                .trim_start_matches(['#', ' ', '\t'])
+                .strip_prefix("Serial:")?;
+            let (serial, slot) = rest.split_once(", Slot:")?;
+            Some((serial.trim().to_owned(), slot.trim().parse::<u8>().ok()?))
+        });
+        if let (Some((serial, slot)), Some(captured)) = (location, capture(&block)) {
+            held.push(Held {
+                serial,
+                slot,
+                captured,
+            });
+        }
+        block.clear();
+    }
+    held
+}
+
+/// Refuse a plugin this enrollment cannot record the identity of.
+///
+/// Asked before anything on the card changes, because the alternative is
+/// finding out from the plugin's output after it has generated a key.
+///
+/// # Errors
+///
+/// [`Error::PluginUnavailable`] when the plugin cannot be run, and
+/// [`Error::PluginUnsupported`] when its version is not one enrollment reads.
+pub fn require_supported() -> Result<()> {
+    let program = program();
+    let output = Command::new(&program)
+        .arg("--version")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|cause| Error::PluginUnavailable {
+            program: program.display().to_string(),
+            cause,
+        })?;
+    let printed = String::from_utf8_lossy(&output.stdout);
+    let found = version_in(&printed);
+    if output.status.success() && found.as_deref().is_some_and(supported) {
+        return Ok(());
+    }
+    Err(Error::PluginUnsupported {
+        program: program.display().to_string(),
+        found: found.unwrap_or_else(|| printed.trim().to_owned()),
+        supported: format!("{SUPPORTED_RELEASE}x"),
+    })
+}
+
+/// The version in what `age-plugin-yubikey --version` printed:
+/// `age-plugin-yubikey 0.5.1`.
+#[must_use]
+pub fn version_in(printed: &str) -> Option<String> {
+    printed
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("age-plugin-yubikey "))
+        .map(|version| version.trim().to_owned())
+}
+
+/// Whether enrollment reads what this plugin version prints.
+#[must_use]
+pub fn supported(version: &str) -> bool {
+    version.starts_with(SUPPORTED_RELEASE)
 }
 
 /// The identity block and its recipient, out of what the plugin printed.
@@ -215,9 +370,10 @@ pub fn generate(
     let mut command = Command::new(program());
     command.args(&arguments);
 
-    // One prompt, so a second one is a rejected PIN: the plugin asks once per
-    // generation and asks again only when the card refused what it was given. The
-    // bound is what keeps the run from walking a card's three retries to zero.
+    // One prompt. Plugin 0.5.1 asks once and ends on a refused PIN rather than
+    // asking again, and the bound holds for a release that would ask again: a
+    // second prompt is not answered, so a run spends at most one of the card's
+    // retries.
     let session = pty::answering(
         &command,
         leader,
@@ -229,11 +385,59 @@ pub fn generate(
     )?;
 
     if session.status != 0 {
+        if session.terminal.contains(WRONG_PIN) {
+            return Err(Error::CardPinRejected {
+                serial: request.serial.clone(),
+            });
+        }
         return Err(Error::PluginFailed {
             status: session.status,
         });
     }
     capture(&String::from_utf8_lossy(&session.stdout)).ok_or(Error::PluginNoIdentity)
+}
+
+/// The argument vector that prints the identity already in one slot.
+///
+/// Plugin 0.5.1's `--identity --slot` path (`print_single`) reads the slot's
+/// key and certificate and prints them through the same `print_identity` a
+/// generation ends with, so the block is the one generation would have
+/// printed. It generates nothing and asks for no PIN.
+#[must_use]
+pub fn identity_arguments(serial: &str, slot: u8) -> Vec<String> {
+    vec![
+        String::from("--identity"),
+        String::from("--serial"),
+        serial.to_owned(),
+        String::from("--slot"),
+        slot.to_string(),
+    ]
+}
+
+/// The identity a generation left in `slot` before its block was recorded.
+///
+/// # Errors
+///
+/// [`Error::PluginUnavailable`] when the plugin cannot be run,
+/// [`Error::PluginFailed`] when it refuses, and [`Error::PluginNoIdentity`]
+/// when it prints no block.
+pub fn recover(serial: &str, slot: u8) -> Result<Captured> {
+    let program = program();
+    let output = Command::new(&program)
+        .args(identity_arguments(serial, slot))
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::inherit())
+        .output()
+        .map_err(|cause| Error::PluginUnavailable {
+            program: program.display().to_string(),
+            cause,
+        })?;
+    if !output.status.success() {
+        return Err(Error::PluginFailed {
+            status: output.status.code().unwrap_or(1),
+        });
+    }
+    capture(&String::from_utf8_lossy(&output.stdout)).ok_or(Error::PluginNoIdentity)
 }
 
 /// The plugin binary [`PROGRAM_OVERRIDE`] names, or [`PROGRAM`].
@@ -283,6 +487,64 @@ AGE-PLUGIN-YUBIKEY-1QFIXTURE000000000000000000
                 "cached",
             ]
         );
+    }
+
+    #[test]
+    fn a_policy_or_slot_the_plugin_does_not_accept_is_refused_before_it_runs() {
+        let refused = |change: &dyn Fn(&mut Request)| {
+            let mut request = Request::new("alice", "12345678");
+            change(&mut request);
+            match generate_arguments(&request) {
+                Err(Error::CardOptionInvalid { flag, .. }) => flag,
+                _ => "accepted",
+            }
+        };
+        assert_eq!(
+            refused(&|request| request.pin_policy = String::from("sometimes")),
+            "--pin-policy"
+        );
+        assert_eq!(
+            refused(&|request| request.touch_policy = String::from("maybe")),
+            "--touch-policy"
+        );
+        for slot in ["0", "21", "one"] {
+            assert_eq!(
+                refused(&|request| request.slot = Some(slot.to_owned())),
+                "--slot"
+            );
+        }
+        let mut request = Request::new("alice", "12345678");
+        request.slot = Some(String::from("20"));
+        assert!(generate_arguments(&request).is_ok());
+    }
+
+    #[test]
+    fn only_the_release_whose_identity_is_read_is_supported() {
+        assert_eq!(
+            version_in("age-plugin-yubikey 0.5.1\n").as_deref(),
+            Some("0.5.1")
+        );
+        assert!(supported("0.5.0") && supported("0.5.1"));
+        assert!(!supported("0.6.0") && !supported("0.4.0") && !supported("0.50.0"));
+        assert_eq!(version_in("something else"), None);
+    }
+
+    #[test]
+    fn an_identity_file_names_each_card_block_it_holds() {
+        let text = format!(
+            "# created: 2026-08-17\n# public key: age1software\nAGE-SECRET-KEY-1FIXTURE\n{PRINTED}{}",
+            PRINTED
+                .replace("12345678, Slot: 1", "12345678, Slot: 2")
+                .replace("qfixture", "qsecond")
+        );
+        let held = held_in(&text);
+        assert_eq!(held.len(), 2, "{held:?}");
+        let first = held.first().expect("two blocks");
+        let second = held.get(1).expect("two blocks");
+        assert_eq!((first.serial.as_str(), first.slot), ("12345678", 1));
+        assert_eq!(second.slot, 2);
+        assert!(second.captured.recipient.starts_with("age1yubikey1qsecond"));
+        assert_eq!(first.captured.block, PRINTED);
     }
 
     #[test]

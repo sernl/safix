@@ -165,6 +165,22 @@ impl Attribute {
             Self::RequireReason => "flake.safix.requireReason",
         }
     }
+
+    /// The name under `safix` of an attribute a flake may leave out, read with
+    /// `or null` so that leaving it out means the same as setting it to null.
+    ///
+    /// The two hooks: a plain flake that writes `safix = { lib = ...; }` has
+    /// neither, and that flake wants no hook rather than a failed evaluation.
+    /// A hook that is declared and does not evaluate still fails, because
+    /// `or` catches only a missing attribute.
+    #[must_use]
+    pub const fn optional_leaf(self) -> Option<&'static str> {
+        match self {
+            Self::OnboardingHook => Some("onboardingHook"),
+            Self::EnrollHook => Some("enrollHook"),
+            _ => None,
+        }
+    }
 }
 
 /// One node of a flake's lock file, as `nix flake metadata --json` prints it
@@ -244,6 +260,9 @@ pub struct Nix {
     /// inherited. Set by a caller drawing on an interactive line, where nix's
     /// diagnosis would land in the middle of what the operator is typing.
     quiet: bool,
+    /// When every evaluation must have ended, set by a caller that holds a
+    /// line nobody can interrupt. An evaluation still running then is killed.
+    deadline: Option<std::time::Instant>,
 }
 
 impl Default for Nix {
@@ -263,6 +282,7 @@ impl Nix {
             entry: std::env::var_os("SAFIX_ENTRY").map(PathBuf::from),
             nixpkgs: std::env::var("SAFIX_NIXPKGS").ok(),
             quiet: false,
+            deadline: None,
         }
     }
 
@@ -294,6 +314,14 @@ impl Nix {
         self
     }
 
+    /// Kill any evaluation still running at `deadline`, which then fails as
+    /// [`Error::NixEvalFailed`] with a timed-out cause.
+    #[must_use]
+    pub fn with_deadline(mut self, deadline: std::time::Instant) -> Self {
+        self.deadline = Some(deadline);
+        self
+    }
+
     /// The program evaluations run, as `SAFIX_NIX` or the default named it.
     #[must_use]
     pub fn program(&self) -> &Path {
@@ -320,18 +348,27 @@ impl Nix {
     /// the last position either way, so the twelve attribute spellings this
     /// runtime reads are unchanged by which form this returns.
     fn target(&self, root: &Path, attribute: Attribute) -> Vec<OsString> {
-        if let Some(entry) = &self.entry {
+        let (path, apply) = match attribute.optional_leaf() {
+            Some(leaf) => ("safix", Some(format!("safix: safix.{leaf} or null"))),
+            None => (attribute.as_str(), None),
+        };
+        let mut target = if let Some(entry) = &self.entry {
             vec![
                 OsString::from("--file"),
                 entry.as_os_str().to_owned(),
-                OsString::from(attribute.as_str()),
+                OsString::from(path),
             ]
         } else {
             let mut target = OsString::from(root);
             target.push("#");
-            target.push(attribute.as_str());
+            target.push(path);
             vec![target]
+        };
+        if let Some(apply) = apply {
+            target.push(OsString::from("--apply"));
+            target.push(OsString::from(apply));
         }
+        target
     }
 
     /// Evaluate one attribute and deserialize its JSON.
@@ -551,7 +588,13 @@ impl Nix {
     /// failure, and a refusal of ours that swallowed it would leave the
     /// operator with "could not evaluate".
     fn eval(&self, root: &Path, attribute: Attribute, format: &str) -> Result<Vec<u8>> {
-        let output = Command::new(&self.program)
+        let failed = |cause| Error::NixEvalFailed {
+            attribute: attribute.declared_as(),
+            root: root.display().to_string(),
+            cause,
+        };
+        let mut command = Command::new(&self.program);
+        command
             .arg("eval")
             .arg(format)
             .args(self.target(root, attribute))
@@ -560,22 +603,59 @@ impl Nix {
                 Stdio::null()
             } else {
                 Stdio::inherit()
-            })
-            .output()
-            .map_err(|cause| Error::NixEvalFailed {
-                attribute: attribute.declared_as(),
-                root: root.display().to_string(),
-                cause: Some(cause),
-            })?;
-
-        if !output.status.success() {
-            return Err(Error::NixEvalFailed {
-                attribute: attribute.declared_as(),
-                root: root.display().to_string(),
-                cause: None,
             });
+        let (status, stdout) = match self.deadline {
+            Some(deadline) => run_until(&mut command, deadline),
+            None => command
+                .output()
+                .map(|output| (output.status, output.stdout)),
         }
-        Ok(output.stdout)
+        .map_err(|cause| failed(Some(cause)))?;
+        if !status.success() {
+            return Err(failed(None));
+        }
+        Ok(stdout)
+    }
+}
+
+/// Run `command` with its standard output captured, and kill it if it is still
+/// running at `deadline`.
+///
+/// The child stays in the caller's process group, so a terminal interrupt
+/// still reaches it where the caller's shell can deliver one. On the deadline
+/// only the child is killed and its output reader is left behind rather than
+/// joined: a process the child started may hold the pipe open, and the caller
+/// is about to give up on the evaluation either way.
+fn run_until(
+    command: &mut Command,
+    deadline: std::time::Instant,
+) -> std::io::Result<(std::process::ExitStatus, Vec<u8>)> {
+    use std::io::Read as _;
+    let mut child = command.stdout(Stdio::piped()).spawn()?;
+    let mut stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| std::io::Error::other("the evaluation has no output pipe"))?;
+    let reader = std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        stdout.read_to_end(&mut bytes).map(|_| bytes)
+    });
+    loop {
+        if let Some(status) = child.try_wait()? {
+            let bytes = reader
+                .join()
+                .map_err(|_| std::io::Error::other("the output reader panicked"))??;
+            return Ok((status, bytes));
+        }
+        if std::time::Instant::now() >= deadline {
+            child.kill()?;
+            child.wait()?;
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                "the evaluation was still running at its deadline",
+            ));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
     }
 }
 
@@ -606,6 +686,7 @@ mod tests {
             entry: None,
             nixpkgs: None,
             quiet: false,
+            deadline: None,
         };
         assert_eq!(
             nix.target(Path::new("/repo"), Attribute::GeneratorPlan),
@@ -613,6 +694,34 @@ mod tests {
                 "/repo#{}",
                 Attribute::GeneratorPlan.as_str()
             ))]
+        );
+    }
+
+    /// A hook is read through its parent with `or null`, so a flake that does
+    /// not declare the attribute answers null where it used to fail, and a hook
+    /// that is declared and does not evaluate still fails.
+    #[test]
+    fn a_hook_is_read_so_that_absent_is_null() {
+        let nix = Nix {
+            program: PathBuf::from("nix"),
+            entry: None,
+            nixpkgs: None,
+            quiet: false,
+            deadline: None,
+        };
+        assert_eq!(
+            nix.target(Path::new("/repo"), Attribute::EnrollHook),
+            vec![
+                OsString::from("/repo#safix"),
+                OsString::from("--apply"),
+                OsString::from("safix: safix.enrollHook or null"),
+            ]
+        );
+        assert_eq!(
+            nix.target(Path::new("/repo"), Attribute::OnboardingHook)
+                .last()
+                .cloned(),
+            Some(OsString::from("safix: safix.onboardingHook or null"))
         );
     }
 
@@ -626,6 +735,7 @@ mod tests {
             entry: Some(PathBuf::from("/env/entry.nix")),
             nixpkgs: None,
             quiet: false,
+            deadline: None,
         }
         .with_entry(PathBuf::from("/cli/entry.nix"));
         assert_eq!(nix.entry(), Some(Path::new("/cli/entry.nix")));
@@ -642,6 +752,7 @@ mod tests {
             entry: None,
             nixpkgs: Some("github:example/nixpkgs".to_owned()),
             quiet: false,
+            deadline: None,
         };
         let command = nix.shell(Path::new("/repo"), &["coreutils"]);
         let rendered = format!("{command:?}");
@@ -657,10 +768,68 @@ mod tests {
             entry: Some(PathBuf::from("/fixture/entry.nix")),
             nixpkgs: Some("github:example/nixpkgs".to_owned()),
             quiet: false,
+            deadline: None,
         };
         let command = nix.shell(Path::new("/repo"), &["coreutils"]);
         let rendered = format!("{command:?}");
         assert!(!rendered.contains("--inputs-from"));
         assert!(rendered.contains("github:example/nixpkgs#coreutils"));
+    }
+
+    /// An evaluation still running at its deadline is killed and fails as
+    /// timed out, rather than holding the caller until it ends on its own.
+    #[test]
+    fn an_evaluation_past_its_deadline_is_killed() {
+        let directory =
+            std::env::temp_dir().join(format!("safix-nix-deadline-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).expect("a directory");
+        let program = directory.join("nix");
+        let pid = directory.join("pid");
+        std::fs::write(
+            &program,
+            format!("#!/bin/sh\necho $$ > '{}'\nexec sleep 30\n", pid.display()),
+        )
+        .expect("the stub is written");
+        let mut permissions = std::fs::metadata(&program).expect("the stub").permissions();
+        std::os::unix::fs::PermissionsExt::set_mode(&mut permissions, 0o755);
+        std::fs::set_permissions(&program, permissions).expect("the stub is executable");
+        let nix = Nix {
+            program,
+            entry: None,
+            nixpkgs: None,
+            quiet: true,
+            deadline: None,
+        }
+        .with_deadline(std::time::Instant::now() + std::time::Duration::from_millis(300));
+
+        let started = std::time::Instant::now();
+        let failure = nix
+            .eval_json::<serde_json::Value>(&directory, Attribute::Placements)
+            .expect_err("the evaluation outlives its deadline");
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(10),
+            "the caller waited {:?}",
+            started.elapsed()
+        );
+        assert!(
+            matches!(
+                &failure,
+                Error::NixEvalFailed { cause: Some(cause), .. }
+                    if cause.kind() == std::io::ErrorKind::TimedOut
+            ),
+            "not a timed-out evaluation: {failure:?}"
+        );
+        let pid: i32 = std::fs::read_to_string(&pid)
+            .expect("the stub ran")
+            .trim()
+            .parse()
+            .expect("a pid");
+        let pid = rustix::process::Pid::from_raw(pid).expect("a pid");
+        assert!(
+            rustix::process::test_kill_process(pid).is_err(),
+            "the evaluation is still running"
+        );
+        let _ = std::fs::remove_dir_all(&directory);
     }
 }

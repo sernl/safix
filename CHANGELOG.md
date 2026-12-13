@@ -18,6 +18,74 @@ A change to it is a breaking change whether or not any rust changed.
 
 ## [Unreleased]
 
+## [0.5.2] — 2026-12-14
+
+These changes attach a prebuilt command to each release, keep a hardware key's PIN and PUK in custody before the card takes them, and run the test suite on macOS.
+`Cargo.toml` reads `0.5.2`.
+
+**Breaking** (command): `safix enroll --no-store-pin` on a card that reports its factory PIN and PUK is refused with `safix::card_custody_declined`, because the card would then hold a PIN custody does not.
+**Breaking** (command): `safix enroll` for a card the person's declaration already names is refused with `safix::card_already_enrolled`, which prints the commands that repeat only the proof; `--slot <n>` asks for an additional identity on the card.
+Before, a second run generated a second identity on the card.
+**Breaking** (command): `safix enroll` refuses an `age-plugin-yubikey` that is not a 0.5 release with `safix::plugin_unsupported`, before the card is touched.
+**Breaking** (command): `enroll` gains eight refusal codes, each raised before the first change to the card: `safix::card_option_invalid`, `safix::card_already_enrolled`, `safix::plugin_unsupported`, `safix::card_slot_occupied`, `safix::card_slot_holds_key`, `safix::card_custody_declined`, `safix::enroll_hook_unreadable` and `safix::card_record_unreadable`.
+**Breaking** (command): a `SAFIX_REPO_ROOT` that reaches the repository through a symbolic link, as `/tmp/...` does on macOS, is refused by every verb with `safix::storage_path_unwalkable`, which names the link and the path it resolves to and says to set `SAFIX_REPO_ROOT` to that path.
+Before, `safix import --declare` refused naming an empty component, because the root was used as given while the declaration file was found under its resolved path.
+A `SAFIX_REPO_ROOT` with no link in it is used in its canonical form, and an empty one counts as unset; a working directory reached through a link, with the variable unset, works as before.
+**Breaking** (`safix-core`): in `enroll::card`, `Credentials::existing` and `Credentials::generated` are removed, `State`, `state_in` and `Ykman::state` give way to `Report`, `report_in` and `Ykman::report`, and `Ykman::provision` gives way to `Ykman::apply`, which takes the `Step`s a `Report` asks for and records them in an `Applied`; `Error` gains the eight variants behind the codes above.
+
+### Added
+
+- Each release from 0.5.2 on attaches a prebuilt command: a static executable for Linux on x86_64 and on ARM64, and one for macOS on Apple silicon that loads only system libraries.
+  Each archive, `safix-<version>-<target>.tar.gz`, holds the command, both licences, an install note and the four completion scripts, and the release carries a `SHA256SUMS` file and a build provenance attestation for each archive.
+  `docs/guides/verifying-a-release.md` says how to check a download.
+- The flake builds the archive as `packages.<system>.safix-release-archive`, and checks its contents, the command's version and the absence of store paths on every platform, static linkage on Linux and system-only libraries on macOS.
+- The `release` workflow builds the archives on every change to their inputs without publishing; on a `v*` tag it refuses a tag whose version is not `Cargo.toml`'s or whose commit is not on `main`, then attaches the archives, the checksums and the attestations.
+- Runbooks for a first nix-darwin activation and for enrolling a YubiKey, under `docs/guides/runbooks/`, with what to observe at each step and a table to record it in.
+- The nushell completion script gives the evaluation behind a completion ten seconds, or the whole number of seconds `SAFIX_COMPLETION_DEADLINE` names, and then offers nothing for the names it needed.
+  `safix completions --candidates` reads the variable in every shell; the bash, zsh and fish scripts set none, so they have no deadline.
+- The `guide-ci` workflow runs the CI guide's steps on a GitHub-hosted runner, and the `safix-guide-ci-blocks` check holds the guide's YAML blocks identical to that workflow.
+- The `safix-secretspec-walk` check drives the pinned secretspec through the secretspec guide's steps in a NixOS test.
+- The macOS CI job runs the integration suite and every check built from it, and on the GitHub-hosted runner they pass.
+  A test that needs the generator envelope where the machine cannot apply it is skipped by name: 25 are skipped on that runner, listed in the job summary and in `share/safix/envelope-skips` of `checks.safix-integration`, and `SAFIX_TEST_REQUIRE_SANDBOX`, which every Linux check sets, turns such a skip into a failure.
+  The picker, install, process-table and secretspec provider tests run on macOS, and `checks.safix-picker` is built on every platform.
+  The suite roots its fixtures at their resolved path, the keyboard-interrupt test holds the sops call open through a stand-in instead of polling for it, and the test that plants a file inside `.git` no longer races git's own background maintenance.
+  When the suite fails on the macOS job, it and the checks built from it are left out, the rest are built, and the job fails once for the suite.
+
+### Changed
+
+- A flake that leaves out `flake.safix.enrollHook` or `flake.safix.onboardingHook` runs no hook; a hook that is declared and fails to evaluate is still refused, with `safix::enroll_hook_unreadable` for `enroll`.
+
+### Fixed
+
+- The management-key step names the factory key with `-m`, the form `ykman` 5.9.2 requires, and runs under the factory PIN before the PUK and the PIN change.
+  Without it, `ykman` 5.9.2 refuses with "Management key required." after the PIN and PUK were changed; this was found by reading `ykman`'s source and was not observed on a card.
+- A PIN the plugin refuses while it generates ends the run with `safix::card_pin_rejected`, at the cost of one of the card's retries.
+- Whether a card is enrolled is judged on the committed declaration, so a run whose declaration commit did not land is finished by the next run rather than refused.
+- An identity block a stopped run appended but never wired into the declaration is used by the next run, not generated again.
+- The test that holds a generator fragment to its own descriptors compared nothing, on Linux as on macOS; it now lists descriptors through `/dev/fd` and fails when either listing is empty.
+- The editor, process-delivery and interrupt tests that read `/proc` or ran `setsid` are made portable or name why they are Linux-only, so they run on macOS.
+- On macOS, `safix generate` refuses with `safix::sandbox_unavailable` before any generator runs when the system will not apply the generator sandbox.
+  Its probe now runs a do-nothing command inside the fragment's own sandbox; before, the probe passed and the first fragment failed inside `sandbox-exec` with exit 71, after the point at which a refusal must come.
+- `safix upload` records owner and group 0 in the host-key archive on every platform.
+  Built on macOS, the archive carried the building user's group, which the target kept on extraction; the key's mode, 0400, gave that group no access.
+- The `safix::storage_path_unwalkable` refusal says that safix did not open the path, where it said nothing was read or written there, and names the whole path when it is absolute or has an empty component rather than an empty component.
+- The secretspec guide is corrected from observation: `secretspec check` decrypts and records every key it checks; in a coding-agent session secretspec's own reason policy refuses a read without a reason before safix starts; secretspec prints only the error kind; the identity must be named by a file; a write through `sops://` bypasses safix's records and nothing in safix can tell afterwards; and `sops://` reads a vault document given its opaque names.
+- The CI guide says the runner consumes the mask commands and shows none of them, and that a later step echoing a delivered variable shows `***`, as observed on a GitHub-hosted runner.
+- The nix-darwin guide's restart example declares `restartUnits` on the entry, where it belongs; set under `safix.secrets` on the Mac it is an evaluation error.
+- The hardware-keys guide describes the custody-first order and the checks that run before the card changes.
+
+### Security
+
+- `safix enroll` commits a generated PIN and PUK to the person's custody as a pending record before the card takes either, records each change as the card applies it, and marks the record current after the PIN.
+  A run that stopped part-way is finished by the next one from that record, which generates nothing new; before, a run that stopped after the card changed could leave a PIN and a PUK that existed nowhere.
+- Whether a card is factory-fresh is read from the card's own report, and only a PIN and PUK the card reports as the factory ones are changed.
+  Any other card's PIN comes from custody or from one hidden prompt, so no factory default is ever tried against a card whose PIN was changed by hand.
+- Before the plugin generates a key, enrollment notes the slot in the custody record, or in `$XDG_STATE_HOME/safix/enroll/<serial>` when custody does not hold the card's PIN; a run that stopped after the card made the key has that slot's identity read back by the next run instead of generating a second.
+- Enrollment never generates over a key it did not note: on firmware 5.3 or later, a slot holding a key with no certificate is skipped, and refused with `safix::card_slot_holds_key` when `--slot` names it.
+- On nix-darwin, `safix.enable = false` with the module still imported removes, at every activation, the launchd job and its plist, the `/run/safix` link, the host identity's age copy and every other file in the store, the store itself and `/var/log/safix-install-secrets.log`.
+  When macOS will not unmount the store it is left empty and the one command that finishes it is printed; whether macOS allows the unmount has not been observed on a Mac, and the nix-darwin runbook measures it.
+- On macOS a generator fragment may read its own descriptors through `/dev/fd`, read-only, as nix's own darwin build profile allows; `/dev/fd` lists only the calling process's descriptors and grants no access they do not carry.
+
 ## [0.5.1] — 2026-12-13
 
 `Cargo.toml` reads `0.5.1`.

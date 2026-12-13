@@ -1,0 +1,260 @@
+# Builds the standalone command for each platform a release ships, and attaches
+# the archives to the GitHub release when the push is a release tag.
+#
+# A branch push or pull request that touches what the archives are made from
+# (the crates, the lock files, the flake, the release module and `rust.nix`,
+# whose source filter the standalone build reuses) builds the same archives,
+# runs the same assertions on them and keeps them as workflow artefacts, and
+# publishes nothing. That is the evidence a release tag
+# relies on: the build a tag publishes is one that has already run, on the same
+# runners, before any tag existed. Path filters are not evaluated for tag
+# pushes, so every `v*` tag runs the whole workflow.
+#
+# The archives are made by the flake (`packages.<system>.safix-release-archive`,
+# in `modules/flake/release/`), so a contributor builds the byte-identical
+# archive with `nix build`. This file adds only what needs GitHub: the runners
+# for the platforms, the checksums file, the provenance attestation and the
+# release upload.
+#
+# Publishing is ordered so that it cannot race the person cutting the release.
+# The workflow creates the release when it is absent and otherwise uploads to
+# the existing one with `--clobber`, so a release created by hand before the
+# tag's run finishes, or after, ends with the same assets. `CONTRIBUTING.md`
+# records the procedure.
+name: release
+
+on:
+  push:
+    tags:
+      - "v*"
+    branches:
+      - "**"
+    paths:
+      - ".github/workflows/release.yml"
+      - "flake.nix"
+      - "flake.lock"
+      - "modules/flake/release/**"
+      - "modules/flake/rust.nix"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "crates/**"
+      - "schema/**"
+      - "LICENSE-MIT"
+      - "LICENSE-APACHE"
+  pull_request:
+    paths:
+      - ".github/workflows/release.yml"
+      - "flake.nix"
+      - "flake.lock"
+      - "modules/flake/release/**"
+      - "modules/flake/rust.nix"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "crates/**"
+      - "schema/**"
+      - "LICENSE-MIT"
+      - "LICENSE-APACHE"
+
+concurrency:
+  group: release-${{ github.event.pull_request.number || github.ref }}
+  # A tag's run is never cancelled part-way through an upload.
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+defaults:
+  run:
+    shell: bash
+
+permissions: {}
+
+jobs:
+  # Refuses a tag that does not name the version the workspace declares, or
+  # whose commit is not on `main`. Read-only, and nothing is built or published
+  # unless it passes.
+  gate:
+    name: tag names a release of main
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: the tag's version is Cargo.toml's and its commit is on main
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          declared=$(awk '
+            /^\[workspace\.package\]/ { inside = 1; next }
+            /^\[/ { inside = 0 }
+            inside && /^version[[:space:]]*=/ { gsub(/"/, "", $3); print $3; exit }
+          ' Cargo.toml)
+          if [ "v$declared" != "$TAG" ]; then
+            echo "::error::tag $TAG does not name the workspace version $declared"
+            exit 1
+          fi
+          commit=$(git rev-parse "refs/tags/$TAG^{commit}")
+          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          if ! git merge-base --is-ancestor "$commit" refs/remotes/origin/main; then
+            echo "::error::tag $TAG points at $commit, which is not on main"
+            exit 1
+          fi
+          echo "tag $TAG names version $declared at $commit, which is on main"
+
+  build:
+    name: build (${{ matrix.target }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: x86_64-linux
+            target: x86_64-unknown-linux-musl
+            runner: ubuntu-latest
+            linkage: safix-release-static
+          - system: aarch64-linux
+            target: aarch64-unknown-linux-musl
+            runner: ubuntu-24.04-arm
+            linkage: safix-release-static
+          - system: aarch64-darwin
+            target: aarch64-apple-darwin
+            runner: macos-latest
+            linkage: safix-release-system-libraries
+    env:
+      SYSTEM: ${{ matrix.system }}
+      TARGET: ${{ matrix.target }}
+      LINKAGE: ${{ matrix.linkage }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The cache is read and never written here: no step holds a cachix token,
+      # so a run from any trigger, a fork's pull request included, can only
+      # substitute. `access-tokens` is the job's own read-only token, for the
+      # same rate limit `check.yml` records.
+      - uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31.11.1
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+            accept-flake-config = false
+            access-tokens = github.com=${{ secrets.GITHUB_TOKEN }}
+            download-attempts = 10
+            extra-substituters = https://sernl-safix.cachix.org
+            extra-trusted-public-keys = sernl-safix.cachix.org-1:1AR/W7vHqw4fOVvY9lr79O4N2JigaPTf2sJSUEVXoZQ=
+
+      - name: build the archive and the checks that hold it
+        run: |
+          set -euo pipefail
+          nix build --print-build-logs --out-link archive ".#packages.$SYSTEM.safix-release-archive"
+          nix build --print-build-logs --no-link \
+            ".#checks.$SYSTEM.safix-release-archive" \
+            ".#checks.$SYSTEM.$LINKAGE"
+          ls -l archive/
+
+      # The flake checks above ran in the build sandbox. This repeats what a
+      # user's machine sees, on a runner with no store path on its loader's
+      # search path, from the archive as it will be published.
+      - name: the archived command runs outside the store
+        run: |
+          set -euo pipefail
+          version=$(nix eval --raw ".#packages.$SYSTEM.safix-release-archive.version")
+          stem="safix-$version-$TARGET"
+          [ -f "archive/$stem.tar.gz" ] || { echo "::error::no archive named $stem.tar.gz"; exit 1; }
+          scratch=$(mktemp -d)
+          tar -xzf "archive/$stem.tar.gz" -C "$scratch"
+          binary="$scratch/$stem/safix"
+          file "$binary"
+          if [ "$RUNNER_OS" = Linux ]; then
+            ldd "$binary" 2>&1 | tee ldd.txt || true
+            grep -Eq 'not a dynamic executable|statically linked' ldd.txt \
+              || { echo "::error::ldd reports a dynamic executable"; exit 1; }
+          else
+            otool -L "$binary"
+            if otool -L "$binary" | tail -n +2 | grep '/nix/store'; then
+              echo "::error::the command loads a library from the store"
+              exit 1
+            fi
+          fi
+          # A store path, not the bare directory name the command's sources
+          # use when they reason about a store.
+          if strings "$binary" | grep -E '/nix/store/[0-9a-z]{32}-'; then
+            echo "::error::the command names the store paths above"
+            exit 1
+          fi
+          reported=$("$binary" --version)
+          if [ "$reported" != "safix $version" ]; then
+            echo "::error::the command reports '$reported', not 'safix $version'"
+            exit 1
+          fi
+          (cd "$scratch" && find . -type f | sort)
+          echo "$stem.tar.gz: $reported"
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: safix-${{ matrix.target }}
+          path: archive/*.tar.gz
+          if-no-files-found: error
+          retention-days: 14
+
+  # The only job that can write, and it runs no code from the repository: it
+  # has no checkout, only the archives the build jobs uploaded and `gh`.
+  publish:
+    name: publish
+    needs:
+      - gate
+      - build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write # create the release and upload its assets
+      id-token: write # mint the OIDC token Sigstore signs the attestation with
+      attestations: write # store the attestation for `gh attestation verify`
+    env:
+      TAG: ${{ github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: safix-*
+          path: dist
+          merge-multiple: true
+
+      - name: one archive per target, each named for the tag
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          for target in x86_64-unknown-linux-musl aarch64-unknown-linux-musl aarch64-apple-darwin; do
+            [ -f "dist/safix-$version-$target.tar.gz" ] \
+              || { echo "::error::no archive for $target at version $version"; exit 1; }
+          done
+          count=$(find dist -type f | wc -l | tr -d ' ')
+          [ "$count" = 3 ] || { echo "::error::expected three archives, found $count"; exit 1; }
+          (cd dist && sha256sum -- *.tar.gz > SHA256SUMS && cat SHA256SUMS)
+
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            dist/*.tar.gz
+            dist/SHA256SUMS
+
+      - name: create the release, or add to the one that exists
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          elif ! gh release create "$TAG" dist/* --verify-tag --title "$TAG" \
+              --notes "The release notes for $TAG are written by hand and have not been added yet."; then
+            # Created by hand between the two commands above.
+            gh release upload "$TAG" dist/* --clobber
+          fi
+          gh release view "$TAG" --json assets --jq '.assets[] | "\(.name)\t\(.size)"'

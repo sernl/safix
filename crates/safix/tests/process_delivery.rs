@@ -318,6 +318,7 @@ fn started(fixture: &Fixture, selection: &[&str], script: &str) -> std::process:
 }
 
 /// The processes `pid` started.
+#[cfg(target_os = "linux")]
 fn children_of(pid: u32) -> Vec<u32> {
     std::fs::read_to_string(format!("/proc/{pid}/task/{pid}/children"))
         .unwrap_or_default()
@@ -335,6 +336,7 @@ fn signal(pid: u32, name: &str) {
     assert!(sent.success(), "kill -{name} {pid} failed");
 }
 
+#[cfg(target_os = "linux")]
 fn holds(path: &str, needle: &[u8]) -> bool {
     std::fs::read(path)
         .is_ok_and(|bytes| bytes.windows(needle.len()).any(|window| window == needle))
@@ -354,6 +356,12 @@ fn canaried() -> Fixture {
 
 /// Start `run --only <entry>` and scan every argument vector, safix's own
 /// environment and the child's environment for `needle`.
+///
+/// Linux only: every one of those readings is a `/proc` file any process of the
+/// same user may read. darwin exposes another process's environment to no
+/// unprivileged reader, so the half of the claim that says the canary did reach
+/// the child could not be observed there and the rest would pass vacuously.
+#[cfg(target_os = "linux")]
 fn scan_for(fixture: &Fixture, entry: &str, needle: &[u8]) {
     // The child waits until the scan is over rather than for a fixed time, so a
     // slow scan still reads a child that is running; the minute is a cap that
@@ -400,12 +408,14 @@ fn scan_for(fixture: &Fixture, entry: &str, needle: &[u8]) {
 // Drill: appending the first delivered value to the child's arguments turns
 // this test red on the argument-vector scan.
 #[test]
+#[cfg(target_os = "linux")]
 fn a_canary_reaches_no_argument_vector() {
     let fixture = canaried();
     scan_for(&fixture, "api_token", CANARY.as_bytes());
 }
 
 #[test]
+#[cfg(target_os = "linux")]
 fn a_canary_that_is_not_utf8_reaches_no_argument_vector() {
     let fixture = declared("API_TOKEN = { held_by = \"alice\", encoding = \"hex\" }");
     let mut needle = CANARY.as_bytes().to_vec();
@@ -531,7 +541,7 @@ fn a_killed_runs_root_is_swept_by_the_next() {
         &staged(&["--only", "tls_key"]),
         "echo ready; sleep 30",
     );
-    let children = children_of(safix.id());
+    let children = harness::descendants(safix.id());
     signal(safix.id(), "KILL");
     let _ = safix.wait();
     for child in children {
@@ -576,6 +586,7 @@ fn a_termination_reaches_the_child_once() {
 /// a pace: a run that never forwards it fails on an empty count instead of
 /// hanging. The two seconds after are the window a second delivery would have
 /// to land in to be counted.
+#[cfg(target_os = "linux")]
 fn counting(signal: &str, out: &std::path::Path) -> String {
     format!(
         "trap 'echo {signal} >> {out}; caught=1' {signal}; echo ready; i=0; \
@@ -585,7 +596,12 @@ fn counting(signal: &str, out: &std::path::Path) -> String {
     )
 }
 
+/// Linux only, with its foreground twin below: the run has to lead a session
+/// of its own, and the suite starts one through the `setsid` program, which
+/// darwin does not ship. Calling `setsid(2)` from the suite itself would need a
+/// `pre_exec` hook, which is `unsafe` and refused in this workspace.
 #[test]
+#[cfg(target_os = "linux")]
 fn an_interrupt_without_a_terminal_is_forwarded() {
     let fixture = canaried();
     let counted = fixture.scratch("interrupts");
@@ -626,6 +642,7 @@ fn an_interrupt_without_a_terminal_is_forwarded() {
 // terminal's is still pending and the kernel merges the two, so the drill for
 // `abort::forward` is `a_foreground_interrupt_is_not_forwarded` in the binary.
 #[test]
+#[cfg(target_os = "linux")]
 fn a_foreground_interrupt_reaches_the_child_once() {
     use std::io::{Read as _, Write as _};
 
@@ -684,4 +701,16 @@ fn a_foreground_interrupt_reaches_the_child_once() {
         "run did not exit with the child's status"
     );
     assert_eq!(std::fs::read_to_string(&counted).unwrap(), "INT\n");
+}
+
+/// What was not observed here, said out loud: the linux-only tests above are
+/// absent on this platform rather than passing having asserted nothing.
+#[cfg(not(target_os = "linux"))]
+#[test]
+fn the_process_table_and_session_claims_were_not_observed_on_this_platform() {
+    eprintln!(
+        "the argument-vector and environment scans read /proc, and the interrupt \
+         forwarding tests start a session through the setsid program; this platform \
+         has neither, so no canary scan and no forwarded interrupt was observed here."
+    );
 }

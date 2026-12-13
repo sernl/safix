@@ -219,11 +219,28 @@ fn flake(arguments: &[String]) -> ! {
 
 /// Answer one attribute, having asserted which one was asked for and how.
 fn eval(arguments: &[String]) -> ! {
-    let [mode, reference] = arguments else {
-        refuse(&format!(
+    // A hook is read through its parent with `or null`, so an absent hook is
+    // null; that form names `safix` and carries the hook's name in the apply.
+    let (mode, reference, optional) = match arguments {
+        [mode, reference] => (mode, reference.clone(), false),
+        [mode, reference, apply, expression] if apply == "--apply" => {
+            let Some(leaf) = expression
+                .strip_prefix("safix: safix.")
+                .and_then(|rest| rest.strip_suffix(" or null"))
+            else {
+                refuse(&format!("unexpected --apply expression: {expression}"));
+            };
+            let Some(root) = reference.strip_suffix("#safix") else {
+                refuse(&format!(
+                    "--apply is read off {reference} rather than #safix"
+                ));
+            };
+            (mode, format!("{root}#safix.{leaf}"), true)
+        }
+        _ => refuse(&format!(
             "expected `eval <--json|--raw> <flake>#<attribute>`, got: {}",
             arguments.join(" ")
-        ));
+        )),
     };
     let Some((root, attribute)) = reference.split_once('#') else {
         refuse(&format!(
@@ -253,6 +270,23 @@ fn eval(arguments: &[String]) -> ! {
     }
 
     match source {
+        // An optional attribute whose fixture is absent is one the flake does
+        // not declare, which `or null` answers; a fixture opening with `!` is
+        // one that is declared and fails to evaluate.
+        Source::Fixture(variable) if optional => {
+            let text = std::fs::read_to_string(environment(variable)).unwrap_or_default();
+            if let Some(message) = text.strip_prefix('!') {
+                refuse(&format!("error: {message}"));
+            }
+            print!(
+                "{}",
+                if text.is_empty() {
+                    "null"
+                } else {
+                    text.as_str()
+                }
+            );
+        }
         Source::Fixture(variable) => print!("{}", read(Path::new(&environment(variable)))),
         Source::Contract => match std::env::var("SAFIX_FIXTURE_CONTRACT") {
             Ok(file) => print!("{}", read(Path::new(&file))),

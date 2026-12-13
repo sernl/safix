@@ -784,6 +784,9 @@ fn overdue_chain() -> Fixture {
 /// The listing's order is the order `rotate --due --yes` then commits in.
 #[test]
 fn a_dry_run_lists_the_order_a_rotation_takes() {
+    if !harness::envelope_or_skip() {
+        return;
+    }
     let fixture = overdue_chain();
     let (document, run) = both(&fixture, &["rotate", "--due", "--dry-run"], &[]);
     assert_eq!(run.code, Some(0), "{}", run.combined());

@@ -107,7 +107,8 @@ A value nobody outside the remaining audience has ever held is not on the list, 
 - `safix::actor_undeclared` — the commit identity the repository resolves is not a person the declarations name.
   `git config user.name` is the remedy.
 - `safix::check::recipient_drift` — reported by `check` for exactly the shrink from step 1; it clears after step 3.
-- `safix::check::stranded_value` — raised by `check` for an old file no placement names; `fix` does not clear it, and removing the file in step 4 does.
+- `safix::check::stranded_value` — raised by `check` for an old file no placement names; `fix` does not clear it, and removing the file does.
+  It clears whether or not a new value was minted first, because `check` does not verify rotation; step 4 mints first for the reason in [Custody](../concepts/custody.md).
 - `safix::cascade_declined` — you were shown the set of downstream generators the rotation would re-run and declined.
   Nothing ran.
 - `safix::no_value_yet` — the name has no value to replace, which is a state of the declarations rather than of the removal.

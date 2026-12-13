@@ -1,0 +1,122 @@
+# Runs the jobs docs/guides/ci.md shows, on a real runner.
+#
+# The guide's YAML blocks are lifted from the regions of this file between
+# `# guide: begin <name>` and `# guide: end <name>`, and `safix-guide-ci-blocks`
+# fails when a block and its region differ. Two things in a region are not in
+# the guide: the lines between `# guide: runner only begin` and
+# `# guide: runner only end`, which stand up on this runner what the guide
+# assumes a reader already has, and `steps.identity.outputs.key`, which the
+# guide spells `secrets.SAFIX_CI_AGE_KEY`. The workflow needs no repository
+# secret: `fixture.sh` makes a throwaway identity and a throwaway `shop`
+# repository inside the runner, and the identity reaches the loading step
+# through the same SOPS_AGE_KEY the guide loads from a secret.
+#
+# safix is built from the checkout, so the run exercises the commit it runs on;
+# a reader of the guide installs a release binary instead.
+#
+# What a run proves on its own: the loading step decrypts with the runner's
+# identity alone, `verify-gha.sh` shows every mask command was written before
+# GITHUB_ENV was opened and every value appended in the heredoc form, the
+# deploy step fails unless both variables are the stored values, and the drift
+# job's report passes. Whether the runner then hides the values can be read
+# only from the log: the deploy step's `DATABASE_URL=` and `STRIPE_KEY line:`
+# lines should read `***` where a value stands, and the loading step should
+# show one `::add-mask::***` line per masked line, four for this fixture.
+name: guide-ci
+
+on:
+  push:
+    paths:
+      - ".github/workflows/guide-ci.yml"
+      - ".github/guide-ci/**"
+      - "docs/guides/ci.md"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "crates/**"
+  pull_request:
+    paths:
+      - ".github/workflows/guide-ci.yml"
+      - ".github/guide-ci/**"
+      - "docs/guides/ci.md"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "crates/**"
+  workflow_dispatch:
+
+concurrency:
+  group: guide-ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+permissions:
+  contents: read
+
+# guide: begin deploy
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    # guide: runner only begin
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: shop
+    # guide: runner only end
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # install safix, sops and age here
+      # guide: runner only begin
+      - name: Install safix from this checkout, and sops and age
+        working-directory: .
+        run: .github/guide-ci/install.sh
+      - name: Make the runner's identity and the shop repository
+        id: identity
+        working-directory: .
+        run: .github/guide-ci/fixture.sh shop
+      # guide: runner only end
+      - name: Load secrets
+        env:
+          SOPS_AGE_KEY: ${{ steps.identity.outputs.key }}
+        run: safix env --scope server --format gha ci
+      # guide: runner only begin
+      - name: Prove the masks precede every value written to GITHUB_ENV
+        env:
+          SOPS_AGE_KEY: ${{ steps.identity.outputs.key }}
+        run: ../.github/guide-ci/verify-gha.sh
+      # guide: runner only end
+      - name: Deploy
+        run: ./deploy.sh
+# guide: end deploy
+
+  # guide: begin drift
+  drift:
+    runs-on: ubuntu-latest
+    # guide: runner only begin
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: shop
+    # guide: runner only end
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # install safix, sops and age here
+      # guide: runner only begin
+      - name: Install safix from this checkout, and sops and age
+        working-directory: .
+        run: .github/guide-ci/install.sh
+      - name: Make the shop repository
+        working-directory: .
+        run: .github/guide-ci/fixture.sh shop
+      # guide: runner only end
+      - run: safix check --json > check.json
+      # guide: runner only begin
+      - name: The report is a passing check/1 document
+        run: jq -e '.schema == "check/1" and .ok == true' check.json
+      # guide: runner only end
+  # guide: end drift

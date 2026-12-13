@@ -152,6 +152,8 @@
         ./modules/flake/checks/portability.nix
         ./modules/flake/checks/process-delivery.nix
         ./modules/flake/checks/secretspec-provider.nix
+        ./modules/flake/checks/secretspec-walk.nix
+        ./modules/flake/checks/guide-ci-blocks.nix
         ./modules/flake/checks/import.nix
         ./modules/flake/checks/readme-snippets.nix
         ./modules/flake/checks/reserved-words.nix
@@ -165,6 +167,7 @@
         ./modules/flake/devshell.nix
         ./modules/flake/fuzz.nix
         ./modules/flake/lib.nix
+        ./modules/flake/release
         ./modules/flake/rust.nix
         ./modules/flake/safix
         ./modules/flake/treefmt.nix

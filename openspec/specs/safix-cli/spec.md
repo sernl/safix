@@ -1545,3 +1545,46 @@ A `safix.toml` at the repository root that is a symbolic link SHALL be refused w
 
 - **WHEN** `safix.toml` at the repository root is a symbolic link to a file outside the repository
 - **THEN** any verb refuses with `safix::storage_path_unwalkable` and nothing the outside file holds appears in the output
+
+### Requirement: A completion's evaluation can be bounded, and nushell's is
+
+`--candidates` SHALL read `SAFIX_COMPLETION_DEADLINE` as a whole number of seconds above zero; with it set, an evaluation still running that long after the run began SHALL be killed and the names it was to yield SHALL NOT be offered or cached. Any other value SHALL set no deadline. The evaluation SHALL stay in the caller's process group. The nushell script SHALL set the variable, to ten unless the operator set it.
+
+#### Scenario: nushell gives the line back from a slow evaluation
+
+- **WHEN** a Tab in an interactive nushell starts an evaluation that would run for a minute, and Ctrl-C is typed
+- **THEN** the evaluation has ended within ten seconds of starting, give or take a loaded machine
+- **AND** within two seconds after it ended, the next line typed runs
+
+#### Scenario: The deadline kills the evaluation
+
+- **WHEN** an evaluation is still running at its deadline
+- **THEN** that process is no longer running when the evaluation returns
+- **AND** the evaluation fails as timed out
+
+#### Scenario: Other shells are unbounded and still interruptible
+
+- **WHEN** a Tab in bash or zsh starts a slow evaluation and Ctrl-C is typed, with `SAFIX_COMPLETION_DEADLINE` unset
+- **THEN** the interrupt ends the evaluation and the line is the operator's again
+
+### Requirement: The repository root is one resolved naming, and one named through a link is refused
+
+The repository root SHALL be the path git reports, which is resolved.
+A root named by `SAFIX_REPO_ROOT` SHALL be refused with `safix::storage_path_unwalkable` when any component of it is a symbolic link, naming the root as given, the link, and the path it resolves to, and SHALL otherwise be taken in its canonical form.
+A `storage_path_unwalkable` refusal SHALL never name an empty component, and SHALL name a path that is absolute or empty, or holds an empty component, whole.
+
+#### Scenario: A repository root named through a link is refused
+
+- **WHEN** `SAFIX_REPO_ROOT` names the repository through a symbolic link, as `/tmp/x` does on macOS where git reports `/private/tmp/x`
+- **THEN** `list`, `get`, `set`, `import --declare` and `check` exit non-zero with `safix::storage_path_unwalkable`, naming the root as given and the path it resolves to, and telling the operator to set `SAFIX_REPO_ROOT` to that path
+- **AND** the working tree, the commit history and the declarations are unchanged
+
+#### Scenario: A working directory named through a link uses the resolved root
+
+- **WHEN** `SAFIX_REPO_ROOT` is unset and the working directory is a symbolic link to a repository's root
+- **THEN** `set`, `list`, `get` and `init` behave as they do from the resolved path, and what they write lands in the repository
+
+#### Scenario: A path that is not relative is named whole
+
+- **WHEN** a path the walk is handed is absolute, or holds an empty component
+- **THEN** the refusal says the whole path is not a relative path of plain names, and names no component to replace

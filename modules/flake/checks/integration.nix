@@ -56,13 +56,12 @@ let
   ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [
     pkgs.bubblewrap
     pkgs.strace
-    # `setsid`, for the picker runs alone.
-    # A picker opens `/dev/tty`, so the run has to be a session leader that has
-    # claimed the test's pseudoterminal as its controlling terminal;
-    # `setsid --ctty` is what does that, and a sandbox has no controlling
-    # terminal to inherit one from.
-    # linux-only in this list because darwin has no `setsid` at all, which is
-    # the same reason the picker's own checks are linux-only.
+    # `setsid`, for the runs that lead a session with no controlling terminal
+    # and for a developer's terminal that would otherwise answer a prompt; see
+    # `session_of_its_own` and `detached` in `crates/safix/tests/harness`.
+    # linux-only in this list because darwin ships no `setsid`, and the tests
+    # that need it are linux-only for that reason. A picker's controlling
+    # terminal comes from the runtime's own session leader and needs none.
     pkgs.util-linux
   ];
 
@@ -89,6 +88,30 @@ let
   stagingEnv = pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isDarwin {
     SAFIX_TEST_DISK_STAGING = "1";
   };
+
+  # A test that runs a generator fragment asks the runtime's own probe whether
+  # the envelope can be applied, and where it cannot it is skipped with a line
+  # beginning "skipped for want of the envelope:" rather than failing — see
+  # `envelope_or_skip` in `crates/safix/tests/harness`. `SAFIX_TEST_REQUIRE_SANDBOX`
+  # turns that skip into a failure, and it is set wherever this file can know
+  # the envelope applies.
+  #
+  # That is linux, and linux alone. Every linux builder this flake is checked on
+  # runs bubblewrap nested in the build sandbox — the workflow lifts Ubuntu's
+  # user-namespace restriction for exactly that — so a skip there is a defect and
+  # fails. On darwin the answer belongs to the machine and not to the platform:
+  # a Mac applies a `sandbox-exec` profile and a rented macOS runner refuses to,
+  # and nothing an evaluation can read tells the two apart. So darwin builds
+  # without the requirement, a Mac runs every test anyway because its probe says
+  # yes, and a runner's skips are counted and named by the suite and by the
+  # workflow rather than passing for coverage.
+  requireEnvelopeEnv = pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+    SAFIX_TEST_REQUIRE_SANDBOX = "1";
+  };
+
+  # Everything the suite's own environment adds, for the whole-suite run and for
+  # every check that runs one test of it.
+  suiteEnv = stagingEnv // requireEnvelopeEnv;
 
   # One check that runs one test of the compiled suite, with something on `PATH`
   # that the rest of the suite has no reason to carry.
@@ -138,7 +161,11 @@ let
           # `op` any check of this repository runs.
           SAFIX_TEST_OP_STUB = "${suite}/libexec/safix-op-stub";
         }
-        // stagingEnv;
+        // suiteEnv;
+        # Which test the check runs, for a caller that has to know without
+        # reading the script: the workflow uses it to find the checks whose one
+        # test a runner without the envelope would skip.
+        passthru.suiteTest = { inherit target filter; };
       }
       ''
         export HOME="$PWD"
@@ -168,11 +195,14 @@ let
             ;;
         esac
 
+        skipped="$(printf '%s\n' "$output" | grep -c 'skipped for want of the envelope:' || true)"
+        echo "${target} ${filter}: $skipped test(s) skipped for want of the envelope"
+
         touch "$out"
       '';
 in
 {
-  inherit backends runOneWith stagingEnv;
+  inherit backends runOneWith suiteEnv;
   inherit (pkgs) keepassxc;
 
   # The ordinary form, with nothing beyond the backends every check carries.

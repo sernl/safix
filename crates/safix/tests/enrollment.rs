@@ -204,7 +204,7 @@ fn enrollment_provisions_generates_wires_and_commits_once() {
     );
     assert_eq!(
         fixture.card_recorded("management-key").trim(),
-        format!("{SERIAL} protected under {pin}"),
+        format!("{SERIAL} protected"),
         "the management key was not generated on the card under the PIN"
     );
     assert!(
@@ -214,16 +214,16 @@ fn enrollment_provisions_generates_wires_and_commits_once() {
 
     // ── every credential travelled a prompt, and no public channel ──
     // The unconditional reading, over every invocation the ceremony made. What
-    // makes it possible is that ykman's credential options are omitted: five
+    // makes it possible is that ykman's credential options are omitted: four
     // prompts answered on a pseudo-terminal, and an argument vector that carries
-    // nothing but the serial and the two published factory constants.
+    // nothing but the serial and the published factory constants.
     refuse_credentials_on_public_channels(&fixture, &[&pin, &puk]);
     assert_eq!(
         fixture.card_recorded("ykman-prompt").lines().count(),
-        5,
-        "the five ykman prompts were not the channel the credentials travelled: \
+        4,
+        "the four ykman prompts were not the channel the credentials travelled: \
          two for the PUK and its confirmation, two for the PIN and its \
-         confirmation, one for the management key's PIN"
+         confirmation"
     );
     let argv = fixture.card_recorded("argv");
     for names_a_credential in ["-n", "--new-pin", "--new-puk", "--pin"] {
@@ -291,14 +291,14 @@ fn enrollment_provisions_generates_wires_and_commits_once() {
     );
 
     assert_ne!(fixture.head(), head, "nothing was committed");
-    let subject = fixture.subject("HEAD~1");
+    let subject = fixture.subject("HEAD");
     assert!(
         subject.contains(&format!(
             "enroll {SERIAL} as a recovery recipient for alice"
         )),
-        "the ceremony's commit is not the one that names it: {subject}"
+        "the ceremony's commit is not the last one: {subject}"
     );
-    let ceremony = fixture.paths_in("HEAD~1");
+    let ceremony = fixture.paths_in("HEAD");
     assert_eq!(
         ceremony,
         vec![".sops.yaml".to_owned(), "safix/users/alice.nix".to_owned()],
@@ -326,16 +326,40 @@ fn enrollment_provisions_generates_wires_and_commits_once() {
         fixture.status()
     );
 
-    // ── the credentials' custody ──
+    // ── custody before the card ──
+    // Declared, held pending, updated after the PUK, marked current, the slot
+    // noted before the plugin runs and the note cleared once the identity is
+    // appended: six commits, all before the ceremony's own, so each change to
+    // the card came after custody held what it was changed to.
     assert_eq!(
-        fixture.subject("HEAD"),
-        format!("chore(safix): store the PIV access for {SERIAL} in alice's custody"),
-        "the credentials were not stored through the ordinary write path"
+        [
+            fixture.subject("HEAD~6"),
+            fixture.subject("HEAD~5"),
+            fixture.subject("HEAD~4"),
+            fixture.subject("HEAD~3"),
+            fixture.subject("HEAD~2"),
+            fixture.subject("HEAD~1"),
+        ],
+        [
+            format!("feat(safix): declare custody of {SERIAL}'s PIV access for alice"),
+            format!("chore(safix): hold the PIV access for {SERIAL} before the card takes it"),
+            format!("chore(safix): record that {SERIAL} took its new PUK"),
+            format!("chore(safix): store the PIV access for {SERIAL} in alice's custody"),
+            format!("chore(safix): note that {SERIAL} is generating in retired slot 1"),
+            format!("chore(safix): record that {SERIAL}'s identity is in the identity file"),
+        ],
+        "custody was not written before each change to the card"
     );
-    let stored = fixture.value(ALICE_FILE, &custody::secret_name(SERIAL));
+    let name = custody::secret_name(SERIAL);
+    let pending = fixture.git(&["show", &format!("HEAD~3:{ALICE_FILE}")]);
+    assert!(
+        pending.contains(&name),
+        "the pending record is not in the commit that precedes the card"
+    );
+    let stored = fixture.value(ALICE_FILE, &name);
     assert_eq!(
         stored,
-        format!("PIN={pin}\nPUK={puk}"),
+        format!("PIN={pin}\nPUK={puk}\nSTATE=current\nAPPLIED=puk pin"),
         "the stored credentials are not the ones that were set"
     );
 
@@ -358,15 +382,17 @@ fn enrollment_provisions_generates_wires_and_commits_once() {
 /// A second card is a second enrollment, and neither knows about the other.
 #[test]
 fn a_backup_card_sits_beside_the_first_and_changes_nothing_about_it() {
-    let fixture = Fixture::new();
+    let mut fixture = Fixture::new();
     fixture.seed_declarations();
+    fixture.seed_card_custody(SERIAL);
+    fixture.seed_card_custody(BACKUP);
     fixture
         .set("alice", "mail-password", "before-the-cards")
         .expect_success("giving alice something to hold");
 
     let first = card_env(&fixture, SERIAL, CARD);
     fixture.run_on_terminal(
-        &["enroll", "alice", "--serial", SERIAL, "--no-store-pin"],
+        &["enroll", "alice", "--serial", SERIAL],
         "",
         &as_pairs(&first),
     );
@@ -375,7 +401,7 @@ fn a_backup_card_sits_beside_the_first_and_changes_nothing_about_it() {
 
     let second = card_env(&fixture, &format!("{SERIAL} {BACKUP}"), BACKUP_CARD);
     fixture.run_on_terminal(
-        &["enroll", "alice", "--serial", BACKUP, "--no-store-pin"],
+        &["enroll", "alice", "--serial", BACKUP],
         "",
         &as_pairs(&second),
     );
@@ -590,13 +616,20 @@ fn a_person_with_no_custody_record_is_refused_before_the_recipient_is_wired() {
     refused.says("safix adduser bob");
     assert_eq!(fixture.head(), head, "the refusal committed something");
 
-    // The identity was generated and appended before the record was reached,
-    // which is what the refusal's own wording says: the card is enrolled and the
-    // recipient is the operator's to add. Nothing was taken back out.
-    assert!(
-        fixture.card_identity().contains("AGE-PLUGIN-YUBIKEY-1"),
-        "the refusal discarded an identity that exists on the card"
+    // Refused before the card: the record is read in the checks that precede
+    // any change, so nothing was provisioned and nothing was generated.
+    assert_eq!(
+        fixture.card_identity(),
+        "",
+        "an identity was generated for a person with no record to wire it into"
     );
+    for untouched in ["pin", "puk", "management-key", "pin-attempt"] {
+        assert_eq!(
+            fixture.card_recorded(untouched),
+            "",
+            "the card was changed before the record was found missing: {untouched}"
+        );
+    }
 }
 
 /// A PIN the card refuses costs one retry and not three.
@@ -606,19 +639,28 @@ fn a_rejected_pin_aborts_after_one_attempt() {
     fixture.seed_declarations();
     let head = fixture.head();
 
-    // The stub is told to expect a PIN safix cannot have generated, so its second
-    // prompt is what the wrapper meets. A run that answered every prompt would
-    // record three attempts and block the card.
+    // A card somebody else provisioned, whose PIN the operator mistypes. Plugin
+    // 0.5.1 ends on a refused PIN rather than asking again, and the run maps
+    // that ending to its own code. The graphical reporter is selected because
+    // that is where a code is rendered.
     let mut wrong = card_env(&fixture, SERIAL, CARD);
+    wrong.push(("SAFIX_CARD_STUB_STATE".to_owned(), "provisioned".to_owned()));
     wrong.push((
         "SAFIX_CARD_STUB_EXPECTED_PIN".to_owned(),
-        "000000".to_owned(),
+        "87654321".to_owned(),
     ));
-    wrong.retain(|(name, _)| name != "SAFIX_CARD_STUB_ACCEPTS_ANY");
+    wrong.push(("SAFIX_ERROR_FORMAT".to_owned(), String::new()));
 
-    let refused = fixture.run_on_terminal(&["enroll", "alice"], "", &as_pairs(&wrong));
-    refused.says("refused the PIN");
-    refused.says("One attempt, deliberately");
+    let refused = fixture.run_on_terminal(
+        &["enroll", "alice", "--no-store-pin"],
+        "000000\n",
+        &as_pairs(&wrong),
+    );
+    assert_eq!(
+        refused.refusal_code(),
+        "card_pin_rejected",
+        "the plugin's refusal of the PIN was not recognised"
+    );
     assert_eq!(
         fixture.card_recorded("pin-attempt").lines().count(),
         1,
@@ -805,6 +847,7 @@ fn the_proof_opens_a_file_with_the_isolated_source_alone() {
 fn clan_and_the_hook_receive_the_enrollment_after_it_is_committed() {
     let mut fixture = Fixture::new();
     fixture.seed_declarations();
+    fixture.seed_card_custody(SERIAL);
     let repository = fixture.repo.clone();
     fixture.clan_flake_is(&repository);
     fixture.set_enroll_hook(Some(
@@ -815,11 +858,7 @@ fn clan_and_the_hook_receive_the_enrollment_after_it_is_committed() {
     let mut environment = card_env(&fixture, SERIAL, CARD);
     environment.extend(fixture.clan_env());
 
-    let run = fixture.run_on_terminal(
-        &["enroll", "alice", "--no-store-pin"],
-        "",
-        &as_pairs(&environment),
-    );
+    let run = fixture.run_on_terminal(&["enroll", "alice"], "", &as_pairs(&environment));
     assert_eq!(run.code, Some(1), "the proof passed with no card present");
 
     let registered = fixture.clan_recorded("argv");
@@ -858,16 +897,31 @@ fn clan_and_the_hook_receive_the_enrollment_after_it_is_committed() {
 /// A hookless run succeeds at that step, having done less, and says so.
 #[test]
 fn a_run_with_no_hook_and_no_clan_says_what_it_did_not_do() {
-    let fixture = Fixture::new();
+    let mut fixture = Fixture::new();
     fixture.seed_declarations();
+    fixture.seed_card_custody(SERIAL);
     let environment = card_env(&fixture, SERIAL, CARD);
-    let run = fixture.run_on_terminal(
-        &["enroll", "alice", "--no-store-pin"],
-        "",
-        &as_pairs(&environment),
-    );
+    let run = fixture.run_on_terminal(&["enroll", "alice"], "", &as_pairs(&environment));
     run.says("no clan is declared, so nothing was registered with one");
     run.says("flake.safix.enrollHook is unset, so nothing further ran");
+}
+
+/// A flake that does not declare `enrollHook` at all enrolls as one that sets
+/// it to null, which is what a plain flake written from the tutorial is.
+///
+/// Drill: reading the hook as `safix.enrollHook` directly again, without the
+/// parent and `or null`, turns this red with `enroll_hook_unreadable`.
+#[test]
+fn a_flake_without_an_enroll_hook_enrolls_as_one_with_it_unset() {
+    let mut fixture = Fixture::new();
+    fixture.seed_declarations();
+    fixture.seed_card_custody(SERIAL);
+    std::fs::remove_file(fixture.work.join("enroll-hook.json")).unwrap();
+    let environment = card_env(&fixture, SERIAL, CARD);
+    let run = fixture.run_on_terminal(&["enroll", "alice"], "", &as_pairs(&environment));
+    assert_eq!(run.code, Some(1), "{}", run.combined());
+    run.says("flake.safix.enrollHook is unset, so nothing further ran");
+    assert!(fixture.read("safix/users/alice.nix").contains(CARD));
 }
 
 /// The credentials reach a store on standard input, round-trip, and never argv.
@@ -939,8 +993,9 @@ fn the_mirrored_credentials_travel_standard_input_and_round_trip() {
 /// value nobody chose.
 #[test]
 fn a_ykman_drive_that_asks_past_its_bound_stops_the_run() {
-    let fixture = Fixture::new();
+    let mut fixture = Fixture::new();
     fixture.seed_declarations();
+    fixture.seed_card_custody(SERIAL);
     let head = fixture.head();
 
     let mut environment = card_env(&fixture, SERIAL, CARD);
@@ -953,7 +1008,7 @@ fn a_ykman_drive_that_asks_past_its_bound_stops_the_run() {
     refused.says("refused the PIN");
     refused.says("One attempt, deliberately");
 
-    // Three prompts answered, not four: the new PUK, its confirmation, and then
+    // Two prompts answered, not three: the new PUK, its confirmation, and then
     // nothing for the one the stub added.
     assert_eq!(
         fixture.card_recorded("ykman-prompt").lines().count(),
@@ -965,7 +1020,21 @@ fn a_ykman_drive_that_asks_past_its_bound_stops_the_run() {
         "",
         "the run went on to the next drive after a drive that asked too much"
     );
-    assert_eq!(fixture.head(), head, "the aborted run committed something");
+    // Custody already held what the card was being given: the declaration and
+    // the pending record, and nothing past them.
+    assert_eq!(
+        fixture
+            .git(&["rev-list", "--count", &format!("{head}..HEAD")])
+            .trim(),
+        "2",
+        "the aborted run committed something besides custody's pending record"
+    );
+    assert!(
+        fixture
+            .value(ALICE_FILE, &custody::secret_name(SERIAL))
+            .contains("STATE=pending"),
+        "the aborted run left no pending record"
+    );
     assert!(
         !fixture.read("safix/users/alice.nix").contains(CARD),
         "the aborted run still wired a recipient"
@@ -993,8 +1062,8 @@ fn a_card_tool_slow_to_restore_its_terminal_is_not_judged_to_have_asked_again() 
     assert_eq!(run.code, Some(1), "an outstanding proof is not a success");
     assert_eq!(
         fixture.card_recorded("ykman-prompt").lines().count(),
-        5,
-        "the five ykman prompts were not each answered exactly once"
+        4,
+        "the four ykman prompts were not each answered exactly once"
     );
     assert_eq!(
         fixture.card_recorded("pin-attempt").lines().count(),
@@ -1032,8 +1101,8 @@ fn a_run_leading_its_own_session_drives_every_card_tool_to_the_end() {
     );
     assert_eq!(
         fixture.card_recorded("ykman-prompt").lines().count(),
-        5,
-        "the five ykman prompts were not each answered exactly once"
+        4,
+        "the four ykman prompts were not each answered exactly once"
     );
     assert_eq!(
         fixture.card_recorded("pin-attempt").lines().count(),
@@ -1071,8 +1140,8 @@ fn answered_through_the_wrapper(fixture: &Fixture, run: &Run) {
     let prompts = fixture.card_recorded("ykman-prompt");
     assert_eq!(
         prompts.lines().count(),
-        5,
-        "the five ykman prompts were not each answered exactly once\n{prompts}"
+        4,
+        "the four ykman prompts were not each answered exactly once\n{prompts}"
     );
     let attempts = fixture.card_recorded("pin-attempt");
     assert_eq!(
@@ -1162,6 +1231,423 @@ fn the_card_session_leader_runs_nothing_without_a_terminal() {
     );
 }
 
+/// The card as the stub keeps it: `pin=` and `puk=` once changed,
+/// `key-protected`, and `slot-<n>` per occupied retired slot.
+fn card_state(fixture: &Fixture) -> String {
+    fixture.card_recorded(&format!("card-{SERIAL}"))
+}
+
+/// The value after `prefix` on the first line that starts with it.
+fn line_of<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
+    text.lines().find_map(|line| line.strip_prefix(prefix))
+}
+
+/// Nothing about the card's access changed and nothing was generated on it.
+fn card_untouched(fixture: &Fixture, why: &str) {
+    for untouched in ["pin", "puk", "management-key", "pin-attempt"] {
+        assert_eq!(
+            fixture.card_recorded(untouched),
+            "",
+            "{why}: the card's {untouched} was reached"
+        );
+    }
+    assert_eq!(
+        fixture.card_identity(),
+        "",
+        "{why}: an identity was appended"
+    );
+}
+
+/// Every check that can be made without changing the card refuses before the
+/// card is changed, each under its own code.
+///
+/// Drill: moving `identity::require_supported` after `ykman.apply` in the run
+/// turns the plugin case red, the card's PIN changed under a plugin that
+/// cannot record its identity.
+#[test]
+fn every_check_before_the_card_refuses_with_its_own_code_and_changes_nothing() {
+    let mut fixture = Fixture::new();
+    fixture.seed_declarations();
+    fixture.seed_card_custody(SERIAL);
+    let head = fixture.head();
+    let base = card_env(&fixture, SERIAL, CARD);
+    let with = |name: &str, value: &str| {
+        let mut environment = base.clone();
+        environment.push((name.to_owned(), value.to_owned()));
+        environment
+    };
+    let mut codes = Vec::new();
+
+    codes.push(refusal_code(
+        &fixture,
+        &["enroll", "alice", "--pin-policy", "sometimes"],
+        &as_pairs(&base),
+    ));
+    card_untouched(&fixture, "an invalid policy");
+
+    let later = with("SAFIX_CARD_STUB_PLUGIN_VERSION", "0.6.0");
+    fixture
+        .run_on_terminal(&["enroll", "alice"], "", &as_pairs(&later))
+        .says("reported version 0.6.0");
+    codes.push(refusal_code(
+        &fixture,
+        &["enroll", "alice"],
+        &as_pairs(&later),
+    ));
+    card_untouched(&fixture, "an unsupported plugin");
+
+    std::fs::create_dir_all(fixture.card_spool()).unwrap();
+    std::fs::write(
+        fixture.card_spool().join(format!("card-{SERIAL}")),
+        "slot-3\n",
+    )
+    .unwrap();
+    codes.push(refusal_code(
+        &fixture,
+        &["enroll", "alice", "--slot", "3"],
+        &as_pairs(&base),
+    ));
+    card_untouched(&fixture, "an occupied slot");
+    std::fs::remove_file(fixture.card_spool().join(format!("card-{SERIAL}"))).unwrap();
+
+    codes.push(refusal_code(
+        &fixture,
+        &["enroll", "alice", "--no-store-pin"],
+        &as_pairs(&base),
+    ));
+    card_untouched(&fixture, "custody declined");
+
+    // A hook that is declared and does not evaluate is still refused.
+    std::fs::write(
+        fixture.work.join("enroll-hook.json"),
+        "!attribute 'missing' in selection path",
+    )
+    .unwrap();
+    codes.push(refusal_code(
+        &fixture,
+        &["enroll", "alice"],
+        &as_pairs(&base),
+    ));
+    card_untouched(&fixture, "an unreadable hook");
+
+    assert_eq!(
+        codes,
+        vec![
+            "card_option_invalid",
+            "plugin_unsupported",
+            "card_slot_occupied",
+            "card_custody_declined",
+            "enroll_hook_unreadable",
+        ],
+        "a check before the card did not refuse under its own code"
+    );
+    assert_eq!(
+        fixture.head(),
+        head,
+        "a refusal before the card committed something"
+    );
+}
+
+/// A card already enrolled for the person is refused before anything is
+/// generated, and the refusal names the commands that repeat only the proof.
+///
+/// Drill: dropping the anchor check from the run's checks turns this red, a
+/// second identity generated on the card and appended for the same serial.
+#[test]
+fn a_card_already_enrolled_is_refused_and_told_how_to_repeat_the_proof() {
+    let mut fixture = Fixture::new();
+    fixture.seed_declarations();
+    fixture.seed_card_custody(SERIAL);
+    fixture
+        .set("alice", "mail-password", "before-the-card")
+        .expect_success("giving alice something to hold");
+    let environment = card_env(&fixture, SERIAL, CARD);
+    fixture.run_on_terminal(&["enroll", "alice"], "", &as_pairs(&environment));
+    let head = fixture.head();
+    let identity = fixture.card_identity();
+
+    let again = fixture.run_on_terminal(&["enroll", "alice"], "", &as_pairs(&environment));
+    again.says(&format!("{SERIAL} is already enrolled for alice"));
+    again.says("SOPS_AGE_KEY_FILE=card-only.txt sops -d");
+    again.says(&format!(
+        "AGE-PLUGIN-YUBIKEY-1{}",
+        SERIAL.trim_start_matches('0')
+    ));
+    assert_eq!(
+        refusal_code(&fixture, &["enroll", "alice"], &as_pairs(&environment)),
+        "card_already_enrolled"
+    );
+    assert_eq!(
+        fixture.head(),
+        head,
+        "the refused re-run committed something"
+    );
+    assert_eq!(
+        fixture.card_identity(),
+        identity,
+        "the re-run appended an identity"
+    );
+    assert_eq!(
+        fixture.card_recorded("pin-attempt").lines().count(),
+        1,
+        "the re-run reached the generator"
+    );
+
+    // `--slot` is how a second identity on the same card is asked for, and it
+    // takes its PIN from custody rather than asking.
+    let mut additional = card_env(&fixture, SERIAL, BACKUP_CARD);
+    additional.retain(|(name, _)| name != "SAFIX_CARD_STUB_RECIPIENT");
+    additional.push((
+        "SAFIX_CARD_STUB_RECIPIENT".to_owned(),
+        BACKUP_CARD.to_owned(),
+    ));
+    let run = fixture.run_on_terminal(
+        &["enroll", "alice", "--slot", "2"],
+        "",
+        &as_pairs(&additional),
+    );
+    assert_eq!(run.code, Some(1), "{}", run.combined());
+    assert!(
+        fixture.read("safix/users/alice.nix").contains(&format!(
+            "\"yubikey-{SERIAL}-slot-2\".key = \"{BACKUP_CARD}\";"
+        )),
+        "the additional identity was not declared beside the first"
+    );
+    assert_eq!(fixture.card_recorded("pin").lines().count(), 1);
+}
+
+/// A run killed after each change the card takes leaves custody holding what
+/// the card holds, and the next run finishes from that record without
+/// generating again.
+///
+/// Drill: making `plan_custody` generate new credentials whatever the record
+/// says turns this red at `change-puk`: the resumed run holds a PUK the card
+/// never took. Dropping the note written before the plugin runs turns it red
+/// at `generate`: the resumed run generates a second key in slot 2.
+#[test]
+fn a_run_killed_after_each_card_change_is_finished_from_custody() {
+    for step in [
+        "change-management-key",
+        "change-puk",
+        "change-pin",
+        "generate",
+    ] {
+        let mut fixture = Fixture::new();
+        fixture.seed_declarations();
+        fixture.seed_card_custody(SERIAL);
+        fixture
+            .set("alice", "mail-password", "before-the-card")
+            .expect_success("giving alice something to hold");
+        let name = custody::secret_name(SERIAL);
+
+        let mut killed = card_env(&fixture, SERIAL, CARD);
+        killed.push(("SAFIX_CARD_STUB_DIE_AFTER".to_owned(), step.to_owned()));
+        let run = fixture.run_on_terminal(&["enroll", "alice"], "", &as_pairs(&killed));
+        assert_ne!(run.code, Some(0), "{step}: the killed run reported success");
+
+        let held = fixture.value(ALICE_FILE, &name);
+        let held_pin = line_of(&held, "PIN=").unwrap().to_owned();
+        let held_puk = line_of(&held, "PUK=").unwrap().to_owned();
+        let card = card_state(&fixture);
+        for (key, value) in [("pin=", &held_pin), ("puk=", &held_puk)] {
+            if let Some(on_card) = line_of(&card, key) {
+                assert_eq!(
+                    on_card, value,
+                    "{step}: the card holds a {key} custody does not"
+                );
+            }
+        }
+        let expected = if step == "generate" {
+            "STATE=current\nAPPLIED=puk pin\nGENERATING=1"
+        } else {
+            "STATE=pending"
+        };
+        assert!(held.contains(expected), "{step}: the record is {held:?}");
+
+        let environment = card_env(&fixture, SERIAL, CARD);
+        let resumed = fixture.run_on_terminal(&["enroll", "alice"], "", &as_pairs(&environment));
+        assert_eq!(
+            resumed.code,
+            Some(1),
+            "{step}: the resumed run did not reach the outstanding proof\n{}",
+            resumed.combined()
+        );
+        let after = fixture.value(ALICE_FILE, &name);
+        assert_eq!(
+            line_of(&after, "PIN="),
+            Some(held_pin.as_str()),
+            "{step}: a new PIN was generated"
+        );
+        assert_eq!(
+            line_of(&after, "PUK="),
+            Some(held_puk.as_str()),
+            "{step}: a new PUK was generated"
+        );
+        assert!(after.contains("STATE=current"), "{step}: {after:?}");
+        let card = card_state(&fixture);
+        assert_eq!(line_of(&card, "pin="), Some(held_pin.as_str()), "{step}");
+        assert_eq!(line_of(&card, "puk="), Some(held_puk.as_str()), "{step}");
+        for (drive, times) in [("pin", 1), ("puk", 1), ("management-key", 1)] {
+            assert_eq!(
+                fixture.card_recorded(drive).lines().count(),
+                times,
+                "{step}: the {drive} drive ran again"
+            );
+        }
+        assert_eq!(
+            fixture.card_recorded("pin-attempt").lines().last(),
+            Some(held_pin.as_str()),
+            "{step}: the generator was not answered with the PIN custody holds"
+        );
+        assert!(
+            fixture.read("safix/users/alice.nix").contains(CARD),
+            "{step}: the resumed run did not wire the card"
+        );
+        if step == "generate" {
+            // The key the killed run generated is read back from its slot.
+            assert!(
+                card.contains("slot-1") && !card.contains("slot-2"),
+                "{step}: {card}"
+            );
+            assert_eq!(
+                fixture.card_recorded("identity-read").trim(),
+                format!("{SERIAL} 1"),
+                "{step}"
+            );
+            assert_eq!(
+                fixture.card_recorded("pin-attempt").lines().count(),
+                1,
+                "{step}: the generator ran again"
+            );
+            assert!(!after.contains("GENERATING="), "{step}: {after:?}");
+            assert!(
+                std::fs::read_to_string(fixture.card_identity_file())
+                    .unwrap()
+                    .contains(&format!("Serial: {SERIAL}, Slot: 1")),
+                "{step}: the recovered identity is not in the identity file"
+            );
+        }
+    }
+}
+
+/// A card that reports no default is never given a guessed credential: its PIN
+/// comes from custody when custody holds one, and otherwise from one prompt.
+///
+/// Drill: deriving the steps from the management key line alone, as the probe
+/// before this did, turns the first case red: the factory PIN and PUK are
+/// submitted to a card that reports neither.
+#[test]
+fn a_card_reporting_no_defaults_is_never_given_a_guessed_credential() {
+    // Firmware before 5.3 reports no defaults, and custody holds nothing.
+    let fixture = Fixture::new();
+    fixture.seed_declarations();
+    let mut legacy = card_env(&fixture, SERIAL, CARD);
+    legacy.push(("SAFIX_CARD_STUB_STATE".to_owned(), "legacy".to_owned()));
+    legacy.push((
+        "SAFIX_CARD_STUB_EXPECTED_PIN".to_owned(),
+        "87654321".to_owned(),
+    ));
+    let run = fixture.run_on_terminal(&["enroll", "alice"], "87654321\n", &as_pairs(&legacy));
+    assert_eq!(run.code, Some(1), "{}", run.combined());
+    run.says("is already provisioned, so nothing about its access is changed");
+    for untouched in ["pin", "puk", "management-key"] {
+        assert_eq!(
+            fixture.card_recorded(untouched),
+            "",
+            "{untouched} was changed"
+        );
+    }
+    assert_eq!(fixture.card_recorded("pin-attempt").trim(), "87654321");
+
+    // A card provisioned by an earlier release, whose record carries no state:
+    // the PIN is custody's, and nothing is asked.
+    let mut fixture = Fixture::new();
+    fixture.seed_declarations();
+    fixture.seed_card_custody(SERIAL);
+    fixture
+        .set(
+            "alice",
+            &custody::secret_name(SERIAL),
+            "PIN=11112222\nPUK=33334444",
+        )
+        .expect_success("an earlier release's record");
+    let mut provisioned = card_env(&fixture, SERIAL, CARD);
+    provisioned.push(("SAFIX_CARD_STUB_STATE".to_owned(), "provisioned".to_owned()));
+    provisioned.push((
+        "SAFIX_CARD_STUB_EXPECTED_PIN".to_owned(),
+        "11112222".to_owned(),
+    ));
+    let run = fixture.run_on_terminal(&["enroll", "alice"], "", &as_pairs(&provisioned));
+    assert_eq!(run.code, Some(1), "{}", run.combined());
+    run.says("the PIN is the one alice's custody holds");
+    for untouched in ["pin", "puk", "management-key"] {
+        assert_eq!(
+            fixture.card_recorded(untouched),
+            "",
+            "{untouched} was changed"
+        );
+    }
+    assert_eq!(fixture.card_recorded("pin-attempt").trim(), "11112222");
+}
+
+/// A block a stopped run appended but never wired is used, not doubled.
+///
+/// Drill: dropping `reuse` from the run's checks turns this red, the generator
+/// reached for a card whose identity is already in the file.
+#[test]
+fn an_identity_appended_but_never_wired_is_used_rather_than_generated_again() {
+    let mut fixture = Fixture::new();
+    fixture.seed_declarations();
+    fixture.seed_card_custody(SERIAL);
+    fixture
+        .set(
+            "alice",
+            &custody::secret_name(SERIAL),
+            "PIN=11112222\nPUK=33334444\nSTATE=current\nAPPLIED=puk pin",
+        )
+        .expect_success("a current record");
+    std::fs::create_dir_all(fixture.card_spool()).unwrap();
+    std::fs::write(
+        fixture.card_spool().join(format!("card-{SERIAL}")),
+        "pin=11112222\npuk=33334444\nkey-protected\nslot-1\n",
+    )
+    .unwrap();
+    std::fs::write(
+        fixture.card_identity_file(),
+        format!(
+            "#       Serial: {SERIAL}, Slot: 1\n#         Name: safix alice {SERIAL}\n\
+             #      Created: Mon, 17 Aug 2026 00:00:00 +0000\n#   PIN policy: once\n\
+             # Touch policy: cached\n#    Recipient: {CARD}\nAGE-PLUGIN-YUBIKEY-1{}\n",
+            SERIAL.trim_start_matches('0')
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(
+        fixture.card_identity_file(),
+        std::os::unix::fs::PermissionsExt::from_mode(0o600),
+    )
+    .unwrap();
+
+    let environment = card_env(&fixture, SERIAL, CARD);
+    let run = fixture.run_on_terminal(&["enroll", "alice"], "", &as_pairs(&environment));
+    assert_eq!(run.code, Some(1), "{}", run.combined());
+    run.says("It is used rather than a second one generated");
+    assert_eq!(
+        fixture.card_recorded("pin-attempt"),
+        "",
+        "the generator ran"
+    );
+    assert_eq!(
+        fixture
+            .card_identity()
+            .matches("AGE-PLUGIN-YUBIKEY-1")
+            .count(),
+        1,
+        "the block was appended twice"
+    );
+    assert!(fixture.read("safix/users/alice.nix").contains(CARD));
+}
+
 /// The graphical code of one refusal, which is where a code is rendered.
 ///
 /// The harness sets the plain reporter for every run; emptying that variable
@@ -1172,4 +1658,126 @@ fn refusal_code(fixture: &Fixture, arguments: &[&str], extra: &[(&str, &str)]) -
     fixture
         .run_on_terminal(arguments, "", &with_graphical)
         .refusal_code()
+}
+
+/// A card whose PIN custody does not hold keeps its generation note in the
+/// state directory: mode 0600, the serial and the slot and nothing else, and a
+/// run killed after the key was made is finished from it by reading the slot
+/// back rather than generating again.
+///
+/// Drill: writing no local note for such a card turns this red at the note's
+/// path, and the resumed run generates a second key in slot 2.
+#[test]
+fn a_card_without_custody_keeps_its_generation_note_in_the_state_directory() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let fixture = Fixture::new();
+    fixture.seed_declarations();
+    let mut environment = card_env(&fixture, SERIAL, CARD);
+    environment.push(("SAFIX_CARD_STUB_STATE".to_owned(), "provisioned".to_owned()));
+    environment.push((
+        "SAFIX_CARD_STUB_EXPECTED_PIN".to_owned(),
+        "87654321".to_owned(),
+    ));
+    let mut killed = environment.clone();
+    killed.push((
+        "SAFIX_CARD_STUB_DIE_AFTER".to_owned(),
+        "generate".to_owned(),
+    ));
+
+    let run = fixture.run_on_terminal(
+        &["enroll", "alice", "--no-store-pin"],
+        "87654321\n",
+        &as_pairs(&killed),
+    );
+    assert_ne!(run.code, Some(0), "the killed run reported success");
+    let path = fixture.work.join(".local/state/safix/enroll").join(SERIAL);
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        format!("SERIAL={SERIAL}\nSLOT=1\n")
+    );
+    assert_eq!(
+        std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+
+    let resumed = fixture.run_on_terminal(
+        &["enroll", "alice", "--no-store-pin"],
+        "87654321\n",
+        &as_pairs(&environment),
+    );
+    assert_eq!(resumed.code, Some(1), "{}", resumed.combined());
+    resumed.says("Reading its identity from the card rather than generating another");
+    assert_eq!(
+        fixture.card_recorded("identity-read").trim(),
+        format!("{SERIAL} 1")
+    );
+    assert_eq!(fixture.card_recorded("pin-attempt").lines().count(), 1);
+    assert!(!card_state(&fixture).contains("slot-2"));
+    assert!(!path.exists(), "the note outlived the append");
+    assert!(fixture.read("safix/users/alice.nix").contains(CARD));
+}
+
+/// A key the card holds without a certificate is generated over only when a
+/// stopped run noted its slot; any other such key is left alone, and a named
+/// slot holding one is refused before the card changes.
+///
+/// Drill: dropping the key probe from slot choice turns this red: the run
+/// generates over the foreign key in slot 1.
+#[test]
+fn a_key_without_its_certificate_is_replaced_only_when_a_run_noted_it() {
+    // A run killed between the key and its certificate.
+    let mut fixture = Fixture::new();
+    fixture.seed_declarations();
+    fixture.seed_card_custody(SERIAL);
+    let name = custody::secret_name(SERIAL);
+    let environment = card_env(&fixture, SERIAL, CARD);
+    let mut killed = environment.clone();
+    killed.push((
+        "SAFIX_CARD_STUB_DIE_AFTER".to_owned(),
+        "generate-key".to_owned(),
+    ));
+    let run = fixture.run_on_terminal(&["enroll", "alice"], "", &as_pairs(&killed));
+    assert_ne!(run.code, Some(0));
+    let card = card_state(&fixture);
+    assert!(card.contains("key-1") && !card.contains("slot-1"), "{card}");
+    assert!(fixture.value(ALICE_FILE, &name).contains("GENERATING=1"));
+
+    let resumed = fixture.run_on_terminal(&["enroll", "alice"], "", &as_pairs(&environment));
+    assert_eq!(resumed.code, Some(1), "{}", resumed.combined());
+    resumed.says("was noted by a run that stopped before the card held its certificate");
+    let card = card_state(&fixture);
+    assert!(
+        card.contains("slot-1") && !card.contains("slot-2"),
+        "{card}"
+    );
+    assert!(!fixture.value(ALICE_FILE, &name).contains("GENERATING="));
+
+    // A key nobody noted: refused when named, skipped when not.
+    let mut fixture = Fixture::new();
+    fixture.seed_declarations();
+    fixture.seed_card_custody(SERIAL);
+    let environment = card_env(&fixture, SERIAL, CARD);
+    std::fs::create_dir_all(fixture.card_spool()).unwrap();
+    std::fs::write(
+        fixture.card_spool().join(format!("card-{SERIAL}")),
+        "key-1\n",
+    )
+    .unwrap();
+    let mut graphical = as_pairs(&environment);
+    graphical.push(("SAFIX_ERROR_FORMAT", ""));
+    let refused = fixture.run_on_terminal(&["enroll", "alice", "--slot", "1"], "", &graphical);
+    assert_eq!(refused.refusal_code(), "card_slot_holds_key");
+    refused.says("piv keys delete 82 -P <PIN>");
+    card_untouched(&fixture, "a named slot holding a key");
+    assert_eq!(card_state(&fixture), "key-1\n");
+
+    let run = fixture.run_on_terminal(&["enroll", "alice"], "", &as_pairs(&environment));
+    assert_eq!(run.code, Some(1), "{}", run.combined());
+    run.says("retired slot 1 on 12345678 holds a key with no certificate, which is left alone");
+    let card = card_state(&fixture);
+    assert!(
+        card.contains("key-1") && card.contains("slot-2") && !card.contains("slot-1"),
+        "{card}"
+    );
 }

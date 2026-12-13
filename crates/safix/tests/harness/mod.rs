@@ -251,6 +251,102 @@ fn located(variable: &str, built: &str) -> String {
     std::env::var(variable).unwrap_or_else(|_| built.to_owned())
 }
 
+/// The line a test prints, and appends to `SAFIX_TEST_SKIP_LOG`, when it did not
+/// run because the generator envelope cannot be applied here.
+///
+/// A fixed prefix so that a check, a workflow and a person can count the lines
+/// rather than trust a green result line that says nothing about them.
+pub const ENVELOPE_SKIP: &str = "skipped for want of the envelope:";
+
+/// Whether the generator envelope can be applied on this machine, as the
+/// runtime's own probe answers it.
+///
+/// Asked through the built binary: a throwaway fixture declares one script
+/// generator and `safix generate` runs it, so the question is put to
+/// `Envelope::probe` exactly as an operator's run puts it, with nothing in this
+/// file deciding the answer by platform or by environment. A run that mints is
+/// a yes; a refusal coded `sandbox_unavailable` is a no; any other outcome is a
+/// defect and fails the test that asked, rather than being read as either.
+///
+/// Asked once per test binary, because availability is a property of the
+/// machine and not of the test. The defect is kept as the answer rather than
+/// raised inside the initialiser, so every test that asks fails with the
+/// probe's own command output instead of the first one doing so and every
+/// later one reading a poisoned cell.
+pub fn envelope_applies() -> bool {
+    static APPLIES: std::sync::LazyLock<Result<bool, String>> = std::sync::LazyLock::new(|| {
+        let mut fixture = Fixture::new();
+        fixture.make_sops_file(ALICE_FILE, &["api-token"]);
+        fixture.seed_generator(
+            "envelope-probe",
+            ALICE_FILE,
+            &[],
+            &json!({
+                "dependencies": [], "description": null,
+                "files": {}, "prompts": {}, "share": false, "network": false,
+                "runtimeInputs": ["coreutils"],
+                "script": "printf 'probed' > \"$out/envelope-probe\"",
+                "validation": null,
+            }),
+        );
+        let run = fixture.run_graphical(&["generate", "alice", "envelope-probe"]);
+        if run.succeeded() {
+            return Ok(true);
+        }
+        if run.refusal_code() == "sandbox_unavailable" {
+            return Ok(false);
+        }
+        Err(format!(
+            "`safix generate alice envelope-probe` exited {:?}, which is neither a \
+             mint nor the refusal sandbox_unavailable\n{}",
+            run.code,
+            run.combined()
+        ))
+    });
+    match &*APPLIES {
+        Ok(applies) => *applies,
+        Err(defect) => {
+            panic!("the envelope probe's run failed for a reason other than the envelope: {defect}")
+        }
+    }
+}
+
+/// Whether the calling test may go on to run a generator fragment.
+///
+/// Yes wherever [`envelope_applies`]. Where it does not, the test is skipped
+/// with a record: [`ENVELOPE_SKIP`] and the test's name, on standard error
+/// past libtest's capture and appended to the file `SAFIX_TEST_SKIP_LOG` names,
+/// so the run that carried it can count it. `SAFIX_TEST_REQUIRE_SANDBOX` turns
+/// the skip into a failure, and every check whose builder is known to apply the
+/// envelope sets it, so a skip there cannot pass for coverage.
+pub fn envelope_or_skip() -> bool {
+    if envelope_applies() {
+        return true;
+    }
+    let thread = std::thread::current();
+    let test = format!(
+        "{}::{}",
+        env!("CARGO_CRATE_NAME"),
+        thread.name().unwrap_or("<unnamed>")
+    );
+    assert!(
+        std::env::var_os("SAFIX_TEST_REQUIRE_SANDBOX").is_none(),
+        "{test} needs the generator envelope, the runtime's probe says it cannot be \
+         applied here, and this run requires it"
+    );
+    let line = format!("{ENVELOPE_SKIP} {test}\n");
+    std::io::stderr().write_all(line.as_bytes()).unwrap();
+    if let Some(log) = std::env::var_os("SAFIX_TEST_SKIP_LOG") {
+        std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(log)
+            .and_then(|mut file| file.write_all(line.as_bytes()))
+            .unwrap();
+    }
+    false
+}
+
 /// What a run left on each stream, and what it exited with.
 pub struct Run {
     /// The exit status, or `None` when the process was ended by a signal.
@@ -279,24 +375,30 @@ impl Run {
         format!("{}{}", self.output(), self.stderr)
     }
 
+    /// Both streams as a failure message prints them.
+    ///
+    /// A run on a pseudo-terminal ends its lines `\r\n`, and nix's build log
+    /// keeps only what follows a line's last carriage return, so every such
+    /// line reached the second macOS run's log empty. Each `\r` is dropped
+    /// here, in what is shown and never in what is asserted on.
+    pub fn shown(&self) -> String {
+        self.combined().replace('\r', "")
+    }
+
     /// Assert the run succeeded, showing what it said when it did not.
     pub fn expect_success(self, what: &str) -> Self {
         assert!(
             self.succeeded(),
             "{what} exited {:?}\n{}",
             self.code,
-            self.combined()
+            self.shown()
         );
         self
     }
 
     /// Assert the run was refused, showing what it said when it was not.
     pub fn expect_refusal(self, what: &str) -> Self {
-        assert!(
-            !self.succeeded(),
-            "{what} was accepted\n{}",
-            self.combined()
-        );
+        assert!(!self.succeeded(), "{what} was accepted\n{}", self.shown());
         self
     }
 
@@ -305,7 +407,7 @@ impl Run {
         assert!(
             self.combined().contains(phrase),
             "the run does not say {phrase:?}\n{}",
-            self.combined()
+            self.shown()
         );
         self
     }
@@ -315,7 +417,7 @@ impl Run {
         assert!(
             !self.combined().contains(phrase),
             "the run says {phrase:?} and must not\n{}",
-            self.combined()
+            self.shown()
         );
         self
     }
@@ -2297,8 +2399,8 @@ impl Fixture {
                 command
             }
             (Session::Controlled, _) => {
-                let mut command = Command::new(session_of_its_own());
-                command.arg("--ctty").arg(safix());
+                let mut command = claiming_the_terminal();
+                command.arg(safix());
                 command
             }
             (Session::Detached, Some(setsid)) => {
@@ -2793,20 +2895,19 @@ impl Fixture {
 
     /// The command one picker run is spawned as.
     ///
-    /// `--ctty` is the whole point: a picker opens `/dev/tty`, and only a
-    /// session leader that has claimed this pseudoterminal has one. `-w`
-    /// passes the run's own status back, the way `set_on_a_terminal` relies
-    /// on it.
+    /// Led by [`claiming_the_terminal`], which is the whole point: a picker
+    /// opens `/dev/tty`, and only a session leader that has claimed this
+    /// pseudoterminal has one. The leader executes in place rather than
+    /// forking, so the status the test reads is the run's own.
     fn picker_command(&self, pick: &Pick, slave: &std::fs::File) -> Command {
-        let mut command = Command::new(session_of_its_own());
-        command.arg("-w").arg("-c");
+        let mut command = claiming_the_terminal();
         match pick.interrupt {
             // `timeout` signals the process it spawned, which is the runtime,
             // and `--preserve-status` is what lets the runtime's own 130 be
             // observed rather than timeout's 124.
             Some((seconds, signal)) => {
                 command
-                    .arg("timeout")
+                    .arg(binary_on_path("timeout"))
                     .arg("--preserve-status")
                     .arg("-s")
                     .arg(signal)
@@ -2817,7 +2918,7 @@ impl Fixture {
             // is far longer than any keystroke sequence a test sends.
             None => {
                 command
-                    .arg("timeout")
+                    .arg(binary_on_path("timeout"))
                     .arg("--preserve-status")
                     .arg("-s")
                     .arg("TERM")
@@ -3674,11 +3775,13 @@ fn rules_block(shared_anchors: &[&str]) -> String {
 /// refusal.
 ///
 /// The verbs are the places `Staging::establish` is reached from by a verb
-/// that takes the flag — `edit`, `generate`, `enroll`, and `upload` in its
-/// `--to` form — so the list is closed by the runtime rather than chosen.
-/// `upload --directory` stages nothing and refuses the flag. Every other verb
-/// refuses an option it does not know, or worse reads it as a positional,
-/// which is why this is not a flag to add blindly.
+/// that takes the flag — `edit`, `generate`, `enroll`, `rotate` in its minting
+/// form, and `upload` in its `--to` form — so the list is closed by the runtime
+/// rather than chosen. `rotate --dry-run` and `upload --directory` stage nothing
+/// and refuse the flag, and `run` stages only file-shaped entries, whose tests
+/// say so themselves. Every other verb refuses an option it does not know, or
+/// worse reads it as a positional, which is why this is not a flag to add
+/// blindly.
 ///
 /// Inserted after the verb rather than before it, for two reasons that each
 /// hold on their own: `generate` stops reading flags at its first positional, and
@@ -3694,6 +3797,7 @@ fn rules_block(shared_anchors: &[&str]) -> String {
 fn acknowledged(arguments: &[&str]) -> Vec<String> {
     let given: Vec<String> = arguments.iter().map(|word| (*word).to_owned()).collect();
     let stages = matches!(arguments.first(), Some(&"edit" | &"generate" | &"enroll"))
+        || (arguments.first() == Some(&"rotate") && !arguments.contains(&"--dry-run"))
         || (arguments.first() == Some(&"upload") && arguments.contains(&"--to"));
     if std::env::var_os("SAFIX_TEST_DISK_STAGING").is_none()
         || !stages
@@ -4101,20 +4205,58 @@ fn scratch() -> PathBuf {
 }
 
 /// Where staged plaintext is allowed to live.
+///
+/// Where `/dev/shm` is not tmpfs and disk staging is acknowledged, a short
+/// root is preferred over the temporary directory, because a fixture's paths
+/// carry unix sockets: gpg-agent binds `S.gpg-agent.browser` inside a staged
+/// gpg home, and darwin refuses a socket path longer than 103 bytes. A darwin
+/// nix build's temporary directory is 40 bytes deep before the fixture adds its
+/// own 50 and the runtime its staging root and home, which is 114 at the
+/// socket. `<tmp>/safix-<uid>` keeps it under 100; it is used only when it is a
+/// directory this user owns and nobody else can enter, and the temporary
+/// directory is the answer otherwise.
+///
+/// Every answer is the path with its links resolved. darwin's `/tmp` and
+/// `/var` are links into `/private`, git reports a repository by its resolved
+/// path, and a fixture rooted at the link names one repository two ways: the
+/// second macOS run refused identity paths and backup directories through the
+/// link, wrote `.sops.yaml` rules no resolved path matched, and reported
+/// paths that no longer read as relative to the repository.
 fn staging_root() -> PathBuf {
     let shm = PathBuf::from("/dev/shm");
     if is_tmpfs(&shm) {
         let root = shm.join(format!("safix-tests-{}", user_id()));
         std::fs::create_dir_all(&root).unwrap();
         permit_owner_only(&root);
-        return root;
+        return std::fs::canonicalize(&root).unwrap();
     }
     assert!(
         std::env::var_os("SAFIX_TEST_DISK_STAGING").is_some(),
         "/dev/shm is not tmpfs here and this suite stages plaintext. Set \
          SAFIX_TEST_DISK_STAGING=1 to accept disk-backed staging."
     );
-    std::env::temp_dir()
+    if let Ok(tmp) = std::fs::canonicalize("/tmp") {
+        let short = tmp.join(format!("safix-{}", user_id()));
+        if owned_and_private(&short) {
+            return short;
+        }
+    }
+    let temporary = std::env::temp_dir();
+    std::fs::canonicalize(&temporary).unwrap_or(temporary)
+}
+
+/// Whether `path` is, or could be made, a real directory owned by this user
+/// with no access for anyone else.
+fn owned_and_private(path: &Path) -> bool {
+    use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _};
+
+    let _ = std::fs::DirBuilder::new().mode(0o700).create(path);
+    let Ok(uid) = user_id().parse::<u32>() else {
+        return false;
+    };
+    std::fs::symlink_metadata(path).is_ok_and(|metadata| {
+        metadata.file_type().is_dir() && metadata.uid() == uid && metadata.mode() & 0o777 == 0o700
+    })
 }
 
 /// Whether a path is a tmpfs mount point, read from the kernel rather than
@@ -4167,7 +4309,12 @@ fn binary_on_path(name: &str) -> String {
                 .find(|candidate| candidate.is_file())
         })
         .map_or_else(
-            || panic!("{name} is not on PATH"),
+            || {
+                panic!(
+                    "{name} is not on PATH: {}",
+                    std::env::var("PATH").unwrap_or_default()
+                )
+            },
             |path| path.display().to_string(),
         )
 }
@@ -4287,16 +4434,29 @@ pub struct Picked {
     pub restored: bool,
 }
 
-/// `setsid`, which is how a run gets a session and a controlling terminal of
-/// its own.
-///
-/// Unconditional here, unlike [`detached`]: a picker opens `/dev/tty`, and the
-/// only way that resolves to the terminal a test allocated — rather than to the
-/// developer's keyboard, or to nothing at all in a build sandbox — is for the
-/// run to be a session leader that has claimed the pseudoterminal with
-/// `--ctty`.
+/// `setsid`, which is how a run gets a session of its own and no controlling
+/// terminal. linux only: darwin ships no `setsid`, and the tests that lead a
+/// session without a terminal are linux-only for that reason.
 fn session_of_its_own() -> String {
     binary_on_path("setsid")
+}
+
+/// The runtime's own session leader, to which the program after `--` is
+/// appended as an absolute path: it starts a session, makes its standard input
+/// — the test's pseudoterminal — that session's controlling terminal, and
+/// executes the program in its place, or exits 125 having executed nothing.
+///
+/// Unconditional, unlike [`detached`]: a picker opens `/dev/tty`, and the only
+/// way that resolves to the terminal a test allocated — rather than to the
+/// developer's keyboard, or to nothing at all in a build sandbox — is for the
+/// run to lead a session that has claimed it. This is `setsid --ctty` without
+/// `setsid`, which darwin does not ship, and it is the same entry point the
+/// runtime puts in front of every card tool, so the suite runs one leader on
+/// every platform rather than a different one per platform.
+fn claiming_the_terminal() -> Command {
+    let mut command = Command::new(safix());
+    command.arg(safix_core::enroll::pty::SESSION_WORD).arg("--");
+    command
 }
 
 /// Type at a picker, one group per rest and one write per key.
@@ -4420,6 +4580,7 @@ const INTERRUPT_POLL: std::time::Duration = std::time::Duration::from_millis(10)
 
 /// Every process descended from this one, read from each of its threads'
 /// `children` in `/proc`.
+#[cfg(target_os = "linux")]
 pub fn descendants(pid: u32) -> Vec<u32> {
     let mut found = Vec::new();
     let mut pending = vec![pid];
@@ -4443,13 +4604,90 @@ pub fn descendants(pid: u32) -> Vec<u32> {
     found
 }
 
-/// The name the kernel knows a process by, which is its program's name cut
-/// to fifteen bytes.
-pub fn process_name(pid: u32) -> String {
-    std::fs::read_to_string(format!("/proc/{pid}/comm"))
-        .unwrap_or_default()
-        .trim_end()
-        .to_owned()
+/// Whether a process descended from this one runs a program named `name`,
+/// as the kernel names it: the program's file name cut to fifteen bytes.
+#[cfg(target_os = "linux")]
+pub fn has_descendant_named(pid: u32, name: &str) -> bool {
+    descendants(pid).into_iter().any(|child| {
+        std::fs::read_to_string(format!("/proc/{child}/comm"))
+            .is_ok_and(|comm| comm.trim_end() == name)
+    })
+}
+
+/// What the system's `pgrep` lists for `arguments`, one line per process.
+///
+/// darwin has no `/proc`, and `/bin/ps` is setuid there: a process inside a
+/// darwin nix build is refused permission to execute it, which the first
+/// macOS run of the suite showed as `Operation not permitted`. `pgrep` reads
+/// the same kernel table through `sysctl` and is an ordinary executable at
+/// `/usr/bin/pgrep`. It exits 1 having matched nothing, which is an empty
+/// list; anything else but 0 is a failure to read the table.
+#[cfg(not(target_os = "linux"))]
+fn pgrep(arguments: &[&str]) -> Vec<String> {
+    let listed = Command::new("/usr/bin/pgrep")
+        .args(arguments)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap_or_else(|cause| panic!("/usr/bin/pgrep {arguments:?} could not be run: {cause}"));
+    assert!(
+        matches!(listed.status.code(), Some(0 | 1)),
+        "/usr/bin/pgrep {arguments:?} exited {:?}: {}",
+        listed.status.code(),
+        String::from_utf8_lossy(&listed.stderr)
+    );
+    String::from_utf8_lossy(&listed.stdout)
+        .lines()
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Every process descended from this one with the name the kernel knows it
+/// by, one generation of children per `pgrep -l -P`.
+///
+/// One call per generation and none per process, because a window the suite
+/// interrupts in can be shorter than a few process spawns: the second macOS
+/// run's `a_keyboard_interrupt_while_sops_creates_the_file_is_an_interruption`
+/// did not see the sops it waited for in 120 seconds when each name cost a
+/// `pgrep` of its own.
+#[cfg(not(target_os = "linux"))]
+fn named_descendants(pid: u32) -> Vec<(u32, String)> {
+    let mut found = Vec::new();
+    let mut generation = vec![pid];
+    while !generation.is_empty() {
+        let parents = generation
+            .iter()
+            .map(u32::to_string)
+            .collect::<Vec<_>>()
+            .join(",");
+        let children: Vec<(u32, String)> = pgrep(&["-l", "-P", &parents])
+            .iter()
+            .filter_map(|line| {
+                let (id, name) = line.trim().split_once(' ')?;
+                Some((id.parse().ok()?, name.to_owned()))
+            })
+            .collect();
+        generation = children.iter().map(|(id, _)| *id).collect();
+        found.extend(children);
+    }
+    found
+}
+
+/// Every process descended from this one.
+#[cfg(not(target_os = "linux"))]
+pub fn descendants(pid: u32) -> Vec<u32> {
+    named_descendants(pid)
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect()
+}
+
+/// Whether a process descended from this one runs a program named `name`,
+/// as darwin's kernel names it: the program's file name cut to sixteen bytes.
+#[cfg(not(target_os = "linux"))]
+pub fn has_descendant_named(pid: u32, name: &str) -> bool {
+    named_descendants(pid)
+        .iter()
+        .any(|(_, program)| program == name)
 }
 
 /// One of a child's output pipes, read to its end on a thread of its own so

@@ -129,6 +129,10 @@ fn the_enroll_hook_runs_at_the_declaration_root_with_a_vault_declared() {
     fixture.seed_declarations();
     let vault = fixture.declare_vault();
     fixture.set_enroll_hook(Some("pwd >enroll-hook-cwd.txt\n"));
+    // A factory-fresh card with custody declared: custody-first in vault mode,
+    // its record written at the vault root before the card changes.
+    fixture.seed_card_custody("12345678");
+    fixture.set_vault_rules(harness::ALICE_FILE, &[&fixture.alice.clone()]);
 
     let mut environment = fixture.card_env();
     environment.push(("SAFIX_CARD_STUB_SERIALS".to_owned(), "12345678".to_owned()));
@@ -145,7 +149,8 @@ fn the_enroll_hook_runs_at_the_declaration_root_with_a_vault_declared() {
         .map(|(name, value)| (name.as_str(), value.as_str()))
         .collect();
 
-    fixture.run_on_terminal(&["enroll", "alice", "--no-store-pin"], "", &extra);
+    let run = fixture.run_on_terminal(&["enroll", "alice"], "", &extra);
+    assert_eq!(run.code, Some(1), "{}", run.combined());
 
     let cwd = fixture.read("enroll-hook-cwd.txt");
     assert_eq!(

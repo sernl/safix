@@ -14,8 +14,12 @@ safix records the read in your access log and has no say over what happens next.
 
 ## Route one: secretspec's sops provider, read only
 
+A write through this route changes a value behind safix's back, and nothing in safix can tell afterwards.
+safix records when it wrote a value, not what it wrote, so `safix check`, `safix list` and the stamps show the old record over the new ciphertext, committed or not, and `safix get` serves the new value.
+For any entry safix manages, use [route two](#route-two-safix-as-secretspecs-provider), which refuses every write.
+
 secretspec 0.21 and later ship a `sops://<path>` provider that decrypts a SOPS document with the sops binary on your `PATH`.
-Pointed at a safix file, it reads keys at the document's root:
+Pointed at a safix file, it reads a key at the document's root only when the declaration names it with `ref`; the key is the safix entry's name, not the variable:
 
 ```toml
 [providers]
@@ -25,15 +29,24 @@ mine = "sops://secrets/safix/users/alice/secrets.yaml"
 providers = ["mine"]
 
 [profiles.default]
-API_TOKEN = { description = "read from the root key of alice's file" }
+API_TOKEN = { description = "the root key api_token of alice's file", ref = { item = "api_token" } }
 DB_PASSWORD = { description = "a safix entry with a hyphen", ref = { item = "db-password" } }
 ```
 
+Without `ref`, secretspec 0.21.1 looks for the key under `<project>:` `<profile>:` `<KEY>:` inside the document, where safix keeps nothing, and reports it not found.
+
 Use it only to read, and know its limits.
 
-- A write through it corrupts safix's custody: `secretspec set API_TOKEN` stores the value under a nested `probe: default: API_TOKEN:` mapping inside the safix file, where safix does not look, and later secretspec reads shadow the root key safix maintains.
-- It refuses safix's binary documents and age files, and reads nothing from a vault repository.
+- `secretspec set API_TOKEN` with the declaration above re-encrypts the file with the root key `api_token` replaced: no commit, no new stamp, and the document's `lastmodified` left as it was.
+  Without `ref` it adds a nested `<project>:` `<profile>:` `API_TOKEN:` mapping to the safix file instead.
+- It refuses a safix binary document or age file with `Unsupported SOPS format: binary` or `age`.
+- A vault document is a SOPS document like any other: named by its opaque path, with `ref` naming its opaque key, it is read.
+  What keeps the vault's names from a reader is that only the declaring flake computes them, not this provider.
 - It runs whichever `sops` is first on your `PATH`, not the pinned one safix runs, and nothing is recorded in safix's access log.
+
+After a write through it, decide whether the new value stands.
+If it does not, restore the file: `git checkout -- <file>` before a commit, `git revert` after one.
+If it does, set it again through safix, `safix set <user> <entry>`, so that the record, the commit and the review are safix's; remove a nested mapping it added with `sops <file>`.
 
 ## Route two: safix as secretspec's provider
 
@@ -56,6 +69,7 @@ safix provider register
 
 This writes `safix.secretspec.json` into secretspec's `providers.d` directory, `$XDG_CONFIG_HOME/secretspec/providers.d` or `~/.config/secretspec/providers.d`: the absolute path of `safix` and the variables the endpoint reads, such as `SOPS_AGE_KEY_FILE`, `SAFIX_REASON` and the variables coding-agent detection reads.
 secretspec hands the endpoint only those and its own base set, never your whole environment.
+The identity therefore has to be named by a file: a key held in `SOPS_AGE_KEY` itself is not passed, and the endpoint answers every read with a permission error.
 Run it again after the `safix` executable moves; an identical claim is left as it is.
 
 ### Allow the repository
@@ -96,23 +110,27 @@ Keep `secretspec.toml` in the repository safix declares in: the endpoint reads t
 A key is found by convention: the safix entry in the same profile whose variable is the key, as `safix run` would deliver it.
 A `ref = { item = "<entry>" }` names a safix entry directly.
 `project` must match `[project] name` where safix declares one, and a profile other than `default` must be one safix declares.
+secretspec reads such a profile through safix only when the manifest gives it its own `[profiles.<name>.defaults] providers`, and it also asks for every key the `default` profile declares.
 
 ### What you get back
 
 - A key nothing declares, or an entry with no value yet, is not found, and secretspec falls back or reports it missing.
-- An entry declared for someone else is a permission error, not a missing value.
+- An entry declared for someone else is a permission error, not a missing value, and secretspec reads a profile's keys as one batch, so that one key fails the whole `secretspec check` or `secretspec run`.
 - Values must be UTF-8 text, because the protocol carries text; store a binary value base64-encoded and declare `encoding = "base64"` in secretspec.
-- Multi-line values come back intact.
-- `secretspec set`, `generate = true` and `secretspec import` into safix are refused: write with `safix set`, `safix import` or `safix generate`, which keep the policy, the history and the review.
+- Multi-line values and values full of shell syntax come back byte for byte, a trailing newline included.
+- `secretspec set`, `generate = true` and `secretspec import` into safix are refused, and the repository is left as it was: write with `safix set`, `safix import` or `safix generate`, which keep the policy, the history and the review.
 
 ### Reasons and the access log
 
-Every value the endpoint decrypts is recorded in your access log with verb `provider`, with the reason secretspec passes in the session (`SECRETSPEC_REASON` or its prompt), or else `SAFIX_REASON`.
-In a coding-agent session a read needs the reason secretspec passes: `SAFIX_REASON` alone does not satisfy the requirement there, as it does not for `safix run`, and the read is refused and recorded as refused.
-A presence check (`secretspec check`) decrypts nothing and records nothing.
+Every value the endpoint decrypts is recorded in your access log with verb `provider`, with the reason secretspec passes in the session (`--reason` or `SECRETSPEC_REASON`), or else `SAFIX_REASON`.
+`secretspec check` reads every value to judge it present, so it decrypts and records each key it checks, as `secretspec get` and `secretspec run` do.
+
+In a coding-agent session secretspec refuses a read that has no reason of its own before it starts the endpoint, under its `require_reason` setting, whose default is `"agents"`; nothing then reaches your access log, and secretspec's own audit log records the refusal.
+With `require_reason = false` in the manifest's `[project]`, safix's requirement still holds: `SAFIX_REASON` alone does not satisfy it there, as it does not for `safix run`, and the read is refused and recorded as refused.
+With `--reason` the read is allowed and recorded with that reason and the agent detected.
 
 ### Things that make a read slow or fail
 
 - A flake-declared repository evaluates nix on the first read of a session; a `safix.toml` repository does not.
 - A hardware identity needs a graphical pinentry, because the endpoint has no terminal.
-- The endpoint writes nothing to standard error; a failure reaches secretspec as an error kind with a `safix::` code, and the same read with `safix get` shows the full explanation.
+- The endpoint writes nothing to standard error, and secretspec 0.21.1 prints only the error kind, such as `Provider protocol error: permission denied`, `invalid params` for a profile or project safix does not declare, or `operation failed` for a value that is not text; the same read with `safix get` shows the full explanation.

@@ -42,7 +42,7 @@
 
 use std::ffi::OsString;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use crate::error::{Error, Result};
 use crate::nix::Nix;
@@ -154,11 +154,10 @@ impl Envelope {
     /// Which backend this platform supplies, asked once before the first
     /// fragment runs.
     ///
-    /// On linux the question is whether bubblewrap runs at all, and it is
-    /// answered by running it over the same envelope a fragment gets, so a
-    /// kernel that refuses the namespaces is a refusal here rather than a
-    /// failure inside generator three. On darwin the question is whether the
-    /// system's `sandbox-exec` is where the system puts it. Every other platform
+    /// The question is whether the platform's backend puts a command inside
+    /// the envelope a fragment gets, and it is answered by doing exactly that
+    /// to a command that does nothing, so a machine that refuses is a refusal
+    /// here rather than a failure inside generator three. Every other platform
     /// has no envelope, which is a refusal and not a fallback.
     ///
     /// Asked once because availability does not change mid-run, and a refusal
@@ -173,8 +172,8 @@ impl Envelope {
     pub fn probe(nix: &Nix, root: &Path) -> Result<Self> {
         let platform = std::env::consts::OS;
         let answers = match platform {
-            LINUX => bubblewrap_runs(nix, root),
-            DARWIN => sandbox_exec_runs(),
+            LINUX => envelope_runs(nix, root, Backend::Bubblewrap),
+            DARWIN => envelope_runs(nix, root, Backend::SandboxExec),
             // A platform with no backend is not asked anything: there is nothing
             // to ask, which is what [`backend_of`] turns into its own refusal.
             _ => false,
@@ -358,6 +357,12 @@ pub fn sandbox_exec_profile(staging: Option<&Path>, stores: &[&Path], network: b
          (allow file-read* (literal \"/dev/random\"))\n\
          (allow file-read* (literal \"/dev/urandom\"))\n\
          \n\
+         ; The fragment's own descriptors, read-only: /dev/fd lists the calling\n\
+         ; process's open descriptors alone, and /dev/fd/N duplicates N with no\n\
+         ; more access than N carries, so nothing new is exposed. nix's own\n\
+         ; sandbox-defaults.sb grants /dev/fd to every darwin build.\n\
+         (allow file-read* (literal \"/dev/fd\") (subpath \"/dev/fd\"))\n\
+         \n\
          ; Allow local networking (localhost only)\n\
          (allow network* (remote ip \"localhost:*\"))\n\
          (allow network-inbound (local ip \"*:*\"))\n\
@@ -447,46 +452,26 @@ fn push<const FLAGS: usize, const PATHS: usize>(
     );
 }
 
-/// Whether bubblewrap runs on this machine, asked by running it.
+/// Whether `backend` puts a command inside the envelope here, asked by doing
+/// it.
 ///
-/// The probe's own envelope is the fragment's minus the staging root, and the
-/// command inside it does nothing: what is being asked is whether the kernel
-/// grants the namespaces the envelope is made of, and a machine that answers no
-/// answers it here rather than at the first generator. This is `sandbox_works()`
-/// in clan, which asks the same question the same way.
+/// The words are the ones [`Envelope::confine`] gives a validation fragment —
+/// no staging root and no grant — spawned through nix exactly as a fragment
+/// is, over a shell that does nothing. Nothing smaller is the same question.
+/// A rented macOS runner ships `/usr/bin/sandbox-exec`, applies the profile
+/// `(allow default)` and refuses the fragment's own deny-by-default profile
+/// with `sandbox_apply: Operation not permitted`, so a probe asking anything
+/// less answered yes there and moved the refusal inside the first fragment,
+/// the late arrival this probe exists to prevent. On linux this is
+/// `sandbox_works()` in clan, which asks the same question the same way.
 ///
-/// Both streams are discarded. bubblewrap's own complaint about a kernel that
-/// refuses is not the refusal an operator needs; [`Error::SandboxUnavailable`]
-/// is, and it says what to do.
-/// Whether `sandbox-exec` can apply a profile here, asked by applying one.
-///
-/// The binary existing is not the question: a rented macOS runner ships
-/// `/usr/bin/sandbox-exec` and still refuses `sandbox_apply`, and an existence
-/// answer there moves the refusal from before the first fragment to inside it —
-/// the late arrival the probe exists to prevent. So the smallest profile there
-/// is is applied to the smallest command there is, the same question
-/// [`bubblewrap_runs`] asks of linux, with the same discarded streams.
-fn sandbox_exec_runs() -> bool {
-    Command::new(SANDBOX_EXEC)
-        .arg("-p")
-        .arg("(version 1)\n(allow default)")
-        .arg("/usr/bin/true")
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|status| status.success())
-}
-
-fn bubblewrap_runs(nix: &Nix, root: &Path) -> bool {
-    let mut command = nix.shell(root, Backend::Bubblewrap.tools());
-    command.arg(BWRAP);
-    // No staging root and no grant: what is being asked is what the machine will
-    // do, and a generator's own declaration is not part of that question.
-    for argument in bubblewrap_arguments(None, &[Path::new(STORE)], false) {
-        command.arg(argument);
-    }
+/// Both streams are discarded. The backend's own complaint is not the refusal
+/// an operator needs; [`Error::SandboxUnavailable`] is, and it says what to do.
+fn envelope_runs(nix: &Nix, root: &Path, backend: Backend) -> bool {
+    let confinement = Envelope::of(backend).confine(None, false);
+    let mut command = nix.shell(root, confinement.tools);
     command
+        .args(&confinement.words)
         .arg(SHELL)
         .arg("-c")
         .arg(":")
@@ -648,6 +633,18 @@ mod tests {
         assert!(
             !profile.contains("(allow network-outbound)"),
             "the default profile allows outbound traffic"
+        );
+        assert!(
+            profile.contains("(allow file-read* (literal \"/dev/fd\") (subpath \"/dev/fd\"))"),
+            "a fragment cannot list its own descriptors"
+        );
+        assert_eq!(
+            profile
+                .lines()
+                .filter(|line| !line.trim_start().starts_with(';') && line.contains("/dev/fd"))
+                .count(),
+            1,
+            "/dev/fd is named by a rule other than the read-only one"
         );
     }
 

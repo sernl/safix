@@ -1,0 +1,88 @@
+## ADDED Requirements
+
+### Requirement: The standalone command needs nothing from a Nix store
+
+The flake SHALL build, for each platform a release ships, the command without the Nix wrapper.
+On linux it SHALL be a static executable; on darwin it SHALL load only libraries the system ships.
+On every platform it SHALL name no store path, and it SHALL report the workspace version.
+
+#### Scenario: The linux command is static
+
+- **WHEN** the linux standalone command's program headers and dynamic section are read
+- **THEN** it requests no program interpreter and names no shared library
+
+#### Scenario: The darwin command loads only system libraries
+
+- **WHEN** the darwin standalone command's load commands are read
+- **THEN** every library it loads is under `/usr/lib` or `/System/Library`, and no run path points into the store
+
+#### Scenario: No store path survives into the command
+
+- **WHEN** the bytes of the command are searched for a store path, a hash-named entry under the store directory
+- **THEN** none is found, including in the source locations compiled into dependency code
+
+#### Scenario: The command reports its version
+
+- **WHEN** the command is run with `--version`
+- **THEN** it prints `safix <version>`, where `<version>` is the workspace version in `Cargo.toml`
+
+### Requirement: A release archive holds the command and what it needs to be installed
+
+The flake SHALL build one archive per platform named `safix-<version>-<target>.tar.gz`, where `<target>` is the Rust target triple.
+It SHALL unpack to one directory holding the command, both licence texts, an install note and, where the build can run the command, the four completion scripts it prints.
+
+#### Scenario: The archive's members are present
+
+- **WHEN** an archive is unpacked
+- **THEN** `safix-<version>-<target>/` holds `safix`, `INSTALL`, `LICENSE-MIT`, `LICENSE-APACHE` and `completions/` with the bash, zsh, fish and nushell scripts
+
+#### Scenario: The archive records no build-machine detail
+
+- **WHEN** an archive is listed
+- **THEN** every member has owner and group 0 and the same fixed timestamp, and the members are in name order
+
+### Requirement: A release tag publishes the archives only for a release of main
+
+On a pushed `v*` tag the release workflow SHALL attach every platform's archive, a `SHA256SUMS` file over them and a build provenance attestation for each to the tag's release.
+It SHALL refuse to publish when the tag's version differs from `Cargo.toml`'s or the tagged commit is not on `main`.
+
+#### Scenario: A tag that does not name the workspace version is refused
+
+- **WHEN** a tag `v<x>` is pushed and `Cargo.toml` declares a version other than `<x>`
+- **THEN** the workflow fails before publishing and names both versions
+
+#### Scenario: A tag on a commit outside main is refused
+
+- **WHEN** a tag is pushed on a commit that is not an ancestor of `main`
+- **THEN** the workflow fails before publishing and names the commit
+
+#### Scenario: Publishing does not depend on who created the release
+
+- **WHEN** the release for the tag already exists, created by hand before or during the run
+- **THEN** the workflow uploads to it, replacing any asset of the same name, and otherwise creates it
+- **AND** the release ends with the three archives and `SHA256SUMS` either way
+
+#### Scenario: A user verifies where an archive came from
+
+- **WHEN** a user runs `gh attestation verify <archive> --repo sernl/safix` on a published archive
+- **THEN** it verifies an attestation signed for that archive's digest by the release workflow of `sernl/safix`
+
+### Requirement: The release build is proven before a tag exists
+
+Every push and pull request that changes what the archives are built from SHALL build the same archives on the same runners, run the same assertions and keep the archives as workflow artefacts, without publishing anything.
+
+#### Scenario: A pull request builds and publishes nothing
+
+- **WHEN** a pull request changes the crates, the flake or the release workflow
+- **THEN** the workflow builds every archive and checks it, and no job with write permission runs
+
+### Requirement: The release workflow holds no more authority than each job needs
+
+Every action SHALL be pinned by full commit SHA.
+The workflow's default permissions SHALL be empty, the publishing job SHALL be the only one with write permission or an identity token, and it SHALL run no code from the repository.
+No job SHALL write to a shared cache.
+
+#### Scenario: A fork's pull request cannot publish or poison a cache
+
+- **WHEN** the workflow runs for a pull request from a fork
+- **THEN** its jobs hold read permission only, no cache credential, and the publishing job does not run

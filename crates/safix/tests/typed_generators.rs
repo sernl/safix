@@ -9,8 +9,10 @@
 //! Anywhere else a test whose tool is absent says so and asserts nothing, so
 //! the whole-suite run stays honest about what it did not check.
 //!
-//! The `x509_identity` test runs its fragment inside the sandbox, so it also
-//! needs the sandbox backend, which only the nix build sandbox provides here.
+//! The `x509_identity` and `command` tests run their fragments inside the
+//! sandbox, so they also need the envelope, and ask the runtime's own probe for
+//! it through `harness::envelope_or_skip` rather than looking for a backend by
+//! name: darwin's backend is the system's `sandbox-exec`, not `bwrap`.
 
 // A test's failure is the point; see the note at the head of `harness/mod.rs`.
 #![allow(
@@ -623,7 +625,7 @@ else:
 /// Runs its fragment in the sandbox, with `openssl` from the check.
 #[test]
 fn the_x509_identity_carries_its_declaration_and_its_halves_agree() {
-    if !installed("openssl") || !installed("bwrap") {
+    if !installed("openssl") || !harness::envelope_or_skip() {
         return;
     }
     let mut fixture = Fixture::new();
@@ -732,7 +734,7 @@ fn command(line: &str, network: bool) -> Value {
 /// Runs in the sandbox, as every `command` does.
 #[test]
 fn a_command_value_is_its_exact_output() {
-    if !installed("bwrap") {
+    if !harness::envelope_or_skip() {
         return;
     }
     let mut fixture = Fixture::new();
@@ -752,7 +754,7 @@ fn a_command_value_is_its_exact_output() {
 /// Runs in the sandbox.
 #[test]
 fn whitespace_only_output_writes_nothing() {
-    if !installed("bwrap") {
+    if !harness::envelope_or_skip() {
         return;
     }
     let mut fixture = Fixture::new();
@@ -785,7 +787,7 @@ fn whitespace_only_output_writes_nothing() {
 #[test]
 fn a_command_cannot_read_the_operators_home() {
     const CANARY: &str = "CANARY-in-the-operators-home";
-    if !installed("bwrap") {
+    if !harness::envelope_or_skip() {
         return;
     }
     let mut fixture = Fixture::new();
@@ -828,7 +830,7 @@ fn a_command_cannot_read_the_operators_home() {
 /// returns a connection it made is already queued with the token in it.
 #[test]
 fn a_command_has_no_network_unless_declared() {
-    if !installed("bwrap") {
+    if !harness::envelope_or_skip() {
         return;
     }
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();

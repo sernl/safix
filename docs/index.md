@@ -30,6 +30,8 @@ Read [The model](concepts/model.md) first if you want the vocabulary before the 
 - [Templates and services](guides/templates-and-services.md): templates, `restartUnits` and `reloadUnits`, and values needed before accounts exist.
 - [Migrating from sops-nix and agenix](guides/migrating-from-sops-nix-and-agenix.md): a plan walked end to end, with recovery.
 - [Hardware keys](guides/hardware-keys.md): enrolling a token, uploading it, and the proof it carries.
+- [Runbooks](guides/runbooks/index.md): procedures for exercising the nix-darwin module and hardware enrollment on real hardware, with what to observe and when to stop.
+- [Verifying a release download](guides/verifying-a-release.md): the release archives, checking a checksum and a provenance attestation, and what the archives are not.
 - [Identity backup](guides/identity-backup.md): minting, backing up and restoring an identity, and the independence rule.
 - [Vaults](guides/vault.md): opaque names, the two roots and the commit order.
 - [Syncing to password managers](guides/syncing-password-managers.md): clan, KeePassXC, pass, Bitwarden and 1Password, one section per target.

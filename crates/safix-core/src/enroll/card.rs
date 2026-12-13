@@ -15,14 +15,15 @@
 //! credential and a published one, and there is no version of "the flag is
 //! convenient" that survives that.
 //!
-//! Two strings do travel as options, and neither is a credential. The serial
-//! selects a card and is public. And the *current* PIN and PUK of a factory-fresh
-//! card are the values Yubico documents and every card ships with, identical
-//! everywhere, granting nothing to whoever reads them — supplying those as options
-//! is what leaves each remaining prompt asking for one value, which is what makes
-//! the pseudo-terminal drive sound rather than a guess at prompt boundaries.
-//! Provisioning only ever runs against a card the state probe found factory-fresh,
-//! so those are the only values they can be.
+//! Three strings do travel as options, and none is a credential. The serial
+//! selects a card and is public. And the *current* PIN, PUK and management key
+//! of a factory-fresh card are the values Yubico documents and every card ships
+//! with, identical everywhere, granting nothing to whoever reads them —
+//! supplying those as options is what leaves each remaining prompt asking for
+//! one value, which is what makes the pseudo-terminal drive sound rather than a
+//! guess at prompt boundaries. Each is supplied only to a card whose own report
+//! says that default is the one in force, so none is ever a guess that spends
+//! a retry.
 //!
 //! # What is never issued
 //!
@@ -41,13 +42,18 @@
 //! traits that would amount to one are absent under the same compiled assertions
 //! [`Secret`] carries.
 //!
-//! # Two couplings to ykman's own wording
+//! # Couplings to ykman's own wording
 //!
-//! The state probe and the reader refusal read sentences `ykman` writes, as
+//! The state report and the reader refusal read sentences `ykman` writes, as
 //! substrings, for the reason [`clan`](crate::clan)'s outcome lines are matched
 //! the same way: the question has no exit status of its own, and the alternative
-//! is treating a distinguishable outcome as a generic failure. Both are named
-//! constants so the coupling is one line rather than a scattered idiom.
+//! is treating a distinguishable outcome as a generic failure. Each is a named
+//! constant so the coupling is one line rather than a scattered idiom. The
+//! sentences are the ones `ykman` 5.9.2 prints from `ykman/piv.py`'s
+//! `get_piv_info`, which is the version the packaged command and this
+//! repository's nixpkgs both carry; the three default-value warnings come from
+//! the card's own metadata, which firmware before 5.3 does not have, so such a
+//! card reports no default and is never provisioned.
 
 use std::io::Read as _;
 use std::path::PathBuf;
@@ -76,15 +82,26 @@ pub const FACTORY_PIN: &str = "123456";
 /// The PUK every `YubiKey` leaves the factory with.
 pub const FACTORY_PUK: &str = "12345678";
 
-/// The sentence `ykman piv info` writes about a management key held on the card
-/// under the PIN.
-///
-/// The provisioned/factory question, and the whole of how it is answered. A card
-/// safix provisioned has a PIN-protected management key and a factory-fresh one
-/// has the standard key, so this sentence's presence is the state — and asking
-/// costs no PIN retry, where verifying a candidate PIN would cost one on every
-/// card that is not factory-fresh.
-const MANAGEMENT_KEY_PROTECTED: &str = "protected by PIN";
+/// The management key every `YubiKey` leaves the factory with, in hex.
+pub const FACTORY_MANAGEMENT_KEY: &str = "010203040506070801020304050607080102030405060708";
+
+/// What `ykman piv info` writes when the card's own metadata says its PIN is the
+/// factory one.
+const DEFAULT_PIN: &str = "WARNING: Using default PIN!";
+
+/// The same for the PUK.
+const DEFAULT_PUK: &str = "WARNING: Using default PUK!";
+
+/// The same for the management key.
+const DEFAULT_MANAGEMENT_KEY: &str = "WARNING: Using default Management key!";
+
+/// What `ykman piv info` writes about a management key held on the card under
+/// the PIN, which is what provisioning leaves behind.
+const MANAGEMENT_KEY_PROTECTED: &str = "Management key is stored on the YubiKey, protected by PIN.";
+
+/// How `ykman piv info` heads one retired slot holding a key or a certificate:
+/// `Slot 82 (RETIRED1):`, the number in hex and the name after it.
+const RETIRED_SLOT: &str = "(RETIRED";
 
 /// What `ykman` says when the smartcard service is not there to talk to.
 ///
@@ -170,22 +187,6 @@ impl Credentials {
         })
     }
 
-    /// A PIN safix did not generate, for a card that is already provisioned.
-    ///
-    /// The PUK is absent rather than guessed: safix did not set it, so it is not
-    /// safix's to record, and a custody entry naming a PUK nobody here knows
-    /// would be a credential with no value in it.
-    #[must_use]
-    pub fn existing(pin: Zeroizing<String>) -> Self {
-        Self { pin, puk: None }
-    }
-
-    /// Whether safix generated these, and so whether they are safix's to store.
-    #[must_use]
-    pub fn generated(&self) -> bool {
-        self.puk.is_some()
-    }
-
     /// The PIN as a value that can only leave down a pipe.
     ///
     /// What `ykman`'s prompt and the generator's prompt are answered with, and
@@ -229,6 +230,115 @@ impl Credentials {
         }
         Secret::read_from(&mut text.as_bytes())
     }
+
+    /// The record custody holds for this card, saying how far the card has
+    /// taken these credentials.
+    ///
+    /// The two labelled credential lines a reader already knows, then two lines
+    /// of state: `STATE=pending` until the card holds both, then
+    /// `STATE=current`, and `APPLIED=` naming what the card is known to have
+    /// taken. A credential `APPLIED` does not name is the factory value or this
+    /// one — the run may have stopped after the card took it and before this
+    /// was written — and both of those are known, which is what makes a pending
+    /// record enough to use or reset the card with.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::SecretRead`] when the in-memory copy cannot be read.
+    pub fn custody_record(&self, applied: Applied) -> Result<Secret> {
+        let mut text = Zeroizing::new(format!("PIN={}", self.pin.as_str()));
+        if let Some(puk) = &self.puk {
+            text.push_str("\nPUK=");
+            text.push_str(puk);
+        }
+        text.push_str(if applied.complete() {
+            "\nSTATE=current"
+        } else {
+            "\nSTATE=pending"
+        });
+        text.push_str("\nAPPLIED=");
+        let names: Vec<&str> = [(applied.puk, "puk"), (applied.pin, "pin")]
+            .into_iter()
+            .filter_map(|(done, name)| done.then_some(name))
+            .collect();
+        text.push_str(&names.join(" "));
+        if let Some(slot) = applied.generating {
+            text.push_str("\nGENERATING=");
+            text.push_str(&slot.to_string());
+        }
+        Secret::read_from(&mut text.as_bytes())
+    }
+
+    /// The credentials a custody record holds, and how far the card took them.
+    ///
+    /// A record with no `STATE` line is one written before records carried
+    /// state, when a record was written only once the card held both values,
+    /// so it reads as current. `None` when there is no PIN line at all.
+    #[must_use]
+    pub fn from_custody_record(bytes: &[u8]) -> Option<(Self, Applied)> {
+        let text = Zeroizing::new(String::from_utf8(bytes.to_vec()).ok()?);
+        let mut pin = None;
+        let mut puk = None;
+        let mut state = None;
+        let mut applied = None;
+        let mut generating = None;
+        for line in text.lines() {
+            if let Some(value) = line.strip_prefix("PIN=") {
+                pin = Some(Zeroizing::new(value.to_owned()));
+            } else if let Some(value) = line.strip_prefix("PUK=") {
+                puk = Some(Zeroizing::new(value.to_owned()));
+            } else if let Some(value) = line.strip_prefix("STATE=") {
+                state = Some(value.to_owned());
+            } else if let Some(value) = line.strip_prefix("APPLIED=") {
+                applied = Some(
+                    value
+                        .split_whitespace()
+                        .map(str::to_owned)
+                        .collect::<Vec<_>>(),
+                );
+            } else if let Some(value) = line.strip_prefix("GENERATING=") {
+                generating = value.parse::<u8>().ok();
+            }
+        }
+        let mut applied = match (state.as_deref(), applied) {
+            (None | Some("current"), _) => Applied {
+                puk: true,
+                pin: true,
+                generating: None,
+            },
+            (Some(_), names) => {
+                let names = names.unwrap_or_default();
+                Applied {
+                    puk: names.iter().any(|name| name == "puk"),
+                    pin: names.iter().any(|name| name == "pin"),
+                    generating: None,
+                }
+            }
+        };
+        applied.generating = generating;
+        Some((Self { pin: pin?, puk }, applied))
+    }
+}
+
+/// Which of a record's credentials the card is known to have taken, and the
+/// slot an identity generation was started in and not yet recorded.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Applied {
+    /// The PUK is the record's.
+    pub puk: bool,
+    /// The PIN is the record's.
+    pub pin: bool,
+    /// The retired slot the plugin was asked to generate in, written before
+    /// it runs and cleared once the identity block is in the identity file.
+    pub generating: Option<u8>,
+}
+
+impl Applied {
+    /// Whether the card holds every credential the record names.
+    #[must_use]
+    pub fn complete(self) -> bool {
+        self.puk && self.pin
+    }
 }
 
 /// One string of decimal digits, drawn from the kernel's pool without bias.
@@ -262,15 +372,68 @@ fn digits(length: usize) -> Result<Zeroizing<String>> {
     Ok(drawn)
 }
 
-/// What one card's PIV access looks like before enrollment touches it.
+/// What a card's PIV applet reports about itself, read before anything changes.
+///
+/// Every field is the card's own answer, read without a PIN and so without
+/// spending a retry. A default is reported only by firmware 5.3 and later,
+/// whose metadata carries the flag; an older card reports none, and is treated
+/// as one whose access is somebody's rather than as a blank one.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Report {
+    /// The card says its PIN is the factory one.
+    pub default_pin: bool,
+    /// The card says its PUK is the factory one.
+    pub default_puk: bool,
+    /// The card says its management key is the factory one, and does not
+    /// report holding a key under its PIN.
+    pub default_management_key: bool,
+    /// The retired slots, numbered one to twenty as the age plugin numbers
+    /// them, that hold a key or a certificate.
+    pub occupied: Vec<u8>,
+}
+
+/// One change provisioning makes to a card's access.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum State {
-    /// Nobody has provisioned it: the factory PIN and PUK are in force and the
-    /// management key is the standard one.
-    FactoryFresh,
-    /// Its management key is held on the card under its PIN, which is what
-    /// provisioning leaves behind and what a factory card does not have.
-    Provisioned,
+pub enum Step {
+    /// A random management key, generated by `ykman` and stored on the card
+    /// under the PIN.
+    ProtectManagementKey,
+    /// The PUK, from the factory one to the record's.
+    ChangePuk,
+    /// The PIN, from the factory one to the record's.
+    ChangePin,
+}
+
+impl Report {
+    /// The changes this card still needs, in the order they are made.
+    ///
+    /// Each is made only from a default the card itself reports, so no
+    /// current value is ever a guess. The management key comes first, while
+    /// the PIN that protects it is still the reported factory one: `ykman`
+    /// sets the key and then stores it in two writes, and an interruption
+    /// between them loses that key, which on a card holding nothing yet costs
+    /// a reset of an empty applet. The PUK precedes the PIN so a run that stops
+    /// between them leaves the factory PIN in force, which the record covers.
+    #[must_use]
+    pub fn steps(&self) -> Vec<Step> {
+        let mut steps = Vec::new();
+        if self.default_management_key && self.default_pin {
+            steps.push(Step::ProtectManagementKey);
+        }
+        if self.default_puk {
+            steps.push(Step::ChangePuk);
+        }
+        if self.default_pin {
+            steps.push(Step::ChangePin);
+        }
+        steps
+    }
+
+    /// Whether the card reports anything in retired slot `slot`.
+    #[must_use]
+    pub fn occupies(&self, slot: u8) -> bool {
+        self.occupied.contains(&slot)
+    }
 }
 
 /// The `ykman` command, and how it is reached.
@@ -298,6 +461,23 @@ pub fn info_arguments(serial: &str) -> Vec<String> {
     device(serial, &["piv", "info"])
 }
 
+/// The PIV slot a retired slot number names, as `ykman` spells it: retired
+/// slot 1 is `82`, retired slot 20 is `95`.
+#[must_use]
+pub fn piv_slot(retired: u8) -> String {
+    format!("{:x}", 0x81 + u16::from(retired))
+}
+
+/// `ykman --device <serial> piv keys info <slot>`, which reads the slot's key
+/// metadata without a PIN on firmware 5.3 and later.
+///
+/// The plugin, and `piv info`, find a slot's identity through its certificate;
+/// a key generated without one is visible only to this.
+#[must_use]
+pub fn key_info_arguments(serial: &str, retired: u8) -> Vec<String> {
+    device(serial, &["piv", "keys", "info", &piv_slot(retired)])
+}
+
 /// `ykman --device <serial> piv access change-pin -P <factory>`.
 ///
 /// The new PIN is not here. `-n` is omitted so that `ykman` prompts for it, and
@@ -320,16 +500,18 @@ pub fn change_puk_arguments(serial: &str) -> Vec<String> {
 }
 
 /// `ykman --device <serial> piv access change-management-key --protect
-/// --generate -f`.
+/// --generate -m <factory key> -P <factory PIN> -f`.
 ///
 /// `--protect` is what puts the key on the card under the PIN and `--generate` is
 /// what makes it random. Together they mean the management key is never a string
 /// this process holds, which is why nothing stores it: PIN possession is
-/// management possession, and a stored copy would be a credential with no reader.
+/// management possession, and the PIN is what custody holds.
 ///
-/// `--pin` is omitted, so the PIN is prompted for. This is the one drive whose
-/// prompted value is submitted to the card and judged by a retry counter, which
-/// is why it is answered at most once.
+/// The current key and the PIN are the factory ones, carried as options, and the
+/// drive runs only on a card that reports both as the ones in force. With both
+/// given, `-f` leaves `ykman` nothing to ask: without `-m`, `-f` makes it refuse
+/// with "Management key required." before anything changes, and without `-f` it
+/// would prompt for the current key.
 #[must_use]
 pub fn protect_management_key_arguments(serial: &str) -> Vec<String> {
     device(
@@ -340,6 +522,10 @@ pub fn protect_management_key_arguments(serial: &str) -> Vec<String> {
             "change-management-key",
             "--protect",
             "--generate",
+            "-m",
+            FACTORY_MANAGEMENT_KEY,
+            "-P",
+            FACTORY_PIN,
             "-f",
         ],
     )
@@ -359,17 +545,31 @@ pub fn serials_in(printed: &str) -> Vec<String> {
         .collect()
 }
 
-/// The access state in what `ykman piv info` printed.
+/// What `ykman piv info` reports.
 ///
 /// A pure reading, for the reason [`serials_in`] is one: the question the runtime
 /// asks a card is a question about a string, and the coupling to `ykman`'s own
-/// sentence is one line rather than a subprocess a test would have to arrange.
+/// sentences is one constant each rather than a subprocess a test would have to
+/// arrange.
 #[must_use]
-pub fn state_in(reported: &str) -> State {
-    if reported.contains(MANAGEMENT_KEY_PROTECTED) {
-        return State::Provisioned;
+pub fn report_in(reported: &str) -> Report {
+    let has = |line: &str| reported.lines().any(|seen| seen.trim() == line);
+    let occupied = reported
+        .lines()
+        .filter_map(|line| {
+            let (_, after) = line
+                .trim()
+                .strip_prefix("Slot ")?
+                .split_once(RETIRED_SLOT)?;
+            after.split(')').next()?.parse::<u8>().ok()
+        })
+        .collect();
+    Report {
+        default_pin: has(DEFAULT_PIN),
+        default_puk: has(DEFAULT_PUK),
+        default_management_key: has(DEFAULT_MANAGEMENT_KEY) && !has(MANAGEMENT_KEY_PROTECTED),
+        occupied,
     }
-    State::FactoryFresh
 }
 
 /// The serial every construction in [`every_argument_vector`] is built over.
@@ -384,17 +584,20 @@ const FIXTURE_SERIAL: &str = "00000000";
 /// The other half of what [`every_argument_vector`] is for: a construction that
 /// carried a generated credential would carry a word that is not on this list, and
 /// the module's own test is what says so. Extending the list is therefore a
-/// deliberate act with a reviewer attached, which is the property wanted — the two
-/// credential-shaped entries here are the published factory defaults and are named
-/// so that adding a *third* cannot pass unnoticed.
+/// deliberate act with a reviewer attached, which is the property wanted — the
+/// three credential-shaped entries here are the published factory defaults and
+/// are named so that adding a *fourth* cannot pass unnoticed.
 #[cfg(test)]
-const PUBLIC_WORDS: [&str; 17] = [
+const PUBLIC_WORDS: [&str; 21] = [
     "list",
     "--serials",
     "--device",
     FIXTURE_SERIAL,
     "piv",
     "info",
+    "keys",
+    // Retired slot 1's PIV id, which the fixture's key probe names.
+    "82",
     "access",
     "change-pin",
     "change-puk",
@@ -402,8 +605,8 @@ const PUBLIC_WORDS: [&str; 17] = [
     "--protect",
     "--generate",
     "-f",
-    // The two options that carry a value, and the two values they carry. Both
-    // values are the constants every card ships with, documented by Yubico and
+    // The three options that carry a value, and the three values they carry.
+    // Each is a constant every card ships with, documented by Yubico and
     // identical everywhere, so reading one off a process listing grants nothing.
     // Nothing safix generated is here, and nothing safix generated can be added
     // without this list growing under review.
@@ -411,6 +614,8 @@ const PUBLIC_WORDS: [&str; 17] = [
     FACTORY_PIN,
     "-p",
     FACTORY_PUK,
+    "-m",
+    FACTORY_MANAGEMENT_KEY,
 ];
 
 /// Every argument vector this module can construct, over one fixture input.
@@ -425,6 +630,7 @@ pub fn every_argument_vector() -> Vec<Vec<String>> {
     vec![
         list_arguments(),
         info_arguments(FIXTURE_SERIAL),
+        key_info_arguments(FIXTURE_SERIAL, 1),
         change_pin_arguments(FIXTURE_SERIAL),
         change_puk_arguments(FIXTURE_SERIAL),
         protect_management_key_arguments(FIXTURE_SERIAL),
@@ -503,33 +709,48 @@ impl Ykman {
         }
     }
 
-    /// Whether this card's PIV access has been provisioned.
+    /// What this card reports about its own access and slots.
     ///
     /// # Errors
     ///
     /// [`Error::YkmanUnavailable`] when the binary cannot be run and
     /// [`Error::CardCommandFailed`] when it refuses.
-    pub fn state(&self, serial: &str) -> Result<State> {
+    pub fn report(&self, serial: &str) -> Result<Report> {
         let arguments = info_arguments(serial);
         let finished = self.capture(&arguments)?;
         if !finished.status.success() {
             return Err(Self::refused(&arguments, &finished));
         }
-        Ok(state_in(&String::from_utf8_lossy(&finished.stdout)))
+        Ok(report_in(&String::from_utf8_lossy(&finished.stdout)))
     }
 
-    /// Set the PIN, the PUK and a protected random management key, in that
-    /// order.
+    /// Whether a retired slot holds a key, read without a PIN.
     ///
-    /// The order is not interchangeable. The PUK is changed from the factory one
-    /// while the factory one is still in force, and the management key is
-    /// protected under the PIN that is by then the new one — so a run that
-    /// stopped between the two leaves a card whose PIN is known and whose PUK is
-    /// the factory's, which is recoverable, rather than one whose management key
-    /// is protected under a PIN nobody set.
+    /// `Some(true)` when `ykman` describes the slot's key, `Some(false)` when it
+    /// says no key is stored there, and `None` when it cannot answer, which is
+    /// what a card older than firmware 5.3 does: such a card's key without a
+    /// certificate is not detectable by any command that needs no PIN.
     ///
-    /// Each new credential is written down a pseudo-terminal rather than into an
-    /// argument vector, which is what the whole shape of this function is for.
+    /// # Errors
+    ///
+    /// [`Error::YkmanUnavailable`] when the binary cannot be run.
+    pub fn slot_holds_key(&self, serial: &str, retired: u8) -> Result<Option<bool>> {
+        let finished = self.capture(&key_info_arguments(serial, retired))?;
+        if finished.status.success() {
+            return Ok(Some(true));
+        }
+        let absent = [&finished.stderr, &finished.stdout]
+            .into_iter()
+            .any(|said| String::from_utf8_lossy(said).contains("No key stored in slot"));
+        Ok(absent.then_some(false))
+    }
+
+    /// Make one provisioning change.
+    ///
+    /// The new PUK and the new PIN are written down a pseudo-terminal rather
+    /// than into an argument vector, which is what the shape of this function is
+    /// for: two answers each, because `ykman` asks for the new value and then for
+    /// it again as a confirmation. The management key drive asks nothing.
     ///
     /// # Errors
     ///
@@ -537,51 +758,51 @@ impl Ykman {
     /// [`Error::CardPinRejected`] when a drive asks past its bound, and
     /// [`Error::CardCommandFailed`] carrying `ykman`'s own message when it
     /// refuses.
-    pub fn provision(
+    pub fn apply(
         &self,
         serial: &str,
+        step: Step,
         credentials: &Credentials,
         progress: &dyn Progress,
         idle_limit: Duration,
     ) -> Result<()> {
-        let Some(puk) = credentials.puk_secret()? else {
-            return Err(Error::CardCommandFailed {
-                arguments: change_puk_arguments(serial).join(" "),
-                output: String::from(
-                    "provisioning was asked for with a PIN that safix did not generate",
-                ),
-            });
-        };
-        let pin = credentials.pin_secret()?;
-
-        // Two answers each for the two credential changes: `ykman` asks for the
-        // new value and then for it again as a confirmation, and both are the one
-        // value. One answer for the management key, whose prompt is the only one
-        // here whose value the card judges against a retry counter.
-        self.prompted(
-            serial,
-            &change_puk_arguments(serial),
-            &puk,
-            2,
-            progress,
-            idle_limit,
-        )?;
-        self.prompted(
-            serial,
-            &change_pin_arguments(serial),
-            &pin,
-            2,
-            progress,
-            idle_limit,
-        )?;
-        self.prompted(
-            serial,
-            &protect_management_key_arguments(serial),
-            &pin,
-            1,
-            progress,
-            idle_limit,
-        )
+        match step {
+            Step::ProtectManagementKey => {
+                let arguments = protect_management_key_arguments(serial);
+                let finished = self.capture(&arguments)?;
+                if finished.status.success() {
+                    Ok(())
+                } else {
+                    Err(Self::refused(&arguments, &finished))
+                }
+            }
+            Step::ChangePuk => {
+                let Some(puk) = credentials.puk_secret()? else {
+                    return Err(Error::CardCommandFailed {
+                        arguments: change_puk_arguments(serial).join(" "),
+                        output: String::from(
+                            "a PUK change was asked for with no PUK in the record",
+                        ),
+                    });
+                };
+                self.prompted(
+                    serial,
+                    &change_puk_arguments(serial),
+                    &puk,
+                    2,
+                    progress,
+                    idle_limit,
+                )
+            }
+            Step::ChangePin => self.prompted(
+                serial,
+                &change_pin_arguments(serial),
+                &credentials.pin_secret()?,
+                2,
+                progress,
+                idle_limit,
+            ),
+        }
     }
 
     /// One invocation whose prompts are answered on a pseudo-terminal.
@@ -684,7 +905,7 @@ mod tests {
             .iter()
             .filter(|arguments| arguments.iter().any(|word| word == "piv"))
             .collect();
-        assert_eq!(per_card.len(), 4, "the per-card constructions are four");
+        assert_eq!(per_card.len(), 5, "the per-card constructions are five");
         for arguments in per_card {
             assert_eq!(
                 arguments.first().map(String::as_str),
@@ -695,17 +916,28 @@ mod tests {
     }
 
     #[test]
-    fn the_management_key_is_generated_and_protected_and_never_named() {
+    fn the_management_key_is_generated_and_protected_from_the_factory_values_alone() {
         let arguments = protect_management_key_arguments("12345678");
         assert!(arguments.iter().any(|word| word == "--protect"));
         assert!(arguments.iter().any(|word| word == "--generate"));
+        let follows = |flag: &str| {
+            arguments
+                .iter()
+                .position(|word| word == flag)
+                .and_then(|at| arguments.get(at.saturating_add(1)))
+                .cloned()
+        };
+        assert_eq!(follows("-m").as_deref(), Some(FACTORY_MANAGEMENT_KEY));
+        assert_eq!(follows("-P").as_deref(), Some(FACTORY_PIN));
         assert!(
-            !arguments.iter().any(|word| word == "--management-key"),
-            "a management key was named, so one was chosen off the card"
+            arguments.iter().any(|word| word == "-f"),
+            "without -f, ykman would prompt for what the options already carry"
         );
         assert!(
-            !arguments.iter().any(|word| word == "--pin"),
-            "the PIN was passed as a flag rather than prompted for"
+            !arguments
+                .iter()
+                .any(|word| word == "-n" || word == "--new-management-key"),
+            "a new management key was named, so one was chosen off the card"
         );
     }
 
@@ -750,6 +982,7 @@ mod tests {
         };
         assert_eq!(follows("-P").as_deref(), Some(FACTORY_PIN));
         assert_eq!(follows("-p").as_deref(), Some(FACTORY_PUK));
+        assert_eq!(follows("-m").as_deref(), Some(FACTORY_MANAGEMENT_KEY));
     }
 
     #[test]
@@ -774,30 +1007,6 @@ mod tests {
         assert_ne!(pin, puk, "the PUK collapsed into the PIN");
         assert_ne!(pin, FACTORY_PIN);
         assert_ne!(puk, FACTORY_PUK);
-        assert!(credentials.generated());
-    }
-
-    #[test]
-    fn a_pin_from_elsewhere_carries_no_puk_and_so_is_not_ours_to_store() {
-        let credentials = Credentials::existing(Zeroizing::new(String::from("87654321")));
-        assert!(
-            credentials
-                .puk_secret()
-                .expect("a slice can be read")
-                .is_none()
-        );
-        assert!(!credentials.generated());
-
-        let mut written = Vec::new();
-        credentials
-            .record()
-            .expect("a slice can be read")
-            .write_to(&mut written)
-            .expect("a vec can be written");
-        assert_eq!(
-            written, b"PIN=87654321",
-            "a record named a PUK that safix never set"
-        );
     }
 
     #[test]
@@ -815,33 +1024,156 @@ mod tests {
         assert_eq!(written, b"PIN=11111111\nPUK=22222222");
     }
 
-    /// What `ykman piv info` prints for a card nobody has provisioned.
+    #[test]
+    fn a_pending_record_says_what_the_card_took_and_reads_back() {
+        let credentials = Credentials {
+            pin: Zeroizing::new(String::from("11111111")),
+            puk: Some(Zeroizing::new(String::from("22222222"))),
+        };
+        let text = |applied| {
+            let mut written = Vec::new();
+            credentials
+                .custody_record(applied)
+                .expect("a slice can be read")
+                .write_to(&mut written)
+                .expect("a vec can be written");
+            written
+        };
+        let nothing = text(Applied::default());
+        assert_eq!(
+            nothing,
+            b"PIN=11111111\nPUK=22222222\nSTATE=pending\nAPPLIED="
+        );
+        let puk_only = text(Applied {
+            puk: true,
+            ..Applied::default()
+        });
+        assert_eq!(
+            puk_only,
+            b"PIN=11111111\nPUK=22222222\nSTATE=pending\nAPPLIED=puk"
+        );
+        let both = Applied {
+            puk: true,
+            pin: true,
+            generating: None,
+        };
+        let generating = Applied {
+            generating: Some(3),
+            ..both
+        };
+        assert_eq!(
+            text(generating),
+            b"PIN=11111111\nPUK=22222222\nSTATE=current\nAPPLIED=puk pin\nGENERATING=3"
+        );
+        assert_eq!(
+            text(both),
+            b"PIN=11111111\nPUK=22222222\nSTATE=current\nAPPLIED=puk pin"
+        );
+
+        for (written, expected) in [
+            (nothing, Applied::default()),
+            (
+                puk_only,
+                Applied {
+                    puk: true,
+                    ..Applied::default()
+                },
+            ),
+            (text(both), both),
+            (text(generating), generating),
+        ] {
+            let (read, applied) =
+                Credentials::from_custody_record(&written).expect("it is a record");
+            assert_eq!(applied, expected);
+            assert_eq!(read.pin.as_str(), "11111111");
+            assert_eq!(read.puk.as_deref().map(String::as_str), Some("22222222"));
+        }
+    }
+
+    #[test]
+    fn a_record_from_before_records_carried_state_reads_as_current() {
+        let (_, applied) = Credentials::from_custody_record(b"PIN=11111111\nPUK=22222222")
+            .expect("it is a record");
+        assert!(applied.complete());
+        assert!(Credentials::from_custody_record(b"something else").is_none());
+    }
+
+    /// What `ykman` 5.9.2 prints for a card nobody has provisioned, line for
+    /// line in the order `pretty_print` writes `get_piv_info`'s result: the
+    /// summary dictionary first, then the warnings appended after it, then the
+    /// objects.
     const FACTORY_INFO: &str = "\
 PIV version:              5.4.3
 PIN tries remaining:      3/3
 PUK tries remaining:      3/3
 Management key algorithm: TDES
-CHUID:  no data available
+WARNING: Using default PIN!
+WARNING: Using default PUK!
+WARNING: Using default Management key!
+CHUID:                    No data available
+CCC:                      No data available
 ";
 
     #[test]
-    fn a_factory_card_and_a_provisioned_one_read_apart() {
-        assert_eq!(state_in(FACTORY_INFO), State::FactoryFresh);
-
-        let provisioned = FACTORY_INFO.replace(
-            "CHUID:",
-            "Management key is stored on the YubiKey, protected by PIN.\nCHUID:",
+    fn a_factory_card_needs_every_step_in_order() {
+        let report = report_in(FACTORY_INFO);
+        assert!(report.default_pin && report.default_puk && report.default_management_key);
+        assert_eq!(
+            report.steps(),
+            vec![Step::ProtectManagementKey, Step::ChangePuk, Step::ChangePin]
         );
-        assert_eq!(state_in(&provisioned), State::Provisioned);
     }
 
     #[test]
-    fn a_card_that_says_nothing_about_its_management_key_reads_as_factory_fresh() {
-        // The safe direction: a factory reading provisions, and provisioning a
-        // card that was already provisioned fails on the factory PIN with one
-        // retry spent. The other way round would skip provisioning on a blank
-        // card and then prompt for a PIN nobody has set.
-        assert_eq!(state_in(""), State::FactoryFresh);
+    fn a_provisioned_card_needs_nothing_and_reports_its_slots() {
+        let provisioned = "\
+PIV version:              5.4.3
+PIN tries remaining:      3/3
+PUK tries remaining:      3/3
+Management key algorithm: TDES
+Management key is stored on the YubiKey, protected by PIN.
+CHUID:                    No data available
+Slot 82 (RETIRED1):
+  Private key type: ECCP256
+Slot 9A (AUTHENTICATION):
+  Private key type: ECCP256
+Slot 8B (RETIRED10):
+  Private key type: EMPTY
+";
+        let report = report_in(provisioned);
+        assert_eq!(report.steps(), Vec::<Step>::new());
+        assert_eq!(report.occupied, vec![1, 10]);
+        assert!(report.occupies(1) && !report.occupies(2));
+    }
+
+    #[test]
+    fn only_a_default_the_card_reports_is_ever_changed_from() {
+        // A card whose PIN was changed by hand but whose management key was not
+        // protected: the old probe read it as factory-fresh and submitted the
+        // factory PUK and PIN to it, a retry each. Its own report says neither is
+        // the default, so nothing is changed and the PIN is somebody's to give.
+        let changed_by_hand = "\
+PIN tries remaining:      3/3
+PUK tries remaining:      3/3
+WARNING: Using default Management key!
+";
+        assert_eq!(report_in(changed_by_hand).steps(), Vec::<Step>::new());
+
+        // A run that stopped after the management key and the PUK: only the PIN
+        // is left, and it is still the factory one.
+        let half_done = "\
+WARNING: Using default PIN!
+Management key is stored on the YubiKey, protected by PIN.
+";
+        assert_eq!(report_in(half_done).steps(), vec![Step::ChangePin]);
+
+        // Firmware before 5.3 has no metadata, so it reports no default at all,
+        // and nothing is changed on it.
+        assert_eq!(
+            report_in("PIN tries remaining:      3\n").steps(),
+            Vec::<Step>::new()
+        );
+        assert_eq!(report_in("").steps(), Vec::<Step>::new());
     }
 
     #[test]

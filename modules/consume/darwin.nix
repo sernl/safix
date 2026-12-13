@@ -2,6 +2,7 @@
 # the NixOS module; one store, which the installer mounts as a tmpfs; installed
 # during activation and again by a launchd daemon at every boot, because
 # nix-darwin runs no activation at boot and the store does not survive one.
+# Disabled, every activation removes what an enabled one left behind.
 {
   config,
   options,
@@ -69,6 +70,54 @@ let
     e:
     "safix: secret '${e.name}' sets neededForUsers, which nix-darwin has no use for: it sets no user password from a file, so nothing reads a secret before user creation. Remove neededForUsers."
   ) (lib.filter (e: e.neededForUsers) entries);
+
+  # What an enabled generation left behind, removed by every activation with
+  # the module disabled; each step is guarded, so on a host that never ran
+  # the installer it prints nothing and changes nothing. nix-darwin's own
+  # `launchd` fragment unloads and deletes a daemon the new generation does
+  # not declare, so the plist is normally gone by the time this runs after
+  # it; the plist step is for the case where it is not. The store's files,
+  # the host identity copy first, are deleted before the unmount is tried, so
+  # a store macOS will not unmount is at least an empty one, and the one
+  # command that finishes it is printed. No overwrite is attempted: a tmpfs
+  # frees its pages with the mount, and on APFS an overwrite in place does
+  # not reach the blocks a file had.
+  removalText = ''
+    safixMount=${lib.escapeShellArg cfg.installer.secretsMountPoint}
+    safixLink=${lib.escapeShellArg cfg.installer.symlinkPath}
+    safixPlist=/Library/LaunchDaemons/org.nixos.safix-install-secrets.plist
+    safixLog=/var/log/safix-install-secrets.log
+    if [ -e "$safixPlist" ]; then
+      /bin/launchctl bootout system/org.nixos.safix-install-secrets 2>/dev/null || true
+      rm -f "$safixPlist"
+      echo "safix: removed the launchd job $safixPlist" >&2
+    fi
+    if [ -L "$safixLink" ]; then
+      rm -f "$safixLink"
+      echo "safix: removed $safixLink" >&2
+    fi
+    if [ -d "$safixMount" ]; then
+      safixReal=$(cd -P "$safixMount" && pwd)
+      rm -f "$safixReal/age-keys.txt"
+      /usr/bin/find "$safixReal" -mindepth 1 -delete
+      if /sbin/mount | /usr/bin/grep -qF " on $safixReal ("; then
+        if /sbin/umount "$safixReal"; then
+          rmdir "$safixReal"
+          echo "safix: unmounted and removed $safixReal" >&2
+        else
+          echo "safix: emptied $safixReal, the host identity copy included, but macOS would not unmount it." >&2
+          echo "safix: finish with: sudo /sbin/umount $safixReal && sudo rmdir $safixReal" >&2
+        fi
+      else
+        rmdir "$safixReal"
+        echo "safix: removed $safixReal" >&2
+      fi
+    fi
+    if [ -e "$safixLog" ]; then
+      rm -f "$safixLog"
+      echo "safix: removed $safixLog" >&2
+    fi
+  '';
 in
 {
   options.safix =
@@ -113,6 +162,13 @@ in
               [ ];
           defaultText = lib.literalMD "eligible ed25519 entries of `services.openssh.hostKeys`, when no explicit identity was supplied";
           description = "Derived host identity paths shared by the manifest and the preflight.";
+        };
+        removal = lib.mkOption {
+          type = lib.types.lines;
+          readOnly = true;
+          internal = true;
+          default = removalText;
+          description = "The shell text every activation runs while the module is disabled, removing what an enabled generation installed.";
         };
       };
 
@@ -196,6 +252,9 @@ in
           StandardErrorPath = "/var/log/safix-install-secrets.log";
         };
       };
+    })
+    (lib.mkIf (!cfg.enable) {
+      system.activationScripts.postActivation.text = lib.mkAfter cfg.removal;
     })
   ];
 }

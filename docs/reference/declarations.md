@@ -96,12 +96,14 @@ Encrypted files a consumer wants governed that no declaration implies, as reposi
 *Type:* null or shell lines. *Default:* `null`.
 
 A shell fragment `safix adduser` runs after the person's declaration and the regenerated policy are committed, receiving their name, their recipient and every `--host` given.
+A `safix` output that leaves it out is read as `null`.
 
 #### `flake.safix.enrollHook`
 
 *Type:* null or shell lines. *Default:* `null`.
 
 A shell fragment `safix enroll` runs after the card's identity, its recipient and the regenerated policy are committed, receiving the person's name, the card's serial and its age recipient.
+A `safix` output that leaves it out is read as `null`; one that declares it and fails to evaluate is refused with `safix::enroll_hook_unreadable` before the card changes.
 
 #### `flake.safix.lib`
 

@@ -434,3 +434,68 @@ fn an_interrupt_abandons_a_slow_completion() {
         interrupted.elapsed()
     );
 }
+
+/// nushell reads the keyboard itself while a completer runs, so Ctrl-C reaches
+/// no process and the evaluation runs on; observed with nushell 0.116.1, the
+/// line stayed held for the whole of a thirty-second evaluation. The script
+/// bounds it instead, at ten seconds unless `SAFIX_COMPLETION_DEADLINE` says
+/// otherwise: the evaluation is killed and the line is the operator's again.
+///
+/// Drill, observed: with the script's `with-env` removed, the evaluation
+/// outlives the deadline and the test fails saying so.
+#[test]
+fn nushell_bounds_a_slow_completion() {
+    if !available(&["nu", "setsid"]) {
+        return;
+    }
+    let project = Project::new("interrupt-nushell").expect("the project cannot be made");
+    completion::script(
+        &project.directory.join("nix"),
+        &format!(
+            "#!/bin/sh\necho $$ > '{}'\nexec sleep 60\n",
+            project.directory.join("stub.pid").display()
+        ),
+    )
+    .expect("the stub cannot be written");
+    // Where `$nu.user-autoload-dirs | first` points under this environment's
+    // XDG_CONFIG_HOME, which is where the documented command saves it.
+    let autoload = project.directory.join("config/nushell/autoload");
+    std::fs::create_dir_all(&autoload).expect("the directory cannot be made");
+    std::fs::copy(project.script_for("nushell"), autoload.join("safix.nu"))
+        .expect("the script cannot be copied");
+
+    let mut session = project.session("nu", &[]);
+    // The marker is spelled in halves so that the echo of this line cannot
+    // be mistaken for the prompt it sets.
+    session.send("$env.PROMPT_COMMAND = {|| 'RE' + 'ADY' }; $env.PROMPT_COMMAND_RIGHT = ''\r");
+    assert!(
+        session.wait_for("READY", 0, Duration::from_secs(20)),
+        "nu never prompted:\n{}",
+        session.shown()
+    );
+    let mark = session.mark();
+    session.send("safix get alice \t");
+    let pid = stub_pid(&project).unwrap_or_default();
+    assert_ne!(pid, 0, "nu: the evaluation never started");
+    let started = std::time::Instant::now();
+    session.send("\x03");
+    // The deadline is ten seconds; the wait beyond it is for a loaded machine,
+    // and a script that set no deadline would leave the evaluation its whole
+    // minute.
+    while alive(pid) && started.elapsed() < Duration::from_secs(30) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(
+        !alive(pid),
+        "nu: the evaluation outlived its ten-second deadline"
+    );
+    // As for the other shells: once the evaluation is gone, the next line
+    // typed runs within two seconds.
+    let mark = session.mark().max(mark);
+    session.send("\x15print ('line-' + 'back')\r");
+    assert!(
+        session.wait_for("line-back", mark, Duration::from_secs(2)),
+        "nu: the line was not given back within two seconds of the evaluation ending:\n{}",
+        session.shown()
+    );
+}

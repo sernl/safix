@@ -111,28 +111,27 @@ jobs:
           # its own.
           - system: aarch64-linux
             runner: ubuntu-24.04-arm
-          # This leg runs a scoped surface, and the scope is the runner's rather
-          # than the platform's. A generator fragment runs inside
-          # `/usr/bin/sandbox-exec` on darwin, and a GitHub macOS runner will not
-          # let it apply a profile at all:
+          # This leg builds the whole surface, and one part of it runs short for
+          # a reason that belongs to the runner rather than the platform. A
+          # generator fragment runs inside `/usr/bin/sandbox-exec` on darwin, and
+          # a GitHub macOS runner will not let it apply a profile at all:
           #
           #     sandbox-exec: sandbox_apply: Operation not permitted
-          #     safix: the generator for 'slow' exited 71; nothing was written.
           #
           # nix's own sandbox is not the obstacle — it reports `sandbox = false`
           # on this runner already — so unlike ubuntu's user-namespace
-          # restriction there is nothing left to relax. Four generator tests of
-          # `abort_residue` fail on it, `safix-integration` runs every target in
-          # one derivation and so fails with them, and every check that runs one
-          # of its tests fails for want of a suite to run.
+          # restriction there is nothing left to relax. The runtime's probe
+          # applies a profile before the first fragment, so here every run that
+          # would start one refuses with `sandbox_unavailable`.
           #
-          # What is excluded is therefore that whole family, and it is derived
-          # rather than listed: the step below asks the store which checks need
-          # the integration suite and removes exactly those. Nothing narrows on
-          # linux, nothing is narrowed in the flake, and a real Mac — which can
-          # apply a sandbox profile — still gets every check under `nix flake
-          # check`. This is a statement about a rented runner, made where the
-          # runner is rented.
+          # The suite asks that same probe, and each test that runs a fragment
+          # is skipped with a record where the probe says no; linux checks set
+          # `SAFIX_TEST_REQUIRE_SANDBOX`, so a skip there fails. So this leg
+          # runs the integration suite and every check built on it, the skipped
+          # tests are counted and named in the job summary, and the checks whose
+          # single test is one of them are left out by the scope step below
+          # rather than passing having run nothing. A real Mac, whose probe
+          # applies the profile, skips nothing and builds every check.
           - system: aarch64-darwin
             runner: macos-latest
     steps:
@@ -212,53 +211,125 @@ jobs:
             fi
           done
 
-      # The scope this runner can execute, asked rather than remembered.
+      # Which tests this runner skipped, and which checks would pass having run
+      # nothing because of it, asked rather than remembered.
       #
-      # `safix-integration` compiles the suite and runs every target of it in one
-      # derivation, and each check that names a behavioural mode runs one test out
-      # of that build. So a runner that cannot apply a sandbox profile fails four
-      # generator tests, fails the suite with them, and fails every check built on
-      # the suite for want of one. That family is what comes out here, and it
-      # comes out by provenance: `--referrers-closure` names every derivation that
-      # reaches the suite's, and the checks whose own derivations are in that set
-      # are exactly the ones a runner without the envelope cannot execute.
+      # The suite is built first, on its own. Each test that runs a generator
+      # fragment asks the runtime's probe whether the envelope can be applied,
+      # and where it cannot, the test is skipped and its name lands in
+      # `share/safix/envelope-skips` in the suite's output. That file is the
+      # list, so nothing here decides which tests need the envelope.
       #
-      # Derived and not listed, because a list would be a second place to
-      # remember a check exists — a new mode added to the suite joins this family
-      # on the day it is written, without anybody editing this file. The excluded
-      # names are printed and put in the job summary, so a run says what it did
-      # not do rather than quietly doing less.
-      - name: which checks this runner cannot execute
+      # A check that runs one test of the suite names it in `suiteTest`. A check
+      # whose one test is on that list would be green having asserted nothing,
+      # so it comes out of the build, by name and derived from the two lists; a
+      # new generator test joins this family the day it is written, without
+      # anybody editing this file. A check that runs a whole target keeps
+      # running it: its other tests still assert, and its skipped ones are
+      # named here. Everything excluded or skipped is printed and put in the job
+      # summary, so the run says what it did not do rather than quietly doing
+      # less.
+      #
+      # A suite that fails takes itself and every check built from it out of the
+      # build, and the job fails on that first failure, in the step after the
+      # build. The suite is not built a second time: a second attempt that
+      # happened to pass would leave a green job that had built none of the
+      # checks made from it. Left in, each dependent check asks nix for the same
+      # failed suite and nix builds it again, because it does not remember a
+      # failure: the first macOS run rebuilt the failing suite once per check,
+      # about two minutes each, 31 times, and was cancelled at the job's limit
+      # with every other check still unbuilt. A dependent is found from the
+      # derivations rather than from `suiteTest`, because some checks read the
+      # suite's output without running one of its tests.
+      - name: which tests this runner skipped for want of the envelope
         if: runner.os == 'macOS'
         id: scope
         run: |
-          suite=$(nix path-info --derivation '.#checks.${{ matrix.system }}.safix-integration')
-          nix run --inputs-from . --option flake-registry '' nixpkgs#nix-eval-jobs -- \
-            --flake '.#checks.${{ matrix.system }}' --workers 4 \
-            | jq -r 'select(.drvPath != null) | "\(.attr)\t\(.drvPath)"' > attrs.tsv
-          nix-store --query --referrers-closure "$suite" > dependents.txt
-
-          excluded=$(awk -F'\t' 'NR==FNR { seen[$0]; next } ($2 in seen) { print $1 }' \
-            dependents.txt attrs.tsv | sort)
-          if [ -z "$excluded" ]; then
-            echo "nothing reaches the integration suite, which cannot be right" >&2
-            exit 1
+          set -euo pipefail
+          if ! suite=$(nix build --no-link --print-out-paths --print-build-logs \
+              '.#checks.${{ matrix.system }}.safix-integration'); then
+            suite_drv=$(nix eval --raw '.#checks.${{ matrix.system }}.safix-integration.drvPath')
+            nix eval --json '.#checks.${{ matrix.system }}' \
+              --apply 'checks: builtins.mapAttrs (name: check: check.drvPath) checks' \
+              > drvs.json
+            excluded=$(jq -r 'to_entries[] | "\(.key)\t\(.value)"' drvs.json \
+              | while IFS=$'\t' read -r name drv; do
+                  if [ "$name" = safix-integration ] \
+                      || nix-store --query --requisites "$drv" | grep -xF "$suite_drv" > /dev/null; then
+                    printf '%s\n' "$name"
+                  fi
+                done | sort)
+            quoted=$(printf '%s\n' "$excluded" | sed 's/.*/"&"/' | tr '\n' ' ')
+            echo "select=checks: builtins.removeAttrs checks [ $quoted]" >> "$GITHUB_OUTPUT"
+            echo "suite_failed=true" >> "$GITHUB_OUTPUT"
+            {
+              echo "### The integration suite failed on this runner"
+              echo
+              echo "Its log is in this step, and this job fails for it after the other checks are built."
+              echo "The suite and $(( $(printf '%s\n' "$excluded" | grep -c .) - 1 )) checks built from it are not built again:"
+              echo
+              printf '%s\n' "$excluded" | sed '/^$/d; s/^/- /'
+            } >> "$GITHUB_STEP_SUMMARY"
+            printf 'excluded:\n%s\n' "$excluded"
+            exit 0
           fi
 
-          quoted=$(printf '%s\n' "$excluded" | sed 's/.*/"&"/' | tr '\n' ' ')
-          echo "select=checks: builtins.removeAttrs checks [ $quoted]" >> "$GITHUB_OUTPUT"
+          sed 's/^skipped for want of the envelope: //' \
+            "$suite/share/safix/envelope-skips" > skipped.txt
+          count=$(wc -l < skipped.txt | tr -d ' ')
+          if [ "$count" = 0 ]; then
+            echo "This runner applies the generator envelope; no test was skipped." \
+              | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
 
-          total=$(wc -l < attrs.tsv | tr -d ' ')
-          count=$(printf '%s\n' "$excluded" | wc -l | tr -d ' ')
+          nix eval --json '.#checks.${{ matrix.system }}' \
+            --apply 'checks: builtins.mapAttrs (name: check: check.suiteTest or null) checks' \
+            > tests.json
+          # One test alone, and that test skipped: out. A whole target holding a
+          # skipped test: kept, and named.
+          excluded=$(jq -r --rawfile skipped skipped.txt '
+            ($skipped | split("\n") | map(select(. != ""))) as $names
+            | to_entries[]
+            | select(.value != null and .value.filter != "")
+            | select((.value.target + "::" + .value.filter) as $test
+                     | $names | any(.[]; . == $test))
+            | .key' tests.json | sort)
+          partial=$(jq -r --rawfile skipped skipped.txt '
+            ($skipped | split("\n") | map(select(. != "") | split("::")[0])) as $targets
+            | to_entries[]
+            | select(.value != null and .value.filter == "")
+            | select(.value.target as $target | $targets | any(.[]; . == $target))
+            | .key' tests.json | sort)
+
+          if [ -n "$excluded" ]; then
+            quoted=$(printf '%s\n' "$excluded" | sed 's/.*/"&"/' | tr '\n' ' ')
+            echo "select=checks: builtins.removeAttrs checks [ $quoted]" >> "$GITHUB_OUTPUT"
+          fi
+
+          total=$(jq 'length' tests.json)
           {
-            echo "### Excluded on this runner"
+            echo "### Skipped for want of the generator envelope"
             echo
-            echo "$count of $total checks need the integration suite, which needs an"
-            echo "envelope this runner cannot apply. A real Mac builds all $total."
+            echo "This runner refuses to apply a \`sandbox-exec\` profile, so $count tests"
+            echo "of the integration suite that run a generator fragment were skipped."
+            echo "A Mac whose probe applies the profile runs every one of them."
             echo
-            printf '%s\n' "$excluded" | sed 's/^/- /'
+            sed 's/^/- /' skipped.txt
+            echo
+            echo "$(printf '%s' "$excluded" | grep -c . || true) of $total checks run one of those tests"
+            echo "alone and are not built here, because each would pass having run nothing:"
+            echo
+            printf '%s\n' "$excluded" | sed '/^$/d; s/^/- /'
+            echo
+            echo "These checks run a whole target that holds one of those tests, and are"
+            echo "built with it skipped:"
+            echo
+            printf '%s\n' "$partial" | sed '/^$/d; s/^/- /'
           } >> "$GITHUB_STEP_SUMMARY"
-          printf '%s\n' "$excluded"
+          printf 'skipped: %s\n' "$count"
+          cat skipped.txt
+          printf 'excluded:\n%s\n' "$excluded"
 
       # The same question for a linux runner, asked of the hardware rather than
       # the operating system. The VM test is a NixOS test, and a NixOS test
@@ -337,7 +408,8 @@ jobs:
           SELECT: ${{ steps.scope.outputs.select || steps.kvm.outputs.select }}
         run: |
           # Empty where neither scoping step set it, which is a linux runner
-          # with a hypervisor: the whole surface is built.
+          # with a hypervisor or a darwin runner that skipped no test: the
+          # whole surface is built.
           scope=()
           if [ -n "${SELECT:-}" ]; then
             scope=(--select "$SELECT")
@@ -358,6 +430,12 @@ jobs:
             --result-format junit \
             --result-file check-results.xml \
             "${scope[@]}" "${cache[@]}"
+
+      - name: the integration suite failed on this runner
+        if: ${{ !cancelled() && steps.scope.outputs.suite_failed == 'true' }}
+        run: |
+          echo "::error::The integration suite failed in the scoping step; the checks built from it were not built."
+          exit 1
 
       - name: the junit file itself
         if: ${{ !cancelled() }}

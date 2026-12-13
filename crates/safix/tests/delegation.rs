@@ -86,10 +86,18 @@ fn a_manager_scaffolds_for_a_managed_person_and_the_commit_records_the_organizat
     let fixture = managed_fleet();
     fixture.commit_as("alice", "alice@example.com");
 
-    let environment = card_env(&fixture, SERIAL, CARD);
+    // A card bob already provisioned: a manager cannot hold bob's PIN in bob's
+    // custody, so a factory-fresh card is refused for `--no-store-pin`, and the
+    // PIN comes from the person at the terminal.
+    let mut environment = card_env(&fixture, SERIAL, CARD);
+    environment.push(("SAFIX_CARD_STUB_STATE".to_owned(), "provisioned".to_owned()));
+    environment.push((
+        "SAFIX_CARD_STUB_EXPECTED_PIN".to_owned(),
+        "87654321".to_owned(),
+    ));
     let run = fixture.run_on_terminal(
         &["enroll", "bob", "--no-store-pin"],
-        "",
+        "87654321\n",
         &as_pairs(&environment),
     );
 

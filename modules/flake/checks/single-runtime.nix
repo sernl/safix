@@ -239,6 +239,26 @@
         # header records that absence and the measurement that would unblock a
         # `services.vaultwarden` VM node.
         safix-bitwarden-suite = claim "safix-bitwarden-suite" "bitwarden";
+
+        # The picker, whole: the six claims `./cli.nix` names one at a time
+        # plus the three no per-mode entry names — an interrupt mid-selection
+        # exiting 130 with the terminal's attributes back, a preview staging
+        # nothing and leaving no staging root behind, and a suppressed preview
+        # decrypting nothing at all. Removing the signal-path restore leaves
+        # every guard-path check green and turns the interrupt one red, which
+        # is why the whole target is claimed here as well as per mode.
+        #
+        # `crates/safix/tests/picker.rs` needs no `[[test]]` entry in
+        # `crates/safix/Cargo.toml`: test targets there are auto-discovered
+        # and only the six support binaries are declared, so the compiled
+        # suite installs this target to `$out/bin/picker` through the existing
+        # `modules/flake/rust.nix` path with no change of its own.
+        #
+        # On every platform: a picker opens `/dev/tty`, so the run has to lead
+        # a session that has claimed the test's pseudoterminal, and the harness
+        # does that through the runtime's own session leader rather than
+        # util-linux's `setsid --ctty`, which darwin does not ship.
+        safix-picker = claim "safix-picker" "picker";
       }
       # The tmpfs rule, held against the kernel's own mount table rather than
       # against the probe that enforces it. The drill that exercises the refusal
@@ -261,27 +281,6 @@
       # red-capable on both platforms.
       // lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
         safix-memory-backing = claim "safix-memory-backing" "memory_backing";
-
-        # The picker, whole: the six claims `./cli.nix` names one at a time
-        # plus the three no per-mode entry names — an interrupt mid-selection
-        # exiting 130 with the terminal's attributes back, a preview staging
-        # nothing and leaving no staging root behind, and a suppressed preview
-        # decrypting nothing at all. Removing the signal-path restore leaves
-        # every guard-path check green and turns the interrupt one red, which
-        # is why the whole target is claimed here as well as per mode.
-        #
-        # `crates/safix/tests/picker.rs` needs no `[[test]]` entry in
-        # `crates/safix/Cargo.toml`: test targets there are auto-discovered
-        # and only the six support binaries are declared, so the compiled
-        # suite installs this target to `$out/bin/picker` through the existing
-        # `modules/flake/rust.nix` path with no change of its own.
-        #
-        # linux only, for the reason `../checks/integration.nix` gives where it
-        # puts `util-linux` on the same platform alone: a picker opens
-        # `/dev/tty`, so the run has to claim the test's pseudoterminal as its
-        # controlling terminal through `setsid --ctty`, and darwin has no
-        # `setsid` to do it with.
-        safix-picker = claim "safix-picker" "picker";
       };
     };
 }

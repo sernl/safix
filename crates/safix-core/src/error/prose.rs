@@ -655,19 +655,126 @@ pub(super) const SELECTION_CANCELLED: &str = "safix::selection_cancelled";
 /// A PIN this run generated, or was given, that the card refused.
 pub(super) fn card_pin_rejected(serial: &str) -> String {
     format!(
-        "{serial} refused the PIN, and the generator asked again. Nothing further was\n\
-        attempted.\n\
+        "{serial} refused the PIN, or a card tool asked for it again. Nothing further\n\
+        was attempted.\n\
         \n\
-        One attempt, deliberately: a card allows three and a run that answered\n\
-        every prompt would spend all three on the same wrong PIN and block the\n\
-        card. The counter is at two rather than at zero.\n\
+        One attempt, deliberately: a card allows three, and a refused PIN spends one\n\
+        of them, so the counter is at two if it was full. A run that answered every\n\
+        prompt would spend all three on the same wrong PIN and block the card.\n\
         \n\
-        If safix provisioned this card, its PIN is in custody — safix get {serial}'s\n\
-        access entry — or in the password store beside it. If somebody else did,\n\
-        the PIN is theirs to supply.\n\
+        If safix provisioned this card, its PIN is the PIN= line of\n\
+        card-{serial}-piv-access in the person's custody, or in the password store\n\
+        beside it. If somebody else did, the PIN is theirs to supply.\n\
         \n\
         A blocked PIN is unblocked with the PUK; a blocked PUK leaves the PIV\n\
         applet resettable and every identity on it gone."
+    )
+}
+
+/// A card that is already enrolled for the person.
+pub(super) fn card_already_enrolled(serial: &str, user: &str, file: &str, proof: &str) -> String {
+    format!(
+        "{serial} is already enrolled for {user}: {file} declares it as\n\
+        yubikey-{serial}. Nothing was generated and nothing on the card was changed.\n\
+        \n\
+        Running this verb again does not repeat the proof. To repeat only the proof,\n\
+        open the file with the card's stub as the only identity:\n\
+        \n\
+        {proof}\n\
+        \n\
+        An additional identity on the same card is asked for with --slot <n>, naming\n\
+        an empty retired slot; it is declared beside this one."
+    )
+}
+
+/// An age plugin release whose identity enrollment cannot record.
+pub(super) fn plugin_unsupported(program: &str, found: &str, supported: &str) -> String {
+    format!(
+        "{program} reported version {found}, and enrollment reads the identity of\n\
+        age-plugin-yubikey {supported} only. Nothing on the card was changed.\n\
+        \n\
+        Enrollment parses what the plugin prints and answers what it asks, and only\n\
+        the {supported} releases' output and prompts have been read against their\n\
+        source, so another release is refused before the card is touched rather\n\
+        than after a key is on it. Put a {supported} release first on PATH, or name\n\
+        it in SAFIX_AGE_PLUGIN_YUBIKEY."
+    )
+}
+
+/// A retired slot that already holds something.
+pub(super) fn card_slot_occupied(serial: &str, slot: u8) -> String {
+    format!(
+        "retired slot {slot} on {serial} already holds a key and its certificate, so it\n\
+        was not used. Nothing on the card was changed.\n\
+        \n\
+        safix never overwrites a slot. Name an empty one with --slot, or leave --slot\n\
+        out and the first empty one is used.\n\
+        \n\
+        If an earlier safix run generated this key and stopped before recording it,\n\
+        print its identity with\n\
+        \n\
+        \x20   age-plugin-yubikey --identity --serial {serial} --slot {slot}\n\
+        \n\
+        append that block to your identity file, and run this again: the block is\n\
+        then used rather than a new key generated."
+    )
+}
+
+/// A slot holding a key without a certificate, which no run noted.
+pub(super) fn card_slot_holds_key(serial: &str, slot: u8) -> String {
+    let piv = crate::enroll::card::piv_slot(slot);
+    format!(
+        "retired slot {slot} on {serial} holds a key with no certificate, so it was\n\
+        not used. Nothing on the card was changed.\n\
+        \n\
+        The age plugin finds identities by their certificates and would generate over\n\
+        this key, and no safix run noted it as its own. It may be another tool's.\n\
+        Name another slot with --slot, or, if the key is yours to discard, delete it\n\
+        (firmware 5.7 or later; the PIN is the card's):\n\
+        \n\
+        \x20   ykman --device {serial} piv keys delete {piv} -P <PIN>\n\
+        \n\
+        and run this again. On firmware before 5.3 no command without the PIN can\n\
+        see such a key, so safix cannot tell that slot from an empty one."
+    )
+}
+
+/// A card whose access would change while custody of it was declined.
+pub(super) fn card_custody_declined(serial: &str) -> String {
+    format!(
+        "{serial} reports a factory PIN, so enrolling it means setting a new PIN and\n\
+        PUK, and --no-store-pin declines the custody they would be held in. Nothing\n\
+        on the card was changed.\n\
+        \n\
+        safix changes a card's access only after the new values are committed to the\n\
+        person's custody, so that no moment exists at which the card holds a\n\
+        credential nobody does. Drop --no-store-pin, or set the card's PIN and PUK\n\
+        yourself first."
+    )
+}
+
+/// An enrollment hook that could not be read.
+pub(super) fn enroll_hook_unreadable(root: &str) -> String {
+    format!(
+        "flake.safix.enrollHook in {root} is declared and could not be evaluated, so\n\
+        enrollment did not start. Nothing on the card was changed.\n\
+        \n\
+        It is read before the card is touched because the hook runs after the card\n\
+        is enrolled. A flake that leaves it out runs no hook; one that declares it\n\
+        has to evaluate to a string or to null. nix's own message is above."
+    )
+}
+
+/// A card's custody record that is there and could not be read.
+pub(super) fn card_record_unreadable(name: &str, file: &str, status: i32) -> String {
+    format!(
+        "{file} holds {name} and it could not be read (sops exited {status}), so\n\
+        enrollment did not start. Nothing on the card was changed.\n\
+        \n\
+        The record says what the card's access is, or what a stopped run was\n\
+        changing it to, and enrollment reads it before deciding anything about the\n\
+        card. Make it readable with the identity that opens your own custody, or\n\
+        read it yourself with safix get, then re-run."
     )
 }
 
@@ -1494,20 +1601,56 @@ pub(super) fn import_delete_unaccounted(file: &str, keys: &[String]) -> String {
 }
 
 /// Where a walked path stopped, and what to change so it does not.
+///
+/// A name that is empty is never formatted bare: an empty path is called the
+/// empty path, and a component that is empty, or is the whole path, is not
+/// named as a component at all, so the sentence stays true whatever the walk
+/// reported.
 pub(super) fn storage_path_unwalkable(
     root: &str,
     path: &str,
     at: &str,
     reason: &str,
     in_vault: bool,
+    resolved: Option<&str>,
 ) -> String {
+    if let Some(resolved) = resolved {
+        return format!(
+            "the repository root {root} that SAFIX_REPO_ROOT names is reached through {at}, \
+            which is a symbolic link, and resolves to {resolved}; safix did not open anything \
+            under it.\n\n\
+            A link on the way to the repository would carry every read and write wherever it \
+            points, so safix does not follow one there. Set SAFIX_REPO_ROOT to {resolved}, or \
+            unset it and run safix inside the repository, then re-run."
+        );
+    }
     let side = if in_vault { "vault" } else { "repository" };
+    let root = if root.is_empty() {
+        "the current directory"
+    } else {
+        root
+    };
+    let named = if path.is_empty() {
+        "the empty path"
+    } else {
+        path
+    };
+    let component =
+        !at.is_empty() && !at.starts_with('/') && !at.ends_with('/') && !at.contains("//");
+    let through = if component && at != path {
+        format!("passes through {at}, which is {reason}")
+    } else {
+        format!("is {reason}")
+    };
+    let remedy = if component {
+        format!("Replace {at} with a plain directory or file, or correct")
+    } else {
+        "Correct".to_owned()
+    };
     format!(
-        "{path} under the {side} root {root} passes through {at}, which is {reason}; \
-        nothing was read or written there.\n\n\
-        safix reads and writes only plain files and directories inside the repository, and never \
-        inside .git, so a link planted in a repository you cloned cannot carry a value \
-        outside it. Replace {at} with a plain directory or file, or correct the declaration \
-        that names {path}, then re-run."
+        "{named} under the {side} root {root} {through}; safix did not open it.\n\n\
+        safix keeps values only in plain files and directories inside the repository, and \
+        never inside .git, so a link planted in a repository you cloned cannot carry a value \
+        outside it. {remedy} the declaration that names {named}, then re-run."
     )
 }

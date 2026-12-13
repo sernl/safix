@@ -659,6 +659,12 @@ fn offered_key(line: &str) -> Option<String> {
 /// already true on disk by the time this runs, from the chmod in
 /// [`write_transport`] and [`Staging::directory`]'s own default.
 ///
+/// The ids are given as numbers rather than names. GNU tar resolves a name
+/// against the machine building the archive, and darwin has a user `root` and
+/// no group of that name: given `--group=root` there, the archive recorded the
+/// building user's own group, 350 on the first macOS run of the suite, and the
+/// target host would have extracted its host key under it.
+///
 /// # Errors
 ///
 /// [`Error::UploadToolUnavailable`] when `tar` cannot be run, and
@@ -666,8 +672,8 @@ fn offered_key(line: &str) -> Option<String> {
 fn build_tarball(destination: &Path, staging_root: &Path) -> Result<()> {
     let finished = output(Program::Tar, |command| {
         command
-            .arg("--owner=root")
-            .arg("--group=root")
+            .arg("--owner=0")
+            .arg("--group=0")
             .arg("--numeric-owner")
             .arg("-czf")
             .arg(destination)

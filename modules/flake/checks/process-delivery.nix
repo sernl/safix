@@ -5,6 +5,7 @@
   perSystem =
     {
       config,
+      lib,
       pkgs,
       ...
     }:
@@ -16,13 +17,6 @@
     in
     {
       checks = {
-        # A delivered value is in no process's argument vector and not in
-        # safix's own environment, and is in the child's, which is what makes
-        # the scan mean something.
-        # Drill: appending the first delivered value to the child's arguments
-        # turns it red on the argument-vector scan.
-        safix-run-canary = run "safix-run-canary" "a_canary_reaches_no_argument_vector";
-
         # A child killed by a signal leaves no staged file behind.
         # Drill: exiting with the child's status before the delivery is
         # dropped turns it red on the leftover root.
@@ -42,10 +36,6 @@
         # the child's status.
         safix-run-signals = run "safix-run-signals" "a_termination_reaches_the_child_once";
 
-        # An interrupt typed at the terminal reaches the child once, and run
-        # exits with the child's status.
-        safix-run-foreground-interrupt = run "safix-run-foreground-interrupt" "a_foreground_interrupt_reaches_the_child_once";
-
         # Every mask command reaches standard output before the runner's
         # environment file is opened: the file is a FIFO the test opens only
         # once the masks have arrived.
@@ -57,6 +47,24 @@
         # nothing reaches the terminal or the runner's file.
         # Drill: disabling the terminal test turns it red.
         safix-env-terminal = env "safix-env-terminal" "a_terminal_is_refused";
+      }
+      # Linux only, as the two tests are. The canary scan reads every argument
+      # vector and two environments out of `/proc`, which darwin does not have
+      # and whose environments it shows no unprivileged reader. The foreground
+      # interrupt needs the run to lead a session, which the suite starts through
+      # util-linux's `setsid`, a program darwin does not ship. On darwin the
+      # suite's `process_delivery` target says what it did not observe instead.
+      // lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+        # A delivered value is in no process's argument vector and not in
+        # safix's own environment, and is in the child's, which is what makes
+        # the scan mean something.
+        # Drill: appending the first delivered value to the child's arguments
+        # turns it red on the argument-vector scan.
+        safix-run-canary = run "safix-run-canary" "a_canary_reaches_no_argument_vector";
+
+        # An interrupt typed at the terminal reaches the child once, and run
+        # exits with the child's status.
+        safix-run-foreground-interrupt = run "safix-run-foreground-interrupt" "a_foreground_interrupt_reaches_the_child_once";
       };
     };
 }

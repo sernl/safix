@@ -64,8 +64,14 @@ const GIT_FILE: &str = ".git/safix/secrets.yaml";
 impl Diverted {
     /// `layout` in the repository, or in a declared vault, with alice's
     /// `mail-password` (or, inside `.git`, an entry placed there) as the entry
-    /// beyond it. `readable` puts a real ciphertext there first, so a read that
-    /// followed the link would succeed.
+    /// beyond it. `readable` puts something there first, a real ciphertext
+    /// beyond a link, so a read that followed the link or entered `.git`
+    /// would find it.
+    ///
+    /// Inside `.git` the barrier's far side is `.git/safix`, where the entry
+    /// is placed, and not `.git` as a whole: the fixture's own commits leave
+    /// git's detached maintenance running, which creates and removes its lock
+    /// under `.git/objects` on its own schedule.
     fn new(layout: Layout, in_vault: bool, readable: bool) -> Self {
         let mut fixture = Fixture::new();
         let vault = in_vault.then(|| fixture.declare_vault());
@@ -77,21 +83,25 @@ impl Diverted {
             }
             Layout::LinkedAncestor | Layout::LinkedRoot => ("mail-password", ALICE_FILE),
         };
-        if readable && !matches!(layout, Layout::InsideGit) {
-            if in_vault {
-                fixture.encrypt_to_vault(
+        if readable {
+            match (layout, in_vault) {
+                (Layout::InsideGit, _) => {
+                    let planted = root.join(GIT_FILE);
+                    std::fs::create_dir_all(planted.parent().unwrap()).unwrap();
+                    std::fs::write(planted, "stored: CANARY-read-inside-git\n").unwrap();
+                }
+                (_, true) => fixture.encrypt_to_vault(
                     ALICE_FILE,
                     &[&fixture.alice.clone()],
                     "mail-password: CANARY-read-through-the-link\n",
-                );
-            } else {
-                fixture.make_sops_file(ALICE_FILE, &["mail-password"]);
+                ),
+                (_, false) => fixture.make_sops_file(ALICE_FILE, &["mail-password"]),
             }
         }
         let beyond = match layout {
             Layout::LinkedAncestor => linked_out(&fixture, &root, "secrets"),
             Layout::LinkedRoot => linked_out(&fixture, &root, "secrets/safix"),
-            Layout::InsideGit => root.join(".git"),
+            Layout::InsideGit => root.join(".git/safix"),
         };
         Self {
             fixture,

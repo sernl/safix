@@ -305,6 +305,12 @@ A run whose generators include no fragment SHALL NOT probe for a backend and SHA
 - **THEN** the run mints on a machine with no backend and no nix
 - **AND** a run that includes any fragment still probes once, before the first generator
 
+#### Scenario: The probe asks the question a fragment asks
+
+- **WHEN** the platform's backend runs but will not apply the envelope a fragment gets, as a macOS runner applies `(allow default)` and refuses the fragment's deny-by-default profile
+- **THEN** generation refuses with `sandbox_unavailable` before the first fragment runs
+- **AND** the probe's answer came from a command that does nothing, spawned through nix inside the validation fragment's own envelope, on linux and on darwin alike
+
 ### Requirement: Minting records the definition it minted under
 
 A generated value SHALL be accompanied by a committed, plaintext record carrying a digest of the generator definition that produced it, written in the same commit as the value and refreshed whenever the value is regenerated.
@@ -572,3 +578,19 @@ An entry in a declaration file with `type` and an enabled `generate` SHALL decla
 - **WHEN** a delivery verb meets an entry whose generated value does not exist yet
 - **THEN** it refuses naming `safix generate`
 - **AND** nothing is minted or committed by that verb
+
+### Requirement: A darwin fragment may read its own descriptor directory and nothing more of /dev/fd
+
+The darwin envelope SHALL allow a fragment to read `/dev/fd` and the entries under it, and SHALL grant no other access to them.
+`/dev/fd` lists only the calling process's own descriptors, and opening `/dev/fd/N` duplicates descriptor N with no more access than it already carries, so the allowance exposes nothing the fragment does not already hold.
+
+#### Scenario: A fragment lists its own descriptors on darwin
+
+- **WHEN** a fragment inside the darwin envelope expands `/dev/fd/*`
+- **THEN** it reads the numbers of its own open descriptors
+
+#### Scenario: The allowance is read-only and stands alone
+
+- **WHEN** the darwin profile is constructed
+- **THEN** it holds `(allow file-read* (literal "/dev/fd") (subpath "/dev/fd"))`
+- **AND** no other rule names `/dev/fd`

@@ -197,18 +197,38 @@ The entry `SESSION_SECRET = {}` is set under its lower-case name and reaches `ru
 
 ### Installing without Nix
 
-The project publishes no prebuilt binaries.
-Build the command-line tool with cargo, Rust 1.99 or later, either from a release tag or from a checkout of this repository:
+Each release from 0.5.2 on attaches a prebuilt command for Linux on x86_64 and ARM64, as static executables, and for macOS on Apple silicon.
+Download the archive for your platform and the release's `SHA256SUMS`, check both, and put the command on your `PATH`:
 
 ```console
-$ cargo install --locked --git https://github.com/sernl/safix --tag v0.5.1 --bin safix safix
+$ version=0.5.2 target=x86_64-unknown-linux-musl
+$ base=https://github.com/sernl/safix/releases/download/v$version
+$ curl -fLO "$base/safix-$version-$target.tar.gz"
+$ curl -fLO "$base/SHA256SUMS"
+$ grep " safix-$version-$target.tar.gz\$" SHA256SUMS | sha256sum --check -
+$ gh attestation verify "safix-$version-$target.tar.gz" --repo sernl/safix
+$ tar -xzf "safix-$version-$target.tar.gz"
+$ install -m 755 "safix-$version-$target/safix" ~/.local/bin/safix
+```
+
+The other targets are `aarch64-unknown-linux-musl` and `aarch64-apple-darwin`.
+The checksum shows the archive is the one the release lists; the attestation shows a GitHub Actions workflow of this repository built it.
+[Verifying a release download](docs/guides/verifying-a-release.md) says what each check proves, what the archive holds, and what Gatekeeper does with the macOS command, which Apple has not notarised.
+
+Without a prebuilt archive for your platform, or to build a release yourself, use cargo with Rust 1.99 or later, from a release tag or from a checkout of this repository:
+
+```console
+$ cargo install --locked --git https://github.com/sernl/safix --tag v0.5.2 --bin safix safix
 $ cargo install --locked --path crates/safix --bin safix
 ```
 
-The first command builds release 0.5.1; the second builds the checkout you have.
+The first command builds release 0.5.2; the second builds the checkout you have.
 `init`, `import`, `run`, `env` and `safix.toml` need 0.5.0 or later.
 `--bin safix` installs the command alone, because the package also defines test helper binaries.
-safix runs `sops`, `age`, `age-keygen` and `git` from your `PATH`; install them from their own releases at or above the versions this release is tested against: sops 3.13.3, age 1.3.2 and git 2.56.0, and GnuPG 2.4.9 if you use GnuPG identities.
+
+Either way the command is the bare command: it runs `sops`, `age`, `age-keygen` and `git` from your `PATH`.
+Install them from their own releases at or above the versions this release is tested against: sops 3.13.3, age 1.3.2 and git 2.56.0.
+GnuPG identities also need GnuPG 2.4.9 or later.
 `SAFIX_SOPS` and `SAFIX_AGE` name a specific `sops` and `age` binary instead, and `safix check` notes when it used the one on `PATH`.
 
 ## What else exists

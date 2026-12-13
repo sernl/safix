@@ -73,7 +73,8 @@ If that is not acceptable for a value, do not install that value on a Mac.
    With no identity named, safix derives `/etc/ssh/ssh_host_ed25519_key`.
    `safix.flake = self` reads the `safix.lib` output this flake binds, exactly as a NixOS host does; [Your first secret](../tutorials/first-secret.md) shows that output.
 
-3. Restart a daemon when its secret changes, and have it wait for the secret at boot:
+3. Restart a daemon when its secret changes, and have it wait for the secret at boot.
+   The daemon is part of the Mac's configuration:
 
    ```nix
    {
@@ -84,11 +85,18 @@ If that is not acceptable for a value, do not install that value on a Mac.
        '';
        serviceConfig.RunAtLoad = true;
      };
-
-     safix.secrets.webhook-token.restartUnits = [ "org.nixos.webhook" ];
    }
    ```
 
+   The restart belongs to the entry's declaration, beside its owner and mode, here in alice's record:
+
+   ```nix
+   {
+     flake.safix.users.alice.private.webhook-token.restartUnits = [ "org.nixos.webhook" ];
+   }
+   ```
+
+   `safix.secrets` is read-only in the Mac's configuration, so setting `restartUnits` there is an evaluation error.
    The label is `org.nixos.` followed by the daemon's name.
    During activation the secret is installed before launchd loads the daemon.
    At boot nix-darwin runs no activation; the daemon `org.nixos.safix-install-secrets` installs while every other daemon starts, and launchd has no way to order one after another, so the daemon waits for the file.
@@ -128,13 +136,32 @@ With the flag the staging root is written to disk, usually under `$TMPDIR`, over
 - `reloadUnits`: launchd has no reload; evaluation names the entry and points to `restartUnits`.
 - A restart hook that nothing reads: sops-nix writes NixOS's activation lists on darwin, which nothing there consumes; safix asks launchd directly.
 
+## Removing the module
+
+Set `safix.enable = false;`, keep the module imported, and switch.
+Every activation of a generation with the module disabled runs the module's removal, which does the following in order and prints a `safix:` line for each thing it removed:
+
+1. It boots out the daemon `org.nixos.safix-install-secrets` and deletes its plist from `/Library/LaunchDaemons`.
+2. It removes the link `/run/safix`.
+3. It deletes the host key's age form, `age-keys.txt`, from the store, then every other file in it.
+4. It unmounts the store and removes its directory.
+   When macOS refuses the unmount, the run prints `safix: finish with: sudo /sbin/umount <mount point> && sudo rmdir <mount point>`, and the store is already empty.
+5. It deletes `/var/log/safix-install-secrets.log`.
+
+Once a switch has run the removal, the module can be dropped from the configuration.
+Dropping the module without that switch first runs nothing, so the store stays mounted, holding the last generation and the host key in age form, until the Mac restarts or you remove it by hand:
+
+```console
+$ sudo /bin/launchctl bootout system/org.nixos.safix-install-secrets
+$ sudo rm -f /Library/LaunchDaemons/org.nixos.safix-install-secrets.plist
+$ sudo umount /private/var/run/safix.d
+$ sudo rmdir /private/var/run/safix.d
+$ sudo rm -f /run/safix /var/log/safix-install-secrets.log
+```
+
+Whether macOS lets activation unmount the store has not been observed; [First activation on a Mac](runbooks/nix-darwin-first-activation.md) measures it.
+
 ## Checking a Mac by hand
 
 No automated check activates a real Mac.
-After the first `darwin-rebuild switch`, check these:
-
-1. `mount | grep safix.d` shows a tmpfs at `/private/var/run/safix.d` with `nodev, nosuid, noexec`.
-2. `sudo stat -f '%Sp %Su:%Sg' /run/safix.d` prints `drwxr-x--x root:wheel`.
-3. Each entry under `/run/safix/` has its declared mode and owner.
-4. After a restart, `sudo launchctl print system/org.nixos.safix-install-secrets` shows a last exit code of 0, and the store is back.
-5. Changing a value and switching restarts the daemon named in its `restartUnits`, which `launchctl print` shows as a new PID.
+[First activation on a Mac](runbooks/nix-darwin-first-activation.md) is the procedure that does, with throwaway values, and says what to observe at each step.

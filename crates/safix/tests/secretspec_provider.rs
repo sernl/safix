@@ -90,6 +90,23 @@ fn state_home(fixture: &Fixture) -> PathBuf {
     fixture.work.join("state")
 }
 
+/// The claim directory secretspec reads on this platform, under the fixture's
+/// `HOME`: `XDG_CONFIG_HOME/secretspec/providers.d` on linux, and
+/// `~/Library/Application Support/SecretSpec/providers.d` on darwin, which
+/// reads no `XDG_CONFIG_HOME` at all.
+fn claim_directory(fixture: &Fixture) -> PathBuf {
+    if cfg!(target_os = "macos") {
+        fixture
+            .work
+            .join("Library")
+            .join("Application Support")
+            .join("SecretSpec")
+            .join("providers.d")
+    } else {
+        config_home(fixture).join("secretspec").join("providers.d")
+    }
+}
+
 fn run(fixture: &Fixture, arguments: &[&str], stdin: Option<&str>) -> Run {
     let config = config_home(fixture);
     let state = state_home(fixture);
@@ -636,10 +653,7 @@ fn registering_twice_changes_nothing() {
     let fixture = Fixture::new();
     let first = run(&fixture, &["provider", "register"], None).expect_success("register");
     assert!(first.stderr.contains("registered"));
-    let claim = config_home(&fixture)
-        .join("secretspec")
-        .join("providers.d")
-        .join("safix.secretspec.json");
+    let claim = claim_directory(&fixture).join("safix.secretspec.json");
     let written: Value = serde_json::from_str(&std::fs::read_to_string(&claim).unwrap()).unwrap();
     assert!(Path::new(written["executable"].as_str().unwrap()).is_absolute());
     let metadata = std::fs::symlink_metadata(&claim).unwrap();
@@ -655,7 +669,7 @@ fn registering_twice_changes_nothing() {
 #[test]
 fn a_claim_for_another_executable_is_kept() {
     let fixture = Fixture::new();
-    let directory = config_home(&fixture).join("secretspec").join("providers.d");
+    let directory = claim_directory(&fixture);
     std::fs::create_dir_all(&directory).unwrap();
     let claim = directory.join("safix.secretspec.json");
     let other = "{\"executable\":\"/opt/other/safix\",\"environment\":[]}\n";

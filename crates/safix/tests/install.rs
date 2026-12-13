@@ -31,10 +31,19 @@ const DOCUMENT: &str = "secrets/safix/users/alice/install.yaml";
 
 /// One store, its identity, and the runtime directory a user-mode install
 /// expands `%r` against.
+///
+/// The runtime asks a different source on each platform: `XDG_RUNTIME_DIR` on
+/// linux, and `getconf DARWIN_USER_TEMP_DIR` on darwin, where a process inside
+/// a nix build has no per-user temporary directory to be told. So a run here is
+/// given both, naming the same directory: the variable, and a `getconf` ahead
+/// of the system's on `PATH` that answers that one question with it. Each
+/// platform reads its own and ignores the other, so every test below holds the
+/// installation to the directory on both.
 struct Store {
     fixture: Fixture,
     runtime: PathBuf,
     identity: PathBuf,
+    search_path: String,
 }
 
 impl Store {
@@ -52,11 +61,37 @@ impl Store {
         );
         let runtime = fixture.tmpdir().join(format!("{name}-runtime"));
         std::fs::create_dir_all(&runtime).unwrap();
+        // darwin gives a new file its directory's group rather than the
+        // creating process's, and `/private/tmp` is group `wheel`, so a store
+        // made under a fixture there is group 0 without anyone chowning it —
+        // the second macOS run read `(351, 0)` where the process was
+        // `(351, 350)`. The runtime directory takes this process's own group,
+        // which an owner may always give a file, so what the installation
+        // makes under it carries the group a run that changed nothing leaves.
+        std::os::unix::fs::chown(&runtime, None, Some(rustix::process::getgid().as_raw())).unwrap();
+        // With the trailing slash the system's own `getconf` prints.
+        let answers = getconf(
+            &fixture.tmpdir().join("getconf-answers"),
+            &format!(
+                "[ \"$1\" = DARWIN_USER_TEMP_DIR ] || exit 1\nprintf '%s/\\n' '{}'\n",
+                runtime.display()
+            ),
+        );
         Self {
             fixture,
             runtime,
             identity,
+            search_path: answers,
         }
+    }
+
+    /// The environment that names this store's runtime directory, on either
+    /// platform.
+    fn runtime_environment(&self) -> [(&'static str, &str); 2] {
+        [
+            ("XDG_RUNTIME_DIR", self.runtime.to_str().unwrap()),
+            ("PATH", &self.search_path),
+        ]
     }
 
     /// The manifest a user-scope profile would build, as JSON.
@@ -111,21 +146,47 @@ impl Store {
     /// either. It is set because the fixture's own environment names the
     /// fixture's key, and a run here should be reading this store's.
     fn install(&self, arguments: &[&str]) -> harness::Run {
-        let runtime = self.runtime.display().to_string();
         let identity = self.identity.display().to_string();
         self.fixture.run_env(
             arguments,
             None,
             &[
-                ("XDG_RUNTIME_DIR", &runtime),
-                ("SOPS_AGE_KEY_FILE", &identity),
-            ],
+                self.runtime_environment().as_slice(),
+                &[("SOPS_AGE_KEY_FILE", &identity)],
+            ]
+            .concat(),
         )
+    }
+
+    /// The environment of a platform that names no runtime directory: an
+    /// empty `XDG_RUNTIME_DIR`, and a `getconf` that answers nothing.
+    fn no_runtime_environment(&self) -> [(&'static str, String); 2] {
+        [
+            ("XDG_RUNTIME_DIR", String::new()),
+            (
+                "PATH",
+                getconf(&self.fixture.tmpdir().join("getconf-silent"), "exit 1\n"),
+            ),
+        ]
     }
 
     fn store_root(&self) -> PathBuf {
         self.runtime.join("safix")
     }
+}
+
+/// A directory holding one `getconf` script with `body`, ahead of this
+/// process's own `PATH`, as a `PATH` value.
+fn getconf(directory: &Path, body: &str) -> String {
+    std::fs::create_dir_all(directory).unwrap();
+    let script = directory.join("getconf");
+    std::fs::write(&script, format!("#!/bin/sh\n{body}")).unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    format!(
+        "{}:{}",
+        directory.display(),
+        std::env::var("PATH").unwrap_or_default()
+    )
 }
 
 /// What a path's mode is, without its file type.
@@ -322,7 +383,6 @@ fn the_document_mode_needs_no_identity_and_no_sops() {
     .unwrap();
     std::fs::set_permissions(&refusing, std::fs::Permissions::from_mode(0o755)).unwrap();
 
-    let runtime = store.runtime.display().to_string();
     let sops = refusing.display().to_string();
     let nowhere = store
         .fixture
@@ -336,10 +396,10 @@ fn the_document_mode_needs_no_identity_and_no_sops() {
             &["install", "--check-mode=document", path.to_str().unwrap()],
             None,
             &[
-                ("XDG_RUNTIME_DIR", &runtime),
-                ("SAFIX_SOPS", &sops),
-                ("SOPS_AGE_KEY_FILE", &nowhere),
-            ],
+                store.runtime_environment().as_slice(),
+                &[("SAFIX_SOPS", &sops), ("SOPS_AGE_KEY_FILE", &nowhere)],
+            ]
+            .concat(),
         )
         .expect_success("the document mode reads cleartext structure and decrypts nothing")
         .silent_about("sops was invoked");
@@ -351,20 +411,21 @@ fn a_user_mode_manifest_checks_with_no_runtime_directory_in_the_environment() {
     let path = store.write("sandboxed", &store.manifest());
 
     // What the manifest derivation's check phase is: a build with no session
-    // and therefore no runtime directory. An empty `XDG_RUNTIME_DIR` is how
-    // that is reachable from here, since a test process cannot unset a
-    // variable in its own environment, and it takes the same path an unset
-    // one does. Both modes must validate the manifest as written: `%r` is
-    // expanded by the installation and by nothing else.
-    let runtime = store.runtime.display().to_string();
+    // and therefore no runtime directory. An empty `XDG_RUNTIME_DIR` and a
+    // `getconf` that answers nothing are how that is reachable from here, since
+    // a test process cannot unset a variable in its own environment, and an
+    // empty one takes the same path an unset one does. Both modes must validate
+    // the manifest as written: `%r` is expanded by the installation and by
+    // nothing else.
+    let nowhere = store.no_runtime_environment();
+    let nowhere: Vec<(&str, &str)> = nowhere
+        .iter()
+        .map(|(name, value)| (*name, value.as_str()))
+        .collect();
     for mode in ["--check-mode=manifest", "--check-mode=document"] {
         store
             .fixture
-            .run_env(
-                &["install", mode, path.to_str().unwrap()],
-                None,
-                &[("XDG_RUNTIME_DIR", "")],
-            )
+            .run_env(&["install", mode, path.to_str().unwrap()], None, &nowhere)
             .expect_success("a check mode expands nothing and needs no runtime directory");
     }
 
@@ -375,12 +436,51 @@ fn a_user_mode_manifest_checks_with_no_runtime_directory_in_the_environment() {
         .run_env(
             &["install", path.to_str().unwrap()],
             None,
-            &[("XDG_RUNTIME_DIR", &runtime)],
+            &store.runtime_environment(),
         )
         .expect_success("the install");
     assert_eq!(
         std::fs::read_link(store.store_root()).unwrap(),
         store.runtime.join("safix.d").join("1")
+    );
+}
+
+/// The installing half of the same environment refuses, naming the source it
+/// asked — `XDG_RUNTIME_DIR` on linux, `getconf DARWIN_USER_TEMP_DIR` on
+/// darwin — and writes nothing, rather than expanding `%r` to the empty string
+/// and publishing secrets under `/safix`.
+///
+/// Drill: returning an empty runtime directory instead of the refusal turns
+/// this red on the code.
+#[test]
+fn an_installing_run_with_no_runtime_directory_refuses_naming_what_it_asked() {
+    let store = Store::new("unnamed");
+    let path = store.write("unnamed", &store.manifest());
+    let nowhere = store.no_runtime_environment();
+    let nowhere: Vec<(&str, &str)> = nowhere
+        .iter()
+        .map(|(name, value)| (*name, value.as_str()))
+        .collect();
+
+    let refused = store
+        .fixture
+        .run_graphical_env(&["install", path.to_str().unwrap()], &nowhere)
+        .expect_refusal("an install with no runtime directory");
+    assert_eq!(refused.refusal_code(), "install_runtime_dir_unknown");
+    let asked = if cfg!(target_os = "linux") {
+        "XDG_RUNTIME_DIR"
+    } else {
+        "getconf DARWIN_USER_TEMP_DIR"
+    };
+    assert!(
+        refused.combined().contains(asked),
+        "the refusal does not name {asked}:\n{}",
+        refused.combined()
+    );
+    assert_eq!(
+        std::fs::read_dir(&store.runtime).unwrap().count(),
+        0,
+        "a refused install wrote into the runtime directory"
     );
 }
 
@@ -530,20 +630,16 @@ fn a_user_mode_install_mounts_nothing_chowns_nothing_and_restarts_nothing() {
     .unwrap();
     std::fs::set_permissions(&systemctl, std::fs::Permissions::from_mode(0o755)).unwrap();
 
-    let runtime = store.runtime.display().to_string();
     let identity = store.identity.display().to_string();
-    let search_path = format!(
-        "{}:{}",
-        bin.display(),
-        std::env::var("PATH").unwrap_or_default()
-    );
+    let [runtime, (_, ahead)] = store.runtime_environment();
+    let search_path = format!("{}:{ahead}", bin.display());
     store
         .fixture
         .run_env(
             &["install", path.to_str().unwrap()],
             None,
             &[
-                ("XDG_RUNTIME_DIR", &runtime),
+                runtime,
                 ("SOPS_AGE_KEY_FILE", &identity),
                 ("PATH", &search_path),
                 ("SOPS_RESTART_UNITS_VIA_SYSTEMCTL", "1"),
@@ -631,16 +727,16 @@ fn the_host_s_own_dry_activation_signal_implies_the_switch() {
         .expect_success("the first install");
     let before = std::fs::read_link(store.store_root()).unwrap();
 
-    let runtime = store.runtime.display().to_string();
     store
         .fixture
         .run_env(
             &["install", path.to_str().unwrap()],
             None,
             &[
-                ("XDG_RUNTIME_DIR", &runtime),
-                ("NIXOS_ACTION", "dry-activate"),
-            ],
+                store.runtime_environment().as_slice(),
+                &[("NIXOS_ACTION", "dry-activate")],
+            ]
+            .concat(),
         )
         .expect_success("a dry activation is a run");
 
@@ -672,14 +768,17 @@ fn two_entries_of_one_document_cost_one_sops_invocation() {
     .unwrap();
     std::fs::set_permissions(&counting, std::fs::Permissions::from_mode(0o755)).unwrap();
 
-    let runtime = store.runtime.display().to_string();
     let sops = counting.display().to_string();
     store
         .fixture
         .run_env(
             &["install", path.to_str().unwrap()],
             None,
-            &[("XDG_RUNTIME_DIR", &runtime), ("SAFIX_SOPS", &sops)],
+            &[
+                store.runtime_environment().as_slice(),
+                &[("SAFIX_SOPS", &sops)],
+            ]
+            .concat(),
         )
         .expect_success("the install");
 
@@ -786,7 +885,6 @@ fn an_installing_run_hands_sops_no_vault_credentials() {
     let path = store.write("vault-isolation", &store.manifest());
     let spool = store.fixture.scratch("spy");
     let sops = harness::real_sops();
-    let runtime = store.runtime.display().to_string();
 
     store
         .fixture
@@ -794,15 +892,18 @@ fn an_installing_run_hands_sops_no_vault_credentials() {
             &["install", path.to_str().unwrap()],
             None,
             &[
-                ("XDG_RUNTIME_DIR", &runtime),
-                ("SAFIX_SOPS", harness::shim()),
-                ("SAFIX_SHIM_ROLE", "spy"),
-                ("SAFIX_SHIM_SOPS", &sops),
-                ("SAFIX_SHIM_SPY", spool.to_str().unwrap()),
-                ("VAULT_TOKEN", "CANARY-vault-token"),
-                ("VAULT_ADDR", "https://vault.example.invalid"),
-                ("SOPS_HC_VAULT_ALLOWLIST", ""),
-            ],
+                store.runtime_environment().as_slice(),
+                &[
+                    ("SAFIX_SOPS", harness::shim()),
+                    ("SAFIX_SHIM_ROLE", "spy"),
+                    ("SAFIX_SHIM_SOPS", &sops),
+                    ("SAFIX_SHIM_SPY", spool.to_str().unwrap()),
+                    ("VAULT_TOKEN", "CANARY-vault-token"),
+                    ("VAULT_ADDR", "https://vault.example.invalid"),
+                    ("SOPS_HC_VAULT_ALLOWLIST", ""),
+                ],
+            ]
+            .concat(),
         )
         .expect_success("the install through the observed sops");
 

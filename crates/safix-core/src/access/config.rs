@@ -96,10 +96,17 @@ pub fn location() -> Option<PathBuf> {
     base("XDG_CONFIG_HOME", ".config").map(|root| root.join("safix").join("config.toml"))
 }
 
+/// safix's per-user state directory, `$XDG_STATE_HOME/safix` or
+/// `$HOME/.local/state/safix`.
+#[must_use]
+pub fn state_root() -> Option<PathBuf> {
+    base("XDG_STATE_HOME", ".local/state").map(|root| root.join("safix"))
+}
+
 /// The log file under the state directory, as the picker's state is placed.
 #[must_use]
 pub fn default_log_path() -> Option<PathBuf> {
-    base("XDG_STATE_HOME", ".local/state").map(|root| root.join("safix").join("access.jsonl"))
+    state_root().map(|root| root.join("access.jsonl"))
 }
 
 /// Read the user config, or the defaults when there is none.

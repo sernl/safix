@@ -21,12 +21,22 @@ use harness::Fixture;
 const SERIAL: &str = "12345678";
 const CARD: &str = "age1yubikey1qfixture000000000000000000000000000000000000000000000000";
 
+/// The provisioned card's PIN, and the line the run is answered with.
+const PIN: &str = "87654321";
+const PIN_LINE: &str = "87654321\n";
+
 /// The environment one enrollment run needs, with the card's own switches and
 /// the vault named.
+///
+/// The card is one its holder already provisioned, so the run changes nothing
+/// about its access and the ceremony's own commit is the one under test; its
+/// PIN is the one the run is answered with.
 fn enroll_env(fixture: &Fixture, vault: &std::path::Path) -> Vec<(String, String)> {
     let mut environment = fixture.card_env();
     environment.push(("SAFIX_CARD_STUB_SERIALS".to_owned(), SERIAL.to_owned()));
     environment.push(("SAFIX_CARD_STUB_RECIPIENT".to_owned(), CARD.to_owned()));
+    environment.push(("SAFIX_CARD_STUB_STATE".to_owned(), "provisioned".to_owned()));
+    environment.push(("SAFIX_CARD_STUB_EXPECTED_PIN".to_owned(), PIN.to_owned()));
     environment.push((
         "SAFIX_VAULT_ROOT".to_owned(),
         vault.to_str().expect("a utf-8 path").to_owned(),
@@ -97,7 +107,7 @@ fn a_forced_declaration_commit_failure_reports_the_half_landed_state_and_a_retry
     ));
     let extra = as_pairs(&environment);
 
-    let run = fixture.run_on_terminal(&["enroll", "alice", "--no-store-pin"], "", &extra);
+    let run = fixture.run_on_terminal(&["enroll", "alice", "--no-store-pin"], PIN_LINE, &extra);
     run.says("the vault committed");
     run.says("Still staged at the declaration root");
     run.says("re-running the same");
@@ -118,7 +128,7 @@ fn a_forced_declaration_commit_failure_reports_the_half_landed_state_and_a_retry
     // is made, and the declaration-root commit that never landed proceeds.
     let retry_environment = enroll_env(&fixture, &vault);
     let extra = as_pairs(&retry_environment);
-    let retry = fixture.run_on_terminal(&["enroll", "alice", "--no-store-pin"], "", &extra);
+    let retry = fixture.run_on_terminal(&["enroll", "alice", "--no-store-pin"], PIN_LINE, &extra);
     assert_eq!(
         retry.code,
         Some(1),

@@ -145,6 +145,9 @@ mod kernel_table {
 /// have arrived with nothing to point at and reported itself skipped.
 #[test]
 fn a_run_pointed_at_a_disk_backed_directory_refuses() {
+    if !harness::envelope_or_skip() {
+        return;
+    }
     let mut fixture = Fixture::new();
     fixture.seed_generator(
         "staged",
@@ -195,6 +198,9 @@ fn a_run_pointed_at_a_disk_backed_directory_refuses() {
 /// and that the one documented way past it works and still sweeps.
 #[test]
 fn the_acknowledgement_is_the_only_way_past_the_refusal() {
+    if !harness::envelope_or_skip() {
+        return;
+    }
     let mut fixture = Fixture::new();
     let Some(disk_backed) = disk_backed_directory(fixture.disk_staging_dir()) else {
         eprintln!("no disk-backed mount is reachable, so the acknowledgement was not drilled here");

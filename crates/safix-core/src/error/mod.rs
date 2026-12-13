@@ -1089,19 +1089,20 @@ pub enum Error {
 
     /// `ykman` ran and refused, and this is what it said.
     ///
-    /// The arguments are carried redacted of the flags that hold a credential:
-    /// the PIN reaches `ykman`'s argument vector because `ykman` has no other
-    /// interface for it, and a refusal is a string that travels further than one
-    /// process.
+    /// The arguments are carried verbatim, because no argument vector
+    /// enrollment builds carries a credential: a new PIN or PUK reaches `ykman`
+    /// only through its own prompt, and the only values in an argument vector
+    /// are the published factory defaults.
     #[error("ykman {arguments} failed:\n{output}")]
     CardCommandFailed {
-        /// What `ykman` was given, with every credential replaced.
+        /// What `ykman` was given.
         arguments: String,
         /// `ykman`'s own standard error, verbatim.
         output: String,
     },
 
-    /// The card refused the PIN, and one attempt is all a run makes.
+    /// The card refused the PIN, or a card tool asked for it again, and one
+    /// attempt is all a run makes.
     #[error("{}", card_pin_rejected(.serial))]
     CardPinRejected {
         /// The card that refused it.
@@ -1214,6 +1215,91 @@ pub enum Error {
         append and no recipient to add"
     )]
     PluginNoIdentity,
+
+    /// The card already has an identity enrolled for the person, so no second
+    /// one is generated.
+    #[error("{}", prose::card_already_enrolled(.serial, .user, .file, .proof))]
+    CardAlreadyEnrolled {
+        /// The card.
+        serial: String,
+        /// The person it is enrolled for.
+        user: String,
+        /// The declaration that names it.
+        file: String,
+        /// The commands that repeat only the proof.
+        proof: String,
+    },
+
+    /// The age plugin is a release whose identity enrollment cannot record.
+    #[error("{}", prose::plugin_unsupported(.program, .found, .supported))]
+    PluginUnsupported {
+        /// The program that was run.
+        program: String,
+        /// The version it reported, or what it printed instead of one.
+        found: String,
+        /// The releases enrollment reads.
+        supported: String,
+    },
+
+    /// An enrollment option names a value the plugin does not accept.
+    #[error(
+        "{flag} {value} is not accepted; the accepted values are {accepted}. Nothing on the \
+        card was changed."
+    )]
+    CardOptionInvalid {
+        /// The option.
+        flag: &'static str,
+        /// What it was given.
+        value: String,
+        /// What it accepts.
+        accepted: String,
+    },
+
+    /// The retired slot asked for already holds a key or a certificate.
+    #[error("{}", prose::card_slot_occupied(.serial, *.slot))]
+    CardSlotOccupied {
+        /// The card.
+        serial: String,
+        /// The slot, numbered as the age plugin numbers it.
+        slot: u8,
+    },
+
+    /// The retired slot holds a key without a certificate, which the plugin
+    /// would overwrite and no safix run noted as its own.
+    #[error("{}", prose::card_slot_holds_key(.serial, *.slot))]
+    CardSlotHoldsKey {
+        /// The card.
+        serial: String,
+        /// The slot, numbered as the age plugin numbers it.
+        slot: u8,
+    },
+
+    /// The card's access would be changed and custody of the new credentials
+    /// was declined.
+    #[error("{}", prose::card_custody_declined(.serial))]
+    CardCustodyDeclined {
+        /// The card.
+        serial: String,
+    },
+
+    /// The enrollment hook could not be read from the flake.
+    #[error("{}", prose::enroll_hook_unreadable(.root))]
+    EnrollHookUnreadable {
+        /// The flake it was read from.
+        root: String,
+    },
+
+    /// The custody record of a card is there and could not be read.
+    #[error("{}", prose::card_record_unreadable(.name, .file, *.status))]
+    CardRecordUnreadable {
+        /// The entry the record is held under.
+        name: String,
+        /// The file holding it.
+        file: String,
+        /// What sops exited with, or zero when it decrypted something that is
+        /// not a record.
+        status: i32,
+    },
 
     /// The person's custody record is not one this can extend.
     #[error("{}", no_declaration_file(.user, .file))]
@@ -2559,17 +2645,22 @@ pub enum Error {
 
     /// A path safix was about to read or write under a repository root passes
     /// through a symbolic link, a `.git` directory or a component that is not
-    /// a plain name.
+    /// a plain name, or the repository root `SAFIX_REPO_ROOT` names is itself
+    /// reached through a symbolic link.
     ///
     /// Raised by the path resolution every verb shares, before any subprocess
     /// touches the path and before any staging is created, so nothing is
     /// minted, encrypted, written or read.
-    #[error("{}", prose::storage_path_unwalkable(root, path, at, reason, *in_vault))]
+    #[error(
+        "{}",
+        prose::storage_path_unwalkable(root, path, at, reason, *in_vault, resolved.as_deref())
+    )]
     StoragePathUnwalkable {
         /// The root the path is relative to: the repository's, or the
-        /// vault's.
+        /// vault's, as it was named.
         root: String,
-        /// The path as the declarations name it.
+        /// The path as the declarations name it; the root itself when the
+        /// root is what is reached through a link.
         path: String,
         /// The path up to and including the component that stopped the walk.
         at: String,
@@ -2577,6 +2668,9 @@ pub enum Error {
         reason: &'static str,
         /// Whether `root` is a declared vault's rather than the repository's.
         in_vault: bool,
+        /// What the named root resolves to, when the root itself is reached
+        /// through a symbolic link; nothing otherwise.
+        resolved: Option<String>,
     },
 }
 
@@ -2655,5 +2749,38 @@ mod tests {
             "  3. flake.safix.users.<owner>.sharedWith.carol.api-token — granted from outside\n"
         ));
         assert!(rendered.ends_with("Names flake.safix.users.carol holds:"));
+    }
+
+    #[test]
+    fn an_unwalkable_path_never_names_an_empty_component() {
+        let unwalkable = |root: &str, path: &str, at: &str| {
+            super::Error::StoragePathUnwalkable {
+                root: root.into(),
+                path: path.into(),
+                at: at.into(),
+                reason: "not a relative path of plain names",
+                in_vault: false,
+                resolved: None,
+            }
+            .to_string()
+        };
+        let rendered = [
+            unwalkable("/repo", "/private/repo/safix.toml", ""),
+            unwalkable(
+                "/repo",
+                "/private/repo/safix.toml",
+                "/private/repo/safix.toml",
+            ),
+            unwalkable("/repo", "secrets//x.yaml", "secrets/"),
+            unwalkable("", "", ""),
+        ];
+        for text in &rendered {
+            assert!(!text.contains("through ,"), "{text}");
+            assert!(!text.contains("  "), "{text}");
+            assert!(!text.contains("Replace  "), "{text}");
+            assert!(!text.contains("through /"), "{text}");
+            assert!(!text.contains("Replace /"), "{text}");
+        }
+        assert!(rendered[3].starts_with("the empty path under the repository root the current"));
     }
 }

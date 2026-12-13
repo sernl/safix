@@ -91,6 +91,9 @@ fn the_value_reaches_sops_in_neither_argv_nor_the_environment() {
 /// pass around carelessly.
 #[test]
 fn a_generated_value_reaches_sops_the_same_way() {
+    if !harness::envelope_or_skip() {
+        return;
+    }
     let mut fixture = Fixture::new();
     let spool = fixture.scratch("spy");
     let sops = real_sops();

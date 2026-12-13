@@ -124,11 +124,11 @@ Each file under `./modules` is an ordinary flake-parts module setting one thing:
       modules = [ ./secrets.nix ];
       root = ./.;
     };
-    onboardingHook = null;
-    enrollHook = null;
   };
 }
 ```
+
+`onboardingHook` and `enrollHook` sit beside `lib` when you have them; a flake that leaves either out runs no hook.
 
 Declarations passed through `modules` scatter and merge exactly as a flake-parts `imports` list would.
 The command reads such a file through `--entry`, or its environment form `SAFIX_ENTRY` — see [Environment](../reference/environment.md).

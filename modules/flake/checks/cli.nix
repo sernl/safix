@@ -600,13 +600,11 @@
           mode "safix-edit-hardening" "editor"
             "a_vim_or_nvim_editor_is_opened_with_its_persistence_switched_off";
 
-        # The five picker entries below that drive a terminal need `setsid
-        # --ctty`, which is why `./integration.nix` carries `util-linux` on linux
-        # alone: a picker opens `/dev/tty`, so the run has to claim the test's
-        # pseudoterminal as its controlling terminal, and darwin has no `setsid`
-        # to do it with. There the harness refuses by name rather than skipping,
-        # because a check that stops asserting without failing is the failure this
-        # page's conventions exist to prevent.
+        # The five picker entries below that drive a terminal need the run to
+        # lead a session that has claimed the test's pseudoterminal, because a
+        # picker opens `/dev/tty`. The harness does that through the runtime's
+        # own session leader, on every platform, rather than util-linux's
+        # `setsid --ctty`, which darwin does not ship.
         # `safix-view-no-terminal` is the exception: it needs no terminal at all.
 
         # A selection asked for where no terminal can be opened is refused before
@@ -882,6 +880,60 @@
         checks.safix-enroll-custody =
           mode "safix-enroll-custody" "enrollment"
             "the_mirrored_credentials_travel_standard_input_and_round_trip";
+
+        # Everything that can be refused without changing the card is refused
+        # before it changes: an option the plugin rejects, a hook that is declared
+        # and does not evaluate, a plugin release other than 0.5, a named slot that
+        # is occupied, and custody declined on a card that needs new credentials.
+        # Each has its own code, and the card's state file is unchanged after each.
+        checks.safix-enroll-preflight =
+          mode "safix-enroll-preflight" "enrollment"
+            "every_check_before_the_card_refuses_with_its_own_code_and_changes_nothing";
+
+        # A card whose recipient is already declared is not enrolled again; the
+        # refusal names the commands that repeat the proof on their own.
+        checks.safix-enroll-already-enrolled =
+          mode "safix-enroll-already-enrolled" "enrollment"
+            "a_card_already_enrolled_is_refused_and_told_how_to_repeat_the_proof";
+
+        # Custody first: a run killed after each change the card takes, and after
+        # the plugin generated a key in a slot it noted, leaves custody holding
+        # what the card holds; the next run finishes from that record, reading the
+        # noted slot's identity back rather than generating a second.
+        checks.safix-enroll-resume =
+          mode "safix-enroll-resume" "enrollment"
+            "a_run_killed_after_each_card_change_is_finished_from_custody";
+
+        # A card that does not report its factory PIN and PUK is never answered
+        # with a guessed value: its PIN comes from custody or from one prompt.
+        checks.safix-enroll-no-guess =
+          mode "safix-enroll-no-guess" "enrollment"
+            "a_card_reporting_no_defaults_is_never_given_a_guessed_credential";
+
+        # An identity block a stopped run appended and never declared is used
+        # rather than a second key generated.
+        checks.safix-enroll-reuse =
+          mode "safix-enroll-reuse" "enrollment"
+            "an_identity_appended_but_never_wired_is_used_rather_than_generated_again";
+
+        # A plain flake that does not declare enrollHook enrolls as one that sets
+        # it to null.
+        checks.safix-enroll-hook-absent =
+          mode "safix-enroll-hook-absent" "enrollment"
+            "a_flake_without_an_enroll_hook_enrolls_as_one_with_it_unset";
+
+        # A card whose PIN custody does not hold keeps its generation note in the
+        # state directory, mode 0600, and a run killed after the key was made is
+        # finished from it by reading the slot back.
+        checks.safix-enroll-local-note =
+          mode "safix-enroll-local-note" "enrollment"
+            "a_card_without_custody_keeps_its_generation_note_in_the_state_directory";
+
+        # A key without its certificate is generated over only when a stopped run
+        # noted its slot; any other is skipped, or refused when --slot names it.
+        checks.safix-enroll-certless-key =
+          mode "safix-enroll-certless-key" "enrollment"
+            "a_key_without_its_certificate_is_replaced_only_when_a_run_noted_it";
 
         # A manager scaffolding for somebody who consented to that: the run proceeds
         # and its commit records the organization it was performed for, in the same
@@ -2085,6 +2137,12 @@
           # seconds and leaves no evaluation running, in bash and zsh; fish's
           # `complete -C` ends on an interrupt.
           checks.safix-completions-interrupt = withShells "safix-completions-interrupt" "an_interrupt_abandons_a_slow_completion";
+
+          # nushell reads the keyboard itself while a completer runs, so Ctrl-C
+          # cannot end an evaluation there; the script's deadline does, and the
+          # next line runs within two seconds. Drill, observed: dropping the
+          # deadline from the script's `with-env` turned it red.
+          checks.safix-completions-nushell-deadline = withShells "safix-completions-nushell-deadline" "nushell_bounds_a_slow_completion";
         }
       )
       (lib.mkIf pkgs.stdenv.hostPlatform.isLinux {

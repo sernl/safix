@@ -58,14 +58,22 @@ impl Git {
     }
 
     /// The repository this process is inside, or the one `SAFIX_REPO_ROOT`
-    /// names.
+    /// names, as one resolved naming.
+    ///
+    /// git answers with the resolved path, and so does every path safix later
+    /// derives by canonicalizing, so a root named any other way would put two
+    /// namings of one directory side by side. A named root is therefore
+    /// refused when a component of it is a symbolic link, and otherwise taken
+    /// in its canonical form.
     ///
     /// # Errors
     ///
-    /// [`Error::NotInsideRepository`] when git reports none.
+    /// [`Error::NotInsideRepository`] when git reports none, and
+    /// [`Error::StoragePathUnwalkable`] when `SAFIX_REPO_ROOT` is reached
+    /// through a symbolic link.
     pub fn repository_root(&self) -> Result<PathBuf> {
-        if let Some(root) = std::env::var_os("SAFIX_REPO_ROOT") {
-            return Ok(PathBuf::from(root));
+        if let Some(root) = std::env::var_os("SAFIX_REPO_ROOT").filter(|root| !root.is_empty()) {
+            return named_root(PathBuf::from(root));
         }
         let root = self.capture(
             Path::new("."),
@@ -208,6 +216,24 @@ impl Git {
     pub fn head_short(&self, root: &Path) -> Result<String> {
         let head = self.capture(root, &["rev-parse".into(), "--short".into(), "HEAD".into()])?;
         Ok(head.trim_end_matches('\n').to_owned())
+    }
+
+    /// The text of `relative` as the current commit holds it, or `None` when
+    /// the commit does not hold it or git cannot answer.
+    ///
+    /// Nothing is printed: the one caller compares it with the working copy to
+    /// tell a declaration that was committed from one a stopped run left staged.
+    #[must_use]
+    pub fn committed_text(&self, root: &Path, relative: &str) -> Option<String> {
+        self.command(root)
+            .arg("show")
+            .arg(format!("HEAD:./{relative}"))
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .ok()
+            .filter(|output| output.status.success())
+            .and_then(|output| String::from_utf8(output.stdout).ok())
     }
 
     /// The top level of the git repository containing `path`.
@@ -555,6 +581,43 @@ fn describe(arguments: &[OsString]) -> String {
         .map(|argument| OsStr::to_string_lossy(argument).into_owned())
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// The repository root `SAFIX_REPO_ROOT` names, in the canonical naming git
+/// itself would answer with, or a refusal when a component of the name is a
+/// symbolic link.
+///
+/// Each component of the name, made absolute against the working directory,
+/// is read with `symlink_metadata` from the filesystem root down. A name that
+/// does not resolve at all is kept as it was given, so the refusal that names
+/// it is the one a missing repository already earns.
+fn named_root(named: PathBuf) -> Result<PathBuf> {
+    let absolute = if named.is_absolute() {
+        named.clone()
+    } else {
+        std::env::current_dir().map_or_else(|_| named.clone(), |directory| directory.join(&named))
+    };
+    let mut walked = PathBuf::new();
+    for component in absolute.components() {
+        walked.push(component);
+        if std::fs::symlink_metadata(&walked)
+            .is_ok_and(|metadata| metadata.file_type().is_symlink())
+        {
+            let resolved = std::fs::canonicalize(&absolute).map_or_else(
+                |_| walked.display().to_string(),
+                |path| path.display().to_string(),
+            );
+            return Err(Error::StoragePathUnwalkable {
+                root: named.display().to_string(),
+                path: named.display().to_string(),
+                at: walked.display().to_string(),
+                reason: "a symbolic link",
+                in_vault: false,
+                resolved: Some(resolved),
+            });
+        }
+    }
+    Ok(std::fs::canonicalize(&absolute).unwrap_or(named))
 }
 
 /// Who a commit would be authored by.

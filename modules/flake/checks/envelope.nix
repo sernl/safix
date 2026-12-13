@@ -57,12 +57,15 @@
           pkgs.runCommand "safix-generate-envelope"
             {
               nativeBuildInputs = integration.backends;
+              # `suiteEnv` carries `SAFIX_TEST_REQUIRE_SANDBOX` here, so a test
+              # the runtime's probe would have skipped fails instead.
               env = {
                 SAFIX_TEST_BINARY = "${config.checks.safix-integration}/libexec/safix";
                 SAFIX_TEST_NIX_STUB = "${config.checks.safix-integration}/libexec/safix-nix-stub";
                 SAFIX_TEST_SHIM = "${config.checks.safix-integration}/libexec/safix-test-shim";
                 SAFIX_TEST_CLAN_STUB = "${config.checks.safix-integration}/libexec/safix-clan-stub";
-              };
+              }
+              // integration.suiteEnv;
             }
             ''
               export HOME="$PWD"

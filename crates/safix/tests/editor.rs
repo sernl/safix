@@ -213,7 +213,9 @@ fn the_editor_is_the_one_the_operator_named_or_the_run_refuses() {
 /// The staged path is an argument on purpose and is stated as one; what must
 /// never be there is the value. Read out of the editor's own `/proc` entry
 /// rather than out of a process listing, so the observation needs no privilege
-/// and no timing.
+/// and no timing. darwin has no `/proc`, so there the editor records the
+/// argument vector its own shell was started with, which is the same vector
+/// without the interpreter's name in front.
 #[test]
 fn the_editor_receives_the_path_and_never_the_value() {
     let fixture = Fixture::new();
@@ -226,8 +228,10 @@ fn the_editor_receives_the_path_and_never_the_value() {
         &fixture,
         "observe",
         &format!(
-            "tr '\\0' '\\n' < /proc/$$/cmdline > {}\nprintf 'CANARY-replacement' > \"$1\"",
-            spool.display()
+            "if [ -r /proc/$$/cmdline ]; then tr '\\0' '\\n' < /proc/$$/cmdline > {spool}; \
+             else printf '%s\\n' \"$0\" \"$@\" > {spool}; fi\n\
+             printf 'CANARY-replacement' > \"$1\"",
+            spool = spool.display()
         ),
     );
 

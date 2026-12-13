@@ -26,7 +26,7 @@ Its `code` is the code below; see [JSON output](json-output.md#the-refusal-docum
 | `safix::nix_schema_mismatch` | The nix half evaluated to a shape this runtime does not read | It names the attribute and what the deserializer objected to; every schema denies unknown fields, so a new field on the nix side arrives here rather than being dropped |
 | `safix::file_unreadable` | A file could not be read | It names the path |
 | `safix::file_unwritable` | A file could not be written | It names the path |
-| `safix::storage_path_unwalkable` | A path under the repository or vault root that safix was about to read or write passes through a symbolic link, a `.git` directory, or a component that is not a plain name, so nothing was read, minted, encrypted or written | It names the root, the path and the component; replace that component with a plain directory or file, or correct the declaration that names the path |
+| `safix::storage_path_unwalkable` | A path under the repository or vault root that safix was about to read or write passes through a symbolic link, a `.git` directory, or a component that is not a plain name, or the repository root `SAFIX_REPO_ROOT` names is reached through a symbolic link, so safix did not open the path | It names the root, the path and the component, or the root as given and the path it resolves to; replace that component with a plain directory or file, correct the declaration that names the path, or set `SAFIX_REPO_ROOT` to the resolved path |
 | `safix::document_unreadable` | The bytes are not a YAML document | It names what the parser objected to |
 | `safix::stanza_unreadable` | A `sops.age` entry is not a mapping carrying a string recipient | Repair the document's own metadata |
 | `safix::stamp_record_unparsable` | A per-value record exists and is not the one line safix writes | Restore it from git history to keep the dates it held, or remove it; an entry with no record reads as having no dates |
@@ -201,9 +201,17 @@ No message quotes a `default`: a refusal names the file, the table and the key.
 | `safix::no_card_connected` | No card is connected | Insert the one you mean to enroll and re-run |
 | `safix::cards_ambiguous` | More than one card is connected | Name the one you mean with `safix enroll --serial <serial>`; guessing would reprovision the card that was not meant |
 | `safix::card_command_failed` | The card tool ran and refused | It names the arguments and carries the tool's output |
-| `safix::card_pin_rejected` | The card refused the PIN | One attempt is spent, not three; where safix provisioned the card, its PIN is in that person's custody or in the password store beside it |
+| `safix::card_pin_rejected` | The card refused the PIN, or a card tool asked for it again | One of the card's three retries is spent; where safix provisioned the card, its PIN is the `PIN=` line of its record in that person's custody |
 | `safix::otp_refused` | An OTP slot was asked for | No flag accepts it: a programmed challenge-response slot is what opens a password database, and writing it ends that database permanently |
-| `safix::touch_policy_never` | `--touch-policy never` was asked for | The touch is the property a card is for; safix generates with `pin-policy once` and `touch-policy cached` |
+| `safix::touch_policy_never` | `--touch-policy never` was asked for | The touch is the property a card is for; refused before the card is touched |
+| `safix::card_option_invalid` | A PIN policy, touch policy or slot the plugin does not accept | It names the accepted values; nothing on the card was changed |
+| `safix::card_already_enrolled` | The person's declaration already names this card | It prints the commands that repeat only the proof; `--slot <n>` asks for an additional identity |
+| `safix::plugin_unsupported` | `age-plugin-yubikey` is not a 0.5 release | It names the version found; put a 0.5 release first on `PATH` or in `SAFIX_AGE_PLUGIN_YUBIKEY` |
+| `safix::card_slot_occupied` | The retired slot `--slot` names already holds a key and its certificate | Name an empty slot, or leave `--slot` out; if a stopped run generated it, `age-plugin-yubikey --identity --serial <serial> --slot <n>` prints the block to append before re-running |
+| `safix::card_slot_holds_key` | The retired slot `--slot` names holds a key with no certificate that no run noted | Name another slot, or delete the key with `ykman --device <serial> piv keys delete <piv slot> -P <PIN>` (firmware 5.7 or later); firmware before 5.3 cannot show such a key without the PIN |
+| `safix::card_custody_declined` | `--no-store-pin` on a card that reports its factory PIN and PUK | A card must never hold a PIN custody does not; drop the flag |
+| `safix::enroll_hook_unreadable` | `flake.safix.enrollHook` is declared and could not be evaluated | Make it evaluate to a string or to null; a flake that leaves it out runs no hook; nothing was touched |
+| `safix::card_record_unreadable` | The card's custody record is there and could not be read | Make it readable with your own identity, then re-run; nothing was touched |
 | `safix::no_terminal` | Enrollment needs a terminal and there is none | Run it where you can type; nothing was touched |
 | `safix::pty_unusable` | A pseudo-terminal could not be driven, so the generator's PIN prompt was not reached | Re-run on a terminal that allows one |
 | `safix::card_session_unavailable` | A card tool could not be given a session whose terminal is safix's own, so it was not run | Its PIN prompt would otherwise have reached your terminal; run enrollment through the `safix` executable, which leads that session |

@@ -146,6 +146,10 @@ A refusal about one entry or template begins with its `name`, as in `api-token: 
 `agenix` requires whole-document raw age destinations: the format must be `age` and the key must be empty.
 It supports no `restartUnits`, no `reloadUnits` and no templates — select `safix` or `sops-nix` to preserve them.
 A root-owned entry with `neededForUsers: true` is published without the field, because agenix installs every secret before users are created; the receipt still records it.
+That holds on each way NixOS creates users.
+With the default activation scripts, agenix 0.18.0's `modules/age.nix` makes `users` depend on `agenixInstall` (line 394).
+With `systemd.sysusers.enable` or `services.userborn.enable`, which the same file reads at lines 26 to 32, `agenix-install-secrets.service` is ordered before `systemd-sysusers.service` (line 334), and under userborn that name is an alias of `userborn.service` (`nixos/modules/services/system/userborn.nix`, line 224, in the nixpkgs 26.11 this repository pins).
+A NixOS 26.11 machine with agenix 0.18.0, `services.userborn.enable`, `users.mutableUsers = false` and a user whose `hashedPasswordFile` is a root-owned agenix secret was observed to finish `agenix-install-secrets.service` before userborn started and to boot with that hash in `/etc/shadow`.
 Every agenix entry names a group: `group`, else `gid`, else the group agenix 0.18.0 defaults to for the entry's owner, else `0` when no owner is given.
 The declarations are written for agenix 0.18.0 or later.
 

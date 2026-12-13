@@ -28,9 +28,7 @@
 
 mod harness;
 
-use harness::{
-    ALICE_FILE, Addressee, Fixture, SHARED_FILE, descendants, process_name, real_sops, shim,
-};
+use harness::{ALICE_FILE, Addressee, Fixture, SHARED_FILE, has_descendant_named, real_sops, shim};
 use rustix::process::Signal;
 
 /// The directory the shared file would need, which no run before this one has
@@ -128,22 +126,41 @@ fn a_termination_is_answered_the_same_way_and_exits_143() {
 /// signal on its own schedule; whichever reaches its exit first decides
 /// whether the operator sees their Ctrl-C answered with 130 or a sops failure
 /// answered with 1.
+///
+/// The sops that creates the file is the `hold` shim, which announces itself
+/// and waits for the signal, so the signal lands inside that call every time.
+/// Waiting instead to see a real sops among the run's children was a race the
+/// second and third macOS runs lost: it lives for milliseconds, and a run whose
+/// sops was missed went on to wait for a value nobody would type.
 #[test]
 fn a_keyboard_interrupt_while_sops_creates_the_file_is_an_interruption() {
     let fixture = Fixture::new();
     let before = fixture.head();
+    let started = fixture.scratch_dir("held-sops").join("started");
+    let started_text = started.display().to_string();
+    let sops = real_sops();
 
     let run = fixture.interrupt_when(
-        &|pid| {
-            descendants(pid)
-                .into_iter()
-                .any(|child| process_name(child) == "sops")
-        },
+        &|_| started.exists(),
         Signal::INT,
         Addressee::Group,
         &["set", "alice", "wifi-psk"],
         "",
-        &[],
+        &[
+            ("SAFIX_SOPS", shim()),
+            ("SAFIX_SHIM_ROLE", "hold"),
+            ("SAFIX_SHIM_SOPS", &sops),
+            // The creation is this run's only `sops encrypt`: no value is
+            // typed, so the write that would follow it is never reached.
+            ("SAFIX_SHIM_HOLD", "encrypt"),
+            ("SAFIX_SHIM_STARTED", &started_text),
+        ],
+    );
+
+    assert!(
+        started.exists(),
+        "the run never ran sops to create the file, so the window was never reached\n{}",
+        run.shown()
     );
 
     assert_eq!(
@@ -283,6 +300,9 @@ fn assert_pristine(fixture: &Fixture, before: &str, value: &str) {
 /// `SIGTERM` exits 143, and the sweep is what they share.
 #[test]
 fn a_signal_during_a_generator_leaves_no_staging_root() {
+    if !harness::envelope_or_skip() {
+        return;
+    }
     for (signal, name, status) in [(Signal::INT, "INT", 130), (Signal::TERM, "TERM", 143)] {
         let mut fixture = Fixture::new();
         let before = fixture.head();
@@ -404,6 +424,9 @@ fn a_hangup_and_a_quit_leave_the_repository_as_they_found_it() {
 /// Observed red before the fix: the witness reads `swept`.
 #[test]
 fn a_signal_during_a_generator_does_not_sweep_the_root_the_script_is_using() {
+    if !harness::envelope_or_skip() {
+        return;
+    }
     let mut fixture = Fixture::new();
     let before = fixture.head();
 
@@ -476,6 +499,9 @@ fn a_signal_during_a_generator_does_not_sweep_the_root_the_script_is_using() {
 /// the same hold applies.
 #[test]
 fn a_generator_interrupted_during_encryption_leaves_no_definition_record() {
+    if !harness::envelope_or_skip() {
+        return;
+    }
     let mut fixture = Fixture::new();
     let before = fixture.head();
 
@@ -532,6 +558,9 @@ fn a_generator_interrupted_during_encryption_leaves_no_definition_record() {
 /// a run that never judged anything.
 #[test]
 fn a_signal_during_a_validation_is_not_reported_as_a_rejection() {
+    if !harness::envelope_or_skip() {
+        return;
+    }
     let mut fixture = Fixture::new();
     let before = fixture.head();
 
@@ -550,11 +579,7 @@ fn a_signal_during_a_validation_is_not_reported_as_a_rejection() {
     );
 
     let run = fixture.interrupt_when(
-        &|pid| {
-            descendants(pid)
-                .into_iter()
-                .any(|child| process_name(child) == "sleep")
-        },
+        &|pid| has_descendant_named(pid, "sleep"),
         Signal::TERM,
         Addressee::Command,
         &["generate", "alice", "judged"],

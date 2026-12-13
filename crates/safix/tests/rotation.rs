@@ -113,6 +113,9 @@ fn a_governed_value_with_no_stamp_record_is_due() {
 /// countdown starts again for the value it minted.
 #[test]
 fn rotate_due_mints_the_generated_value_lists_the_typed_one_and_restarts_the_countdown() {
+    if !harness::envelope_or_skip() {
+        return;
+    }
     let fixture = overdue_fleet();
 
     let before = fixture.run(&["list", "alice"]);
@@ -171,6 +174,9 @@ fn rotate_refuses_an_entry_with_no_generator_and_names_set() {
 /// The named form re-mints one entry and moves its stamp.
 #[test]
 fn rotate_one_entry_replaces_its_value() {
+    if !harness::envelope_or_skip() {
+        return;
+    }
     let fixture = overdue_fleet();
 
     fixture

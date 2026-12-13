@@ -39,6 +39,9 @@ fn plain(script: &str) -> serde_json::Value {
 /// several outputs writes both, in different files, in one commit.
 #[test]
 fn generate_mints_in_dependency_order_and_commits_each_generator() {
+    if !harness::envelope_or_skip() {
+        return;
+    }
     let mut fixture = Fixture::new();
     fixture.make_sops_file(ALICE_FILE, &["api-token"]);
     fixture.make_sops_file(SHARED_FILE, &["wifi-psk"]);
@@ -176,6 +179,9 @@ fn generate_mints_in_dependency_order_and_commits_each_generator() {
 /// a value, a commit or a scratch file.
 #[test]
 fn generate_refusals_each_have_their_own_code_and_write_nothing() {
+    if !harness::envelope_or_skip() {
+        return;
+    }
     let mut fixture = Fixture::new();
     fixture.make_sops_file(ALICE_FILE, &["api-token"]);
     let head_before = fixture.head();
@@ -475,19 +481,34 @@ fn a_run_order_carrying_a_cycle_is_refused_before_anything_runs() {
 /// deliberately renders nothing.
 #[test]
 fn one_generator_sees_neither_the_stdin_nor_the_descriptors_of_another() {
+    if !harness::envelope_or_skip() {
+        return;
+    }
     let mut fixture = Fixture::new();
     fixture.make_sops_file(ALICE_FILE, &["api-token"]);
 
-    // `$$` rather than /proc/self, because /proc/self inside a substitution is
-    // that substitution's process. Only the numbers are reported: a pipe's inode
-    // moves between runs, and the claim is about which descriptors are open.
+    // `/dev/fd`, on both platforms: the glob is expanded by the script's shell
+    // itself, so the directory it reads is that shell's own descriptors (on
+    // linux a link to `/proc/self/fd`, on darwin the system's descriptor
+    // filesystem). Not `/proc/$$/fd`: the envelope binds the host's `/proc`
+    // into a pid namespace of its own, so `$$` names a different host process
+    // there — pid 2, whose descriptors no fragment may read — and both probes
+    // used to read nothing and agree. Only the numbers are reported: a pipe's
+    // inode moves between runs, and the claim is about which descriptors are
+    // open.
+    //
+    // The probe reports every descriptor it listed, then `|`, then those above
+    // the standard three. An empty first half is a listing that never happened —
+    // an unreadable directory leaves the glob unexpanded — and fails the test
+    // below rather than letting two empty probes agree.
     //
     // `$out` is the output directory now, so the probe's own accumulator is
     // named something else — a script that shadowed it would have nowhere to
     // write.
-    let descriptors = "me=$$; seen=; for f in /proc/$me/fd/*; do n=${f##*/}; \
+    let descriptors = "all=; seen=; for f in /dev/fd/*; do n=${f##*/}; \
+                       case \"$n\" in ''|*[!0-9]*) continue ;; esac; all=\"$all$n \"; \
                        [ \"$n\" -ge 3 ] || continue; seen=\"$seen$n \"; done; \
-                       printf %s \"${seen:-none}\"";
+                       printf '%s|%s' \"$all\" \"${seen:-none}\"";
 
     // Ordered before a generator with a prompt, which is the arrangement that
     // tells the two apart: the command's own stdin is where an operator's prompt
@@ -569,9 +590,19 @@ fn one_generator_sees_neither_the_stdin_nor_the_descriptors_of_another() {
     // generator's process is that generator holding plaintext it never declared.
     let first = fixture.value(ALICE_FILE, "bbb-probe-first");
     let last = fixture.value(ALICE_FILE, "zzz-probe-last");
-    assert!(!first.is_empty(), "the first probe stored nothing");
+    let above_the_standard_three = |probe: &str, stored: &str| -> String {
+        let (listed, above) = stored
+            .split_once('|')
+            .unwrap_or_else(|| panic!("the {probe} probe stored {stored:?}, not a listing"));
+        assert!(
+            !listed.trim().is_empty(),
+            "the {probe} probe listed no descriptor at all, so the comparison would be vacuous"
+        );
+        above.to_owned()
+    };
     assert_eq!(
-        first, last,
+        above_the_standard_three("first", &first),
+        above_the_standard_three("last", &last),
         "a generator running last sees descriptors one running first does not"
     );
 }
@@ -588,6 +619,9 @@ fn one_generator_sees_neither_the_stdin_nor_the_descriptors_of_another() {
 /// one machine-dependent thing in a run that is otherwise all fixture.
 #[test]
 fn a_rotation_carries_its_downstream_set_and_nothing_else() {
+    if !harness::envelope_or_skip() {
+        return;
+    }
     let mut fixture = Fixture::new();
     fixture.make_sops_file(ALICE_FILE, &["api-token"]);
 
@@ -725,6 +759,9 @@ fn a_definition_edited_after_a_mint_is_reported_and_a_regeneration_clears_it() {
     const RECORD: &str = "state/safix/definitions/alice/recorded";
     const MINTED: &str = "CANARY-minted-under-the-first-definition";
 
+    if !harness::envelope_or_skip() {
+        return;
+    }
     let mut fixture = Fixture::new();
     fixture.make_sops_file(ALICE_FILE, &["api-token"]);
     fixture.seed_generator(
@@ -924,6 +961,9 @@ fn a_generator_that_gains_the_network_reads_as_definition_drift() {
     const MINTED: &str = "CANARY-minted-without-the-network";
     const SCRIPT: &str = "printf '%s' CANARY-minted-without-the-network > \"$out/reaching\"";
 
+    if !harness::envelope_or_skip() {
+        return;
+    }
     let mut fixture = Fixture::new();
     fixture.make_sops_file(ALICE_FILE, &["api-token"]);
     fixture.seed_generator("reaching", ALICE_FILE, &[], &plain(SCRIPT));
@@ -1025,6 +1065,9 @@ fn a_dependency_set_after_its_dependent_reads_as_stale_and_a_regeneration_clears
     const RETIRED: &str = "CANARY-the-first-token";
     const CURRENT: &str = "CANARY-the-second-token";
 
+    if !harness::envelope_or_skip() {
+        return;
+    }
     let mut fixture = Fixture::new();
     typed_chain(&mut fixture);
     fixture
@@ -1074,6 +1117,9 @@ fn a_dependency_set_after_its_dependent_reads_as_stale_and_a_regeneration_clears
 /// regenerates, so it leaves no derivation older than its input.
 #[test]
 fn a_cascade_leaves_no_stale_derivation() {
+    if !harness::envelope_or_skip() {
+        return;
+    }
     let mut fixture = Fixture::new();
     fixture.make_sops_file(ALICE_FILE, &["api-token"]);
     fixture.seed_generator(
@@ -1113,6 +1159,9 @@ fn a_cascade_leaves_no_stale_derivation() {
 #[test]
 fn a_typed_generator_cascades_and_rotates_like_a_script() {
     const HOUR: u64 = 3600;
+    if !harness::envelope_or_skip() {
+        return;
+    }
     let password = |length: u64| {
         json!({
             "type": "password",
@@ -1198,6 +1247,9 @@ fn a_typed_generator_cascades_and_rotates_like_a_script() {
 fn a_wireguard_keypair_lands_encrypted_and_in_the_clear_in_one_commit() {
     const PUBLIC: &str = "public/safix/users/alice/wg-public/value";
 
+    if !harness::envelope_or_skip() {
+        return;
+    }
     let mut fixture = Fixture::new();
     fixture.make_sops_file(ALICE_FILE, &["api-token"]);
 

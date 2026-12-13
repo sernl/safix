@@ -37,10 +37,20 @@
 # Importing the module and declaring nothing installs nothing: no daemon, no
 # installer in the activation text.
 #
+# ── removal ──
+# With the module disabled, `postActivation` carries the removal text, which
+# runs after the `launchd` fragment that drops the daemon, deletes the host
+# identity copy and every generation, unmounts the store or prints the one
+# command that finishes it, and removes the link and the log. An enabled
+# host carries none of it. `safix-darwin-removal` runs shellcheck over the
+# text as a bash script, because the activation script is bash.
+#
 # ── severity, each drill observed red ──
 # Moving the activation call into `postActivation` reddens the order rows;
 # dropping `RunAtLoad` reddens the daemon row; deleting the `neededForUsers`
-# refusal reddens the refusal row.
+# refusal reddens the refusal row; deleting the identity copy's line reddens
+# the removal row; unquoting `$safixReal` in the `rmdir` reddens
+# `safix-darwin-removal` with SC2086.
 {
   config,
   inputs,
@@ -145,8 +155,21 @@
       derivedWith = extra: (evaluate extra).safix.identity.derivedHostKeys;
 
       empty = evaluate { };
+      removal = plain empty.safix.removal;
+      removalScript = pkgs.writeText "safix-darwin-removal.sh" ''
+        #!/usr/bin/env bash
+        set -euo pipefail
+        ${removal}
+      '';
     in
     {
+      checks.safix-darwin-removal =
+        pkgs.runCommand "safix-darwin-removal" { nativeBuildInputs = [ pkgs.shellcheck ]; }
+          ''
+            shellcheck --shell=bash ${removalScript}
+            touch $out
+          '';
+
       checks.safix-darwin-module = mkStructuralCheck {
         name = "safix-darwin-module";
         actual = {
@@ -223,6 +246,20 @@
               plain empty.system.activationScripts.openssh.text
             );
           };
+
+          removal = {
+            whenDisabled = lib.hasInfix removal (plain empty.system.activationScripts.postActivation.text);
+            whenEnabled = lib.hasInfix removal (plain fragments.postActivation.text);
+            identityCopyFirst =
+              0 <= offsetOf "rm -f \"$safixReal/age-keys.txt\"" removal
+              &&
+                offsetOf "rm -f \"$safixReal/age-keys.txt\"" removal
+                < offsetOf "/sbin/umount \"$safixReal\"" removal;
+            printsTheRemainder = lib.hasInfix "finish with: sudo /sbin/umount" removal;
+            removesLinkAndLog =
+              lib.hasInfix "rm -f \"$safixLink\"" removal && lib.hasInfix "rm -f \"$safixLog\"" removal;
+            plistLabel = lib.hasInfix "org.nixos.safix-install-secrets.plist" removal;
+          };
         };
         expected = {
           activation = {
@@ -277,6 +314,15 @@
           nothingDeclared = {
             daemon = false;
             installerInActivation = false;
+          };
+
+          removal = {
+            whenDisabled = true;
+            whenEnabled = false;
+            identityCopyFirst = true;
+            printsTheRemainder = true;
+            removesLinkAndLog = true;
+            plistLabel = true;
           };
         };
       };

@@ -12,7 +12,7 @@ It continues the `shop` project of [Handing secrets to a process](process-delive
 ## What the runner needs
 
 The runner needs the `safix` command, `git`, and `sops` and `age` on `PATH`.
-The project publishes no prebuilt binaries; [Installing without nix](../../README.md#installing-without-nix) describes how to install the command and which tool versions it is tested against.
+[Installing without nix](../../README.md#installing-without-nix) describes how to install the command and which tool versions it is tested against.
 `SAFIX_SOPS` and `SAFIX_AGE` name the `sops` and `age` to run instead of the ones `PATH` finds, and `safix check` reports a tool found on `PATH` as a note that does not fail the run.
 
 A repository declared in `safix.toml` alone needs no nix on the runner.
@@ -62,12 +62,14 @@ safix reads that line from `SOPS_AGE_KEY` when no key file is configured.
 
 ## Load a scope into a job
 
-```yaml
+```yaml title=".github/workflows/guide-ci.yml#deploy"
 jobs:
   deploy:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       # install safix, sops and age here
       - name: Load secrets
         env:
@@ -77,10 +79,14 @@ jobs:
         run: ./deploy.sh
 ```
 
+This repository runs this job and the drift job below on a GitHub-hosted runner, in its `guide-ci` workflow, on every change to safix's source, to this guide or to that workflow.
+There the identity is a throwaway one the job makes for a throwaway `shop` repository, passed as `SOPS_AGE_KEY` exactly as above, and the job also checks that both variables reach `./deploy.sh` as the values stored.
+
 The holder is named, `ci`, because the declarations name two and the runner's login name is neither of them; without it the run refuses with `safix::no_default_user`.
 `SOPS_AGE_KEY` is set on the loading step alone, so no later step receives the identity.
 
-What the loading step prints on standard output, observed with the values replaced by `***`:
+What the loading step writes to standard output, with each value replaced by `***`.
+The runner consumes these commands and shows none of them in the step's log; observed on a GitHub-hosted runner, the log shows the access-log notice alone, and a later step that echoes a delivered variable shows `***`:
 
 ```text
 ::add-mask::***
@@ -88,7 +94,8 @@ What the loading step prints on standard output, observed with the values replac
 ::add-mask::***
 ```
 
-One mask command is printed per line of each delivered value and of each value decrypted to build one, here `DATABASE_URL`, `STRIPE_KEY` and the `DB_PASSWORD` composed into the URL, and each variable is appended to the file `GITHUB_ENV` names, so `./deploy.sh` and every later step see `DATABASE_URL` and `STRIPE_KEY`.
+One mask command is printed per line of each delivered value and of each value decrypted to build one, here `DATABASE_URL`, `STRIPE_KEY` and the `DB_PASSWORD` composed into the URL, all of them before anything is written to the file `GITHUB_ENV` names.
+Each variable is then appended to that file as `NAME<<SAFIX_EOF_…`, a delimiter of 32 random hex digits that occurs in no value, so a value of several lines arrives whole, and `./deploy.sh` and every later step see `DATABASE_URL` and `STRIPE_KEY`.
 With `GITHUB_ENV` unset or empty the step refuses with `safix::github_env_unset` before anything is decrypted, and a variable whose name begins `GITHUB_` is refused, because the runner will not set one.
 
 A runner is not a coding-agent session unless the job sets one of the variables [agent detection](../reference/environment.md#coding-agent-detection) reads, so the step needs no `--reason`.
@@ -99,11 +106,13 @@ The step's standard error carries one line saying where that log is.
 
 `safix check` decrypts nothing, so a job that judges the repository needs no secret at all:
 
-```yaml
+```yaml title=".github/workflows/guide-ci.yml#drift"
   drift:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       # install safix, sops and age here
       - run: safix check --json > check.json
 ```

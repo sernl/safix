@@ -160,6 +160,9 @@ mod linux {
     /// A minted value reaches a pipe and the staging root, and nothing else.
     #[test]
     fn every_plaintext_write_of_a_minted_value_goes_to_a_pipe_or_the_staging_root() {
+        if !crate::harness::envelope_or_skip() {
+            return;
+        }
         let (fixture, observed) = afresh(|| {
             let mut fixture = Fixture::new();
             fixture.seed_generator(
@@ -396,6 +399,9 @@ mod linux {
         /// other fixture in this file writes.
         const ESCAPE: &str = "leaked-by-the-traced-fragment";
 
+        if !crate::harness::envelope_or_skip() {
+            return;
+        }
         let ((_fixture, escape), run, text) = afresh(|| {
             let mut fixture = Fixture::new();
             let escape = fixture.repo.join(ESCAPE);

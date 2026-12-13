@@ -196,6 +196,13 @@ mod linux {
             unestablished("the filesystem confinement");
             return;
         }
+        // The runtime's own probe second, after the independent reading above.
+        // Where the kernel grants the namespaces and the probe still says no,
+        // that is a defect, and every check that runs this file requires the
+        // envelope, so there it fails rather than skipping.
+        if !crate::harness::envelope_or_skip() {
+            return;
+        }
 
         let mut fixture = Fixture::new();
         fixture.make_sops_file(ALICE_FILE, &["api-token"]);
@@ -259,6 +266,9 @@ mod linux {
             unestablished("the network's absence");
             return;
         }
+        if !crate::harness::envelope_or_skip() {
+            return;
+        }
 
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -307,6 +317,9 @@ mod linux {
     fn the_grant_opens_the_network_and_leaves_the_filesystem_confined() {
         if !backend_runs() {
             unestablished("the declared escape");
+            return;
+        }
+        if !crate::harness::envelope_or_skip() {
             return;
         }
 

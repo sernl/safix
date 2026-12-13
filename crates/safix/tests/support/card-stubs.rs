@@ -42,21 +42,26 @@
 //! `openspec/changes/archive/2026-08-17-enroll-hardware-custody/design.md` records:
 //!
 //! - `ykman list --serials` writes one serial per line to standard output.
-//! - `ykman --device <serial> piv info` reports, among other lines, whether the
-//!   management key is held on the card under the PIN. That line's presence is
-//!   the provisioned-or-factory answer, and asking costs no PIN retry.
+//! - `ykman --device <serial> piv info` prints, in 5.9.2's `get_piv_info`
+//!   order, the dictionary, then `WARNING: Using default PIN!`, `... PUK!` and
+//!   `... Management key!` for each default still in use (firmware 5.3 and
+//!   later only), then whether the management key is held on the card under
+//!   the PIN, then the objects and one `Slot 82 (RETIRED1):` block per occupied
+//!   slot. Asking costs no PIN retry.
 //! - `ykman --device <serial> piv access change-pin|change-puk` take the current
 //!   value as an option and, with `-n` omitted, prompt for the new one with a
 //!   confirmation — one hidden read each, through `click`, which sets and restores
 //!   the terminal around it the way `getpass` does.
-//!   `change-management-key --protect --generate` puts a random key on the card
-//!   under the PIN and, with `--pin` omitted, prompts for that PIN once.
-//! - `age-plugin-yubikey --generate` writes its chatter and its PIN prompt to
-//!   standard error, turning the terminal's echo off around the read
-//!   (`dialoguer::Password`, via `console`), instructs the operator to touch the
-//!   card, and writes the identity block to standard output — six metadata
-//!   comments, one of which names the recipient, then the stub line
-//!   (`src/util.rs`, `i18n/en-US/age_plugin_yubikey.ftl`).
+//!   `change-management-key --protect --generate -m <factory key> -P <factory
+//!   PIN> -f` puts a random key on the card under the PIN with no prompt.
+//! - `age-plugin-yubikey --version` prints `age-plugin-yubikey <version>`.
+//!   `--generate` writes its chatter and its PIN prompt to standard error,
+//!   turning the terminal's echo off around the read (`dialoguer::Password`, via
+//!   `console`), asks once, and ends with `Error: Invalid PIN (N tries remaining
+//!   before it is blocked)` when the card refuses it. Otherwise it instructs the
+//!   operator to touch the card and writes the identity block to standard output
+//!   — six metadata comments, one of which names the recipient, then the stub
+//!   line (`src/util.rs`, `src/key.rs`, `i18n/en-US/age_plugin_yubikey.ftl`).
 //! - `secret-tool store --label=<l> <attr> <value>` reads the secret from
 //!   standard input; `keepassxc-cli add --password-prompt <db> <entry>` reads the
 //!   database password and then the entry's from standard input.
@@ -91,8 +96,21 @@ const SPOOL: &str = "SAFIX_CARD_STUB_SPOOL";
 /// The serials `ykman list --serials` answers with, space-separated.
 const SERIALS: &str = "SAFIX_CARD_STUB_SERIALS";
 
-/// `provisioned` to report a card whose management key is PIN-protected.
+/// `provisioned` for a card whose access somebody else set, `legacy` for one
+/// older than firmware 5.3, which reports no defaults.
 const STATE: &str = "SAFIX_CARD_STUB_STATE";
+
+/// The release `--version` reports; unset is 0.5.1.
+const PLUGIN_VERSION: &str = "SAFIX_CARD_STUB_PLUGIN_VERSION";
+
+/// The card change after which the run is killed: `change-management-key`,
+/// `change-puk`, `change-pin` or `generate`.
+const DIE_AFTER: &str = "SAFIX_CARD_STUB_DIE_AFTER";
+/// Set to answer `piv keys info` as firmware before 5.3 does: not at all.
+const OLD_FIRMWARE: &str = "SAFIX_CARD_STUB_OLD_FIRMWARE";
+
+/// The published factory management key, the only one this card accepts.
+const FACTORY_MANAGEMENT_KEY: &str = "010203040506070801020304050607080102030405060708";
 
 /// Set to make `ykman list` report no smartcard service at all.
 const NO_PCSCD: &str = "SAFIX_CARD_STUB_NO_PCSCD";
@@ -112,11 +130,12 @@ const RECIPIENT: &str = "SAFIX_CARD_STUB_RECIPIENT";
 
 /// The PIN the generator accepts, when a test names one.
 ///
-/// Unset means the first answer is accepted, which is the ordinary case: safix
-/// generates the PIN, so a test cannot know it in advance and the stub cannot be
-/// told it. Set to something safix cannot have generated, it makes the generator
-/// prompt again — which is what a card that refused the PIN looks like from
-/// outside, and is how the one-attempt claim is drilled.
+/// The card's own PIN takes precedence once the stub has changed it, so a
+/// generation under a PIN other than the one custody holds is refused. Unset,
+/// and on a card whose PIN somebody else set, the first answer is accepted.
+/// Set to something safix cannot have generated, it makes the generator end
+/// with the plugin's wrong-PIN error, which is how the one-attempt claim is
+/// drilled.
 const EXPECTED_PIN: &str = "SAFIX_CARD_STUB_EXPECTED_PIN";
 
 /// Milliseconds each hidden read holds the terminal dark after the answer
@@ -159,11 +178,73 @@ fn main() -> ! {
 
     match arguments.first().map(String::as_str).unwrap_or_default() {
         "--generate" => plugin(&arguments),
+        "--identity" => existing_identity(&arguments),
+        "--version" => {
+            let version = named(PLUGIN_VERSION).unwrap_or_else(|| String::from("0.5.1"));
+            println!("age-plugin-yubikey {version}");
+            std::process::exit(0);
+        }
         "list" | "--device" => ykman(&arguments),
         "store" | "lookup" => secret_tool(&arguments),
         "add" | "edit" | "show" | "mkdir" | "ls" => keepassxc(&arguments),
         other => refuse(&format!("no card-stub role answers `{other}`")),
     }
+}
+
+/// What the modelled card holds, one word a line: `pin=<value>` and
+/// `puk=<value>` once changed, `key-protected`, and `slot-<n>` per occupied
+/// retired slot.
+///
+/// Kept in the spool so it outlives the invocation that changed it, which is
+/// what lets a test stop a run after one change and see the next run find it.
+fn card_state(serial: &str) -> Vec<String> {
+    match std::fs::read_to_string(spool().join(format!("card-{serial}"))) {
+        Ok(text) => text.lines().map(str::to_owned).collect(),
+        Err(_) if named(STATE).as_deref() == Some("provisioned") => vec![
+            String::from("pin=provisioned-elsewhere"),
+            String::from("puk=provisioned-elsewhere"),
+            String::from("key-protected"),
+        ],
+        Err(_) => Vec::new(),
+    }
+}
+
+/// One word onto the card's state, replacing a word of the same key.
+fn mark(serial: &str, word: &str) {
+    let key = word.split('=').next().unwrap_or(word);
+    let mut words: Vec<String> = card_state(serial)
+        .into_iter()
+        .filter(|held| held.split('=').next() != Some(key))
+        .collect();
+    words.push(word.to_owned());
+    let mut text = words.join("\n");
+    text.push('\n');
+    let _ = std::fs::write(spool().join(format!("card-{serial}")), text);
+}
+
+/// The value the card holds for `key`, when it was changed.
+fn holds(serial: &str, key: &str) -> Option<String> {
+    let prefix = format!("{key}=");
+    card_state(serial)
+        .iter()
+        .find_map(|word| word.strip_prefix(&prefix).map(str::to_owned))
+}
+
+/// Stop the safix run that invoked this, without letting it clean up, after a
+/// change the card has taken.
+///
+/// The tools are exec'd by safix or by its session leader, which execs too, so
+/// the parent is the run itself. `kill -9` rather than an exit status, because
+/// what is drilled is a run that never gets to say anything more.
+fn die_after(step: &str) {
+    if named(DIE_AFTER).as_deref() != Some(step) {
+        return;
+    }
+    let parent = std::os::unix::process::parent_id().to_string();
+    let _ = std::process::Command::new("kill")
+        .args(["-9", &parent])
+        .status();
+    std::process::exit(1);
 }
 
 /// Enumerate cards, report one's state, or set its access.
@@ -187,15 +268,27 @@ fn ykman(arguments: &[String]) -> ! {
             }
             std::process::exit(0);
         }
-        ["--device", serial, "piv", "info"] => {
-            println!("PIV version:              5.4.3");
-            println!("PIN tries remaining:      3/3");
-            println!("PUK tries remaining:      3/3");
-            println!("Management key algorithm: TDES");
-            if named(STATE).as_deref() == Some("provisioned") {
-                println!("Management key is stored on the YubiKey, protected by PIN.");
+        ["--device", serial, "piv", "keys", "info", slot] => {
+            record("key-info", &format!("{serial} {slot}"));
+            if named(OLD_FIRMWARE).is_some() {
+                refuse("Error: This action requires YubiKey 5.3.0 or later");
             }
-            println!("CHUID:  no data available");
+            let retired = u8::from_str_radix(slot, 16)
+                .ok()
+                .and_then(|id| id.checked_sub(0x81))
+                .unwrap_or(0);
+            let state = card_state(serial);
+            let holds = |word: String| state.contains(&word);
+            if holds(format!("slot-{retired}")) || holds(format!("key-{retired}")) {
+                println!("Key slot:               {slot}");
+                println!("Algorithm:              ECCP256");
+                println!("Origin:                 GENERATED");
+                std::process::exit(0);
+            }
+            refuse(&format!("Error: No key stored in slot RETIRED{retired}."));
+        }
+        ["--device", serial, "piv", "info"] => {
+            piv_info(serial);
             record("state-asked", serial);
             std::process::exit(0);
         }
@@ -229,21 +322,68 @@ fn ykman(arguments: &[String]) -> ! {
             "change-management-key",
             "--protect",
             "--generate",
+            "-m",
+            key,
+            "-P",
+            pin,
             "-f",
         ] => {
-            // One prompt, and its value is the one the card judges: this is the
-            // drive whose bound is one rather than two.
-            let pin = ykman_prompt("Enter PIN: ");
-            if extra_prompt_for("change-management-key") {
-                let _ = ykman_prompt("Enter PIN: ");
+            // No prompt at all: the current key and the factory PIN are both
+            // public, and a card that holds anything else refuses them the way
+            // the real one would, spending a retry the run never meant to.
+            let state = card_state(serial);
+            if *key != FACTORY_MANAGEMENT_KEY || state.iter().any(|word| word == "key-protected") {
+                refuse("Error: Authentication with management key failed.");
             }
-            record("management-key", &format!("{serial} protected under {pin}"));
+            if *pin != "123456" || holds(serial, "pin").is_some() {
+                refuse("Error: PIN verification failed, 2 tries left.");
+            }
+            mark(serial, "key-protected");
+            record("management-key", &format!("{serial} protected"));
+            die_after("change-management-key");
             std::process::exit(0);
         }
         other => refuse(&format!(
             "ykman: unrecognized arguments: {}",
             other.join(" ")
         )),
+    }
+}
+
+/// `piv info`, in the order and wording `ykman` 5.9.2's `get_piv_info` prints.
+///
+/// The dictionary first, then a warning per default still in use, then where
+/// the management key is held, then the objects and the occupied slots. A card
+/// older than firmware 5.3 reports no defaults at all, which `legacy` models.
+fn piv_info(serial: &str) {
+    let state = card_state(serial);
+    let legacy = named(STATE).as_deref() == Some("legacy");
+    let protected = state.iter().any(|word| word == "key-protected");
+    println!("PIV version:              5.4.3");
+    println!("PIN tries remaining:      3/3");
+    println!("PUK tries remaining:      3/3");
+    println!("Management key algorithm: TDES");
+    if !legacy {
+        if holds(serial, "pin").is_none() {
+            println!("WARNING: Using default PIN!");
+        }
+        if holds(serial, "puk").is_none() {
+            println!("WARNING: Using default PUK!");
+        }
+        if !protected {
+            println!("WARNING: Using default Management key!");
+        }
+    }
+    if protected {
+        println!("Management key is stored on the YubiKey, protected by PIN.");
+    }
+    println!("CHUID:                    No data available");
+    println!("CCC:                      No data available");
+    for slot in 1..=20_u8 {
+        if state.iter().any(|word| *word == format!("slot-{slot}")) {
+            println!("Slot {:X} (RETIRED{slot}):", 0x81_u8.saturating_add(slot));
+            println!("  Private key type: ECCP256");
+        }
     }
 }
 
@@ -255,6 +395,16 @@ fn ykman(arguments: &[String]) -> ! {
 /// terminal's echo is turned off and restored around each read the way `getpass`
 /// does it — which is the shape the wrapper answers on.
 fn changed(what: &str, serial: &str, current: &str) -> ! {
+    // The factory value is the only current value safix may submit, and only to
+    // a card still holding it; anything else would be a guess, and a real card
+    // would count it against the retries.
+    let factory = if what == "pin" { "123456" } else { "12345678" };
+    if current != factory || holds(serial, what).is_some() {
+        refuse(&format!(
+            "Error: {} verification failed, 2 tries left.",
+            what.to_uppercase()
+        ));
+    }
     let new = ykman_prompt(&format!("Enter the new {}: ", what.to_uppercase()));
     let again = ykman_prompt("Repeat for confirmation: ");
     if new != again {
@@ -266,7 +416,9 @@ fn changed(what: &str, serial: &str, current: &str) -> ! {
     if extra_prompt_for(&format!("change-{what}")) {
         let _ = ykman_prompt(&format!("Enter the new {}: ", what.to_uppercase()));
     }
+    mark(serial, &format!("{what}={new}"));
     record(what, &format!("{serial} {current} -> {new}"));
+    die_after(&format!("change-{what}"));
     std::process::exit(0);
 }
 
@@ -280,6 +432,34 @@ fn ykman_prompt(prompt: &str) -> String {
     let answer = read_unechoed(prompt);
     record("ykman-prompt", &answer);
     answer
+}
+
+/// Print the identity already in one slot, as 0.5.1's `--identity --slot`
+/// does: no PIN, no generation, and a refusal for a slot holding nothing.
+fn existing_identity(arguments: &[String]) -> ! {
+    let serial = following(arguments, "--serial").unwrap_or_default();
+    let slot = following(arguments, "--slot").unwrap_or_default();
+    record("identity-read", &format!("{serial} {slot}"));
+    if !card_state(&serial)
+        .iter()
+        .any(|word| *word == format!("slot-{slot}"))
+    {
+        refuse(&format!(
+            "Error: Slot {slot} does not contain an age identity"
+        ));
+    }
+    let recipient = named(RECIPIENT).unwrap_or_default();
+    println!("#       Serial: {serial}, Slot: {slot}");
+    println!("#         Name: age identity");
+    println!("#      Created: Mon, 17 Aug 2026 00:00:00 +0000");
+    println!("#   PIN policy: once");
+    println!("# Touch policy: always");
+    println!("#    Recipient: {recipient}");
+    println!(
+        "AGE-PLUGIN-YUBIKEY-1{}",
+        serial.trim_start_matches('0').to_uppercase()
+    );
+    std::process::exit(0);
 }
 
 /// Generate an identity, asking for the PIN on the terminal the way the real
@@ -305,42 +485,60 @@ fn plugin(arguments: &[String]) -> ! {
     let name = following(arguments, "--name").unwrap_or_default();
     let pin_policy = following(arguments, "--pin-policy").unwrap_or_default();
     let touch_policy = following(arguments, "--touch-policy").unwrap_or_default();
+    let occupied = |slot: u8| {
+        card_state(&serial)
+            .iter()
+            .any(|word| *word == format!("slot-{slot}"))
+    };
+    let slot = match following(arguments, "--slot") {
+        Some(asked) => asked.parse::<u8>().unwrap_or(0),
+        None => (1..=20).find(|slot| !occupied(*slot)).unwrap_or(0),
+    };
+    if slot == 0 || occupied(slot) {
+        refuse("Error: the requested slot is not empty");
+    }
 
     eprintln!("🎲 Generating key...");
-    let expected = named(EXPECTED_PIN);
-    let mut attempts = 0_u32;
-    loop {
-        attempts = attempts.saturating_add(1);
-        let asked = read_unechoed(&format!(
-            "Enter PIN for YubiKey with serial {serial} (default is 123456): "
-        ));
-        record("pin-attempt", &asked);
-        match &expected {
-            None => break,
-            Some(wanted) if *wanted == asked => break,
-            Some(_) => (),
+    // The card's own PIN once it was changed, the test's when it names one, and
+    // otherwise whatever is answered.
+    let expected = holds(&serial, "pin")
+        .filter(|pin| pin != "provisioned-elsewhere")
+        .or_else(|| named(EXPECTED_PIN));
+    let asked = read_unechoed(&format!(
+        "Enter PIN for YubiKey with serial {serial} (default is 123456): "
+    ));
+    record("pin-attempt", &asked);
+    if expected.is_some_and(|wanted| wanted != asked) {
+        // A release that asks again rather than ending, which the wrapper's
+        // bound of one answer is what stops.
+        if extra_prompt_for("generate") {
+            let again = read_unechoed(&format!(
+                "Enter PIN for YubiKey with serial {serial} (default is 123456): "
+            ));
+            record("pin-attempt", &again);
         }
-        if attempts >= 3 {
-            refuse("Error: PIN is blocked");
-        }
-        eprintln!(
-            "Error: incorrect PIN, {} tries left",
-            3_u32.saturating_sub(attempts)
-        );
+        // 0.5.1's own wording for `Error::WrongPin`, from its en-US locale.
+        refuse("Error: Invalid PIN (2 tries remaining before it is blocked)");
     }
+
+    // The key is on the card before its certificate is: two card operations,
+    // as 0.5.1's builder makes them.
+    mark(&serial, &format!("key-{slot}"));
+    die_after("generate-key");
 
     eprintln!();
     eprintln!("🔏 Generating certificate...");
     if touch_policy != "never" {
         eprintln!("👆 Please touch the YubiKey");
     }
+    mark(&serial, &format!("slot-{slot}"));
 
     let recipient = named(RECIPIENT).unwrap_or_default();
     // Standard output is a pipe under the wrapper, which is what makes the real
     // plugin echo the recipient here as well; both are reproduced so a runtime
     // reading either finds it.
     eprintln!("Recipient: {recipient}");
-    println!("#       Serial: {serial}, Slot: 1");
+    println!("#       Serial: {serial}, Slot: {slot}");
     println!("#         Name: {name}");
     println!("#      Created: Mon, 17 Aug 2026 00:00:00 +0000");
     println!("#   PIN policy: {pin_policy}");
@@ -350,6 +548,7 @@ fn plugin(arguments: &[String]) -> ! {
         "AGE-PLUGIN-YUBIKEY-1{}",
         serial.trim_start_matches('0').to_uppercase()
     );
+    die_after("generate");
     std::process::exit(0);
 }
 

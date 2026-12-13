@@ -186,28 +186,55 @@ safix enroll [<user>] [--serial <n>] [--slot <n>] [--no-store-pin]
 Takes one hardware key from a blank card to a proven recovery identity for the person.
 Before selecting a card it inspects every governed file and refuses recipients the declarations do not name; raw age files need `--trust-declared-recipients`, which authorizes the declared roster without verifying a previous one.
 
-In order, it selects the card, provisions PIV access on a factory-fresh card with a generated PIN, a generated PUK and a random management key that is stored nowhere, generates an age identity in the first empty retired slot (this is where you touch the card), appends the identity's stub to the identity file `keygen` appends to, adds the card's recipient to the person's `recoveryRecipients`, regenerates `.sops.yaml`, re-wraps every governed file, and commits.
-It then registers the recipient with clan when `flake.safix.bridge.clanFlake` is set, runs `flake.safix.enrollHook`, stores the PIN and PUK as the person's own safix secret unless `--no-store-pin`, and proves the result by opening one governed file in the person's audience with the card's stub as the only identity reachable.
-A card already provisioned is not re-provisioned, and its PIN is asked for once without echo.
+Before anything on the card changes, it makes every check that needs no change to the card:
+
+- the PIN policy, touch policy and slot are ones the plugin accepts;
+- `flake.safix.enrollHook`, when declared, evaluates;
+- the person's declaration exists and does not already name this card;
+- `age-plugin-yubikey` reports a 0.5 release;
+- the card's own report is read, and a slot named with `--slot` is empty;
+- the staging root is established, and custody's record for the serial is read.
+
+A refusal at any of these changed nothing on the card.
+
+It provisions PIV access only on a card that itself reports its factory PIN and PUK.
+The generated PIN and PUK are committed to the person's own safix secret, named for the serial, as a pending record before the card is changed.
+Then `ykman` generates a random management key on the card under the PIN, the PUK and the PIN are changed, and the record is marked current.
+A run that stops in between leaves the pending record, and the next run finishes from it without generating new values.
+A card that does not report both defaults is not re-provisioned: its PIN comes from custody's record, or is asked for once without echo.
+
+It then generates an age identity in the first retired slot the card reports empty, which is where you touch the card.
+When custody holds a record for the card, the slot is noted in it before the plugin runs and the note is cleared once the identity file holds the block.
+A card whose PIN custody does not hold keeps the note in `$XDG_STATE_HOME/safix/enroll/<serial>`, mode `0600`, holding the serial and the slot only.
+A run that stops in between leaves the note, and the next run reads that slot's identity back from the card rather than generating a second key.
+A run stopped before the card wrote the key's certificate leaves a key the plugin cannot read; the next run generates into the noted slot again, replacing a key nothing was encrypted to.
+A slot without a certificate is otherwise used only when `ykman piv keys info` reports no key in it, which needs firmware 5.3 or later; on older cards such a key cannot be seen without the PIN.
+It appends the identity's stub to the identity file `keygen` appends to, adds the card's recipient to the person's `recoveryRecipients`, regenerates `.sops.yaml`, re-wraps every governed file, and commits.
+It registers the recipient with clan when `flake.safix.bridge.clanFlake` is set, runs the hook, and proves the result by opening one governed file in the person's audience with the card's stub as the only identity reachable.
 
 Everything is additive: a recipient is appended, an identity block is appended, a name is declared.
 A re-wrap that dropped a recipient a file had before the run is refused rather than committed.
 A second card for the same person is this verb run again.
+Running it again for a card the committed declaration names is refused, and the refusal prints the commands that repeat only the proof; `--slot` with an empty slot asks for an additional identity instead.
+A run whose declaration commit did not land is not refused: the next run commits it.
 
-The stored PIN is encrypted to the recipients the person already holds, so it adds protection only once their software identity is retired or absent; `--no-store-pin` turns it off.
+The stored PIN is encrypted to the recipients the person already holds, so it adds protection only once their software identity is retired or absent.
+`--no-store-pin` refuses a card that would need new access, because a card must never hold a PIN that custody does not.
 `--mirror-to-store` also writes the PIN and PUK to the session's secret service, or with `--store-database` to a KeePassXC database through `keepassxc-cli` with one password prompt.
 
 ### Options
 
 ```text
 --serial <n>                 which card; required when two are connected
---slot <n>                   a retired slot to use instead of the first empty one
---no-store-pin               do not store the generated PIN and PUK in safix
+--slot <n>                   a retired slot, 1 to 20, instead of the first empty
+                             one; on an enrolled card, an additional identity
+--no-store-pin               refuse a card that would need new access instead
+                             of holding its PIN and PUK in safix
 --mirror-to-store            also write them to the session's secret service
 --store-database <path>      the KeePassXC database to write them to when the
                              secret service does not answer
---pin-policy <p>             the card's PIN policy; default once
---touch-policy <p>           the card's touch policy; default cached; never is refused
+--pin-policy <p>             never, once or always; default once
+--touch-policy <p>           always or cached; default cached; never is refused
 --allow-disk-staging         accept a disk-backed filesystem for the proof's
                              identity source
 --trust-declared-recipients  authorize declared audiences for raw age files
@@ -217,9 +244,10 @@ The stored PIN is encrypted to the recipients the person already holds, so it ad
 
 ### What it writes
 
-On the card, the PIV credentials and one age identity.
+On the card, the PIV credentials when it reported its factory ones, and one age identity.
 Outside the repository, the identity's stub appended to the identity file; it holds no private key.
-In the repository, the person's declaration, `.sops.yaml` and every governed file, in one commit; with the PIN stored, its ciphertext and record in a second.
+In the repository, when the card is provisioned, the custody declaration and the record as a pending commit, one commit after the PUK, and one marking it current, all before the identity is generated.
+Then the person's declaration, `.sops.yaml` and every governed file, in one commit.
 
 ### Exit status
 
@@ -231,12 +259,19 @@ In the repository, the person's declaration, `.sops.yaml` and every governed fil
 | --- | --- |
 | `safix::no_terminal` | There is no terminal; nothing was touched |
 | `safix::no_card_connected`, `safix::cards_ambiguous` | No card, or more than one without `--serial` |
-| `safix::otp_refused`, `safix::touch_policy_never` | An OTP flag, or `--touch-policy never` |
+| `safix::otp_refused`, `safix::touch_policy_never`, `safix::card_option_invalid` | An OTP flag, `--touch-policy never`, or a policy or slot the plugin does not accept |
+| `safix::enroll_hook_unreadable` | `flake.safix.enrollHook` is declared and could not be evaluated; nothing was touched |
+| `safix::card_already_enrolled` | The declaration already names this card; the refusal names the proof-only commands |
+| `safix::plugin_unsupported` | `age-plugin-yubikey` is not a 0.5 release; nothing was touched |
+| `safix::card_slot_occupied` | `--slot` names a slot that already holds a key and its certificate |
+| `safix::card_slot_holds_key` | `--slot` names a slot holding a key with no certificate that no run noted |
+| `safix::card_custody_declined` | `--no-store-pin` on a card that reports its factory PIN and PUK |
+| `safix::card_record_unreadable` | Custody's record for the serial is there and could not be read |
 | `safix::recipients_lost` | A re-wrap took away a recipient a file had |
 | `safix::no_declaration_file`, `safix::no_file_to_prove_with` | The person has no declaration this can extend, or no file the proof could open |
-| `safix::ykman_unavailable`, `safix::pcscd_unavailable`, `safix::card_command_failed`, `safix::card_pin_rejected`, `safix::entropy_unreadable`, `safix::pty_unusable`, `safix::card_session_unavailable` | The card or its tools failed |
+| `safix::ykman_unavailable`, `safix::pcscd_unavailable`, `safix::card_command_failed`, `safix::card_pin_rejected`, `safix::entropy_unreadable`, `safix::pty_unusable`, `safix::card_session_unavailable` | The card or its tools failed; a refused PIN spent one retry |
 | `safix::plugin_unavailable`, `safix::plugin_failed`, `safix::plugin_stalled`, `safix::plugin_no_identity` | `age-plugin-yubikey` failed |
-| `safix::store_unavailable`, `safix::store_mirror_failed`, `safix::clan_user_registration_failed`, `safix::enroll_hook_failed` | A step after the commit failed; what was committed stands |
+| `safix::store_unavailable`, `safix::store_mirror_failed`, `safix::clan_user_registration_failed`, `safix::enroll_hook_failed` | A later step failed; what was committed stands |
 | `safix::actor_undeclared`, `safix::scaffold_out_of_scope` | A delegation covers the person and you are not one of its managers |
 
 See [Hardware keys](../../guides/hardware-keys.md).

@@ -1,10 +1,10 @@
-//! The three shims the residue and drill checks put in the runtime's way.
+//! The four shims the residue and drill checks put in the runtime's way.
 //!
 //! Each is a deliberate perturbation, and each exists so an assertion is shown
 //! to fail rather than assumed to be capable of failing. The role arrives in
-//! `SAFIX_SHIM_ROLE` because two of the three stand in for a program the runtime
-//! invokes with that program's own arguments, so there is no argument left to
-//! carry it.
+//! `SAFIX_SHIM_ROLE` because three of the four stand in for a program the
+//! runtime invokes with that program's own arguments, so there is no argument
+//! left to carry it.
 //!
 //! - `spy` records the argument vector and environment it was handed and then
 //!   becomes the real sops. It reads them from itself rather than from `/proc`,
@@ -20,6 +20,12 @@
 //!   names, because a signal in front of every invocation would land in
 //!   whichever window the run reached first rather than in the one being
 //!   drilled.
+//! - `hold` stands in for the sops invocation whose arguments carry the word
+//!   `SAFIX_SHIM_HOLD`: it creates the file `SAFIX_SHIM_STARTED` names and then
+//!   waits, so a test can signal the run while it is provably inside that call
+//!   rather than hope to catch a sops that lives for milliseconds. A signal to
+//!   the run's group ends it as it would end sops. Every other invocation, and
+//!   this one if no signal comes within `HOLD_LIMIT`, is the real sops.
 //! - `mutate` runs the real binary and then damages exactly one channel: a line
 //!   on standard output, a line on standard error, a different exit status, a
 //!   file left in the repository, a value left in the temporary directory, or a
@@ -36,6 +42,7 @@ fn main() -> ! {
         "spy" => spy(&arguments),
         "interrupt" => interrupt(&arguments),
         "mutate" => mutate(&arguments),
+        "hold" => hold(&arguments),
         other => refuse(&format!("unknown shim role: {other}")),
     }
 }
@@ -82,6 +89,33 @@ fn interrupt(arguments: &[String]) -> ! {
     let hold = environment("SAFIX_SHIM_HOLD");
     if arguments.first().is_some_and(|first| *first == hold) {
         signal_parent(std::os::unix::process::parent_id());
+    }
+    become_sops(arguments)
+}
+
+/// How long [`hold`] waits for a signal before it becomes sops: longer than the
+/// harness waits for the window, so a test that never signals fails on the
+/// harness's deadline and names the window, and short enough that a run
+/// abandoned by its test does not linger.
+const HOLD_LIMIT: std::time::Duration = std::time::Duration::from_secs(300);
+
+/// Announce the held invocation, wait to be signalled, then be sops.
+///
+/// The announcement is created exclusively, so a second invocation carrying
+/// the held word refuses rather than announcing a window the test has already
+/// acted on.
+fn hold(arguments: &[String]) -> ! {
+    let word = environment("SAFIX_SHIM_HOLD");
+    if arguments.contains(&word) {
+        let started = std::path::PathBuf::from(environment("SAFIX_SHIM_STARTED"));
+        if let Err(cause) = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&started)
+        {
+            refuse(&format!("could not create {}: {cause}", started.display()));
+        }
+        std::thread::sleep(HOLD_LIMIT);
     }
     become_sops(arguments)
 }

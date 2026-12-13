@@ -1238,36 +1238,44 @@ roster is opaque, so this explicitly authorizes the declared roster instead.
 What it does, in order:
   1. select the card. One connected is taken; two are refused naming both
      serials and --serial.
-  2. provision PIV access when the card is factory-fresh: a generated PIN, a
-     generated and distinct PUK, and a random management key put on the card
-     under the PIN. The management key is stored nowhere, because PIN
-     possession is management possession. A card already provisioned is not
-     re-provisioned and its PIN is asked for once, unechoed.
-  3. generate an age identity in the first empty retired slot, named for the
+  2. check everything that can be checked without changing the card: the
+     policies and slot, flake.safix.enrollHook, <user>'s declaration, that
+     the card is not already enrolled for <user>, that age-plugin-yubikey is
+     a 0.5 release, the card's own report and slot, the staging root, and
+     custody's record for the serial. A refusal here changed nothing.
+  3. provision PIV access only when the card itself reports its factory PIN
+     and PUK: a generated PIN and a distinct PUK are committed to <user>'s
+     own safix secret, named for the serial, as a pending record first; then
+     a random management key is generated on the card under the PIN, the PUK
+     and the PIN are changed, and the record is marked current. A run that
+     stops in between is finished by the next run from that record. Any other
+     card is not re-provisioned: its PIN comes from custody, or is asked for
+     once, unechoed.
+  4. generate an age identity in the first empty retired slot, named for the
      person and the serial, under a pseudo-terminal that supplies the PIN.
      THIS is where you touch the card.
-  4. append the identity block to the same identity file `safix keygen`
+  5. append the identity block to the same identity file `safix keygen`
      appends to. It holds no private key: the key is on the card.
-  5. add the card's recipient to <user>'s recoveryRecipients, regenerate
-     .sops.yaml, re-wrap every governed file, and commit the three together.
-  6. register the recipient with clan, through clan's own command, when
+  6. add the card's recipient to <user>'s recoveryRecipients, regenerate
+     .sops.yaml, re-wrap every governed file, and commit.
+  7. register the recipient with clan, through clan's own command, when
      flake.safix.bridge.clanFlake is set; then run flake.safix.enrollHook.
-  7. store the generated PIN and PUK as <user>'s own safix secret, named for
-     the serial. --no-store-pin skips this.
   8. prove it: open one governed file in <user>'s audience with the card's
      stub as the only identity reachable. An enrollment without this has no
      evidence beyond a public string having been copied correctly.
 
 \u{2500}\u{2500} the flags \u{2500}\u{2500}
   --serial <n>          which card, required when two are connected
-  --slot <n>            a retired slot to use instead of the first empty one
-  --no-store-pin        do not store the generated PIN and PUK in safix
+  --slot <n>            a retired slot, 1 to 20, instead of the first empty
+                        one; on a card already enrolled, an additional identity
+  --no-store-pin        refuse a card that would need new access rather than
+                        hold its PIN and PUK in safix
   --mirror-to-store     also write them to the password store: the session's
                         secret service when it answers, with no prompt at all
   --store-database <p>  the kdbx to add the entry to when the service does not
                         answer, through keepassxc-cli with one password prompt
-  --pin-policy <p>      default once
-  --touch-policy <p>    default cached; never is refused
+  --pin-policy <p>      never, once or always; default once
+  --touch-policy <p>    always or cached; default cached; never is refused
   --allow-disk-staging  accept a disk-backed filesystem for the proof's
                         identity source, where no memory-backed one is found
   --trust-declared-recipients
@@ -1278,8 +1286,10 @@ What it does, in order:
 A recipient is appended, an identity block is appended, a name is declared.
 Nothing is removed and nothing is replaced, on any path. A backup key is this
 same verb run again: each card gets its own identity and its own recipient,
-and neither run knows about the other. A re-wrap that dropped a recipient a
-file had before the run is refused rather than committed.
+and neither run knows about the other. A card already enrolled for <user> is
+refused, naming the commands that repeat only the proof. A re-wrap that
+dropped a recipient a file had before the run is refused rather than
+committed.
 
 \u{2500}\u{2500} what is refused, and why \u{2500}\u{2500}
 No OTP slot is written, under any flag. A programmed challenge-response slot
@@ -1292,16 +1302,19 @@ touch-policy never is refused. The touch is the property a card is for.
 A run with no terminal is refused before the card is touched: somebody has to
 touch it and somebody has to be told when.
 
+A PIN the card refuses ends the run after one attempt, which spends one of the
+card's three retries.
+
 The primary `recipient` stays software-only. Activation decrypts with nobody
 present, so a card belongs in recoveryRecipients and `safix adduser` refuses
 one for the other field.
 
 \u{2500}\u{2500} where the PIN ends up, and what that is worth \u{2500}\u{2500}
-In <user>'s own custody by default, encrypted to the recipients they already
-hold. The honest caveat: a PIN readable by the software identity adds
-protection only once that identity is retired or absent. The default is there
-to make starting easy, not to claim a property it does not have, and
---no-store-pin turns it off.
+In <user>'s own custody, encrypted to the recipients they already hold, before
+the card takes it. The honest caveat: a PIN readable by the software identity
+adds protection only once that identity is retired or absent. Custody is not
+optional for a card safix provisions, because a card must never hold a PIN
+nobody holds; --no-store-pin refuses such a card instead.
 
 The password store is the optional second home and the reason it exists is
 that a credential living only inside the thing it unlocks has a cycle in it.
@@ -1511,6 +1524,11 @@ file of the repository changes; names read through --entry are also dropped
 after ten minutes. A cache another user owns or could write is ignored, and
 one inside the repository or the vault is never written.
 SAFIX_COMPLETION_CACHE=off evaluates on every Tab instead.
+
+Ctrl-C during a Tab ends the evaluation it waits on in bash, zsh and fish.
+nushell reads the keyboard itself while a completer runs, so its script sets
+SAFIX_COMPLETION_DEADLINE, ten seconds unless you set it: an evaluation still
+running then is killed and the Tab offers no names.
 
 Only names, never values. A name is offered only when it matches
 [A-Za-z0-9_][A-Za-z0-9_.@+-]*, so nothing offered can read as shell syntax or

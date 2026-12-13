@@ -191,6 +191,22 @@ fn select(need: &Need, read: &[(Attribute, Names)]) -> Vec<String> {
     }
 }
 
+/// How long a completion may spend evaluating, when `SAFIX_COMPLETION_DEADLINE`
+/// names a whole number of seconds above zero.
+///
+/// The nushell script sets it, because nushell reads the keyboard itself while
+/// a completer runs and so never turns Ctrl-C into an interrupt there: without
+/// a bound, a slow flake would hold the line until nix gave up on its own.
+fn deadline() -> Option<std::time::Instant> {
+    let seconds: u64 = std::env::var("SAFIX_COMPLETION_DEADLINE")
+        .ok()?
+        .trim()
+        .parse()
+        .ok()
+        .filter(|seconds| *seconds > 0)?;
+    std::time::Instant::now().checked_add(std::time::Duration::from_secs(seconds))
+}
+
 /// Every name the needs ask for, each once, or nothing when the declarations
 /// cannot be read.
 pub(super) fn resolve(needs: &[Need], entry: Option<&Path>, nixpkgs: Option<&str>) -> Vec<String> {
@@ -204,6 +220,9 @@ pub(super) fn resolve(needs: &[Need], entry: Option<&Path>, nixpkgs: Option<&str
     }
     if let Some(reference) = nixpkgs {
         nix = nix.with_nixpkgs(reference.to_owned());
+    }
+    if let Some(deadline) = deadline() {
+        nix = nix.with_deadline(deadline);
     }
     let Some(source) = source(&root, nix) else {
         return Vec::new();
