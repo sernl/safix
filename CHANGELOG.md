@@ -18,6 +18,11 @@ A change to it is a breaking change whether or not any rust changed.
 
 ## [Unreleased]
 
+### Fixed
+
+- `Cargo.lock` and `fuzz/Cargo.lock` no longer pin releases yanked from crates.io: `serde`, `serde_core` and `serde_derive` move from 1.0.229 to 1.0.230 and `pin-project-lite` from 0.2.17 to 0.2.19, so `cargo install --locked` no longer warns about them.
+  Release 0.5.0 carries the earlier pins and installs with those four warnings.
+
 ## [0.5.0] — 2026-12-13
 
 These changes let a project use safix without Nix, deliver values to a process, and read safix's reports from a program.
