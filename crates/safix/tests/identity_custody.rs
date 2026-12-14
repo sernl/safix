@@ -209,10 +209,10 @@ fn age_identities(fixture: &Fixture, name: &str, hybrid: &[bool]) -> (PathBuf, V
     let mut recipients = Vec::new();
     for (index, pq) in hybrid.iter().enumerate() {
         let one = directory.join(format!("minted-{index}.txt"));
+        // age 1.4 mints a hybrid key unless told otherwise, where 1.3 minted a
+        // classic one, so the kind is always named.
         let mut command = Command::new("age-keygen");
-        if *pq {
-            command.arg("-pq");
-        }
+        command.arg(format!("-pq={pq}"));
         assert!(command.arg("-o").arg(&one).status().unwrap().success());
         let derived = Command::new("age-keygen")
             .arg("-y")

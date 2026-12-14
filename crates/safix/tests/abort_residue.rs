@@ -28,7 +28,9 @@
 
 mod harness;
 
-use harness::{ALICE_FILE, Addressee, Fixture, SHARED_FILE, has_descendant_named, real_sops, shim};
+use harness::{
+    ALICE_FILE, Addressee, Fixture, SHARED_FILE, descendants_named, kill_processes, real_sops, shim,
+};
 use rustix::process::Signal;
 
 /// The directory the shared file would need, which no run before this one has
@@ -294,7 +296,9 @@ fn assert_pristine(fixture: &Fixture, before: &str, value: &str) {
 /// The script sleeps so the signal has somewhere to land, and writes its output
 /// first so the root is populated when it does — a sweep that skipped a
 /// non-empty directory would pass over exactly the case this exists for. The
-/// signal is sent once that output is seen in the staging root.
+/// signal is sent once that output is seen in the staging root, and the group
+/// signal ends the `sleep` with the rest, so its five minutes are only a bound
+/// on a script an abandoned test leaves behind.
 ///
 /// Both signals, because they take different paths out: `SIGINT` exits 130 and
 /// `SIGTERM` exits 143, and the sweep is what they share.
@@ -316,7 +320,7 @@ fn a_signal_during_a_generator_leaves_no_staging_root() {
                 "files": {}, "prompts": {}, "share": false,
                 "network": false,
                 "runtimeInputs": [],
-                "script": "printf 'CANARY-mid-generation' > \"$out/slow\"; sleep 30",
+                "script": "printf 'CANARY-mid-generation' > \"$out/slow\"; sleep 300",
                 "validation": null,
             }),
         );
@@ -400,9 +404,10 @@ fn a_hangup_and_a_quit_leave_the_repository_as_they_found_it() {
 /// The signal goes to the command alone rather than to its process group.
 /// Signalled as a group, the script dies at the same instant the runtime does,
 /// so there is no window in which a child of the runtime is still running —
-/// which is exactly the window under test. It is sent once the script's output
-/// is seen in the staging root, so the script is inside its pause when it
-/// lands.
+/// which is exactly the window under test. The script writes its output and
+/// then holds in a `sleep` it does not end itself; the signal is sent once
+/// the output is seen in the staging root and that `sleep` is running, so the
+/// script is inside its pause when it lands however slow the machine is.
 ///
 /// And the assertion is inside the window rather than after it. Both the fixed
 /// and the broken runtime exit 130 here, because the handler thread exits with
@@ -413,7 +418,9 @@ fn a_hangup_and_a_quit_leave_the_repository_as_they_found_it() {
 /// immediately and takes the staging root out from under a script that is still
 /// writing into it. So the script asks, after the signal has landed, whether its
 /// own output directory is still there, and says the answer on its own standard
-/// error.
+/// error. The test lets it ask by ending its `sleep` once the signal is
+/// pending, after giving a broken handler [`SWEEP_GRACE`] to sweep, so a
+/// handler that does not wait is seen to whatever the scheduling.
 ///
 /// The answer travels on stderr rather than in a file the test reads afterwards,
 /// and that is the envelope rather than a preference: a fragment's only writable
@@ -439,13 +446,13 @@ fn a_signal_during_a_generator_does_not_sweep_the_root_the_script_is_using() {
             "files": {}, "prompts": {}, "share": false,
             "network": false,
             "runtimeInputs": [],
-            // Writes its output, waits long enough for the signal to be
-            // delivered and acted on, then reports whether `$out` survived. The
-            // non-zero exit is what the run must *not* report: a runtime that
-            // read this status before reading the interrupt would call it
-            // "generator failed (exit 3)".
+            // Writes its output, holds until the test ends its `sleep` (or
+            // for five minutes, so it never outlives an abandoned test), then
+            // reports whether `$out` survived. The non-zero exit is what the
+            // run must *not* report: a runtime that read this status before
+            // reading the interrupt would call it "generator failed (exit 3)".
             "script": "printf 'CANARY-mid-generation' > \"$out/slow\"\n\
-                       sleep 3\n\
+                       sleep 300 || :\n\
                        if [ -d \"$out\" ]; then\n\
                          printf 'out-after-the-signal=present\\n' >&2\n\
                        else\n\
@@ -456,10 +463,18 @@ fn a_signal_during_a_generator_does_not_sweep_the_root_the_script_is_using() {
         }),
     );
 
+    let held = std::cell::RefCell::new(Vec::new());
+    let release = || {
+        let grace = std::time::Instant::now() + SWEEP_GRACE;
+        while fixture.holds_staged("CANARY-mid-generation") && std::time::Instant::now() < grace {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        kill_processes(&held.borrow());
+    };
     let run = fixture.interrupt_when(
-        &|_| fixture.holds_staged("CANARY-mid-generation"),
+        &|pid| fixture.holds_staged("CANARY-mid-generation") && holding(pid, &held),
         Signal::INT,
-        Addressee::Command,
+        Addressee::CommandThen(&release),
         &["generate", "alice", "slow"],
         "",
         &[],
@@ -482,6 +497,22 @@ fn a_signal_during_a_generator_does_not_sweep_the_root_the_script_is_using() {
     );
     assert_pristine(&fixture, &before, "CANARY-mid-generation");
 }
+
+/// Whether the run's fragment is holding in its `sleep`, noting that `sleep`
+/// so the test can end it once the signal is pending.
+fn holding(pid: u32, held: &std::cell::RefCell<Vec<u32>>) -> bool {
+    let sleeping = descendants_named(pid, "sleep");
+    let reached = !sleeping.is_empty();
+    *held.borrow_mut() = sleeping;
+    reached
+}
+
+/// How long a test that holds a fragment past a command-only signal waits for
+/// a broken handler to sweep the staging root before letting the fragment go
+/// on. A sound handler cannot sweep while the fragment runs, so this is time
+/// in which nothing should happen: it decides only how slow a broken handler
+/// may be and still be caught, never whether a sound one passes.
+const SWEEP_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// A generator interrupted while sops holds its candidate open leaves no
 /// definition record.
@@ -555,7 +586,9 @@ fn a_generator_interrupted_during_encryption_leaves_no_definition_record() {
 /// above proves is what keeps the run's own thread the one that answers. The
 /// signal is sent once the validation's `sleep` is seen running, so it lands
 /// inside the judgement rather than before it, where the claim would hold for
-/// a run that never judged anything.
+/// a run that never judged anything. That `sleep` holds until the test ends
+/// it with the signal pending, so the window lasts until the signal whatever
+/// the machine's speed, and the validation then rejects as it was written to.
 #[test]
 fn a_signal_during_a_validation_is_not_reported_as_a_rejection() {
     if !harness::envelope_or_skip() {
@@ -574,14 +607,18 @@ fn a_signal_during_a_validation_is_not_reported_as_a_rejection() {
             "network": false,
             "runtimeInputs": [],
             "script": "printf 'CANARY-judged' > \"$out/judged\"",
-            "validation": "sleep 3; exit 1",
+            // Five minutes, so it never outlives an abandoned test; the test
+            // ends the `sleep` once its signal is pending.
+            "validation": "sleep 300 || :; exit 1",
         }),
     );
 
+    let held = std::cell::RefCell::new(Vec::new());
+    let release = || kill_processes(&held.borrow());
     let run = fixture.interrupt_when(
-        &|pid| has_descendant_named(pid, "sleep"),
+        &|pid| holding(pid, &held),
         Signal::TERM,
-        Addressee::Command,
+        Addressee::CommandThen(&release),
         &["generate", "alice", "judged"],
         "",
         &[],

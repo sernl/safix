@@ -156,6 +156,16 @@ pub struct Appended {
 /// taken, the log is a symbolic link or not a regular file of this user's, or
 /// a write or the flush fails.
 pub fn append(path: &Path, max_size: u64, lines: &[&str]) -> Result<Appended, String> {
+    append_flushing(path, max_size, lines, File::sync_data)
+}
+
+/// [`append`], with each generation it wrote to handed to `flush`.
+fn append_flushing(
+    path: &Path,
+    max_size: u64,
+    lines: &[&str],
+    mut flush: impl FnMut(&File) -> std::io::Result<()>,
+) -> Result<Appended, String> {
     let directory = path
         .parent()
         .ok_or_else(|| "the log path has no directory".to_owned())?;
@@ -198,8 +208,7 @@ pub fn append(path: &Path, max_size: u64, lines: &[&str]) -> Result<Appended, St
             && current.saturating_add(len) > max_size
         {
             if let Some(file) = open.take() {
-                file.sync_data()
-                    .map_err(|cause| format!("the record cannot be written: {cause}"))?;
+                flush(&file).map_err(|cause| format!("the record cannot be written: {cause}"))?;
             }
             std::fs::rename(path, &rotated).map_err(|cause| {
                 format!("it cannot be rotated to {}: {cause}", rotated.display())
@@ -221,8 +230,7 @@ pub fn append(path: &Path, max_size: u64, lines: &[&str]) -> Result<Appended, St
         size = Some(size.unwrap_or(0).saturating_add(len));
     }
     if let Some(file) = open {
-        file.sync_data()
-            .map_err(|cause| format!("the record cannot be written: {cause}"))?;
+        flush(&file).map_err(|cause| format!("the record cannot be written: {cause}"))?;
     }
     drop(lock);
     Ok(Appended { first })
@@ -443,6 +451,54 @@ mod tests {
         let seqs: Vec<u32> = records(&earlier)
             .into_iter()
             .chain(records(&current))
+            .map(|record| record.unwrap().seq)
+            .collect();
+        let expected: Vec<u32> = (0..u32::try_from(total).unwrap()).collect();
+        assert_eq!(seqs, expected);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// A batch flushes each generation it wrote to once: a batch within the
+    /// cap flushes the log once, and one that crosses the cap flushes the
+    /// generation it rotates away before the rename, while it is still the
+    /// log, and then the new log. No record is lost or repeated.
+    #[test]
+    fn a_batch_flushes_once_per_generation_it_touches() {
+        let root = scratch("flush-count");
+        let log = root.join("access.jsonl");
+        let line = |seq: usize| {
+            let mut next = record(u32::try_from(seq).unwrap());
+            next.seq = u32::try_from(seq).unwrap();
+            next.line().unwrap()
+        };
+        let per_file = 4096_usize.div_euclid(line(0).len().saturating_add(1));
+        let head = per_file.div_euclid(2);
+        let total = per_file.saturating_add(head);
+        let lines: Vec<String> = (0..total).map(line).collect();
+        let borrowed: Vec<&str> = lines.iter().map(String::as_str).collect();
+
+        // (inode flushed, inode at the log's path when it was flushed)
+        let flushed: std::cell::RefCell<Vec<(u64, u64)>> = std::cell::RefCell::default();
+        let counting = |file: &File| {
+            let at_path = std::fs::symlink_metadata(&log)?.ino();
+            flushed.borrow_mut().push((file.metadata()?.ino(), at_path));
+            file.sync_data()
+        };
+        let (within, crossing) = borrowed.split_at(head);
+        append_flushing(&log, 4096, within, counting).unwrap();
+        let first = std::fs::metadata(&log).unwrap().ino();
+        assert_eq!(flushed.take(), vec![(first, first)]);
+
+        append_flushing(&log, 4096, crossing, counting).unwrap();
+        let rotated = std::fs::metadata(previous(&log)).unwrap().ino();
+        let current = std::fs::metadata(&log).unwrap().ino();
+        assert_eq!(rotated, first);
+        assert_ne!(current, first);
+        assert_eq!(flushed.take(), vec![(first, first), (current, current)]);
+
+        let seqs: Vec<u32> = records(&std::fs::read_to_string(previous(&log)).unwrap())
+            .into_iter()
+            .chain(records(&std::fs::read_to_string(&log).unwrap()))
             .map(|record| record.unwrap().seq)
             .collect();
         let expected: Vec<u32> = (0..u32::try_from(total).unwrap()).collect();

@@ -324,7 +324,7 @@ pub enum Error {
     /// A word `sync` or `audit` reads as a target keyword was given where a
     /// mapping name belongs.
     ///
-    /// Evaluation refuses a declared mapping id spelled one of these three
+    /// Evaluation refuses a declared mapping id spelled one of these six
     /// words, so a name reaching this far that still matches one cannot be a
     /// declared mapping under any target — it is the target-keyword role
     /// showing up a second time, after a target has already been named.
@@ -986,7 +986,8 @@ pub enum Error {
         recipient: String,
     },
 
-    /// The recipient is not shaped like an age X25519 public key.
+    /// The recipient is not shaped like an age X25519 or hybrid
+    /// post-quantum public key.
     #[error("{}", bad_recipient(.recipient))]
     BadRecipient {
         /// The recipient that was given.
@@ -1360,10 +1361,12 @@ pub enum Error {
     },
 
     /// A mirror mapping name the declarations do not carry.
-    #[error("{}", prose::unknown_sync_mapping(mapping, &declared.join(", ")))]
+    #[error("{}", prose::unknown_sync_mapping(mapping, option, &declared.join(", ")))]
     UnknownSyncMapping {
         /// The name that was asked for.
         mapping: String,
+        /// The option the target's mappings are declared under.
+        option: &'static str,
         /// Every mapping that is declared.
         declared: Vec<String>,
     },
@@ -1567,12 +1570,30 @@ pub enum Error {
         matched: usize,
     },
 
-    /// A mapping whose vault side holds no item to read.
+    /// A pulling mapping whose vault side holds no item at its address.
+    ///
+    /// Distinct from [`Error::BitwardenItemEmpty`], where the item exists and
+    /// holds no value: the remedy here is to create the item.
     #[error("{}", prose::bitwarden_item_absent(mapping, address, mode))]
     BitwardenItemAbsent {
         /// The mapping being converged.
         mapping: String,
         /// The address the vault holds nothing at.
+        address: String,
+        /// The mapping's mode, which is what makes the vault the source.
+        mode: &'static str,
+    },
+
+    /// A pulling mapping whose vault side holds an item at its address with no
+    /// value in it.
+    ///
+    /// Distinct from [`Error::BitwardenItemAbsent`], where there is no item:
+    /// the remedy here is to give the existing item a value.
+    #[error("{}", prose::bitwarden_item_empty(mapping, address, mode))]
+    BitwardenItemEmpty {
+        /// The mapping being converged.
+        mapping: String,
+        /// The address of the item that holds no value.
         address: String,
         /// The mapping's mode, which is what makes the vault the source.
         mode: &'static str,
@@ -1627,7 +1648,10 @@ pub enum Error {
         output: String,
     },
 
-    /// A mapping whose 1Password side holds no item to read.
+    /// A pulling mapping whose vault holds no item under its title.
+    ///
+    /// Distinct from [`Error::OnePasswordItemEmpty`], where the item exists
+    /// and holds no value: the remedy here is to create the item.
     #[error("{}", prose::onepassword_item_absent(mapping, vault, item, mode))]
     OnePasswordItemAbsent {
         /// The mapping being converged.
@@ -1635,6 +1659,22 @@ pub enum Error {
         /// The vault the item was looked for in.
         vault: String,
         /// The item the vault holds nothing under.
+        item: String,
+        /// The mapping's mode, which is what makes the far side the source.
+        mode: &'static str,
+    },
+
+    /// A pulling mapping whose item exists and holds no value.
+    ///
+    /// Distinct from [`Error::OnePasswordItemAbsent`], where there is no item:
+    /// the remedy here is to give the existing item a value.
+    #[error("{}", prose::onepassword_item_empty(mapping, vault, item, mode))]
+    OnePasswordItemEmpty {
+        /// The mapping being converged.
+        mapping: String,
+        /// The vault the item is in.
+        vault: String,
+        /// The item that holds no value.
         item: String,
         /// The mapping's mode, which is what makes the far side the source.
         mode: &'static str,
@@ -2367,16 +2407,16 @@ pub enum Error {
         pointer: String,
     },
 
-    /// A composed value references a variable no entry of the profile carries,
-    /// or its template does not parse.
-    #[error(
-        "{entry} is composed from ${{{reference}}}, which no entry of this profile is delivered as"
-    )]
+    /// A composed value references a variable no entry of the profile carries
+    /// or that holds no value, its references form a cycle, or its template
+    /// does not parse.
+    #[error("{entry} cannot be composed: {problem}")]
     CompositionUnresolved {
         /// The composed entry.
         entry: String,
-        /// The reference, or what the template parser objected to.
-        reference: String,
+        /// Which of those it is, naming the reference or what the template
+        /// parser objected to.
+        problem: String,
     },
 
     /// A value bound for the environment contains a NUL byte.
@@ -2601,10 +2641,11 @@ pub enum Error {
         problem: String,
     },
 
-    /// `safix provider` was started with a terminal on standard input.
+    /// `safix provider` was started with a terminal on standard input or
+    /// standard output.
     #[error(
         "safix provider speaks the secretspec provider protocol on standard input and output, and \
-        standard input is a terminal.\n\nsecretspec starts it. To let secretspec find it, run \
+        one of them is a terminal.\n\nsecretspec starts it. To let secretspec find it, run \
         `safix provider register`."
     )]
     ProviderOnTerminal,
@@ -2645,8 +2686,8 @@ pub enum Error {
 
     /// A path safix was about to read or write under a repository root passes
     /// through a symbolic link, a `.git` directory or a component that is not
-    /// a plain name, or the repository root `SAFIX_REPO_ROOT` names is itself
-    /// reached through a symbolic link.
+    /// a plain name, or the root `SAFIX_REPO_ROOT` or `SAFIX_VAULT_ROOT` names is
+    /// itself reached through a symbolic link.
     ///
     /// Raised by the path resolution every verb shares, before any subprocess
     /// touches the path and before any staging is created, so nothing is

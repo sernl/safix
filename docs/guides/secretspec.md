@@ -152,8 +152,11 @@ warning: primary provider safix://alice failed: Provider protocol error: deadlin
 ```
 
 and asks the other providers the declaration lists for those keys; with none, or none holding them, the command fails with `Provider protocol error: deadline exceeded`.
-The endpoint never starts sending a value at or after a request's deadline: a value decrypted in time but not yet sent is discarded.
-A write that began before the deadline is not cut short, so a requester that is slow to read can receive the end of it after the deadline; secretspec has stopped waiting by then and ignores it.
+The endpoint starts no write of a value at or after a request's deadline, and never waits for secretspec past it.
+A value decrypted in time but too late to start sending is discarded, and the request is answered `deadline_exceeded`.
+If secretspec stops reading while a value is being sent, the endpoint stops at the deadline, wipes the rest of the value and ends the session.
+The bytes written before the deadline stay in the pipe without the line ending that closes a response, and secretspec refuses them as a truncated frame rather than reading a value from them.
+A response that holds no value, such as a refusal, waits at most five seconds for secretspec to take it, after which the session ends the same way.
 When secretspec exits it closes the endpoint's pipes, and the endpoint exits with them; secretspec kills it if it has not exited within a few seconds.
 A decryption that was still running finishes or fails on the closed pipe, and what it produced is dropped with the endpoint's memory, never written anywhere.
 

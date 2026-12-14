@@ -4,67 +4,68 @@ title: "Templates and services"
 
 ## What you will have
 
-This page shows you how to hand a secret to a service that wants a configuration file rather than a bare value, and how to get that service restarted when the value changes.
-At the end a rendered file sits at a path you chose, owned by the account you named, and one unit is notified when its contents move.
+This page shows how to hand installed values to a systemd service, how to render several values into one file for a program that wants a configuration file, and how to restart the service when a value changes.
 
-## Steps
+Every block below is a region of [`examples/services/`](../../examples/services), a flake this repository evaluates.
+It runs grafana on the host `web`, reading a password alice types and a key safix mints.
 
-1. Write the template.
-   The text is public and enters the Nix store, so put placeholders in it and never plaintext:
+## Hand a value to a service
 
-   ```nix
-   { config, ... }:
-   {
-     safix.templates."grafana.env" = {
-       content = ''
-         GF_SECURITY_ADMIN_PASSWORD=${config.safix.placeholder.grafana-admin-password}
-       '';
-       mode = "0400";
-       owner = "grafana";
-       group = "grafana";
-       restartUnits = [ "grafana.service" ];
-     };
-   }
-   ```
+`config.safix.secrets.<name>.path` is where an entry is installed, `/run/safix/<name>` by default, readable by root alone.
+A unit that runs as another account reads it through systemd credentials, which systemd copies into the unit's own credential directory before it starts:
 
-   See [`safix.templates`](../reference/profile-options.md#safixtemplates) and [`safix.placeholder`](../reference/profile-options.md#safixplaceholder).
+```nix title="examples/services/hosts/web.nix#service"
+  services.grafana.enable = true;
+  services.grafana.settings.security = {
+    admin_password = "$__file{/run/credentials/grafana.service/admin-password}";
+    secret_key = "$__file{/run/credentials/grafana.service/secret-key}";
+  };
 
-2. Point the service at the rendered file.
-   A template's default path is its name under the installer's symlink path, and an explicit one is kept:
+  systemd.services.grafana.serviceConfig.LoadCredential = [
+    "admin-password:${config.safix.secrets."grafana-admin-password".path}"
+    "secret-key:${config.safix.secrets."grafana-secret-key".path}"
+  ];
+```
 
-   ```nix
-   { config, ... }:
-   {
-     systemd.services.grafana.serviceConfig.EnvironmentFile = config.safix.templates."grafana.env".path;
-   }
-   ```
+See [`safix.secrets.<name>.path`](../reference/profile-options.md#safixsecretsnamepath).
+The copy systemd makes is outside what safix controls; see [Threat model](../concepts/threat-model.md).
 
-   See [`safix.installer.symlinkPath`](../reference/profile-options.md#safixinstallersymlinkpath).
+## Render several values into one file
 
-3. Read a plain entry directly where no file format is needed:
+A template's text is public and enters the Nix store, so it holds placeholders and never a value.
+safix substitutes the values when it installs, in its private store:
 
-   ```nix
-   { config, ... }:
-   {
-     systemd.services.grafana.serviceConfig.LoadCredential = [
-       "admin:${config.safix.secrets.grafana-admin-password.path}"
-     ];
-   }
-   ```
+```nix title="examples/services/hosts/web.nix#template"
+  safix.templates."grafana.env" = {
+    content = ''
+      GF_SECURITY_ADMIN_PASSWORD=${config.safix.placeholder."grafana-admin-password"}
+      GF_SECURITY_SECRET_KEY=${config.safix.placeholder."grafana-secret-key"}
+    '';
+    restartUnits = [ "grafana.service" ];
+  };
+```
 
-   See [`safix.secrets.<name>.path`](../reference/profile-options.md#safixsecretsnamepath).
+The rendered file is installed at `config.safix.templates."grafana.env".path`, here `/run/safix/grafana.env`, with mode `0400`.
+A template takes `path`, `mode`, `owner` and `group` as an entry does.
+See [`safix.templates`](../reference/profile-options.md#safixtemplates) and [`safix.placeholder`](../reference/profile-options.md#safixplaceholder).
 
-4. Declare the units to notify, either on the template as above or on the entry itself:
+## Restart the service when a value changes
 
-   ```nix
-   {
-     flake.safix.users.alice.private.grafana-admin-password.restartUnits = [
-       "grafana.service"
-     ];
-   }
-   ```
+`restartUnits` and `reloadUnits` sit on a template, as above, or on the entry's own declaration:
 
-   A grant carries no fields of its own, so the units live on the owner's own record of the entry and travel with it to every subject the grant reaches.
+```nix title="examples/services/secrets.nix#generator"
+  # A value nobody types: 32 random bytes in hexadecimal, minted by safix.
+  # It carries no rotation policy, because grafana encrypts data with it and
+  # offers no way to re-encrypt under a new key.
+  flake.safix.users.alice.private."grafana-secret-key" = {
+    generator.type = "hex";
+    restartUnits = [ "grafana.service" ];
+  };
+
+  flake.safix.users.alice.sharedWith.web."grafana-secret-key" = { };
+```
+
+A grant carries no fields of its own, so the units live on the owner's own record of the entry and travel with it to every subject the grant reaches.
 
 ## When a unit is notified
 
@@ -98,16 +99,9 @@ A template whose name collides with a secret's name is refused for the same reas
 ## Values needed before accounts exist
 
 A password file read while users are being created cannot wait for the ordinary install.
-Mark the entry:
-
-```nix
-{
-  flake.safix.users.alice.private.login-hash.neededForUsers = true;
-}
-```
+Mark the entry with `neededForUsers = true`, for example `flake.safix.users.alice.private.login-hash.neededForUsers = true;`; the field is described in [Declarations](../reference/declarations.md).
 
 Those entries use a separate store and symlink, with `-for-users` appended to the configured roots.
-The entry field `neededForUsers` is described in [Declarations](../reference/declarations.md).
 
 Legacy activation installs them before `users`.
 Systemd activation orders them before `systemd-sysusers` or `userborn`.
@@ -133,5 +127,6 @@ A template referencing an early secret is refused, because the template renders 
 - `safix::manifest_mode_unparsable` — a mode is not an octal string.
 - `safix::identity_key_file_unreadable` — the configured identity was absent or unreadable, checked before anything is decrypted.
 - `safix::install_decrypt_failed` — the identity is readable and is not a recipient of the document.
+- An installation still running after [`safix.installer.timeout`](../reference/profile-options.md#safixinstallertimeout) seconds is stopped, and the store keeps its previous generation.
 
 Every code is listed in [Refusals](../reference/refusals.md).

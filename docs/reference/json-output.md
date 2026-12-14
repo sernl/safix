@@ -64,7 +64,7 @@ The stable fields are the ones the schema requires: codes, names, keys, paths, o
 ## Finding codes
 
 Each finding in a `check/1` document carries `code`, of the form `safix::check::<snake_case>`, and `fails`, the boolean that decides the exit status.
-A code keeps naming the same finding across releases.
+A code keeps naming the same finding across releases; every code is listed under [`check`](cli/drift-and-convergence.md#check).
 The finding codes live under their own `safix::check::` namespace and never collide with a refusal code.
 
 A consumer applies the exit rule without knowing any code: the run fails exactly when some finding has `fails` true.

@@ -55,7 +55,7 @@ impl ValueSource for Prompted {
         let mut source = open_source(
             "safix: no terminal; reading the value from stdin (it will not be echoed anyway).",
         );
-        eprintln!("safix: setting {name} for {user}. The value is not echoed.");
+        crate::output::errln!("safix: setting {name} for {user}. The value is not echoed.");
 
         let value = one_line(&mut source, "  value: ")?.ok_or(Error::NoValueRead)?;
         let again = one_line(&mut source, "  again: ")?.ok_or(Error::NoConfirmationRead)?;
@@ -82,7 +82,7 @@ impl Interaction for Prompted {
                     unechoed_line(&mut source, &asked)?.ok_or_else(|| Error::NoValueForPrompt {
                         name: name.to_owned(),
                     })?;
-                eprintln!();
+                crate::output::errln!();
                 Ok(value)
             }
             PromptKind::Line => {
@@ -94,7 +94,9 @@ impl Interaction for Prompted {
                 // Written with `printf` rather than as a `read` prompt, so it
                 // appears whether or not the input is a terminal: it is the only
                 // place the operator is told how to end the value.
-                eprintln!("  {name} ({description}), ending with a line reading {END_OF_INPUT}:");
+                crate::output::errln!(
+                    "  {name} ({description}), ending with a line reading {END_OF_INPUT}:"
+                );
                 match &mut source {
                     Source::Terminal(terminal) => {
                         let mut handle: &File = terminal;
@@ -129,7 +131,7 @@ impl safix_core::set::Prompt for Prompted {
     /// leaves the entry for later rather than refusing the sitting.
     fn value(&mut self, user: &str, name: &str) -> Result<Option<Secret>> {
         let mut source = open_source("safix: no terminal; reading the value from stdin.");
-        eprintln!("safix: setting {name} for {user}. The value is not echoed.");
+        crate::output::errln!("safix: setting {name} for {user}. The value is not echoed.");
         let value = one_line(&mut source, "  value: ")?.ok_or(Error::NoValueRead)?;
         if value.is_empty() {
             return Ok(None);
@@ -169,7 +171,7 @@ impl Operator for Prompted {
         let mut source = open_source(
             "safix: no terminal; reading the card's PIN from stdin (it will not be echoed anyway).",
         );
-        eprintln!("safix: {serial} is already provisioned. Its PIN is not echoed.");
+        crate::output::errln!("safix: {serial} is already provisioned. Its PIN is not echoed.");
         let pin = one_line(&mut source, "  PIN: ")?.ok_or(Error::NoValueRead)?;
         if pin.is_empty() {
             return Err(Error::EmptyValue);
@@ -200,7 +202,7 @@ impl DatabasePassword for Prompted {
             "safix: no terminal; reading the database password from stdin (it will not be \
              echoed anyway).",
         );
-        eprintln!(
+        crate::output::errln!(
             "safix: unlocking {}. The password is not echoed.",
             database.display()
         );
@@ -228,7 +230,7 @@ fn open_source(announcement: &str) -> Source {
     {
         return Source::Terminal(terminal);
     }
-    eprintln!("{announcement}");
+    crate::output::errln!("{announcement}");
     Source::Stdin
 }
 
@@ -237,7 +239,7 @@ fn open_source(announcement: &str) -> Source {
 fn echoed_line(source: &mut Source, prompt: &str) -> Result<Option<Secret>> {
     match source {
         Source::Terminal(terminal) => {
-            eprint!("{prompt}");
+            crate::output::err!("{prompt}");
             let _ = io::stderr().flush();
             let mut handle: &File = terminal;
             Secret::read_line_from(&mut handle)
@@ -250,7 +252,7 @@ fn echoed_line(source: &mut Source, prompt: &str) -> Result<Option<Secret>> {
 fn unechoed_line(source: &mut Source, prompt: &str) -> Result<Option<Secret>> {
     match source {
         Source::Terminal(terminal) => {
-            eprint!("{prompt}");
+            crate::output::err!("{prompt}");
             let _ = io::stderr().flush();
             let terminal: &File = terminal;
             let _silenced = Silenced::over(terminal);
@@ -271,7 +273,7 @@ fn plain_line(source: &mut Source, prompt: &str) -> Option<String> {
     let mut byte = [0_u8; 1];
     let read: &mut dyn io::Read = match source {
         Source::Terminal(terminal) => {
-            eprint!("{prompt}");
+            crate::output::err!("{prompt}");
             let _ = io::stderr().flush();
             terminal
         }
@@ -301,7 +303,7 @@ fn one_line(source: &mut Source, prompt: &str) -> Result<Option<Secret>> {
     // same terminal stays immutable and the restore still runs after the read.
     let read = unechoed_line(source, prompt);
     if matches!(read, Ok(Some(_))) {
-        eprintln!();
+        crate::output::errln!();
     }
     read
 }

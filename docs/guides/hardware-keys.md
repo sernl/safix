@@ -22,7 +22,8 @@ So before the first run:
 - On a Mac, pass `--allow-disk-staging`: safix finds no memory-backed mount there, and the run refuses before the card without the flag; see [nix-darwin](nix-darwin.md#commands-on-a-mac).
 - Keep `--no-store-pin` for cards whose PIN and PUK are already set: on a card that reports its factory PIN it is refused with `safix::card_custody_declined`.
 
-A flake that leaves `enrollHook` out runs no hook; [flake-parts](flake-parts.md#the-same-projection-without-flake-parts) shows where one goes.
+A flake that leaves `enrollHook` out runs no hook; [`flake.safix.enrollHook`](../reference/declarations.md#flakesafixenrollhook) says what one receives.
+`enroll` writes nix declarations, so under a `safix.toml` it refuses with `safix::needs_nix` and tells you to record the card's recipient by hand under `[users.<name>.recovery_recipients.<anchor>]`; see [Declaration file](../reference/declaration-file.md#usersname).
 
 ## Steps
 

@@ -1,9 +1,10 @@
-# Holds ../../../examples/quickstart/: the fleet the README is written around,
-# consumed by one NixOS profile and one home-manager profile.
+# Holds ../../../examples/services/: grafana on one host reading two values,
+# one typed and one minted, as credentials and through a template, consumed by
+# one NixOS profile and one home-manager profile.
 #
 # ── what it reads ──
-# `examples/quickstart/hosts/web.nix` through a real `nixosSystem` and
-# `examples/quickstart/home/alice.nix` through home-manager's own library, the
+# `examples/services/hosts/web.nix` through a real `nixosSystem` and
+# `examples/services/home/alice.nix` through home-manager's own library, the
 # way `./examples-profiles.nix` does. Both files are read whole, including
 # their own `imports` line: each reaches the consumption module through
 # `inputs.safix.nixosModules.safix` or `inputs.safix.homeModules.safix`, so the
@@ -24,8 +25,7 @@
 # ── why `flake.nix` is read as text ──
 # It names `inputs.safix.url = "path:../.."`, so evaluating it inside the
 # sandbox would resolve this repository's whole input closure a second time
-# with no network. `examples/dendritic/flake.nix` is read the same way and for
-# the same reason. What is asserted of it is the wiring the two evaluated
+# with no network. What is asserted of it is the wiring the two evaluated
 # profiles cannot show: that this one file is where the declarations and both
 # profiles are named.
 #
@@ -55,7 +55,7 @@
   ...
 }:
 let
-  quickstartRoot = ../../../examples/quickstart;
+  servicesRoot = ../../../examples/services;
   libRoot = ../../../lib;
 
   mkVault = (import libRoot { inherit lib; }).mkVault;
@@ -78,11 +78,11 @@ let
     config: map (entry: entry.message) (lib.filter (entry: !entry.assertion) config.assertions);
 
   projection = mkVault {
-    modules = [ (quickstartRoot + "/secrets.nix") ];
+    modules = [ (servicesRoot + "/secrets.nix") ];
     root = "";
   };
 
-  flakeText = builtins.readFile (quickstartRoot + "/flake.nix");
+  flakeText = builtins.readFile (servicesRoot + "/flake.nix");
 
   # The nine fields of a resolved system-scope entry that safix decides, as
   # `./examples-profiles.nix` lists them. `uid` and `gid` are the provisioner's
@@ -126,7 +126,7 @@ in
         (inputs.nixpkgs.lib.nixosSystem {
           specialArgs.inputs = exampleInputs;
           modules = [
-            (quickstartRoot + "/hosts/web.nix")
+            (servicesRoot + "/hosts/web.nix")
             standIn
             {
               # NixOS runs on linux only, and the assertions read below force
@@ -142,7 +142,7 @@ in
         (inputs.home-manager.lib.homeManagerConfiguration {
           pkgs = pkgs.extend safixOverlay;
           extraSpecialArgs.inputs = exampleInputs;
-          modules = [ (quickstartRoot + "/home/alice.nix") ];
+          modules = [ (servicesRoot + "/home/alice.nix") ];
         }).config;
 
       rows = {
@@ -253,8 +253,8 @@ in
       };
     in
     {
-      checks.safix-examples-quickstart = mkStructuralCheck {
-        name = "examples-quickstart";
+      checks.safix-examples-services = mkStructuralCheck {
+        name = "examples-services";
         actual = rows;
         expected = expected;
       };

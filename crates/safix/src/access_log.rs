@@ -74,7 +74,7 @@ pub(crate) fn command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     let repository = safix_core::Workspace::discover().ok();
     let settings = config::load(repository.as_ref().map(safix_core::Workspace::root))?;
     let Some(path) = settings.log_path() else {
-        eprintln!(
+        crate::output::errln!(
             "safix: nothing has been recorded: neither XDG_STATE_HOME nor HOME names a state directory."
         );
         return Ok(ExitCode::SUCCESS);
@@ -95,7 +95,7 @@ pub(crate) fn command(arguments: &[String]) -> Result<ExitCode, Refusal> {
                 Ok(_) => {}
                 Err(problem) => {
                     unreadable = true;
-                    eprintln!(
+                    crate::output::errln!(
                         "safix: {}:{} is not a record this version reads: {}",
                         file.display(),
                         problem.line,
@@ -106,7 +106,7 @@ pub(crate) fn command(arguments: &[String]) -> Result<ExitCode, Refusal> {
         }
     }
     if !found {
-        eprintln!("safix: nothing has been recorded in {}.", path.display());
+        crate::output::errln!("safix: nothing has been recorded in {}.", path.display());
         return Ok(ExitCode::SUCCESS);
     }
 
@@ -116,13 +116,13 @@ pub(crate) fn command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     let shown = shown.get(skip..).unwrap_or_default();
     if crate::json::requested() {
         for (_, line) in shown {
-            println!("{line}");
+            crate::output::outln!("{line}");
         }
     } else if !shown.is_empty() {
         let rows: Vec<Vec<String>> = std::iter::once(header())
             .chain(shown.iter().map(|(record, _)| row(record)))
             .collect();
-        print!("{}", crate::table::aligned(&rows));
+        crate::output::out!("{}", crate::table::aligned(&rows));
     }
     Ok(if unreadable {
         ExitCode::from(1)

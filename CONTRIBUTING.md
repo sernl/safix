@@ -1,5 +1,7 @@
 # Contributing to safix
 
+This page tells you how to run the checks, change the code and cut a release without breaking what the repository guarantees.
+
 ## The rule that has no exceptions
 
 No real recipient, no real hostname and no real user name enters this repository.
@@ -60,12 +62,11 @@ A GitHub macOS runner applies a trivial `sandbox-exec` profile and refuses the d
 Each test that runs a fragment asks the runtime's own probe first, and where the probe says no it prints `skipped for want of the envelope:` with its name and asserts nothing.
 `SAFIX_TEST_REQUIRE_SANDBOX` turns that skip into a failure, and every linux check sets it.
 The macOS leg builds the integration suite and every check built on it, lists the skipped tests in its summary, and leaves out only the checks whose single test was skipped.
-Where the suite itself fails there, the leg leaves it and every check built from it out of the build, builds the rest, and fails the job for the suite afterwards, so the failure is reported once rather than rebuilt for each of them.
+Every leg, linux and macOS, builds the integration suite first, and where it fails, the leg leaves it and every check built from it out of the build, builds the rest, and fails the job for the suite afterwards, so the failure is reported once rather than rebuilt for each of them.
 A Mac that can apply a sandbox profile skips nothing and gets the whole surface under `nix flake check`.
 
-Two things were retired and are worth knowing about, because their absence looks like an omission otherwise.
 The shell runtime and its two python helpers are deleted, and `packages.safix` is the rust binary that replaced them.
-The differential harness that compared the two runtimes subcommand by subcommand — 6205 lines — was deleted with the runtime it compared against, and its claims were rewritten as `crates/safix/tests/`, which drives the built binary against throwaway repositories and asserts against literals.
+The tests that compared the two runtimes became `crates/safix/tests/`, which drives the built binary against throwaway repositories and asserts against literals.
 The five places the two runtimes deliberately differ are recorded in the changelog's "Known differences".
 
 ## Keeping the README honest
@@ -90,10 +91,13 @@ A word-count check's failure mode is rewording to please a counter, and a names-
 A command named where contributors look holds the same three clauses without adding a mechanism that must itself be kept true.
 
 A fourth clause is a flake check, because it compares text with text rather than judging prose.
-`safix-readme-snippets` extracts every fenced block of `README.md` whose info string starts with `nix`, and each one must carry `title="examples/quickstart/<path>"`, optionally with `#<region>` appended; a nix block with no title fails, naming the README line it opens on.
+`safix-readme-snippets` holds `README.md`, and the snippet checks beside it in `modules/flake/checks/` hold the tutorials and guides the same way, through `mk-snippets-check.nix`.
+Each fenced block whose info string starts with `nix`, `toml`, `sh` or `console` and carries `title="examples/<path>"`, optionally with `#<region>` appended, is compared with that file under `examples/`.
+A `nix` block with no title fails, naming the line it opens on; an untitled block of another kind is not compared.
 A region is the lines strictly between `# --8<-- [start:<region>]` and `# --8<-- [end:<region>]` in the named file, the mkdocs-snippets convention, and those marker lines are stripped from a whole file as well as from a region before the comparison.
-What is left is diffed byte for byte, so a block and its source disagree over one space.
-Edit the example file, run `nixfmt` over it, and copy the region back into the document; retyping the block is what the check exists to catch.
+A `nix`, `toml` or `sh` block is diffed with its source byte for byte, so the two disagree over one space.
+A `console` block is compared by its `$ ` lines alone, with the prompt removed, against the region's lines, so the output a block shows is not compared.
+Edit the example file, run `nixfmt` over it if it is nix, and copy the region back into the document; retyping the block is what the check exists to catch.
 
 ## The fixture fleet
 
@@ -158,17 +162,24 @@ Fuzzing proper runs on demand with `nix run .#fuzz -- <target>`; `fuzz/README.md
 A release is a signed tag on `main`, and the archives a user without Nix installs are attached to it by `.github/workflows/release.yml`.
 The flake builds them: `nix build .#safix-release-archive` gives this platform's archive, and the checks `safix-release-archive`, plus `safix-release-static` on linux and `safix-release-system-libraries` on darwin, hold what it must be.
 
-1. Land the release commit on `main`: the version in `[workspace.package]` and in the `safix-core` entry of `[workspace.dependencies]`, `Cargo.lock`, `CHANGELOG.md`, and the tag named in the README's install section.
-2. Wait for that commit to be green in `check.yml` on all three platforms, and for `release.yml`, which the version change triggers, to have built all three archives without publishing.
+1. Land the release commit on `main`. It changes the version in `[workspace.package]` and in the `safix-core` entry of `[workspace.dependencies]`, `Cargo.lock`, `CHANGELOG.md`, and the tag the README's install section names.
+2. Wait for that commit to be green in `check.yml` on all three platforms, and for `release.yml`, which the version change triggers, to have built every archive twice, found each pair equal, and published nothing.
 3. Create an annotated tag `v<version>` on that commit, signed with the release SSH key, and push it to GitHub; `git verify-tag v<version>` checks the signature first.
-4. The tag's run refuses a tag whose version is not `Cargo.toml`'s or whose commit is not on `main`, builds the archives again, and publishes them with `SHA256SUMS` and a provenance attestation.
+4. The tag's run refuses a tag whose version is not `Cargo.toml`'s or whose commit is not on `main`, and builds every archive twice again. It publishes the archives with `REPRODUCIBILITY`, `SHA256SUMS` and a provenance attestation for each, but only if both builds of every target agree.
 5. Write the release notes with `gh release create v<version> --verify-tag --notes-file <notes>` before the run publishes, or `gh release edit v<version> --notes-file <notes>` after it.
 
 Step 5 is safe in either order.
 The run creates the release with a placeholder note when none exists, and otherwise uploads to the existing one with `--clobber`, so the release ends with the same assets either way.
 Re-running a tag's run replaces every asset and the checksums file together, and attests the new digests.
 
-Check what was published as a user would, following `docs/guides/verifying-a-release.md`: `sha256sum --check` against `SHA256SUMS`, and `gh attestation verify <archive> --repo sernl/safix`.
+Each target is built by two jobs, on runners of different images, and the job `two builds of each target agree` compares their SHA-256.
+Each build job reads only cache.nixos.org, writes no cache, and fails unless its store records that it compiled the dependency build, the command and the archive itself.
+A pair that differs fails the run, so a dry run goes red and a tag publishes nothing.
+The job summary then marks the target `DIFFERS`, and the `mismatch` artefact holds both archives under `<target>/<runner>/`.
+`diffoscope` on the two archives shows where they differ: download the artefact with `gh run download <run> -n mismatch`, then run `nix run nixpkgs#diffoscope -- <first> <second>`.
+Each build's own archive is also kept as the artefact `build-<target>-<runner>`.
+
+Check what was published as a user would, following `docs/guides/verifying-a-release.md`: `sha256sum --check` against `SHA256SUMS`, `gh attestation verify <archive> --repo sernl/safix`, and the `REPRODUCED` line of each target in `REPRODUCIBILITY`.
 
 The workflow also runs on every push and pull request that touches the crates, the flake or the workflow, building and checking the archives and keeping them as workflow artefacts for fourteen days.
 Only a `v*` tag publishes.

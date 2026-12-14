@@ -42,6 +42,10 @@
       # and needs no NixOS evaluation at all.
       linuxOnlyChecks = [
         "safix-consumption-system"
+        # Declared linux-only in examples-audiences.nix: each walks a sample
+        # that evaluates a NixOS host, which a Mac user does not run.
+        "safix-example-walk-nixos"
+        "safix-example-walk-nixos-dendritic"
         "safix-generate-envelope"
         "safix-installer-coexistence"
         "safix-installer-identity"

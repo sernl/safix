@@ -83,7 +83,7 @@ A record carries a digest of the definition that minted the value and no value o
 A raw age entry also has an audience record beside its stamps, at the same path with an `.audience` suffix.
 It holds one line, `safix-age-audience-v1 <audience digest> <ciphertext digest>`: a digest of the recipients the file was last wrapped to and the SHA-256 of the bytes that wrap produced, and nothing derived from the value.
 Only `safix fix` writes it, after each raw age re-wrap, and it is what lets the next `fix` leave a file alone whose audience and bytes have not moved.
-In vault mode it is one opaque name under the vault's `state/` bucket, and a migration or rollback moves the record between its two names the way it moves a stamp; what that says about the raw age file itself is nothing, because the file's own relocation is the document relocation's contract rather than the record's.
+In vault mode it is one opaque name under the vault's `state/` bucket, and a migration or rollback moves the record between its two names the way it moves a stamp.
 
 ## Ignore, backup and files safix did not place
 
@@ -129,7 +129,7 @@ Change the option, `git mv` the tree, run `safix fix`, then run `safix check`.
 No re-encryption is involved.
 A SOPS document does not embed its own path, the in-document key names do not change, and `fix` rewrites `.sops.yaml` and nothing else.
 
-A half-finished rename is visible rather than silent: between the option change and the `git mv`, `safix check` reports every governed file the regenerated policy no longer names.
+A half-finished rename is visible rather than silent: between the option change and the `git mv`, `safix check` reports `.sops.yaml` as differing from the policy and every entry as holding no value at its new path.
 
 ## Moving the ciphertext out of this repository
 

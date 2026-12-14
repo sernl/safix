@@ -538,7 +538,7 @@ pub struct Fixture {
     /// each a name and the local path its `locked` source names. Empty by
     /// default, which is what `write_fixtures` answers with an empty
     /// `.locks.nodes` object, the same lock file a consumer who has never
-    /// run `nix flake lock --update-input` for the vault carries.
+    /// run `nix flake update <input>` for the vault carries.
     flake_lock_nodes: Vec<(String, PathBuf)>,
     extras: Vec<String>,
 }
@@ -2580,7 +2580,7 @@ impl Fixture {
     ///
     /// The run leads a process group of its own. [`Addressee::Group`] signals
     /// the group, which is what a keyboard interrupt does and kills any child
-    /// the run has at the same instant. [`Addressee::Command`] signals the
+    /// the run has at the same instant. [`Addressee::CommandThen`] signals the
     /// runtime alone, which leaves its child running, and is how a test asks
     /// what the runtime does while one is. Where this process has a terminal
     /// the run gets a session of its own as well, because a run that found one
@@ -2595,7 +2595,7 @@ impl Fixture {
         &self,
         window: &dyn Fn(u32) -> bool,
         signal: rustix::process::Signal,
-        addressee: Addressee,
+        addressee: Addressee<'_>,
         arguments: &[&str],
         feed: &str,
         extra: &[(&str, &str)],
@@ -2650,7 +2650,11 @@ impl Fixture {
             if consumed && window(id) {
                 let _ = match addressee {
                     Addressee::Group => rustix::process::kill_process_group(pid, signal),
-                    Addressee::Command => rustix::process::kill_process(pid, signal),
+                    Addressee::CommandThen(then) => {
+                        let sent = rustix::process::kill_process(pid, signal);
+                        then();
+                        sent
+                    }
                 };
                 break;
             }
@@ -4561,11 +4565,14 @@ enum Session {
 
 /// Whom [`Fixture::interrupt_when`] sends its signal to.
 #[derive(Clone, Copy)]
-pub enum Addressee {
+pub enum Addressee<'a> {
     /// The run's whole process group: the runtime and every child it has.
     Group,
-    /// The runtime alone.
-    Command,
+    /// The runtime alone, and then this, before the run is waited for: how a
+    /// test releases a fragment it held in its window once the signal is
+    /// pending, so the window lasts until the signal rather than for however
+    /// long the fragment was written to wait.
+    CommandThen(&'a dyn Fn()),
 }
 
 /// How long [`Fixture::interrupt_when`] waits for a run to reach its window.
@@ -4604,14 +4611,17 @@ pub fn descendants(pid: u32) -> Vec<u32> {
     found
 }
 
-/// Whether a process descended from this one runs a program named `name`,
-/// as the kernel names it: the program's file name cut to fifteen bytes.
+/// Every process descended from this one that runs a program named `name`, as
+/// the kernel names it: the program's file name cut to fifteen bytes.
 #[cfg(target_os = "linux")]
-pub fn has_descendant_named(pid: u32, name: &str) -> bool {
-    descendants(pid).into_iter().any(|child| {
-        std::fs::read_to_string(format!("/proc/{child}/comm"))
-            .is_ok_and(|comm| comm.trim_end() == name)
-    })
+pub fn descendants_named(pid: u32, name: &str) -> Vec<u32> {
+    descendants(pid)
+        .into_iter()
+        .filter(|child| {
+            std::fs::read_to_string(format!("/proc/{child}/comm"))
+                .is_ok_and(|comm| comm.trim_end() == name)
+        })
+        .collect()
 }
 
 /// What the system's `pgrep` lists for `arguments`, one line per process.
@@ -4681,13 +4691,40 @@ pub fn descendants(pid: u32) -> Vec<u32> {
         .collect()
 }
 
-/// Whether a process descended from this one runs a program named `name`,
-/// as darwin's kernel names it: the program's file name cut to sixteen bytes.
+/// Every process descended from this one that runs a program named `name`, as
+/// darwin's kernel names it: the program's file name cut to sixteen bytes.
 #[cfg(not(target_os = "linux"))]
-pub fn has_descendant_named(pid: u32, name: &str) -> bool {
+pub fn descendants_named(pid: u32, name: &str) -> Vec<u32> {
     named_descendants(pid)
-        .iter()
-        .any(|(_, program)| program == name)
+        .into_iter()
+        .filter_map(|(id, program)| (program == name).then_some(id))
+        .collect()
+}
+
+/// Whether a process descended from this one runs a program named `name`.
+pub fn has_descendant_named(pid: u32, name: &str) -> bool {
+    !descendants_named(pid, name).is_empty()
+}
+
+/// Kill these processes, which is how a test lets a fragment holding in
+/// `sleep` go on once it has been signalled.
+///
+/// The pids are the ones the test saw in its window rather than a fresh look
+/// at the run's descendants, because a runtime that exits on the signal leaves
+/// its fragment to be reparented, and a fragment no longer descended from the
+/// run would otherwise hold its output pipes open for its whole fallback.
+/// `SIGKILL` reaches the `sleep` alone, not the shell waiting on it; a fragment
+/// runs under `set -e`, so it holds in `sleep 300 || :` to carry on with its
+/// next line, which is the behaviour it was written to show.
+pub fn kill_processes(pids: &[u32]) {
+    for pid in pids {
+        if let Some(pid) = i32::try_from(*pid)
+            .ok()
+            .and_then(rustix::process::Pid::from_raw)
+        {
+            let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
+        }
+    }
 }
 
 /// One of a child's output pipes, read to its end on a thread of its own so

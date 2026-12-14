@@ -164,7 +164,7 @@ The command's own status; `128 + n` for a command ended by signal `n`; 127 for a
 | `safix::variable_refused` | An entry would be delivered under a variable the loader, a shell, a runtime or safix reads, such as `PATH`, `LD_PRELOAD` or `BASH_ENV` |
 | `safix::variable_collision` | Two selected entries would be delivered under one variable |
 | `safix::value_missing`, `safix::presence_violated` | A required entry holds no value, or a presence group is unsatisfied |
-| `safix::composition_unresolved` | A `composed` reference names no deliverable entry, or the references form a cycle |
+| `safix::composition_unresolved` | A `composed` reference names no deliverable entry or one holding no value, the references form a cycle, or the template does not parse |
 | `safix::encoding_invalid`, `safix::extraction_failed` | After decryption, a value is not in its declared encoding or its `extract` pointer selects nothing |
 | `safix::value_not_environment_safe` | A value holds a NUL byte; declare the entry `as_path` |
 | `safix::staging_not_memory_backed`, `safix::staging_unusable` | A file-delivered entry has nowhere safe to be staged |

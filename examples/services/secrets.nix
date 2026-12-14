@@ -1,10 +1,9 @@
-# Every declaration the quickstart makes: one person, one host, two entries and
-# one rotation policy. `./flake.nix` hands this file to `mkVault`, and nothing
-# else in this tree declares custody.
+# Every declaration this tree makes: one person, one host, two entries and one
+# rotation policy. `./flake.nix` hands this file to `mkVault`, and nothing else
+# in this tree declares custody.
 #
-# The regions marked below are the blocks `README.md` quotes. A block there and
-# the region here are compared byte for byte, so editing one without the other
-# fails `safix-readme-snippets`.
+# The regions marked below are blocks docs/guides/templates-and-services.md
+# quotes, compared byte for byte.
 {
   # --8<-- [start:declare]
   flake.safix.users.alice = {

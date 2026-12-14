@@ -96,6 +96,12 @@ This file is everything safix knows about your fleet.
 Both `recipient` values are placeholders for now.
 The next step prints the first, and the second is the age form of the host's own SSH key.
 
+`secrets.nix` is a new file, and nix reads a flake in a git repository from the files git tracks, so add it:
+
+```console
+$ git add secrets.nix
+```
+
 ## Step 3: mint alice's identity
 
 Run this as alice, on her own machine.

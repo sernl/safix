@@ -29,84 +29,151 @@ If that is not acceptable for a value, do not install that value on a Mac.
 
 ## Steps
 
-1. Enrol the Mac as a machine, with the age form of its host key:
+[`examples/nix-darwin/`](../../examples/nix-darwin) is one flake, one Mac called `studio`, and one secret read by a launchd daemon.
+[`examples/nixos/`](../../examples/nixos) and [`examples/home-manager/`](../../examples/home-manager) are the same arrangement for NixOS and for home-manager.
 
-   ```console
-   $ ssh-to-age < /etc/ssh/ssh_host_ed25519_key.pub
-   age1...
-   ```
+### The three files
 
-   ```nix
-   {
-     flake.safix.machines.studio = {
-       recipient = "age1...";
-       recipientNote = "studio — the age form of its ed25519 host key";
-       owner = "alice";
-     };
-   }
-   ```
+`secrets.nix` declares alice, the Mac as a machine, and one entry alice holds and grants to the Mac:
 
-   nix-darwin generates the keys in `services.openssh.hostKeys` during activation whether or not Remote Login is on, so the key exists on a fresh Mac after its first activation.
+```nix title="examples/nix-darwin/secrets.nix"
+# Every declaration the nix-darwin example makes: one person, one Mac and one
+# entry. `./flake.nix` hands this file to `mkVault`.
+{
+  flake.safix.users.alice = {
+    recipient = "age1exampleaaa00000000000000000000000000000000000000000000000";
+    recipientNote = "alice, example identity, decrypts nothing";
 
-2. Import the module into the Mac's configuration and bind it to the machine:
+    private.restic-password.restartUnits = [ "org.nixos.restic-backup" ];
+    sharedWith.studio.restic-password = { };
+  };
 
-   ```nix
-   {
-     inputs.safix.url = "github:sernl/safix";
+  flake.safix.machines.studio = {
+    recipient = "age1examplestudio00000000000000000000000000000000000000000000";
+    recipientNote = "studio, the age form of its ed25519 host key";
+    owner = "alice";
+  };
+}
+```
 
-     outputs = { self, nix-darwin, safix, ... }: {
-       darwinConfigurations.studio = nix-darwin.lib.darwinSystem {
-         modules = [
-           safix.darwinModules.safix
-           {
-             nixpkgs.hostPlatform = "aarch64-darwin";
-             system.stateVersion = 6;
-             safix.flake = self;
-             safix.machine = "studio";
-           }
-         ];
-       };
-     };
-   }
-   ```
+`restartUnits` names launchd labels, `org.nixos.` followed by the daemon's name, and safix runs `launchctl kickstart -k` on each after the secret changes.
+The restart belongs to the entry's declaration: `safix.secrets` is read-only in the Mac's configuration, so setting `restartUnits` there is an evaluation error.
 
-   With no identity named, safix derives `/etc/ssh/ssh_host_ed25519_key`.
-   `safix.flake = self` reads the `safix.lib` output this flake binds, exactly as a NixOS host does; [Your first secret](../tutorials/first-secret.md) shows that output.
+`flake.nix` binds the declarations as `safix.lib` and builds the Mac:
 
-3. Restart a daemon when its secret changes, and have it wait for the secret at boot.
-   The daemon is part of the Mac's configuration:
+```nix title="examples/nix-darwin/flake.nix"
+{
+  description = "safix on nix-darwin: one Mac, one secret";
 
-   ```nix
-   {
-     launchd.daemons.webhook = {
-       script = ''
-         /bin/wait4path /run/safix/webhook-token
-         exec ${pkgs.webhook}/bin/webhook -secret-file /run/safix/webhook-token
-       '';
-       serviceConfig.RunAtLoad = true;
-     };
-   }
-   ```
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
 
-   The restart belongs to the entry's declaration, beside its owner and mode, here in alice's record:
+    nix-darwin.url = "github:nix-darwin/nix-darwin/master";
+    nix-darwin.inputs.nixpkgs.follows = "nixpkgs";
 
-   ```nix
-   {
-     flake.safix.users.alice.private.webhook-token.restartUnits = [ "org.nixos.webhook" ];
-   }
-   ```
+    safix.url = "path:../..";
+  };
 
-   `safix.secrets` is read-only in the Mac's configuration, so setting `restartUnits` there is an evaluation error.
-   The label is `org.nixos.` followed by the daemon's name.
-   During activation the secret is installed before launchd loads the daemon.
-   At boot nix-darwin runs no activation; the daemon `org.nixos.safix-install-secrets` installs while every other daemon starts, and launchd has no way to order one after another, so the daemon waits for the file.
+  outputs =
+    inputs@{ nix-darwin, safix, ... }:
+    {
+      # Every `safix` command reads this output.
+      safix.lib = safix.lib.mkVault {
+        modules = [ ./secrets.nix ];
+        root = ./.;
+      };
 
-4. Activate:
+      darwinConfigurations.studio = nix-darwin.lib.darwinSystem {
+        specialArgs = { inherit inputs; };
+        modules = [ ./studio.nix ];
+      };
+    };
+}
+```
 
-   ```console
-   $ sudo darwin-rebuild switch --flake .#studio
-   installing safix secrets...
-   ```
+`studio.nix` imports the module, binds it to the machine, and gives the daemon its secret:
+
+```nix title="examples/nix-darwin/studio.nix"
+# The Mac `studio`, as `./flake.nix` builds it.
+{ inputs, pkgs, ... }:
+{
+  imports = [ inputs.safix.darwinModules.safix ];
+
+  nixpkgs.hostPlatform = "aarch64-darwin";
+  system.stateVersion = 6;
+
+  safix.flake = inputs.self;
+  safix.machine = "studio";
+
+  launchd.daemons.restic-backup = {
+    script = ''
+      /bin/wait4path /run/safix/restic-password
+      exec ${pkgs.restic}/bin/restic --repo /Volumes/backup/restic \
+        --password-file /run/safix/restic-password \
+        backup /Users/alice/Documents
+    '';
+    serviceConfig.StartCalendarInterval = [
+      {
+        Hour = 3;
+        Minute = 0;
+      }
+    ];
+  };
+}
+```
+
+With no identity named, the Mac decrypts with `/etc/ssh/ssh_host_ed25519_key`, the ed25519 host key nix-darwin declares in `services.openssh.hostKeys`.
+During activation the secret is installed before launchd loads the daemon.
+At boot nix-darwin runs no activation; the daemon `org.nixos.safix-install-secrets` installs while every other daemon starts, and launchd cannot order one after another, so the daemon waits for the file with `/bin/wait4path`.
+
+### Mint alice's identity
+
+Copy the three files into a new directory with `safix.url = "github:sernl/safix";`, and make it a git repository, because nix reads a flake in a git repository from the files git tracks.
+Then mint alice's identity:
+
+```console title="examples/nix-darwin/walk.sh#identity"
+$ git init && git add .
+$ safix keygen --kind age
+```
+
+`keygen` prints the new recipient and the path of the identity file; if you already hold an identity, `safix keygen --show` prints its recipient instead.
+
+### Read the Mac's recipient
+
+On the Mac, `ssh-to-age` prints its recipient, read from its SSH host key:
+
+```console
+$ ssh-to-age < /etc/ssh/ssh_host_ed25519_key.pub
+```
+
+nix-darwin's activation generates every key in `services.openssh.hostKeys` whether or not Remote Login is on.
+So the key exists once any nix-darwin configuration has been activated on the Mac; on a Mac that has never been activated, activate it once without safix first.
+
+### Write the policy and the value
+
+Put the two recipients in `secrets.nix` in place of the example ones, then write the policy and the value:
+
+```console title="examples/nix-darwin/walk.sh#value"
+$ safix fix
+$ git add . && git commit -m "studio: declarations and recipient policy"
+$ safix set alice restic-password
+$ safix check
+safix: no drift. The policy, the recipients and the values all agree with the declarations.
+```
+
+`fix` writes `.sops.yaml` from the recipients.
+`set` asks for the value twice with echo off, so it is in no argument and no shell history, then encrypts it into `secrets/safix/shared/alice,studio/secrets.yaml` and commits it.
+
+### Activate
+
+On the Mac, from a clone of the repository:
+
+```console
+$ sudo darwin-rebuild switch --flake .#studio
+```
+
+The activation prints `installing safix secrets...`, decrypts the value with the Mac's host key, and installs it at `/run/safix/restic-password`.
+[Your first secret](../tutorials/first-secret.md) walks the same path for NixOS step by step.
 
 ## When it goes wrong
 
@@ -125,7 +192,8 @@ $ sudo ls -l /run/safix/
 ## Commands on a Mac
 
 The command works on a Mac as it does on Linux, with one difference.
-safix stages plaintext only on a mount it has established is tmpfs or ramfs, and it recognises those by the Linux kernel's filesystem type numbers, so on a Mac it accepts no mount, the installer's own tmpfs and a RAM disk included.
+safix stages plaintext only on a mount it has established is tmpfs or ramfs.
+It recognises those by the Linux kernel's filesystem type numbers, so on a Mac it accepts no mount, the installer's own tmpfs and a RAM disk included.
 So every verb that stages a value refuses on a Mac unless you pass `--allow-disk-staging`: `edit`, `generate` and `rotate` for a script generator or for the key types `ssh_private_key`, `rsa_private_key`, `jwk_private_key` and `openpgp_private_key`, `enroll`'s proof, `upload --to` for the identity it seeds, and `safix run` when it delivers an entry as a file.
 With the flag the staging root is written to disk, usually under `$TMPDIR`, overwritten and removed when the run ends, with the free blocks it used outside what that removal reaches.
 `safix run` delivering variables alone, `env`, `get`, `set` and `import` stage nothing.

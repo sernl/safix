@@ -133,6 +133,6 @@ A source that was ever committed is still in every commit that holds it and in e
 
 ## Tools safix runs
 
-safix runs `sops`, `age`, `git` and the other tools it needs from the paths the `SAFIX_*` variables name, else from `PATH`.
-Under a flake the declaring flake pins them; a `safix.toml` project resolved without nix finds them on `PATH`, and `safix check` notes each one found that way.
+safix runs `sops`, `age`, `git` and the other tools it needs from the paths the `SAFIX_*` variables name, else from `PATH`; see [Environment](../reference/environment.md#which-program-is-run).
+The `safix` package the flake builds sets those variables for `sops`, `age`, `age-keygen`, `gpg`, `gpgconf` and `ssh-to-age` to pinned builds; a `safix` installed without nix finds every tool on `PATH` unless a variable names it, and under a declaration file `safix check` notes `sops` or `age` found that way.
 Whoever controls your `PATH` controls the program that decrypts your values.

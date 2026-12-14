@@ -142,14 +142,14 @@ pub(crate) fn import_command(arguments: &[String]) -> Result<ExitCode, Refusal> 
         workspace = fresh;
     }
     let mut plan = import::plan(&workspace, &user, source, &only)?;
-    eprint!("{}", plan.describe());
+    crate::output::err!("{}", plan.describe());
     if let Some(path) = plan.source.path.as_deref()
         && let Some(disclosure) = disclosure(&workspace, path, &user, &plan.entries())
     {
-        eprint!("{disclosure}");
+        crate::output::err!("{disclosure}");
     }
     let status = import::write(&workspace, &Terminal, &mut plan)?;
-    eprint!("{}", plan.summary());
+    crate::output::err!("{}", plan.summary());
     if status != 0 {
         return Ok(abort::exit_code(status));
     }

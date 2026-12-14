@@ -1371,6 +1371,7 @@ pub(crate) fn selected<'a>(
             .named(id)
             .ok_or_else(|| Error::UnknownSyncMapping {
                 mapping: id.clone(),
+                option: "flake.safix.bitwarden.mappings",
                 declared: declared.declared(),
             })?;
         mappings.push(mapping);
@@ -1472,7 +1473,14 @@ fn decide(
         },
 
         BitwardenMode::BitwardenToSafix => match (ours, theirs) {
-            (_, None) => Decision::Settled(Outcome::Refused(Error::BitwardenItemAbsent {
+            (_, None) if existing == Existing::Absent => {
+                Decision::Settled(Outcome::Refused(Error::BitwardenItemAbsent {
+                    mapping: mapping.id.clone(),
+                    address: address.to_owned(),
+                    mode: mapping.mode.as_str(),
+                }))
+            }
+            (_, None) => Decision::Settled(Outcome::Refused(Error::BitwardenItemEmpty {
                 mapping: mapping.id.clone(),
                 address: address.to_owned(),
                 mode: mapping.mode.as_str(),

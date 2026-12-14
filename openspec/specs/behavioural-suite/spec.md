@@ -345,3 +345,9 @@ Where `SAFIX_TEST_REQUIRE_SANDBOX` is set the skip SHALL be a failure, and every
 - **WHEN** `checks.safix-integration` fails on the macOS job
 - **THEN** the suite and every check whose derivation has the suite among its inputs are left out of the build and named in the job summary
 - **AND** every other check is built, and the job fails for that first failure whatever a later build of the suite would have answered
+
+#### Scenario: A failing suite is built once on a linux job
+
+- **WHEN** `checks.safix-integration` fails on either linux job, where the envelope is required
+- **THEN** the suite and every check whose derivation has the suite among its inputs are left out of the build and named in the job summary, together with any check this runner leaves out for want of a hypervisor
+- **AND** every other check is built, and the job fails for that first failure rather than at the job's time limit

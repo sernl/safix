@@ -437,7 +437,7 @@ impl Plan<'_> {
         if visiting.iter().any(|seen| seen == name) {
             return Err(Error::CompositionUnresolved {
                 entry: name.to_owned(),
-                reference: "a reference cycle".to_owned(),
+                problem: "its references form a cycle".to_owned(),
             });
         }
         visiting.push(name.to_owned());
@@ -445,14 +445,16 @@ impl Plan<'_> {
             let segments =
                 composed::parse(template).map_err(|malformed| Error::CompositionUnresolved {
                     entry: name.to_owned(),
-                    reference: malformed.to_string(),
+                    problem: format!("its template does not parse: {malformed}"),
                 })?;
             let mut all = true;
             for reference in composed::references(&segments) {
                 let Some(input) = self.by_variable(reference) else {
                     return Err(Error::CompositionUnresolved {
                         entry: name.to_owned(),
-                        reference: reference.to_owned(),
+                        problem: format!(
+                            "no entry of this profile is delivered as ${{{reference}}}"
+                        ),
                     });
                 };
                 all &= self.present(input, visiting)?;
@@ -615,7 +617,7 @@ impl Plan<'_> {
         if visiting.iter().any(|seen| seen == name) {
             return Err(Error::CompositionUnresolved {
                 entry: name.to_owned(),
-                reference: "a reference cycle".to_owned(),
+                problem: "its references form a cycle".to_owned(),
             });
         }
         visiting.push(name.to_owned());
@@ -669,12 +671,12 @@ impl Plan<'_> {
         files: &mut Files,
         visiting: &mut Vec<String>,
     ) -> Result<Option<Secret>> {
-        let unresolved = |reference: String| Error::CompositionUnresolved {
+        let unresolved = |problem: String| Error::CompositionUnresolved {
             entry: name.to_owned(),
-            reference,
+            problem,
         };
-        let segments =
-            composed::parse(template).map_err(|malformed| unresolved(malformed.to_string()))?;
+        let segments = composed::parse(template)
+            .map_err(|malformed| unresolved(format!("its template does not parse: {malformed}")))?;
         let mut parts: Vec<compose::Part> = Vec::with_capacity(segments.len());
         for segment in &segments {
             match segment {
@@ -682,10 +684,14 @@ impl Plan<'_> {
                 Segment::Reference(reference) => {
                     let input = self
                         .by_variable(reference)
-                        .ok_or_else(|| unresolved(reference.clone()))?
+                        .ok_or_else(|| {
+                            unresolved(format!(
+                                "no entry of this profile is delivered as ${{{reference}}}"
+                            ))
+                        })?
                         .to_owned();
                     let Some(value) = self.value(&input, memo, files, visiting)? else {
-                        return Err(unresolved(reference.clone()));
+                        return Err(unresolved(format!("${{{reference}}} holds no value")));
                     };
                     let as_path = self.specs.get(&input).is_some_and(|spec| spec.as_path);
                     if as_path {

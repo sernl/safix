@@ -199,7 +199,7 @@ pub(crate) fn choose(
     // written or the refusal is rendered, so what stays on screen is what the
     // operator asked for and nothing the picker drew to find it.
     drop(raw);
-    eprint!("{}", notices.written());
+    crate::output::err!("{}", notices.written());
 
     chosen.ok_or_else(|| Error::SelectionCancelled.into())
 }

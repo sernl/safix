@@ -51,6 +51,8 @@ A file holding, or declared to hold, any recipient whose stanza names nobody is 
    }
    ```
 
+   In `safix.toml` the field is the same on a declaration: `TLS_KEY = { format = "binary" }`, `APPLIANCE_BLOB = { format = "age" }`.
+
 4. Run `safix check` and read which files it could judge:
 
    ```console

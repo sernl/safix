@@ -58,7 +58,7 @@ The values already stored stay in `secrets/safix/users/alice/secrets.yaml`, whic
 `safix list ci` shows the runner's rows.
 
 Store the `AGE-SECRET-KEY-…` line of `ci-key.txt` as a repository secret, here `SAFIX_CI_AGE_KEY`, and delete `ci-key.txt`.
-safix reads that line from `SOPS_AGE_KEY` when no key file is configured.
+sops, which safix runs to decrypt, reads that line from `SOPS_AGE_KEY`; see [Environment](../reference/environment.md#sops_age_key).
 
 ## Load a scope into a job
 

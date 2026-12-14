@@ -9,11 +9,12 @@
 //! [`frame`] is the framing, [`request`] the strict decoding of what arrives,
 //! [`roots`] the user's list of repositories the endpoint may serve, [`claim`]
 //! the registration file secretspec discovers the endpoint through, and
-//! [`serve`] the session.
+//! [`serve`] the session, which writes each frame against a bound.
 
 mod address;
 pub mod claim;
 pub mod frame;
+mod output;
 pub mod request;
 mod response;
 pub mod roots;

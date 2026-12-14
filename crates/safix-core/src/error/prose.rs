@@ -324,13 +324,13 @@ pub(super) fn unknown_mapping(mapping: &str, declared: &str) -> String {
 /// Separate from [`unknown_mapping`] rather than sharing it, because the empty
 /// case has to name the option the operator would declare one under and the two
 /// surfaces have different ones.
-pub(super) fn unknown_sync_mapping(mapping: &str, declared: &str) -> String {
+pub(super) fn unknown_sync_mapping(mapping: &str, option: &str, declared: &str) -> String {
     if declared.is_empty() {
         return format!(
             "'{mapping}' is not a declared mapping, and no mapping is declared.\n\
             \n\
             A mapping is a declaration rather than an argument. Declare one under\n\
-            flake.safix.keepassxc.mappings, naming both endpoints and a mode."
+            {option}, naming both endpoints and a mode."
         );
     }
     format!(
@@ -358,8 +358,9 @@ pub(super) fn reserved_mapping_word(word: &str) -> String {
     format!(
         "'{word}' is a target keyword, not a mapping name.\n\
         \n\
-        sync and audit read clan and keepassxc as target keywords, never as\n\
-        mapping names — no declared mapping may be named either, or 'all'.\n\
+        sync and audit read clan, keepassxc, pass, bitwarden and 1password as\n\
+        target keywords, never as mapping names — no declared mapping may be\n\
+        named any of them, or 'all'.\n\
         Name the mapping you meant, or drop it to act on every mapping of the\n\
         target already named."
     )
@@ -370,13 +371,13 @@ pub(super) fn mapping_name_needs_target(verb: &str, name: &str) -> String {
     format!(
         "'{name}' was read as a mapping name, and no target was named first.\n\
         \n\
-        A mapping name may follow clan or keepassxc on {verb}, never neither: a\n\
-        mapping id may be declared under both targets' namespaces, so guessing\n\
-        which one a bare name belongs to would be ambiguous exactly when it\n\
-        matters. Name a target first:\n\
+        A mapping name may follow a target on {verb}, never stand alone: a\n\
+        mapping id may be declared under more than one target's namespace, so\n\
+        guessing which one a bare name belongs to would be ambiguous exactly\n\
+        when it matters. Name a target first, one of clan, keepassxc, pass,\n\
+        bitwarden or 1password:\n\
         \n\
-        \x20   safix {verb} clan {name}\n\
-        \x20   safix {verb} keepassxc {name}"
+        \x20   safix {verb} <target> {name}"
     )
 }
 
@@ -385,8 +386,8 @@ pub(super) fn direction_on_wrong_target(target: &str) -> String {
     format!(
         "--direction is refused on {target}.\n\
         \n\
-        Only the clan target accepts --direction, because a keepassxc mapping\n\
-        declares a mode rather than a direction, and a mode narrows a run by\n\
+        Only the clan target accepts --direction, because a mapping on any other\n\
+        target declares a mode rather than a direction, and a mode narrows a run by\n\
         being named rather than by a run-time flag. Drop --direction, or name\n\
         the clan target instead."
     )
@@ -835,7 +836,7 @@ pub(super) fn sync_source_empty(
         format!("\x20   safix set {user} {name}")
     };
     format!(
-        "the mapping '{mapping}' mirrors {name} for {user} into the database, and it holds\n\
+        "the mapping '{mapping}' mirrors {name} for {user} into the other store, and it holds\n\
         no value yet. Nothing was written.\n\
         \n\
         {file} does not carry the key. Evaluation could not have caught this: an\n\
@@ -1186,7 +1187,7 @@ pub(super) fn bitwarden_item_ambiguous(mapping: &str, address: &str, matched: us
     )
 }
 
-/// A mapping whose vault side holds no item to read.
+/// A pulling mapping whose vault side holds no item at its address.
 pub(super) fn bitwarden_item_absent(mapping: &str, address: &str, mode: &str) -> String {
     format!(
         "the mapping '{mapping}' is {mode}, so the vault is where its value comes from,\n\
@@ -1195,6 +1196,22 @@ pub(super) fn bitwarden_item_absent(mapping: &str, address: &str, mode: &str) ->
         safix does not author that item, and this is the one place the asymmetry\n\
         shows: a value the operator types into their own vault is theirs to create,\n\
         where a value safix mints is safix's. Create it, and the next run converges\n\
+        safix onto it.\n\
+        \n\
+        If safix is the producer after all, the mapping is declared the wrong way\n\
+        round: mode = \"safix-to-bitwarden\" makes the vault follow safix."
+    )
+}
+
+/// A pulling mapping whose vault side holds an item at its address with no
+/// value in it.
+pub(super) fn bitwarden_item_empty(mapping: &str, address: &str, mode: &str) -> String {
+    format!(
+        "the mapping '{mapping}' is {mode}, so the vault is where its value comes from,\n\
+        and the item at '{address}' holds no value. Nothing was written.\n\
+        \n\
+        safix does not author that value: a value the operator types into their own\n\
+        vault is theirs to set. Give the item its value, and the next run converges\n\
         safix onto it.\n\
         \n\
         If safix is the producer after all, the mapping is declared the wrong way\n\
@@ -1265,7 +1282,7 @@ pub(super) fn onepassword_command_failed(item: &str, arguments: &str, output: &s
     )
 }
 
-/// A mapping whose 1Password side holds no item to read.
+/// A pulling mapping whose vault holds no item under its title.
 pub(super) fn onepassword_item_absent(
     mapping: &str,
     vault: &str,
@@ -1279,6 +1296,22 @@ pub(super) fn onepassword_item_absent(
         safix does not author that item, and this is the one place the asymmetry\n\
         shows: a value the operator keeps in their own vault is theirs to create,\n\
         where a value safix mints is safix's. Create it, and the next run converges\n\
+        safix onto it.\n\
+        \n\
+        If safix is the producer after all, the mapping is declared the wrong way\n\
+        round: mode = \"safix-to-1password\" makes the item follow safix."
+    )
+}
+
+/// A pulling mapping whose item exists and holds no value.
+pub(super) fn onepassword_item_empty(mapping: &str, vault: &str, item: &str, mode: &str) -> String {
+    format!(
+        "the mapping '{mapping}' is {mode}, so the item is where its value comes from,\n\
+        and the item '{item}' in the vault '{vault}' holds no value. Nothing was\n\
+        written.\n\
+        \n\
+        safix does not author that value: a value the operator keeps in their own\n\
+        vault is theirs to set. Give the item its value, and the next run converges\n\
         safix onto it.\n\
         \n\
         If safix is the producer after all, the mapping is declared the wrong way\n\
@@ -1615,13 +1648,21 @@ pub(super) fn storage_path_unwalkable(
     resolved: Option<&str>,
 ) -> String {
     if let Some(resolved) = resolved {
+        let (side, variable, otherwise) = if in_vault {
+            ("vault", "SAFIX_VAULT_ROOT", "")
+        } else {
+            (
+                "repository",
+                "SAFIX_REPO_ROOT",
+                ", or unset it and run safix inside the repository",
+            )
+        };
         return format!(
-            "the repository root {root} that SAFIX_REPO_ROOT names is reached through {at}, \
-            which is a symbolic link, and resolves to {resolved}; safix did not open anything \
-            under it.\n\n\
-            A link on the way to the repository would carry every read and write wherever it \
-            points, so safix does not follow one there. Set SAFIX_REPO_ROOT to {resolved}, or \
-            unset it and run safix inside the repository, then re-run."
+            "the {side} root {root} that {variable} names is reached through {at}, which is a \
+            symbolic link, and resolves to {resolved}; safix did not open anything under it.\n\n\
+            A link on the way to the {side} would carry every read and write wherever it \
+            points, so safix does not follow one there. Set {variable} to {resolved}{otherwise}, \
+            then re-run."
         );
     }
     let side = if in_vault { "vault" } else { "repository" };

@@ -1365,13 +1365,19 @@ Bare `provider` SHALL be the secretspec provider endpoint; `provider register`, 
 
 ### Requirement: The endpoint refuses a terminal
 
-Bare `safix provider` SHALL refuse with `safix::provider_on_terminal` when its standard input is a terminal, stating that secretspec runs it and naming `safix provider register`.
+Bare `safix provider` SHALL refuse with `safix::provider_on_terminal` when its standard input or its standard output is a terminal, stating that secretspec runs it and naming `safix provider register`.
 
 #### Scenario: A person types the verb
 
 - **WHEN** `safix provider` runs with a terminal on standard input
 - **THEN** it exits non-zero with `safix::provider_on_terminal`
 - **AND** it reads nothing from standard input
+
+#### Scenario: Standard output is a terminal
+
+- **WHEN** `safix provider` runs with a pipe on standard input and a terminal on standard output
+- **THEN** it exits non-zero with `safix::provider_on_terminal`
+- **AND** it writes no frame
 
 ### Requirement: `provider register` writes the user claim and refuses to replace another
 
@@ -1588,3 +1594,19 @@ A `storage_path_unwalkable` refusal SHALL never name an empty component, and SHA
 
 - **WHEN** a path the walk is handed is absolute, or holds an empty component
 - **THEN** the refusal says the whole path is not a relative path of plain names, and names no component to replace
+
+### Requirement: A closed output stream ends the run like an interruption
+
+A run whose write to standard output or standard error fails SHALL stop at that write, sweep its scratch registry, and exit 141 when the reader closed the pipe, or 1 for any other failure. It SHALL NOT panic, and SHALL NOT go on to change the repository after the failed write.
+
+#### Scenario: A listing nobody reads
+
+- **WHEN** `safix list alice` writes to a pipe whose reader has exited
+- **THEN** the run exits 141
+- **AND** standard error is empty
+
+#### Scenario: An import nobody reads
+
+- **WHEN** `safix import .env --delete-source --yes` writes both streams to a pipe whose reader has exited
+- **THEN** the run exits 141 before importing anything
+- **AND** `.env` still exists and no commit was made

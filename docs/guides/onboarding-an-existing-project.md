@@ -10,13 +10,15 @@ Installing the command without nix is described in the [README](../../README.md#
 
 ## The three commands
 
-```console
-$ safix init --from .env
+```console title="examples/without-nix/walk.sh#quickstart"
+$ safix init --from .env --user alice
 $ safix import .env --delete-source
-$ safix run --all -- npm start
+$ safix run --all -- printenv DATABASE_URL API_TOKEN
 ```
 
+Put your own name after `--user`, and your own command after `--`.
 In a coding agent's session the last command also needs `--reason "<why>"`; see [The access log](../concepts/access-log.md#reasons).
+The [tutorial without Nix](../tutorials/first-secret-without-nix.md) runs these three commands step by step and shows what each prints.
 
 ## Declaring the names
 
@@ -31,13 +33,13 @@ It writes `.sops.yaml` from the new declarations and commits both files, so the 
 
 For a `.env` holding `DB_PASSWORD`, `STRIPE_KEY` and `NodeEnv`, the file it writes looks like this, with your own recipient:
 
-```toml
+```toml title="examples/without-nix/shop/safix.toml"
 [project]
 name = "shop"
 revision = "1.0"
 
 [users.alice]
-recipient = "age1..."
+recipient = "age1exampleaaa00000000000000000000000000000000000000000000000"
 
 [profiles.default]
 DB_PASSWORD = {}
@@ -58,15 +60,23 @@ A key `run` refuses to deliver, such as `PATH` or `LD_PRELOAD`, is refused here,
 `safix import .env` prints its plan before it writes anything: each key, the entry and file it goes to, and whether it is imported, already held, held with a different value, or empty.
 No value is printed:
 
-```console
+```console title="examples/without-nix/walk.sh#shop-import"
 $ safix import .env --delete-source --yes
   DB_PASSWORD -> db_password in secrets/safix/users/alice/secrets.yaml [db_password]: import
   STRIPE_KEY -> stripe_key in secrets/safix/users/alice/secrets.yaml [stripe_key]: import
   NodeEnv -> nodeenv in secrets/safix/users/alice/secrets.yaml [nodeenv]: import
-...
+safix: db_password (private, owner alice) -> secrets/safix/users/alice/secrets.yaml [db_password]
+  secrets/safix/users/alice/secrets.yaml does not exist yet; creating it through sops so the creation rules apply.
+  committed 94f81ec — the value is not in the message.
+safix: stripe_key (private, owner alice) -> secrets/safix/users/alice/secrets.yaml [stripe_key]
+  committed b22dd8c — the value is not in the message.
+safix: nodeenv (private, owner alice) -> secrets/safix/users/alice/secrets.yaml [nodeenv]
+  committed 682e52d — the value is not in the message.
 safix: 3 imported, 0 already held, 0 held with a different value, 0 empty
 safix: deleted .env. It was unlinked, not overwritten: copies in backups, in an editor's history, and in the disk blocks it used are outside what this removed.
 ```
+
+The commit hashes differ in every run.
 
 Each entry is committed on its own, and an entry that already holds a value is never replaced; `safix set` replaces it.
 A key no entry delivers stops the run before anything is written; `--declare` adds such keys to `safix.toml` first, and `--only <key>` narrows the run.
@@ -85,7 +95,7 @@ It refuses, naming the line and the key:
 
 Rewrite such a value in single quotes, which hold every byte literally, across lines too:
 
-```sh
+```sh title="examples/without-nix/shop/quoted.env"
 DATABASE_URL='postgres://user:pa$$word@db/app'
 ```
 
@@ -106,19 +116,27 @@ It also warns when the file is staged, or neither tracked nor ignored.
 ## Pointing a flake at the file
 
 `init` edits no nix file.
-Beside a `flake.nix` it prints the line that makes the flake read `safix.toml`:
+Beside a `flake.nix` it prints what to add so that the flake reads `safix.toml`.
+In a flake-parts flake that is one module line, `flake.safix.declarationFile = ./safix.toml;`.
+In a plain flake it is a `safix.lib` output that `mkVault` builds from the same module, as in this flake for the project above:
 
-```nix
-flake.safix.declarationFile = ./safix.toml;
+```nix title="examples/without-nix/shop/flake.nix"
+{
+  description = "a project declared in safix.toml, read by a plain flake";
+
+  inputs.safix.url = "path:../../..";
+
+  outputs =
+    { safix, ... }:
+    {
+      # Every `safix` command reads this output once it exists.
+      safix.lib = safix.lib.mkVault {
+        modules = [ { flake.safix.declarationFile = ./safix.toml; } ];
+        root = ./.;
+      };
+    };
+}
 ```
 
-In a flake without flake-parts, pass the same module to `mkVault`:
-
-```nix
-safix.lib = inputs.safix.lib.mkVault {
-  modules = [ { flake.safix.declarationFile = ./safix.toml; } ];
-  root = ./.;
-};
-```
-
-Until one of these is added, safix resolves `safix.toml` without nix.
+Outside this repository the input is `inputs.safix.url = "github:sernl/safix";`.
+Until the flake reads the file, safix resolves `safix.toml` without nix.

@@ -94,7 +94,7 @@ safix provider allow|revoke <directory>
 
 Bare, this is the endpoint secretspec starts for a manifest naming `safix://` or `safix://<holder>`.
 It speaks version 1 of secretspec's provider protocol on standard input and output, serves reads of the holder's entries in the repository holding the manifest, and refuses every write.
-A person does not type it, and with a terminal on standard input it refuses.
+A person does not type it, and with a terminal on standard input or standard output it refuses.
 Each value it serves crosses the pipe to secretspec in plaintext, and from there is wherever secretspec puts it.
 
 The endpoint serves only repositories whose root is on your provider-roots list, `$XDG_CONFIG_HOME/safix/provider-roots` or `~/.config/safix/provider-roots`, which is refused unless it is a regular file you own that nobody else can write.
@@ -123,7 +123,7 @@ The endpoint exits 0 when secretspec closes its input; `register`, `allow` and `
 
 | Code | When |
 | --- | --- |
-| `safix::provider_on_terminal` | The bare endpoint was started with a terminal on standard input |
+| `safix::provider_on_terminal` | The bare endpoint was started with a terminal on standard input or standard output |
 | `safix::provider_root_not_allowed`, `safix::provider_roots_unsafe` | The repository is not on the list, or the list is unsafe |
 | `safix::provider_claim_conflict` | A different claim already exists at the claim's path |
 

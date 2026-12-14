@@ -51,6 +51,12 @@
         # retired mode did through a pidfile.
         safix-abort-residue = claim "safix-abort-residue" "abort_residue";
 
+        # A run whose reader closed the pipe, held to what an interrupt at the
+        # same write leaves: status 141, no panic, and a repository and source
+        # that hold all of the run or none of it. Each run gets a pipe whose read
+        # end was closed before it started, so nothing here is a race.
+        safix-closed-stream = claim "safix-closed-stream" "closed_stream";
+
         # The value's path into sops, read off the sops process itself: never
         # argv, so never a process listing, and never the environment, so never
         # /proc/<pid>/environ. The run has to succeed and the value has to come
@@ -183,7 +189,7 @@
         safix-vault-migration = claim "safix-vault-migration" "vault_migration";
 
         # The lock-bump disclosure: the exact
-        # `nix flake lock --update-input <name>` line when the declaring
+        # `nix flake update <name>` line when the declaring
         # flake's lock file settles on exactly one input matching the vault
         # root, the general phrasing when it names none or more than one,
         # and silence when no vault is declared. Naming an input on an

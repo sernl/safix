@@ -279,7 +279,7 @@ It names regeneration and reverting the edit as the two remedies and recommends 
 A value with no record predates the record and is not a finding.
 
 Beside each definition record sits one stamp record per value, named for the value with a `.stamps` suffix.
-It holds the seconds the value was first written and the seconds it last changed, and it is what `safix view` prints as `CREATED` and `UPDATED`.
+It holds the seconds the value was first written and the seconds it last changed, and it is what `safix list` prints as `CREATED` and `UPDATED`.
 
 ## What can go wrong
 
@@ -298,14 +298,13 @@ It holds the seconds the value was first written and the seconds it last changed
 - `safix::prompt_unanswered` and `safix::no_value_for_prompt` — a declared prompt got no answer.
 - `safix::generator_failed` — the script exited non-zero.
 - `safix::generator_output_missing` — the script exited cleanly without writing a declared output.
-- `safix::generator_produced_nothing` — the run wrote nothing at all, or a `command` generator printed nothing but whitespace.
+- `safix::generator_produced_nothing` — a generator wrote an empty value for an output, or a `command` generator printed nothing but whitespace.
 - `safix::randomness_unavailable` — the operating system's random source failed while a typed generator was minting; nothing was written.
 - `safix::generator_tool_failed` — a tool a typed generator drives could not be started or exited non-zero, named with the variable that overrides it.
 - `safix::typed_generator_mismatch` — a key type's public half did not belong to its private half; nothing was written.
 - `safix::validation_rejected` — a validation fragment refused the candidate.
   Nothing was written.
 - `safix::cascade_declined` — the cascade set was shown and declined.
-- `safix::generator_definition_drifted` — a command that needs the minted definition found a different one recorded.
 - `safix::stamp_record_unparsable` — a stamp record is not in a shape this build reads.
 
 Every code is listed in [Refusals](../reference/refusals.md).

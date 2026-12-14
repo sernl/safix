@@ -7,7 +7,7 @@ The contract the operator-facing README is held to as a document: that every ver
 
 ### Requirement: Every verb and every option is documented exactly once
 
-The documentation set — the README together with `docs/` — SHALL document each of the command's subcommands and each option of the declaration and profile namespaces, and SHALL document each of them in exactly one place. The README SHALL be a quickstart that walks one example end to end and SHALL link to the reference page for anything it mentions without expanding. It SHALL NOT state how many subcommands there are.
+The README together with `docs/` SHALL document each subcommand and each option of the declaration and profile namespaces in exactly one place. The README SHALL give the shortest path for each way of using safix, each walking one checked sample, and SHALL link to the reference for anything it does not expand. It SHALL NOT state how many subcommands there are.
 
 #### Scenario: The verb inventory is one table
 
@@ -31,6 +31,11 @@ The documentation set — the README together with `docs/` — SHALL document ea
 - **WHEN** an option of the declaration namespace or of either scope's profile namespace is looked up
 - **THEN** it is found in exactly one reference page
 - **AND** an option present in no reference page is undocumented, which is a defect rather than an omission left to the option's own description
+
+#### Scenario: Each audience has a path
+
+- **WHEN** a first-time reader on NixOS, on NixOS with the dendritic pattern, with home-manager, or without Nix opens the README
+- **THEN** one section gives that reader's shortest path and links its sample and its guide
 
 ### Requirement: The README names no check
 
@@ -143,19 +148,27 @@ The document describing the worked examples SHALL describe only what a check eva
 
 ### Requirement: README snippets are lifted from a checked example
 
-Every fenced code block in the README that shows nix SHALL name the file, or the named region of a file, under `examples/quickstart/` it was lifted from, and SHALL be byte-identical to it. A check SHALL hold that equality, and a separate check SHALL evaluate the example's host and home profiles for real. A block that names nothing SHALL be a shell transcript, not nix.
+Every nix block in the README SHALL name the file, or region of a file, under `examples/` it was lifted from and SHALL be byte-identical to it. A console block that names a region SHALL show that region's commands in order. A check SHALL hold both, and other checks SHALL evaluate or run each sample. A nix block that names nothing is a defect.
 
 #### Scenario: A README block matches its source
-- **WHEN** a nix block in the README names `examples/quickstart/secrets.nix`
+
+- **WHEN** a nix block in the README names `examples/nixos/web.nix`
 - **THEN** its body is byte-identical to that file, or to the region the block names
 
+#### Scenario: A command block matches its tested sequence
+
+- **WHEN** a console block names `examples/without-nix/walk.sh#quickstart`
+- **THEN** its `$` lines, without the prompt, are that region's lines
+
 #### Scenario: Drift fails a check
-- **WHEN** the example file changes and the README does not
+
+- **WHEN** a sample file changes and the README does not
 - **THEN** the snippet check fails naming the block and the file
 
 #### Scenario: The example builds
-- **WHEN** the example's host profile and home profile are evaluated
-- **THEN** each materializes the secrets the README says it does
+
+- **WHEN** the samples are checked
+- **THEN** each NixOS host and home profile evaluates to its build derivation and the no-Nix sequence runs against the built command
 
 ### Requirement: The docs tree follows Diátaxis and the flake-parts route is documented as supported
 

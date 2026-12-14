@@ -648,6 +648,38 @@ fn an_absent_item_is_created_by_a_pushing_mode_and_refused_by_a_pulling_one() {
     );
 }
 
+/// An item that exists and holds no value is refused apart from an absent one,
+/// because the remedy differs: give it a value rather than create it.
+#[test]
+fn an_item_with_no_value_is_refused_by_a_pulling_mode_as_empty() {
+    let fixture = declared();
+    fixture.bitwarden_seed(
+        None,
+        "pulled",
+        &json!({
+            "object": "item",
+            "type": 1,
+            "login": { "password": null, "username": null, "uris": [] },
+            "notes": null,
+            "fields": [],
+        }),
+    );
+    let held = fixture.bitwarden_holds("pulled");
+
+    let run = converge(&fixture, &["sync", "bitwarden", "pull"], &[])
+        .expect_refusal("a pulling mapping whose item holds no value");
+
+    run.says("the mapping 'pull' is bitwarden-to-safix");
+    run.says("the item at 'pulled' holds no value");
+    run.says("Give the item its value");
+    run.silent_about("holds no item");
+    assert_eq!(
+        fixture.bitwarden_holds("pulled"),
+        held,
+        "a pulling mapping wrote the item it was meant to refuse over"
+    );
+}
+
 // ── the three channels ──────────────────────────────────────────────────────
 
 /// No payload is ever a positional argument, on a create or on an edit.

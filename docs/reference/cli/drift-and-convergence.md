@@ -12,26 +12,35 @@ safix check [--json | --explain] [<user>]
 ```
 
 Reports drift and changes nothing.
-Each finding prints the command that resolves it.
-These classes are reported:
+Each finding prints the command that resolves it, and carries one of these codes in a `check/1` document:
 
-- the committed `.sops.yaml` against the policy the declarations imply
-- each governed SOPS file's recipients against the audience declared for it
-- each governed raw age file's SSH stanzas against the SSH recipients its audience declares, by the four-byte tag age writes into each: a missing, extra or duplicated stanza is drift
-- a raw age file holding, or declared to hold, a recipient whose stanza names nobody (X25519, plugin, `scrypt`), as a roster that cannot be audited
-- a raw age file whose audience record names its current bytes and an audience that is no longer declared
-- declared names with no value, saying which have a generator
-- values in a governed file that no declaration claims
-- encrypted files under the storage roots that no placement names, with everyone their metadata names outside the current audience of what they hold
-- a storage root that is, or sits under, a symbolic link or a `.git` directory, which is not searched for such files
-- generated values minted under a generator definition that has changed since
-- generated values one of whose dependencies was written after them by `set`, `edit` or `sync`, naming `safix generate --regenerate <user> <entry>` for the dependent entry
-- values past the deadline their rotation policy sets
+| Code | What it reports |
+| --- | --- |
+| `safix::check::policy_missing` | No committed `.sops.yaml`, so no creation rule covers any file |
+| `safix::check::policy_differs` | The committed `.sops.yaml` is not the one the declarations imply |
+| `safix::check::ungovernable_extra` | A file named in `extraGovernedFiles` that no rule's directory covers |
+| `safix::check::recipient_drift` | A governed SOPS file's recipients differ from the audience declared for it |
+| `safix::check::recipient_tag_drift` | A raw age file's SSH stanzas differ, by the four-byte tag age writes into each, from the SSH recipients its audience declares: a missing, extra or duplicated stanza |
+| `safix::check::recipient_roster_unverifiable` | A raw age file holds, or is declared to hold, a recipient whose stanza names nobody (X25519, plugin, `scrypt`), so its roster cannot be audited |
+| `safix::check::recipient_roster_tag_matched` | A note: a raw age file's stanzas are all SSH and match its declared SSH recipients one for one by tag, which a collided tag could also produce |
+| `safix::check::age_audience_changed` | A raw age file's audience record names its current bytes and an audience that is no longer declared |
+| `safix::check::shared_stray_migration` | A shared name has a copy outside the file its audience reads, and every reader of the copy is still in the audience |
+| `safix::check::shared_stray_revocation` | A shared name has a copy someone outside its audience can open |
+| `safix::check::valueless_name` | A required declared name has no value, saying whether a generator mints it |
+| `safix::check::valueless_optional` | A note: an optional declared name has no value |
+| `safix::check::valueless_public` | A public output's plaintext file holds nothing; the remedy names the generator that writes it |
+| `safix::check::presence_unsatisfied` | A presence group's members are not present the way its rule asks |
+| `safix::check::unclaimed_value` | A value in a governed file that no declaration claims |
+| `safix::check::stranded_value` | An encrypted file under the storage roots that no placement names, with everyone its metadata names outside the current audience of what it holds |
+| `safix::check::storage_root_unwalkable` | A storage root that is, or sits under, a symbolic link or a `.git` directory, and was not searched |
+| `safix::check::definition_drift` | A generated value minted under a generator definition that has changed since |
+| `safix::check::derived_value_stale` | A generated value one of whose dependencies was written after it, naming `safix generate --regenerate <user> <entry>` for the dependent entry |
+| `safix::check::rotation_due` | A value past the deadline its rotation policy sets |
+| `safix::check::vault_gitignore_missing` | A vault is declared and its `.gitignore` does not cover `.sops-vault-rules.yaml` |
+| `safix::check::vault_relocation_pending` | A vault is declared and a document, public output or definition record still sits at the declaration root |
+| `safix::check::tool_resolved_from_path` | A note: under a declaration file, `sops` or `age` was found on `PATH` because `SAFIX_SOPS` or `SAFIX_AGE` does not name it |
 
-Three findings are notes, which do not fail the run.
-`Recipient roster matched by tag only` is a raw age file whose stanzas are all SSH and match its declared SSH recipients one for one: a four-byte tag can be collided with, so the match does not establish which keys the file is wrapped to.
-An optional entry with no value is a note.
-Under a declaration file, a run that found `sops` or `age` on `PATH` because `SAFIX_SOPS` or `SAFIX_AGE` does not name it notes each tool.
+The three notes do not fail the run.
 A report holding notes alone closes with `safix: no drift; the note(s) above qualify that.`
 
 `fix` resolves the policy and the recipients.

@@ -211,14 +211,68 @@ jobs:
             fi
           done
 
+      # The integration suite is built first, on its own, on every runner.
+      #
+      # A suite that fails takes itself and every check built from it out of
+      # the build, and the job fails on that first failure, in the step after
+      # the build. The suite is not built a second time: a second attempt that
+      # happened to pass would leave a green job that had built none of the
+      # checks made from it. Left in, each dependent check asks nix for the same
+      # failed suite and nix builds it again, because it does not remember a
+      # failure: the first macOS run rebuilt the failing suite once per check,
+      # about two minutes each, 31 times, and was cancelled at the job's limit
+      # with every other check still unbuilt, and a run with one failing test
+      # did the same on both linux legs until their 90-minute limit. A
+      # dependent is found from the derivations rather than from `suiteTest`,
+      # because some checks read the suite's output without running one of its
+      # tests. On linux the suite still refuses to skip a test for want of the
+      # envelope, so this step comes after the one that lets bubblewrap run.
+      - name: the integration suite, built first
+        id: suite
+        run: |
+          set -euo pipefail
+          if suite=$(nix build --no-link --print-out-paths --print-build-logs \
+              '.#checks.${{ matrix.system }}.safix-integration'); then
+            echo "path=$suite" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          suite_drv=$(nix eval --raw '.#checks.${{ matrix.system }}.safix-integration.drvPath')
+          nix eval --json '.#checks.${{ matrix.system }}' \
+            --apply 'checks: builtins.mapAttrs (name: check: check.drvPath) checks' \
+            > drvs.json
+          # The requisites are read whole before grep sees them: piped, a
+          # grep that stops at its first match could end nix-store with
+          # SIGPIPE, pipefail would report that as no match, and the check
+          # would stay in the build and rebuild the failed suite.
+          excluded=$(jq -r 'to_entries[] | "\(.key)\t\(.value)"' drvs.json \
+            | while IFS=$'\t' read -r name drv; do
+                requisites=$(nix-store --query --requisites "$drv")
+                if [ "$name" = safix-integration ] \
+                    || grep -qxF "$suite_drv" <<< "$requisites"; then
+                  printf '%s\n' "$name"
+                fi
+              done | sort)
+          quoted=$(printf '%s\n' "$excluded" | sed 's/.*/"&"/' | tr '\n' ' ')
+          echo "exclude=$quoted" >> "$GITHUB_OUTPUT"
+          echo "suite_failed=true" >> "$GITHUB_OUTPUT"
+          {
+            echo "### The integration suite failed on this runner"
+            echo
+            echo "Its log is in this step, and this job fails for it after the other checks are built."
+            echo "The suite and $(( $(printf '%s\n' "$excluded" | grep -c .) - 1 )) checks built from it are not built:"
+            echo
+            printf '%s\n' "$excluded" | sed '/^$/d; s/^/- /'
+          } >> "$GITHUB_STEP_SUMMARY"
+          printf 'excluded:\n%s\n' "$excluded"
+
       # Which tests this runner skipped, and which checks would pass having run
       # nothing because of it, asked rather than remembered.
       #
-      # The suite is built first, on its own. Each test that runs a generator
-      # fragment asks the runtime's probe whether the envelope can be applied,
-      # and where it cannot, the test is skipped and its name lands in
-      # `share/safix/envelope-skips` in the suite's output. That file is the
-      # list, so nothing here decides which tests need the envelope.
+      # Each test that runs a generator fragment asks the runtime's probe
+      # whether the envelope can be applied, and where it cannot, the test is
+      # skipped and its name lands in `share/safix/envelope-skips` in the
+      # suite's output. That file is the list, so nothing here decides which
+      # tests need the envelope.
       #
       # A check that runs one test of the suite names it in `suiteTest`. A check
       # whose one test is on that list would be green having asserted nothing,
@@ -228,54 +282,17 @@ jobs:
       # running it: its other tests still assert, and its skipped ones are
       # named here. Everything excluded or skipped is printed and put in the job
       # summary, so the run says what it did not do rather than quietly doing
-      # less.
-      #
-      # A suite that fails takes itself and every check built from it out of the
-      # build, and the job fails on that first failure, in the step after the
-      # build. The suite is not built a second time: a second attempt that
-      # happened to pass would leave a green job that had built none of the
-      # checks made from it. Left in, each dependent check asks nix for the same
-      # failed suite and nix builds it again, because it does not remember a
-      # failure: the first macOS run rebuilt the failing suite once per check,
-      # about two minutes each, 31 times, and was cancelled at the job's limit
-      # with every other check still unbuilt. A dependent is found from the
-      # derivations rather than from `suiteTest`, because some checks read the
-      # suite's output without running one of its tests.
+      # less. A failed suite has no list, and every check this step could
+      # exclude is already out with it.
       - name: which tests this runner skipped for want of the envelope
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && steps.suite.outputs.suite_failed != 'true'
         id: scope
+        env:
+          SUITE: ${{ steps.suite.outputs.path }}
         run: |
           set -euo pipefail
-          if ! suite=$(nix build --no-link --print-out-paths --print-build-logs \
-              '.#checks.${{ matrix.system }}.safix-integration'); then
-            suite_drv=$(nix eval --raw '.#checks.${{ matrix.system }}.safix-integration.drvPath')
-            nix eval --json '.#checks.${{ matrix.system }}' \
-              --apply 'checks: builtins.mapAttrs (name: check: check.drvPath) checks' \
-              > drvs.json
-            excluded=$(jq -r 'to_entries[] | "\(.key)\t\(.value)"' drvs.json \
-              | while IFS=$'\t' read -r name drv; do
-                  if [ "$name" = safix-integration ] \
-                      || nix-store --query --requisites "$drv" | grep -xF "$suite_drv" > /dev/null; then
-                    printf '%s\n' "$name"
-                  fi
-                done | sort)
-            quoted=$(printf '%s\n' "$excluded" | sed 's/.*/"&"/' | tr '\n' ' ')
-            echo "select=checks: builtins.removeAttrs checks [ $quoted]" >> "$GITHUB_OUTPUT"
-            echo "suite_failed=true" >> "$GITHUB_OUTPUT"
-            {
-              echo "### The integration suite failed on this runner"
-              echo
-              echo "Its log is in this step, and this job fails for it after the other checks are built."
-              echo "The suite and $(( $(printf '%s\n' "$excluded" | grep -c .) - 1 )) checks built from it are not built again:"
-              echo
-              printf '%s\n' "$excluded" | sed '/^$/d; s/^/- /'
-            } >> "$GITHUB_STEP_SUMMARY"
-            printf 'excluded:\n%s\n' "$excluded"
-            exit 0
-          fi
-
           sed 's/^skipped for want of the envelope: //' \
-            "$suite/share/safix/envelope-skips" > skipped.txt
+            "$SUITE/share/safix/envelope-skips" > skipped.txt
           count=$(wc -l < skipped.txt | tr -d ' ')
           if [ "$count" = 0 ]; then
             echo "This runner applies the generator envelope; no test was skipped." \
@@ -304,7 +321,7 @@ jobs:
 
           if [ -n "$excluded" ]; then
             quoted=$(printf '%s\n' "$excluded" | sed 's/.*/"&"/' | tr '\n' ' ')
-            echo "select=checks: builtins.removeAttrs checks [ $quoted]" >> "$GITHUB_OUTPUT"
+            echo "exclude=$quoted" >> "$GITHUB_OUTPUT"
           fi
 
           total=$(jq 'length' tests.json)
@@ -363,7 +380,7 @@ jobs:
           fi
 
           quoted=$(printf '%s\n' "$excluded" | sed 's/.*/"&"/' | tr '\n' ' ')
-          echo "select=checks: builtins.removeAttrs checks [ $quoted]" >> "$GITHUB_OUTPUT"
+          echo "exclude=$quoted" >> "$GITHUB_OUTPUT"
 
           total=$(wc -l < attrs.tsv | tr -d ' ')
           count=$(printf '%s\n' "$excluded" | wc -l | tr -d ' ')
@@ -405,14 +422,20 @@ jobs:
       # invocation below pushes each result to it as it is built.
       - name: build every check, and report every failure rather than the first
         env:
-          SELECT: ${{ steps.scope.outputs.select || steps.kvm.outputs.select }}
+          SUITE_EXCLUDE: ${{ steps.suite.outputs.exclude }}
+          SKIP_EXCLUDE: ${{ steps.scope.outputs.exclude }}
+          KVM_EXCLUDE: ${{ steps.kvm.outputs.exclude }}
         run: |
-          # Empty where neither scoping step set it, which is a linux runner
-          # with a hypervisor or a darwin runner that skipped no test: the
-          # whole surface is built.
+          # Each scoping step names the checks it takes out, quoted and
+          # space-separated, and one expression removes all of them: a failed
+          # suite's dependants on every runner, the checks whose one test this
+          # darwin runner skipped, and the checks needing a hypervisor this
+          # linux runner lacks. A name in two sets is removed once. With none,
+          # the whole surface is built.
+          excluded="${SUITE_EXCLUDE:-}${SKIP_EXCLUDE:-}${KVM_EXCLUDE:-}"
           scope=()
-          if [ -n "${SELECT:-}" ]; then
-            scope=(--select "$SELECT")
+          if [ -n "$excluded" ]; then
+            scope=(--select "checks: builtins.removeAttrs checks [ $excluded]")
           fi
 
           # Push exactly when the token exists, which is also when the cachix
@@ -432,9 +455,9 @@ jobs:
             "${scope[@]}" "${cache[@]}"
 
       - name: the integration suite failed on this runner
-        if: ${{ !cancelled() && steps.scope.outputs.suite_failed == 'true' }}
+        if: ${{ !cancelled() && steps.suite.outputs.suite_failed == 'true' }}
         run: |
-          echo "::error::The integration suite failed in the scoping step; the checks built from it were not built."
+          echo "::error::The integration suite failed in its own step; the checks built from it were not built."
           exit 1
 
       - name: the junit file itself

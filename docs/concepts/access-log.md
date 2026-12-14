@@ -2,6 +2,8 @@
 title: "The access log"
 ---
 
+This page lets you read what the access log records, where it lives, when a run must give a reason, and who can change any of that.
+
 ## What it records
 
 safix records every time it begins to reveal a value to a caller, in a file you own.

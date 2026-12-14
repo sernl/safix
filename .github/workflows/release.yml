@@ -13,8 +13,10 @@
 # The archives are made by the flake (`packages.<system>.safix-release-archive`,
 # in `modules/flake/release/`), so a contributor builds the byte-identical
 # archive with `nix build`. This file adds only what needs GitHub: the runners
-# for the platforms, the checksums file, the provenance attestation and the
-# release upload.
+# for the platforms, a second build of every target on a runner of another
+# image and the comparison of the two, the checksums file, the provenance
+# attestation and the release upload. A target whose two builds differ fails
+# the run, so a dry run goes red and a tag publishes nothing.
 #
 # Publishing is ordered so that it cannot race the person cutting the release.
 # The workflow creates the release when it is absent and otherwise uploads to
@@ -105,8 +107,16 @@ jobs:
           fi
           echo "tag $TAG names version $declared at $commit, which is on main"
 
+  # Every target is built twice, by two jobs on hosted runners of different
+  # images, and `compare` refuses the run unless both builds of each target
+  # produced the same bytes. Each job compiles safix and its dependencies
+  # itself: the only substituter is cache.nixos.org, which serves the toolchain
+  # and never this repository's outputs, and a step below asks the store
+  # whether the archive, the command and the dependency build were each built
+  # on this runner. No job writes to any cache, so no job can hand another its
+  # result.
   build:
-    name: build (${{ matrix.target }})
+    name: build (${{ matrix.target }}, ${{ matrix.runner }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     permissions:
@@ -119,27 +129,40 @@ jobs:
             target: x86_64-unknown-linux-musl
             runner: ubuntu-latest
             linkage: safix-release-static
+          - system: x86_64-linux
+            target: x86_64-unknown-linux-musl
+            runner: ubuntu-24.04
+            linkage: safix-release-static
           - system: aarch64-linux
             target: aarch64-unknown-linux-musl
             runner: ubuntu-24.04-arm
             linkage: safix-release-static
+          - system: aarch64-linux
+            target: aarch64-unknown-linux-musl
+            runner: ubuntu-22.04-arm
+            linkage: safix-release-static
           - system: aarch64-darwin
             target: aarch64-apple-darwin
-            runner: macos-latest
+            runner: macos-26
+            linkage: safix-release-system-libraries
+          - system: aarch64-darwin
+            target: aarch64-apple-darwin
+            runner: macos-15
             linkage: safix-release-system-libraries
     env:
       SYSTEM: ${{ matrix.system }}
       TARGET: ${{ matrix.target }}
       LINKAGE: ${{ matrix.linkage }}
+      RUNNER_LABEL: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      # The cache is read and never written here: no step holds a cachix token,
-      # so a run from any trigger, a fork's pull request included, can only
-      # substitute. `access-tokens` is the job's own read-only token, for the
-      # same rate limit `check.yml` records.
+      # cache.nixos.org alone, which is the installer's default: no project
+      # cache is configured, so neither build of a target can substitute what
+      # the other built. `access-tokens` is the job's own read-only token, for
+      # the rate limit `check.yml` records.
       - uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31.11.1
         with:
           extra_nix_config: |
@@ -147,8 +170,6 @@ jobs:
             accept-flake-config = false
             access-tokens = github.com=${{ secrets.GITHUB_TOKEN }}
             download-attempts = 10
-            extra-substituters = https://sernl-safix.cachix.org
-            extra-trusted-public-keys = sernl-safix.cachix.org-1:1AR/W7vHqw4fOVvY9lr79O4N2JigaPTf2sJSUEVXoZQ=
 
       - name: build the archive and the checks that hold it
         run: |
@@ -158,6 +179,23 @@ jobs:
             ".#checks.$SYSTEM.safix-release-archive" \
             ".#checks.$SYSTEM.$LINKAGE"
           ls -l archive/
+
+      # `ultimate` is the store's record that a path was built here rather
+      # than substituted. The dependency build, the command and the archive
+      # are everything compiling safix produced.
+      - name: this runner compiled safix itself
+        run: |
+          set -euo pipefail
+          for part in "" .standalone .cargoArtifacts; do
+            path=$(nix eval --raw ".#packages.$SYSTEM.safix-release-archive$part.outPath")
+            built=$(nix path-info --json "$path" 2>/dev/null \
+              | jq -r '[.. | objects | select(has("ultimate")) | .ultimate][0]')
+            if [ "$built" != true ]; then
+              echo "::error::$path was substituted, not built on this runner"
+              exit 1
+            fi
+            echo "built here: $path"
+          done
 
       # The flake checks above ran in the build sandbox. This repeats what a
       # user's machine sees, on a runner with no store path on its loader's
@@ -197,20 +235,121 @@ jobs:
           (cd "$scratch" && find . -type f | sort)
           echo "$stem.tar.gz: $reported"
 
+      # What `compare` reads: this build's archive, its digest, and the runner
+      # image that made it, as the image reports itself.
+      - name: record this build
+        run: |
+          set -euo pipefail
+          mkdir upload
+          cp archive/*.tar.gz upload/
+          digest=$(cd upload && shasum -a 256 -- *.tar.gz | cut -d ' ' -f 1)
+          printf '%s\t%s\t%s\t%s\n' "$TARGET" "$RUNNER_LABEL" \
+            "${ImageOS:-unknown}-${ImageVersion:-unknown}" "$digest" > upload/build.tsv
+          cat upload/build.tsv
+
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: safix-${{ matrix.target }}
-          path: archive/*.tar.gz
+          name: build-${{ matrix.target }}-${{ matrix.runner }}
+          path: upload/
+          if-no-files-found: error
+          retention-days: 14
+
+  # Compares the two builds of each target and fails the run unless every
+  # pair agrees, so a branch's dry run goes red and a tag publishes nothing.
+  # On a mismatch both archives of that target are uploaded together for
+  # diffoscope. Read-only, and on success it hands `publish` one archive per
+  # target with the record of what was compared.
+  compare:
+    name: two builds of each target agree
+    needs:
+      - build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: build-*
+          path: builds
+
+      - name: compare the two builds of each target
+        id: compare
+        run: |
+          set -euo pipefail
+          mkdir -p release mismatch
+          mismatched=false
+          {
+            echo "# Each target of this release was built twice, by two GitHub-hosted runners of"
+            echo "# different images, each compiling safix itself. Columns: verdict, target,"
+            echo "# then runner label, image and SHA-256 of each build."
+          } > release/REPRODUCIBILITY
+          {
+            echo "### Two builds per target"
+            echo
+            echo "| Verdict | Target | First build | Second build |"
+            echo "| --- | --- | --- | --- |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          for target in x86_64-unknown-linux-musl aarch64-unknown-linux-musl aarch64-apple-darwin; do
+            mapfile -t records < <(cat builds/build-"$target"-*/build.tsv | sort -t $'\t' -k2,2)
+            if [ "${#records[@]}" != 2 ]; then
+              echo "::error::expected two builds of $target, found ${#records[@]}"
+              exit 1
+            fi
+            IFS=$'\t' read -r _ runner_a image_a digest_a <<< "${records[0]}"
+            IFS=$'\t' read -r _ runner_b image_b digest_b <<< "${records[1]}"
+            if [ "$digest_a" = "$digest_b" ]; then
+              verdict=REPRODUCED
+              cp builds/build-"$target"-"$runner_a"/*.tar.gz release/
+            else
+              verdict=DIFFERS
+              mismatched=true
+              for runner in "$runner_a" "$runner_b"; do
+                mkdir -p "mismatch/$target/$runner"
+                cp builds/build-"$target"-"$runner"/*.tar.gz "mismatch/$target/$runner/"
+              done
+              echo "::error::the two builds of $target differ: $runner_a $digest_a, $runner_b $digest_b"
+            fi
+            printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$verdict" "$target" \
+              "$runner_a" "$image_a" "$digest_a" "$runner_b" "$image_b" "$digest_b" \
+              >> release/REPRODUCIBILITY
+            printf '| %s | %s | %s %s %s | %s %s %s |\n' "$verdict" "$target" \
+              "$runner_a" "$image_a" "$digest_a" "$runner_b" "$image_b" "$digest_b" \
+              >> "$GITHUB_STEP_SUMMARY"
+            echo "$verdict $target $runner_a $digest_a $runner_b $digest_b"
+          done
+          echo "mismatched=$mismatched" >> "$GITHUB_OUTPUT"
+
+      - name: keep both archives of every target that differs
+        if: steps.compare.outputs.mismatched == 'true'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: mismatch
+          path: mismatch/
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: a target whose builds differ is not released
+        if: steps.compare.outputs.mismatched == 'true'
+        run: |
+          echo "::error::at least one target's two builds differ; see the table in the job summary and the 'mismatch' artefact"
+          exit 1
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: release
+          path: release/
           if-no-files-found: error
           retention-days: 14
 
   # The only job that can write, and it runs no code from the repository: it
-  # has no checkout, only the archives the build jobs uploaded and `gh`.
+  # has no checkout, only what `compare` handed on and `gh`.
   publish:
     name: publish
     needs:
       - gate
       - build
+      - compare
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -225,26 +364,28 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: safix-*
+          name: release
           path: dist
-          merge-multiple: true
 
-      - name: one archive per target, each named for the tag
+      - name: one archive per target, each named for the tag, and the comparison record
         run: |
           set -euo pipefail
           version="${TAG#v}"
           for target in x86_64-unknown-linux-musl aarch64-unknown-linux-musl aarch64-apple-darwin; do
             [ -f "dist/safix-$version-$target.tar.gz" ] \
               || { echo "::error::no archive for $target at version $version"; exit 1; }
+            grep -q "^REPRODUCED"$'\t'"$target"$'\t' dist/REPRODUCIBILITY \
+              || { echo "::error::REPRODUCIBILITY does not record $target as reproduced"; exit 1; }
           done
           count=$(find dist -type f | wc -l | tr -d ' ')
-          [ "$count" = 3 ] || { echo "::error::expected three archives, found $count"; exit 1; }
-          (cd dist && sha256sum -- *.tar.gz > SHA256SUMS && cat SHA256SUMS)
+          [ "$count" = 4 ] || { echo "::error::expected three archives and REPRODUCIBILITY, found $count files"; exit 1; }
+          (cd dist && sha256sum -- *.tar.gz REPRODUCIBILITY > SHA256SUMS && cat SHA256SUMS REPRODUCIBILITY)
 
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: |
             dist/*.tar.gz
+            dist/REPRODUCIBILITY
             dist/SHA256SUMS
 
       - name: create the release, or add to the one that exists

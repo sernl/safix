@@ -337,7 +337,7 @@ fn an_interrupt_abandons_a_slow_completion() {
         completion::script(
             &project.directory.join("nix"),
             &format!(
-                "#!/bin/sh\necho $$ > '{}'\nexec sleep 30\n",
+                "#!/bin/sh\necho $$ > '{}'\nexec sleep 300\n",
                 project.directory.join("stub.pid").display()
             ),
         )

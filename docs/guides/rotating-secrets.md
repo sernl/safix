@@ -185,6 +185,8 @@ The timer is off by default and independent of `safix.enable`: this is the works
 `repository` is the mutable working tree the unit runs in, as an absolute path in a string rather than a nix path, so the repository is not copied into the nix store.
 `onCalendar` is taken as systemd takes it, and the timer is persistent, so a machine that was asleep at the hour catches up on its next boot.
 
+Without home-manager, on a machine that is not NixOS, any scheduler that runs `safix rotate --due --yes` in the repository does the same job; the identity rule below applies to it too.
+
 The identity in `environment` must decrypt without a prompt and without a card.
 A unit has no terminal and no pinentry, so a rotation needing either fails the unit with the underlying refusal rather than hanging, and leaves the repository uncommitted.
 Put a key file's path here, never a value: this attribute set is rendered into the world-readable nix store.

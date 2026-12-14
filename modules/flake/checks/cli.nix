@@ -1260,6 +1260,13 @@
           mode "safix-onepassword-run-refusals" "onepassword_path"
             "the_refusals_each_have_their_own_code_and_leave_both_sides_alone";
 
+        # An item that exists and holds no value under a pulling mode is its own
+        # refusal, naming the item and the remedy of giving it a value rather
+        # than the absent item's remedy of creating it.
+        checks.safix-onepassword-item-empty =
+          mode "safix-onepassword-item-empty" "onepassword_path"
+            "a_pulling_mapping_over_an_item_with_no_value_is_refused_as_empty";
+
         # A failure against the service on one mapping refuses that mapping and
         # does not end the run: all three appear in the report, the first and
         # third converged, and the run exits non-zero.
@@ -1352,6 +1359,12 @@
         checks.safix-bitwarden-absent =
           mode "safix-bitwarden-absent" "bitwarden"
             "an_absent_item_is_created_by_a_pushing_mode_and_refused_by_a_pulling_one";
+
+        # An item at the address that holds no value is refused apart from an
+        # absent one, with the remedy of giving it a value, and is not written.
+        checks.safix-bitwarden-item-empty =
+          mode "safix-bitwarden-item-empty" "bitwarden"
+            "an_item_with_no_value_is_refused_by_a_pulling_mode_as_empty";
 
         # No payload is ever a positional argument, on a create or on an edit:
         # every write's payload is on standard input and no argument is base64 of

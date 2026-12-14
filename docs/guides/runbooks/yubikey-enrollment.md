@@ -109,7 +109,7 @@ A stop means: record what you saw, do not run the next step, and back out as the
 ### 1. Open the working shell
 
 ```console
-$ nix shell github:sernl/safix/v0.5.3#safix --inputs-from github:sernl/safix/v0.5.3 nixpkgs#age-plugin-yubikey nixpkgs#yubikey-manager
+$ nix shell github:sernl/safix/v0.6.0#safix --inputs-from github:sernl/safix/v0.6.0 nixpkgs#age-plugin-yubikey nixpkgs#yubikey-manager
 $ export RUNBOOK="$HOME/safix-runbook-card"
 $ export SAFIX_AGE_KEY_FILE="$RUNBOOK/identity/keys.txt"
 $ export SOPS_AGE_KEY_FILE="$SAFIX_AGE_KEY_FILE"
@@ -175,7 +175,7 @@ It declares no hooks: a flake that leaves `enrollHook` and `onboardingHook` out 
 
 ```nix
 {
-  inputs.safix.url = "github:sernl/safix/v0.5.3";
+  inputs.safix.url = "github:sernl/safix/v0.6.0";
 
   outputs =
     { safix, ... }:

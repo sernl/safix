@@ -999,6 +999,7 @@ pub(crate) fn selected<'a>(declared: &'a Pass, only: &[String]) -> Result<Vec<&'
             .named(id)
             .ok_or_else(|| Error::UnknownSyncMapping {
                 mapping: id.clone(),
+                option: "flake.safix.pass.mappings",
                 declared: declared.declared(),
             })?;
         mappings.push(mapping);

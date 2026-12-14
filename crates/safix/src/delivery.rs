@@ -227,7 +227,7 @@ pub(crate) fn env_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     deliver::format::write(
         format,
         &delivery,
-        &mut std::io::stdout().lock(),
+        &mut crate::output::Stdout,
         runner.as_deref(),
     )?;
     Ok(ExitCode::SUCCESS)

@@ -18,11 +18,50 @@ A change to it is a breaking change whether or not any rust changed.
 
 ## [Unreleased]
 
+## [0.6.0] — 2026-12-15
+
+These changes bound every write the secretspec endpoint makes by its request's deadline, end a run cleanly when its output is closed, refuse a vault reached through a link, and give each way of using safix a sample of its own.
+`Cargo.toml` reads `0.6.0`.
+
+**Breaking** (`safix-core`): `provider::serve` takes an output implementing `AsFd` in place of `Write`, because the endpoint waits on it with `poll`.
+`Error::UnknownSyncMapping` gains the field `option`, the option the target's mappings are declared under, and `Error::CompositionUnresolved`'s field `reference` becomes `problem`, which states the cause.
+`Code`, which is exhaustive, gains `OnePasswordItemEmpty` and `BitwardenItemEmpty`, and `Error` gains the matching variants.
+**Breaking** (command): a `SAFIX_VAULT_ROOT` that reaches the vault through a symbolic link, as `/tmp/...` and `/var/...` do on macOS, is refused by every verb with `safix::storage_path_unwalkable`, which names the link and the path it resolves to and says to set `SAFIX_VAULT_ROOT` to that path; a `SAFIX_VAULT_ROOT` with no link in it is used in its canonical form.
+**Breaking** (command): bare `safix provider` refuses with `safix::provider_on_terminal` when its standard output is a terminal, as it already did for its standard input.
+**Breaking** (command): a run whose write to standard output or standard error fails stops at that write, sweeps its scratch files and exits 141 when the reader closed the pipe, or 1 for any other failure.
+Before, `safix list | head -1` ended in a panic with status 101 once `head` had exited, and a `--json` document or a progress line that could not be written was ignored, so the run went on changing the repository.
+
+### Added
+
+- Samples under `examples/` for NixOS (`nixos`), NixOS with the dendritic pattern (`nixos-dendritic`), home-manager (`home-manager`), nix-darwin (`nix-darwin`) and a machine without Nix (`without-nix`).
+  `safix-examples-audiences` evaluates each NixOS host and home profile down to its build derivation, `safix-example-without-nix` runs the documented command sequence against the built command, and `safix-example-walk-nixos`, `safix-example-walk-nixos-dendritic`, `safix-example-walk-home-manager` and `safix-example-walk-nix-darwin` run each flake sample's documented commands on a fresh copy.
+- The README is rewritten around those samples, giving the shortest path for each way of using safix and linking its sample and its guide.
+  `examples/quickstart` is renamed `examples/services`, the sample the templates and services guide quotes.
+- The Mac runbook gains a stage that observes `safix.installer.timeout` stopping an installation during activation and in the launchd job.
+- The release workflow builds every archive twice, in two jobs on GitHub-hosted runners of different images, neither reading the project's binary cache nor writing any cache, and each failing unless it compiled the dependency build, the command and the archive itself.
+  It compares the two SHA-256 digests of each target and fails on any difference, so a dry run goes red and a tag publishes nothing; a release attaches `REPRODUCIBILITY`, the record of each comparison, which `SHA256SUMS` lists and the attestation covers.
+
+### Changed
+
+- The reference pages are corrected against the code: the `check` reference lists every finding code, the environment reference documents `SOPS_AGE_KEY` and the `SAFIX_X509_*` variables a typed `x509_identity` generator sets, and refusal rows that did not match their refusals are rewritten.
+- Every leg of the check workflow builds the integration suite first; where it fails, the leg leaves it and every check built from it out, builds the rest, and fails the job once.
+- The interrupt tests hold the window they signal in open until the signal has landed, so a slow machine cannot let the run past it.
+- A unit test holds an access-log batch that crosses a rotation to one flush per log generation it touches.
+
 ### Fixed
 
-- The 0.5.3 entry and the secretspec guide said the secretspec provider never sends a value at or after a request's deadline.
-  What the provider does is narrower: it never starts sending one then, and a write that began before the deadline can complete after it if the requester is slow to read.
-  The guide and the `secretspec-provider` specification now say so.
+- The 0.5.3 entry said the secretspec provider never sends a value at or after a request's deadline; then it only never started sending one, and a write begun before the deadline could finish after it.
+  It now waits for a reader in `poll` and never past the deadline: a frame holding a value that the reader has taken none of by then is answered `deadline_exceeded`, and one it has taken part of is stopped, wiped, and ends the session.
+  The bytes written before the deadline stay in the pipe without their line ending, and secretspec refuses a truncated frame, so no response holding a value is delivered after the deadline.
+- A response holding no value, such as a refusal, waits at most five seconds for its reader, and one not taken whole by then ends the session.
+- The endpoint leaves its output's non-blocking flag as it found it: it turns the flag on only when it was off, and off again when it stops serving, by return, error or a signal the command catches.
+- A pulling 1Password or Bitwarden mapping whose item exists but holds no value is refused with `safix::onepassword_item_empty` or `safix::bitwarden_item_empty`, naming the item and the mode that makes the vault the value's source.
+- A composed value that cannot be built names its cause: a template that does not parse, references that form a cycle, a reference no entry of the profile is delivered as, or a reference that holds no value.
+- `safix::unknown_sync_mapping` names the option the target's own mappings are declared under, where it named the keepassxc option for every target.
+- `sync -h`, `audit -h`, and the refusals of a reserved target name and of a mapping name given without a target, name all five targets: clan, keepassxc, pass, bitwarden and 1password; the refusal of `--direction` off the clan target no longer speaks of keepassxc alone.
+- The help names `safix rotation` beside `safix enroll` and `safix group` among the verbs delegation governs, and `edit`'s usage shows the entry name as optional.
+- After a commit to the vault, safix tells the operator to run `nix flake update <input>`, the form Nix 2.19 and later accept, in place of `nix flake lock --update-input`.
+- An empty `SAFIX_VAULT_ROOT` counts as unset.
 
 ## [0.5.3] — 2026-12-14
 

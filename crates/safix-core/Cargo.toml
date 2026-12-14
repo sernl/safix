@@ -37,8 +37,10 @@ tokio = { workspace = true, features = ["rt-multi-thread", "process", "sync"] }
 # `statfs`, which is how the staging root asks the kernel whether a mount is
 # memory-backed rather than inferring it from the path's name. A safe wrapper
 # over what would otherwise be `unsafe` in a crate that forbids it; nothing here
-# opens a terminal or catches a signal, which stay the command's.
-rustix.workspace = true
+# opens a terminal or catches a signal, which stay the command's. `event` is
+# `poll`, which the secretspec endpoint waits on so a write to a reader that
+# stopped reading ends at the request's deadline.
+rustix = { workspace = true, features = ["event"] }
 # The one regular expression this runtime evaluates, and it is not one of ours:
 # `adduser` holds a name to the alphabet `flake.safix.lib.nameRegex` publishes,
 # so the pattern arrives from the nix half and has to be compiled rather than

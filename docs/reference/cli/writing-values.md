@@ -69,7 +69,7 @@ A value is stored exactly as typed, on one line, with no trailing newline added.
 When standard input is not a terminal, the value is read from it whole and stored exactly as sent: `printf '%s' "$TOKEN" | safix set alice grafana-token` stores no newline, and `echo` would store one.
 The piped form has no confirmation, because the second prompt exists to catch a value mistyped without echo.
 An empty pipe is refused as an empty prompt is.
-A multi-line value is written with `sops <file>`, or minted by a generator.
+A multi-line value is piped in, written with [`safix edit`](#edit), or minted by a generator.
 
 `--missing` asks, in entry-name order, for every entry the person holds in the selected profile that is required, holds no value and has no generator.
 It prints the file and key before each prompt and commits each value as the plain form does.

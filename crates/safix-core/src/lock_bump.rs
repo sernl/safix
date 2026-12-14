@@ -14,7 +14,7 @@ use crate::workspace::canonicalized;
 
 /// The disclosure printed after a vault-root commit lands: the requirement
 /// that no consuming build sees the change until the lock is updated, and the
-/// exact `nix flake lock --update-input` line when the declaring flake's lock
+/// exact `nix flake update <name>` line when the declaring flake's lock
 /// file settles on exactly one matching input.
 ///
 /// Total, by construction: [`Nix::flake_metadata`] and [`Nix::nar_hash`] both
@@ -72,7 +72,7 @@ fn message(input: Option<&str>) -> String {
     let requirement = "\nThis change is not visible to any consuming build until the declaring flake's lock entry for the vault is updated.\n";
     match input {
         Some(name) => {
-            format!("{requirement}Run `nix flake lock --update-input {name}` to update it.\n")
+            format!("{requirement}Run `nix flake update {name}` to update it.\n")
         }
         None => requirement.to_owned(),
     }
@@ -98,7 +98,7 @@ mod tests {
         .expect("this shape parses");
         assert_eq!(metadata.nodes().count(), 0);
         assert!(message(None).contains("lock entry for the vault is updated"));
-        assert!(!message(None).contains("--update-input"));
+        assert!(!message(None).contains("nix flake update"));
     }
 
     /// The specific message names the exact remedy; the general one does
@@ -106,8 +106,8 @@ mod tests {
     /// input name cannot be determined".
     #[test]
     fn the_specific_message_names_the_remedy_the_general_one_omits() {
-        assert!(message(Some("vault")).contains("nix flake lock --update-input vault"));
-        assert!(!message(None).contains("--update-input"));
+        assert!(message(Some("vault")).contains("nix flake update vault"));
+        assert!(!message(None).contains("nix flake update"));
     }
 
     /// `single_match` is the primitive both matching passes share: zero or

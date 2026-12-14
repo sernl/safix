@@ -156,12 +156,12 @@ declaration and unset SAFIX_VAULT_ROOT yourself once it finishes.
 pub const AUDIT: &str = "\
 safix audit [clan|keepassxc|pass|bitwarden|1password] [<mapping>...] [--direction <value>] [--json]
 
-Compare declared mappings and change nothing. With no target it compares both
-clan and keepassxc; naming one narrows to that target's own mappings, and
-mapping names after it narrow further, to as many as are named \u{2014} with none
-named it acts on every mapping of the target chosen. --direction narrows the
-clan target to mappings declared with that value; it is refused on
-keepassxc, whose mappings declare a mode instead of a direction.
+Compare declared mappings and change nothing. With no target it compares every
+mapping of all five targets; naming one narrows to that target's own mappings,
+and mapping names after it narrow further, to as many as are named \u{2014} with
+none named it acts on every mapping of the target chosen. --direction narrows
+the clan target to mappings declared with that value; it is refused on the
+other four, whose mappings declare a mode instead of a direction.
 
 --json prints the report as one audit/1 document on standard output instead:
 each mapping's outcome word, whether it fails, and the names of diverged fields,
@@ -259,7 +259,7 @@ pub const SYNC: &str = "\
 safix sync [clan|keepassxc|pass|bitwarden|1password] [<mapping>...] [--direction <value>] [--json]
 
 Converge declared relationships. With no target it converges every mapping
-on both clan and keepassxc, each in its own declared direction or mode;
+of all five targets, each in its own declared direction or mode;
 naming one target narrows to its own mappings, and mapping names after it
 narrow further, to as many as are named \u{2014} with none named it acts on every
 mapping of the target chosen. There is no all target: the bare form is the
@@ -1020,7 +1020,7 @@ pub const KEYGEN: &str = "\
 safix keygen [--for-someone-else] [<user>]
 safix keygen --show
 safix keygen --kind age [--hybrid]
-safix keygen --kind pgp --uid <identity> [--expires 2y]
+safix keygen --kind pgp --uid <identity> [--expires <2y>]
 
 Mint an age identity and append it to ${XDG_CONFIG_HOME:-$HOME/.config}/sops/age/keys.txt,
 then print the public half and what to do with it. The private half is never
@@ -1703,10 +1703,10 @@ with policy and is explicitly not revocation.
 \u{2500}\u{2500} who may scaffold for whom \u{2500}\u{2500}
 `flake.safix.organizations.<o>.managers` names the people who scaffold for an
 organization, and a person's own `flake.safix.users.<u>.managedBy` consents to
-that. Where both are declared, `safix enroll` and `safix group` accept those
-managers and refuse anybody else, judged against the identity the resulting
-commit will carry — there is no flag naming somebody else, because a scaffold and
-its attribution must not be able to disagree.
+that. Where both are declared, `safix enroll`, `safix group` and `safix rotation`
+accept those managers and refuse anybody else, judged against the identity the
+resulting commit will carry — there is no flag naming somebody else, because a
+scaffold and its attribution must not be able to disagree.
 
 Those refusals bind the cooperative path and are not authorization. The tree is
 the authorization: anyone who can commit can edit these declarations by hand,

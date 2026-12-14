@@ -531,7 +531,7 @@ in
         not otherwise have: a commit the command-line runtime makes at the
         vault's own working tree is invisible to every consuming build
         until the declaring flake's lock entry for that input is updated
-        with `nix flake lock --update-input <name>`, and the runtime
+        with `nix flake update <name>`, and the runtime
         discloses that requirement, naming the input when it can, after
         every such commit.
       '';

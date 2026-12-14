@@ -1,4 +1,4 @@
-# Holds every nix block of one document against the example file it names.
+# Holds the code blocks of one document against the example files they name.
 #
 # ── what a block has to carry ──
 # A fenced block whose info string starts with `nix` must name its source as
@@ -6,6 +6,13 @@
 # An untitled nix block fails, naming the document line it opens on: a snippet
 # nothing resolves is a snippet nothing evaluated, which is the state this
 # check exists to make impossible.
+#
+# A `console`, `toml` or `sh` block is held the same way when it carries a
+# title, and is left alone when it does not. A titled `console` block is a
+# command sequence with its output: its `$ ` lines, with the prompt removed,
+# must be the named region line for line, and every other line is output the
+# document shows and the check does not compare. A `toml` or `sh` block is
+# compared whole, as a nix block is.
 #
 # ── how a region is resolved ──
 # A region is the lines strictly between `# --8<-- [start:<region>]` and
@@ -47,13 +54,13 @@ pkgs.runCommand "safix-${name}"
     mkdir -p blocks
     : > index
 
-    # Split the document into one file per nix block. A fence in any
-    # other language is skipped whole, so its closing fence is never
-    # read as an opening one.
+    # Split the document into one file per block of a held language. A
+    # fence in any other language is skipped whole, so its closing fence
+    # is never read as an opening one.
     awk '
       /^```/ {
         info = substr($0, 4)
-        if (info ~ /^nix/) {
+        if (info ~ /^(nix|console|toml|sh)/) {
           n++
           out = sprintf("blocks/%03d.body", n)
           printf "" > out
@@ -73,7 +80,7 @@ pkgs.runCommand "safix-${name}"
     ' "$document"
 
     if [ ! -s index ]; then
-      echo "${name}: ${documentName} has no nix block at all; the extractor read nothing."
+      echo "${name}: ${documentName} has no nix, console, toml or sh block at all; the extractor read nothing."
       exit 1
     fi
 
@@ -96,11 +103,19 @@ pkgs.runCommand "safix-${name}"
     while IFS="$(printf '\t')" read -r num lineno info; do
       body="blocks/$num.body"
       title=$(printf '%s\n' "$info" | sed -n 's/.*title="\([^"]*\)".*/\1/p')
+      kind=''${info%%[ \{]*}
 
       if [ -z "$title" ]; then
-        echo "${documentName}:$lineno: nix block carries no title=\"${examplesName}/<path>\"."
-        status=1
+        if [ "$kind" = nix ]; then
+          echo "${documentName}:$lineno: nix block carries no title=\"${examplesName}/<path>\"."
+          status=1
+        fi
         continue
+      fi
+
+      if [ "$kind" = console ]; then
+        sed -n 's/^\$ //p' "$body" > "$body.commands"
+        body="$body.commands"
       fi
 
       case "$title" in
@@ -146,7 +161,7 @@ pkgs.runCommand "safix-${name}"
 
     if [ "$status" -ne 0 ]; then
       echo ""
-      echo "${name}: a ${documentName} nix block and the example it names disagree."
+      echo "${name}: a ${documentName} block and the example it names disagree."
       echo "Copy the example file's region into the block, or fix the example and rerun."
       exit 1
     fi

@@ -4,6 +4,7 @@
 
 This page describes `safix.toml`, the file a project with no nix declares its users and secrets in.
 It lists every table and field, what each refuses, and where it differs from secretspec's `secretspec.toml`, whose declaration vocabulary it accepts.
+A project that uses one on a machine without nix is indexed in [examples](../../examples/README.md).
 
 ## Where safix finds it
 
@@ -145,7 +146,7 @@ Every other value stays encrypted to the audience its custody names.
 
 ## Tools
 
-A run under a declaration file finds `sops`, `age`, `git` and `gpg` on `PATH` unless `SAFIX_SOPS` and `SAFIX_AGE` name them, and `safix check` notes a tool found that way.
+A run under a declaration file finds `sops`, `age`, `git` and `gpg` on `PATH` unless `SAFIX_SOPS`, `SAFIX_AGE`, `SAFIX_GIT` and `SAFIX_GPG` name them, and `safix check` notes `sops` or `age` found that way.
 The versions the flake's own package pins are the floor this release is tested against: sops 3.13.3, age 1.3.2, git 2.56.0 and GnuPG 2.4.9.
 
 ## Worked example

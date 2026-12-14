@@ -539,7 +539,8 @@ fn a_killed_runs_root_is_swept_by_the_next() {
     let mut safix = started(
         &fixture,
         &staged(&["--only", "tls_key"]),
-        "echo ready; sleep 30",
+        // Five minutes: the test kills it, so this is only a bound.
+        "echo ready; sleep 300",
     );
     let children = harness::descendants(safix.id());
     signal(safix.id(), "KILL");

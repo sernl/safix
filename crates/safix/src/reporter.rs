@@ -172,7 +172,7 @@ pub fn render_plain(message: &dyn Display) -> String {
 
 /// Write a refusal in the shell runtime's shape.
 pub fn report_plain(message: &dyn Display) {
-    eprint!("{}", render_plain(message));
+    crate::output::err!("{}", render_plain(message));
 }
 
 /// A refusal rendered graphically: the diagnostic code, the message, and the
@@ -208,7 +208,7 @@ pub fn render_graphical(refusal: &Refusal) -> String {
 
 /// Write a refusal graphically.
 pub fn report_graphical(refusal: &Refusal) {
-    eprint!("{}", render_graphical(refusal));
+    crate::output::err!("{}", render_graphical(refusal));
 }
 
 /// Write a refusal in whichever shape the environment selected.
@@ -218,7 +218,7 @@ pub fn report_graphical(refusal: &Refusal) {
 /// one line, in either shape.
 pub fn report(refusal: &Refusal) {
     if let Refusal::Runtime(Error::SelectionCancelled) = refusal {
-        eprintln!("{}", Error::SelectionCancelled.code());
+        crate::output::errln!("{}", Error::SelectionCancelled.code());
     } else if plain_selected() {
         report_plain(refusal);
     } else {

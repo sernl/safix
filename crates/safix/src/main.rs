@@ -1,4 +1,7 @@
 #![forbid(unsafe_code)]
+// Every write to either stream goes through `output`, which ends the run
+// cleanly when the stream is gone; the `print!` family panics instead.
+#![deny(clippy::print_stdout, clippy::print_stderr)]
 
 //! The safix command.
 //!
@@ -46,6 +49,7 @@ mod delivery;
 mod grammar;
 mod json;
 mod onboarding;
+mod output;
 mod picker;
 mod prompt;
 mod render;
@@ -78,11 +82,11 @@ struct Terminal;
 
 impl Progress for Terminal {
     fn write(&self, text: &str) {
-        eprint!("{text}");
+        crate::output::err!("{text}");
     }
 
     fn write_output(&self, bytes: &[u8]) {
-        let mut out = std::io::stdout().lock();
+        let mut out = output::Stdout;
         let _ = out.write_all(bytes);
         let _ = out.flush();
     }
@@ -359,12 +363,12 @@ fn run(arguments: &[String]) -> Result<ExitCode, Refusal> {
     let _ = PROFILE.set(profile);
 
     let Some((subcommand, rest)) = arguments.split_first() else {
-        eprint!("{}", usage::SCAFFOLD);
+        crate::output::err!("{}", usage::SCAFFOLD);
         return Ok(ExitCode::from(1));
     };
 
     if let Some(text) = help_requested(subcommand, rest) {
-        eprint!("{text}");
+        crate::output::err!("{text}");
         return Ok(ExitCode::SUCCESS);
     }
 
@@ -373,11 +377,11 @@ fn run(arguments: &[String]) -> Result<ExitCode, Refusal> {
             || word == grammar::HELP.spelling
             || word == "help" =>
         {
-            eprint!("{}", usage::SCAFFOLD);
+            crate::output::err!("{}", usage::SCAFFOLD);
             return Ok(ExitCode::SUCCESS);
         }
         word if word == grammar::VERSION.spelling => {
-            println!("{} {}", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"));
+            crate::output::outln!("{} {}", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"));
             return Ok(ExitCode::SUCCESS);
         }
         _ => {}
@@ -557,9 +561,9 @@ fn list(arguments: &[String]) -> Result<ExitCode, Refusal> {
             safix_core::stamps::now(),
         ));
     } else if held.is_empty() {
-        println!("{} holds no secret.", workspace.declared().user(&user));
+        crate::output::outln!("{} holds no secret.", workspace.declared().user(&user));
     } else {
-        print!("{}", table::aligned(&render::listing(held, stamps)));
+        crate::output::out!("{}", table::aligned(&render::listing(held, stamps)));
     }
     Ok(ExitCode::SUCCESS)
 }
@@ -570,9 +574,9 @@ fn list(arguments: &[String]) -> Result<ExitCode, Refusal> {
 /// `nix` and no identity.
 fn schema_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     match arguments {
-        [] => print!("{}", json::schemas::listing()),
+        [] => crate::output::out!("{}", json::schemas::listing()),
         [name] => match json::schemas::named(name) {
-            Some(bytes) => print!("{bytes}"),
+            Some(bytes) => crate::output::out!("{bytes}"),
             None => return Err(Refusal::UnknownSchema { name: name.clone() }),
         },
         _ => {
@@ -645,7 +649,7 @@ fn get(arguments: &[String]) -> Result<ExitCode, Refusal> {
         None,
     )?;
     let decrypted = workspace.sops().decrypt_key(&path, &placement.key)?;
-    let mut stdout = std::io::stdout().lock();
+    let mut stdout = output::Stdout;
     decrypted
         .value
         .write_to(&mut stdout)
@@ -790,7 +794,7 @@ fn view_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
             .write_to(&mut out)
             .and_then(|()| out.flush())
     } else {
-        let mut stdout = std::io::stdout().lock();
+        let mut stdout = output::Stdout;
         decrypted
             .value
             .write_to(&mut stdout)
@@ -1009,11 +1013,11 @@ fn check_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
                 entries,
             ));
         } else {
-            eprint!("{}", render::report(&findings, &workspace.declared()));
-            eprint!("{}", render::explanation(&entries));
+            crate::output::err!("{}", render::report(&findings, &workspace.declared()));
+            crate::output::err!("{}", render::explanation(&entries));
         }
     } else {
-        eprint!("{}", render::report(&findings, &workspace.declared()));
+        crate::output::err!("{}", render::report(&findings, &workspace.declared()));
     }
     Ok(if findings.iter().any(check::Finding::fails) {
         ExitCode::from(1)
@@ -1198,7 +1202,7 @@ fn audit_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     if json::requested() {
         json::emit(&json::audit::Document::new(&report));
     } else {
-        eprint!("{}", render::audit(&report));
+        crate::output::err!("{}", render::audit(&report));
     }
 
     Ok(if report.is_clean() {
@@ -1270,7 +1274,7 @@ fn sync_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     if json::requested() {
         json::emit(&document.finish(!refused));
     } else {
-        eprint!("{out}");
+        crate::output::err!("{out}");
     }
     Ok(if refused {
         ExitCode::from(1)
@@ -1690,7 +1694,7 @@ fn rotate_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
         if json::requested() {
             json::emit(&json::rotate::Document::new(&plan));
         } else {
-            eprint!("{}", json::rotate::prose(&plan));
+            crate::output::err!("{}", json::rotate::prose(&plan));
         }
         return Ok(ExitCode::SUCCESS);
     }
@@ -1844,7 +1848,7 @@ fn completions_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     let script = complete::script(shell).ok_or(Refusal::Usage {
         form: grammar::COMPLETIONS.form,
     })?;
-    print!("{script}");
+    crate::output::out!("{script}");
     Ok(ExitCode::SUCCESS)
 }
 
@@ -1854,7 +1858,7 @@ fn provider_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     use safix_core::provider::{claim, roots};
     match arguments {
         [] => {
-            if std::io::stdin().is_terminal() {
+            if std::io::stdin().is_terminal() || std::io::stdout().is_terminal() {
                 return Err(Error::ProviderOnTerminal.into());
             }
             // Nothing reaches standard error from here on, including what a
@@ -1863,7 +1867,12 @@ fn provider_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
             if let Ok(null) = std::fs::OpenOptions::new().write(true).open("/dev/null") {
                 let _ = rustix::stdio::dup2_stderr(&null);
             }
-            let _ = safix_core::provider::serve(std::io::stdin(), std::io::stdout().lock());
+            abort::note_blocking_stdout();
+            if let Err(cause) =
+                safix_core::provider::serve(std::io::stdin(), std::io::stdout().lock())
+            {
+                crate::output::ended(&cause);
+            }
             Ok(ExitCode::SUCCESS)
         }
         [word] if word == "register" => {
@@ -2196,6 +2205,29 @@ mod tests {
     fn table_form_and_help_agree() {
         for verb in VERBS {
             let entry = verb.grammar;
+            // Each alternative of the usage form, which a `safix::usage`
+            // refusal prints, is spelled word for word in the help's synopsis,
+            // the block before its first blank line, however that block wraps.
+            let synopsis = verb
+                .help
+                .split("\n\n")
+                .next()
+                .unwrap_or_default()
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ");
+            for alternative in entry
+                .form
+                .split(" | ")
+                .filter(|piece| piece.split(' ').next() == Some(entry.name))
+            {
+                let spelled = alternative.split_whitespace().collect::<Vec<_>>().join(" ");
+                assert!(
+                    format!("{synopsis} ").contains(&format!("safix {spelled} ")),
+                    "the usage form of `{}` gives `safix {spelled}` and its help's synopsis does not",
+                    entry.name
+                );
+            }
             assert!(
                 usage::SCAFFOLD
                     .lines()

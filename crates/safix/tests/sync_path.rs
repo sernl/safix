@@ -459,7 +459,7 @@ fn the_refusals_each_have_their_own_code_and_leave_both_sides_alone() {
     let empty = fixture
         .run_sync(&["sync"], UNLOCK, &extra)
         .expect_refusal("neither side holds anything");
-    empty.says("mirrors push-me for alice into the database");
+    empty.says("mirrors push-me for alice into the other store");
     empty.says("holds no entry at 'safix/alice/pulled'");
     empty.says("safix set alice push-me");
 

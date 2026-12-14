@@ -45,12 +45,27 @@
 # host carries none of it. `safix-darwin-removal` runs shellcheck over the
 # text as a bash script, because the activation script is bash.
 #
+# ── the runbook's stand-in ──
+# The Mac runbook's timeout stage replaces `safix.installer.package` with a
+# command that sleeps at `install`, under `safix.installer.timeout = 5`. The
+# rows hold that this reaches the one script activation and the job both run,
+# bounded by the coreutils `timeout` of the closure, with the stop line, while
+# `validationPackage` stays the real package.
+#
+# ── the example the guide shows ──
+# `examples/nix-darwin/` is evaluated through a real `darwinSystem`, and
+# `safix-nix-darwin-snippets` holds every nix block of
+# `docs/guides/nix-darwin.md` byte for byte against its files.
+#
 # ── severity, each drill observed red ──
 # Moving the activation call into `postActivation` reddens the order rows;
 # dropping `RunAtLoad` reddens the daemon row; deleting the `neededForUsers`
 # refusal reddens the refusal row; deleting the identity copy's line reddens
 # the removal row; unquoting `$safixReal` in the `rmdir` reddens
-# `safix-darwin-removal` with SC2086.
+# `safix-darwin-removal` with SC2086; a bare `timeout` in `boundedInstall`
+# reddens the stand-in rows; a daemon path other than the entry's in the
+# example host reddens the example row; and a guide block that differs from
+# the example file reddens `safix-nix-darwin-snippets`.
 {
   config,
   inputs,
@@ -154,6 +169,47 @@
 
       derivedWith = extra: (evaluate extra).safix.identity.derivedHostKeys;
 
+      # The stand-in the Mac runbook's timeout stage writes, through the
+      # module's own `safix.installer.package`: the real command for every verb
+      # but `install`, which sleeps past a five-second bound.
+      realPackage = inputs.self.packages.aarch64-darwin.safix;
+      standInPackage = darwinPkgs.writeShellScriptBin "safix" ''
+        if [ "''${1:-}" = install ]; then
+          exec ${darwinPkgs.coreutils}/bin/sleep 600
+        fi
+        exec ${realPackage}/bin/safix "$@"
+      '';
+      hung = evaluate {
+        imports = [ withSecrets ];
+        safix.installer.timeout = 5;
+        safix.installer.package = standInPackage;
+      };
+      hungInstaller = plain hung.system.build.safix-installer.text;
+
+      # `examples/nix-darwin/`, the tree `docs/guides/nix-darwin.md` shows
+      # whole. Its host file is evaluated through a real `darwinSystem`, with
+      # `inputs` standing in for the flake's: `safix.lib` is `mkVault` over the
+      # example's own declarations with an empty root, so no ciphertext path is
+      # resolved, and the module is this flake's. `flake.nix` names
+      # `path:../..` and is read as text, for the reason
+      # `./examples-quickstart.nix` gives.
+      exampleRoot = ../../../examples/nix-darwin;
+      exampleFlake = builtins.readFile (exampleRoot + "/flake.nix");
+      example =
+        (inputs.nix-darwin.lib.darwinSystem {
+          specialArgs.inputs = {
+            self.safix.lib = (import ../../../lib { inherit lib; }).mkVault {
+              modules = [ (exampleRoot + "/secrets.nix") ];
+              root = "";
+            };
+            safix.darwinModules.safix = config.flake.darwinModules.safix;
+          };
+          modules = [
+            (exampleRoot + "/studio.nix")
+            { nixpkgs.pkgs = darwinPkgs; }
+          ];
+        }).config;
+
       empty = evaluate { };
       removal = plain empty.safix.removal;
       removalScript = pkgs.writeText "safix-darwin-removal.sh" ''
@@ -169,6 +225,15 @@
             shellcheck --shell=bash ${removalScript}
             touch $out
           '';
+
+      checks.safix-nix-darwin-snippets = import ./mk-snippets-check.nix pkgs {
+        name = "nix-darwin-snippets";
+        document = ../../../docs/guides/nix-darwin.md;
+        documentName = "docs/guides/nix-darwin.md";
+        examples = exampleRoot;
+        examplesName = "examples/nix-darwin";
+        description = "every nix block of the nix-darwin guide matches the example file it names";
+      };
 
       checks.safix-darwin-module = mkStructuralCheck {
         name = "safix-darwin-module";
@@ -241,6 +306,38 @@
             };
           };
 
+          # The runbook's stand-in reaches the script the activation and the
+          # job both run, under its own bound, and validation keeps the real
+          # package, so the manifest of that generation is still checked.
+          standIn = {
+            boundedAtFive = lib.hasInfix "/bin/timeout --kill-after=10 5 ${plain standInPackage}/bin/safix install " hungInstaller;
+            timeoutFromTheStore = lib.hasInfix "${plain darwinPkgs.coreutils}/bin/timeout " hungInstaller;
+            stopLine = lib.hasInfix "safix: the installation was stopped after safix.installer.timeout (5 s)" hungInstaller;
+            validationIsReal = plain hung.safix.installer.validationPackage == plain realPackage;
+            jobRunsIt =
+              plain (lib.last hung.launchd.daemons.safix-install-secrets.serviceConfig.ProgramArguments)
+              == "/bin/wait4path /nix/store && exec ${plain hung.system.build.safix-installer}";
+          };
+
+          example = {
+            secrets = lib.mapAttrs (
+              _name:
+              lib.getAttrs [
+                "path"
+                "restartUnits"
+              ]
+            ) example.safix.secrets;
+            daemonReadsTheInstalledPath = lib.hasInfix example.safix.secrets.restic-password.path (
+              plain example.launchd.daemons.restic-backup.script
+            );
+            installerDaemon = example.launchd.daemons ? safix-install-secrets;
+            refusals = failedMessages example;
+            flakeNamesBoth =
+              lib.hasInfix "./secrets.nix" exampleFlake
+              && lib.hasInfix "./studio.nix" exampleFlake
+              && lib.hasInfix "darwinConfigurations.studio" exampleFlake;
+          };
+
           refusals = refused;
 
           # Read off the fragment the installer would join rather than the
@@ -309,6 +406,25 @@
             named = [ ];
             switchedOff = [ ];
             insideSafixStore = [ ];
+          };
+
+          standIn = {
+            boundedAtFive = true;
+            timeoutFromTheStore = true;
+            stopLine = true;
+            validationIsReal = true;
+            jobRunsIt = true;
+          };
+
+          example = {
+            secrets.restic-password = {
+              path = "/run/safix/restic-password";
+              restartUnits = [ "org.nixos.restic-backup" ];
+            };
+            daemonReadsTheInstalledPath = true;
+            installerDaemon = true;
+            refusals = [ ];
+            flakeNamesBoth = true;
           };
 
           refusals = [

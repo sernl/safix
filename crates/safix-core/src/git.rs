@@ -73,7 +73,7 @@ impl Git {
     /// through a symbolic link.
     pub fn repository_root(&self) -> Result<PathBuf> {
         if let Some(root) = std::env::var_os("SAFIX_REPO_ROOT").filter(|root| !root.is_empty()) {
-            return named_root(PathBuf::from(root));
+            return named_root(PathBuf::from(root), false);
         }
         let root = self.capture(
             Path::new("."),
@@ -583,15 +583,15 @@ fn describe(arguments: &[OsString]) -> String {
         .join(" ")
 }
 
-/// The repository root `SAFIX_REPO_ROOT` names, in the canonical naming git
-/// itself would answer with, or a refusal when a component of the name is a
-/// symbolic link.
+/// A root the operator names, `SAFIX_REPO_ROOT` or, with `in_vault`,
+/// `SAFIX_VAULT_ROOT`, in the canonical naming git itself would answer with,
+/// or a refusal when a component of the name is a symbolic link.
 ///
 /// Each component of the name, made absolute against the working directory,
 /// is read with `symlink_metadata` from the filesystem root down. A name that
 /// does not resolve at all is kept as it was given, so the refusal that names
 /// it is the one a missing repository already earns.
-fn named_root(named: PathBuf) -> Result<PathBuf> {
+pub(crate) fn named_root(named: PathBuf, in_vault: bool) -> Result<PathBuf> {
     let absolute = if named.is_absolute() {
         named.clone()
     } else {
@@ -612,7 +612,7 @@ fn named_root(named: PathBuf) -> Result<PathBuf> {
                 path: named.display().to_string(),
                 at: walked.display().to_string(),
                 reason: "a symbolic link",
-                in_vault: false,
+                in_vault,
                 resolved: Some(resolved),
             });
         }

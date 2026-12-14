@@ -109,8 +109,8 @@ pub enum Finding {
     /// A raw age file whose every stanza is an SSH stanza matching, by tag, the
     /// SSH recipients its audience declares, one for one.
     ///
-    /// A note rather than a pass, and the one finding that does not fail the
-    /// run (see [`Finding::fails`]). A tag is thirty-two bits, so anybody able
+    /// A note rather than a pass, and one of the three findings that do not
+    /// fail the run (see [`Finding::fails`]). A tag is thirty-two bits, so anybody able
     /// to write the file can mint keys until one collides with a declared
     /// key's tag and substitute that stanza; the match says the file is
     /// consistent with the declaration and not that it is wrapped to it.
@@ -411,8 +411,9 @@ pub enum Finding {
 impl Finding {
     /// Whether this finding fails the run.
     ///
-    /// Every finding does except [`Finding::RecipientRosterTagMatched`], which
-    /// qualifies a run that found no drift rather than reporting any.
+    /// Every finding does except three notes: [`Finding::RecipientRosterTagMatched`],
+    /// which qualifies a run that found no drift rather than reporting any,
+    /// [`Finding::ValuelessOptional`] and [`Finding::ToolResolvedFromPath`].
     #[must_use]
     pub const fn fails(&self) -> bool {
         !matches!(

@@ -9,7 +9,7 @@ What every subcommand shares is in [Command reference](../cli.md).
 ## Targets and mapping names
 
 Both subcommands take an optional target, `clan`, `keepassxc`, `pass`, `bitwarden` or `1password`, then optional mapping names.
-With no target they act on every mapping of the `clan` and `keepassxc` targets; naming a target narrows to its mappings, and naming mappings after it narrows to those.
+With no target they act on every mapping of all five targets; naming a target narrows to its mappings, and naming mappings after it narrows to those.
 There is no `all` target.
 
 A clan mapping declares a direction: `clan-to-safix`, `safix-to-clan` or `two-way`.

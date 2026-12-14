@@ -1501,6 +1501,7 @@ pub(crate) fn selected<'a>(
     for id in only {
         let mapping = mirror.named(id).ok_or_else(|| Error::UnknownSyncMapping {
             mapping: id.clone(),
+            option: "flake.safix.onepassword.mappings",
             declared: mirror.declared(),
         })?;
         mappings.push(mapping);
@@ -1634,7 +1635,15 @@ fn decide(
         },
 
         OnePasswordMode::OnePasswordToSafix => match (ours, theirs) {
-            (_, None) => Decision::Settled(Outcome::Refused(Error::OnePasswordItemAbsent {
+            (_, None) if existing == Existing::Absent => {
+                Decision::Settled(Outcome::Refused(Error::OnePasswordItemAbsent {
+                    mapping: mapping.id.clone(),
+                    vault: mapping.onepassword.vault.clone(),
+                    item: mapping.onepassword.item.clone(),
+                    mode: mapping.mode.as_str(),
+                }))
+            }
+            (_, None) => Decision::Settled(Outcome::Refused(Error::OnePasswordItemEmpty {
                 mapping: mapping.id.clone(),
                 vault: mapping.onepassword.vault.clone(),
                 item: mapping.onepassword.item.clone(),

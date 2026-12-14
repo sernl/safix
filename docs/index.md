@@ -10,6 +10,16 @@ Start with [Your first secret](tutorials/first-secret.md) for a NixOS host, or w
 Read [The model](concepts/model.md) first if you want the vocabulary before the commands.
 [Installing without Nix](../README.md#installing-without-nix) says how to get the command and the tools it runs.
 
+## Samples
+
+Each is a complete tree under [`examples/`](../examples/README.md) that this repository evaluates or runs, and the [README](../README.md#four-ways-in) quotes them.
+
+- [`examples/nixos/`](../examples/nixos): one NixOS host in a plain flake, with one secret read by one service.
+- [`examples/nixos-dendritic/`](../examples/nixos-dendritic): the same host in a flake-parts flake where every file is a module, loaded with import-tree.
+- [`examples/home-manager/`](../examples/home-manager): a person's own secret, in a standalone home-manager profile and in one inside NixOS.
+- [`examples/without-nix/`](../examples/without-nix): the commands that take a `.env` file to `safix run`, with `safix.toml` and no Nix.
+- [`examples/nix-darwin/`](../examples/nix-darwin): one Mac, one secret and the launchd daemon reading it, walked in [nix-darwin](guides/nix-darwin.md).
+
 ## Tutorials
 
 - [Your first secret](tutorials/first-secret.md): a plain NixOS flake to a grafana reading a password you typed and a key safix minted, then the same values in home-manager.
@@ -27,7 +37,7 @@ Read [The model](concepts/model.md) first if you want the vocabulary before the 
 - [After removing access](guides/after-removing-access.md): removing a member, checking what narrowed, and rotating the value.
 - [Rotating secrets](guides/rotating-secrets.md): rotation policies, the `rotate` verb and the workstation timer.
 - [Generators](guides/generators.md): typed generators, scripts, prompts, dependencies, multi-output values, validation and the sandbox.
-- [Templates and services](guides/templates-and-services.md): templates, `restartUnits` and `reloadUnits`, and values needed before accounts exist.
+- [Templates and services](guides/templates-and-services.md): handing values to a systemd service, templates, `restartUnits` and `reloadUnits`, and values needed before accounts exist.
 - [Migrating from sops-nix and agenix](guides/migrating-from-sops-nix-and-agenix.md): a plan walked end to end, with recovery.
 - [Hardware keys](guides/hardware-keys.md): enrolling a token, uploading it, and the proof it carries.
 - [Runbooks](guides/runbooks/index.md): procedures for exercising the nix-darwin module and hardware enrollment on real hardware, with what to observe and when to stop.
@@ -35,7 +45,7 @@ Read [The model](concepts/model.md) first if you want the vocabulary before the 
 - [Identity backup](guides/identity-backup.md): minting, backing up and restoring an identity, and the independence rule.
 - [Vaults](guides/vault.md): opaque names, the two roots and the commit order.
 - [Syncing to password managers](guides/syncing-password-managers.md): clan, KeePassXC, pass, Bitwarden and 1Password, one section per target.
-- [flake-parts](guides/flake-parts.md): the flake module, the dendritic layout, and the worked example.
+- [flake-parts](guides/flake-parts.md): the flake module in a dendritic flake, built file by file from the worked example.
 
 ## Concepts
 

@@ -346,7 +346,7 @@ pub(crate) const IMPORT: Grammar = Grammar {
 /// `safix edit`.
 pub(crate) const EDIT: Grammar = Grammar {
     name: "edit",
-    form: "edit [--allow-disk-staging] [--no-preview] [--reason <text>] [<user>] <name>",
+    form: "edit [--allow-disk-staging] [--no-preview] [--reason <text>] [<user>] [<name>]",
     summary: "author a value in your editor",
     forms: &[form(&[ALLOW_DISK_STAGING, NO_PREVIEW, REASON], USER_ENTRY)],
 };

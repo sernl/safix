@@ -1,7 +1,7 @@
 //! The lock-bump disclosure a vault-root commit prints: the requirement that
 //! no consuming build sees the change until
 //! the declaring flake's lock entry for the vault is updated, and the exact
-//! `nix flake lock --update-input <name>` line when the declaring flake's
+//! `nix flake update <name>` line when the declaring flake's
 //! lock file settles on exactly one input matching the vault root.
 //!
 //! Every test here drives `set`, which reaches `set.rs`'s `run_committing` —
@@ -21,7 +21,7 @@ use harness::{ALICE_FILE, Fixture};
 
 /// A lock naming exactly one input whose path matches the vault
 /// root — the disclosure names that input and the exact
-/// `nix flake lock --update-input` command.
+/// `nix flake update` command.
 #[test]
 fn a_lock_naming_exactly_one_matching_input_names_it_in_the_disclosure() {
     let mut fixture = Fixture::new();
@@ -37,7 +37,7 @@ fn a_lock_naming_exactly_one_matching_input_names_it_in_the_disclosure() {
         )
         .expect_success("setting a value with a vault declared and one matching lock input")
         .says("This change is not visible to any consuming build")
-        .says("nix flake lock --update-input vault");
+        .says("nix flake update vault");
 }
 
 /// The zero-match half: a lock naming no input whose path matches
@@ -58,7 +58,7 @@ fn a_lock_naming_no_matching_input_falls_back_to_the_general_disclosure() {
         )
         .expect_success("setting a value with a vault declared and no matching lock input")
         .says("This change is not visible to any consuming build")
-        .silent_about("--update-input");
+        .silent_about("nix flake update");
 }
 
 /// The more-than-one half: a lock naming two inputs whose path
@@ -82,7 +82,7 @@ fn a_lock_naming_more_than_one_matching_input_falls_back_to_the_general_disclosu
         )
         .expect_success("setting a value with a vault declared and two matching lock inputs")
         .says("This change is not visible to any consuming build")
-        .silent_about("--update-input");
+        .silent_about("nix flake update");
 }
 
 /// A run with no vault declared prints no lock-bump disclosure at all — the

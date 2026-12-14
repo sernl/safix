@@ -422,6 +422,7 @@ pub(crate) fn selected<'a>(mirror: &'a Keepassxc, only: &[String]) -> Result<Vec
     for id in only {
         let mapping = mirror.named(id).ok_or_else(|| Error::UnknownSyncMapping {
             mapping: id.clone(),
+            option: "flake.safix.keepassxc.mappings",
             declared: mirror.declared(),
         })?;
         mappings.push(mapping);
@@ -884,7 +885,12 @@ mod tests {
         let mirror = mirror("two-way");
         let refusal = selected(&mirror, &["grafana-typo".to_owned()]).expect_err("no such mapping");
         match refusal {
-            Error::UnknownSyncMapping { mapping, declared } => {
+            Error::UnknownSyncMapping {
+                mapping,
+                option,
+                declared,
+            } => {
+                assert_eq!(option, "flake.safix.keepassxc.mappings");
                 assert_eq!(mapping, "grafana-typo");
                 assert_eq!(declared, ["grafana"]);
             }

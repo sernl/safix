@@ -42,7 +42,7 @@
 
 use std::process::ExitCode;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use signal_hook::consts::{SIGHUP, SIGINT, SIGQUIT, SIGTERM};
 use signal_hook::iterator::Signals;
@@ -58,6 +58,38 @@ pub const HUNG_UP: i32 = 129;
 
 /// What the process exits with when asked to quit.
 pub const QUIT: i32 = 131;
+
+/// Whether standard output was in blocking mode when the secretspec endpoint
+/// took it.
+///
+/// The endpoint writes it in non-blocking mode and puts it back when it stops
+/// serving, but the exit below runs no destructor. The mode belongs to the open
+/// file description, which a terminal-launched shell or a parent may share, so
+/// the handler puts it back as it puts back the terminal's attributes.
+static STDOUT_WAS_BLOCKING: AtomicBool = AtomicBool::new(false);
+
+/// Record standard output's mode for [`catch_signals`] to put back.
+pub fn note_blocking_stdout() {
+    if let Ok(flags) = rustix::fs::fcntl_getfl(std::io::stdout()) {
+        STDOUT_WAS_BLOCKING.store(
+            !flags.contains(rustix::fs::OFlags::NONBLOCK),
+            Ordering::SeqCst,
+        );
+    }
+}
+
+/// Turn standard output's non-blocking flag off if [`note_blocking_stdout`]
+/// found it off.
+fn restore_blocking_stdout() {
+    if STDOUT_WAS_BLOCKING.load(Ordering::SeqCst)
+        && let Ok(flags) = rustix::fs::fcntl_getfl(std::io::stdout())
+    {
+        let _ = rustix::fs::fcntl_setfl(
+            std::io::stdout(),
+            flags.difference(rustix::fs::OFlags::NONBLOCK),
+        );
+    }
+}
 
 /// The status a signal ends a run with.
 const fn status_for(signal: i32) -> i32 {
@@ -156,9 +188,11 @@ pub fn catch_signals() {
             break signal;
         };
         let status = status_for(signal);
-        // Before anything that can block: a picker's raw mode is this thread's
-        // to undo, because the exit below runs no destructor.
+        // Before anything that can block: a picker's raw mode and the
+        // endpoint's non-blocking output are this thread's to undo, because
+        // the exit below runs no destructor.
         crate::tty::restore();
+        restore_blocking_stdout();
         // Announced before the sweep, because the sweep waits for whatever
         // subprocess is in flight and the run's own thread checks this the
         // moment that subprocess is waited on. Whichever of the two reaches the

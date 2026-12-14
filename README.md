@@ -1,44 +1,67 @@
 # safix
 
-safix keeps secrets encrypted in git with [sops](https://github.com/getsops/sops) and [age](https://age-encryption.org), and works out from your declarations who can read each one.
-You declare which person, machine or service holds a value; safix picks the encrypted file, writes the recipient policy in `.sops.yaml`, and delivers the value to a NixOS, nix-darwin or home-manager host, or to a process started with `safix run`.
-Declarations are Nix modules, or a `safix.toml` file in a project with no Nix at all.
+safix keeps secrets encrypted in git with [sops](https://github.com/getsops/sops) and [age](https://age-encryption.org).
+You declare who holds each value, a person, a machine or a service, and safix chooses the encrypted file and writes the recipient policy in `.sops.yaml`.
+It installs the values on NixOS, nix-darwin and home-manager, or hands them to a process with `safix run` in a project without Nix.
 
-This page has two paths you can follow from start to finish: a NixOS host, and a project without Nix.
-Each block on a path continues the one before it.
+## Install
 
-## A NixOS host, from one secret to a running service
+With Nix, the flake's `safix` package is the command, with the sops and age it is tested against:
 
-This path takes a flake with a plain `nixosConfigurations` output, no flake-parts, from declaring one value to grafana reading it.
-It follows a person called alice and a host called `web`.
-Every nix block below is a region of [`examples/quickstart/`](examples/quickstart), a flake this repository evaluates, and the title names the file.
-
-### Add the input
-
-```nix title="examples/quickstart/flake.nix#inputs"
-  inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
-
-    home-manager.url = "github:nix-community/home-manager";
-    home-manager.inputs.nixpkgs.follows = "nixpkgs";
-
-    safix.url = "path:../..";
-  };
+```console
+$ nix profile install github:sernl/safix/v0.6.0#safix
 ```
 
-Outside this repository the input is `safix.url = "github:sernl/safix";`.
-home-manager is optional; this example also builds a home profile for alice, which [Your first secret](docs/tutorials/first-secret.md) explains.
-The command-line tool is the flake's `packages.<system>.safix`, so `nix shell github:sernl/safix#safix` puts `safix` on your `PATH` with sops and age pinned beside it.
+### Installing without Nix
 
-### Bind the declarations
+Each release attaches the command for Linux on x86_64 and ARM64, as static executables, and for macOS on Apple silicon.
+[Verifying a release download](docs/guides/verifying-a-release.md) lists the files a release attaches and how to check them before you run anything.
 
-```nix title="examples/quickstart/flake.nix#outputs"
+```console
+$ version=0.6.0 target=x86_64-unknown-linux-musl
+$ base=https://github.com/sernl/safix/releases/download/v$version
+$ curl -fLO "$base/safix-$version-$target.tar.gz"
+$ curl -fLO "$base/SHA256SUMS"
+$ grep " safix-$version-$target.tar.gz\$" SHA256SUMS | sha256sum --check -
+$ tar -xzf "safix-$version-$target.tar.gz"
+$ install -m 755 "safix-$version-$target/safix" ~/.local/bin/safix
+```
+
+The other targets are `aarch64-unknown-linux-musl` and `aarch64-apple-darwin`.
+Elsewhere, cargo builds it with Rust 1.99 or later:
+
+```console
+$ cargo install --locked --git https://github.com/sernl/safix --tag v0.6.0 --bin safix safix
+```
+
+Installed this way, safix runs `sops`, `age`, `age-keygen` and `git` from your `PATH`.
+It is tested against sops 3.13.3, age 1.3.2 and git 2.56.0, and GnuPG identities need GnuPG 2.4.9 or later.
+
+## Four ways in
+
+The four paths below follow one person, alice.
+On NixOS she gives the host `web` a password for paperless; the dendritic path declares the same thing one feature per file; home-manager installs a token for alice herself; and without Nix she runs her own project.
+Each sample is a complete tree under [`examples/`](examples), evaluated or run by this repository's checks, and each block below is a file from it.
+
+### NixOS
+
+[`examples/nixos/`](examples/nixos) is a plain flake with one host and no flake-parts.
+`mkVault` turns the declarations into the `safix.lib` output that every `safix` command reads:
+
+```nix title="examples/nixos/flake.nix"
+{
+  description = "safix on NixOS: one host, one secret, one service";
+
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+    safix.url = "path:../..";
+  };
+
   outputs =
-    inputs@{ nixpkgs, home-manager, ... }:
+    inputs@{ nixpkgs, safix, ... }:
     {
-      # What the command reads: every verb evaluates an attribute of
-      # `safix.lib`, so this output is what binds the declarations to the tree.
-      safix.lib = inputs.safix.lib.mkVault {
+      # Every `safix` command reads this output.
+      safix.lib = safix.lib.mkVault {
         modules = [ ./secrets.nix ];
         root = ./.;
       };
@@ -46,238 +69,233 @@ The command-line tool is the flake's `packages.<system>.safix`, so `nix shell gi
       nixosConfigurations.web = nixpkgs.lib.nixosSystem {
         system = "x86_64-linux";
         specialArgs = { inherit inputs; };
-        modules = [ ./hosts/web.nix ];
-      };
-
-      homeConfigurations.alice = home-manager.lib.homeManagerConfiguration {
-        pkgs = nixpkgs.legacyPackages.x86_64-linux;
-        extraSpecialArgs = { inherit inputs; };
-        modules = [ ./home/alice.nix ];
+        modules = [ ./web.nix ];
       };
     };
+}
 ```
 
-`mkVault` evaluates the modules you give it together with safix's resolver and returns the result every `safix` command reads at the flake output `safix.lib`.
-`specialArgs` is how `inputs` reaches the host module.
+Outside this repository the input is `safix.url = "github:sernl/safix";`.
+The declarations say alice holds the password and grants it to `web`, so it is encrypted to both of them:
 
-### Declare the value
-
-```nix title="examples/quickstart/secrets.nix#declare"
+```nix title="examples/nixos/secrets.nix"
+{
   flake.safix.users.alice = {
     recipient = "age1exampleaaa00000000000000000000000000000000000000000000000";
-    recipientNote = "alice, example identity, decrypts nothing";
-
-    # A value a person types. alice holds it, and the grant below hands the
-    # same name to the machine, so the file is encrypted to alice and to web.
-    private."grafana-admin-password" = {
-      rotation = "quarterly";
-      restartUnits = [ "grafana.service" ];
-    };
-
-    sharedWith.web."grafana-admin-password" = { };
+    private.paperless-admin-password.restartUnits = [ "paperless-scheduler.service" ];
+    sharedWith.web.paperless-admin-password = { };
   };
 
   flake.safix.machines.web = {
     recipient = "age1exampleweb00000000000000000000000000000000000000000000000";
-    recipientNote = "web, the age form of a host identity that does not exist";
     owner = "alice";
   };
-
-  flake.safix.rotation.quarterly.every = "90d";
+}
 ```
 
-An entry names no file.
-Its audience, here alice and `web`, decides which file it lands in, so moving a grant moves the value and nothing else.
-`rotation = "quarterly"` gives the value a deadline ninety days after each write, which `safix check` reports once it passes.
+The host names the machine it is and hands the installed path to the service:
 
-### Replace the placeholder recipients
-
-```console
-$ safix keygen
-```
-
-Run as alice, this appends a new age identity to `~/.config/sops/age/keys.txt` and prints its public half, the recipient; the private half is not printed.
-Paste the recipient into `flake.safix.users.alice.recipient`.
-On the host, `ssh-to-age < /etc/ssh/ssh_host_ed25519_key.pub` prints the machine's recipient; paste it into `flake.safix.machines.web.recipient`.
-
-### Write the policy and the value
-
-```console
-$ safix fix
-$ git add .sops.yaml && git commit -m "safix: recipient policy"
-$ safix set alice grafana-admin-password
-```
-
-`fix` writes `.sops.yaml` from the declarations and commits nothing; sops reads that file to decide whom a new file is encrypted to.
-`set` prompts twice without echoing, encrypts the value into `secrets/safix/shared/alice,web/secrets.yaml`, and commits that file together with a timestamp record under `state/safix/definitions/alice/`.
-
-### A second value nobody types
-
-grafana also needs a secret key, which nobody has to know, so safix mints it.
-
-```nix title="examples/quickstart/secrets.nix#generator"
-  # A value nobody types: 32 random bytes in hexadecimal, minted by safix.
-  # It carries no rotation policy, because grafana encrypts data with it and
-  # offers no way to re-encrypt under a new key.
-  flake.safix.users.alice.private."grafana-secret-key" = {
-    generator.type = "hex";
-    restartUnits = [ "grafana.service" ];
-  };
-
-  flake.safix.users.alice.sharedWith.web."grafana-secret-key" = { };
-```
-
-```console
-$ safix generate alice
-$ safix list alice
-```
-
-`generate` mints every declared value that has a generator and no value yet, and commits each.
-`list` prints one row per name alice holds, with the file serving it and the time left before its rotation deadline.
-
-### Point the host at the declarations
-
-```nix title="examples/quickstart/hosts/web.nix#bind"
+```nix title="examples/nixos/web.nix"
+{ config, inputs, ... }:
+{
   imports = [ inputs.safix.nixosModules.safix ];
 
   safix.flake = inputs.self;
   safix.machine = "web";
-  safix.identity.deriveHostKeys = true;
+
+  services.paperless.enable = true;
+  services.paperless.passwordFile = config.safix.secrets.paperless-admin-password.path;
+
+  # sshd creates the ed25519 host key the host decrypts with.
+  services.openssh.enable = true;
+  networking.hostName = "web";
+  system.stateVersion = "26.05";
+}
 ```
 
-`safix.flake` reads the `safix.lib` output the flake already has, and `safix.machine` says which declared machine this host is.
-`deriveHostKeys` decrypts with the host's own ed25519 SSH key, so the host needs no second key.
+A real host also imports its hardware configuration.
+Copy the three files into a new directory with `safix.url = "github:sernl/safix";`, and make it a git repository, because nix reads a flake in a git repository from the files git tracks.
+Then mint alice's identity:
 
-### Hand the values to grafana
-
-```nix title="examples/quickstart/hosts/web.nix#service"
-  services.grafana.enable = true;
-  services.grafana.settings.security = {
-    admin_password = "$__file{/run/credentials/grafana.service/admin-password}";
-    secret_key = "$__file{/run/credentials/grafana.service/secret-key}";
-  };
-
-  systemd.services.grafana.serviceConfig.LoadCredential = [
-    "admin-password:${config.safix.secrets."grafana-admin-password".path}"
-    "secret-key:${config.safix.secrets."grafana-secret-key".path}"
-  ];
+```console title="examples/nixos/walk.sh#identity"
+$ git init && git add .
+Initialized empty Git repository in /home/alice/web/.git/
+$ safix keygen --kind age
+Public recipient: age17t5058rmqlh7grzdmthcml9j88ragwzxhvzy6ay9swuanfvthuuqam3f5t
+Private identity: /home/alice/.config/sops/age/keys.txt
+Declare the public recipient for your safix user; keep an independently verified encrypted backup.
 ```
+
+Your recipient differs, because `keygen` mints a new identity each time it runs; if you already hold one, `safix keygen --show` prints its recipient instead.
+
+On web, `ssh-to-age` prints the host's recipient, read from its SSH host key:
+
+```console
+$ ssh-to-age < /etc/ssh/ssh_host_ed25519_key.pub
+```
+
+Put the two recipients in `secrets.nix` in place of the example ones, then write the policy and the value:
+
+```console title="examples/nixos/walk.sh#value"
+$ safix fix
+$ git add . && git commit -m "web: declarations and recipient policy"
+$ safix set alice paperless-admin-password
+$ safix check
+safix: no drift. The policy, the recipients and the values all agree with the declarations.
+```
+
+`fix` writes `.sops.yaml` from the recipients.
+`set` asks for the value twice with echo off, so it is in no argument and no shell history, then encrypts it into `secrets/safix/shared/alice,web/secrets.yaml` and commits it.
+Then, on web, from a clone of the repository:
 
 ```console
 $ sudo nixos-rebuild switch --flake .#web
 ```
 
-Activation decrypts each value with the host key and installs it at `config.safix.secrets.<name>.path`, here `/run/safix/grafana-admin-password`, owned by root with mode `0400`, in a store on ramfs or on tmpfs mounted without swap.
-systemd copies each one into grafana's credential directory before starting the unit, which is where the `$__file{}` settings read it.
-`restartUnits` restarts grafana when a value changes and not on every switch.
+On the switch the host decrypts the value with its own SSH host key and installs it at `/run/safix/paperless-admin-password`, readable by root alone.
+[Your first secret](docs/tutorials/first-secret.md) walks this path step by step, and [Unattended hosts](docs/guides/unattended-hosts.md) says how a host's identity works.
 
-## A project without Nix
+### NixOS with the dendritic pattern
 
-This path needs `safix`, `sops`, `age` and `git`, installed as [Installing without Nix](#installing-without-nix) describes, and a git repository holding a `.env` file that git ignores.
+[`examples/nixos-dendritic/`](examples/nixos-dendritic) is the same host in a flake-parts flake where every file under `modules/` is a flake-parts module, loaded with [import-tree](https://github.com/vic/import-tree).
+One file imports safix's flake module and adds the NixOS module to every host:
+
+```nix title="examples/nixos-dendritic/modules/safix.nix"
+# safix itself: the declarations namespace at the top level, and the module
+# that installs what a host holds in every host.
+{ inputs, self, ... }:
+{
+  imports = [ inputs.safix.flakeModules.default ];
+
+  nixos.base = {
+    imports = [ inputs.safix.nixosModules.safix ];
+    safix.flake = self;
+  };
+}
+```
+
+Each feature then declares its secret beside the configuration that reads it:
+
+```nix title="examples/nixos-dendritic/modules/paperless.nix"
+# paperless on web, and the admin password it reads.
+{
+  flake.safix.users.alice = {
+    private.paperless-admin-password.restartUnits = [ "paperless-scheduler.service" ];
+    sharedWith.web.paperless-admin-password = { };
+  };
+
+  nixos.hosts.web =
+    { config, ... }:
+    {
+      services.paperless.enable = true;
+      services.paperless.passwordFile = config.safix.secrets.paperless-admin-password.path;
+    };
+}
+```
+
+The commands are the ones above, with alice's recipient in `modules/alice.nix` and web's in `modules/web.nix`.
+The flake-parts route is fully supported, and [flake-parts](docs/guides/flake-parts.md) walks the whole tree and its commands.
+
+### home-manager
+
+[`examples/home-manager/`](examples/home-manager) installs a value for alice herself, decrypted with her own identity.
+The same profile is built standalone, for any Linux with Nix, and inside NixOS as a home-manager NixOS module.
+This entry lands where alice's `nix.conf` includes it:
+
+```nix title="examples/home-manager/secrets.nix"
+{
+  flake.safix.users.alice = {
+    recipient = "age1exampleaaa00000000000000000000000000000000000000000000000";
+
+    # One line, `access-tokens = github.com=<token>`, installed where alice's
+    # nix.conf includes it.
+    private.nix-access-tokens.path = home: "${home.home.homeDirectory}/.config/nix/access-tokens.conf";
+  };
+}
+```
+
+```nix title="examples/home-manager/alice.nix"
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
+{
+  # A string, not a nix path: a nix path would copy the key into the store.
+  safix.identity.keyFile = "${config.home.homeDirectory}/.config/sops/age/keys.txt";
+
+  # nix reads alice's GitHub token from the installed file. Inside NixOS,
+  # home-manager already sets the package.
+  nix.package = lib.mkDefault pkgs.nix;
+  nix.extraOptions = "!include ${config.safix.secrets.nix-access-tokens.path}";
+
+  home.username = "alice";
+  home.homeDirectory = "/home/alice";
+  home.stateVersion = "26.05";
+}
+```
+
+In a new directory holding the three files, with `safix.url = "github:sernl/safix";`, mint alice's identity:
+
+```console title="examples/home-manager/walk.sh#identity"
+$ git init && git add .
+$ safix keygen --kind age
+```
+
+Put the recipient it prints in `secrets.nix` in place of the example one, then write the policy and the value:
+
+```console title="examples/home-manager/walk.sh#value"
+$ safix fix
+$ git add . && git commit -m "alice: declarations and recipient policy"
+$ safix set alice nix-access-tokens
+$ safix check
+safix: no drift. The policy, the recipients and the values all agree with the declarations.
+```
+
+The value `set` asks for is the whole line nix reads, `access-tokens = github.com=<token>`, typed with echo off so the token is in no shell history.
+Then build the profile:
 
 ```console
-$ safix init --from .env
+$ home-manager switch --flake .#alice
+```
+
+The standalone profile also sets `safix.hostname`, which inside NixOS comes from the host.
+The value is installed only if alice's identity file is present and readable; home-manager refuses the switch otherwise.
+
+### Without Nix
+
+A project without Nix declares its names in `safix.toml`.
+From a `.env` file that git ignores, three commands bring the values into git, encrypted, and start a program with them:
+
+```console title="examples/without-nix/walk.sh#quickstart"
+$ safix init --from .env --user alice
 $ safix import .env --delete-source
-$ safix run --all -- printenv DATABASE_URL
+$ safix run --all -- printenv DATABASE_URL API_TOKEN
 ```
 
-`init` writes `safix.toml` with one entry per key of `.env`, names only, mints you an age identity if this machine has none, writes `.sops.yaml`, and commits both files.
-`import` encrypts each value of `.env` into `secrets/safix/users/<you>/secrets.yaml`, commits once per entry, and then deletes `.env` after asking; it unlinks the file and does not overwrite it.
-`run` starts the command with every entry in its environment under the variable it came from; `printenv` here prints one of them to show it arrived, so that value is now on your terminal too.
-The values are plaintext in that process's environment for its lifetime, readable by the process, its children, other processes of the same user through `/proc/<pid>/environ`, and root.
+`init` writes `safix.toml` with the names alone, mints alice an identity if this machine has none, writes `.sops.yaml` and commits both.
+`import` encrypts each value, commits it, and deletes `.env` after asking.
+`run` starts the program with the values in its environment, where the program, its children and other processes of the same user can read them.
+[Your first secret without Nix](docs/tutorials/first-secret-without-nix.md) shows every command with its output.
 
-A value that was never in a file is declared in `safix.toml` and set by hand:
+### nix-darwin
 
-```console
-$ safix set session_secret
-```
-
-The entry `SESSION_SECRET = {}` is set under its lower-case name and reaches `run` as `SESSION_SECRET`.
-[Your first secret without Nix](docs/tutorials/first-secret-without-nix.md) walks this path with the output of every command.
-
-### Installing without Nix
-
-Each release from 0.5.2 on attaches a prebuilt command for Linux on x86_64 and ARM64, as static executables, and for macOS on Apple silicon.
-Download the archive for your platform and the release's `SHA256SUMS`, check both, and put the command on your `PATH`:
-
-```console
-$ version=0.5.3 target=x86_64-unknown-linux-musl
-$ base=https://github.com/sernl/safix/releases/download/v$version
-$ curl -fLO "$base/safix-$version-$target.tar.gz"
-$ curl -fLO "$base/SHA256SUMS"
-$ grep " safix-$version-$target.tar.gz\$" SHA256SUMS | sha256sum --check -
-$ gh attestation verify "safix-$version-$target.tar.gz" --repo sernl/safix
-$ tar -xzf "safix-$version-$target.tar.gz"
-$ install -m 755 "safix-$version-$target/safix" ~/.local/bin/safix
-```
-
-The other targets are `aarch64-unknown-linux-musl` and `aarch64-apple-darwin`.
-The checksum shows the archive is the one the release lists; the attestation shows a GitHub Actions workflow of this repository built it.
-[Verifying a release download](docs/guides/verifying-a-release.md) says what each check proves, what the archive holds, and what Gatekeeper does with the macOS command, which Apple has not notarised.
-
-Without a prebuilt archive for your platform, or to build a release yourself, use cargo with Rust 1.99 or later, from a release tag or from a checkout of this repository:
-
-```console
-$ cargo install --locked --git https://github.com/sernl/safix --tag v0.5.3 --bin safix safix
-$ cargo install --locked --path crates/safix --bin safix
-```
-
-The first command builds release 0.5.3; the second builds the checkout you have.
-`init`, `import`, `run`, `env` and `safix.toml` need 0.5.0 or later.
-`--bin safix` installs the command alone, because the package also defines test helper binaries.
-
-Either way the command is the bare command: it runs `sops`, `age`, `age-keygen` and `git` from your `PATH`.
-Install them from their own releases at or above the versions this release is tested against: sops 3.13.3, age 1.3.2 and git 2.56.0.
-GnuPG identities also need GnuPG 2.4.9 or later.
-`SAFIX_SOPS` and `SAFIX_AGE` name a specific `sops` and `age` binary instead, and `safix check` notes when it used the one on `PATH`.
-
-## What else exists
-
-A home-manager profile imports `homeModules.safix` and receives the values its person holds, decrypted with that person's own identity.
-The last step of [Your first secret](docs/tutorials/first-secret.md) adds one, and [Profile options](docs/reference/profile-options.md) lists its options.
-
-A Mac managed by nix-darwin imports `darwinModules.safix`, which installs values and restarts launchd daemons.
-The project's checks evaluate that module, and none activates a real Mac; [nix-darwin](docs/guides/nix-darwin.md) states what differs from NixOS.
-
-A typed generator, `generator.type`, names one of fourteen kinds of value safix mints itself, from passwords to SSH and WireGuard keys.
-Every type but `command` and `x509_identity` works without Nix; see [Generators](docs/guides/generators.md#typed-generators).
-
-A rotation policy gives an entry a deadline, `safix rotate --due` mints new values for the generated entries past it and names `safix set` for the rest, and a home-manager timer can run it; see [Rotating secrets](docs/guides/rotating-secrets.md).
-
-A group is a set of people, machines and services an entry is shared with as one audience, and a machine decrypts with its own host identity; see [Custody](docs/concepts/custody.md) and [Unattended hosts](docs/guides/unattended-hosts.md).
-
-`--json` on `check`, `list`, `audit`, `sync` and `rotate --due --dry-run` prints documents whose schemas `safix schema` prints; see [JSON output](docs/reference/json-output.md).
-
-`safix completions bash`, `zsh`, `fish` or `nushell` prints a shell completion script; see [Tooling commands](docs/reference/cli/tooling.md#completions).
-
-Every command that reveals a value records it first in an access log, `$XDG_STATE_HOME/safix/access.jsonl`, which `safix log` reads, and a coding-agent session has to give `--reason`; see [The access log](docs/concepts/access-log.md).
-
-`safix provider` serves secretspec's reads from a safix repository through `safix://` addresses and refuses its writes, which go through `safix set`, `import` or `generate` instead; see [secretspec](docs/guides/secretspec.md).
-
-`safix sync` moves values between safix and clan, KeePassXC, pass, Bitwarden or 1Password, one declared mapping at a time, and `safix audit` reports where the two sides differ; see [Syncing to password managers](docs/guides/syncing-password-managers.md).
-
-`safix migrate` converts sops-nix and agenix files and verifies every value before publishing it; see [Migrating from sops-nix and agenix](docs/guides/migrating-from-sops-nix-and-agenix.md).
-
-In a flake-parts flake, `flakeModules.default` takes the place of `mkVault`; see [flake-parts](docs/guides/flake-parts.md).
-
-[Using safix in CI](docs/guides/ci.md) gives a runner without Nix its own identity and hands one scope of entries to a GitHub Actions job.
+A Mac imports `darwinModules.safix` and receives what its machine holds; [`examples/nix-darwin/`](examples/nix-darwin) has one Mac, one secret and the launchd daemon that reads it, and [nix-darwin](docs/guides/nix-darwin.md) walks it.
 
 ## What is protected
 
-A value is encrypted in git to the recipients of its audience, and someone who holds none of those identities learns no value from the repository.
-They do learn the entry names, which file each audience has, every recipient public key and the commit history.
-
-Outside the repository, safix puts plaintext in these places: the installed store on a host, `/run/safix` on NixOS and a per-user runtime directory for home-manager; the environment of a process started by `safix run`, for its lifetime; the standard output of `safix env` and `safix get` and the terminal of `safix view`; and a staging directory on ramfs or tmpfs while `edit`, a generator or a file delivered by `run` works.
-A copy made after that, such as the one systemd's `LoadCredential` makes above, and whatever a program does with a value, are outside what safix controls.
-Anyone who holds an identity in an audience, anything running as that person on a machine holding it, and root on that machine can read the value.
-Removing someone from an audience is not revocation: they have already read the value, and only a new value takes it back.
-The access log records reveals made through safix; it does not stop a holder decrypting the file with sops directly.
+Someone who holds none of the identities of a value's audience learns no value from the repository.
+They do learn the entry names, which files exist, every recipient and the commit history.
+Outside the repository, plaintext exists only where safix installs or delivers a value, such as the store on a host or the environment of a process started by `safix run`.
+Removing someone from an audience falls under the revocation rule in [Custody](docs/concepts/custody.md), and [After removing access](docs/guides/after-removing-access.md) is the procedure.
 [Threat model](docs/concepts/threat-model.md) states each surface in full.
 
-## Documentation
+## Where to go next
 
-[The documentation index](docs/index.md) lists every tutorial, guide, concept page and reference page.
-[`examples/README.md`](examples/README.md) describes the example trees this repository evaluates, and [`CONTRIBUTING.md`](CONTRIBUTING.md) how to work on the repository.
+[The documentation index](docs/index.md) lists every tutorial, guide, concept and reference page.
+[Inspectable recipients](docs/guides/inspectable-recipients.md) says when to choose SOPS over raw age.
+[`examples/README.md`](examples/README.md) describes every tree under `examples/`, and [`CONTRIBUTING.md`](CONTRIBUTING.md) how to work on this repository.
 
 ## License
 

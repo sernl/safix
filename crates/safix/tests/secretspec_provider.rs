@@ -12,7 +12,11 @@
 //!   turns `an_entry_the_holder_does_not_hold_is_permission_denied` red;
 //! - decrypting in `provider.exists` turns `presence_decrypts_nothing` red;
 //! - writing a refusal's prose rather than its code into the error message
-//!   turns `no_canary_reaches_the_wire_or_stderr` red.
+//!   turns `no_canary_reaches_the_wire_or_stderr` red;
+//! - waiting for room in the output pipe with no timeout turns
+//!   `a_reader_that_stops_reading_ends_the_session_at_the_deadline` red;
+//! - giving up on the first full pipe rather than waiting for room turns
+//!   `a_slow_reader_within_the_deadline_gets_the_whole_value` red.
 
 // A test's failure is the point; see the note at the head of `harness/mod.rs`.
 #![allow(
@@ -24,10 +28,10 @@
 
 mod harness;
 
-use std::io::{BufRead as _, BufReader, Write as _};
+use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Stdio};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use harness::{Fixture, Run, real_sops, shim};
 use serde_json::{Value, json};
@@ -127,10 +131,12 @@ fn allow(fixture: &Fixture) {
 }
 
 fn deadline() -> u64 {
+    deadline_after(Duration::from_secs(20))
+}
+
+fn deadline_after(wait: Duration) -> u64 {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
-    u64::try_from(now.as_millis())
-        .unwrap()
-        .saturating_add(20_000)
+    u64::try_from(now.saturating_add(wait).as_millis()).unwrap()
 }
 
 /// One endpoint process, driven a request at a time.
@@ -166,13 +172,18 @@ impl Session {
         }
     }
 
-    /// Send one frame and read the one response it draws.
-    fn exchange(&mut self, frame: &Value) -> Value {
+    /// Write one frame without reading anything.
+    fn send(&mut self, frame: &Value) {
         let mut text = frame.to_string();
         text.push('\n');
         let input = self.input.as_mut().unwrap();
         input.write_all(text.as_bytes()).unwrap();
         input.flush().unwrap();
+    }
+
+    /// Send one frame and read the one response it draws.
+    fn exchange(&mut self, frame: &Value) -> Value {
+        self.send(frame);
         let mut line = String::new();
         self.output.read_line(&mut line).unwrap();
         assert!(
@@ -196,13 +207,24 @@ impl Session {
 
     /// `rpc.initialize` for `uri`, with the manifest in `base_dir` and `reason`.
     fn initialize(&mut self, uri: &str, base_dir: Option<&Path>, reason: Option<&str>) -> Value {
+        self.initialize_with(uri, base_dir, reason, 65_536)
+    }
+
+    /// `rpc.initialize`, offering frames of up to `max_frame_bytes`.
+    fn initialize_with(
+        &mut self,
+        uri: &str,
+        base_dir: Option<&Path>,
+        reason: Option<&str>,
+        max_frame_bytes: usize,
+    ) -> Value {
         self.call(
             "rpc.initialize",
             &json!({
                 "protocol": "secretspec.provider",
                 "versions": [1],
                 "client": { "name": "test", "version": "1" },
-                "limits": { "max_frame_bytes": 65_536, "max_in_flight": 4 },
+                "limits": { "max_frame_bytes": max_frame_bytes, "max_in_flight": 4 },
                 "client_methods": ["client.credential"],
                 "application": { "scheme": "safix", "uri": uri, "context": {
                     "project": "demo",
@@ -264,10 +286,43 @@ fn a_terminal_is_refused() {
     let refused = fixture.run_on_terminal(&["provider"], "", &[NO_NIX]);
     assert!(!refused.succeeded());
     assert!(
-        refused.stderr.contains("standard input is a terminal"),
+        refused.stderr.contains("one of them is a terminal"),
         "{}",
         refused.stderr
     );
+}
+
+/// A terminal on standard output is refused as one on standard input is: the
+/// endpoint writes frames, and a terminal is never their reader.
+#[test]
+fn a_terminal_on_standard_output_is_refused() {
+    use std::os::unix::fs::OpenOptionsExt as _;
+
+    use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
+
+    let fixture = Fixture::new();
+    let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).expect("no pseudo-terminal");
+    grantpt(&master).unwrap();
+    unlockpt(&master).unwrap();
+    let name = ptsname(&master, Vec::new()).unwrap();
+    let terminal = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .custom_flags(i32::from_ne_bytes(
+            rustix::fs::OFlags::NOCTTY.bits().to_ne_bytes(),
+        ))
+        .open(&*String::from_utf8_lossy(name.as_bytes()))
+        .unwrap();
+    let mut command = fixture.command(&["provider"]);
+    command
+        .env(NO_NIX.0, NO_NIX.1)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::from(terminal))
+        .stderr(Stdio::piped());
+    let refused = command.output().unwrap();
+    assert!(!refused.status.success());
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(stderr.contains("one of them is a terminal"), "{stderr}");
 }
 
 #[test]
@@ -592,6 +647,125 @@ fn a_batch_whose_records_cannot_be_written_sends_no_value() {
         "a value left without its record:\n{wire}"
     );
     assert_eq!(std::fs::read_to_string(&elsewhere).unwrap(), "");
+}
+
+/// A value several times the size of any default pipe buffer, so its frame
+/// cannot be written without its reader reading.
+fn large_value() -> String {
+    format!("CANARY-large-{}", "L".repeat(256 * 1024))
+}
+
+/// [`declared`], with alice holding `LARGE`, whose value is [`large_value`].
+fn declared_with_a_large_value() -> Fixture {
+    let fixture = declared();
+    let path = fixture.repo.join("safix.toml");
+    let declarations = std::fs::read_to_string(&path).unwrap().replace(
+        "[profiles.staging]",
+        "LARGE = { held_by = \"alice\" }\n\n[profiles.staging]",
+    );
+    std::fs::write(&path, declarations).unwrap();
+    commit(&fixture, "declare LARGE");
+    run(&fixture, &["fix", "--yes"], None).expect_success("fix writes the policy");
+    commit(&fixture, "policy");
+    run(&fixture, &["set", "alice", "large"], Some(&large_value())).expect_success("set");
+    commit(&fixture, "large value");
+    fixture
+}
+
+/// A session over [`declared_with_a_large_value`] whose frames may hold it.
+fn ready_for_large(fixture: &Fixture) -> Session {
+    allow(fixture);
+    let mut session = Session::start(fixture, &[]);
+    let initialized = session.initialize_with(
+        "safix://alice",
+        Some(&fixture.repo),
+        Some("testing"),
+        1_048_576,
+    );
+    assert!(initialized.get("result").is_some(), "{initialized}");
+    session
+}
+
+/// A reader that stops reading cannot hold the endpoint past a request's
+/// deadline, and what it was sent by then is not a whole frame: the endpoint
+/// stops the write at the deadline and ends the session. The stall comes
+/// from the value outgrowing the pipe, not from timing.
+#[test]
+fn a_reader_that_stops_reading_ends_the_session_at_the_deadline() {
+    let fixture = declared_with_a_large_value();
+    let mut session = ready_for_large(&fixture);
+    let wait = Duration::from_secs(10);
+    let started = Instant::now();
+    session.send(&json!({
+        "jsonrpc": "2.0", "id": 2, "method": "provider.get",
+        "_meta": { "deadline_unix_ms": deadline_after(wait) },
+        "params": native("large"),
+    }));
+    let limit = started
+        .checked_add(wait.saturating_add(Duration::from_secs(3)))
+        .unwrap();
+    let status = loop {
+        if let Some(status) = session.child.try_wait().unwrap() {
+            break status;
+        }
+        if Instant::now() > limit {
+            let _ = session.child.kill();
+            let _ = session.child.wait();
+            panic!("the endpoint was still writing three seconds past the deadline");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let elapsed = started.elapsed();
+    assert!(status.success(), "the endpoint exited {status:?}");
+    assert!(
+        elapsed >= wait.saturating_sub(Duration::from_secs(1)),
+        "the endpoint stopped {elapsed:?} after the request, before its deadline"
+    );
+    let mut delivered = Vec::new();
+    session.output.read_to_end(&mut delivered).unwrap();
+    assert!(!delivered.is_empty(), "nothing of the result was written");
+    assert!(
+        !delivered.contains(&b'\n'),
+        "a whole frame was delivered after a stalled read"
+    );
+    assert!(delivered.len() < large_value().len());
+    let text = String::from_utf8_lossy(&delivered);
+    assert!(
+        text.contains("\"result\""),
+        "{}",
+        text.get(..80).unwrap_or(&text)
+    );
+}
+
+/// A reader that drains a frame larger than its pipe in small, slow reads,
+/// finishing well within the deadline, gets all of it.
+#[test]
+fn a_slow_reader_within_the_deadline_gets_the_whole_value() {
+    let fixture = declared_with_a_large_value();
+    let mut session = ready_for_large(&fixture);
+    session.send(&json!({
+        "jsonrpc": "2.0", "id": 2, "method": "provider.get",
+        "_meta": { "deadline_unix_ms": deadline() },
+        "params": native("large"),
+    }));
+    let mut frame = Vec::new();
+    loop {
+        let available = session.output.fill_buf().unwrap();
+        assert!(!available.is_empty(), "the endpoint closed mid-frame");
+        let end = available.iter().position(|byte| *byte == b'\n');
+        let taken = end
+            .map_or(available.len(), |at| at.saturating_add(1))
+            .min(4096);
+        frame.extend_from_slice(&available[..taken]);
+        session.output.consume(taken);
+        if frame.last() == Some(&b'\n') {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let response: Value = serde_json::from_slice(&frame).unwrap();
+    assert_eq!(response["result"]["value"], json!(large_value()));
+    session.finish();
 }
 
 #[test]

@@ -103,7 +103,18 @@
             install = ./install.txt;
             licenseMit = ../../../LICENSE-MIT;
             licenseApache = ../../../LICENSE-APACHE;
-            passthru = { inherit stem target version; };
+            # `standalone` and `cargoArtifacts` are what compiling safix
+            # produced; the release workflow asks the store whether each was
+            # built on its own runner rather than substituted.
+            passthru = {
+              inherit
+                stem
+                target
+                version
+                standalone
+                cargoArtifacts
+                ;
+            };
           }
           ''
             root="$PWD/${stem}"

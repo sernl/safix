@@ -50,6 +50,7 @@ At the end you hold a recovery package that was decrypted and checked before it 
    Use `backup pgp` for the managed GnuPG keyring.
    `--gnupg-home` selects an explicit recovery keyring instead of an age recovery file.
    A GnuPG recipient is written `pgp:FULL_UPPERCASE_FINGERPRINT`.
+   A backup is recorded in the [access log](../concepts/access-log.md), and takes `--reason <text>` like any verb that reveals a value; in a coding-agent session the flag is required.
 
 5. Restore onto an empty destination, which is also how a recovery drill is run:
 

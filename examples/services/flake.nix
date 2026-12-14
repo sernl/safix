@@ -1,5 +1,5 @@
 {
-  description = "safix quickstart: one person, one host, one service";
+  description = "safix and services: grafana reading two values as credentials and through a template";
 
   # --8<-- [start:inputs]
   inputs = {

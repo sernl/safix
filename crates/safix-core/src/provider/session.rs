@@ -10,15 +10,21 @@
 //!
 //! A cancelled or expired read is answered at once; the worker finishes the
 //! decryption it is in, and its result is discarded and wiped when it arrives.
-//! A result that arrives at or after its request's deadline, because the
-//! calling thread woke late, is discarded the same way and the request is
-//! answered `deadline_exceeded`: no value is written once a deadline passes.
+//! A frame holding a value is written against its request's deadline: no
+//! write of it starts at or after the deadline, a result that arrives too late
+//! to start is answered `deadline_exceeded` instead, and one the reader has not
+//! taken whole by the deadline is stopped there and ends the session, as the
+//! `output` module explains. A frame holding no value is written against
+//! `ALLOWANCE`, so a reader that stops reading cannot hold the endpoint past
+//! that either.
+//!
 //! The endpoint does not kill a decrypting child: the drivers it shares with
 //! `safix get` own their children, and a read that is abandoned has nothing
 //! left to protect once its result is dropped.
 
 use std::collections::BTreeMap;
-use std::io::{Read, Write};
+use std::io::Read;
+use std::os::fd::AsFd;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -30,6 +36,7 @@ use zeroize::Zeroizing;
 
 use super::address::{self, Resolved};
 use super::frame::{ABSOLUTE_MAX_FRAME_BYTES, FrameDecoder};
+use super::output::{Output, Pipe, Written};
 use super::request::{Address, Call, Envelope, Initialize, Request};
 use super::response::{self, Payload, refusal};
 use super::{Kind, METHODS, OPENRPC, PROTOCOL, ProtocolError, SCHEME, VERSION, roots};
@@ -44,19 +51,34 @@ use crate::{Error, Secret, Workspace, deliver};
 /// The furthest ahead a deadline is honoured.
 const HORIZON: Duration = Duration::from_secs(300);
 
+/// How long a frame holding no value may wait for its reader to make room.
+const ALLOWANCE: Duration = Duration::from_secs(5);
+
 /// Serve one session over `input` and `output`.
 ///
-/// Returns when the client disconnects, after `rpc.shutdown`, or after a
-/// protocol violation has been answered; none of these is an error of the
-/// endpoint's.
+/// Returns when the client disconnects, after `rpc.shutdown`, after a
+/// protocol violation has been answered, or when the reader does not take a
+/// frame within its bound; none of these is an error of the endpoint's.
+///
+/// `output` is in non-blocking mode while this runs. When it was not before,
+/// it is put back on every return, error or panic, so a duplicate of the
+/// descriptor sees the mode it had.
 ///
 /// # Errors
 ///
-/// Only a failure to write to `output`.
+/// Only a failure to put `output` in non-blocking mode or to write to it.
 pub fn serve<R, W>(input: R, output: W) -> std::io::Result<()>
 where
     R: Read + Send + 'static,
-    W: Write,
+    W: AsFd,
+{
+    serve_to(input, Pipe::new(output)?)
+}
+
+fn serve_to<R, O>(input: R, output: O) -> std::io::Result<()>
+where
+    R: Read + Send + 'static,
+    O: Output,
 {
     let (events, inbox) = mpsc::sync_channel(64);
     let reader = events.clone();
@@ -70,6 +92,7 @@ where
         ready: None,
         last_id: 0,
         pending: None,
+        ended: false,
     }
     .run(&inbox)
 }
@@ -131,13 +154,15 @@ enum Flow {
     Close,
 }
 
-struct Session<W> {
-    output: W,
+struct Session<O> {
+    output: O,
     decoder: FrameDecoder,
     events: SyncSender<Event>,
     ready: Option<Ready>,
     last_id: u64,
     pending: Option<Pending>,
+    /// A frame was not taken whole, so the stream can carry nothing more.
+    ended: bool,
 }
 
 /// The deadline a request carries, on the monotonic clock, or `None` when it
@@ -156,7 +181,7 @@ fn deadline(unix_ms: u64) -> Option<Instant> {
 const EXPIRED: ProtocolError =
     ProtocolError::new(Kind::DeadlineExceeded, "the request deadline passed");
 
-impl<W: Write> Session<W> {
+impl<O: Output> Session<O> {
     fn run(mut self, inbox: &Receiver<Event>) -> std::io::Result<()> {
         loop {
             let event = match &self.pending {
@@ -167,6 +192,9 @@ impl<W: Write> Session<W> {
                         Ok(event) => event,
                         Err(RecvTimeoutError::Timeout) => {
                             self.expire()?;
+                            if self.ended {
+                                return Ok(());
+                            }
                             continue;
                         }
                         Err(RecvTimeoutError::Disconnected) => return Ok(()),
@@ -182,15 +210,23 @@ impl<W: Write> Session<W> {
                 Event::Done { id, outcome } => self.done(id, outcome)?,
                 Event::Bytes(bytes) => self.bytes(&bytes)?,
             };
-            if flow == Flow::Close {
+            if flow == Flow::Close || self.ended {
                 return Ok(());
             }
         }
     }
 
+    /// Write a frame that holds no value.
     fn send(&mut self, frame: &[u8]) -> std::io::Result<()> {
-        self.output.write_all(frame)?;
-        self.output.flush()
+        if !self.ended {
+            // An `Instant` five seconds on cannot overflow; if it did, the
+            // frame would be left unsent and the session ended.
+            let bound = Instant::now()
+                .checked_add(ALLOWANCE)
+                .unwrap_or_else(Instant::now);
+            self.ended = self.output.write_frame(frame, bound)? != Written::Whole;
+        }
+        Ok(())
     }
 
     fn refuse(&mut self, id: Option<u64>, refusal: ProtocolError) -> std::io::Result<()> {
@@ -205,23 +241,29 @@ impl<W: Write> Session<W> {
         Ok(())
     }
 
+    /// A read's outcome. A result is the one frame that may hold a value, so
+    /// it alone is written against the request's deadline; the frame is wiped
+    /// when it drops, however much of it was written.
     fn done(
         &mut self,
         id: u64,
         outcome: Result<Zeroizing<Vec<u8>>, ProtocolError>,
     ) -> std::io::Result<Flow> {
+        if self.ended {
+            return Ok(Flow::Close);
+        }
         if self
             .pending
             .as_ref()
             .is_some_and(|pending| pending.id == id)
             && let Some(pending) = self.pending.take()
         {
-            if Instant::now() >= pending.deadline {
-                self.refuse(Some(id), EXPIRED)?;
-                return Ok(Flow::Continue);
-            }
             match outcome {
-                Ok(frame) => self.send(&frame)?,
+                Ok(frame) => match self.output.write_frame(&frame, pending.deadline)? {
+                    Written::Whole => (),
+                    Written::Unsent => self.refuse(Some(id), EXPIRED)?,
+                    Written::Cut => self.ended = true,
+                },
                 Err(refusal) => self.refuse(Some(id), refusal)?,
             }
         }
@@ -244,7 +286,7 @@ impl<W: Write> Session<W> {
                     Flow::Close
                 }
             };
-            if flow == Flow::Close {
+            if flow == Flow::Close || self.ended {
                 return Ok(Flow::Close);
             }
         }
@@ -898,11 +940,45 @@ mod tests {
         }))
     }
 
+    /// An output with `room` bytes left, which honours bounds as a pipe that
+    /// stops taking bytes does.
+    struct Taken {
+        bytes: Vec<u8>,
+        room: usize,
+    }
+
+    impl Taken {
+        fn with_room(room: usize) -> Self {
+            Self {
+                bytes: Vec::new(),
+                room,
+            }
+        }
+    }
+
+    impl Output for &mut Taken {
+        fn write_frame(&mut self, frame: &[u8], bound: Instant) -> std::io::Result<Written> {
+            if Instant::now() >= bound {
+                return Ok(Written::Unsent);
+            }
+            let count = frame.len().min(self.room);
+            self.room = self.room.saturating_sub(count);
+            self.bytes.extend_from_slice(frame.get(..count).unwrap());
+            Ok(if count == frame.len() {
+                Written::Whole
+            } else if count == 0 {
+                Written::Unsent
+            } else {
+                Written::Cut
+            })
+        }
+    }
+
     /// Every response a transcript draws, in order.
     fn transcript(input: &str) -> Vec<Value> {
-        let mut output = Vec::new();
-        serve(std::io::Cursor::new(input.as_bytes().to_vec()), &mut output).unwrap();
-        String::from_utf8(output)
+        let mut output = Taken::with_room(usize::MAX);
+        serve_to(std::io::Cursor::new(input.as_bytes().to_vec()), &mut output).unwrap();
+        String::from_utf8(output.bytes)
             .unwrap()
             .lines()
             .map(|line| serde_json::from_str(line).unwrap())
@@ -1059,32 +1135,138 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_result_that_arrives_after_its_deadline_is_not_sent() {
-        let mut output = Vec::new();
+    fn awaiting(output: &mut Taken, id: u64, deadline: Instant) -> Session<&mut Taken> {
         let (events, _inbox) = mpsc::sync_channel(1);
-        let mut session = Session {
-            output: &mut output,
+        Session {
+            output,
             decoder: FrameDecoder::new(ABSOLUTE_MAX_FRAME_BYTES).unwrap(),
             events,
             ready: None,
-            last_id: 7,
+            last_id: id,
             pending: Some(Pending {
-                id: 7,
-                deadline: Instant::now(),
+                id,
+                deadline,
                 cancelled: Arc::new(AtomicBool::new(false)),
             }),
-        };
+            ended: false,
+        }
+    }
+
+    #[test]
+    fn a_result_that_arrives_after_its_deadline_is_not_sent() {
+        let mut output = Taken::with_room(usize::MAX);
+        let mut session = awaiting(&mut output, 7, Instant::now());
         let late = Zeroizing::new(
             br#"{"jsonrpc":"2.0","id":7,"result":{"status":"found","value":"CANARY-late"}}"#
                 .to_vec(),
         );
         session.done(7, Ok(late)).unwrap();
         drop(session);
-        let text = String::from_utf8(output).unwrap();
+        let text = String::from_utf8(output.bytes).unwrap();
         assert!(!text.contains("CANARY"), "{text}");
         let response: Value = serde_json::from_str(text.trim()).unwrap();
         assert_eq!(response.get("id"), Some(&json!(7)));
         assert_eq!(kind(&response), "deadline_exceeded");
+    }
+
+    /// A result the reader stopped taking part-way ends the session: nothing
+    /// follows the partial frame, so it can never be completed by a later one.
+    #[test]
+    fn a_result_cut_at_its_deadline_ends_the_session() {
+        let mut output = Taken::with_room(16);
+        let deadline = Instant::now().checked_add(Duration::from_secs(60)).unwrap();
+        let mut session = awaiting(&mut output, 7, deadline);
+        let value = Zeroizing::new(
+            br#"{"jsonrpc":"2.0","id":7,"result":{"status":"found","value":"CANARY-cut"}}"#
+                .to_vec(),
+        );
+        session.done(7, Ok(value)).unwrap();
+        assert!(session.ended);
+        session.refuse(None, EXPIRED).unwrap();
+        let after = request(8, "rpc.discover", &json!({}));
+        assert!(session.bytes(after.as_bytes()).unwrap() == Flow::Close);
+        drop(session);
+        assert_eq!(output.bytes.len(), 16);
+        assert!(!output.bytes.contains(&b'\n'));
+        assert!(!String::from_utf8_lossy(&output.bytes).contains("CANARY"));
+    }
+
+    fn nonblocking(descriptor: &impl AsFd) -> bool {
+        rustix::fs::fcntl_getfl(descriptor)
+            .unwrap()
+            .contains(rustix::fs::OFlags::NONBLOCK)
+    }
+
+    fn set_nonblocking(descriptor: &impl AsFd, on: bool) {
+        let flags = rustix::fs::fcntl_getfl(descriptor).unwrap();
+        let flags = if on {
+            flags.union(rustix::fs::OFlags::NONBLOCK)
+        } else {
+            flags.difference(rustix::fs::OFlags::NONBLOCK)
+        };
+        rustix::fs::fcntl_setfl(descriptor, flags).unwrap();
+    }
+
+    /// How a session over a real pipe ends.
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    enum End {
+        /// The client disconnects.
+        Disconnect,
+        /// The reader closed its end, so the first write fails.
+        Failure,
+        /// The reader takes one page of a frame larger than that and no more.
+        Cut,
+    }
+
+    /// `serve` over a borrowed pipe end that starts with the non-blocking
+    /// flag at `starting`: whether it succeeded, and whether a duplicate of
+    /// that end sees the flag set once it has returned.
+    fn served(starting: bool, end: End) -> (bool, bool) {
+        let (reader, writer) = rustix::pipe::pipe().unwrap();
+        let duplicate = writer.try_clone().unwrap();
+        let discover = request(1, "rpc.discover", &json!({}));
+        let (input, reader) = match end {
+            End::Disconnect => (String::new(), Some(reader)),
+            End::Failure => {
+                drop(reader);
+                (discover, None)
+            }
+            End::Cut => {
+                set_nonblocking(&writer, true);
+                for chunk in [4096, 1] {
+                    let filler = vec![b'x'; chunk];
+                    while rustix::io::write(&writer, &filler).is_ok() {}
+                }
+                let mut page = [0_u8; 4096];
+                rustix::io::read(&reader, &mut page).unwrap();
+                (discover, Some(reader))
+            }
+        };
+        set_nonblocking(&writer, starting);
+        let served = serve(std::io::Cursor::new(input.into_bytes()), &writer);
+        drop(reader);
+        (served.is_ok(), nonblocking(&duplicate))
+    }
+
+    /// The endpoint turns on non-blocking mode only for as long as it serves,
+    /// and only when it was off: the flag is the open file description's, so
+    /// every duplicate of the end, such as a shell's own standard output,
+    /// would otherwise keep it. The cases run at once because a frame nobody
+    /// takes holds its session for five seconds.
+    #[test]
+    fn the_output_leaves_serve_in_the_mode_it_arrived_in() {
+        let cases: Vec<_> = [End::Disconnect, End::Failure, End::Cut]
+            .into_iter()
+            .flat_map(|end| [false, true].map(|starting| (end, starting)))
+            .map(|(end, starting)| {
+                std::thread::spawn(move || (end, starting, served(starting, end)))
+            })
+            .collect();
+        let seen: Vec<_> = cases.into_iter().map(|case| case.join().unwrap()).collect();
+        let expected: Vec<_> = seen
+            .iter()
+            .map(|(end, starting, _)| (*end, *starting, (*end != End::Failure, *starting)))
+            .collect();
+        assert_eq!(seen, expected, "(end, starting, (succeeded, after))");
     }
 }

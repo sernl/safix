@@ -5,7 +5,8 @@ title: "Commands: people and identities"
 This page describes `keygen`, `identity`, `adduser`, `enroll`, `group` and `upload`, the subcommands that create identities and change who is declared.
 What every subcommand shares is in [Command reference](../cli.md), and the model behind them in [Custody](../../concepts/custody.md).
 
-`adduser`, `enroll`, `group` and `upload` edit or read nix declarations, and under a declaration file they refuse with `safix::needs_nix`; `adduser` and `group` print the `safix.toml` text that declares the same thing.
+`adduser`, `enroll`, `group` and `upload` edit or read nix declarations, and under a declaration file they refuse with `safix::needs_nix`.
+`adduser` prints the `[users.<name>]` table that declares the same person in `safix.toml`, and `enroll` names the `recovery_recipients` table to record the card's recipient in; groups and machines exist only in nix, so `group` and `upload` print no alternative.
 
 ## Delegation
 
@@ -22,7 +23,7 @@ A person no organization manages is scaffolded by whoever can commit.
 safix keygen [--for-someone-else] [<user>]
 safix keygen --show
 safix keygen --kind age [--hybrid]
-safix keygen --kind pgp --uid <identity> [--expires 2y]
+safix keygen --kind pgp --uid <identity> [--expires <2y>]
 ```
 
 Mints an age identity with `age-keygen` and appends it to the managed identity file, `SAFIX_AGE_KEY_FILE` or `$XDG_CONFIG_HOME/sops/age/keys.txt`, then prints the public recipient and what to do with it.

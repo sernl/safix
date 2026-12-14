@@ -630,6 +630,46 @@ fn the_refusals_each_have_their_own_code_and_leave_both_sides_alone() {
     );
 }
 
+/// An item that exists and holds no value is its own refusal, apart from an
+/// item that does not exist, because the remedy differs: give it a value
+/// rather than create it.
+#[test]
+fn a_pulling_mapping_over_an_item_with_no_value_is_refused_as_empty() {
+    let mut fixture = Fixture::new();
+    fixture.seed_output("pull-me", ALICE_FILE);
+    fixture.seed_onepassword_mapping(
+        "needs-a-value",
+        "1password-to-safix",
+        ("alice", "pull-me"),
+        VAULT,
+        "valueless",
+        json!({}),
+    );
+    fixture.onepassword_seed_item(
+        VAULT,
+        "valueless",
+        &json!({
+            "id": "valueless",
+            "title": "valueless",
+            "category": "LOGIN",
+            "fields": [],
+        }),
+    );
+    let extra = fixture.onepassword_env();
+    let extra = borrowed(&extra);
+    let head = fixture.head();
+
+    let refused = fixture
+        .run_env(&["sync", "1password"], None, &extra)
+        .expect_refusal("an item that holds no value");
+    refused.says("the item 'valueless' in the vault 'fixture-vault' holds no value");
+    refused.says("Give the item its value");
+    refused.silent_about("holds no item");
+
+    assert_eq!(fixture.head(), head, "a refused run committed");
+    assert_eq!(fixture.status(), "", "a refused run left the tree dirty");
+}
+
 /// A failure on one mapping does not end the run.
 #[test]
 fn a_failure_on_one_mapping_does_not_end_the_run() {

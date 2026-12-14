@@ -458,7 +458,7 @@ pub(crate) fn candidates(words: &[String]) {
             }
         }
     }
-    let mut stdout = std::io::stdout().lock();
+    let mut stdout = crate::output::Stdout;
     let _ = stdout.write_all(out.as_bytes());
     let _ = stdout.flush();
 }

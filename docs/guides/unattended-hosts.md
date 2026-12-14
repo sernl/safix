@@ -74,6 +74,7 @@ A GnuPG identity is usable at system scope only when it is unlockable without a 
    ```
 
    See [`safix.identity.deriveHostKeys`](../reference/profile-options.md#safixidentityderivehostkeys) for what that derivation picks, and [`safix.identity.derivedHostKeys`](../reference/profile-options.md#safixidentityderivedhostkeys) for reading back what it chose.
+   [`examples/nixos/web.nix`](../../examples/nixos/web.nix) is a complete host wired this way.
 
 5. Use a dedicated age key file instead where the host's ssh keys are unsuitable, or where you want the secrets identity to be rotatable apart from the ssh one:
 

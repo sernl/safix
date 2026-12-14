@@ -1,0 +1,11 @@
+[project]
+name = "shop"
+revision = "1.0"
+
+[users.alice]
+recipient = "age1exampleaaa00000000000000000000000000000000000000000000000"
+
+[profiles.default]
+DB_PASSWORD = {}
+STRIPE_KEY = {}
+nodeenv = { variable = "NodeEnv" }

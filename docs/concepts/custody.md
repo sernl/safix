@@ -85,7 +85,7 @@ See [Identity backup](../guides/identity-backup.md) for the mechanics of holding
 Neither line places a key in any audience.
 A manager scaffolds and never reads by virtue of managing, so the generated policy is byte-identical to what it was before either line existed.
 
-Where both halves are declared, `safix enroll` and `safix group` accept that organization's managers and refuse anybody else, naming the delegation and the person who ran the command.
+Where both halves are declared, `safix enroll`, `safix group` and `safix rotation` accept that organization's managers and refuse anybody else, naming the delegation and the person who ran the command.
 The acting identity is the one the commit will carry, as the repository resolves `user.name` and `user.email`, and no flag names somebody else.
 
 The tree is the authorization.
@@ -99,7 +99,7 @@ An encrypted document has one data key, wrapped once per recipient, so everyone 
 Narrowing an audience therefore aligns future ciphertext with the new audience, and it does not take back what an old recipient already read.
 They have seen the values in every file they could open.
 
-The remedy is to mint a new value: `safix set` for a value a person types, `safix generate --regenerate` where it has a generator, or `sops <file>` for a multi-line one.
+The remedy is to mint a new value: `safix set` or `safix edit` for a value a person types, and `safix generate --regenerate` or `safix rotate` where it has a generator.
 `safix check` reports a shrunk audience as the narrowing it is and names rotation as the remedy.
 `safix fix` aligns ciphertext with policy and is explicitly not that remedy.
 

@@ -50,6 +50,11 @@
     # refuses a tag whose version differs from `pkgs.secretspec.version`.
     secretspec-src.url = "github:cachix/secretspec/v0.21.1";
     secretspec-src.flake = false;
+
+    # A check dependency only, and no output references it. The dendritic
+    # example loads its modules with import-tree, and evaluating that example
+    # as written needs the library it names.
+    import-tree.url = "github:vic/import-tree";
   };
 
   outputs =
@@ -131,11 +136,13 @@
         ./modules/flake/checks/custody.nix
         ./modules/flake/checks/darwin.nix
         ./modules/flake/checks/declaration-file.nix
+        ./modules/flake/checks/docs-snippets.nix
         ./modules/flake/checks/entrypoints.nix
         ./modules/flake/checks/envelope.nix
         ./modules/flake/checks/examples.nix
+        ./modules/flake/checks/examples-audiences.nix
         ./modules/flake/checks/examples-profiles.nix
-        ./modules/flake/checks/examples-quickstart.nix
+        ./modules/flake/checks/examples-services.nix
         ./modules/flake/checks/examples-tutorial.nix
         ./modules/flake/checks/exported.nix
         ./modules/flake/checks/gate-guard.nix

@@ -1,7 +1,7 @@
-# Holds every nix block of ../../../README.md against the file it names in
-# ../../../examples/quickstart/, through `./mk-snippets-check.nix`.
-# `./examples-quickstart.nix` is the evaluation of those files; this one is
-# about the text.
+# Holds every titled block of ../../../README.md against the file it names
+# under ../../../examples/, through `./mk-snippets-check.nix`.
+# `./examples-audiences.nix` is the evaluation and the run of those files;
+# this one is about the text.
 #
 # ── severity: three drills, all observed ──
 # Adding one space to a quoted line in the README fails the block, naming
@@ -18,9 +18,9 @@
         name = "readme-snippets";
         document = ../../../README.md;
         documentName = "README.md";
-        examples = ../../../examples/quickstart;
-        examplesName = "examples/quickstart";
-        description = "every README nix block matches the example file it names";
+        examples = ../../../examples;
+        examplesName = "examples";
+        description = "every titled README block matches the example file it names";
       };
     };
 }

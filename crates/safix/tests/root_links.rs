@@ -1,9 +1,11 @@
-//! A repository reached through a symbolic link: named by `SAFIX_REPO_ROOT`
-//! through one, which is refused, or entered from a working directory named
-//! through one, which works as it does from the resolved path.
+//! A repository or a vault reached through a symbolic link: named by
+//! `SAFIX_REPO_ROOT` or `SAFIX_VAULT_ROOT` through one, which is refused, or a
+//! repository entered from a working directory named through one, which works
+//! as it does from the resolved path.
 //!
-//! Each link is a real symbolic link to the fixture's repository, so the same
-//! tests stand on Linux and on macOS, where `/tmp` and `/var` are such links.
+//! Each link is a real symbolic link to the fixture's repository or vault, so
+//! the same tests stand on Linux and on macOS, where `/tmp` and `/var` are such
+//! links.
 
 // A test's failure is the point; see the note at the head of `harness/mod.rs`.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -132,11 +134,6 @@ fn a_root_named_through_a_link_is_refused_naming_both_namings() {
         let what = verb.join(" ");
         assert!(!run.succeeded(), "{what} succeeded:\n{}", run.combined());
         assert_eq!(run.refusal_code(), CODE, "{what}:\n{}", run.combined());
-        let squeezed = |text: &str| {
-            text.chars()
-                .filter(|character| !character.is_whitespace() && *character != '│')
-                .collect::<String>()
-        };
         let text = squeezed(&run.combined());
         for expected in [
             format!("the repository root {named} that SAFIX_REPO_ROOT names"),
@@ -156,6 +153,74 @@ fn a_root_named_through_a_link_is_refused_naming_both_namings() {
     }
     let declarations = std::fs::read_to_string(fixture.repo.join("safix.toml")).unwrap();
     assert!(!declarations.contains("NEW_KEY"), "{declarations}");
+}
+
+/// A refusal's text with the whitespace and the graphical frame a wrapped line
+/// carries removed, so a path broken across lines still matches.
+fn squeezed(text: &str) -> String {
+    text.chars()
+        .filter(|character| !character.is_whitespace() && *character != '│')
+        .collect()
+}
+
+#[test]
+fn a_vault_root_named_through_a_link_is_refused_naming_both_namings() {
+    let mut fixture = Fixture::new();
+    let vault = fixture.declare_vault();
+    fixture.encrypt_to_vault(
+        harness::ALICE_FILE,
+        &[&fixture.alice.clone()],
+        "mail-password: CANARY-in-the-vault\n",
+    );
+    fixture.vault_git(&["add", "-A"]);
+    fixture.vault_git(&["commit", "-q", "-m", "a value"]);
+    let link = fixture.work.join("linked-vault");
+    std::os::unix::fs::symlink(&vault, &link).unwrap();
+    let named = link.to_str().unwrap();
+    let resolved = std::fs::canonicalize(&vault).unwrap();
+    let resolved = resolved.to_str().unwrap();
+    let vault_state = || {
+        (
+            fixture.vault_git(&["status", "--porcelain", "--ignored"]),
+            fixture.vault_git(&["log", "--format=%H"]),
+        )
+    };
+    let before = (vault_state(), state(&fixture));
+
+    fixture
+        .run_env(&["list"], None, &[("SAFIX_VAULT_ROOT", resolved)])
+        .expect_success("list with the vault named by its resolved path");
+    let verbs: [&[&str]; 4] = [
+        &["list"],
+        &["get", "alice", "mail-password"],
+        &["set", "alice", "mail-password"],
+        &["check"],
+    ];
+    for verb in verbs {
+        let run = fixture.run_graphical_env(verb, &[("SAFIX_VAULT_ROOT", named)]);
+        let what = verb.join(" ");
+        assert!(!run.succeeded(), "{what} succeeded:\n{}", run.combined());
+        assert_eq!(run.refusal_code(), CODE, "{what}:\n{}", run.combined());
+        let text = squeezed(&run.combined());
+        for expected in [
+            format!("the vault root {named} that SAFIX_VAULT_ROOT names"),
+            format!("reached through {named}, which is a symbolic link"),
+            format!("resolves to {resolved};"),
+            format!("Set SAFIX_VAULT_ROOT to {resolved}"),
+        ] {
+            assert!(
+                text.contains(&squeezed(&expected)),
+                "{what} lacks {expected:?}:\n{}",
+                run.combined()
+            );
+        }
+        assert!(!text.contains("CANARY"), "{what}:\n{text}");
+        assert_eq!(
+            (vault_state(), state(&fixture)),
+            before,
+            "{what} changed a repository"
+        );
+    }
 }
 
 #[test]

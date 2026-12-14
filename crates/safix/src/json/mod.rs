@@ -74,10 +74,9 @@ impl Envelope {
 /// Write one document to standard output, compact, on one line.
 ///
 /// The only write to standard output any reporting verb makes under `--json`.
-/// A failure to write is not reported: the reader has gone, and the exit status
-/// still says what the run found.
+/// A reader that has gone ends the run as [`crate::output`] describes.
 pub fn emit(document: &impl Serialize) {
-    let mut out = std::io::stdout().lock();
+    let mut out = crate::output::Stdout;
     if serde_json::to_writer(&mut out, document).is_ok() {
         let _ = out.write_all(b"\n");
     }
@@ -92,11 +91,11 @@ pub struct JsonTerminal;
 
 impl Progress for JsonTerminal {
     fn write(&self, text: &str) {
-        eprint!("{text}");
+        crate::output::err!("{text}");
     }
 
     fn write_output(&self, bytes: &[u8]) {
-        let mut err = std::io::stderr().lock();
+        let mut err = crate::output::Stderr;
         let _ = err.write_all(bytes);
         let _ = err.flush();
     }

@@ -790,7 +790,7 @@ impl Workspace {
     /// The lock-bump disclosure printed after a vault-root commit
     /// lands: the requirement that a consuming build sees nothing until the
     /// declaring flake's lock entry for the vault is updated, plus the exact
-    /// `nix flake lock --update-input` line when the declaring flake's lock
+    /// `nix flake update <name>` line when the declaring flake's lock
     /// file settles on exactly one input matching [`Workspace::vault_root`].
     ///
     /// Callers guard this behind `vault_root() != root()` themselves rather
@@ -947,11 +947,13 @@ fn declaration_source_from(start: &Path, root: &Path) -> Result<DeclarationSourc
 }
 
 fn resolve_vault_root(git: &Git, nix: &Nix, root: &Path) -> Result<PathBuf> {
-    let named = std::env::var_os("SAFIX_VAULT_ROOT").map(PathBuf::from);
+    let named = std::env::var_os("SAFIX_VAULT_ROOT")
+        .filter(|named| !named.is_empty())
+        .map(PathBuf::from);
     let declared: bool = nix.eval_json(root, Attribute::VaultDeclared)?;
     let vault_root = match (named, declared) {
         (None, false) => root.to_path_buf(),
-        (Some(path), true) => path,
+        (Some(path), true) => crate::git::named_root(path, true)?,
         (None, true) => return Err(Error::VaultDeclaredWithoutRoot),
         (Some(path), false) => {
             return Err(Error::VaultRootWithoutDeclaration {

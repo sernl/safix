@@ -6,6 +6,7 @@ title: "Vault"
 
 This page shows you how to move every ciphertext document, public value and definition record into a second repository whose file names disclose nothing.
 At the end the declaring flake still computes both the readable names and the opaque ones, and the vault host sees only the opaque ones.
+A vault is declared in nix; a `safix.toml` refuses `[vault]`.
 
 ## Steps
 
@@ -29,6 +30,7 @@ At the end the declaring flake still computes both the readable names and the op
    ```
 
    The variable is unset and unread while no vault is declared, and required whenever one is.
+   Name the working tree by its resolved path: a path through a symbolic link, such as one under `/tmp` on macOS, is refused.
    See [Environment](../reference/environment.md).
 
 3. Move what is still at the declaration root:
@@ -43,7 +45,7 @@ At the end the declaring flake still computes both the readable names and the op
 4. Commit in the order the run's closing note names, and update the pin afterwards:
 
    ```console
-   $ nix flake lock --update-input vault
+   $ nix flake update vault
    ```
 
 ## Two roots, and which one holds what
@@ -76,7 +78,8 @@ A command touching both roots commits the vault first and the declaration root s
 It prints the order that follows, so the diff is yours to read first.
 
 A vault commit is not visible to any consuming build until the declaring flake's lock entry for the vault is updated.
-The commit's closing note says so, and names the exact `nix flake lock --update-input` line when exactly one lock input settles on the vault root.
+The commit's closing note says so, and names the exact lock command, `nix flake update <input>`, when exactly one lock input settles on the vault root; run it in the declaring flake's directory.
+That form needs Nix 2.19 or later.
 
 ## The one file safix writes at the vault root
 

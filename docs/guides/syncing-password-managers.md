@@ -7,6 +7,9 @@ title: "Syncing to password managers"
 This page shows you how to keep a declared entry and one entry in another store from drifting apart.
 At the end a mapping names both sides, `safix audit` tells you whether they agree, and `safix sync` converges the one that has not moved.
 
+Mappings are declared in nix, in a flake-parts module of the declaring flake.
+A `safix.toml` refuses the `[bridge]`, `[keepassxc]`, `[pass]`, `[bitwarden]` and `[onepassword]` tables with `safix::declaration_field_refused`.
+
 ## A mapping
 
 A mapping is a declared relationship.
@@ -37,8 +40,8 @@ It is the word you pass to narrow a run, and an identifier colliding with a targ
 
 ## The modes
 
-Four, and a mode is written as its two endpoints in the order the value moves.
-The endpoints are this package's own name and the target's word.
+A mode is written as its two endpoints in the order the value moves, using `safix` and the target's word.
+clan takes the first three; the password managers take all four.
 
 | mode | what it does |
 |---|---|
@@ -103,7 +106,7 @@ A var inside another flake, by the machine that owns it, the generator that prod
 
 [`flake.safix.bridge.clanFlake`](../reference/declarations.md#flakesafixbridgeclanflake) holds the other side, and each mapping under [`flake.safix.bridge.mappings`](../reference/declarations.md#flakesafixbridgemappings) names `clan.machine`, `clan.generator` and `clan.file`.
 
-This target spells its mode `direction`, which predates the shared vocabulary and is the one place the word differs.
+This target spells its mode `direction`.
 
 `clan.placement = "shared"` says the clan side is one var no machine owns, so `clan.machine` is refused and the runtime tries each machine clan lists until one resolves.
 
@@ -111,7 +114,7 @@ This target spells its mode `direction`, which predates the shared vocabulary an
 
 #### What it can carry
 
-Nothing beside the value, and the heading stays to say so.
+Nothing beside the value.
 A clan var is a file's bytes, and clan's own command offers no field beside it.
 
 #### How it unlocks
@@ -189,7 +192,7 @@ A multi-line value crosses whole, because this store's read is byte-exact and im
 
 #### How it unlocks
 
-Nothing of its own, and the heading stays to say so.
+Nothing of its own.
 The store shells to gpg, so the unlock belongs to the ambient agent.
 
 The preflight is that the store exists, and a locked or refusing agent is reported as exactly that rather than as a generic command failure.
@@ -283,8 +286,7 @@ A mapping agrees when both sides hold the same bytes, and also when neither side
 A divergence names the mapping, its two endpoints and the command that converges it, and never a value.
 Where the values agree and a declared field does not, the report names the diverged field and not its content, because a note may itself be sensitive.
 
-A mapping that could not be judged is reported as such rather than quietly left out.
-A report that dropped those would be a report about who ran it.
+A mapping that could not be judged is reported as such rather than left out.
 
 Alongside the findings, `audit` names every entry under the declared address space that no mapping accounts for.
 That is information, and it never moves the exit status.

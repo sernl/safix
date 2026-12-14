@@ -116,7 +116,7 @@ It holds no plaintext and no digest of plaintext, which is what lets it be commi
 agenix 0.16.0 renamed its rules file from `secrets.nix` to `agenix-rules.nix`.
 `safix migrate` reads neither, because the plan names every path it reads.
 
-safix's own declarations file is also called `secrets.nix`, in `examples/quickstart/secrets.nix` and in [Your first secret](../tutorials/first-secret.md).
+safix's own declarations file is also called `secrets.nix`, in [`examples/nixos/secrets.nix`](../../examples/nixos/secrets.nix) and in [Your first secret](../tutorials/first-secret.md).
 agenix 0.16.0 and later still discover a `secrets.nix` in the working directory as a legacy rules file, so running `agenix` in a directory holding safix's `secrets.nix` picks up safix's declarations as its rules.
 Run `agenix` from another directory, or select its rules file explicitly with `AGENIX_RULES`.
 
@@ -163,6 +163,9 @@ A file nobody recorded is left where it is.
 It refuses when there is no journal beside the receipt, when the journal names another plan, and when a recorded output no longer matches — a completed migration's outputs are not this command's to remove.
 
 Sources are retained on every path, abandonment included, so the originals stay the recovery path throughout.
+
+The command blocks in this guide name your own plan, so no sample runs them as written.
+The integration tests in `crates/safix/tests/migrate.rs` run each against a plan and encrypted sources they generate: `a_rerun_finishes_what_the_crash_left` resumes, and `abandoning_removes_only_what_the_journal_proves` abandons.
 
 ## What can go wrong
 

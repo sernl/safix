@@ -13,6 +13,7 @@ What the nix-darwin module does differently, and the options it does not declare
 
 The declarations these profiles bind to are in [Declaration options](declarations.md).
 safix reads no option outside its own namespace — see the namespace rule in [The model](../concepts/model.md).
+Complete configurations for NixOS, NixOS with the dendritic flake-parts pattern, home-manager and nix-darwin are indexed in [examples](../../examples/README.md).
 
 ## Binding
 
@@ -99,7 +100,7 @@ The installed path; an explicit path is preserved.
 
 #### `safix.secrets.<name>.sopsFile`
 
-*Type:* path. *No default.*
+*Type:* absolute path. *No default.*
 
 The encrypted source document; ciphertext, unlike private identities, may be stored in the Nix store.
 

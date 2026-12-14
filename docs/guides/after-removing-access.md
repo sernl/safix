@@ -87,6 +87,7 @@ See the revocation rule in [Custody](../concepts/custody.md).
    ```
 
    See [Templates and services](templates-and-services.md) for when a unit is restarted and when it is not.
+   On a machine without a nix profile, a process that receives the value through `safix run` or `safix env` reads the new one when it is next started; see [Process delivery](process-delivery.md).
 
 ## Which names need a new value
 

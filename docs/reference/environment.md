@@ -41,6 +41,8 @@ Under `--entry`, a `generate` or `rotate` run with something to mint and neither
 The vault repository's working tree: a mutable path, different from the locked path the declaration resolves at evaluation.
 It is unread when no vault is declared and required whenever one is.
 A declared vault with this unset is refused with `safix::vault_declared_without_root`, and this set with no vault declared with `safix::vault_root_without_declaration`.
+A path any component of which is a symbolic link, as `/tmp` is on macOS, is refused with `safix::storage_path_unwalkable`, which names the path it resolves to; set the variable to that path.
+Any other path is used in its canonical form.
 See [The vault](../guides/vault.md).
 
 #### `USER`
@@ -84,6 +86,12 @@ On macOS, when the file `safix keygen` appended to is not the one standalone sop
 
 The first source of the age identity file.
 `safix keygen` reads it only to decide whether to print the macOS line above.
+
+#### `SOPS_AGE_KEY`
+
+The text of an age identity, read by sops rather than by safix.
+safix passes it unchanged to the sops it runs for an ordinary read or write, which is how a CI runner with no identity file decrypts; see [Using safix in CI](../guides/ci.md).
+It is removed where the identity is withheld from sops, and from a `safix run` command unless `--inherit-identity` is given.
 
 #### `SAFIX_AGE_KEY_FILE`
 
@@ -334,3 +342,9 @@ A session the operator established before the run reaches the client by inherita
 
 Not set and not read: safix signs nothing in to 1Password, and the `op` child inherits whatever authentication the operator's environment carries.
 The refusal for a signed-out session, `safix::onepassword_signed_out`, names this variable as one way to authenticate.
+
+#### `SAFIX_X509_SAN`, `SAFIX_X509_CN`, `SAFIX_X509_USAGES` and `SAFIX_X509_DAYS`
+
+Set for the `openssl` script an `x509_identity` generator runs inside the sandbox, from the generator's declared options; they are not settings an operator makes.
+`SAFIX_X509_SAN` holds the subject alternative names as `DNS:<name>` and `IP:<address>` joined by commas, and `SAFIX_X509_CN` the first DNS name of at most 64 characters, or `safix generated identity` where there is none.
+`SAFIX_X509_USAGES` holds `serverAuth` and `clientAuth` as declared, joined by commas, and `SAFIX_X509_DAYS` the lifetime in days.
