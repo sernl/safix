@@ -18,6 +18,12 @@ A change to it is a breaking change whether or not any rust changed.
 
 ## [Unreleased]
 
+### Fixed
+
+- The 0.6.0 entry said no response holding a value is delivered after a request's deadline.
+  What the endpoint guarantees is narrower: it starts no write of a value at or after the deadline and never waits for its reader past it.
+  A whole response written before the deadline stays in the pipe, and the endpoint does not control when secretspec reads it.
+
 ## [0.6.0] — 2026-12-15
 
 These changes bound every write the secretspec endpoint makes by its request's deadline, end a run cleanly when its output is closed, refuse a vault reached through a link, and give each way of using safix a sample of its own.
