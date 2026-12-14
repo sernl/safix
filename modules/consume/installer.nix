@@ -45,8 +45,10 @@ let
           sshKeyPaths = identitySshKeyPaths;
         }
       )}
-      exec ${cfg.installer.package}/bin/safix install ${lib.optionalString early "--ignore-passwd "}${
-        if early then usersManifest else manifest
+      ${common.boundedInstall { inherit cfg pkgs; }
+        "${cfg.installer.package}/bin/safix install ${lib.optionalString early "--ignore-passwd "}${
+          if early then usersManifest else manifest
+        }"
       }
     '';
   installerScript = makeScript false;

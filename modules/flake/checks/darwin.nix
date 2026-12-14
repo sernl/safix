@@ -202,6 +202,11 @@
             inherit (daemon) Label RunAtLoad KeepAlive;
             runsTheInstallerAfterTheStore =
               plain (lib.last daemon.ProgramArguments) == "/bin/wait4path /nix/store && exec ${plain installer}";
+            # The job and the activation both run this one script, which ends
+            # in the installation under the default safix.installer.timeout.
+            installerBounded = lib.hasInfix "/bin/timeout --kill-after=10 300 " (
+              plain installed.system.build.safix-installer.text
+            );
           };
 
           manifest = {
@@ -280,6 +285,7 @@
             RunAtLoad = true;
             KeepAlive = false;
             runsTheInstallerAfterTheStore = true;
+            installerBounded = true;
           };
 
           manifest = {

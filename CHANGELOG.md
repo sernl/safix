@@ -18,6 +18,37 @@ A change to it is a breaking change whether or not any rust changed.
 
 ## [Unreleased]
 
+## [0.5.3] — 2026-12-14
+
+These changes put a bound on every installation and keep the secretspec provider's reads inside secretspec's deadlines.
+`Cargo.toml` reads `0.5.3`.
+
+**Breaking** (nix surface): every installation is now stopped after `safix.installer.timeout` seconds, 300 by default, where it used to run without a bound.
+A host whose installation legitimately takes longer, such as one waiting on a slow age plugin or key agent, fails it after upgrading; set `safix.installer.timeout` to a larger number of seconds, or to `null` for no bound.
+
+### Added
+
+- `safix.installer.timeout` bounds every path that runs `safix install`: the NixOS units and activation scripts, the home-manager unit and activation, and the nix-darwin activation and launchd job.
+  At the bound the installation is sent SIGTERM, and SIGKILL ten seconds later; it then exits non-zero with a line naming the option.
+  At boot, where the NixOS installer runs before `sysinit.target`, a prompt nobody can answer, such as a key agent asking for a passphrase, used to hold boot forever, and under a switch it held the switch.
+  The store keeps its previous generation, or the new one whole if it was published before the stop, because a generation becomes visible only by the rename of the store's symlink.
+  A stop after that rename and before the restart and reload step leaves the units in the changed values' `restartUnits` and `reloadUnits` not restarted or reloaded until those values next change.
+  The bound firing is observed in a NixOS VM only; under home-manager and on nix-darwin only the install scripts are checked.
+
+### Changed
+
+- The secretspec provider writes the access-log records of one document's entries together and flushes the log once for each log generation they reach, where it flushed once per secret; every record is still on disk before any value leaves the provider.
+  A batch of thirty entries in three documents, which flushed thirty times, flushes three times when the log does not rotate during it.
+- The secretspec guide states secretspec 0.21.1's limits for the provider, 10 seconds to start and answer its initialization and 30 seconds for each request after it, what fills them, the fallback warning secretspec prints when one passes, and what to do about it.
+- The installer VM check bounds every guest command, VM start and power-off, and a failed step names its node, the step and the state of QEMU.
+  No test user lingers during a switch, because a user manager present then adds the switch's user activation, which is not under test and on a loaded host outlasted its D-Bus calls and failed a switch; the pinned NixOS test driver bounds neither a VM start nor a read from a guest that stopped answering.
+- The secretspec provider VM check counts the provider's flushes for one batch and holds its time within twice a floor of the same `git`, `sops` and flush work measured beside it, with the guest's root in memory.
+- `docs/guides/verifying-a-release.md` records that the published 0.5.2 archive for x86_64 Linux had the same SHA-256 as a build at the `v0.5.2` tag on another machine.
+
+### Fixed
+
+- The secretspec provider never sends a value at or after a request's deadline: a result that reaches it late is discarded, wiped, and answered `deadline_exceeded`.
+
 ## [0.5.2] — 2026-12-14
 
 These changes attach a prebuilt command to each release, keep a hardware key's PIN and PUK in custody before the card takes them, and run the test suite on macOS.

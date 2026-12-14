@@ -138,20 +138,24 @@ pub fn previous(log: &Path) -> PathBuf {
 /// What an append did beyond appending.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Appended {
-    /// No log and no previous generation existed before this record.
+    /// No log and no previous generation existed before these records.
     pub first: bool,
 }
 
-/// Append one line to the log at `path`, rotating at `max_size`.
+/// Append `lines` to the log at `path`, in order, rotating at `max_size`.
 ///
-/// The line is written with one write and flushed to disk before this returns.
+/// Each line is written with one write, under one hold of the lock, and all of
+/// them are flushed to disk before this returns: one flush for the lot, so
+/// recording the entries of one document costs one wait on the disk rather
+/// than one per entry. A generation rotated away mid-way is flushed before it
+/// is renamed.
 ///
 /// # Errors
 ///
 /// The reason, as text, when the directory cannot be made, the lock cannot be
 /// taken, the log is a symbolic link or not a regular file of this user's, or
-/// the write or the flush fails.
-pub fn append(path: &Path, max_size: u64, line: &str) -> Result<Appended, String> {
+/// a write or the flush fails.
+pub fn append(path: &Path, max_size: u64, lines: &[&str]) -> Result<Appended, String> {
     let directory = path
         .parent()
         .ok_or_else(|| "the log path has no directory".to_owned())?;
@@ -173,11 +177,7 @@ pub fn append(path: &Path, max_size: u64, line: &str) -> Result<Appended, String
         .map_err(|cause| format!("its lock cannot be taken: {cause}"))?;
 
     let rotated = previous(path);
-    let mut bytes = Vec::with_capacity(line.len().saturating_add(1));
-    bytes.extend_from_slice(line.as_bytes());
-    bytes.push(b'\n');
-
-    let existing = match std::fs::symlink_metadata(path) {
+    let mut size = match std::fs::symlink_metadata(path) {
         Ok(metadata) if metadata.file_type().is_symlink() => {
             return Err("it is a symbolic link, which is not followed".to_owned());
         }
@@ -185,23 +185,45 @@ pub fn append(path: &Path, max_size: u64, line: &str) -> Result<Appended, String
         Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => None,
         Err(cause) => return Err(format!("it cannot be inspected: {cause}")),
     };
-    let first = existing.is_none() && std::fs::symlink_metadata(&rotated).is_err();
-    if let Some(size) = existing {
+    let first = size.is_none() && std::fs::symlink_metadata(&rotated).is_err();
+
+    let mut open: Option<File> = None;
+    for line in lines {
+        let mut bytes = Vec::with_capacity(line.len().saturating_add(1));
+        bytes.extend_from_slice(line.as_bytes());
+        bytes.push(b'\n');
         let len = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
-        if size > 0 && size.saturating_add(len) > max_size {
+        if let Some(current) = size
+            && current > 0
+            && current.saturating_add(len) > max_size
+        {
+            if let Some(file) = open.take() {
+                file.sync_data()
+                    .map_err(|cause| format!("the record cannot be written: {cause}"))?;
+            }
             std::fs::rename(path, &rotated).map_err(|cause| {
                 format!("it cannot be rotated to {}: {cause}", rotated.display())
             })?;
+            size = None;
         }
+        let file = if let Some(file) = open.take() {
+            file
+        } else {
+            let file = private(OpenOptions::new().append(true).create(true))
+                .open(path)
+                .map_err(|cause| format!("it cannot be opened: {cause}"))?;
+            owned_regular(&file)?;
+            file
+        };
+        let file = open.insert(file);
+        file.write_all(&bytes)
+            .map_err(|cause| format!("the record cannot be written: {cause}"))?;
+        size = Some(size.unwrap_or(0).saturating_add(len));
     }
-
-    let mut file = private(OpenOptions::new().append(true).create(true))
-        .open(path)
-        .map_err(|cause| format!("it cannot be opened: {cause}"))?;
-    owned_regular(&file)?;
-    file.write_all(&bytes)
-        .and_then(|()| file.sync_data())
-        .map_err(|cause| format!("the record cannot be written: {cause}"))?;
+    if let Some(file) = open {
+        file.sync_data()
+            .map_err(|cause| format!("the record cannot be written: {cause}"))?;
+    }
     drop(lock);
     Ok(Appended { first })
 }
@@ -332,13 +354,13 @@ mod tests {
     fn a_first_write_creates_an_owner_only_file() {
         let root = scratch("modes");
         let log = root.join("state/safix/access.jsonl");
-        let appended = append(&log, 4096, &record(0).line().unwrap()).unwrap();
+        let appended = append(&log, 4096, &[&record(0).line().unwrap()]).unwrap();
         assert!(appended.first);
         let mode = |path: &Path| std::fs::metadata(path).unwrap().mode() & 0o7777;
         assert_eq!(mode(&log), 0o600);
         assert_eq!(mode(log.parent().unwrap()), 0o700);
         assert!(
-            !append(&log, 4096, &record(1).line().unwrap())
+            !append(&log, 4096, &[&record(1).line().unwrap()])
                 .unwrap()
                 .first
         );
@@ -351,7 +373,7 @@ mod tests {
         let log = root.join("access.jsonl");
         std::fs::write(&log, "").unwrap();
         std::fs::set_permissions(&log, std::fs::Permissions::from_mode(0o644)).unwrap();
-        append(&log, 4096, &record(0).line().unwrap()).unwrap();
+        append(&log, 4096, &[&record(0).line().unwrap()]).unwrap();
         assert_eq!(std::fs::metadata(&log).unwrap().mode() & 0o7777, 0o600);
         std::fs::remove_dir_all(root).unwrap();
     }
@@ -363,7 +385,7 @@ mod tests {
         std::fs::write(&target, "").unwrap();
         let log = root.join("access.jsonl");
         std::os::unix::fs::symlink(&target, &log).unwrap();
-        assert!(append(&log, 4096, &record(0).line().unwrap()).is_err());
+        assert!(append(&log, 4096, &[&record(0).line().unwrap()]).is_err());
         assert_eq!(std::fs::read_to_string(&target).unwrap(), "");
         std::fs::remove_dir_all(root).unwrap();
     }
@@ -378,7 +400,7 @@ mod tests {
         for seq in 0..total {
             let mut next = record(u32::try_from(seq).unwrap());
             next.seq = u32::try_from(seq).unwrap();
-            append(&log, 4096, &next.line().unwrap()).unwrap();
+            append(&log, 4096, &[&next.line().unwrap()]).unwrap();
         }
         let current = std::fs::read_to_string(&log).unwrap();
         let earlier = std::fs::read_to_string(previous(&log)).unwrap();
@@ -393,6 +415,38 @@ mod tests {
             std::fs::metadata(previous(&log)).unwrap().mode() & 0o7777,
             0o600
         );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// One call that crosses the cap rotates between two of its lines, so the
+    /// generations still meet with no record lost or repeated.
+    #[test]
+    fn one_append_crossing_the_cap_rotates_mid_way() {
+        let root = scratch("rotate-batch");
+        let log = root.join("access.jsonl");
+        let line = record(0).line().unwrap();
+        let per_file = 4096_usize.div_euclid(line.len().saturating_add(1));
+        let total = per_file.saturating_add(3);
+        let lines: Vec<String> = (0..total)
+            .map(|seq| {
+                let mut next = record(u32::try_from(seq).unwrap());
+                next.seq = u32::try_from(seq).unwrap();
+                next.line().unwrap()
+            })
+            .collect();
+        let borrowed: Vec<&str> = lines.iter().map(String::as_str).collect();
+        assert!(append(&log, 4096, &borrowed).unwrap().first);
+        let current = std::fs::read_to_string(&log).unwrap();
+        let earlier = std::fs::read_to_string(previous(&log)).unwrap();
+        assert!(u64::try_from(current.len()).unwrap() <= 4096);
+        assert!(u64::try_from(earlier.len()).unwrap() <= 4096);
+        let seqs: Vec<u32> = records(&earlier)
+            .into_iter()
+            .chain(records(&current))
+            .map(|record| record.unwrap().seq)
+            .collect();
+        let expected: Vec<u32> = (0..u32::try_from(total).unwrap()).collect();
+        assert_eq!(seqs, expected);
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -435,7 +489,7 @@ mod tests {
                         let mut next = record(seq);
                         next.run = format!("writer-{writer}");
                         next.seq = seq;
-                        append(&log, 65_536, &next.line().unwrap()).unwrap();
+                        append(&log, 65_536, &[&next.line().unwrap()]).unwrap();
                     }
                 })
             })

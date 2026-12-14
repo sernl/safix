@@ -494,6 +494,11 @@ let
       default = 1;
       description = "Number of generations retained; zero retains all.";
     };
+    timeout = mkOption {
+      type = types.nullOr types.ints.positive;
+      default = 300;
+      description = "Seconds an installation may run before it is stopped, with SIGTERM and then SIGKILL ten seconds later; null runs it without a bound. Decryption itself takes about a second, so the default leaves room for a slow age plugin or key agent, while a prompt nobody can answer, at boot or under a unit, holds boot or a switch for at most five minutes. A stopped installation fails: the store keeps its previous generation, or the new one whole if it was published before the stop.";
+    };
     log = mkOption {
       type = types.listOf (
         types.enum [
@@ -568,6 +573,27 @@ let
           "export ${n}=${lib.escapeShellArg v}"
       ) environment
     );
+
+  # The final step of an install script: `safix install` under the bound of
+  # safix.installer.timeout, so every path that runs it — unit, activation
+  # script, launchd job — stops a hung installation the same way.
+  boundedInstall =
+    { cfg, pkgs }:
+    command:
+    if cfg.installer.timeout == null then
+      "exec ${command}"
+    else
+      let
+        seconds = toString cfg.installer.timeout;
+      in
+      ''
+        status=0
+        ${pkgs.coreutils}/bin/timeout --kill-after=10 ${seconds} ${command} || status=$?
+        if [ "$status" = 124 ] || [ "$status" = 137 ]; then
+          echo 'safix: the installation was stopped after safix.installer.timeout (${seconds} s); the store holds its previous generation, or the new one whole if it was published before the stop' >&2
+        fi
+        exit "$status"
+      '';
 
   makeManifest =
     {
@@ -664,6 +690,7 @@ in
     secretspecClaim
     toolEnvironment
     exportEnvironment
+    boundedInstall
     makeManifest
     privatePath
     darwinReloadRefusals

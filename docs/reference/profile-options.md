@@ -352,6 +352,21 @@ Validate ciphertext documents and include their input hash; where false, validat
 
 The number of generations retained; zero retains all.
 
+#### `safix.installer.timeout`
+
+*Type:* null or positive integer. *Default:* `300`.
+
+The seconds one installation may run before it is stopped, with SIGTERM and then SIGKILL ten seconds later; `null` runs it without a bound.
+Every path that installs runs under it: the NixOS units and activation scripts, the home-manager unit and activation, and the nix-darwin activation and launchd job.
+
+Decryption takes about a second, so the default leaves room for a slow age plugin or key agent.
+What it bounds is a prompt nobody can answer: at boot the NixOS installer runs before `sysinit.target`, so without a bound such a prompt holds boot forever.
+
+A stopped installation exits non-zero and prints a line naming this option.
+A unit that requires the installer, such as `userborn.service` or `systemd-sysusers.service` for early entries, then does not start, and the switch reports the failure; units merely ordered after it start as they would after any failed installation.
+The store keeps its previous generation, or the new one whole if it was published before the stop: a generation becomes visible only by the rename of the store's symlink.
+A stop after that rename can leave the changed values' `restartUnits` and `reloadUnits` unsignalled until they next change.
+
 #### `safix.installer.log`
 
 *Type:* list of `"keyImport"` or `"secretChanges"`. *Default:* `[ ]`.

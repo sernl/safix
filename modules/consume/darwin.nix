@@ -55,7 +55,9 @@ let
         sshKeyPaths = identitySshKeyPaths;
       }
     )}
-    exec ${cfg.installer.package}/bin/safix install ${manifest}
+    ${common.boundedInstall {
+      inherit cfg pkgs;
+    } "${cfg.installer.package}/bin/safix install ${manifest}"}
   '';
 
   hasIdentity =

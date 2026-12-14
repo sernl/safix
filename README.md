@@ -201,7 +201,7 @@ Each release from 0.5.2 on attaches a prebuilt command for Linux on x86_64 and A
 Download the archive for your platform and the release's `SHA256SUMS`, check both, and put the command on your `PATH`:
 
 ```console
-$ version=0.5.2 target=x86_64-unknown-linux-musl
+$ version=0.5.3 target=x86_64-unknown-linux-musl
 $ base=https://github.com/sernl/safix/releases/download/v$version
 $ curl -fLO "$base/safix-$version-$target.tar.gz"
 $ curl -fLO "$base/SHA256SUMS"
@@ -218,11 +218,11 @@ The checksum shows the archive is the one the release lists; the attestation sho
 Without a prebuilt archive for your platform, or to build a release yourself, use cargo with Rust 1.99 or later, from a release tag or from a checkout of this repository:
 
 ```console
-$ cargo install --locked --git https://github.com/sernl/safix --tag v0.5.2 --bin safix safix
+$ cargo install --locked --git https://github.com/sernl/safix --tag v0.5.3 --bin safix safix
 $ cargo install --locked --path crates/safix --bin safix
 ```
 
-The first command builds release 0.5.2; the second builds the checkout you have.
+The first command builds release 0.5.3; the second builds the checkout you have.
 `init`, `import`, `run`, `env` and `safix.toml` need 0.5.0 or later.
 `--bin safix` installs the command alone, because the package also defines test helper binaries.
 

@@ -83,7 +83,9 @@ let
         sshKeyPaths = cfg.identity.sshKeyPaths;
       }
     )}
-    exec ${cfg.installer.package}/bin/safix install ${manifest}
+    ${common.boundedInstall {
+      inherit cfg pkgs;
+    } "${cfg.installer.package}/bin/safix install ${manifest}"}
   '';
 in
 {

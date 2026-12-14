@@ -10,6 +10,9 @@
 //!
 //! A cancelled or expired read is answered at once; the worker finishes the
 //! decryption it is in, and its result is discarded and wiped when it arrives.
+//! A result that arrives at or after its request's deadline, because the
+//! calling thread woke late, is discarded the same way and the request is
+//! answered `deadline_exceeded`: no value is written once a deadline passes.
 //! The endpoint does not kill a decrypting child: the drivers it shares with
 //! `safix get` own their children, and a read that is abandoned has nothing
 //! left to protect once its result is dropped.
@@ -211,8 +214,12 @@ impl<W: Write> Session<W> {
             .pending
             .as_ref()
             .is_some_and(|pending| pending.id == id)
+            && let Some(pending) = self.pending.take()
         {
-            self.pending = None;
+            if Instant::now() >= pending.deadline {
+                self.refuse(Some(id), EXPIRED)?;
+                return Ok(Flow::Continue);
+            }
             match outcome {
                 Ok(frame) => self.send(&frame)?,
                 Err(refusal) => self.refuse(Some(id), refusal)?,
@@ -721,7 +728,8 @@ impl Loaded {
     }
 
     /// Decrypt `stored`, each distinct keyed document once, recording each
-    /// entry in the access log before its document is decrypted.
+    /// entry in the access log before its document is decrypted: one record
+    /// per entry, the document's records flushed together.
     fn read(
         &self,
         reason: Option<String>,
@@ -747,17 +755,10 @@ impl Loaded {
         let identities = ciphertext::Identities::from_environment();
         let mut values = BTreeMap::new();
         for (path, entries) in documents {
-            for entry in &entries {
-                access
-                    .record(
-                        &Silent,
-                        access::Mode::Named,
-                        &self.holder,
-                        &[entry.name.as_str()],
-                        None,
-                    )
-                    .map_err(|error| refusal(&error))?;
-            }
+            let in_document: Vec<&str> = entries.iter().map(|entry| entry.name.as_str()).collect();
+            access
+                .record_each(&Silent, access::Mode::Named, &self.holder, &in_document)
+                .map_err(|error| refusal(&error))?;
             let format = Format::from_path(path).map_err(|error| refusal(&error))?;
             let once = entries.len() > 1
                 && keyed_json(format)
@@ -1056,5 +1057,34 @@ mod tests {
                 .get(1)
                 .is_some_and(|response| response.get("result").is_some())
         );
+    }
+
+    #[test]
+    fn a_result_that_arrives_after_its_deadline_is_not_sent() {
+        let mut output = Vec::new();
+        let (events, _inbox) = mpsc::sync_channel(1);
+        let mut session = Session {
+            output: &mut output,
+            decoder: FrameDecoder::new(ABSOLUTE_MAX_FRAME_BYTES).unwrap(),
+            events,
+            ready: None,
+            last_id: 7,
+            pending: Some(Pending {
+                id: 7,
+                deadline: Instant::now(),
+                cancelled: Arc::new(AtomicBool::new(false)),
+            }),
+        };
+        let late = Zeroizing::new(
+            br#"{"jsonrpc":"2.0","id":7,"result":{"status":"found","value":"CANARY-late"}}"#
+                .to_vec(),
+        );
+        session.done(7, Ok(late)).unwrap();
+        drop(session);
+        let text = String::from_utf8(output).unwrap();
+        assert!(!text.contains("CANARY"), "{text}");
+        let response: Value = serde_json::from_str(text.trim()).unwrap();
+        assert_eq!(response.get("id"), Some(&json!(7)));
+        assert_eq!(kind(&response), "deadline_exceeded");
     }
 }

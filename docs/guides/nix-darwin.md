@@ -112,6 +112,7 @@ If that is not acceptable for a value, do not install that value on a Mac.
 
 A refusal during activation is printed where it happens, the remaining activation steps run, and the activation then exits non-zero naming safix.
 A refusal at boot is in `/var/log/safix-install-secrets.log`.
+An installation that runs past [`safix.installer.timeout`](../reference/profile-options.md#safixinstallertimeout), five minutes by default, is stopped and logs a line naming that option; the store keeps its previous generation.
 
 To see the store:
 

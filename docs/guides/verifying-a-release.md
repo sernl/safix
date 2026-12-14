@@ -42,12 +42,12 @@ The release publishes no software bill of materials.
 Download the archive for your platform and `SHA256SUMS` from the same release:
 
 ```console
-$ version=0.5.2 target=x86_64-unknown-linux-musl
+$ version=0.5.3 target=x86_64-unknown-linux-musl
 $ base=https://github.com/sernl/safix/releases/download/v$version
 $ curl -fLO "$base/safix-$version-$target.tar.gz"
 $ curl -fLO "$base/SHA256SUMS"
 $ grep " safix-$version-$target.tar.gz\$" SHA256SUMS | sha256sum --check -
-safix-0.5.2-x86_64-unknown-linux-musl.tar.gz: OK
+safix-0.5.3-x86_64-unknown-linux-musl.tar.gz: OK
 ```
 
 On macOS, `shasum -a 256 --check -` takes the place of `sha256sum --check -`.
@@ -82,7 +82,7 @@ It tells you which source and which workflow produced the file, so that you can 
 $ tar -xzf "safix-$version-$target.tar.gz"
 $ install -m 755 "safix-$version-$target/safix" ~/.local/bin/safix
 $ safix --version
-safix 0.5.2
+safix 0.5.3
 ```
 
 Any directory on your `PATH` works in place of `~/.local/bin`.
@@ -95,9 +95,10 @@ It runs `sops`, `age`, `age-keygen` and `git` from your `PATH`, or the `sops` an
 
 The archives are not shown to be reproducible bit for bit on every platform.
 They are built by Nix from the pinned `flake.lock`, with sorted names, fixed timestamps and no recorded owner.
-For x86_64 Linux, one comparison has been made, on a development commit before any release carried archives.
-The archive a GitHub runner built had the same SHA-256 as one built for the same commit on another Linux machine, which compiled safix and its dependencies itself with the same toolchain from cache.nixos.org.
-No comparison has been made for ARM64 Linux or macOS, or for a published release.
+For x86_64 Linux, two comparisons have been made.
+On a development commit before any release carried archives, the archive a GitHub runner built had the same SHA-256 as one built for the same commit on another Linux machine, which compiled safix and its dependencies itself with the same toolchain from cache.nixos.org.
+For the published 0.5.2 release, the downloaded `safix-0.5.2-x86_64-unknown-linux-musl.tar.gz` had the same SHA-256 as a build of `safix-release-archive` at the `v0.5.2` tag on that other machine.
+No comparison has been made for ARM64 Linux or macOS.
 To compare a release yourself, run `nix build .#safix-release-archive` at the release tag on a machine of the same platform, and compare the result with `sha256sum`.
 
 The macOS command is not signed with an Apple Developer ID and not notarised by Apple.

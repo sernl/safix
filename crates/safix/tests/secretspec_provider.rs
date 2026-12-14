@@ -563,6 +563,37 @@ fn every_read_is_recorded_with_the_protocol_reason() {
     assert!(!text.contains("CANARY"), "a value reached the log");
 }
 
+/// A batch whose records cannot be written releases no value: the records
+/// are appended and flushed before any document is decrypted, and the
+/// response is built only after that.
+#[test]
+fn a_batch_whose_records_cannot_be_written_sends_no_value() {
+    let fixture = declared();
+    allow(&fixture);
+    let log_directory = state_home(&fixture).join("safix");
+    std::fs::create_dir_all(&log_directory).unwrap();
+    let elsewhere = fixture.work.join("elsewhere.jsonl");
+    std::fs::write(&elsewhere, "").unwrap();
+    let log = log_directory.join("access.jsonl");
+    let _ = std::fs::remove_file(&log);
+    std::os::unix::fs::symlink(&elsewhere, &log).unwrap();
+    let mut session = ready(&fixture, &[]);
+    let batch = session.call(
+        "provider.get_many",
+        &json!({ "requests": [
+            { "name": "A", "address": convention("API_TOKEN")["address"] },
+            { "name": "B", "address": convention("DB_PASSWORD")["address"] },
+        ]}),
+    );
+    assert_eq!(kind(&batch), "unavailable", "{batch}");
+    let (wire, _) = session.finish();
+    assert!(
+        !wire.contains("CANARY"),
+        "a value left without its record:\n{wire}"
+    );
+    assert_eq!(std::fs::read_to_string(&elsewhere).unwrap(), "");
+}
+
 #[test]
 fn presence_is_not_recorded() {
     let fixture = declared();

@@ -276,6 +276,31 @@ impl Access {
         }
     }
 
+    /// One record per entry of `entries`, each naming that entry alone, written
+    /// before any of them is decrypted: appended together under one hold of the
+    /// lock and flushed once, so a batch's records cost one wait on the disk
+    /// rather than one per entry.
+    ///
+    /// # Errors
+    ///
+    /// As [`Access::record`].
+    pub fn record_each(
+        &self,
+        progress: &dyn Progress,
+        mode: Mode,
+        holder: &str,
+        entries: &[&str],
+    ) -> Result<()> {
+        if !self.config.enabled {
+            return Ok(());
+        }
+        let records: Vec<log::Record> = entries
+            .iter()
+            .map(|entry| self.entry(mode, holder, &[entry], None, None))
+            .collect();
+        self.write(progress, &records)
+    }
+
     fn append(
         &self,
         progress: &dyn Progress,
@@ -288,8 +313,21 @@ impl Access {
         if !self.config.enabled {
             return Ok(());
         }
+        let record = self.entry(mode, holder, entries, command, refused);
+        self.write(progress, &[record])
+    }
+
+    /// The record of one access, numbered next in this run.
+    fn entry(
+        &self,
+        mode: Mode,
+        holder: &str,
+        entries: &[&str],
+        command: Option<&str>,
+        refused: Option<Code>,
+    ) -> log::Record {
         let several = self.verb.delivers_several();
-        let record = log::Record {
+        log::Record {
             schema: log::SCHEMA.to_owned(),
             time: log::rfc3339(now()),
             run: self.run.clone(),
@@ -333,17 +371,27 @@ impl Access {
             },
             ppid: rustix::process::Pid::as_raw(rustix::process::getppid()),
             repository: self.repository.clone(),
-        };
+        }
+    }
+
+    /// Append `records` and flush them, or settle a failure as the user's
+    /// config says.
+    fn write(&self, progress: &dyn Progress, records: &[log::Record]) -> Result<()> {
         let path = self.config.log_path();
         let written = match &path {
             None => Err(
                 "no state directory: neither XDG_STATE_HOME nor HOME names an absolute path"
                     .to_owned(),
             ),
-            Some(path) => record
-                .line()
+            Some(path) => records
+                .iter()
+                .map(log::Record::line)
+                .collect::<std::result::Result<Vec<String>, _>>()
                 .map_err(|cause| cause.to_string())
-                .and_then(|line| log::append(path, self.config.max_size, &line)),
+                .and_then(|lines| {
+                    let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+                    log::append(path, self.config.max_size, &lines)
+                }),
         };
         let shown = path.as_ref().map_or_else(
             || "$XDG_STATE_HOME/safix/access.jsonl".to_owned(),

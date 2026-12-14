@@ -1178,6 +1178,14 @@
               runsTheInstaller = lib.any (
                 line: builtins.match ".*${builtins.storeDir}/[^[:space:]]+/bin/safix install .*" line != null
               ) (lib.splitString "\n" installerText);
+
+              # Under the default bound of safix.installer.timeout, which the
+              # installer-vm check drills firing.
+              boundedByTheTimeout = lib.any (
+                line:
+                builtins.match ".*${builtins.storeDir}/[^[:space:]]+/bin/timeout --kill-after=10 300 ${builtins.storeDir}/[^[:space:]]+/bin/safix install .*" line
+                != null
+              ) (lib.splitString "\n" installerText);
             };
 
             # The environment the installer runs under, read off the script
@@ -1224,6 +1232,7 @@
               namesSopsByStorePath = true;
               reachesSopsByNameAlone = false;
               runsTheInstaller = true;
+              boundedByTheTimeout = true;
             };
 
             environment = {

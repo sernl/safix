@@ -121,5 +121,7 @@ Removing a grant afterwards narrows future ciphertext and takes nothing back —
 - `safix::presented_identity_mismatch` — the address already presents a different ed25519 key.
   `--force` together with `--identity` proceeds; both recipients are named first.
 - `safix::identity_key_file_unreadable` — the installer found the configured identity path absent or unreadable, and refused before decrypting.
+- `safix: the installation was stopped after safix.installer.timeout` — the installer waited on something nobody answered, such as a key agent asking for a passphrase, and was stopped; the store keeps its previous generation.
+  See [`safix.installer.timeout`](../reference/profile-options.md#safixinstallertimeout).
 
 Every code is listed in [Refusals](../reference/refusals.md).

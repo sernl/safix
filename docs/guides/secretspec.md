@@ -134,3 +134,27 @@ With `--reason` the read is allowed and recorded with that reason and the agent 
 - A flake-declared repository evaluates nix on the first read of a session; a `safix.toml` repository does not.
 - A hardware identity needs a graphical pinentry, because the endpoint has no terminal.
 - The endpoint writes nothing to standard error, and secretspec 0.21.1 prints only the error kind, such as `Provider protocol error: permission denied`, `invalid params` for a profile or project safix does not declare, or `operation failed` for a value that is not text; the same read with `safix get` shows the full explanation.
+
+### Deadlines
+
+secretspec 0.21.1 gives the endpoint 10 seconds to start and answer its initialization, and 30 seconds for each request after that; neither can be configured.
+`secretspec check` and `secretspec run` ask for every key of the profile in one request, so all of their reading has to fit in one 30 seconds, and `secretspec get` asks for one key.
+The first request of a session also reads the declarations, so a flake-declared repository's nix evaluation counts against it, and so does the time a hardware identity waits for its PIN or touch.
+
+Before it decrypts a document, the endpoint writes the record of each entry it reads from that document to your access log and waits for the disk to confirm them, once per document rather than once per entry.
+On an idle machine a profile of thirty entries in three documents takes a fraction of a second.
+On a disk saturated by other work one such wait can take seconds: in a virtual machine on a busy build server, a single one was seen to take 45.
+
+When a request runs out of time, secretspec prints
+
+```text
+warning: primary provider safix://alice failed: Provider protocol error: deadline exceeded; will try fallback chain for affected secrets
+```
+
+and asks the other providers the declaration lists for those keys; with none, or none holding them, the command fails with `Provider protocol error: deadline exceeded`.
+The endpoint never sends a value after a request's deadline: a value decrypted in time but not yet sent is discarded.
+When secretspec exits it closes the endpoint's pipes, and the endpoint exits with them; secretspec kills it if it has not exited within a few seconds.
+A decryption that was still running finishes or fails on the closed pipe, and what it produced is dropped with the endpoint's memory, never written anywhere.
+
+A deadline missed once on a busy machine usually passes when run again.
+If it keeps failing, time the same read with `safix get` for one of the keys: a slow first read points at nix evaluation or the identity, and a slow read on every run points at the disk holding `$XDG_STATE_HOME/safix`.
