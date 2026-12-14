@@ -18,6 +18,12 @@ A change to it is a breaking change whether or not any rust changed.
 
 ## [Unreleased]
 
+### Fixed
+
+- The 0.5.3 entry and the secretspec guide said the secretspec provider never sends a value at or after a request's deadline.
+  What the provider does is narrower: it never starts sending one then, and a write that began before the deadline can complete after it if the requester is slow to read.
+  The guide and the `secretspec-provider` specification now say so.
+
 ## [0.5.3] — 2026-12-14
 
 These changes put a bound on every installation and keep the secretspec provider's reads inside secretspec's deadlines.

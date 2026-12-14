@@ -289,10 +289,11 @@ No value of a batch SHALL be sent before every record of the batch is flushed.
 - **THEN** the response is an error of kind `unavailable`
 - **AND** no value appears in the endpoint's output
 
-### Requirement: No value is sent after a request's deadline
+### Requirement: No value starts to be sent at or after a request's deadline
 
-The endpoint SHALL answer `deadline_exceeded` to a request whose deadline passes before its result is written, including a result computed in time that reaches the writer at or after the deadline.
+The endpoint SHALL answer `deadline_exceeded` to a request whose deadline has passed when its result reaches the writer, including a result computed in time.
 Such a result SHALL NOT be written and SHALL be wiped as it is dropped.
+A write that began before the deadline is not interrupted: it MAY complete after the deadline if the requester is slow to read.
 
 #### Scenario: A result that arrives late
 
