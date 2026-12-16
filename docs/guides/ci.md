@@ -28,6 +28,8 @@ $ age-keygen -o ci-key.txt
 Public key: age1...
 ```
 
+age 1.4 and later mint a hybrid post-quantum identity (`age1pq1…`) unless given `-pq=false`, which every age from 1.3 accepts; add it for the classic X25519 recipient shown here, or see [hybrid post-quantum recipients](../concepts/custody.md#hybrid-post-quantum-recipients) for what a hybrid one costs every file it reads.
+
 Declare it in `safix.toml` and grant it the entries it needs:
 
 ```toml

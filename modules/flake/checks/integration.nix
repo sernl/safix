@@ -13,6 +13,31 @@
 # devshell needs none of them.
 { pkgs }:
 let
+  # The age the product is pinned to everywhere else is nixpkgs' 1.3.2, and it
+  # stays the floor every other check runs. 1.4.0 is the version a package
+  # manager hands a user first, and its bare `age-keygen` mints a hybrid
+  # post-quantum identity where 1.3.2 mints a classic one, so the suite runs
+  # against it too, in `checks.safix-integration-age-1-4-0`. The source is the
+  # upstream `v1.4.0` tag.
+  age_1_4_0 = pkgs.age.overrideAttrs (
+    finalAttrs: _: {
+      version = "1.4.0";
+      src = pkgs.fetchFromGitHub {
+        owner = "FiloSottile";
+        repo = "age";
+        tag = "v${finalAttrs.version}";
+        hash = "sha256-nigbTdhVWlG9Hc6zuMg2Fdxub3AxMul9YIlV1yGhKtA=";
+      };
+      vendorHash = "sha256-cNh9U7OjoxewskX/+Ezln+U7p44g2h+Zx1dVKAaK6Ww=";
+      # age's own tests are age's evidence, and nixpkgs' builders run them for
+      # every age it ships. Here they failed twice on a loaded builder without
+      # finding anything: `TestScript/pqc` on age's five-second "waiting on
+      # plugin" notice, and `internal/stream`'s round trips on go's ten-minute
+      # test limit. The version check still runs.
+      doCheck = false;
+    }
+  );
+
   # Every backend the suite drives for real. Only `nix` is stubbed, and by a
   # binary the suite builds itself: standing a stub in for sops is what would let
   # a check stay green over a command calling something the tree no longer
@@ -22,48 +47,52 @@ let
   # abort residue check drills, and `id`, which names the staging directory. The
   # syscall proof's observer is `strace`, which needs ptrace and is therefore
   # linux only — the check that uses it says so itself on other platforms.
-  backends = [
-    pkgs.age
-    pkgs.coreutils
-    pkgs.git
-    pkgs.gnupg
-    # The envelope every generator fragment runs inside. The runtime resolves it
-    # out of nixpkgs at spawn time the way it resolves `runtimeInputs`, and the
-    # stubbed `nix` asserts that resolution's shape rather than performing it, so
-    # a suite driving a generator needs the backend on `PATH` for the stub to
-    # find. bubblewrap is linux-only in nixpkgs; darwin's backend is the system's
-    # `/usr/bin/sandbox-exec` and is acquired from nowhere.
-    # For `nix-instantiate` alone: `--parse` holds the declaration `adduser`
-    # generates to being nix, and `--eval` over the dummy store holds the group
-    # expression `migrate` writes for agenix to its value. Neither needs a store
-    # or a daemon, so both are available where a flake evaluation is not; the
-    # `nix` the runtime evaluates with stays the stub, which it reaches through
-    # `SAFIX_NIX` rather than by name on a path.
-    pkgs.nix
-    pkgs.sops
-    # `safix upload`'s local archive step alone: the ssh-adjacent tools that
-    # verb shells out to are stubbed through `SAFIX_SSH_KEYGEN`/
-    # `SAFIX_SSH_TO_AGE`/`SAFIX_SSH_KEYSCAN`/`SAFIX_SSH` and never reach a real
-    # binary named on `PATH`, so `tar` is the one real tool that verb needs here.
-    pkgs.gnutar
-    # A fixture's own `ssh-keygen`, not the runtime's. `install.rs` mints a real
-    # RSA host identity to encrypt to, because what it asserts is that safix
-    # reads an SSH private key natively — and a stub cannot mint a key another
-    # tool's cryptography has to accept. The runtime's own ssh lookups stay
-    # stubbed; nothing here puts a real one on the path for them.
-    pkgs.openssh
-  ]
-  ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [
-    pkgs.bubblewrap
-    pkgs.strace
-    # `setsid`, for the runs that lead a session with no controlling terminal
-    # and for a developer's terminal that would otherwise answer a prompt; see
-    # `session_of_its_own` and `detached` in `crates/safix/tests/harness`.
-    # linux-only in this list because darwin ships no `setsid`, and the tests
-    # that need it are linux-only for that reason. A picker's controlling
-    # terminal comes from the runtime's own session leader and needs none.
-    pkgs.util-linux
-  ];
+  backendsWith =
+    age:
+    [
+      age
+      pkgs.coreutils
+      pkgs.git
+      pkgs.gnupg
+      # The envelope every generator fragment runs inside. The runtime resolves it
+      # out of nixpkgs at spawn time the way it resolves `runtimeInputs`, and the
+      # stubbed `nix` asserts that resolution's shape rather than performing it, so
+      # a suite driving a generator needs the backend on `PATH` for the stub to
+      # find. bubblewrap is linux-only in nixpkgs; darwin's backend is the system's
+      # `/usr/bin/sandbox-exec` and is acquired from nowhere.
+      # For `nix-instantiate` alone: `--parse` holds the declaration `adduser`
+      # generates to being nix, and `--eval` over the dummy store holds the group
+      # expression `migrate` writes for agenix to its value. Neither needs a store
+      # or a daemon, so both are available where a flake evaluation is not; the
+      # `nix` the runtime evaluates with stays the stub, which it reaches through
+      # `SAFIX_NIX` rather than by name on a path.
+      pkgs.nix
+      pkgs.sops
+      # `safix upload`'s local archive step alone: the ssh-adjacent tools that
+      # verb shells out to are stubbed through `SAFIX_SSH_KEYGEN`/
+      # `SAFIX_SSH_TO_AGE`/`SAFIX_SSH_KEYSCAN`/`SAFIX_SSH` and never reach a real
+      # binary named on `PATH`, so `tar` is the one real tool that verb needs here.
+      pkgs.gnutar
+      # A fixture's own `ssh-keygen`, not the runtime's. `install.rs` mints a real
+      # RSA host identity to encrypt to, because what it asserts is that safix
+      # reads an SSH private key natively — and a stub cannot mint a key another
+      # tool's cryptography has to accept. The runtime's own ssh lookups stay
+      # stubbed; nothing here puts a real one on the path for them.
+      pkgs.openssh
+    ]
+    ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [
+      pkgs.bubblewrap
+      pkgs.strace
+      # `setsid`, for the runs that lead a session with no controlling terminal
+      # and for a developer's terminal that would otherwise answer a prompt; see
+      # `session_of_its_own` and `detached` in `crates/safix/tests/harness`.
+      # linux-only in this list because darwin ships no `setsid`, and the tests
+      # that need it are linux-only for that reason. A picker's controlling
+      # terminal comes from the runtime's own session leader and needs none.
+      pkgs.util-linux
+    ];
+
+  backends = backendsWith pkgs.age;
 
   # The suite stages plaintext, and it verifies its scratch directory is
   # memory-backed before it will. On darwin nothing is: `memory_backed` reads
@@ -113,6 +142,34 @@ let
   # every check that runs one test of it.
   suiteEnv = stagingEnv // requireEnvelopeEnv;
 
+  # The programs a test drives, out of the compiled suite.
+  programsOf = suite: {
+    SAFIX_TEST_BINARY = "${suite}/libexec/safix";
+    SAFIX_TEST_NIX_STUB = "${suite}/libexec/safix-nix-stub";
+    SAFIX_TEST_SHIM = "${suite}/libexec/safix-test-shim";
+    SAFIX_TEST_CLAN_STUB = "${suite}/libexec/safix-clan-stub";
+    SAFIX_TEST_CARD_STUB = "${suite}/libexec/safix-card-stub";
+    SAFIX_TEST_TRANSPORT_STUB = "${suite}/libexec/safix-transport-stub";
+    SAFIX_TEST_GIT_SHIM = "${suite}/libexec/safix-git-shim";
+    # The one stubbed target that also has a real-binary check beside it:
+    # `checks.safix-pass-cli` drives the real `pass` over a store it
+    # mints, because this tool is free-licensed and needs neither a
+    # network nor an account. So this stub answers "what vectors did
+    # safix send" and that check answers "do they mean what safix thinks".
+    SAFIX_TEST_PASS_STUB = "${suite}/libexec/safix-pass-stub";
+    # The vault's client, whose absence from `backends` is recorded rather
+    # than incidental: `bw` cannot authenticate without a network and a
+    # `nix build` has none, so no check of this repository runs a real
+    # one. `../checks/bitwarden.nix`'s header states that absence and
+    # names the measurement that would unblock a VM check.
+    SAFIX_TEST_BW_STUB = "${suite}/libexec/safix-bw-stub";
+    # This target contributes nothing to `backends` and never will: the
+    # real program is unfree, there is no self-hostable server, and every
+    # authentication path needs the network, so the stand-in is the only
+    # `op` any check of this repository runs.
+    SAFIX_TEST_OP_STUB = "${suite}/libexec/safix-op-stub";
+  };
+
   # One check that runs one test of the compiled suite, with something on `PATH`
   # that the rest of the suite has no reason to carry.
   #
@@ -135,33 +192,7 @@ let
     pkgs.runCommand name
       {
         nativeBuildInputs = backends ++ extra;
-        env = {
-          SAFIX_TEST_BINARY = "${suite}/libexec/safix";
-          SAFIX_TEST_NIX_STUB = "${suite}/libexec/safix-nix-stub";
-          SAFIX_TEST_SHIM = "${suite}/libexec/safix-test-shim";
-          SAFIX_TEST_CLAN_STUB = "${suite}/libexec/safix-clan-stub";
-          SAFIX_TEST_CARD_STUB = "${suite}/libexec/safix-card-stub";
-          SAFIX_TEST_TRANSPORT_STUB = "${suite}/libexec/safix-transport-stub";
-          SAFIX_TEST_GIT_SHIM = "${suite}/libexec/safix-git-shim";
-          # The one stubbed target that also has a real-binary check beside it:
-          # `checks.safix-pass-cli` drives the real `pass` over a store it
-          # mints, because this tool is free-licensed and needs neither a
-          # network nor an account. So this stub answers "what vectors did
-          # safix send" and that check answers "do they mean what safix thinks".
-          SAFIX_TEST_PASS_STUB = "${suite}/libexec/safix-pass-stub";
-          # The vault's client, whose absence from `backends` is recorded rather
-          # than incidental: `bw` cannot authenticate without a network and a
-          # `nix build` has none, so no check of this repository runs a real
-          # one. `../checks/bitwarden.nix`'s header states that absence and
-          # names the measurement that would unblock a VM check.
-          SAFIX_TEST_BW_STUB = "${suite}/libexec/safix-bw-stub";
-          # This target contributes nothing to `backends` and never will: the
-          # real program is unfree, there is no self-hostable server, and every
-          # authentication path needs the network, so the stand-in is the only
-          # `op` any check of this repository runs.
-          SAFIX_TEST_OP_STUB = "${suite}/libexec/safix-op-stub";
-        }
-        // suiteEnv;
+        env = programsOf suite // suiteEnv;
         # Which test the check runs, for a caller that has to know without
         # reading the script: the workflow uses it to find the checks whose one
         # test a runner without the envelope would skip.
@@ -200,9 +231,61 @@ let
 
         touch "$out"
       '';
+
+  # Every test of the compiled suite again, with another age on `PATH` in place
+  # of the pinned one, so a second age costs one run and no second compile. The
+  # runtime finds age and age-keygen on `PATH` when `SAFIX_AGE` and
+  # `SAFIX_AGE_KEYGEN` are unset, and the fixtures call them by name, so
+  # both reach the age named here; the version is read back before any test
+  # runs, so a `PATH` that found another age would fail rather than retest the
+  # pin. `cargo test` runs each test target from its package directory, and
+  # the one target that reads the source tree, the dotenv corpus, is given it
+  # through its own variable.
+  runSuiteWithAge =
+    age: suite: name:
+    pkgs.runCommand name
+      {
+        nativeBuildInputs = backendsWith age;
+        env =
+          programsOf suite
+          // suiteEnv
+          // {
+            SAFIX_DOTENV_CORPUS = "${../../../crates/safix-core/tests/corpus/dotenv}";
+          };
+      }
+      ''
+        export HOME="$PWD"
+
+        for program in age age-keygen; do
+          found="$("$program" --version)"
+          [ "$found" = "v${age.version}" ] \
+            || { echo "$program on PATH is $found, not v${age.version}" >&2; exit 1; }
+        done
+
+        export SAFIX_TEST_SKIP_LOG="$PWD/envelope-skips"
+        : > "$SAFIX_TEST_SKIP_LOG"
+        failed=()
+        for target in ${suite}/bin/*; do
+          "$target" || failed+=("$(basename "$target")")
+        done
+        echo "$(wc -l < "$SAFIX_TEST_SKIP_LOG" | tr -d ' ') test(s) skipped for want of the envelope"
+        sed 's/^skipped for want of the envelope: /  /' "$SAFIX_TEST_SKIP_LOG"
+
+        if [ "''${#failed[@]}" != 0 ]; then
+          echo "against age ${age.version}, these targets failed: ''${failed[*]}" >&2
+          exit 1
+        fi
+        touch "$out"
+      '';
 in
 {
-  inherit backends runOneWith suiteEnv;
+  inherit
+    age_1_4_0
+    backends
+    runOneWith
+    runSuiteWithAge
+    suiteEnv
+    ;
   inherit (pkgs) keepassxc;
 
   # The ordinary form, with nothing beyond the backends every check carries.

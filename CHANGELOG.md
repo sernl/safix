@@ -18,6 +18,17 @@ A change to it is a breaking change whether or not any rust changed.
 
 ## [Unreleased]
 
+### Added
+
+- safix is tested against age 1.4.0 as well as 1.3.2: the check `safix-integration-age-1-4-0` runs the built integration suite with age 1.4.0 on `PATH`.
+  age 1.4's `age-keygen` mints a hybrid post-quantum key unless given `-pq=false`; safix names the kind it wants on both versions.
+
+### Changed
+
+- The CI guide says that `age-keygen` from age 1.4 needs `-pq=false` to mint the classic key the guide shows.
+- The test of the picker's editing keys waits for each change to be drawn before it types the next keys, so it no longer fails on a loaded machine; the picker read every key in order before and after.
+- Every test fixture that mints an age identity names the kind it wants.
+
 ### Fixed
 
 - The 0.6.0 entry said no response holding a value is delivered after a request's deadline.

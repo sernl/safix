@@ -35,7 +35,7 @@ $ cargo install --locked --git https://github.com/sernl/safix --tag v0.6.0 --bin
 ```
 
 Installed this way, safix runs `sops`, `age`, `age-keygen` and `git` from your `PATH`.
-It is tested against sops 3.13.3, age 1.3.2 and git 2.56.0, and GnuPG identities need GnuPG 2.4.9 or later.
+It is tested against sops 3.13.3, git 2.56.0, and age 1.3.2 and 1.4.0; GnuPG identities need GnuPG 2.4.9 or later.
 
 ## Four ways in
 

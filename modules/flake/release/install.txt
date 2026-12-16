@@ -11,6 +11,7 @@ The completions directory holds the scripts `safix completions <shell>` prints, 
 
 safix runs sops, age, age-keygen and git from your PATH.
 Install them from their own releases at or above the versions this release is tested against: sops 3.13.3, age 1.3.2 and git 2.56.0, and GnuPG 2.4.9 if you use GnuPG identities.
+It is also tested against age 1.4.0.
 SAFIX_SOPS and SAFIX_AGE name a specific sops and age binary instead, and `safix check` notes when it used the one on PATH.
 
 Verify a download before running it: docs/guides/verifying-a-release.md in the repository, at https://github.com/sernl/safix/blob/main/docs/guides/verifying-a-release.md, says how.

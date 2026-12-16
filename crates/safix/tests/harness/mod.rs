@@ -91,7 +91,7 @@ pub fn safix() -> &'static str {
 }
 
 /// The evaluator the suite answers with.
-fn nix_stub() -> &'static str {
+pub fn nix_stub() -> &'static str {
     static PATH: OnceLock<String> = OnceLock::new();
     PATH.get_or_init(|| located("SAFIX_TEST_NIX_STUB", env!("CARGO_BIN_EXE_safix-nix-stub")))
         .as_str()
@@ -4379,15 +4379,21 @@ pub struct Pick<'a> {
     /// Something in the environment the fixture does not set: an editor, a
     /// recording sops.
     pub extra: &'a [(&'a str, &'a str)],
-    /// Text the picker must have drawn before a group is sent, one slot per
-    /// group of `keystrokes`; a missing or `None` slot sends the group after
-    /// the previous group's rest alone.
+    /// Text the picker must have drawn since the previous group was sent
+    /// before a group is sent, one slot per group of `keystrokes`; a missing
+    /// or `None` slot sends the group after the previous group's rest alone.
     ///
     /// A rest is a duration on this side and an elapsed quiet period on the
     /// run's side, and the two drift apart when the run is starved: keys meant
     /// for after a decryption arrive before it, and the decryption the test
-    /// counts never happens. Waiting for what that decryption draws keeps the
-    /// groups in the order the test describes whatever the load.
+    /// counts never happens; keys meant to be read one group at a time arrive
+    /// in one read, and the frame between them is never drawn. Waiting for what
+    /// the previous group draws keeps the groups in the order the test
+    /// describes whatever the load.
+    ///
+    /// Only what was drawn after the previous group went counts, so a state the
+    /// run returns to — a query typed, changed and changed back — is waited for
+    /// each time rather than found in a frame from before.
     pub drawn_before: &'a [Option<&'a str>],
 }
 
@@ -4409,11 +4415,17 @@ impl Drawn {
         self.grew.notify_all();
     }
 
-    /// Block until `text` has been drawn, or the deadline passes.
-    fn wait_for(&self, text: &str) {
+    /// How many bytes have been drawn so far.
+    fn len(&self) -> usize {
+        self.seen.lock().unwrap().len()
+    }
+
+    /// Block until `text` has been drawn after the first `from` bytes, or the
+    /// deadline passes.
+    fn wait_for(&self, text: &str, from: usize) {
         let deadline = std::time::Instant::now() + PICKER_DRAW_DEADLINE;
         let mut seen = self.seen.lock().unwrap();
-        while !String::from_utf8_lossy(&seen).contains(text) {
+        while !String::from_utf8_lossy(seen.get(from..).unwrap_or_default()).contains(text) {
             let left = deadline.saturating_duration_since(std::time::Instant::now());
             if left.is_zero() {
                 return;
@@ -4476,17 +4488,20 @@ fn claiming_the_terminal() -> Command {
 /// boundary is a rest, and a key boundary is not.
 ///
 /// A group with text in its `drawn_before` slot is held until the run has
-/// drawn that text; see [`Pick::drawn_before`].
+/// drawn that text since the previous group was sent; see
+/// [`Pick::drawn_before`].
 fn type_at(
     terminal: &mut std::fs::File,
     keystrokes: &[&[&str]],
     drawn_before: &[Option<&str>],
     drawn: &Drawn,
 ) {
+    let mut sent = 0;
     for (number, group) in keystrokes.iter().enumerate() {
         if let Some(Some(text)) = drawn_before.get(number) {
-            drawn.wait_for(text);
+            drawn.wait_for(text, sent);
         }
+        sent = drawn.len();
         for (index, key) in group.iter().enumerate() {
             if index > 0 {
                 std::thread::sleep(PICKER_KEY_GAP);

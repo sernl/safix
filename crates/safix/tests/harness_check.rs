@@ -11,7 +11,7 @@ mod harness;
 
 use std::process::Command;
 
-use harness::{ALICE_FILE, Fixture};
+use harness::{ALICE_FILE, Fixture, nix_stub};
 
 /// The fixture mints a key, writes a value through the real sops, and reads it
 /// back.
@@ -86,7 +86,7 @@ fn the_evaluator_stub_refuses_an_attribute_the_runtime_does_not_name() {
     let stub = command.get_program().to_owned();
     drop(command);
 
-    let mut probe = Command::new(env!("CARGO_BIN_EXE_safix-nix-stub"));
+    let mut probe = Command::new(nix_stub());
     probe
         .arg("eval")
         .arg("--json")
@@ -102,7 +102,7 @@ fn the_evaluator_stub_refuses_an_attribute_the_runtime_does_not_name() {
         "the stub does not say which attribute it refused"
     );
 
-    let mut mode = Command::new(env!("CARGO_BIN_EXE_safix-nix-stub"));
+    let mut mode = Command::new(nix_stub());
     mode.arg("eval")
         .arg("--raw")
         .arg(format!("{}#safix.lib.placements", fixture.repo.display()))

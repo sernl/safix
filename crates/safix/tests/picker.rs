@@ -803,9 +803,12 @@ fn the_caret_edits_the_query_where_it_stands() {
 
 /// Every encoding of Home, End and Delete a terminal sends reaches the caret.
 ///
-/// One key per group, so each arrives in a read of its own and the frame drawn
-/// after it is the frame this reads: the query after every keystroke is the
-/// observable, and the progression is what says which key did what.
+/// The query after every keystroke is the observable, and the progression is
+/// what says which key did what. The picker draws once per read, so keys that
+/// arrive together are one frame and the state between them is never drawn;
+/// every group after a change to the query is therefore held until that change
+/// has been drawn, whatever the load. Each wait ends at the escape that closes
+/// the query line, so `token` is not found inside `tokens` or `ztoken`.
 #[test]
 fn each_encoding_of_the_editing_keys_moves_the_caret() {
     let fixture = Fixture::new();
@@ -833,6 +836,22 @@ fn each_encoding_of_the_editing_keys_moves_the_caret() {
             &["\x05"],
             &["!"],
             &["\x1b"],
+        ],
+        drawn_before: &[
+            None,
+            Some("> token\x1b"),
+            None,
+            Some("> ztoken\x1b"),
+            None,
+            Some("> token\x1b"),
+            None,
+            Some("> tokens\x1b"),
+            None,
+            Some("> token\x1b"),
+            None,
+            Some("> oken\x1b"),
+            None,
+            Some("> oken!\x1b"),
         ],
         ..Pick::default()
     });

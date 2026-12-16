@@ -235,6 +235,7 @@ fn an_identity_present_and_readable_and_not_a_recipient_does_not_decrypt() {
 
     let stranger = fixture.scratch("stranger-identity.txt");
     let minted = std::process::Command::new("age-keygen")
+        .arg("-pq=false")
         .arg("-o")
         .arg(&stranger)
         .output()

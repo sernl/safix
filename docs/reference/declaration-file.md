@@ -148,6 +148,7 @@ Every other value stays encrypted to the audience its custody names.
 
 A run under a declaration file finds `sops`, `age`, `git` and `gpg` on `PATH` unless `SAFIX_SOPS`, `SAFIX_AGE`, `SAFIX_GIT` and `SAFIX_GPG` name them, and `safix check` notes `sops` or `age` found that way.
 The versions the flake's own package pins are the floor this release is tested against: sops 3.13.3, age 1.3.2, git 2.56.0 and GnuPG 2.4.9.
+The integration suite also runs against age 1.4.0, whose `age-keygen` mints a hybrid post-quantum identity unless given `-pq=false`; safix names the kind it asks for, so both versions mint the same.
 
 ## Worked example
 

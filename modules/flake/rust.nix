@@ -260,6 +260,12 @@
           }
         );
 
+        # The same compiled suite, run whole against age 1.4.0 instead of the
+        # pinned 1.3.2; ./checks/integration.nix says why both.
+        safix-integration-age-1-4-0 =
+          integration.runSuiteWithAge integration.age_1_4_0 config.checks.safix-integration
+            "safix-integration-age-1-4-0";
+
         safix-rs-clippy = craneLib.cargoClippy (
           withArtifacts
           // {
