@@ -20,8 +20,8 @@ export GIT_AUTHOR_NAME=alice GIT_AUTHOR_EMAIL=alice@example.invalid
 export GIT_COMMITTER_NAME=alice GIT_COMMITTER_EMAIL=alice@example.invalid
 export USER=alice LOGNAME=alice
 
-age-keygen -o "$work/alice.txt" 2>/dev/null
-age-keygen -o "$work/bob.txt" 2>/dev/null
+age-keygen -pq=false -o "$work/alice.txt" 2>/dev/null
+age-keygen -pq=false -o "$work/bob.txt" 2>/dev/null
 export SOPS_AGE_KEY_FILE=$work/alice.txt
 alice_recipient=$(age-keygen -y "$work/alice.txt")
 bob_recipient=$(age-keygen -y "$work/bob.txt")

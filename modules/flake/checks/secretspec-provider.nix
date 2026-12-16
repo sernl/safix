@@ -121,7 +121,7 @@ in
           ''
             export HOME="$TMPDIR"
             mkdir -p "$out"
-            age-keygen -o "$out/identity.txt" 2>/dev/null
+            age-keygen -pq=false -o "$out/identity.txt" 2>/dev/null
             export SOPS_AGE_KEY_FILE="$out/identity.txt"
             recipient=$(age-keygen -y "$out/identity.txt")
             mkdir "$out/repo"
@@ -172,8 +172,8 @@ in
             git init -q
             git config user.name fixture
             git config user.email fixture@example.invalid
-            other=$(age-keygen 2>/dev/null | age-keygen -y)
-            third=$(age-keygen 2>/dev/null | age-keygen -y)
+            other=$(age-keygen -pq=false 2>/dev/null | age-keygen -y)
+            third=$(age-keygen -pq=false 2>/dev/null | age-keygen -y)
             {
               printf '[project]\nname = "demo"\nrevision = "1.0"\n\n'
               printf '[users.alice]\nrecipient = "%s"\n\n' "$recipient"

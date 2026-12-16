@@ -1531,7 +1531,7 @@
               # refuse for want of a file rather than for want of a key. This
               # fixture is what makes the third mutation — a key absent from its
               # document — expressible at all.
-              age-keygen -o identity.txt 2>/dev/null
+              age-keygen -pq=false -o identity.txt 2>/dev/null
               recipient=$(age-keygen -y identity.txt)
               printf 'present: a value\n' > plain.yaml
               sops encrypt --age "$recipient" plain.yaml > cipher.yaml
@@ -1723,7 +1723,7 @@
               export SAFIX_OVERRIDE_MARKERS="$work/markers.txt"
               : > "$SAFIX_OVERRIDE_MARKERS"
 
-              age-keygen -o real-identity.txt 2>/dev/null
+              age-keygen -pq=false -o real-identity.txt 2>/dev/null
               recipient=$(age-keygen -y real-identity.txt)
               export SAFIX_OVERRIDE_CONVERTED="$work/real-identity.txt"
               printf 'token: safix-override-fixture\n' > plain.yaml
@@ -1886,7 +1886,7 @@
               mkdir -p "$work"
               cd "$work"
 
-              age-keygen -o "$TMPDIR/identity.txt" 2>/dev/null
+              age-keygen -pq=false -o "$TMPDIR/identity.txt" 2>/dev/null
               recipient=$(age-keygen -y "$TMPDIR/identity.txt")
               printf 'token: safix-coexistence-fixture\n' > "$TMPDIR/plain.yaml"
               sops encrypt --age "$recipient" "$TMPDIR/plain.yaml" > cipher.yaml

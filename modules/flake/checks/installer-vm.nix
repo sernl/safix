@@ -27,7 +27,7 @@
           ''
             mkdir -p $out
             export HOME="$TMPDIR"
-            age-keygen -o $out/identity.txt 2>/dev/null
+            age-keygen -pq=false -o $out/identity.txt 2>/dev/null
             recipient=$(age-keygen -y $out/identity.txt)
             printf 'shared-token: first-shared\nprivate-token: first-private\n' > first.yaml
             printf 'shared-token: first-shared\nprivate-token: second-private\naccount-password: %s\n' ${lib.escapeShellArg passwordHash} > second.yaml

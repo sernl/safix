@@ -19,8 +19,8 @@ state=$RUNNER_TEMP/guide-ci
 mkdir -p "$state/values"
 chmod 0700 "$state"
 
-age-keygen -o "$state/alice.txt" 2>/dev/null
-age-keygen -o "$state/ci.txt" 2>/dev/null
+age-keygen -pq=false -o "$state/alice.txt" 2>/dev/null
+age-keygen -pq=false -o "$state/ci.txt" 2>/dev/null
 alice=$(age-keygen -y "$state/alice.txt")
 ci=$(age-keygen -y "$state/ci.txt")
 key=$(grep '^AGE-SECRET-KEY-' "$state/ci.txt")
