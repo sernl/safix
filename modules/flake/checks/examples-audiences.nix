@@ -217,7 +217,7 @@ let
     # The flake attribute each command README.md shows builds or installs.
     # A check cannot run the commands; it holds the attribute they name.
     commands = {
-      "nix profile install github:sernl/safix/v0.6.0#safix" = inputs.self.packages.x86_64-linux ? safix;
+      "nix profile install github:sernl/safix/v0.6.1#safix" = inputs.self.packages.x86_64-linux ? safix;
       "sudo nixos-rebuild switch --flake .#web (examples/nixos)" = nixos.nixosConfigurations ? web;
       "sudo nixos-rebuild switch --flake .#web (examples/nixos-dendritic)" =
         dendritic.nixosConfigurations ? web;

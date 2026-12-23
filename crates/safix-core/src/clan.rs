@@ -33,10 +33,12 @@
 //! nothing to standard input and reads no secret var's value to build this
 //! list — clan masks a secret var's state as `********` in the same output —
 //! and it can never surface a var declared under a `PerExport` generator, on
-//! any machine: the selector `vars list` queries never reaches the disjoint
-//! flake-level attribute such a generator's definition lives under. Only the
-//! id half of each line is kept; the state half is read and discarded, for
-//! [`crate::audit`]'s own lingering report.
+//! any machine: the per-machine form queries only that machine's generators,
+//! while the machine-less `clan vars list`, which does list them, prints a
+//! tree rather than lines. Only the id half of each line is kept, and a line
+//! whose state is `<not set>` is dropped, since that var holds no value; the
+//! state half is otherwise read and discarded, for [`crate::audit`]'s own
+//! lingering report.
 //!
 //! Both the read and the write contract were read out of clan-cli rather than
 //! out of its documentation: `clan_cli/vars/get.py` for the `isatty` branch on
@@ -450,12 +452,17 @@ impl Clan {
         Self { program, flake }
     }
 
-    /// Every var clan's own command reports for one machine, as
-    /// [`Self::var_id`] would build each one — the state half of each line is
-    /// read and discarded, per [`crate::audit`]'s reasoning for never
-    /// surfacing it: a secret var's state is masked in the same output clan
-    /// writes it in, so reading and discarding it changes nothing about what
-    /// clan already disclosed.
+    /// Every var clan's own command reports holding a value for one machine,
+    /// as [`Self::var_id`] would build each one.
+    ///
+    /// clan lists a declared var without a value as `<id>: <not set>`, and
+    /// that var is left out: it holds nothing to account for. The state half
+    /// is otherwise read and discarded, per [`crate::audit`]'s reasoning for
+    /// never surfacing it: a secret var's state is masked in the same output
+    /// clan writes it in, so reading and discarding it changes nothing about
+    /// what clan already disclosed. A public var's state is its value, printed
+    /// verbatim and possibly over several lines, so a line counts only where
+    /// its id half has the `<generator>/<file>` shape and no whitespace.
     ///
     /// Never sent a machine's vars on standard input, and never asked to
     /// decrypt one: this is `clan vars list`, not `clan vars get` run once per
@@ -492,7 +499,11 @@ impl Clan {
         Ok(String::from_utf8_lossy(&finished.stdout)
             .lines()
             .filter(|line| !line.is_empty())
-            .filter_map(|line| line.split_once(": ").map(|(id, _state)| id.to_owned()))
+            .filter_map(|line| line.split_once(": "))
+            .filter(|(id, state)| {
+                *state != "<not set>" && id.contains('/') && !id.chars().any(char::is_whitespace)
+            })
+            .map(|(id, _state)| id.to_owned())
             .collect())
     }
 }
@@ -582,6 +593,24 @@ mod tests {
         assert_eq!(
             ids,
             vec!["ntfy/token".to_owned(), "handover/note".to_owned()]
+        );
+        std::fs::remove_dir_all(program.parent().expect("a parent directory")).ok();
+    }
+
+    #[test]
+    fn a_var_without_a_value_and_a_public_values_continuation_lines_are_not_vars() {
+        let program = stub_script(
+            "unset",
+            "#!/bin/sh\nprintf 'config/settings: listen = 1\\n  port: 22\\nntfy/token: ********\\nwifi/psk: <not set>\\n'\n",
+        );
+        let clan = Clan {
+            program: program.clone(),
+            flake: ".".into(),
+        };
+        let ids = list_past_transient_busy(&clan, "meridian").expect("the stub exits successfully");
+        assert_eq!(
+            ids,
+            vec!["config/settings".to_owned(), "ntfy/token".to_owned()]
         );
         std::fs::remove_dir_all(program.parent().expect("a parent directory")).ok();
     }

@@ -153,8 +153,10 @@ fn generate_mints_in_dependency_order_and_commits_each_generator() {
 
     // --regenerate over one name rotates exactly that name. `rotating` is
     // deterministic, so the rotation that proves the point is the untouched
-    // neighbour: its ciphertext comes through byte-identical.
-    let neighbour = fixture.ciphertext_lines(ALICE_FILE);
+    // neighbours: the commit dates no other value and every other value reads as
+    // it did. Their ciphertext moves, because a new value written into an
+    // existing file gives that file a new data key.
+    let neighbour = fixture.value(ALICE_FILE, "api-token");
     fixture.seed_generator(
         "rotating",
         ALICE_FILE,
@@ -168,11 +170,13 @@ fn generate_mints_in_dependency_order_and_commits_each_generator() {
         .run(&["generate", "--regenerate", "alice", "rotating"])
         .expect_success("rotating it");
     assert_eq!(fixture.value(ALICE_FILE, "rotating"), "rotated");
-    assert_eq!(
-        fixture.ciphertext_lines(ALICE_FILE)["api-token"],
-        neighbour["api-token"],
-        "--regenerate disturbed a neighbouring key's ciphertext"
-    );
+    assert_eq!(fixture.value(ALICE_FILE, "api-token"), neighbour);
+    for path in fixture.paths_in("HEAD") {
+        assert!(
+            path == ALICE_FILE || path.starts_with("state/safix/definitions/alice/rotating"),
+            "--regenerate of one name committed {path}"
+        );
+    }
 }
 
 /// Every way a generator's run is refused, each with its own code, none leaving
@@ -657,11 +661,14 @@ fn a_rotation_carries_its_downstream_set_and_nothing_else() {
     );
     // Reads nothing of base's, so it is downstream of nothing and must be left
     // alone. Without it the cascade could be "re-run everything" and still pass.
+    // It mints a value no other run of it would, so a value unchanged after the
+    // cascade says it did not run: its ciphertext moves either way, because the
+    // cascade's first write gives the file a new data key.
     fixture.seed_generator(
         "aside",
         ALICE_FILE,
         &[],
-        &plain("printf '%s' untouched > \"$out/aside\""),
+        &plain("head -c 18 /dev/urandom | base64 | tr -d '\\n' > \"$out/aside\""),
     );
 
     fixture
@@ -669,7 +676,7 @@ fn a_rotation_carries_its_downstream_set_and_nothing_else() {
         .expect_success("the first bulk run");
 
     let base_before = fixture.value(ALICE_FILE, "base");
-    let aside_before = fixture.ciphertext_lines(ALICE_FILE)["aside"].clone();
+    let aside_before = fixture.value(ALICE_FILE, "aside");
 
     // Declining writes nothing, asserted before the accepting run: a cascade
     // commits as it goes, and a decline that had already written could not be
@@ -723,7 +730,7 @@ fn a_rotation_carries_its_downstream_set_and_nothing_else() {
 
     // And nothing else moved.
     assert_eq!(
-        fixture.ciphertext_lines(ALICE_FILE)["aside"],
+        fixture.value(ALICE_FILE, "aside"),
         aside_before,
         "the cascade re-ran a generator that reads nothing of the rotated value"
     );

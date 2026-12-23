@@ -63,7 +63,7 @@ The script on standard output; with `--candidates`, the candidates and the cache
 safix schema [<name>]
 ```
 
-With no name, lists the name of every published schema, one per line: `access-log-record`, `audit`, `check`, `list`, `migrate-receipt`, `migration-plan`, `refusal`, `rotate-due` and `sync`.
+With no name, lists the name of every published schema, one per line: `access-log-record`, `audit`, `check`, `declaration-file`, `list`, `migrate-receipt`, `migration-plan`, `refusal`, `rotate-due` and `sync`.
 With a name, prints that schema byte for byte as it is committed under `schema/`.
 It reads nothing outside the binary, so it needs no repository, no nix and no identity.
 See [JSON output](../json-output.md).

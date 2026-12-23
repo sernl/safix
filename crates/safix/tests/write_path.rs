@@ -86,10 +86,10 @@ fn set_new_creates_the_file_through_the_creation_rules() {
     );
 }
 
-/// One key moves and the rest of the file comes through byte-identical; the same
-/// value twice leaves the file untouched and commits nothing.
+/// One key takes the new value, the rest of the file keeps its values under a new
+/// data key; the same value twice leaves the file untouched and commits nothing.
 #[test]
-fn set_existing_moves_one_key_and_leaves_the_others_byte_identical() {
+fn set_existing_moves_one_key_and_keeps_the_others_under_a_new_data_key() {
     let fixture = Fixture::new();
     fixture.make_sops_file(
         ALICE_FILE,
@@ -113,9 +113,14 @@ fn set_existing_moves_one_key_and_leaves_the_others_byte_identical() {
     let after = fixture.ciphertext_lines(ALICE_FILE);
     for key in bystanders {
         assert_eq!(
+            fixture.value(ALICE_FILE, key),
+            format!("fixture-value-for-{key}"),
+            "bystander key '{key}' lost its value to the write"
+        );
+        assert_ne!(
             after.get(key),
             before.get(key),
-            "bystander key '{key}' was disturbed by the write"
+            "bystander key '{key}' is still under the data key the file had before the write"
         );
     }
     assert_ne!(fixture.head(), head_before, "the write produced no commit");
@@ -139,18 +144,16 @@ fn set_existing_moves_one_key_and_leaves_the_others_byte_identical() {
     assert_eq!(fixture.head(), head_after, "the re-run made a commit");
     rerun.says("unchanged");
 
-    // A different value moves the target key and nothing else.
-    let before = fixture.ciphertext_lines(ALICE_FILE);
+    // A different value moves the target key and keeps every other value.
     fixture
         .set("alice", "api-token", "CANARY-api-v2")
         .expect_success("the rotation");
     assert_eq!(fixture.value(ALICE_FILE, "api-token"), "CANARY-api-v2");
-    let after = fixture.ciphertext_lines(ALICE_FILE);
     for key in bystanders {
         assert_eq!(
-            after.get(key),
-            before.get(key),
-            "bystander key '{key}' was disturbed by the rotation"
+            fixture.value(ALICE_FILE, key),
+            format!("fixture-value-for-{key}"),
+            "bystander key '{key}' lost its value to the rotation"
         );
     }
 

@@ -39,6 +39,7 @@ Use it only to read, and know its limits.
 
 - `secretspec set API_TOKEN` with the declaration above re-encrypts the file with the root key `api_token` replaced: no commit, no new stamp, and the document's `lastmodified` left as it was.
   Without `ref` it adds a nested `<project>:` `<profile>:` `API_TOKEN:` mapping to the safix file instead.
+- From secretspec 0.22, `secretspec delete API_TOKEN`, and `secretspec import --delete-source` with this provider as the source, remove the root key `api_token` from the safix file, again with no commit and no new stamp.
 - It refuses a safix binary document or age file with `Unsupported SOPS format: binary` or `age`.
 - A vault document is a SOPS document like any other: named by its opaque path, with `ref` naming its opaque key, it is read.
   What keeps the vault's names from a reader is that only the declaring flake computes them, not this provider.
@@ -133,13 +134,16 @@ With `--reason` the read is allowed and recorded with that reason and the agent 
 
 - A flake-declared repository evaluates nix on the first read of a session; a `safix.toml` repository does not.
 - A hardware identity needs a graphical pinentry, because the endpoint has no terminal.
-- The endpoint writes nothing to standard error, and secretspec 0.21.1 prints only the error kind, such as `Provider protocol error: permission denied`, `invalid params` for a profile or project safix does not declare, or `operation failed` for a value that is not text; the same read with `safix get` shows the full explanation.
+- The endpoint writes nothing to standard error, and secretspec 0.21.1 and 0.22 print only the error kind, such as `Provider protocol error: permission denied`, `invalid params` for a profile or project safix does not declare, or `operation failed` for a value that is not text; the same read with `safix get` shows the full explanation.
 
 ### Deadlines
 
-secretspec 0.21.1 gives the endpoint 10 seconds to start and answer its initialization, and 30 seconds for each request after that; neither can be configured.
+secretspec 0.21.1 and 0.22 give the endpoint 10 seconds to start and answer its initialization, and 30 seconds for each request after that; neither can be configured.
 `secretspec check` and `secretspec run` ask for every key of the profile in one request, so all of their reading has to fit in one 30 seconds, and `secretspec get` asks for one key.
 The first request of a session also reads the declarations, so a flake-declared repository's nix evaluation counts against it, and so does the time a hardware identity waits for its PIN or touch.
+
+secretspec 0.21.1 sends each request once.
+secretspec 0.22 sends a read again, up to three attempts in all, a quarter of a second and then half a second apart, when the endpoint answers `unavailable`, as it does when it cannot write your access log; a request that ran out of time is not sent again.
 
 Before it decrypts a document, the endpoint writes the record of each entry it reads from that document to your access log and waits for the disk to confirm them, once per document rather than once per entry.
 On an idle machine a profile of thirty entries in three documents takes a fraction of a second.

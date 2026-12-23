@@ -987,7 +987,8 @@ pub enum Error {
     },
 
     /// The recipient is not shaped like an age X25519 or hybrid
-    /// post-quantum public key.
+    /// post-quantum public key, or names an age plugin or hardware-key type
+    /// safix does not enrol.
     #[error("{}", bad_recipient(.recipient))]
     BadRecipient {
         /// The recipient that was given.

@@ -75,12 +75,19 @@ safix looks for an age identity file and a GnuPG keyring, and takes the first so
 The age identity file is `SOPS_AGE_KEY_FILE`, then `SAFIX_AGE_KEY_FILE`, then `$XDG_CONFIG_HOME/sops/age/keys.txt`, with `$HOME/.config` where `XDG_CONFIG_HOME` is unset.
 The last of these is used only where the file exists.
 
+SSH private keys differ between the two ciphertext formats.
+For a SOPS file, the sops safix runs for an ordinary read or write also tries `~/.ssh/id_ed25519` and `~/.ssh/id_rsa`, as standalone sops 3.13.3 does, so a file encrypted to either key's SSH recipient opens with no other setting.
+For a raw age file, safix hands `age` only the identity file and the keys `SAFIX_AGE_SSH_KEY_PATHS` names, so the same key opens it only when `SAFIX_AGE_SSH_KEY_PATHS` names it, and a raw age write to that recipient alone fails its read-back.
+Where safix withholds ambient identities from sops, as described under [Identity material withheld from sops](#identity-material-withheld-from-sops), sops does not reach `~/.ssh` either, because `HOME` is `/var/empty`.
+
 The GnuPG keyring is `GNUPGHOME`, then `SAFIX_GNUPGHOME`, then `$XDG_DATA_HOME/safix/gnupg`, with `$HOME/.local/share` where `XDG_DATA_HOME` is unset.
 The last of these is used only where the directory exists.
 
-Standalone sops and clan on macOS read `~/Library/Application Support/sops/age/keys.txt` by default where `XDG_CONFIG_HOME` is unset.
+Standalone sops and clan's sops backend on macOS read `~/Library/Application Support/sops/age/keys.txt` by default where `XDG_CONFIG_HOME` is unset.
 safix keeps `~/.config` on every platform and passes the file it chose to its own sops children through `SOPS_AGE_KEY_FILE`.
-On macOS, when the file `safix keygen` appended to is not the one standalone sops reads and `SOPS_AGE_KEY_FILE` does not already name it, `keygen` prints an `export SOPS_AGE_KEY_FILE=` line naming that file for the other tools.
+On macOS, when the file `safix keygen` appended to is not the one standalone sops reads and `SOPS_AGE_KEY_FILE` does not already name it, `keygen` prints an `export SOPS_AGE_KEY_FILE=` line naming that file for those two.
+clan's age backend reads none of these: it takes `AGE_KEY`, then `AGE_KEYFILE`, then each of `~/.config/age/identities`, `sops/age/keys.txt` under `$XDG_CONFIG_HOME` (`~/Library/Application Support` on macOS where it is unset) and `~/.age/key.txt` that exists.
+On macOS with `XDG_CONFIG_HOME` unset, a clan using that backend finds the file `safix keygen` wrote only through `AGE_KEYFILE`.
 
 #### `SOPS_AGE_KEY_FILE`
 
@@ -220,6 +227,22 @@ The HashiCorp Vault servers sops may contact.
 safix sets it to `none` in each sops child where it is unset, and passes a value an operator chose unchanged.
 This defends against GHSA-jgf3-f6rg-8x3h, a decryption that sends the operator's Vault token to whatever address a file's metadata names.
 safix supports no Vault recipients.
+
+#### `SOPS_AZKV_ALLOWLIST`
+
+The Azure Key Vault URLs sops may contact.
+safix sets it to `none` in each sops child where it is unset, and passes a value an operator chose unchanged.
+A file's metadata can name any Key Vault URL, and sops would present the operator's Azure credentials to it, the same shape as GHSA-jgf3-f6rg-8x3h.
+sops 3.13.3, the release safix is tested against, does not read the variable and ignores it, so with that release it protects nothing; it takes effect with the first sops release that reads it.
+safix supports no Azure Key Vault recipients.
+
+#### `AGE_PQC_REQUIRED`
+
+age 1.4 and later read it; safix passes it to `age` unchanged and does not set it.
+`YES` and `ALLOW_ONLY_DECRYPT` make age refuse to encrypt to a recipient that is not post-quantum, which every X25519 `age1` recipient and every SSH key is, so a raw age write to such an audience fails.
+`YES` also makes age refuse to decrypt a file encrypted to such a recipient.
+Where an `age` call fails with this variable set to a value that refuses it, the `safix::document_operation` refusal names the variable and the value that allows the call.
+sops encrypts and decrypts age recipients itself rather than through `age`, so SOPS formats do not read the variable.
 
 ## Coding-agent detection
 

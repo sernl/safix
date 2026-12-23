@@ -30,7 +30,7 @@ mod harness;
 
 use std::path::Path;
 
-use harness::{ALICE_FILE, Fixture, Pick, real_sops, shim};
+use harness::{ALICE_FILE, Fixture, Held, Pick, real_sops, shim};
 
 /// A shell script standing in for the operator's editor.
 ///
@@ -245,6 +245,101 @@ fn a_typed_query_and_enter_prints_the_chosen_value() {
             "an entry that was not chosen was decrypted anyway: {other}"
         );
     }
+}
+
+/// Keys typed while the run is still evaluating are the picker's query, and
+/// none of them is echoed onto the operator's screen.
+///
+/// The run is held inside its first evaluation, which is the slow part of a
+/// real run, by a `nix` that waits to be let go before answering; the keys
+/// are typed while it waits. They include a backspace, which is the picker's to
+/// act on: a line discipline still in charge would erase the character itself
+/// and echo the erasure.
+#[test]
+fn keys_typed_before_the_picker_opens_are_its_query_and_never_echoed() {
+    let fixture = Fixture::new();
+    three_values(&fixture);
+    let nix = fixture.held_nix();
+
+    let picked = fixture.pick(&Pick {
+        arguments: &["view"],
+        extra: &[("SAFIX_NIX", nix.program.as_str())],
+        held: Some(Held {
+            keystrokes: "tokx\x7fen",
+            reached: &|| nix.reached(),
+            release: Some(&|| nix.release()),
+        }),
+        keystrokes: &[&["\x1b"]],
+        drawn_before: &[Some("> token")],
+        graphical: true,
+        ..Pick::default()
+    });
+    assert_eq!(
+        picked.run.code,
+        Some(1),
+        "leaving the picker exited oddly\n{}",
+        picked.run.stderr
+    );
+    assert_eq!(picked.run.refusal_code(), "selection_cancelled");
+    assert!(
+        picked.restored,
+        "the terminal was left in the mode the picker put it in"
+    );
+    assert_eq!(
+        queries(&picked.drawn).last().map(String::as_str),
+        Some("token"),
+        "the keys typed before the picker opened are not its query\n{}",
+        picked.drawn
+    );
+    let (before, _) = picked
+        .drawn
+        .split_once("\x1b[?1049h")
+        .expect("the picker never entered the alternate screen");
+    assert_eq!(
+        before, "",
+        "something reached the normal screen before the picker opened"
+    );
+    let (_, after) = picked
+        .drawn
+        .rsplit_once("\x1b[?1049l")
+        .expect("the picker never left the alternate screen");
+    assert!(
+        !after.contains("tok"),
+        "the typed keys reached the normal screen after the picker closed: {after:?}"
+    );
+}
+
+/// A `^C` typed while the run is still evaluating, before the picker opens,
+/// interrupts it and leaves the terminal as it was.
+///
+/// The terminal is out of the line discipline's echo by then, so the restore
+/// is the signal path's, which runs no destructor.
+#[test]
+fn an_interrupt_before_the_picker_opens_restores_the_terminal() {
+    let fixture = Fixture::new();
+    three_values(&fixture);
+    let nix = fixture.held_nix();
+
+    let picked = fixture.pick(&Pick {
+        arguments: &["view"],
+        extra: &[("SAFIX_NIX", nix.program.as_str())],
+        held: Some(Held {
+            keystrokes: "\x03",
+            reached: &|| nix.reached(),
+            release: None,
+        }),
+        ..Pick::default()
+    });
+    assert_eq!(
+        picked.run.code,
+        Some(130),
+        "a run interrupted before its picker opened did not exit 130\n{}",
+        picked.run.stderr
+    );
+    assert!(
+        picked.restored,
+        "the terminal was left without echo by a run interrupted before its picker opened"
+    );
 }
 
 /// Leaving writes nothing, keeps nothing, and puts the terminal back.

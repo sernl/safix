@@ -103,6 +103,11 @@ The remedy is to mint a new value: `safix set` or `safix edit` for a value a per
 `safix check` reports a shrunk audience as the narrowing it is and names rotation as the remedy.
 `safix fix` aligns ciphertext with policy and is explicitly not that remedy.
 
+A new value revokes only if it is not encrypted under a data key the old recipient holds.
+sops keeps a file's data key when it re-wraps the file and when it writes into it, and an old recipient can unwrap that key from any commit that named them.
+So `safix fix` gives a file it takes a recipient out of a new data key, and every safix command that writes a new value into an existing SOPS file gives that file a new data key as it writes.
+Up to 0.6.0 neither did, and a value minted into a narrowed file stayed readable by whoever had left it; [the threat model](threat-model.md#the-exposure-in-060-and-earlier) says what to do about a removal made then.
+
 Every narrowing is the same shape: removing a grant, a person leaving a group, a machine leaving a service, a change of owner, a withdrawn escrow consent.
 Each re-wraps files and none of them unreads a value.
 

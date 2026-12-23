@@ -2836,8 +2836,8 @@ impl Fixture {
         // master's reads end when the run does rather than blocking on a
         // terminal nobody is writing to — `command` keeps its own copies of
         // whatever was handed to the child, so it goes too. The attributes are
-        // read back through a fresh opening of the same path afterwards, which
-        // the pair keeps for as long as `held` keeps the master open.
+        // read back afterwards for as long as `held` keeps the master open;
+        // where from is platform-specific, see below.
         drop(command);
         drop(slave);
         let mut terminal =
@@ -2855,8 +2855,12 @@ impl Fixture {
                     Err(_) => break,
                 }
             }
+            shared.end();
         });
 
+        if let Some(held) = &pick.held {
+            type_while_held(&mut terminal, held, &path, &drawn);
+        }
         type_at(&mut terminal, pick.keystrokes, pick.drawn_before, &drawn);
 
         let mut piped = Vec::new();
@@ -2872,6 +2876,18 @@ impl Fixture {
         let _ = reader.join();
         let drawn = drawn.take();
 
+        // linux keeps a pair's attributes across the slave's last close, and
+        // the master has attributes of its own, so they are read through a
+        // fresh opening of the slave. darwin is the other way round on both
+        // counts: opening a slave nobody has open resets its attributes to the
+        // defaults (`ptsopen` in xnu's `bsd/kern/tty_dev.c`), and the session
+        // leader's exit revokes the terminal, so a fresh opening would read
+        // the defaults whatever the run left and `restored` would hold
+        // vacuously; an ioctl on the master reaches the one `struct tty` the
+        // pair shares, which `ttyclose` leaves as the run left it.
+        #[cfg(target_os = "macos")]
+        let after = rustix::termios::tcgetattr(&held).ok();
+        #[cfg(not(target_os = "macos"))]
         let after = rustix::termios::tcgetattr(open_without_claiming(&path)).ok();
         drop(held);
         let restored = after.is_some_and(|after| {
@@ -2886,6 +2902,39 @@ impl Fixture {
             },
             drawn: String::from_utf8_lossy(&drawn).into_owned(),
             restored,
+        }
+    }
+
+    /// A `nix` that holds the first evaluation a run asks for until the test
+    /// lets it go, and answers every evaluation as the fixture's own does.
+    ///
+    /// The first evaluation is the start of a run's slow work, so a run held
+    /// there is one whose keys typed now are typed before anything was asked.
+    pub fn held_nix(&self) -> HeldNix {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let reached = self.work.join("nix-held");
+        let release = self.work.join("nix-released");
+        let program = self.work.join("held-nix");
+        // Bounded, so a held run that was killed where it waited leaves no
+        // loop behind it for much longer than a picker run is allowed.
+        std::fs::write(
+            &program,
+            format!(
+                "#!/bin/sh\nif (set -C; : > '{}') 2>/dev/null; then\n  n=0\n  \
+                 while [ ! -e '{}' ] && [ \"$n\" -lt 2000 ]; do sleep 0.01; n=$((n + 1)); done\n\
+                 fi\nexec '{}' \"$@\"\n",
+                reached.display(),
+                release.display(),
+                nix_stub()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        HeldNix {
+            program: program.to_str().unwrap().to_owned(),
+            reached,
+            release,
         }
     }
 
@@ -2957,7 +3006,15 @@ impl Fixture {
             slave.try_clone().expect("the slave cannot be duplicated"),
         ));
         command.stdout(Stdio::piped());
-        command.stderr(Stdio::piped());
+        if pick.prompts_on_terminal {
+            // A prompt is written to standard error, and a test that waits for
+            // it before typing has to see it where it types.
+            command.stderr(Stdio::from(
+                slave.try_clone().expect("the slave cannot be duplicated"),
+            ));
+        } else {
+            command.stderr(Stdio::piped());
+        }
         command
     }
 
@@ -3484,6 +3541,27 @@ impl Fixture {
         let recipient = capture(Command::new("age-keygen").arg("-y").arg(&path));
         std::fs::remove_file(&path).unwrap();
         recipient
+    }
+
+    /// A recipient minted here together with its identity file, which the test
+    /// keeps and the command is never given.
+    ///
+    /// What a test playing a person who has left needs: the identity they still
+    /// hold after their access was removed, kept outside every location the
+    /// command's environment points sops at.
+    pub fn new_identity(&self, name: &str) -> (String, PathBuf) {
+        let path = self
+            .scratch_dir("kept-identities")
+            .join(format!("{name}-key.txt"));
+        run_to_success(
+            Command::new("age-keygen")
+                .arg("-pq=false")
+                .arg("-o")
+                .arg(&path),
+            "minting a kept identity",
+        );
+        let recipient = capture(Command::new("age-keygen").arg("-y").arg(&path));
+        (recipient, path)
     }
 }
 
@@ -4395,18 +4473,62 @@ pub struct Pick<'a> {
     /// run returns to — a query typed, changed and changed back — is waited for
     /// each time rather than found in a frame from before.
     pub drawn_before: &'a [Option<&'a str>],
+    /// Keys typed while the run is held before it is ready, sent before
+    /// `keystrokes`.
+    pub held: Option<Held<'a>>,
+    /// Whether standard error is the terminal too, so a prompt the run writes
+    /// there is drawn where `drawn_before` can wait for it.
+    pub prompts_on_terminal: bool,
+}
+
+/// Keys typed at a run that is held at a known point before it is ready, which
+/// is how a test types ahead without timing anything.
+pub struct Held<'a> {
+    /// What is typed while the run is held.
+    pub keystrokes: &'a str,
+    /// Whether the run has reached the point it is held at.
+    pub reached: &'a dyn Fn() -> bool,
+    /// Let the run go on, once the terminal has taken the keys; `None` for keys
+    /// that end the run where it is held.
+    pub release: Option<&'a dyn Fn()>,
+}
+
+/// [`Fixture::held_nix`]: the program to put in `SAFIX_NIX`, whether a run has
+/// reached it, and the release.
+pub struct HeldNix {
+    /// What `SAFIX_NIX` names.
+    pub program: String,
+    reached: PathBuf,
+    release: PathBuf,
+}
+
+impl HeldNix {
+    /// Whether a run is waiting in its first evaluation.
+    pub fn reached(&self) -> bool {
+        self.reached.exists()
+    }
+
+    /// Let the waiting evaluation answer.
+    pub fn release(&self) {
+        std::fs::write(&self.release, "").unwrap();
+    }
 }
 
 /// How long a group waits for the text it was told to wait for before it is
 /// sent anyway, leaving the test's own assertion to report what was missing.
+/// A run that closes the terminal first ends the wait at once; see
+/// [`type_at`].
 const PICKER_DRAW_DEADLINE: std::time::Duration = std::time::Duration::from_secs(15);
 
-/// What the run has drawn so far, shared between the thread reading the
-/// master and the one typing at it.
+/// What the run has drawn so far, and whether it has closed the terminal,
+/// shared between the thread reading the master and the one typing at it.
 #[derive(Default)]
 struct Drawn {
     seen: std::sync::Mutex<Vec<u8>>,
     grew: std::sync::Condvar,
+    /// Set, under `seen`'s lock, once the master's reads have ended: every
+    /// description of the slave is closed and the run will draw nothing more.
+    ended: std::sync::atomic::AtomicBool,
 }
 
 impl Drawn {
@@ -4415,19 +4537,31 @@ impl Drawn {
         self.grew.notify_all();
     }
 
+    /// Record that the run has closed the terminal.
+    fn end(&self) {
+        let _seen = self.seen.lock().unwrap();
+        self.ended.store(true, std::sync::atomic::Ordering::SeqCst);
+        self.grew.notify_all();
+    }
+
+    /// Whether the run has closed the terminal.
+    fn ended(&self) -> bool {
+        self.ended.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
     /// How many bytes have been drawn so far.
     fn len(&self) -> usize {
         self.seen.lock().unwrap().len()
     }
 
-    /// Block until `text` has been drawn after the first `from` bytes, or the
-    /// deadline passes.
+    /// Block until `text` has been drawn after the first `from` bytes, the
+    /// run closes the terminal, or the deadline passes.
     fn wait_for(&self, text: &str, from: usize) {
         let deadline = std::time::Instant::now() + PICKER_DRAW_DEADLINE;
         let mut seen = self.seen.lock().unwrap();
         while !String::from_utf8_lossy(seen.get(from..).unwrap_or_default()).contains(text) {
             let left = deadline.saturating_duration_since(std::time::Instant::now());
-            if left.is_zero() {
+            if left.is_zero() || self.ended() {
                 return;
             }
             seen = self.grew.wait_timeout(seen, left).unwrap().0;
@@ -4490,6 +4624,12 @@ fn claiming_the_terminal() -> Command {
 /// A group with text in its `drawn_before` slot is held until the run has
 /// drawn that text since the previous group was sent; see
 /// [`Pick::drawn_before`].
+///
+/// Nothing is typed at a run seen to have closed the terminal: the keys left
+/// have nobody to read them, and darwin refuses a write to a master whose
+/// slave is closed with `EIO`, which would end the test on the write rather
+/// than on the assertion about how the run ended. A run that ended before its
+/// keys is reported by the test's own assertions on what it left.
 fn type_at(
     terminal: &mut std::fs::File,
     keystrokes: &[&[&str]],
@@ -4506,13 +4646,56 @@ fn type_at(
             if index > 0 {
                 std::thread::sleep(PICKER_KEY_GAP);
             }
-            terminal
-                .write_all(key.as_bytes())
-                .expect("the keystrokes cannot be written");
+            if drawn.ended() {
+                return;
+            }
+            terminal.write_all(key.as_bytes()).expect(
+                "the keystrokes cannot be written; an EIO here is the run closing \
+                 the terminal between the last check and this write",
+            );
             terminal.flush().expect("the keystrokes cannot be flushed");
         }
         std::thread::sleep(PICKER_REST);
     }
+}
+
+/// Type [`Held::keystrokes`] at a run held before its picker is ready, then
+/// let it go.
+///
+/// The keys go only once the run is seen to have reached the point it is held
+/// at, and the run goes on only once the terminal has taken them: the line
+/// discipline processes what the master is sent on a work queue of its own,
+/// and a run released before that could change the terminal's mode under keys
+/// the test means to have arrived before the change. Taken is either of the two
+/// things the line discipline can do with them — queue them for a read, or
+/// echo them onto the screen — so the wait ends the same way whichever mode
+/// the run left the terminal in.
+fn type_while_held(terminal: &mut std::fs::File, held: &Held<'_>, slave: &Path, drawn: &Drawn) {
+    let deadline = std::time::Instant::now() + PICKER_DRAW_DEADLINE;
+    while !(held.reached)() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the run did not reach the point it was to be held at within \
+             {PICKER_DRAW_DEADLINE:?}"
+        );
+        std::thread::sleep(INTERRUPT_POLL);
+    }
+    let before = drawn.len();
+    terminal
+        .write_all(held.keystrokes.as_bytes())
+        .expect("the keystrokes cannot be written");
+    terminal.flush().expect("the keystrokes cannot be flushed");
+    let Some(release) = held.release else {
+        return;
+    };
+    let queue = open_without_claiming(slave);
+    while rustix::io::ioctl_fionread(&queue).unwrap_or(0) == 0
+        && drawn.len() == before
+        && std::time::Instant::now() < deadline
+    {
+        std::thread::sleep(INTERRUPT_POLL);
+    }
+    release();
 }
 
 /// `setsid`, when this process has a controlling terminal and so would hand one

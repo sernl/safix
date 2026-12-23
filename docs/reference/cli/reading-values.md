@@ -75,6 +75,11 @@ Every other key is consumed and does nothing.
 Each run of characters a query term matched is drawn bold and underlined.
 A row past its rotation deadline is red, and its countdown ticks while the list is open.
 
+What you type while the declarations are still being evaluated is not echoed, and reaches the list as typed once it opens: characters and Backspace edit the query, and Enter chooses.
+`^C` in that time interrupts the run.
+With a lone argument the keys are held the same way until the evaluation shows it named an entry, and are then left for your shell.
+A key typed before the command started was echoed by the terminal under your shell, and nothing safix does can take that back.
+
 The query syntax, the colours and the remembered state are printed by `safix view -h`.
 The panes shown and the last choice are kept in `picker.json` under the [state directory](../environment.md#xdg_state_home).
 

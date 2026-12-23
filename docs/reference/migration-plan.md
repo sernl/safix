@@ -156,6 +156,7 @@ The declarations are written for agenix 0.18.0 or later.
 `sops-nix` supports no raw age destination.
 A keyed destination additionally cannot carry a value that is not valid text, or an intentionally empty one: safix's keyed byte envelope is not something native sops-nix decodes, so those values need a whole binary destination.
 A JSON destination whose key is nested with `/` needs sops-nix at or after commit `311ef94` (2026-10-09); earlier sops-nix fails at activation with "does not refer to a dictionary".
+A destination encrypted to an SSH public key opens only with `sops.age.sshKeyFile` or `sops.age.sshKeyCmd` set, which exist from sops-nix commit `59705de` (2026-11-06) on; `sops.age.sshKeyPaths` converts the key to a native age identity, which does not match an SSH recipient, and the generated declarations set neither.
 
 `safix` accepts every shape above.
 Its one extra rule is that an early-user secret's mode, where given, must grant owner-only permissions.

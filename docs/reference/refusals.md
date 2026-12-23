@@ -94,7 +94,7 @@ No message quotes a `default`: a refusal names the file, the table and the key.
 | --- | --- | --- |
 | `safix::no_audience_for_file` | The audience map declares no audience for that file, so there is nothing to hold its recipients to | It names the file; nothing was written |
 | `safix::candidate_recipients_unreadable` | The recipients of the document prepared for a file could not be read | It names the file; nothing was published |
-| `safix::recipient_drift` | A file is not encrypted to the audience declared for it | It lists who can open it and is not in its audience, and who is in its audience and cannot; re-wrap with `safix fix`, review `git diff`, then re-run |
+| `safix::recipient_drift` | A file is not encrypted to the audience declared for it | It lists who can open it and is not in its audience, and who is in its audience and cannot; re-wrap with `safix fix`, which also gives the file a new data key when a recipient leaves it, review `git diff`, then re-run |
 | `safix::no_creation_rule` | The committed policy has no creation rule for that file | Regenerate the policy, review the diff, then re-run; there is deliberately no catch-all rule to fall back on |
 | `safix::rewrap_unschedulable` | A governed file's re-wrap could not be run | It names the cause |
 | `safix::sops_create_failed` | The tool could not create the file | It names the file and carries the tool's own output |
@@ -182,7 +182,7 @@ No message quotes a `default`: a refusal names the file, the table and the key.
 | Code | What it means | Remedy |
 | --- | --- | --- |
 | `safix::bad_user_name` | The name is outside the alphabet a path and a rule pattern are built from | It prints the anchored pattern: lowercase letters and digits, then any of those plus underscore and hyphen |
-| `safix::bad_recipient` | The recipient is not a well-formed age recipient: an X25519 one is `age1` followed by 58 bech32 characters, and a hybrid post-quantum one is `age1pq1` followed by 1952 | They mint one with `safix keygen` (or `safix keygen --kind age --hybrid`), or convert an ed25519 ssh key with `ssh-to-age` |
+| `safix::bad_recipient` | The recipient is not a well-formed age recipient: an X25519 one is `age1` followed by 58 bech32 characters, and a hybrid post-quantum one is `age1pq1` followed by 1952; or it is an `age1<type>1…` recipient of an age plugin or hardware key safix does not enrol, such as `age1fido2-hmac1`, `age1tpm1` or `age1se1`, which the message names by type | They mint one with `safix keygen` (or `safix keygen --kind age --hybrid`), or convert an ed25519 ssh key with `ssh-to-age` |
 | `safix::hardware_recipient` | A recipient needing a physical interaction cannot be the primary one | Pass their software recipient, then add the card to their `recoveryRecipients`, which is additive |
 | `safix::already_declared` | The declarations already name that person | `safix list <user>` shows what they hold; changing their recipient is an edit to their declaration followed by `safix fix` |
 | `safix::scaffold_exists` | The file exists and declares no person | Resolve that by hand before scaffolding over it |
@@ -239,7 +239,7 @@ No message quotes a `default`: a refusal names the file, the table and the key.
 | `safix::clan_command_failed` | clan ran and refused | clan's own message is carried verbatim |
 | `safix::clan_machines_list_failed` | clan refused to list its machines | clan's own message is carried |
 | `safix::clan_machine_list_failed` | clan refused to list one machine's vars | clan's own message is carried |
-| `safix::clan_address_unresolved` | No machine in clan's fleet resolves a shared mapping's generator and file | Check them against what any machine sees with `clan vars list <machine>` |
+| `safix::clan_address_unresolved` | No machine in clan's fleet resolves a shared mapping's generator and file | Check them against every var of the clan with `clan vars list`, which lists shared vars under Shared; clan releases up to 26.05 require a machine, `clan vars list <machine>` |
 | `safix::generator_definition_drifted` | clan already considers the mapping's generator outdated | Either run clan's generation now and accept the value it mints, or declare the mapping `clan-to-safix`; there is no option that exports anyway |
 | `safix::source_has_no_value` | An export's source entry holds no value | Put a value there first: `safix generate` where a generator mints it, `safix set` where it is typed |
 | `safix::source_unreadable` | An export's source did not decrypt for whoever is running | The tool has said why; a value that cannot be read cannot be verified |

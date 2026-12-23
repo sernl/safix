@@ -901,6 +901,7 @@ fn an_installing_run_hands_sops_no_vault_credentials() {
                     ("VAULT_TOKEN", "CANARY-vault-token"),
                     ("VAULT_ADDR", "https://vault.example.invalid"),
                     ("SOPS_HC_VAULT_ALLOWLIST", ""),
+                    ("SOPS_AZKV_ALLOWLIST", ""),
                 ],
             ]
             .concat(),
@@ -913,8 +914,9 @@ fn an_installing_run_hands_sops_no_vault_credentials() {
     );
     let environ = std::fs::read_to_string(spool.join("environ")).unwrap_or_default();
     assert!(
-        environ.contains("SOPS_HC_VAULT_ALLOWLIST=none\n"),
-        "the observed sops was not denied every Vault server, or never ran:\n{environ}"
+        environ.contains("SOPS_HC_VAULT_ALLOWLIST=none\n")
+            && environ.contains("SOPS_AZKV_ALLOWLIST=none\n"),
+        "the observed sops was not denied every key server, or never ran:\n{environ}"
     );
     assert!(
         !environ.contains("VAULT_TOKEN="),

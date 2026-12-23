@@ -380,6 +380,26 @@ fn a_var_no_mapping_names_is_reported_lingering() {
     audit(&fixture, &["audit", "clan"], &[]).silent_about("CANARY-orphan");
 }
 
+/// A var a machine declares and that holds no value, which clan lists as
+/// `<not set>`, is not lingering: there is nothing under it to account for.
+///
+/// Severity drill: keeping `<not set>` lines in `Clan::list` names the var as
+/// lingering here.
+#[test]
+fn a_declared_var_without_a_value_is_not_lingering() {
+    let fixture = with_mapping("clan-to-safix");
+    fixture.clan_seed(MACHINE, VAR, "CANARY-claimed");
+    fixture.clan_seed(MACHINE, "handover/note", "CANARY-orphan");
+
+    let report = audit(
+        &fixture,
+        &["audit", "clan"],
+        &[("SAFIX_CLAN_STUB_UNSET", &format!("{MACHINE}:wifi/psk"))],
+    );
+    report.says(&format!("{MACHINE} handover/note"));
+    report.silent_about("wifi/psk");
+}
+
 /// Severity drill: a machine holding both a claimed var and an unclaimed one
 /// names only the unclaimed one as lingering.
 ///

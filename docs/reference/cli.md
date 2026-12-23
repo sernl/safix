@@ -8,6 +8,8 @@ This page lists every `safix` subcommand, the options every subcommand takes, an
 Each subcommand is described on the page for its group, linked from the table below.
 
 `safix -h` prints the same list, and `safix <subcommand> -h` prints one subcommand's own help.
+Help asked for with `-h`, `--help` or `safix help` is printed on standard output and exits 0, so `safix -h | less` pages it.
+A bare `safix` with no subcommand prints the same list on standard error and exits 1.
 Refusal codes are listed in [Refusal codes](refusals.md), variables in [Environment variables](environment.md), and the documents `--json` prints in [JSON output](json-output.md).
 
 ## How a subcommand is described
@@ -128,7 +130,7 @@ A subcommand that commits also refuses before it writes when the repository is m
 ## Verbs retired, reserved, or narrower here than in clan
 
 `export` is retired permanently.
-clan's own `vars export` writes a machine's whole vars folder to plaintext on disk, and safix builds no such dump on either side of the boundary.
+clan's own `vars export` writes every machine's vars, secret ones included, to plaintext on disk, and safix builds no such dump on either side of the boundary.
 `sync clan` moves one declared mapping at a time, encrypted.
 `env` prints a chosen selection for one program to read, and `run` hands one to a child process; neither writes a file that outlives the run.
 

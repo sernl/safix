@@ -387,13 +387,13 @@
           mode "safix-set-new" "write_path"
             "set_new_creates_the_file_through_the_creation_rules";
 
-        # One key moves and the rest of the file comes through byte-identical,
-        # compared by digest rather than by value. A re-run of the same value is
-        # byte-identical and commits nothing; a different value rotates that key
-        # alone; an entry whose `sopsKey` differs from its name lands under the key.
+        # One key's value moves and the others keep their values, under a new
+        # data key for the file. A re-run of the same value is byte-identical and
+        # commits nothing; an entry whose `sopsKey` differs from its name lands
+        # under the key.
         checks.safix-set-existing =
           mode "safix-set-existing" "write_path"
-            "set_existing_moves_one_key_and_leaves_the_others_byte_identical";
+            "set_existing_moves_one_key_and_keeps_the_others_under_a_new_data_key";
 
         # Every refusal, and each one for its own reason: an undeclared name, a
         # path with no creation rule, an undeclared user, a placement outside
@@ -2095,7 +2095,9 @@
         # names the target; the evaluation never holds the terminal; and the
         # name cache is reused while the repository is unchanged, dropped on an
         # edit, private, never inside the repository, ignored when others could
-        # write it, and switchable off.
+        # write it, and switchable off; requested help is printed on standard
+        # output with status 0 and a bare `safix` on standard error with
+        # status 1.
         #
         # Severity drills: letting the evaluation write to standard error (nix
         # run without `quiet()` and candidate mode without its `/dev/null`

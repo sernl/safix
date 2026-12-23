@@ -192,8 +192,8 @@ pub fn append_to_identity_file(keyfile: &std::path::Path, text: &str) -> Result<
     crate::identity::append_age_identity(keyfile, text.as_bytes())
 }
 
-/// The `export SOPS_AGE_KEY_FILE=` line standalone sops and clan need to read
-/// `written`, or nothing where they already would.
+/// The `export SOPS_AGE_KEY_FILE=` line standalone sops and clan's sops backend
+/// need to read `written`, or nothing where they already would.
 ///
 /// On macOS standalone sops falls back to `$HOME/Library/Application Support`
 /// rather than `$HOME/.config` when `XDG_CONFIG_HOME` is unset or empty, while
@@ -222,7 +222,7 @@ pub fn standalone_sops_notice(
     }
     let quoted = written.to_string_lossy().replace('\'', "'\\''");
     Some(format!(
-        "\nStandalone sops and clan on macOS read a different default identity file.\n\
+        "\nStandalone sops and clan's sops backend on macOS read a different default identity file.\n\
         To have them read this one:\n\
         \n\
         \x20   export SOPS_AGE_KEY_FILE='{quoted}'\n"
@@ -291,7 +291,10 @@ mod tests {
             printed.contains(&format!("export SOPS_AGE_KEY_FILE='{XDG_FALLBACK}'\n")),
             "{printed}"
         );
-        assert!(printed.contains("Standalone sops and clan"), "{printed}");
+        assert!(
+            printed.contains("Standalone sops and clan's sops backend"),
+            "{printed}"
+        );
     }
 
     #[test]

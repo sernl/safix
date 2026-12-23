@@ -48,6 +48,8 @@
     # conformance runner is not in its nixpkgs package, so it is built from the
     # source of the release the pinned nixpkgs packages; the check that runs it
     # refuses a tag whose version differs from `pkgs.secretspec.version`.
+    # secretspec 0.22.0's source and CLI are fetched in
+    # `modules/flake/checks/secretspec-releases.nix`.
     secretspec-src.url = "github:cachix/secretspec/v0.21.1";
     secretspec-src.flake = false;
 

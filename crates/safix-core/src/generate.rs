@@ -1082,17 +1082,17 @@ fn write(
             }
         }
 
+        // One data key per candidate: the first value written into a committed
+        // file draws a new one, and the values after it are written under that.
+        let mut data_key = set::DataKey::of(&absolute);
         for (target, value) in written {
             let Target::Secret { key, .. } = target else {
                 continue;
             };
-            let status = {
+            data_key = {
                 let _quiet = scratch::quiet();
-                set::write_candidate(workspace, relative, &candidate, key, value)?
+                set::write_candidate(workspace, relative, &candidate, key, value, data_key)?
             };
-            if status != 0 {
-                return Ok(Outcome::Refused(status));
-            }
             if let Some(status) = scratch::interrupted() {
                 return Ok(Outcome::Refused(status));
             }

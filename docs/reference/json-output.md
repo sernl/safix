@@ -21,7 +21,7 @@ Six invocations print JSON on standard output:
 Any of them, refused, prints a `refusal/1` document instead.
 Every other verb refuses `--json` with `safix::usage` and prints a `refusal/1` document saying so, because a verb that writes or prints a value defines no report.
 
-Two schemas describe files rather than output: `safix migrate` reads a `migration-plan` and writes a `migrate-receipt` at the path the plan names.
+Three schemas describe files rather than output: `safix migrate` reads a `migration-plan` and writes a `migrate-receipt` at the path the plan names, and `declaration-file` is the shape of `safix.toml`; see [Declaration file](declaration-file.md#editor-schema).
 
 ## The stream rule
 
@@ -127,6 +127,7 @@ $ check-jsonschema --schemafile check.schema.json report.json
 
 The two migration files, `migration-plan` and `migrate-receipt`, are published the same way.
 They keep their own `version` field rather than `schema`; see [Migration plan schema](migration-plan.md).
+`declaration-file` describes `safix.toml` read as JSON, for an editor; see [Declaration file](declaration-file.md#editor-schema).
 
 `schema/secretspec-provider.openrpc.json` is an OpenRPC description of the methods the `safix provider` endpoint answers on secretspec's provider protocol.
 `safix schema` does not print it; it is read from the repository.

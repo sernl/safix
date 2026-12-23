@@ -19,7 +19,7 @@ Each finding prints the command that resolves it, and carries one of these codes
 | `safix::check::policy_missing` | No committed `.sops.yaml`, so no creation rule covers any file |
 | `safix::check::policy_differs` | The committed `.sops.yaml` is not the one the declarations imply |
 | `safix::check::ungovernable_extra` | A file named in `extraGovernedFiles` that no rule's directory covers |
-| `safix::check::recipient_drift` | A governed SOPS file's recipients differ from the audience declared for it |
+| `safix::check::recipient_drift` | A governed SOPS file's recipients differ from the audience declared for it; `fix` re-wraps it and gives it a new data key when a recipient leaves |
 | `safix::check::recipient_tag_drift` | A raw age file's SSH stanzas differ, by the four-byte tag age writes into each, from the SSH recipients its audience declares: a missing, extra or duplicated stanza |
 | `safix::check::recipient_roster_unverifiable` | A raw age file holds, or is declared to hold, a recipient whose stanza names nobody (X25519, plugin, `scrypt`), so its roster cannot be audited |
 | `safix::check::recipient_roster_tag_matched` | A note: a raw age file's stanzas are all SSH and match its declared SSH recipients one for one by tag, which a collided tag could also produce |
@@ -103,6 +103,14 @@ A raw age file named only in `extraGovernedFiles` has no record and is re-wrappe
 A person removed from an audience has already been able to read every value in the file, and re-wrapping the data key does not take that back; revoking means a new value, with `generate --regenerate` or `set`.
 See [Custody](../../concepts/custody.md) and [After removing access](../../guides/after-removing-access.md).
 
+A SOPS file the re-wrap takes a recipient out of is then re-encrypted under a new data key with `sops rotate`, and the run says so for each such file.
+sops keeps the data key on a re-wrap, and whoever left can unwrap the old one from an earlier commit with their own identity; the new key keeps a value written into the file later, by safix or by `sops` directly, out of their reach.
+Every value in the file then has new ciphertext, so the diff covers the whole file.
+A re-wrap that only adds recipients keeps the data key.
+Up to 0.6.0 `fix` did not replace the data key; see [the exposure in 0.6.0 and earlier](../../concepts/threat-model.md#the-exposure-in-060-and-earlier).
+The header 0.6.1 writes into `.sops.yaml` names `safix set` and `safix rotate` as the way to revoke, and a direct `sops` edit only after `sops rotate --in-place <file>`.
+After upgrading, `safix check` reports `safix::check::policy_differs` and exits 1 until `safix fix` rewrites the header; that run changes comment lines of `.sops.yaml` alone, and no recipient or ciphertext.
+
 With a vault declared, `fix` first relocates every readable-layout document, public output and definition record still at the declaration root into its vault destination: decrypted under your identity, re-encrypted under the vault's creation rules, then removed from the declaration root.
 A destination already present is left alone, so an interrupted run resumes where it stopped.
 It also writes the vault's `.gitignore` entry for `.sops-vault-rules.yaml` where it is missing, and prints the commit order that follows: the vault, then the declaration root with a `Safix-Vault: <short-id>` trailer.
@@ -119,7 +127,7 @@ See [The vault](../../guides/vault.md).
 
 ### What it writes
 
-`.sops.yaml`, every governed file whose recipients change, and each raw age entry's audience record.
+`.sops.yaml`, every governed file whose recipients change, with a new data key for each SOPS file that loses a recipient, and each raw age entry's audience record.
 With a vault declared, the relocated files.
 It commits nothing: re-wrapping every governed file is a diff to read first, with `git diff`.
 

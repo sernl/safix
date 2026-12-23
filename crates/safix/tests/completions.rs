@@ -309,6 +309,83 @@ fn the_card_session_word_is_offered_nowhere() {
     );
 }
 
+/// Help that was asked for is the run's output: on standard output, alone,
+/// with status 0, so `safix -h | less` pages it. A bare `safix` asked for
+/// nothing and is refused, so its list stays on standard error with status 1,
+/// as does a word that names no subcommand.
+#[test]
+fn requested_help_is_on_standard_output_and_a_bare_run_is_not() {
+    let run = |arguments: &[&str]| {
+        Command::new(harness::safix())
+            .args(arguments)
+            .env_clear()
+            .stdin(Stdio::null())
+            .output()
+            .expect("the binary cannot be run")
+    };
+    let mut requested: Vec<Vec<&str>> = vec![
+        vec!["-h"],
+        vec!["--help"],
+        vec!["help"],
+        vec!["--profile", "work", "--help"],
+        vec!["list", "alice", "-h"],
+    ];
+    for verb in grammar::ALL {
+        requested.push(vec![verb.name, "-h"]);
+        requested.push(vec![verb.name, "--help"]);
+    }
+    for arguments in &requested {
+        let output = run(arguments);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "`safix {}` exited {:?}",
+            arguments.join(" "),
+            output.status
+        );
+        assert!(
+            stdout.starts_with("safix "),
+            "`safix {}` printed no help on standard output:\n{stdout}",
+            arguments.join(" ")
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stderr),
+            "",
+            "`safix {}` wrote to standard error",
+            arguments.join(" ")
+        );
+    }
+
+    let general = run(&["--help"]);
+    for arguments in [&[][..], &["no-such-verb"][..]] {
+        let output = run(arguments);
+        assert_eq!(
+            output.status.code(),
+            Some(1),
+            "`safix {}` exited {:?}",
+            arguments.join(" "),
+            output.status
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "",
+            "`safix {}` wrote to standard output",
+            arguments.join(" ")
+        );
+        assert!(
+            !output.stderr.is_empty(),
+            "`safix {}` said nothing",
+            arguments.join(" ")
+        );
+    }
+    assert_eq!(
+        run(&[]).stderr,
+        general.stdout,
+        "a bare `safix` and `safix --help` print different lists"
+    );
+}
+
 /// An evaluation that fails is an empty answer, never a refusal drawn over
 /// the line.
 #[test]

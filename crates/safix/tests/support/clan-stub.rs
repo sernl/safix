@@ -35,7 +35,9 @@
 //!   longer matches its definition (`clan_lib/vars/check.py`).
 //! - `clan vars list <machine>` prints one line per var that machine's own
 //!   configuration declares, `<generator>/<file>: <state>`, sorted by the
-//!   line's own text (`clan_cli/vars/list.py`).
+//!   line's own text (`clan_cli/vars/list.py`); the state is `********` for a
+//!   secret var with a value, the value itself for a public one, and
+//!   `<not set>` for a var without a value (`clan_lib/vars/var.py`).
 //! - "Couldn't find var" for an id clan has nothing under, and "has not been
 //!   generated yet" for one it knows and that holds nothing
 //!   (`clan_lib/vars/get.py`, `clan_cli/vars/get.py`).
@@ -82,6 +84,10 @@ const REFUSES: &str = "SAFIX_CLAN_STUB_REFUSES";
 /// and hold nothing for the var in question, rather than one `clan_seed` has
 /// already made non-empty for it.
 const MACHINES: &str = "SAFIX_CLAN_STUB_MACHINES";
+
+/// Comma-separated `<machine>:<generator>/<file>` vars that machine declares
+/// and that hold no value, which `vars list` names as `<not set>`.
+const UNSET: &str = "SAFIX_CLAN_STUB_UNSET";
 
 fn main() -> ! {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
@@ -174,18 +180,29 @@ fn get(machine: &str, id: &str) -> ! {
 /// Read out of the same store [`get`] and [`set`] use, keyed by machine, so a
 /// test declares a var for this to find the way it declares one for `get` to
 /// find: through [`Fixture::clan_seed`] or through a `set` the run itself
-/// performed. The state half is fixed at `********` for every entry: the
-/// runtime never reads it past the id, so nothing this stub could vary there is
-/// observable, and pretending to distinguish "generated" from "not set" here
-/// would test the stub's own fiction rather than safix's parsing.
+/// performed. A stored var's state is `********`, what clan prints for a secret
+/// var with a value. A var named in [`UNSET`] and not stored is listed as
+/// `<not set>`, what clan prints for a declared var without one
+/// (`clan_lib/vars/var.py`, `Var.__str__`).
 fn list(machine: &str) -> ! {
     let directory = spool().join("store").join(machine);
-    let mut lines: Vec<String> = std::fs::read_dir(&directory)
+    let stored_ids: Vec<String> = std::fs::read_dir(&directory)
         .into_iter()
         .flatten()
         .filter_map(Result::ok)
         .filter_map(|entry| entry.file_name().into_string().ok())
-        .map(|name| format!("{}: ********", name.replace('%', "/")))
+        .map(|name| name.replace('%', "/"))
+        .collect();
+    let unset = named(UNSET).unwrap_or_default();
+    let declared_unset = unset
+        .split(',')
+        .filter_map(|pair| pair.split_once(':'))
+        .filter(|(owner, id)| *owner == machine && !stored_ids.iter().any(|known| known == id))
+        .map(|(_, id)| format!("{id}: <not set>"));
+    let mut lines: Vec<String> = stored_ids
+        .iter()
+        .map(|id| format!("{id}: ********"))
+        .chain(declared_unset)
         .collect();
     lines.sort();
     for line in lines {

@@ -19,12 +19,17 @@
 # there. The script runs through `writeShellApplication`, so shellcheck holds it
 # at build time as well.
 #
+# The endpoint meets whichever secretspec a user has, so the machine walks the
+# route twice, with the release the pinned nixpkgs packages and with 0.22.0,
+# both from `secretspec-releases.nix`; each walk starts from an empty home.
+#
 # Drills, observed on the same script run outside the machine against the
 # same secretspec release: dropping `CLAUDECODE` from the registered claim's
 # environment list fails at "an agent session read with SAFIX_REASON alone
 # succeeded"; removing the `safix provider allow` fails at "secretspec run
 # failed".
-_: {
+{ inputs, ... }:
+{
   perSystem =
     {
       lib,
@@ -33,22 +38,29 @@ _: {
       ...
     }:
     let
-      walk = pkgs.writeShellApplication {
-        name = "safix-secretspec-walk";
-        runtimeInputs = [
-          pkgs.age
-          pkgs.bash
-          pkgs.coreutils
-          pkgs.findutils
-          pkgs.git
-          pkgs.gnugrep
-          pkgs.jq
-          pkgs.secretspec
-          pkgs.sops
-          self'.packages.safix
-        ];
-        text = builtins.readFile ./secretspec-walk.sh;
-      };
+      releases = import ./secretspec-releases.nix { inherit pkgs inputs; };
+      walkWith =
+        secretspec:
+        pkgs.writeShellApplication {
+          name = "safix-secretspec-walk-${secretspec.version}";
+          runtimeInputs = [
+            pkgs.age
+            pkgs.bash
+            pkgs.coreutils
+            pkgs.findutils
+            pkgs.git
+            pkgs.gnugrep
+            pkgs.jq
+            secretspec
+            pkgs.sops
+            self'.packages.safix
+          ];
+          text = builtins.readFile ./secretspec-walk.sh;
+        };
+      walks = map (release: walkWith release.cli) [
+        releases."0.21.1"
+        releases."0.22.0"
+      ];
     in
     {
       checks = lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
@@ -56,12 +68,14 @@ _: {
           name = "safix-secretspec-walk";
           nodes.machine = {
             users.users.alice.isNormalUser = true;
-            environment.systemPackages = [ walk ];
+            environment.systemPackages = walks;
           };
           testScript = ''
             machine.wait_for_unit("multi-user.target")
+          ''
+          + lib.concatMapStrings (walk: ''
             print(machine.succeed("su - alice -c ${lib.getExe walk} 2>&1"))
-          '';
+          '') walks;
         };
       };
     };

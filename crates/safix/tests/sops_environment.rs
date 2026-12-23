@@ -1,11 +1,14 @@
-//! Every sops child safix starts is denied every Vault server, unless the
-//! operator named the servers it may contact.
+//! Every sops child safix starts is denied every Vault server and every Azure
+//! Key Vault, unless the operator named the servers it may contact.
 //!
 //! sops sends the operator's Vault token to whatever `vault_address` a file's
 //! metadata names (GHSA-jgf3-f6rg-8x3h). `SOPS_HC_VAULT_ALLOWLIST=none` makes
-//! sops refuse the connection before it reads the token. safix supports no
-//! Vault recipients, so it sets that value wherever the operator left the
-//! variable unset or empty, and passes an operator's own value through.
+//! sops refuse the connection before it reads the token, and
+//! `SOPS_AZKV_ALLOWLIST=none` does the same for a Key Vault URL in a sops
+//! release that reads it; a release that does not read it ignores it. safix
+//! supports neither recipient type, so it sets both values wherever the
+//! operator left a variable unset or empty, and passes an operator's own value
+//! through.
 //!
 //! The `set` of a name whose file does not exist yet is observed because it
 //! starts sops through both of safix's builders: the one that creates the empty
@@ -41,11 +44,13 @@ fn every_sops_child_is_denied_every_vault_server() {
 
     let invocations = invocations(&spool);
     let environ = read(&spool.join("environ"));
-    assert_eq!(
-        environ.matches("SOPS_HC_VAULT_ALLOWLIST=none\n").count(),
-        invocations,
-        "a sops invocation was not denied every Vault server:\n{environ}"
-    );
+    for variable in ALLOWLISTS {
+        assert_eq!(
+            environ.matches(&format!("{variable}=none\n")).count(),
+            invocations,
+            "a sops invocation did not carry {variable}=none:\n{environ}"
+        );
+    }
 }
 
 /// An allowlist the operator set reaches every invocation unchanged.
@@ -58,20 +63,25 @@ fn an_operator_allowlist_reaches_sops_unchanged() {
 
     let invocations = invocations(&spool);
     let environ = read(&spool.join("environ"));
-    assert_eq!(
-        environ
-            .matches("SOPS_HC_VAULT_ALLOWLIST=https://vault.example.invalid/\n")
-            .count(),
-        invocations,
-        "the operator's allowlist did not reach every sops invocation:\n{environ}"
-    );
-    assert!(
-        !environ.contains("SOPS_HC_VAULT_ALLOWLIST=none"),
-        "safix replaced the operator's allowlist with none:\n{environ}"
-    );
+    for variable in ALLOWLISTS {
+        assert_eq!(
+            environ
+                .matches(&format!("{variable}=https://vault.example.invalid/\n"))
+                .count(),
+            invocations,
+            "the operator's {variable} did not reach every sops invocation:\n{environ}"
+        );
+        assert!(
+            !environ.contains(&format!("{variable}=none")),
+            "safix replaced the operator's {variable} with none:\n{environ}"
+        );
+    }
 }
 
-/// `set` a value through the recording sops, with the allowlist unset or set
+/// The variables naming the key servers sops may contact.
+const ALLOWLISTS: [&str; 2] = ["SOPS_HC_VAULT_ALLOWLIST", "SOPS_AZKV_ALLOWLIST"];
+
+/// `set` a value through the recording sops, with both allowlists unset or set
 /// to the given value, and require it to round-trip.
 fn set_observed(fixture: &Fixture, spool: &Path, allowlist: Option<&str>) {
     let sops = real_sops();
@@ -81,10 +91,12 @@ fn set_observed(fixture: &Fixture, spool: &Path, allowlist: Option<&str>) {
         .env("SAFIX_SHIM_ROLE", "spy")
         .env("SAFIX_SHIM_SOPS", &sops)
         .env("SAFIX_SHIM_SPY", spool);
-    match allowlist {
-        Some(value) => command.env("SOPS_HC_VAULT_ALLOWLIST", value),
-        None => command.env_remove("SOPS_HC_VAULT_ALLOWLIST"),
-    };
+    for variable in ALLOWLISTS {
+        match allowlist {
+            Some(value) => command.env(variable, value),
+            None => command.env_remove(variable),
+        };
+    }
     let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

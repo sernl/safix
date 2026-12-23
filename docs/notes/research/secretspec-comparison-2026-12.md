@@ -7,6 +7,7 @@ title: "secretspec compared with safix, 2026-12-11"
 This note compares safix v0.4.0 with [secretspec](https://github.com/cachix/secretspec) at commit `23ace6d` (2026-12-10, release 0.22.0, Apache-2.0).
 Four read-only surveys produced the findings; the claims marked *checked* were re-read against source afterwards, and the rest rest on the surveys' own citations.
 Paths without a prefix are in the secretspec repository.
+`nixos.md` and `dynamic-secrets.md` were deleted upstream in `545ad81e` (2026-12-11); every citation of them here holds at `23ace6d`.
 
 ## What secretspec is
 

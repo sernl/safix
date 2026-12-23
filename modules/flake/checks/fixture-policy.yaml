@@ -72,9 +72,13 @@
 # Nor can rotation happen on revoke. An evaluation sees only the audience that
 # is declared, never the audience that used to be, so no rebuild can detect a
 # removal. `safix fix` re-wraps each file's data key to the audience
-# declared here, which aligns ciphertext with policy and is not revocation;
-# revoking is a new value, which is `safix generate --regenerate <user> <name>`
-# or `sops <file>`.
+# declared here, which aligns ciphertext with policy and is not revocation; a
+# file it takes someone out of also gets a new data key. Revoking is a new
+# value, written with `safix set <user> <name>` or `safix rotate <user> <name>`,
+# which gives the file a new data key as it writes. Edit a file with sops
+# directly only after `sops rotate --in-place <file>`: sops keeps the data key
+# it finds, and a file narrowed by safix 0.6.0 or earlier still has the one
+# its removed recipients held.
 
 keys:
   # alice's escrow — a second identity she holds

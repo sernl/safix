@@ -269,7 +269,8 @@ The command SHALL provide a `sync` verb whose `clan` target acts on the mappings
 
 ### Requirement: The audit reports clan vars no declared mapping accounts for
 
-For every machine this capability enumerates for a currently declared mapping — the machine a per-machine-placement mapping declares, or the addressing machine discovered for a shared-placement mapping — the audit verb SHALL enumerate the vars clan's own command reports for that machine, and SHALL report as information each one whose id no currently declared mapping's clan side claims — including a var whose only mapping has since been removed from the declarations.
+For every machine this capability enumerates for a currently declared mapping, the audit verb SHALL enumerate the vars clan's own command reports holding a value for that machine, and SHALL report as information each one whose id no currently declared mapping's clan side claims, including a var whose only mapping has since been removed.
+A var clan reports as not set SHALL NOT be reported, and no line of a public var's value SHALL be read as a var.
 
 #### Scenario: A var no mapping names is reported
 
@@ -282,6 +283,16 @@ For every machine this capability enumerates for a currently declared mapping �
 - **WHEN** a mapping is removed from the declarations after its var was created
 - **THEN** the next audit reports that var among the ones no mapping names
 - **AND** the var is not deleted, exported, or imported by the audit
+
+#### Scenario: A declared var without a value is not lingering
+
+- **WHEN** clan reports a var of an enumerated machine as `<not set>`, and no declared mapping claims it
+- **THEN** the audit does not report it
+
+#### Scenario: A multi-line public value is one var
+
+- **WHEN** clan prints a public var whose value spans several lines
+- **THEN** the audit counts that var once, by its id, and reads none of the value's lines as a var
 
 #### Scenario: This is the clan target's own lingering report, alongside keepassxc's
 

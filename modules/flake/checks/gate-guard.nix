@@ -68,10 +68,11 @@
         # processes' environments through /proc, the other needs `setsid`.
         "safix-run-canary"
         "safix-run-foreground-interrupt"
-        # The conformance runner is built from secretspec's workspace and the
-        # provider's end-to-end run is a NixOS VM; both are declared linux-only
+        # The conformance runners are built from secretspec's workspace and the
+        # provider's end-to-end run is a NixOS VM; all are declared linux-only
         # in secretspec-provider.nix.
         "safix-secretspec-conformance"
+        "safix-secretspec-conformance-0-22-0"
         "safix-secretspec-provider-vm"
         # A NixOS VM, as the provider's own end-to-end run is.
         "safix-secretspec-walk"

@@ -1,7 +1,9 @@
 //! What `-h` prints, for the subcommands this binary implements.
 //!
-//! Help goes to standard error and exits successfully. Diagnostic prose may
-//! evolve; stable refusal codes, not exact terminal wording, are the contract.
+//! Help that was asked for goes to standard output and exits successfully; a
+//! bare `safix` prints [`SCAFFOLD`] to standard error and exits 1. Diagnostic
+//! prose may evolve; stable refusal codes, not exact terminal wording, are the
+//! contract.
 
 /// `safix set -h`.
 pub const SET: &str = "\
@@ -11,6 +13,11 @@ safix set --missing [<user>]
 Prompt for a value twice without echoing it, write it into the file the
 declarations place <name> in, then stage and commit that file together with the
 entry's .stamps record, which dates the write, and nothing else.
+
+A new value written into an existing sops file re-encrypts every value in that
+file under a new data key, so the diff moves all of them: sops keeps a file's
+data key, and anyone the file named in an earlier commit can unwrap it from
+there. Re-setting the value the file already holds writes nothing.
 
 Values are single-line and stored exactly as typed, with no trailing newline. A
 multi-line value is `sops <file>`, or a generator — `generate` stores what a
@@ -129,7 +136,16 @@ of audience reaches for every other file and not for that one.
 It does not commit: re-wrapping every governed file is a diff worth reading
 first. It does not revoke either. A person removed from an audience has already
 read every value in the file, and re-wrapping the data key does not unread it;
-revoking means a new value, which is `generate --regenerate` or `sops <file>`.
+revoking means a new value, which is `set` or `rotate`.
+
+A file the re-wrap takes a recipient out of is then re-encrypted under a new
+data key (`sops rotate`), in the same diff, so every value in it moves. sops
+keeps a file's data key on a re-wrap and on a write, and whoever left can
+unwrap the old one from an earlier commit; without a new key, a value written
+into the file later would be theirs to read. Up to 0.6.0 fix did not do this;
+set, edit, import, sync, generate and rotate now draw a new data key whenever
+they write a new value into an existing sops file, which covers a file narrowed
+then.
 
 \u{2500}\u{2500} with a vault declared \u{2500}\u{2500}
 Before re-wrapping, this relocates every readable-layout document, public
@@ -180,7 +196,8 @@ Clan vars no currently declared mapping's clan side accounts for are
 reported alongside as information \u{2014} lingering, in the same shape
 keepassxc's own report gives it \u{2014} scoped to the machines the selected
 mappings name or resolve, and never move the exit status. Nothing here
-removes one; a person does that, with clan's own command.
+removes one; a var leaves clan's listing once clan's configuration stops
+declaring it.
 
 \u{2500}\u{2500} the keepassxc target \u{2500}\u{2500}
 Both sides of each mapping are read and compared per its declared mode, and
@@ -1609,10 +1626,10 @@ is removed afterwards. NIXOS_ACTION=dry-activate implies this mode.
 pub const SCHEMA: &str = "\
 safix schema [<name>]
 
-Print the JSON Schema a --json report or a migration file is validated against,
-byte for byte as it is committed under schema/. With no name, list every schema
-name, one per line. It reads nothing outside the binary, so it needs no
-repository, no nix and no identity.
+Print the JSON Schema a --json report, a migration file or safix.toml is
+validated against, byte for byte as it is committed under schema/. With no
+name, list every schema name, one per line. It reads nothing outside the
+binary, so it needs no repository, no nix and no identity.
 ";
 
 pub const SCAFFOLD: &str = "\
@@ -1698,7 +1715,9 @@ Removing someone from an audience stops future encryptions reaching them. It
 takes nothing back: they have already read every value in every file they could
 open, and only minting a new value revokes it. `safix fix` re-wraps each
 governed file's data key to the audience now declared, which aligns ciphertext
-with policy and is explicitly not revocation.
+with policy and is explicitly not revocation; a file it takes someone out of
+also gets a new data key, so a value written into it afterwards is out of
+their reach.
 
 \u{2500}\u{2500} who may scaffold for whom \u{2500}\u{2500}
 `flake.safix.organizations.<o>.managers` names the people who scaffold for an
@@ -1717,10 +1736,10 @@ commit, exactly as before.
 \u{2500}\u{2500} what sync's clan target is, and is not \u{2500}\u{2500}
 `sync clan` moves values across the clan boundary, one declared mapping at a
 time, each in its own declared direction. It is not a plaintext dump and
-restore: clan's own `vars export` writes a machine's whole vars folder to
-plaintext on disk, and that tree outlives the migration that justified it,
-on a disk \u{2014} the shape this command exists to avoid. There is nothing here
-that writes one.
+restore: clan's own `vars export` writes every machine's vars, secret ones
+included, to plaintext on disk, and that tree outlives the migration that
+justified it, on a disk \u{2014} the shape this command exists to avoid. There
+is nothing here that writes one.
 
 `safix audit` is the report over the same declarations: it compares both
 sides of every mapping, on either target, and writes nothing. It is separate
@@ -1782,8 +1801,8 @@ no self-hostable server, and every authentication path needs the network; each
 of the three alone is sufficient, and none of them expires.
 
 \u{2500}\u{2500} verbs retired, reserved, or narrower here than in clan \u{2500}\u{2500}
-  export   retired permanently. clan's own vars export writes a machine's whole
-           vars folder to plaintext on disk, which is the bulk dump safix's
+  export   retired permanently. clan's own vars export writes every machine's
+           vars to plaintext on disk, which is the bulk dump safix's
            design refuses to build on either side of the boundary; sync clan
            moves one declared mapping at a time, encrypted, and always did.
            env prints a chosen selection to standard output for one program

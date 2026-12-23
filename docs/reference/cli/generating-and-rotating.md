@@ -45,6 +45,8 @@ Where no memory-backed filesystem exists the run refuses, and `--allow-disk-stag
 
 For each generator that runs, one commit holding the ciphertext files of its secret outputs, its public outputs in the clear under the plaintext-output root (`public/safix` by default), and, under the generator-records root (`state/safix/definitions` by default), a digest of the generator's definition and a `.stamps` record dating each value.
 `check` reads the digest to report a value minted under a definition that has since changed.
+Each existing SOPS file a generator writes into gets a new data key with its first new value, so every value in that file gets new ciphertext; see [`set`](writing-values.md#set) for why.
+`rotate` writes what `generate` writes, so the same holds for every rotation.
 
 ### Exit status
 

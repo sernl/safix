@@ -64,6 +64,8 @@ safix set --missing [<user>]
 ```
 
 Prompts twice for a value without echoing it, writes it into the file the declarations place `<name>` in, and commits.
+Echo is off from the moment the command starts, so a value typed while the declarations are evaluated is not shown; it is also not used, because what was typed before the first prompt appears is discarded, and only what you type after it is stored.
+A key typed before the command started was echoed by the terminal under your shell, and nothing safix does can take that back.
 
 A value is stored exactly as typed, on one line, with no trailing newline added.
 When standard input is not a terminal, the value is read from it whole and stored exactly as sent: `printf '%s' "$TOKEN" | safix set alice grafana-token` stores no newline, and `echo` would store one.
@@ -89,6 +91,10 @@ It is written to no file in plaintext.
 
 The ciphertext file the entry is placed in, created through sops if it does not exist, and the entry's per-value record, `<user>/<name>.stamps` under the generator-records root (`state/safix/definitions` by default), which dates the write.
 The two are committed together in one commit per value, with a message naming the entry and not the value.
+A new value written into an existing SOPS file gives the file a new data key, so every value in it gets new ciphertext and the diff covers the whole file.
+sops keeps a file's data key when it writes into it, and anyone the file named in an earlier commit can unwrap that key from there with their own identity; the new key keeps the value from someone taken out of the file's audience, including by an earlier version of `safix fix`.
+Re-setting the value the file already holds writes nothing.
+`import`, `edit` and `sync` write through the same path.
 
 ### Exit status
 

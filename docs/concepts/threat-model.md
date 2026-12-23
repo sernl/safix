@@ -45,11 +45,44 @@ A process that replaces a component with a link between the two can still redire
 ## Taking access away
 
 One SOPS document has one data key, so whoever can open the file has read every value in it.
-Removing someone from an audience and running `safix fix` re-wraps future ciphertext to the new audience and takes nothing back: they keep what they read, and every earlier commit still opens with their identity.
+Removing someone from an audience and running `safix fix` re-wraps the file to the new audience and takes nothing back: they keep what they read, and every earlier commit still opens with their identity.
+sops keeps a file's data key when it re-wraps the file and when it writes a value into it, and whoever left can still unwrap that key from an earlier commit with their own identity.
+So `safix fix` also re-encrypts every value of a file it takes a recipient out of under a new data key, in the same diff as the re-wrap.
+And every safix command that writes a new value into an existing SOPS file, such as `safix set`, `safix edit`, `safix import`, `safix sync`, `safix generate` and `safix rotate`, draws a new data key for that file as it writes.
+A value written into a file after someone left it is therefore out of their reach, including in a file narrowed by an earlier version or by hand.
 Removing a grant moves the entry to the file of its new audience and leaves the old file in the tree, still encrypted to the old audience, until you remove it.
 `safix check` reports every encrypted file under the storage roots that no placement names, with everyone its metadata names who is outside the current audience of what it holds; `safix fix` neither re-wraps nor removes such a file.
 Removing it with `git rm` keeps later checkouts from carrying it, and every earlier commit still holds it.
 The only remedy is a new value, minted with `safix rotate`, `safix generate --regenerate` or `safix set`; [Custody](custody.md#the-revocation-rule) states the rule and [After removing access](../guides/after-removing-access.md) walks it.
+
+### The exposure in 0.6.0 and earlier
+
+From 0.2.0 through 0.6.0, neither `safix fix` nor a write replaced a SOPS file's data key.
+Someone removed from a file's audience who could still read the repository could unwrap the data key from a commit that named them and, with it, decrypt every value written into that file after their removal, until something replaced its data key.
+Those values include the new values the revocation rule asked for.
+A raw age file was never exposed, because every age encryption draws its own file key, and neither was a value written into a file that did not exist yet, or into a file whose policy made safix encrypt it whole.
+Someone holding an old data key with no access to the repository's later commits gains nothing from it.
+
+If you removed someone under one of those versions, treat every value written into a narrowed file after the removal as read by them.
+Find those writes with `git log` on each narrowed file, from the commit that re-wrapped it onward:
+
+```console
+$ git log --oneline -- 'secrets/safix/shared/alice,bob/secrets.yaml'
+```
+
+Then mint each of those values again with this version, which draws a new data key for the file as it writes:
+
+```console
+$ safix set alice deploy-key
+$ safix rotate alice api-token
+```
+
+Before editing a narrowed file with `sops` directly, which keeps the data key it finds, give it a new data key and commit that first:
+
+```console
+$ sops rotate --in-place 'secrets/safix/shared/alice,bob/secrets.yaml'
+$ git commit -m 'chore: new data key' -- 'secrets/safix/shared/alice,bob/secrets.yaml'
+```
 
 ## Installed files on a host
 

@@ -102,7 +102,8 @@ Naming the group keeps the module evaluating under agenix 0.16.0 and 0.17.0 on n
 Under the sops-nix target, a JSON destination whose key is nested with `/` needs sops-nix at or after commit `311ef94` (2026-10-09).
 Earlier sops-nix fails at activation with "does not refer to a dictionary".
 
-Importing the generated module alongside the consumer's own module is the whole of the wiring.
+Importing the generated module alongside the consumer's own module is the whole of the wiring, with one exception.
+Under the sops-nix target, a destination encrypted to an SSH public key opens only with `sops.age.sshKeyFile` or `sops.age.sshKeyCmd` set, which exist from sops-nix commit `59705de` (2026-11-06) on; `sops.age.sshKeyPaths` converts the key to a native age identity, which does not match an SSH recipient, and the generated module sets neither.
 No source is deleted and no cutover happens on its own.
 
 ## The receipt
@@ -122,12 +123,17 @@ Run `agenix` from another directory, or select its rules file explicitly with `A
 
 ### agenix-rekey
 
-agenix-rekey keeps each secret twice: a `rekeyFile` encrypted to the master identities, and per-host files under `rekeyed/` derived from it.
+agenix-rekey keeps each secret twice: a `rekeyFile` encrypted to the master identities, and per-host files derived from it.
+With `storageMode = "local"` the per-host files sit in the directory `age.rekey.localStorageDir` names; with `storageMode = "derivation"` they sit in `age.rekey.cacheDir` and the Nix store.
 The master-encrypted `rekeyFile` sources are what a plan names as its sources.
-The per-host `rekeyed/` outputs are derived, and are not migrated.
+The per-host outputs are derived, and are not migrated.
 
 A YubiKey master identity file, holding an `AGE-PLUGIN-YUBIKEY-…` identity, can be named as `sourceIdentities.ageKeyFile`.
 `safix migrate` decrypts raw age through the `age` command, which runs `age-plugin-yubikey` from `PATH`, so the plugin has to be on `PATH` for the run.
+
+A passphrase-encrypted master identity, an `.age` file, can be named the same way when the run has a terminal: `age` asks for the passphrase once for each raw age source.
+Without a terminal the run is refused with `safix::migration_refused` and publishes nothing.
+A FIDO2 identity file as a source identity is untested.
 
 ## Recovering an interrupted migration
 

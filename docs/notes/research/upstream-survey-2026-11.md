@@ -20,6 +20,10 @@ Line anchors into upstream are at the new revision named in each section; anchor
 - clan-core F3 and the agenix-rekey darwin remark: safix passes `SOPS_AGE_KEY_FILE` explicitly to every sops child (`crates/safix-core/src/ciphertext.rs:265-266`, `crates/safix-core/src/sops/mod.rs:330-331`), so a safix-launched sops finds the key `safix keygen` wrote. The darwin finding is an interoperability mismatch with standalone sops and clan, which default to `~/Library/Application Support/sops/age/keys.txt` when `XDG_CONFIG_HOME` is unset, not a safix decryption failure.
 - agenix-rekey 3.1: confirmed. sops wraps to an `age1yubikey1…` recipient through `plugin.NewRecipient` (`age/keysource.go:498-503`), which runs `age-plugin-yubikey` from `PATH`; the CLI wrapper (`modules/flake/rust.nix:84-92`) does not put the plugin there.
 - Additional finding not in any survey: sops 3.13.3 accepts hybrid post-quantum age recipients `age1pq1…` and identities `AGE-SECRET-KEY-PQ-1…` (`age/keysource.go:491-492`, `:566-567`); `crates/safix-core/src/adduser.rs:247-249` refuses them by shape.
+- Correction, 2026-12-24, to agenix-rekey 3.8: upstream's fzf preview is off by default only for `agenix edit`; `agenix view` always previews, because the wrapper passes `--preview` (agenix-rekey `nix/package.nix:102-104` at `11b98ab`).
+- Correction, 2026-12-24, to the agenix version string: `git show 0.18.0:pkgs/agenix.nix` line 22 is `version = "0.15.0"`, so the [INFERENCE] holds; agenix `60b6a60` fixed it.
+- Correction, 2026-12-24, to the clan-core F3 line above: only clan's sops backend reads `SOPS_AGE_KEY_FILE` and that default; its age backend reads `AGE_KEY`, `AGE_KEYFILE`, `~/.config/age/identities`, `sops/age/keys.txt` under clan's configuration directory and `~/.age/key.txt` (clan-core `clan_lib/vars/secret_modules/age.py:252-300` at `92018e8e5`).
+- Correction, 2026-12-24, to the additional finding above: `crates/safix-core/src/adduser.rs` now accepts hybrid recipients (`:258-266`).
 
 
 ## Survey: clan-core

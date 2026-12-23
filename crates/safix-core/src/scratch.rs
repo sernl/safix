@@ -22,8 +22,8 @@ use std::fs::OpenOptions;
 use std::io::Write as _;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicI32, AtomicU32, AtomicUsize, Ordering};
-use std::sync::{Arc, LazyLock, Mutex, OnceLock, PoisonError};
+use std::sync::atomic::{AtomicI32, AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, LazyLock, Mutex, OnceLock, PoisonError};
 
 /// How much is written at a time when overwriting a scratch file.
 const SHRED_CHUNK: usize = 4096;
@@ -140,31 +140,144 @@ impl Drop for Quiet {
     }
 }
 
-/// The process a delivery is waiting on, or zero.
-static DELIVERY: AtomicU32 = AtomicU32::new(0);
+/// Whom a caught signal belongs to while `safix run` starts and waits on its
+/// child.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Delivery {
+    /// No child: a caught signal is the run's own.
+    Idle,
+    /// The child is being started. It may already be running before the
+    /// start returns its process, so a caught signal waits for the start to
+    /// settle rather than being taken as the run's own.
+    Starting,
+    /// The child is running and the run is waiting on it.
+    Child(u32),
+}
+
+/// The one [`Delivery`] a run is in, and the wakeup a waiting signal gets when
+/// a start settles.
+struct Handoff {
+    state: Mutex<Delivery>,
+    settled: Condvar,
+}
+
+impl Handoff {
+    const fn new() -> Self {
+        Self {
+            state: Mutex::new(Delivery::Idle),
+            settled: Condvar::new(),
+        }
+    }
+
+    fn set(&self, delivery: Delivery) {
+        *self.state.lock().unwrap_or_else(PoisonError::into_inner) = delivery;
+        self.settled.notify_all();
+    }
+
+    fn starting(&self) -> Starting<'_> {
+        self.set(Delivery::Starting);
+        Starting {
+            handoff: self,
+            settled: false,
+        }
+    }
+
+    /// The child, once no start is in flight.
+    fn child(&self) -> Option<u32> {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        while *state == Delivery::Starting {
+            state = self
+                .settled
+                .wait(state)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+        match *state {
+            Delivery::Child(pid) => Some(pid),
+            Delivery::Idle | Delivery::Starting => None,
+        }
+    }
+
+    #[cfg(test)]
+    fn now(&self) -> Delivery {
+        *self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+static DELIVERY: Handoff = Handoff::new();
+
+/// A delivery child being started, from before its process exists until the
+/// start returns it.
+///
+/// The child runs from the moment it is spawned, which is before the spawn
+/// returns its process to be recorded, and a signal sent then — by a
+/// supervisor stopping what it has just started, or by anything that has
+/// already heard from the child — is the child's as much as one sent a moment
+/// later. Recorded as the run's own, it swept the staged files the child had
+/// been handed, exited, and left the child running unsignalled. So the start
+/// is announced before the spawn, and a caught signal waits for
+/// [`Starting::started`] to name the child, or for this to be dropped because
+/// the spawn failed and there is none.
+#[must_use]
+pub struct Starting<'a> {
+    handoff: &'a Handoff,
+    settled: bool,
+}
+
+impl std::fmt::Debug for Starting<'_> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("Starting")
+    }
+}
+
+impl Starting<'_> {
+    /// The child the run now waits on, recorded as [`deliver_to`] records it.
+    pub fn started(mut self, pid: u32) {
+        self.settled = true;
+        self.handoff.set(Delivery::Child(pid));
+    }
+}
+
+impl Drop for Starting<'_> {
+    fn drop(&mut self) {
+        if !self.settled {
+            self.handoff.set(Delivery::Idle);
+        }
+    }
+}
 
 /// Record that the run is waiting on a delivery child.
 ///
 /// While one is recorded, a caught signal is the child's to act on: the
 /// handler forwards it rather than sweeping and exiting, because the child is
 /// still reading what the sweep would remove. The run sweeps once the child has
-/// been waited on.
+/// been waited on. Zero records no child.
+///
+/// Called once the child's process is known, this leaves the moment between
+/// its spawn and this call to the run; [`delivering`] covers that moment too.
 pub fn deliver_to(pid: u32) {
-    DELIVERY.store(pid, Ordering::SeqCst);
+    DELIVERY.set(match pid {
+        0 => Delivery::Idle,
+        pid => Delivery::Child(pid),
+    });
+}
+
+/// Announce that the run is about to start a delivery child; see [`Starting`].
+pub fn delivering() -> Starting<'static> {
+    DELIVERY.starting()
 }
 
 /// The delivery child the run is waiting on, if it is waiting on one.
+///
+/// Blocks while a child is being started, until the start settles: the spawn
+/// is one `fork` and `exec` and returns promptly.
 #[must_use]
 pub fn delivered() -> Option<u32> {
-    match DELIVERY.load(Ordering::SeqCst) {
-        0 => None,
-        pid => Some(pid),
-    }
+    DELIVERY.child()
 }
 
 /// Record that the delivery child has been waited on.
 pub fn delivery_done() {
-    DELIVERY.store(0, Ordering::SeqCst);
+    DELIVERY.set(Delivery::Idle);
 }
 
 /// Record that this run has been asked to stop, and with which status.
@@ -396,6 +509,33 @@ mod tests {
         assert_eq!(stop_status(0, 0), None);
         assert_eq!(stop_status(130, 143), Some(130));
         assert_eq!(stop_status(130, 0), Some(130));
+    }
+
+    /// A signal caught while a child is being started is held until the start
+    /// says whether there is a child, rather than read as the run's own.
+    ///
+    /// Drill: dropping the `Starting` state from `Handoff::starting`, as the
+    /// run did by recording the child only once its spawn had returned, turns
+    /// the second assertion red.
+    #[test]
+    fn a_signal_during_a_start_belongs_to_the_child_it_starts() {
+        let handoff = Handoff::new();
+        assert_eq!(handoff.now(), Delivery::Idle);
+        let starting = handoff.starting();
+        assert_eq!(handoff.now(), Delivery::Starting);
+        std::thread::scope(|scope| {
+            let waiting = scope.spawn(|| handoff.child());
+            starting.started(42);
+            assert_eq!(waiting.join().unwrap(), Some(42));
+        });
+
+        handoff.set(Delivery::Idle);
+        drop(handoff.starting());
+        assert_eq!(
+            handoff.child(),
+            None,
+            "a start that failed left the signal waiting or gave it a child"
+        );
     }
 
     /// One test per behaviour would race: the registry is process-wide and

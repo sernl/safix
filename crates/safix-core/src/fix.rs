@@ -2,7 +2,8 @@
 //!
 //! `fix` is the write half of [`check`](crate::check), and it is deliberately
 //! not all of it. It regenerates the policy and re-wraps each governed file to
-//! the audience that policy declares; it does not mint a value, delete one, or
+//! the audience that policy declares, drawing a new data key for a file the
+//! re-wrap took a recipient out of; it does not mint a value, delete one, or
 //! declare a name, because each of those is a decision rather than a
 //! convergence.
 //!
@@ -68,8 +69,10 @@ const DEFAULT_CONCURRENCY: usize = 4;
 const NOT_REVOCATION: &str = "\n\
     Re-wrapping aligns ciphertext with policy. It does not revoke: a person\n\
     removed from an audience has already read every value in the file, and\n\
-    re-wrapping the data key does not unread it. Revoking means minting a new\n\
-    value — safix generate --regenerate <user> <name>, or sops <file>.\n\
+    re-wrapping the data key does not unread it. A file that loses a recipient\n\
+    here is also re-encrypted under a new data key, so a value written into it\n\
+    afterwards is out of their reach. Revoking means minting a new value —\n\
+    safix set <user> <name>, or safix rotate <user> <name>.\n\
     \n";
 
 /// The note printed after `fix` relocates at least one document, output, or
@@ -533,18 +536,18 @@ fn relocate_document(
         if let Some(status) = scratch::interrupted() {
             return Ok(Some(status));
         }
-        let status = {
+        {
             let _quiet = scratch::quiet();
+            // The destination was created by this move, so its data key is
+            // the one drawn here and nobody's earlier.
             set::write_candidate(
                 workspace,
                 &document.opaque_file,
                 &candidate,
                 dest_key,
                 &decrypted.value,
-            )?
-        };
-        if status != 0 {
-            return Ok(Some(status));
+                set::DataKey::Drawn,
+            )?;
         }
         if let Some(status) = scratch::interrupted() {
             return Ok(Some(status));
@@ -660,6 +663,48 @@ fn announce(relative: &str, present: bool) -> String {
     }
 }
 
+/// The recipients a governed sops file names, read from its public metadata.
+fn recipients(workspace: &Workspace, relative: &str) -> Result<Vec<String>> {
+    let path = workspace.vault_absolute(relative)?;
+    let text = std::fs::read_to_string(&path).map_err(|cause| Error::FileUnreadable {
+        path: path.display().to_string(),
+        cause,
+    })?;
+    crate::sops::document::recipients_of(&text)
+}
+
+/// The command that draws a new data key for a file whose re-wrap took out a
+/// recipient it named before, announced; `None` when nobody left.
+///
+/// `updatekeys` re-wraps the data key it finds, and whoever left can still
+/// unwrap that key from an earlier commit with their own identity, so a value
+/// written into the file under it later, by safix or by hand, would be theirs
+/// to read. Replacing it here, in the same diff as the re-wrap, is what keeps a
+/// later value from them. It unreads nothing they have already read.
+fn rotation_after_narrowing(
+    workspace: &Workspace,
+    progress: &dyn Progress,
+    relative: &str,
+    before: &[String],
+    config: Option<&Path>,
+) -> Result<Option<std::process::Command>> {
+    let after = recipients(workspace, relative)?;
+    let left = before.iter().filter(|key| !after.contains(key)).count();
+    if left == 0 {
+        return Ok(None);
+    }
+    log(
+        progress,
+        &format!(
+            "==> sops rotate {relative}: {left} recipient(s) left it, so every value in it is re-encrypted under a new data key"
+        ),
+    );
+    workspace
+        .sops()
+        .rotate_command(workspace.vault_root(), relative, config)
+        .map(Some)
+}
+
 /// One file at a time, with sops holding the operator's own three streams.
 fn rewrap_one_at_a_time(
     workspace: &Workspace,
@@ -674,6 +719,7 @@ fn rewrap_one_at_a_time(
         if !present {
             continue;
         }
+        let before = recipients(workspace, relative)?;
         let status = workspace
             .sops()
             .update_keys_command(workspace.vault_root(), relative, assume_yes, config)?
@@ -685,6 +731,20 @@ fn rewrap_one_at_a_time(
         let code = status.code().unwrap_or(1);
         if code != 0 {
             return Ok(code);
+        }
+        if let Some(mut rotation) =
+            rotation_after_narrowing(workspace, progress, relative, &before, config)?
+        {
+            let status = rotation
+                .stdin(Stdio::inherit())
+                .stdout(Stdio::inherit())
+                .stderr(Stdio::inherit())
+                .status()
+                .map_err(|cause| workspace.sops().unavailable(cause))?;
+            let code = status.code().unwrap_or(1);
+            if code != 0 {
+                return Ok(code);
+            }
         }
     }
     finish(progress);
@@ -707,8 +767,10 @@ fn rewrap_together(
 ) -> Result<i32> {
     let sops = workspace.sops();
     let mut present = Vec::new();
+    let mut before = BTreeMap::new();
     for relative in managed {
         if workspace.vault_exists(relative)? {
+            before.insert(relative.clone(), recipients(workspace, relative)?);
             present.push(relative.clone());
         }
     }
@@ -771,6 +833,24 @@ fn rewrap_together(
         let code = output.status.code().unwrap_or(1);
         if code != 0 {
             return Ok(code);
+        }
+        // One at a time and after the file's own re-wrap is replayed, so the
+        // output stays a function of the declarations; a narrowing is rare
+        // enough that this costs nothing a fan-out would win back.
+        let narrowed = before.get(relative).map_or(Ok(None), |before| {
+            rotation_after_narrowing(workspace, progress, relative, before, config)
+        })?;
+        if let Some(mut rotation) = narrowed {
+            let output = rotation
+                .stdin(Stdio::null())
+                .output()
+                .map_err(|cause| sops.unavailable(cause))?;
+            progress.write_output(&output.stdout);
+            progress.write(&String::from_utf8_lossy(&output.stderr));
+            let code = output.status.code().unwrap_or(1);
+            if code != 0 {
+                return Ok(code);
+            }
         }
     }
 

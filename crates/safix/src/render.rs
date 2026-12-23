@@ -1347,8 +1347,9 @@ fn push_clan_lingering(out: &mut String, entries: &[String]) {
         );
         detail(
             out,
-            "If a person decides it is the former, clan's own command removes it.",
+            "If a person decides it is the former, it leaves clan's listing once clan's",
         );
+        detail(out, "configuration stops declaring it.");
     }
 }
 

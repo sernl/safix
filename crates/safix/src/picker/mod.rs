@@ -130,17 +130,22 @@ pub(crate) fn stamp(seconds: Option<u64>) -> String {
 /// Every preview decryption is recorded through `access` before it happens.
 /// What recording would say on standard error is held until the terminal is
 /// back, so it never lands inside the drawn region.
+///
+/// `held` is the terminal the caller took with [`tty::Raw::early`] before it
+/// evaluated anything, so what the operator typed while that ran is the query
+/// this picker opens with; `None` is a run with no terminal to take.
 pub(crate) fn choose(
     workspace: &Workspace,
     user: &str,
     scope: Scope,
     options: Options,
     access: &Access,
+    held: Option<tty::Raw>,
 ) -> Result<String, Refusal> {
     // Before a candidate is read and long before one is decrypted: a picker on
     // a terminal it cannot open or cannot put in raw mode is unusable rather
     // than degraded.
-    let terminal = tty::probe().ok_or(Error::PickerNeedsTerminal)?;
+    let raw = held.ok_or(Error::PickerNeedsTerminal)?;
 
     let placements = workspace.placements()?;
     let held = placements.held_by(user).ok_or_else(|| Error::UnknownUser {
@@ -176,11 +181,14 @@ pub(crate) fn choose(
     // chooses something.
     remembered.preview = remembered.preview && options.preview;
 
-    let raw = tty::Raw::over(&terminal).ok_or(Error::PickerNeedsTerminal)?;
+    if !raw.engage() {
+        return Err(Error::PickerNeedsTerminal.into());
+    }
+    let terminal = raw.terminal();
     let notices = Recorded::default();
     let chosen = {
         let mut session = Session::new(
-            &terminal,
+            terminal,
             &candidates,
             Reads {
                 workspace,

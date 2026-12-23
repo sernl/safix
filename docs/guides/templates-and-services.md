@@ -103,8 +103,9 @@ Mark the entry with `neededForUsers = true`, for example `flake.safix.users.alic
 
 Those entries use a separate store and symlink, with `-for-users` appended to the configured roots.
 
-Legacy activation installs them before `users`.
+Legacy activation installs them before `users`, which reads every password file again on each switch.
 Systemd activation orders them before `systemd-sysusers` or `userborn`.
+Under `userborn`, a switch that changes an early entry's ciphertext also restarts `userborn.service`, so userborn reads the new password file at the switch rather than at the next boot.
 Ordinary entries stay after user creation.
 
 Systemd activation also orders the normal installer before `sysinit.target`, so a service with default dependencies starts after its secrets are installed without naming the installer.

@@ -151,11 +151,14 @@ fn nonempty_environment(name: &str) -> Option<OsString> {
     std::env::var_os(name).filter(|value| !value.is_empty())
 }
 
-/// Deny the sops child every Vault server unless the operator named an allowlist,
-/// so a file's `vault_address` cannot receive the operator's token (GHSA-jgf3-f6rg-8x3h).
+/// Deny the sops child every Vault server and every Azure Key Vault
+/// unless the operator named an allowlist, so a file's `vault_address` or Key
+/// Vault URL cannot receive the operator's credentials (GHSA-jgf3-f6rg-8x3h).
 pub(crate) fn deny_vault_servers_by_default(command: &mut Command) {
-    if nonempty_environment("SOPS_HC_VAULT_ALLOWLIST").is_none() {
-        command.env("SOPS_HC_VAULT_ALLOWLIST", "none");
+    for variable in ["SOPS_HC_VAULT_ALLOWLIST", "SOPS_AZKV_ALLOWLIST"] {
+        if nonempty_environment(variable).is_none() {
+            command.env(variable, "none");
+        }
     }
 }
 
@@ -438,8 +441,46 @@ fn failure_cause(
             ),
         }
     }
+    if piped
+        && code == Some(1)
+        && program == executable("SAFIX_AGE", "age").as_os_str()
+        && let Some(policy) = post_quantum_policy(command)
+    {
+        cause.push_str(&policy);
+    }
     cause.push_str(" (its standard error is not shown, because it can quote a value)");
     cause
+}
+
+/// The refusal `AGE_PQC_REQUIRED` in age's environment imposes on this call,
+/// as a likely reason the call failed; `None` where its value refuses nothing.
+fn post_quantum_policy(command: &Command) -> Option<String> {
+    const VARIABLE: &str = "AGE_PQC_REQUIRED";
+    let value = command
+        .get_envs()
+        .find(|(variable, _)| *variable == VARIABLE)
+        .map_or_else(
+            || std::env::var_os(VARIABLE),
+            |(_, value)| value.map(std::ffi::OsStr::to_os_string),
+        )
+        .filter(|value| !value.is_empty())?;
+    let encrypting = command.get_args().any(|argument| argument == "--encrypt");
+    match (value.to_str(), encrypting) {
+        (Some("ALLOW_INSECURE"), _) | (Some("ALLOW_ONLY_DECRYPT"), false) => None,
+        (Some(refusing @ ("YES" | "ALLOW_ONLY_DECRYPT")), true) => Some(format!(
+            ": {VARIABLE}={refusing} is set, under which age refuses to encrypt to a recipient \
+             that is not post-quantum, such as an X25519 age1 recipient or an SSH key; \
+             {VARIABLE}=ALLOW_INSECURE allows it"
+        )),
+        (Some("YES"), false) => Some(format!(
+            ": {VARIABLE}=YES is set, under which age refuses to decrypt a file encrypted to a \
+             recipient that is not post-quantum; {VARIABLE}=ALLOW_ONLY_DECRYPT allows it"
+        )),
+        _ => Some(format!(
+            ": {VARIABLE} is set to a value age does not accept; age accepts YES, \
+             ALLOW_ONLY_DECRYPT and ALLOW_INSECURE"
+        )),
+    }
 }
 
 fn check_key(source: &Source, operation: &'static str) -> crate::Result<()> {
@@ -1090,6 +1131,49 @@ pub(crate) fn set_value(
     }))
 }
 
+/// Re-encrypt every value of a sops candidate under a newly drawn data key,
+/// wrapped to the recipients the candidate already names.
+///
+/// `sops set` and `sops updatekeys` both keep the data key they find, and
+/// whoever a file once named can unwrap that key from any earlier commit with
+/// their own identity. A value written under it is readable by them whatever
+/// the current recipients are. `sops rotate` keeps comments, key order and
+/// metadata and replaces the key and the MAC, so every value's ciphertext moves.
+pub(crate) fn replace_data_key(destination: &Source, identities: &Identities) -> crate::Result<()> {
+    if !identities.inherit_environment {
+        require_local_recipients(destination)?;
+    }
+    let attempts = identities
+        .age_ssh_key_paths
+        .iter()
+        .map(Some)
+        .chain(std::iter::once(None).filter(|_| identities.age_ssh_key_paths.is_empty()));
+    let mut refusal = None;
+    for ssh in attempts {
+        let mut command = sops_command(identities);
+        if let Some(path) = ssh {
+            command.env("SOPS_AGE_SSH_PRIVATE_KEY_FILE", path);
+        }
+        command
+            .args(["--config", "/dev/null", "rotate", "--input-type"])
+            .arg(destination.format.as_str())
+            .arg("--output-type")
+            .arg(destination.format.as_str())
+            .arg(&destination.path);
+        match filter(&mut command, None, destination, "replace data key", None) {
+            Ok(rotated) => return atomic_replace(destination, rotated.as_slice()),
+            Err(error) => refusal = Some(error),
+        }
+    }
+    Err(refusal.unwrap_or_else(|| {
+        document_error(
+            "replace data key",
+            &destination.path,
+            "no identity source configured",
+        )
+    }))
+}
+
 /// Encrypt a candidate to the supplied recipients. The caller must verify its
 /// plaintext before publishing it; structured formats may canonicalize input.
 ///
@@ -1167,8 +1251,13 @@ pub(crate) fn write(
 
 #[cfg(test)]
 mod tests {
-    use super::{Format, Source, is_hybrid_recipient, recipient_sets, require_local_recipients};
+    use super::{
+        Format, Source, executable, failure_cause, is_hybrid_recipient, recipient_sets,
+        require_local_recipients,
+    };
+    use std::os::unix::process::ExitStatusExt as _;
     use std::path::PathBuf;
+    use std::process::{Command, ExitStatus};
 
     /// Synthetic throughout: shaped like the real thing, minted by nobody.
     const CLASSIC: &str = "age1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq";
@@ -1262,5 +1351,49 @@ mod tests {
             "{:?}",
             admitted.err().map(|error| error.to_string())
         );
+    }
+
+    /// What safix says when `age <operation>` exits with status 1 under this
+    /// `AGE_PQC_REQUIRED`.
+    fn age_failure(operation: &str, required: &str) -> String {
+        let mut command = Command::new(executable("SAFIX_AGE", "age"));
+        command.arg(operation).env("AGE_PQC_REQUIRED", required);
+        failure_cause(&command, Some(ExitStatus::from_raw(1 << 8)), true)
+    }
+
+    #[test]
+    fn a_refusing_post_quantum_policy_is_named_when_age_fails() {
+        for required in ["YES", "ALLOW_ONLY_DECRYPT"] {
+            let cause = age_failure("--encrypt", required);
+            assert!(
+                cause.contains(&format!(
+                    ": AGE_PQC_REQUIRED={required} is set, under which age refuses to encrypt"
+                )),
+                "{cause}"
+            );
+        }
+        let cause = age_failure("--decrypt", "YES");
+        assert!(
+            cause.contains(": AGE_PQC_REQUIRED=YES is set, under which age refuses to decrypt"),
+            "{cause}"
+        );
+        let cause = age_failure("--encrypt", "MAYBE");
+        assert!(
+            cause.contains(": AGE_PQC_REQUIRED is set to a value age does not accept"),
+            "{cause}"
+        );
+    }
+
+    #[test]
+    fn a_post_quantum_policy_that_refuses_nothing_is_not_named() {
+        for (operation, required) in [
+            ("--encrypt", "ALLOW_INSECURE"),
+            ("--decrypt", "ALLOW_INSECURE"),
+            ("--decrypt", "ALLOW_ONLY_DECRYPT"),
+            ("--encrypt", ""),
+        ] {
+            let cause = age_failure(operation, required);
+            assert!(!cause.contains("AGE_PQC_REQUIRED"), "{cause}");
+        }
     }
 }

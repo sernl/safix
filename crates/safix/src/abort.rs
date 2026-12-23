@@ -16,7 +16,10 @@
 //!
 //! While `safix run` waits on its child, a caught signal is the child's: the
 //! handler forwards it and neither sweeps nor exits, and the run sweeps and
-//! exits with the child's status once the child has been waited on. `SIGTERM`
+//! exits with the child's status once the child has been waited on. That
+//! starts before the spawn returns, since the child is already running by
+//! then: a signal caught while the child is being started waits until the start
+//! names the child, or fails and leaves the signal the run's own. `SIGTERM`
 //! is always forwarded. The three signals a terminal generates are forwarded
 //! only when safix is not in the terminal's foreground process group: when it
 //! is, the terminal already delivered them to the child, which shares the
@@ -151,10 +154,11 @@ fn relay(pid: u32, signal: i32) {
 /// document behind — the same outcome as a `SIGKILL`, which nothing can catch.
 ///
 /// The terminal is put back before the sweep and not after. This handler ends
-/// the process with [`std::process::exit`], so no `Drop` runs and the picker's
-/// raw-mode guard never restores anything on this path; and the sweep waits on
-/// whatever `sops` subprocess is in flight, which is a wait the operator must
-/// not sit through looking at a terminal with no echo and no `^C`.
+/// the process with [`std::process::exit`], so no `Drop` runs and neither the
+/// picker's raw-mode guard nor a prompt's echo guard restores anything on this
+/// path; and the sweep waits on whatever `sops` subprocess is in flight, which
+/// is a wait the operator must not sit through looking at a terminal with no
+/// echo and no `^C`.
 pub fn catch_signals() {
     let Ok(mut signals) = Signals::new([SIGINT, SIGTERM, SIGHUP, SIGQUIT]) else {
         return;
@@ -188,9 +192,9 @@ pub fn catch_signals() {
             break signal;
         };
         let status = status_for(signal);
-        // Before anything that can block: a picker's raw mode and the
-        // endpoint's non-blocking output are this thread's to undo, because
-        // the exit below runs no destructor.
+        // Before anything that can block: a picker's raw mode, a prompt's echo
+        // and the endpoint's non-blocking output are this thread's to undo,
+        // because the exit below runs no destructor.
         crate::tty::restore();
         restore_blocking_stdout();
         // Announced before the sweep, because the sweep waits for whatever

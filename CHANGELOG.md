@@ -18,19 +18,73 @@ A change to it is a breaking change whether or not any rust changed.
 
 ## [Unreleased]
 
+## [0.6.1] — 2026-12-24
+
+These changes close two exposures present since 0.2.0: a value written into a SOPS file after someone left its audience stayed readable by them, and a value typed before its prompt appeared was echoed and stored.
+They also print requested help on standard output, describe `safix.toml` with a JSON Schema, and test the secretspec endpoint against secretspec 0.22.0.
+`Cargo.toml` reads `0.6.1`.
+
+**Breaking** (command): help asked for with `-h`, `--help` or `safix help` is printed on standard output, where it was printed on standard error; it still exits 0.
+A script that read help from standard error reads nothing there now.
+A bare `safix` still prints the list of verbs on standard error and exits 1.
+**Breaking** (command): the comment header of the generated `.sops.yaml` changes once, so after upgrading `safix check` reports `safix::check::policy_differs` and exits 1, and a consumer's `safix-policy-drift` check fails, until `safix fix` rewrites it.
+That run changes comment lines of `.sops.yaml` alone, and no recipient or ciphertext.
+**Breaking** (command): a write of a new value into an existing SOPS file gives the file a new data key, so every value in it gets new ciphertext and the diff of the write covers the whole file; see Security.
+
+### Security
+
+- From 0.2.0 through 0.6.0, removing someone from a SOPS file's audience kept that file's data key: `safix fix` re-wrapped the key it found, and every later write into the file kept it, including the replacement values the revocation guidance asked for.
+  Someone removed who could still read the repository could unwrap that data key from an earlier commit with their own identity and decrypt any value written into that file after their removal.
+  A raw age file, a file created after the removal and a file safix encrypts whole were not affected.
+  Now `safix fix` re-encrypts a SOPS file under a new data key, with `sops rotate` in the same diff, when its re-wrap takes a recipient out of it, and says so for each such file; a re-wrap that only adds recipients keeps the data key.
+  Every write of a new value into an existing SOPS file, by `set`, `edit`, `import`, `sync`, `generate` or `rotate`, draws a new data key for that file, once per file in a generator run; writing the value a file already holds changes nothing.
+  What to do: set or rotate again every value written into a removed person's former files since the removal; [the threat model](docs/concepts/threat-model.md#the-exposure-in-060-and-earlier) shows how to find those writes, and how to give a file a new data key before editing it with `sops` directly.
+  The `.sops.yaml` header names `safix set` and `safix rotate` as the way to revoke, and a direct `sops` edit only after `sops rotate --in-place <file>`.
+- From 0.2.0 through 0.6.0, a value typed before `safix set` showed its prompt was echoed by the terminal and accepted as the value; the same held for a generator's hidden prompt from 0.2.0, the card PIN and the database password from 0.3.0, and `set --missing` from 0.5.0.
+  An interrupt at a hidden prompt left the terminal with echo off.
+  Now `set` and `set --missing` turn echo off before they evaluate the declarations when standard input is a terminal, every hidden prompt discards what was typed before it appeared, and echo is put back after Ctrl-C, `SIGTERM`, `SIGHUP`, `SIGQUIT` or a closed output stream.
+  Keys typed before the process starts are still echoed by the shell's terminal, which safix cannot reach.
+  `generate`, `rotate`, the card PIN and the database password turn echo off only at their prompt, so keys typed while they evaluate are echoed and then discarded.
+- safix sets `SOPS_AZKV_ALLOWLIST=none` for every sops process it starts unless the operator set it to a non-empty value, as it already did for `SOPS_HC_VAULT_ALLOWLIST`, so a sops that reads it refuses a Key Vault URL named in a file's metadata before presenting the operator's Azure credentials.
+  sops 3.13.3, the release safix is tested against, does not read the variable, so with it this protects nothing; it takes effect only with a later sops release that reads it.
+
 ### Added
 
+- `safix schema declaration-file` prints a JSON Schema for `safix.toml`, read as the JSON an editor such as Even Better TOML makes of it; [Declaration file](docs/reference/declaration-file.md#editor-schema) shows how to name it in the file and what it cannot express.
+  The `safix-json-schemas` check holds it to the parser: every case the integration suite's parser accepted validates, every case it refused for its shape does not, and every `safix.toml` the repository ships and every TOML block in the reference validates.
+- The secretspec endpoint is checked against secretspec 0.22.0 as well as 0.21.1: `safix-secretspec-conformance-0-22-0` runs secretspec's own IPC conformance runner built from the 0.22.0 source, `safix-secretspec-walk` walks the documented route with each release, and `safix-secretspec-provider-vm` runs 0.22.0.
+- On NixOS with userborn and an early (`neededForUsers`) entry, a switch that changes an early value restarts `userborn.service`, so the new password file is read at the switch rather than at the next boot.
+  A structural check of the unit's restart triggers holds this; it has not been observed on a running machine.
 - safix is tested against age 1.4.0 as well as 1.3.2: the check `safix-integration-age-1-4-0` runs the built integration suite with age 1.4.0 on `PATH`.
   age 1.4's `age-keygen` mints a hybrid post-quantum key unless given `-pq=false`; safix names the kind it wants on both versions.
+- The environment reference states which SSH private keys open a SOPS file and which open a raw age file, and documents `AGE_PQC_REQUIRED` and `SOPS_AZKV_ALLOWLIST`.
 
 ### Changed
 
+- `safix view` and `safix edit` without an entry name take the terminal before they evaluate the declarations, so keys typed meanwhile are not echoed and become the picker's query once it opens; `^C` still interrupts the evaluation.
+  `safix view` with a lone argument holds the keys the same way until the evaluation shows the argument named an entry, and then leaves them for the shell.
+- The secretspec guide states that secretspec 0.22 keeps 0.21.1's limits and sends a read again, up to three attempts, when the endpoint answers `unavailable`.
 - The CI guide says that `age-keygen` from age 1.4 needs `-pq=false` to mint the classic key the guide shows.
 - The test of the picker's editing keys waits for each change to be drawn before it types the next keys, so it no longer fails on a loaded machine; the picker read every key in order before and after.
 - Every test fixture that mints an age identity names the kind it wants.
+- The walk harness for the samples types a value only after its prompt appears.
 
 ### Fixed
 
+- `safix run` marks its child as being started before it starts it, so a signal that arrives just after the child begins is forwarded to the child.
+  Before, a `SIGINT` or `SIGTERM` in that gap was taken as safix's own: the run removed its staged files and exited 130 or 143, and the child was left running without the signal.
+  The cause was read from the code after a test caught the exit status on two machines; it was not reproduced on demand.
+- `safix audit clan` no longer reports as lingering a var clan lists as declared but not set, and no longer reads a line of a multi-line public value as a var of its own.
+- `safix adduser` names an `age1<type>1…` recipient of an age plugin or hardware key safix does not enrol, such as `age1fido2-hmac1`, `age1tpm1` or `age1se1`, by its type in the `safix::bad_recipient` refusal, with the recipient kinds safix does enrol, where it called it malformed.
+- When `age` fails while `AGE_PQC_REQUIRED` is set to a value that refuses the call, the `safix::document_operation` refusal names the variable, its value and the value that allows the call.
+- `safix::clan_address_unresolved` names `clan vars list`, which lists every var of the clan with shared ones under Shared, and `clan vars list <machine>` for clan releases up to 26.05.
+- `safix keygen`'s macOS line `export SOPS_AGE_KEY_FILE=…` is said to serve standalone sops and clan's sops backend, where it said clan; clan's age backend reads `AGE_KEYFILE`, as the environment reference now says.
+- Statements about upstream tools are corrected against their sources:
+  - clan: `vars export` writes every machine's vars, secret ones included, to plaintext, not one machine's folder; a lingering var leaves clan's listing once clan's configuration stops declaring it, where the audit report and `audit -h` said clan's own command removes it.
+  - sops-nix: its nix-darwin module declares neither `restartUnits` nor `reloadUnits`, so the nix-darwin guide no longer says it accepted them; a sops-nix destination encrypted to an SSH public key opens only with `sops.age.sshKeyFile` or `sops.age.sshKeyCmd`, from sops-nix `59705de` on, which the migration guide and the migration-plan reference now say.
+  - agenix-rekey: its per-host files sit where `age.rekey.localStorageDir` names in local mode and in `age.rekey.cacheDir` and the store in derivation mode, not under `rekeyed/`; the migration guide says a passphrase-encrypted master identity works as a source identity when the run has a terminal, and that a FIDO2 identity file is untested.
+  - secretspec: the declaration-file reference says secretspec ignores safix's own fields and tables rather than refusing them, that 0.22 warns about each such field, and that 0.22 refuses `format` with any type but `pkcs8_private_key` or `x509_certificate`; the secretspec guide says that from 0.22 `secretspec delete` and `secretspec import --delete-source` through `sops://` remove a key from a safix file with no commit and no new stamp.
+- The templates and services guide says that legacy activation reads every password file again on each switch, and that under userborn a changed early value restarts `userborn.service`.
 - The 0.6.0 entry said no response holding a value is delivered after a request's deadline.
   What the endpoint guarantees is narrower: it starts no write of a value at or after the deadline and never waits for its reader past it.
   A whole response written before the deadline stays in the pipe, and the endpoint does not control when secretspec reads it.

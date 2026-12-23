@@ -135,7 +135,9 @@ Any other value is refused with `safix::declaration_invalid`. See [The access lo
 
 Provider vocabulary is refused rather than read, because the value lives in the repository, encrypted.
 `extract` without `from` reads the declaration's own stored value, where secretspec reads a provider document.
-The custody, storage and placement fields above are safix's own, and a secretspec reader would refuse them.
+The custody, storage and placement fields above are safix's own, and secretspec does not read them.
+secretspec 0.21.1 accepts a file carrying them, and the `[users]`, `[storage]` and `[rotation]` tables, without a warning.
+secretspec 0.22 ignores those tables too, warns about each such field in a declaration, twice in one `secretspec get` or `secretspec check`, and refuses `format` unless `type` is `pkcs8_private_key` or `x509_certificate`.
 A file with no profile at all is accepted, as the state `safix init` leaves.
 
 ## What a declaration file exposes
@@ -143,6 +145,30 @@ A file with no profile at all is accepted, as the state `safix init` leaves.
 A `default` is plaintext in the repository and is delivered as the value when nothing is stored.
 No refusal and no report quotes one, but `safix.lib.contract` carries it, as it carries every field above, to the verbs that deliver values.
 Every other value stays encrypted to the audience its custody names.
+
+## Editor schema
+
+`safix schema declaration-file` prints a JSON Schema for `safix.toml`, read as the JSON form of its TOML document, which is how taplo and editors built on it, such as Even Better TOML, read a TOML file.
+Save it beside the file and name it in a `#:schema` comment on the first line:
+
+```console
+$ safix schema declaration-file > declaration-file.schema.json
+```
+
+```toml
+#:schema ./declaration-file.schema.json
+[project]
+name = "web"
+revision = "1.0"
+
+[profiles.default]
+API_TOKEN = { description = "The API token" }
+```
+
+The schema describes shape only: the tables, the fields each takes, their types, the enumerated values of `type`, `format`, `encoding`, `extract.format` and `resolver`, the name patterns, the shape of a storage root and of `every`, and the fields refused by name above.
+A document it accepts can still be refused, because rules that relate one field to another are not expressible in it: custody naming declared users, and a declaration naming no holder when more than one user is declared; `from` only with `extract`, and a JSON or INI pointer that fits `extract.format`; `generate` only with `type`; `composed` references; `rotation` naming a declared policy; scope `secrets` naming declared keys; two keys reaching one entry name or variable; overlapping storage roots; and `extends` targets.
+Rules on a single value beyond its pattern are not expressible either: the form of a recipient, and which options a type takes and their bounds.
+`safix check` remains the authority on whether a file is accepted.
 
 ## Tools
 

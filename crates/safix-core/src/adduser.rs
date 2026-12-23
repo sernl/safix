@@ -244,6 +244,22 @@ fn refuse_bad_name(workspace: &Workspace, name: &str) -> Result<()> {
     })
 }
 
+/// The type an `age1<type>1…` recipient names, for a type safix does not enrol:
+/// an age plugin's or a hardware key's, such as `fido2-hmac`, `tpm` or `se`.
+///
+/// An X25519 recipient's bech32 body cannot contain `1`, so a second `1` after
+/// `age1` separates a type name from the key. The hybrid type `pq` is enrolled,
+/// and the card type `yubikey` is refused as a card, before this is asked.
+pub(crate) fn unenrolled_recipient_type(recipient: &str) -> Option<&str> {
+    let (kind, key) = recipient.strip_prefix("age1")?.rsplit_once('1')?;
+    let named = !kind.is_empty()
+        && kind.bytes().all(|byte| {
+            byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"-._".contains(&byte)
+        });
+    let keyed = !key.is_empty() && key.chars().all(|letter| BECH32.contains(letter));
+    (named && keyed && !matches!(kind, "pq" | "yubikey")).then_some(kind)
+}
+
 /// Shape only: a card, then a hybrid recipient (`age1pq1` and 1952 bech32
 /// characters), an SSH public key, an X25519 recipient (`age1` and 58 bech32
 /// characters) or a PGP fingerprint. Nothing here can tell whether anyone holds
@@ -542,5 +558,43 @@ mod tests {
             refuse_bad_recipient(&card),
             Err(Error::HardwareRecipient { .. })
         ));
+    }
+
+    #[test]
+    fn a_plugin_recipient_is_refused_as_a_type_safix_does_not_enrol() {
+        for (kind, recipient) in [
+            ("fido2-hmac", "age1fido2-hmac1qvzm4sqqqqqqqqqqqqqqq"),
+            (
+                "tpm",
+                "age1tpm1qg86fn5esp30u9h6jy6zvu9gcsvnac09vn8jzjxt8s3qtlcv5h2x287wm36",
+            ),
+            (
+                "se",
+                "age1se1qgg72x2qfk9wg3wh0qg9u0v7l5dkq4jx69fv80p6wdus3ftg6flwg5dz2dp",
+            ),
+        ] {
+            let refusal = refuse_bad_recipient(recipient);
+            assert!(
+                matches!(&refusal, Err(Error::BadRecipient { .. })),
+                "{recipient}"
+            );
+            let message = refusal
+                .err()
+                .map(|error| error.to_string())
+                .unwrap_or_default();
+            assert!(
+                message.contains(&format!(
+                    "is an age recipient of type {kind}, which safix does not enrol"
+                )),
+                "{message}"
+            );
+        }
+        for kind_safix_names_otherwise in [WELL_FORMED, "age1pq1qqqq", "age1qqqq1"] {
+            assert_eq!(
+                unenrolled_recipient_type(kind_safix_names_otherwise),
+                None,
+                "{kind_safix_names_otherwise}"
+            );
+        }
     }
 }

@@ -1,0 +1,277 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://safix.invalid/schema/declaration-file.schema.json",
+  "title": "safix declaration file",
+  "description": "The shape of `safix.toml`, read as the JSON form of its TOML document. It describes tables, fields, types and enumerated values only; rules that relate one field to another, such as custody, presence groups, `extends`, name collisions and `composed` references, are judged by safix itself.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["project"],
+  "properties": {
+    "project": { "$ref": "#/$defs/project" },
+    "users": {
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/name" },
+      "additionalProperties": { "$ref": "#/$defs/user" }
+    },
+    "storage": { "$ref": "#/$defs/storage" },
+    "rotation": {
+      "type": "object",
+      "additionalProperties": { "$ref": "#/$defs/rotationPolicy" }
+    },
+    "profiles": {
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/name" },
+      "additionalProperties": { "$ref": "#/$defs/profile" }
+    },
+    "scopes": {
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/name" },
+      "additionalProperties": { "$ref": "#/$defs/scope" }
+    },
+    "providers": false,
+    "defaults": false,
+    "machines": false,
+    "services": false,
+    "groups": false,
+    "organizations": false,
+    "silos": false,
+    "vault": false,
+    "bridge": false,
+    "keepassxc": false,
+    "pass": false,
+    "bitwarden": false,
+    "onepassword": false,
+    "onboarding_hook": false,
+    "enroll_hook": false,
+    "extra_governed_files": false
+  },
+  "$defs": {
+    "name": {
+      "description": "A user, recovery anchor, profile, scope or presence group name.",
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_-]*$"
+    },
+    "declarationKey": {
+      "description": "A key spelled like an environment variable, or like a safix name without `--` or a trailing `-`.",
+      "type": "string",
+      "pattern": "^(?:[A-Z][A-Z0-9_]*|[a-z0-9](?:[a-z0-9_]|-[a-z0-9_])*)$"
+    },
+    "strings": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "project": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "revision"],
+      "properties": {
+        "name": { "type": "string" },
+        "revision": { "const": "1.0" },
+        "extends": { "$ref": "#/$defs/strings" },
+        "resolver": { "enum": ["rust", "nix"] },
+        "require_reason": {
+          "anyOf": [{ "type": "boolean" }, { "const": "agents" }]
+        }
+      }
+    },
+    "user": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "recipient": { "type": "string" },
+        "recipient_note": { "type": "string" },
+        "recovery_recipients": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/name" },
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["key"],
+            "properties": {
+              "key": { "type": "string" },
+              "note": { "type": "string" }
+            }
+          }
+        },
+        "escrowed_to": false,
+        "managed_by": false,
+        "carries": false,
+        "private": false,
+        "shared_with": false,
+        "per_host": false,
+        "per_tag": false
+      }
+    },
+    "storage": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "encrypted": { "$ref": "#/$defs/storageRoot" },
+        "plaintext_outputs": { "$ref": "#/$defs/storageRoot" },
+        "generator_records": { "$ref": "#/$defs/storageRoot" }
+      }
+    },
+    "storageRoot": {
+      "description": "A repository-relative directory: non-empty, neither beginning nor ending with '/', with no '..' component.",
+      "type": "string",
+      "pattern": "^[^/](?:.*[^/])?$",
+      "not": { "pattern": "(?:^|/)\\.\\.(?:/|$)" }
+    },
+    "rotationPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["every"],
+      "properties": {
+        "every": { "type": "string", "pattern": "^[1-9][0-9]*[hdw]$" }
+      }
+    },
+    "scope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["secrets"],
+      "properties": {
+        "secrets": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/declarationKey" }
+        }
+      }
+    },
+    "profile": {
+      "type": "object",
+      "propertyNames": {
+        "anyOf": [{ "const": "defaults" }, { "$ref": "#/$defs/declarationKey" }]
+      },
+      "properties": {
+        "defaults": { "$ref": "#/$defs/profileDefaults" }
+      },
+      "additionalProperties": { "$ref": "#/$defs/declaration" }
+    },
+    "profileDefaults": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "inherit": { "type": "boolean" },
+        "required": { "type": "boolean" },
+        "default": { "type": "string" },
+        "providers": false
+      }
+    },
+    "presenceGroups": {
+      "anyOf": [
+        { "$ref": "#/$defs/name" },
+        { "type": "array", "items": { "$ref": "#/$defs/name" } }
+      ]
+    },
+    "declaration": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "description": { "type": "string" },
+        "required": {
+          "anyOf": [
+            { "type": "boolean" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "minProperties": 1,
+              "properties": {
+                "at_least_one": { "$ref": "#/$defs/presenceGroups" },
+                "exactly_one": { "$ref": "#/$defs/presenceGroups" }
+              }
+            }
+          ]
+        },
+        "default": { "type": "string" },
+        "type": {
+          "enum": [
+            "password",
+            "passphrase",
+            "mnemonic",
+            "hex",
+            "base64",
+            "uuid",
+            "command",
+            "rsa_private_key",
+            "openpgp_private_key",
+            "ssh_private_key",
+            "wireguard_private_key",
+            "jwk_private_key",
+            "age_identity",
+            "x509_identity"
+          ]
+        },
+        "generate": {
+          "anyOf": [{ "type": "boolean" }, { "$ref": "#/$defs/generate" }]
+        },
+        "as_path": { "type": "boolean" },
+        "composed": { "type": "string" },
+        "encoding": { "enum": ["base64", "base64url", "hex"] },
+        "extract": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["format", "pointer"],
+          "properties": {
+            "format": { "enum": ["json", "ini"] },
+            "pointer": { "type": "string" }
+          }
+        },
+        "from": { "$ref": "#/$defs/declarationKey" },
+        "variable": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
+        "held_by": { "type": "string" },
+        "shared_with": { "$ref": "#/$defs/strings" },
+        "carried_by": { "$ref": "#/$defs/strings" },
+        "shared": { "type": "boolean" },
+        "format": { "enum": ["yaml", "json", "dotenv", "ini", "binary", "age"] },
+        "sops_key": { "type": "string" },
+        "rotation": { "type": "string" },
+        "mode": { "type": "string" },
+        "owner": { "type": "string" },
+        "group": { "type": "string" },
+        "needed_for_users": { "type": "boolean" },
+        "restart_units": { "$ref": "#/$defs/strings" },
+        "reload_units": { "$ref": "#/$defs/strings" },
+        "providers": false,
+        "ref": false,
+        "refs": false,
+        "prompt": false,
+        "credentials": false,
+        "path": false,
+        "generator": false
+      }
+    },
+    "generate": {
+      "description": "The type's own options beside the keys safix reads itself; which options a type takes is judged by safix.",
+      "type": "object",
+      "properties": {
+        "files": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/declarationKey" },
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "output": { "type": "string" },
+              "secret": { "type": "boolean" }
+            }
+          }
+        },
+        "runtime_inputs": { "$ref": "#/$defs/strings" },
+        "network": { "type": "boolean" },
+        "script": false,
+        "prompts": false,
+        "dependencies": false,
+        "validation": false
+      },
+      "additionalProperties": {
+        "anyOf": [
+          { "type": "string" },
+          { "type": "integer" },
+          { "type": "boolean" },
+          { "$ref": "#/$defs/strings" }
+        ]
+      }
+    }
+  }
+}

@@ -178,13 +178,17 @@ fn a_cause_chain_carries_its_codes() {
 /// The committed schemas, embedded at compile time so a run of one test in a
 /// sandbox without the source tree still compares against the committed bytes.
 /// The registry's own unit test holds the command's list to the directory.
-const COMMITTED: [(&str, &[u8]); 9] = [
+const COMMITTED: [(&str, &[u8]); 10] = [
     (
         "access-log-record",
         include_bytes!("../../../schema/access-log-record.schema.json"),
     ),
     ("audit", include_bytes!("../../../schema/audit.schema.json")),
     ("check", include_bytes!("../../../schema/check.schema.json")),
+    (
+        "declaration-file",
+        include_bytes!("../../../schema/declaration-file.schema.json"),
+    ),
     ("list", include_bytes!("../../../schema/list.schema.json")),
     (
         "migrate-receipt",

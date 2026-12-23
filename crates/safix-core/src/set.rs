@@ -174,12 +174,10 @@ pub fn run_committing(
         return Ok(status);
     }
 
-    let status = {
+    {
         let _quiet = scratch::quiet();
-        write_candidate(workspace, &relative, &candidate, &key, &value)?
-    };
-    if status != 0 {
-        return Ok(status);
+        let data_key = DataKey::of(&absolute);
+        write_candidate(workspace, &relative, &candidate, &key, &value, data_key)?;
     }
     // Where bash's `trap ... INT` would have run: after the foreground child was
     // waited on and before the next command, which here is the rename. A run
@@ -374,16 +372,46 @@ pub(crate) fn candidate_path(absolute: &Path) -> PathBuf {
     PathBuf::from(name)
 }
 
-/// Write a staged document using its declared format and audience.
+/// Where the data key a sops candidate is under came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DataKey {
+    /// Drawn by this run: the candidate was created here or encrypted afresh.
+    Drawn,
+    /// Copied with the committed file, so possibly as old as the file and held
+    /// by everyone the file has ever named.
+    Inherited,
+}
+
+impl DataKey {
+    /// The data key a candidate copied from `committed` starts under: the
+    /// committed file's when there is one, and one this run draws when not.
+    pub(crate) fn of(committed: &Path) -> Self {
+        if committed.exists() {
+            Self::Inherited
+        } else {
+            Self::Drawn
+        }
+    }
+}
+
+/// Write a staged document using its declared format and audience, and answer
+/// where the data key it is left under came from.
+///
+/// A new value is never left under an [`DataKey::Inherited`] data key: whoever
+/// the file named in any earlier commit can unwrap that key with their own
+/// identity, so a value written in place under it is drawn a new data key
+/// before it is verified. A write that changes nothing replaces nothing.
 /// Native age has no inspectable recipient roster: its recipient guarantee is
-/// the explicit encryption call, followed by a plaintext equality check.
+/// the explicit encryption call, followed by a plaintext equality check; every
+/// native age encryption draws its own file key.
 pub(crate) fn write_candidate(
     workspace: &Workspace,
     relative: &str,
     candidate: &Path,
     key: &str,
     value: &Secret,
-) -> Result<i32> {
+    data_key: DataKey,
+) -> Result<DataKey> {
     let audience =
         workspace
             .audiences()?
@@ -401,15 +429,25 @@ pub(crate) fn write_candidate(
         format,
         key: key.to_owned(),
     };
-    if candidate.exists() && !key.is_empty() {
+    let data_key = if candidate.exists() && !key.is_empty() {
+        let before = read_candidate(candidate)?;
         if !crate::ciphertext::set_value(&destination, value, &identities)? {
             crate::ciphertext::write(&destination, value, &audience.recipients, &identities)?;
+            DataKey::Drawn
+        } else if data_key == DataKey::Inherited && read_candidate(candidate)? != before {
+            crate::ciphertext::replace_data_key(&destination, &identities)?;
+            DataKey::Drawn
+        } else {
+            data_key
         }
     } else if !candidate.exists()
         || !crate::ciphertext::read(&destination, &identities)?.equals(value)
     {
         crate::ciphertext::write(&destination, value, &audience.recipients, &identities)?;
-    }
+        DataKey::Drawn
+    } else {
+        data_key
+    };
     let verified = crate::ciphertext::read(&destination, &identities)?;
     if !verified.equals(value) {
         return Err(Error::DocumentOperation {
@@ -418,7 +456,15 @@ pub(crate) fn write_candidate(
             cause: "candidate does not preserve the supplied value".into(),
         });
     }
-    Ok(0)
+    Ok(data_key)
+}
+
+/// A candidate's public bytes, compared before and after an in-place write.
+fn read_candidate(candidate: &Path) -> Result<Vec<u8>> {
+    std::fs::read(candidate).map_err(|cause| Error::FileUnreadable {
+        path: candidate.display().to_string(),
+        cause,
+    })
 }
 
 /// The states in which a commit would mean something other than what its

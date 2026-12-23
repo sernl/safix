@@ -19,6 +19,10 @@ pub const SCHEMAS: &[(&str, &str)] = &[
         "check",
         include_str!("../../../../schema/check.schema.json"),
     ),
+    (
+        "declaration-file",
+        include_str!("../../../../schema/declaration-file.schema.json"),
+    ),
     ("list", include_str!("../../../../schema/list.schema.json")),
     (
         "migrate-receipt",

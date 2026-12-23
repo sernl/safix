@@ -1,7 +1,7 @@
 //! Reading a value the operator types, twice, without echoing it.
 //!
-//! This is the one place a terminal is touched, and it is in the command rather
-//! than in the library for that reason. What it produces is a
+//! This is the one place a value is read from a terminal, and it is in the
+//! command rather than in the library for that reason. What it produces is a
 //! [`Secret`]: the bytes go from the terminal into the
 //! buffer that type owns and out of it only down a pipe, so there is no
 //! intermediate `String` for a panic message or a log line to pick up.
@@ -21,11 +21,26 @@
 //! newline itself. Both halves are reproduced: on a pipe the two prompts are
 //! absent and the two blank lines are present, which is what the integration
 //! suite reads and what the differential harness compared before it.
+//!
+//! # What was typed before the prompt
+//!
+//! A hidden value is read only from what is typed after its prompt is shown.
+//! The terminal's pending input is discarded as the first prompt of a value
+//! appears, so keys meant for the shell, a stray return, or a value typed
+//! while the run was still evaluating can never be stored as a value nobody
+//! saw asked for. The confirmation is not discarded: it is typed after the
+//! first prompt was seen, so it was entered knowingly. A run that knows from
+//! its arguments that it will prompt, `set`, takes echo off before it does
+//! anything slow (see [`tty::hush`](crate::tty::hush)), so what is typed early
+//! is not echoed either; echo the terminal performed before this process
+//! started is beyond its reach.
 
 use std::fs::File;
 use std::io::{self, Write as _};
 
-use rustix::termios::{LocalModes, OptionalActions, Termios, tcgetattr, tcsetattr};
+use rustix::termios::{
+    LocalModes, OptionalActions, QueueSelector, Termios, tcflush, tcgetattr, tcsetattr,
+};
 use safix_core::adduser::Confirm;
 use safix_core::enroll::Operator;
 use safix_core::enroll::custody::DatabasePassword;
@@ -57,8 +72,10 @@ impl ValueSource for Prompted {
         );
         crate::output::errln!("safix: setting {name} for {user}. The value is not echoed.");
 
-        let value = one_line(&mut source, "  value: ")?.ok_or(Error::NoValueRead)?;
-        let again = one_line(&mut source, "  again: ")?.ok_or(Error::NoConfirmationRead)?;
+        let value =
+            one_line(&mut source, "  value: ", Fresh::Discard)?.ok_or(Error::NoValueRead)?;
+        let again =
+            one_line(&mut source, "  again: ", Fresh::Keep)?.ok_or(Error::NoConfirmationRead)?;
 
         if value.is_empty() {
             return Err(Error::EmptyValue);
@@ -79,8 +96,10 @@ impl Interaction for Prompted {
         match kind {
             PromptKind::Hidden => {
                 let value =
-                    unechoed_line(&mut source, &asked)?.ok_or_else(|| Error::NoValueForPrompt {
-                        name: name.to_owned(),
+                    unechoed_line(&mut source, &asked, Fresh::Discard)?.ok_or_else(|| {
+                        Error::NoValueForPrompt {
+                            name: name.to_owned(),
+                        }
                     })?;
                 crate::output::errln!();
                 Ok(value)
@@ -132,11 +151,13 @@ impl safix_core::set::Prompt for Prompted {
     fn value(&mut self, user: &str, name: &str) -> Result<Option<Secret>> {
         let mut source = open_source("safix: no terminal; reading the value from stdin.");
         crate::output::errln!("safix: setting {name} for {user}. The value is not echoed.");
-        let value = one_line(&mut source, "  value: ")?.ok_or(Error::NoValueRead)?;
+        let value =
+            one_line(&mut source, "  value: ", Fresh::Discard)?.ok_or(Error::NoValueRead)?;
         if value.is_empty() {
             return Ok(None);
         }
-        let again = one_line(&mut source, "  again: ")?.ok_or(Error::NoConfirmationRead)?;
+        let again =
+            one_line(&mut source, "  again: ", Fresh::Keep)?.ok_or(Error::NoConfirmationRead)?;
         if !value.equals(&again) {
             return Err(Error::EntriesDiffer);
         }
@@ -172,7 +193,7 @@ impl Operator for Prompted {
             "safix: no terminal; reading the card's PIN from stdin (it will not be echoed anyway).",
         );
         crate::output::errln!("safix: {serial} is already provisioned. Its PIN is not echoed.");
-        let pin = one_line(&mut source, "  PIN: ")?.ok_or(Error::NoValueRead)?;
+        let pin = one_line(&mut source, "  PIN: ", Fresh::Discard)?.ok_or(Error::NoValueRead)?;
         if pin.is_empty() {
             return Err(Error::EmptyValue);
         }
@@ -206,7 +227,8 @@ impl DatabasePassword for Prompted {
             "safix: unlocking {}. The password is not echoed.",
             database.display()
         );
-        let password = one_line(&mut source, "  password: ")?.ok_or(Error::NoValueRead)?;
+        let password =
+            one_line(&mut source, "  password: ", Fresh::Discard)?.ok_or(Error::NoValueRead)?;
         if password.is_empty() {
             return Err(Error::EmptyValue);
         }
@@ -248,14 +270,30 @@ fn echoed_line(source: &mut Source, prompt: &str) -> Result<Option<Secret>> {
     }
 }
 
+/// Whether a hidden read discards what was typed before its prompt appeared.
+#[derive(Clone, Copy)]
+enum Fresh {
+    /// The first prompt of a value: nothing typed before it can be the answer.
+    Discard,
+    /// A confirmation, typed after the first prompt was seen.
+    Keep,
+}
+
 /// One line with the echo off, and no blank line after it.
-fn unechoed_line(source: &mut Source, prompt: &str) -> Result<Option<Secret>> {
+///
+/// Echo goes off and, for a first prompt, the pending input is discarded
+/// before the prompt is written, so nothing typed after the prompt appears is
+/// echoed or lost.
+fn unechoed_line(source: &mut Source, prompt: &str, fresh: Fresh) -> Result<Option<Secret>> {
     match source {
         Source::Terminal(terminal) => {
-            crate::output::err!("{prompt}");
-            let _ = io::stderr().flush();
             let terminal: &File = terminal;
             let _silenced = Silenced::over(terminal);
+            if matches!(fresh, Fresh::Discard) {
+                let _ = tcflush(terminal, QueueSelector::IFlush);
+            }
+            crate::output::err!("{prompt}");
+            let _ = io::stderr().flush();
             let mut handle = terminal;
             Secret::read_line_from(&mut handle)
         }
@@ -298,10 +336,10 @@ fn plain_line(source: &mut Source, prompt: &str) -> Option<String> {
 /// only when a line arrived. The shell runtime spells that as
 /// `read ... || die "no value read"` with the `printf` on the line after, so a
 /// stream that ended mid-value ends the run before the newline is reached.
-fn one_line(source: &mut Source, prompt: &str) -> Result<Option<Secret>> {
+fn one_line(source: &mut Source, prompt: &str, fresh: Fresh) -> Result<Option<Secret>> {
     // `&File` is the reader inside `unechoed_line`, so the guard's borrow of the
     // same terminal stays immutable and the restore still runs after the read.
-    let read = unechoed_line(source, prompt);
+    let read = unechoed_line(source, prompt, fresh);
     if matches!(read, Ok(Some(_))) {
         crate::output::errln!();
     }
@@ -310,25 +348,35 @@ fn one_line(source: &mut Source, prompt: &str) -> Result<Option<Secret>> {
 
 /// Echo turned off for as long as this lives.
 ///
-/// Restored on the way out however the read ended, including through a panic; a
-/// terminal left with echo off is one an operator has to type `stty sane` into
-/// blind. A terminal whose attributes cannot be read is left alone and the value
-/// is read anyway — refusing to read would be a worse answer than reading with
-/// the echo the operator can see.
+/// Restored on the way out however the read ended, including through a panic,
+/// and recorded with [`tty::remember`](crate::tty::remember) before the change,
+/// so a signal or a failed write that ends the process without unwinding puts
+/// it back too; a terminal left with echo off is one an operator has to type
+/// `stty sane` into blind. A terminal whose attributes cannot be read is left
+/// alone and the value is read anyway — refusing to read would be a worse
+/// answer than reading with the echo the operator can see.
 struct Silenced<'a> {
     terminal: &'a File,
     restore: Option<Termios>,
+    /// Whether this guard recorded the attributes, and so drops the record.
+    recorded: bool,
 }
 
 impl<'a> Silenced<'a> {
     fn over(terminal: &'a File) -> Self {
         let restore = tcgetattr(terminal).ok();
+        let mut recorded = false;
         if let Some(attributes) = restore.clone() {
+            recorded = crate::tty::remember(&attributes);
             let mut silent = attributes;
             silent.local_modes.remove(LocalModes::ECHO);
             let _ = tcsetattr(terminal, OptionalActions::Now, &silent);
         }
-        Self { terminal, restore }
+        Self {
+            terminal,
+            restore,
+            recorded,
+        }
     }
 }
 
@@ -336,6 +384,9 @@ impl Drop for Silenced<'_> {
     fn drop(&mut self) {
         if let Some(attributes) = &self.restore {
             let _ = tcsetattr(self.terminal, OptionalActions::Now, attributes);
+        }
+        if self.recorded {
+            crate::tty::forget();
         }
     }
 }

@@ -437,6 +437,46 @@ fn an_extended_policy_with_the_previous_header_converges_in_one_fix() {
     previous_header_converges(&fixture, &passages);
 }
 
+/// The revocation passage 0.6.0 wrote, which named a direct `sops` edit as a
+/// revocation, against the one written now.
+const PREVIOUS_REVOCATION: (&str, &str) = (
+    "# declared here, which aligns ciphertext with policy and is not revocation; a\n\
+     # file it takes someone out of also gets a new data key. Revoking is a new\n\
+     # value, written with `safix set <user> <name>` or `safix rotate <user> <name>`,\n\
+     # which gives the file a new data key as it writes. Edit a file with sops\n\
+     # directly only after `sops rotate --in-place <file>`: sops keeps the data key\n\
+     # it finds, and a file narrowed by safix 0.6.0 or earlier still has the one\n\
+     # its removed recipients held.\n",
+    "# declared here, which aligns ciphertext with policy and is not revocation;\n\
+     # revoking is a new value, which is `safix generate --regenerate <user> <name>`\n\
+     # or `sops <file>`.\n",
+);
+
+/// A policy 0.6.0 wrote is reported as `safix::check::policy_differs` with
+/// exit status 1, and one `fix` rewrites its header alone.
+#[test]
+fn a_policy_with_the_0_6_0_header_converges_in_one_fix() {
+    let fixture = declared();
+    let path = fixture.repo.join(".sops.yaml");
+    let current = std::fs::read_to_string(&path).unwrap();
+    let (now, then) = PREVIOUS_REVOCATION;
+    assert_eq!(current.matches(now).count(), 1, "{current}");
+    std::fs::write(&path, current.replacen(now, then, 1)).unwrap();
+    commit(&fixture, "the policy 0.6.0 wrote");
+
+    let report = run(&fixture, &["check", "--json"], None);
+    assert_eq!(report.code, Some(1), "{}", report.combined());
+    assert!(
+        report.output().contains("safix::check::policy_differs"),
+        "{}",
+        report.output()
+    );
+
+    std::fs::write(&path, &current).unwrap();
+    commit(&fixture, "the policy written now");
+    previous_header_converges(&fixture, &[PREVIOUS_REVOCATION]);
+}
+
 /// A write whose identity opens nothing names the sops subcommand, its exit
 /// status and the identity file it was given, or where safix looked when it
 /// found none, and never the value it was asked to write.
@@ -481,4 +521,653 @@ fn an_identity_that_opens_nothing_is_named_in_the_refusal() {
     none.says("no identity file was found");
     none.says("$XDG_CONFIG_HOME/sops/age/keys.txt");
     none.silent_about("two-canary-7");
+}
+
+// ── the editor schema and the parser ───────────────────────────────────────
+//
+// `schema/declaration-file.schema.json` is written by hand, so these tests hold
+// it to the parser. Each table level lists the fields the parser reads, one
+// document per field, and the fields it refuses by name; the schema's property
+// names at that level must be the same two sets. With `SAFIX_JSON_CORPUS` set,
+// every document goes to the corpus `checks.safix-json-schemas` validates:
+// those the parser accepts under `declaration-file/`, which must validate, and
+// those it refuses under `declaration-file-refused/`, which must not.
+
+/// The committed editor schema.
+const EDITOR_SCHEMA: &str = include_str!("../../../schema/declaration-file.schema.json");
+
+/// The `[project]` every case starts from.
+const PROJECT: &str = "[project]\nname = \"demo\"\nrevision = \"1.0\"\n";
+
+/// One table level of the file.
+struct Level {
+    name: &'static str,
+    /// Where the level's `properties` sit in the schema.
+    properties: &'static str,
+    /// Each field the parser reads, with a document using it.
+    read: Vec<(&'static str, String)>,
+    /// Each field the parser refuses by name, with a document using it.
+    refused: Vec<(&'static str, String)>,
+    /// A document carrying something the parser does not read at this level.
+    unknown: String,
+}
+
+/// A document with one declaration whose fields are `fields`.
+fn declaring(fields: &str) -> String {
+    format!("{PROJECT}[profiles.default]\nTOKEN = {{ {fields} }}\n")
+}
+
+/// One document per `(field, line)`, each the base followed by its line.
+fn each(base: &str, fields: &[(&'static str, &str)]) -> Vec<(&'static str, String)> {
+    fields
+        .iter()
+        .map(|(field, line)| (*field, format!("{base}{line}\n")))
+        .collect()
+}
+
+#[allow(clippy::too_many_lines)]
+fn levels() -> Vec<Level> {
+    let users = format!("{PROJECT}[users.alice]\n");
+    let recovery = format!("{PROJECT}[users.alice.recovery_recipients.paper]\nkey = \"k\"\n");
+    let storage = format!("{PROJECT}[storage]\n");
+    let rotation = format!("{PROJECT}[rotation.weekly]\nevery = \"1w\"\n");
+    let scope = format!("{PROJECT}[scopes.db]\nsecrets = [\"TOKEN\"]\n");
+    let defaults = format!("{PROJECT}[profiles.default.defaults]\n");
+    let extract = "extract = { format = \"json\", pointer = \"/a\"";
+    vec![
+        Level {
+            name: "top",
+            properties: "/properties",
+            read: vec![
+                ("project", PROJECT.to_owned()),
+                ("users", users.clone()),
+                ("storage", storage.clone()),
+                ("rotation", rotation.clone()),
+                ("profiles", format!("{PROJECT}[profiles.default]\n")),
+                ("scopes", scope.clone()),
+            ],
+            refused: [
+                "providers",
+                "defaults",
+                "machines",
+                "services",
+                "groups",
+                "organizations",
+                "silos",
+                "vault",
+                "bridge",
+                "keepassxc",
+                "pass",
+                "bitwarden",
+                "onepassword",
+                "onboarding_hook",
+                "enroll_hook",
+                "extra_governed_files",
+            ]
+            .into_iter()
+            .map(|field| (field, format!("{PROJECT}[{field}]\n")))
+            .collect(),
+            unknown: format!("{PROJECT}[nonesuch]\n"),
+        },
+        Level {
+            name: "project",
+            properties: "/$defs/project/properties",
+            read: vec![
+                ("name", PROJECT.to_owned()),
+                ("revision", PROJECT.to_owned()),
+                ("extends", format!("{PROJECT}extends = []\n")),
+                ("resolver", format!("{PROJECT}resolver = \"rust\"\n")),
+                (
+                    "require_reason",
+                    format!("{PROJECT}require_reason = true\n"),
+                ),
+            ],
+            refused: Vec::new(),
+            unknown: format!("{PROJECT}nonesuch = \"x\"\n"),
+        },
+        Level {
+            name: "user",
+            properties: "/$defs/user/properties",
+            read: each(
+                &users,
+                &[
+                    ("recipient", "recipient = \"age1x\""),
+                    ("recipient_note", "recipient_note = \"n\""),
+                    (
+                        "recovery_recipients",
+                        "recovery_recipients = { paper = { key = \"k\" } }",
+                    ),
+                ],
+            ),
+            refused: each(
+                &users,
+                &[
+                    ("escrowed_to", "escrowed_to = \"x\""),
+                    ("managed_by", "managed_by = \"x\""),
+                    ("carries", "carries = \"x\""),
+                    ("private", "private = \"x\""),
+                    ("shared_with", "shared_with = \"x\""),
+                    ("per_host", "per_host = \"x\""),
+                    ("per_tag", "per_tag = \"x\""),
+                ],
+            ),
+            unknown: format!("{users}nonesuch = \"x\"\n"),
+        },
+        Level {
+            name: "recovery",
+            properties: "/$defs/user/properties/recovery_recipients/additionalProperties/properties",
+            read: vec![
+                ("key", recovery.clone()),
+                ("note", format!("{recovery}note = \"n\"\n")),
+            ],
+            refused: Vec::new(),
+            unknown: format!("{recovery}nonesuch = \"x\"\n"),
+        },
+        Level {
+            name: "storage",
+            properties: "/$defs/storage/properties",
+            read: each(
+                &storage,
+                &[
+                    ("encrypted", "encrypted = \"a\""),
+                    ("plaintext_outputs", "plaintext_outputs = \"b\""),
+                    ("generator_records", "generator_records = \"c\""),
+                ],
+            ),
+            refused: Vec::new(),
+            unknown: format!("{storage}nonesuch = \"x\"\n"),
+        },
+        Level {
+            name: "rotation",
+            properties: "/$defs/rotationPolicy/properties",
+            read: vec![("every", rotation.clone())],
+            refused: Vec::new(),
+            unknown: format!("{rotation}nonesuch = \"x\"\n"),
+        },
+        Level {
+            name: "scope",
+            properties: "/$defs/scope/properties",
+            read: vec![("secrets", scope.clone())],
+            refused: Vec::new(),
+            unknown: format!("{scope}nonesuch = \"x\"\n"),
+        },
+        Level {
+            name: "profile-defaults",
+            properties: "/$defs/profileDefaults/properties",
+            read: each(
+                &defaults,
+                &[
+                    ("inherit", "inherit = false"),
+                    ("required", "required = false"),
+                    ("default", "default = \"d\""),
+                ],
+            ),
+            refused: vec![("providers", format!("{defaults}providers = []\n"))],
+            unknown: format!("{defaults}nonesuch = \"x\"\n"),
+        },
+        Level {
+            name: "declaration",
+            properties: "/$defs/declaration/properties",
+            read: [
+                ("description", "description = \"d\"".to_owned()),
+                ("required", "required = true".to_owned()),
+                ("default", "default = \"d\"".to_owned()),
+                ("type", "type = \"password\"".to_owned()),
+                ("generate", "generate = true".to_owned()),
+                ("as_path", "as_path = true".to_owned()),
+                ("composed", "composed = \"x\"".to_owned()),
+                ("encoding", "encoding = \"hex\"".to_owned()),
+                ("extract", format!("{extract} }}")),
+                ("from", format!("from = \"OTHER\", {extract} }}")),
+                ("variable", "variable = \"VAR\"".to_owned()),
+                ("held_by", "held_by = \"alice\"".to_owned()),
+                ("shared_with", "shared_with = []".to_owned()),
+                ("carried_by", "carried_by = []".to_owned()),
+                ("shared", "shared = true".to_owned()),
+                ("format", "format = \"json\"".to_owned()),
+                ("sops_key", "sops_key = \"k\"".to_owned()),
+                ("rotation", "rotation = \"weekly\"".to_owned()),
+                ("mode", "mode = \"0400\"".to_owned()),
+                ("owner", "owner = \"root\"".to_owned()),
+                ("group", "group = \"root\"".to_owned()),
+                ("needed_for_users", "needed_for_users = true".to_owned()),
+                ("restart_units", "restart_units = []".to_owned()),
+                ("reload_units", "reload_units = []".to_owned()),
+            ]
+            .into_iter()
+            .map(|(field, fields)| (field, declaring(&fields)))
+            .collect(),
+            refused: [
+                "providers",
+                "ref",
+                "refs",
+                "prompt",
+                "credentials",
+                "path",
+                "generator",
+            ]
+            .into_iter()
+            .map(|field| (field, declaring(&format!("{field} = \"x\""))))
+            .collect(),
+            unknown: declaring("nonesuch = \"x\""),
+        },
+        Level {
+            name: "required",
+            properties: "/$defs/declaration/properties/required/anyOf/1/properties",
+            read: vec![
+                (
+                    "at_least_one",
+                    declaring("required = { at_least_one = \"g\" }"),
+                ),
+                (
+                    "exactly_one",
+                    declaring("required = { exactly_one = [\"g\"] }"),
+                ),
+            ],
+            refused: Vec::new(),
+            unknown: declaring("required = { nonesuch = \"g\" }"),
+        },
+        Level {
+            name: "extract",
+            properties: "/$defs/declaration/properties/extract/properties",
+            read: vec![
+                ("format", declaring(&format!("{extract} }}"))),
+                ("pointer", declaring(&format!("{extract} }}"))),
+            ],
+            refused: Vec::new(),
+            unknown: declaring(&format!("{extract}, nonesuch = \"x\" }}")),
+        },
+        Level {
+            name: "generate",
+            properties: "/$defs/generate/properties",
+            read: vec![
+                (
+                    "files",
+                    declaring("generate = { files = { PUBLIC = { output = \"public\" } } }"),
+                ),
+                (
+                    "runtime_inputs",
+                    declaring("generate = { runtime_inputs = [] }"),
+                ),
+                ("network", declaring("generate = { network = false }")),
+            ],
+            refused: ["script", "prompts", "dependencies", "validation"]
+                .into_iter()
+                .map(|field| {
+                    (
+                        field,
+                        declaring(&format!("generate = {{ {field} = \"x\" }}")),
+                    )
+                })
+                .collect(),
+            // Any other key is one of the type's options, so what this level does
+            // not read is an option whose value no option takes.
+            unknown: declaring("generate = { length = { a = 1 } }"),
+        },
+        Level {
+            name: "generate-file",
+            properties: "/$defs/generate/properties/files/additionalProperties/properties",
+            read: vec![
+                (
+                    "output",
+                    declaring("generate = { files = { PUBLIC = { output = \"public\" } } }"),
+                ),
+                (
+                    "secret",
+                    declaring("generate = { files = { PUBLIC = { secret = false } } }"),
+                ),
+            ],
+            refused: Vec::new(),
+            unknown: declaring("generate = { files = { PUBLIC = { nonesuch = \"x\" } } }"),
+        },
+    ]
+}
+
+fn editor_schema() -> serde_json::Value {
+    serde_json::from_str(EDITOR_SCHEMA).expect("the editor schema parses")
+}
+
+/// The schema's property names at a pointer: those it describes, and those it
+/// forbids with `false`.
+fn schema_fields(schema: &serde_json::Value, pointer: &str) -> (Vec<String>, Vec<String>) {
+    let properties = schema
+        .pointer(pointer)
+        .and_then(serde_json::Value::as_object)
+        .unwrap_or_else(|| panic!("the editor schema has no properties at {pointer}"));
+    let (forbidden, described): (Vec<_>, Vec<_>) = properties
+        .iter()
+        .partition(|(_, subschema)| **subschema == serde_json::Value::Bool(false));
+    let mut described: Vec<String> = described
+        .into_iter()
+        .map(|(name, _)| name.clone())
+        .collect();
+    let mut forbidden: Vec<String> = forbidden
+        .into_iter()
+        .map(|(name, _)| name.clone())
+        .collect();
+    described.sort();
+    forbidden.sort();
+    (described, forbidden)
+}
+
+fn sorted(fields: &[(&'static str, String)]) -> Vec<String> {
+    let mut names: Vec<String> = fields
+        .iter()
+        .map(|(field, _)| (*field).to_owned())
+        .collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// The parser's refusal code for a document, or `None` when it reads it.
+fn parser_refusal(text: &str) -> Option<&'static str> {
+    safix_core::declaration_file::parse(text)
+        .err()
+        .map(|error| error.code().as_str())
+}
+
+/// Write one case to the corpus the flake's schema check validates.
+fn corpus(directory: &str, label: &str, text: &str) {
+    if let Some(root) = std::env::var_os("SAFIX_JSON_CORPUS") {
+        let directory = std::path::Path::new(&root).join(directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(directory.join(format!("{label}.toml")), text).unwrap();
+    }
+}
+
+#[test]
+fn the_editor_schema_names_the_fields_the_parser_reads_at_every_level() {
+    let schema = editor_schema();
+    for level in levels() {
+        let (described, forbidden) = schema_fields(&schema, level.properties);
+        assert_eq!(
+            described,
+            sorted(&level.read),
+            "{}: the schema describes other fields than the parser reads",
+            level.name
+        );
+        assert_eq!(
+            forbidden,
+            sorted(&level.refused),
+            "{}: the schema forbids other fields than the parser refuses by name",
+            level.name
+        );
+        for (field, text) in &level.read {
+            assert_eq!(
+                parser_refusal(text),
+                None,
+                "{}: the parser does not read `{field}`:\n{text}",
+                level.name
+            );
+            corpus("declaration-file", &format!("{}-{field}", level.name), text);
+        }
+        for (field, text) in &level.refused {
+            assert_eq!(
+                parser_refusal(text),
+                Some("safix::declaration_field_refused"),
+                "{}: the parser does not refuse `{field}` by name:\n{text}",
+                level.name
+            );
+            corpus(
+                "declaration-file-refused",
+                &format!("{}-{field}", level.name),
+                text,
+            );
+        }
+        assert_eq!(
+            parser_refusal(&level.unknown),
+            Some("safix::declaration_invalid"),
+            "{}: the parser reads a field it should not know:\n{}",
+            level.name,
+            level.unknown
+        );
+        corpus(
+            "declaration-file-refused",
+            &format!("{}-unknown", level.name),
+            &level.unknown,
+        );
+    }
+}
+
+/// The values of one enumeration in the schema.
+fn schema_enum(schema: &serde_json::Value, pointer: &str) -> Vec<String> {
+    schema
+        .pointer(pointer)
+        .and_then(serde_json::Value::as_array)
+        .unwrap_or_else(|| panic!("the editor schema has no enumeration at {pointer}"))
+        .iter()
+        .map(|value| value.as_str().expect("an enumerated string").to_owned())
+        .collect()
+}
+
+#[test]
+fn the_editor_schema_enumerates_the_values_the_parser_reads() {
+    let schema = editor_schema();
+    let declaration = "/$defs/declaration/properties";
+
+    let types = schema_enum(&schema, &format!("{declaration}/type/enum"));
+    let known: Vec<String> = safix_core::model::TypedKind::ALL
+        .iter()
+        .map(|kind| kind.as_str().to_owned())
+        .collect();
+    assert_eq!(types, known, "the schema's types are not the fourteen");
+
+    for format in schema_enum(&schema, &format!("{declaration}/format/enum")) {
+        serde_json::from_value::<safix_core::ciphertext::Format>(serde_json::Value::String(
+            format.clone(),
+        ))
+        .unwrap_or_else(|_| panic!("`{format}` is not a ciphertext format"));
+    }
+
+    let cases = [
+        ("type", format!("{declaration}/type/enum")),
+        ("format", format!("{declaration}/format/enum")),
+        ("encoding", format!("{declaration}/encoding/enum")),
+    ];
+    for (field, pointer) in &cases {
+        for value in schema_enum(&schema, pointer) {
+            let text = declaring(&format!("{field} = \"{value}\""));
+            assert_eq!(parser_refusal(&text), None, "{field} = {value}:\n{text}");
+            corpus("declaration-file", &format!("value-{field}-{value}"), &text);
+        }
+    }
+    for value in schema_enum(
+        &schema,
+        &format!("{declaration}/extract/properties/format/enum"),
+    ) {
+        let pointer = if value == "ini" { "/s/k" } else { "/a" };
+        let text = declaring(&format!(
+            "extract = {{ format = \"{value}\", pointer = \"{pointer}\" }}"
+        ));
+        assert_eq!(parser_refusal(&text), None, "extract.format = {value}");
+        corpus("declaration-file", &format!("value-extract-{value}"), &text);
+    }
+    for value in schema_enum(&schema, "/$defs/project/properties/resolver/enum") {
+        let text = format!("{PROJECT}resolver = \"{value}\"\n");
+        assert_eq!(parser_refusal(&text), None, "resolver = {value}");
+        corpus(
+            "declaration-file",
+            &format!("value-resolver-{value}"),
+            &text,
+        );
+    }
+}
+
+/// Documents the parser reads whose shape is not one field at one level.
+#[test]
+fn shapes_the_parser_reads_the_editor_schema_accepts() {
+    let cases = [
+        (
+            "require-reason-false",
+            format!("{PROJECT}require_reason = false\n"),
+        ),
+        (
+            "require-reason-agents",
+            format!("{PROJECT}require_reason = \"agents\"\n"),
+        ),
+        ("required-false", declaring("required = false")),
+        (
+            "required-both-groups",
+            declaring("required = { at_least_one = [\"a\", \"b\"], exactly_one = \"c\" }"),
+        ),
+        ("generate-false", declaring("generate = false")),
+        (
+            "generate-options",
+            declaring(
+                "type = \"password\", generate = { length = 32, charset = \"alnum\", symbols = false, words = [\"a\"] }",
+            ),
+        ),
+        (
+            "kebab-key",
+            format!("{PROJECT}[profiles.default]\napi-key = {{}}\n"),
+        ),
+        (
+            "profile-table",
+            format!("{PROJECT}[profiles.production.TOKEN]\ndescription = \"d\"\n"),
+        ),
+        (
+            "rotation-units",
+            format!("{PROJECT}[rotation.a]\nevery = \"12h\"\n[rotation.b]\nevery = \"90d\"\n"),
+        ),
+    ];
+    for (label, text) in &cases {
+        assert_eq!(parser_refusal(text), None, "{label}:\n{text}");
+        corpus("declaration-file", &format!("shape-{label}"), text);
+    }
+}
+
+/// Documents the parser refuses for their shape alone, which the editor schema
+/// must refuse too.
+#[test]
+fn shapes_the_parser_refuses_the_editor_schema_refuses() {
+    let cases = [
+        ("no-project", String::new()),
+        (
+            "revision",
+            "[project]\nname = \"demo\"\nrevision = \"2.0\"\n".to_owned(),
+        ),
+        ("resolver", format!("{PROJECT}resolver = \"go\"\n")),
+        (
+            "require-reason",
+            format!("{PROJECT}require_reason = \"sometimes\"\n"),
+        ),
+        ("user-name", format!("{PROJECT}[users.Alice]\n")),
+        (
+            "recovery-without-key",
+            format!("{PROJECT}[users.alice.recovery_recipients.paper]\nnote = \"n\"\n"),
+        ),
+        (
+            "every-zero",
+            format!("{PROJECT}[rotation.a]\nevery = \"0d\"\n"),
+        ),
+        (
+            "every-leading-zero",
+            format!("{PROJECT}[rotation.a]\nevery = \"01d\"\n"),
+        ),
+        (
+            "every-unit",
+            format!("{PROJECT}[rotation.a]\nevery = \"1m\"\n"),
+        ),
+        (
+            "scope-empty",
+            format!("{PROJECT}[scopes.db]\nsecrets = []\n"),
+        ),
+        (
+            "scope-twice",
+            format!("{PROJECT}[scopes.db]\nsecrets = [\"A\", \"A\"]\n"),
+        ),
+        (
+            "key-separator",
+            format!("{PROJECT}[profiles.default]\n\"api--key\" = {{}}\n"),
+        ),
+        (
+            "key-trailing",
+            format!("{PROJECT}[profiles.default]\n\"key-\" = {{}}\n"),
+        ),
+        (
+            "key-mixed",
+            format!("{PROJECT}[profiles.default]\nApi = {{}}\n"),
+        ),
+        ("type-conversion", declaring("type = \"pkcs12\"")),
+        ("type-unknown", declaring("type = \"nonesuch\"")),
+        ("format-pem", declaring("format = \"pem\"")),
+        ("format-unknown", declaring("format = \"xml\"")),
+        ("encoding", declaring("encoding = \"base32\"")),
+        (
+            "extract-format",
+            declaring("extract = { format = \"yaml\", pointer = \"/a\" }"),
+        ),
+        (
+            "extract-without-pointer",
+            declaring("extract = { format = \"json\" }"),
+        ),
+        ("variable", declaring("variable = \"1X\"")),
+        ("description-number", declaring("description = 1")),
+        ("required-empty", declaring("required = {}")),
+        (
+            "required-group-name",
+            declaring("required = { at_least_one = \"G\" }"),
+        ),
+        ("generate-string", declaring("generate = \"yes\"")),
+        (
+            "files-key",
+            declaring("generate = { files = { \"a--b\" = {} } }"),
+        ),
+    ];
+    for (label, text) in &cases {
+        assert!(
+            parser_refusal(text).is_some(),
+            "{label}: the parser reads what the case says it refuses:\n{text}"
+        );
+        corpus("declaration-file-refused", &format!("shape-{label}"), text);
+    }
+}
+
+/// A storage root's shape is judged when the file is resolved rather than
+/// parsed, and the editor schema states it as a pattern.
+#[test]
+fn storage_roots_the_resolver_refuses_the_editor_schema_refuses() {
+    let resolves = |root: &str| {
+        let text = format!(
+            "{PROJECT}[users.alice]\nrecipient = \"age1fixturedeclaaa0000000000000000000000000000000000000000000000\"\n\
+             [storage]\nencrypted = \"{root}\"\n"
+        );
+        let directory = std::env::temp_dir().join(format!(
+            "safix-storage-root-{}-{}",
+            std::process::id(),
+            root.replace(['/', '.'], "_")
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("safix.toml");
+        std::fs::write(&path, &text).unwrap();
+        let resolved = safix_core::declaration_file::load(&path, &directory)
+            .and_then(|declarations| safix_core::declaration_file::resolve(&declarations));
+        std::fs::remove_dir_all(&directory).unwrap();
+        (resolved.is_ok(), text)
+    };
+    for root in ["vault", "secrets/safix", "a//b"] {
+        let (ok, text) = resolves(root);
+        assert!(ok, "the resolver refuses the storage root `{root}`");
+        corpus(
+            "declaration-file",
+            &format!("storage-root-{}", root.replace('/', "_")),
+            &text,
+        );
+    }
+    for (label, root) in [
+        ("empty", ""),
+        ("absolute", "/srv"),
+        ("trailing", "secrets/"),
+        ("parent", "a/../b"),
+        ("leading-parent", "../b"),
+    ] {
+        let (ok, text) = resolves(root);
+        assert!(!ok, "the resolver accepts the storage root `{root}`");
+        corpus(
+            "declaration-file-refused",
+            &format!("storage-root-{label}"),
+            &text,
+        );
+    }
 }

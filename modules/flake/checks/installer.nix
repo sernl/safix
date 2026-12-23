@@ -780,6 +780,16 @@
               notAfterLocalFs = !(builtins.elem "local-fs.target" earlyUnit.after);
               notBeforeShutdown = !(builtins.elem "shutdown.target" earlyUnit.before);
               noShutdownConflict = !(builtins.elem "shutdown.target" earlyUnit.conflicts);
+              # userborn's own configuration names the password file by path,
+              # so only this trigger restarts it when an early value changes.
+              # Drill, observed: an empty `restartTriggers` turned this false.
+              restartsUserborn =
+                builtins.elem (toString orderedEarlyUnitFixture.config.system.build.safix-users-manifest)
+                  (map toString (orderedEarlyUnitFixture.config.systemd.services.userborn.restartTriggers or [ ]));
+              noTriggerWithoutEarlyEntries =
+                !(builtins.elem (toString orderedUnitFixture.config.system.build.safix-users-manifest) (
+                  map toString (orderedUnitFixture.config.systemd.services.userborn.restartTriggers or [ ])
+                ));
             }
             // sharedEdges earlyUnit;
 
@@ -855,6 +865,8 @@
               notAfterLocalFs = true;
               notBeforeShutdown = true;
               noShutdownConflict = true;
+              restartsUserborn = true;
+              noTriggerWithoutEarlyEntries = true;
             }
             // sharedEdgesExpected;
 

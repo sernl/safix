@@ -1,9 +1,13 @@
-//! The one terminal a full-screen picker needs, and the one mode it puts it in.
+//! The controlling terminal's attributes: the mode a full-screen picker puts it
+//! in, the echo a run that will read a hidden value takes off before its slow
+//! work, and the one record of what to put back.
 //!
-//! This is the only place the command puts a terminal into raw mode.
-//! [`prompt`](crate::prompt) remains the only place it toggles echo: a prompt
-//! reads one line and wants the line discipline doing its job, where a picker
-//! reads single keystrokes and cannot have one.
+//! Every change this command makes to a terminal's attributes is recorded here
+//! through [`remember`] before it is made, by whichever change came first, so
+//! the paths that end the process without running a destructor — a caught
+//! signal in [`abort`](crate::abort), a stream that cannot be written in
+//! [`output`](crate::output) — put the terminal back through [`restore`]. The
+//! guards' own [`Drop`] covers a return, a refusal and a panic.
 //!
 //! A picker refuses where `prompt` degrades. `prompt` falls back to standard
 //! input when `/dev/tty` does not open, because a value read from a pipe is
@@ -32,12 +36,12 @@ pub(crate) const DEVICE: &str = "/dev/tty";
 /// what lets one loop serve both keystrokes and a quiet period without a poll.
 const READ_DECISECONDS: u8 = 1;
 
-/// The attributes [`Raw`] is holding, for the signal path to put back.
+/// The attributes the terminal had before this run first changed them, for
+/// the paths that run no destructor to put back.
 ///
-/// The guard's [`Drop`] covers return, error and panic. It does not cover
-/// [`abort::catch_signals`](crate::abort::catch_signals), which ends the
-/// process with `std::process::exit` and runs no destructor, so the saved
-/// attributes are reachable from there through [`restore`] as well.
+/// The first change records them and the later ones, made while it holds,
+/// leave them alone: what a signal must restore is the operator's own
+/// terminal, not the state an inner change found.
 static SAVED: Mutex<Option<Termios>> = Mutex::new(None);
 
 /// The terminal, opened for reading and writing, when there is one.
@@ -53,9 +57,33 @@ pub(crate) fn probe() -> Option<File> {
     File::options().read(true).write(true).open(DEVICE).ok()
 }
 
-/// Put back whatever [`Raw`] saved, or do nothing when it saved nothing.
+/// Record `original` as what to put back, unless an earlier change already
+/// recorded the terminal's own attributes.
 ///
-/// Called from the signal handler's thread, where no [`Drop`] runs.
+/// True when this call recorded them, which makes the caller the one to
+/// [`forget`] them once it has put them back.
+pub(crate) fn remember(original: &Termios) -> bool {
+    let Ok(mut saved) = SAVED.lock() else {
+        return false;
+    };
+    if saved.is_some() {
+        return false;
+    }
+    *saved = Some(original.clone());
+    true
+}
+
+/// Drop the record, once the change that made it has been undone.
+pub(crate) fn forget() {
+    if let Ok(mut saved) = SAVED.lock() {
+        *saved = None;
+    }
+}
+
+/// Put back whatever was recorded, or do nothing when nothing was.
+///
+/// Called from the signal handler's thread and from a failed write, where no
+/// [`Drop`] runs.
 pub(crate) fn restore() {
     let Ok(saved) = SAVED.lock() else {
         return;
@@ -68,26 +96,108 @@ pub(crate) fn restore() {
     }
 }
 
-/// Raw mode for as long as this lives.
+/// Echo off on the controlling terminal for as long as this lives.
+///
+/// Taken by a run that will read a hidden value at the terminal, before its
+/// slow work, so a value typed while the declarations evaluate is never echoed
+/// onto the operator's screen. Line editing and the signal characters stay as
+/// they were: `^C` still interrupts the evaluation, and the prompt that reads
+/// the value discards what was typed before it was shown, so the line
+/// discipline's buffer is never read as a value.
+pub(crate) struct Hushed {
+    /// The terminal whose echo was turned off.
+    terminal: File,
+    /// Its attributes before.
+    restore: Termios,
+    /// Whether this guard recorded them, and so is the one to drop the record.
+    recorded: bool,
+}
+
+/// Echo off on the controlling terminal, or nothing when there is no terminal
+/// or its attributes will not read or change.
+pub(crate) fn hush() -> Option<Hushed> {
+    let terminal = probe()?;
+    let restore = tcgetattr(&terminal).ok()?;
+    let mut quiet = restore.clone();
+    quiet.local_modes.remove(LocalModes::ECHO);
+    let recorded = remember(&restore);
+    let guard = Hushed {
+        terminal,
+        restore,
+        recorded,
+    };
+    tcsetattr(&guard.terminal, OptionalActions::Now, &quiet).ok()?;
+    Some(guard)
+}
+
+impl Drop for Hushed {
+    fn drop(&mut self) {
+        let _ = tcsetattr(&self.terminal, OptionalActions::Now, &self.restore);
+        if self.recorded {
+            forget();
+        }
+    }
+}
+
+/// The terminal a picker draws on, out of the line discipline's hands for as
+/// long as this lives.
+///
+/// Taken in two steps, because the picker is reached only after the
+/// declarations have been evaluated, and that evaluation is the slow part of a
+/// run. [`Raw::early`] is the first thing a run that may draw a picker does to
+/// the terminal, before anything slow: it clears `ECHO` and `ICANON`, so keys
+/// typed while the evaluation runs are neither echoed onto the operator's
+/// screen nor edited by the line discipline, and wait byte for byte to be read
+/// as the picker's query. `ISIG` stays set until then, so `^C` still
+/// interrupts an evaluation, through the signal path that puts these
+/// attributes back. [`Raw::engage`] clears the rest when the picker starts.
 ///
 /// [`Silenced`](crate::prompt)'s shape, with one difference: a terminal whose
 /// attributes cannot be read is a refusal here where a prompt proceeds. A
 /// picker that could not clear `ICANON` would read nothing until the operator
 /// pressed return, and a picker that could not clear `ECHO` would draw the
 /// query twice.
-pub(crate) struct Raw<'a> {
+pub(crate) struct Raw {
     /// The terminal whose attributes were changed.
-    terminal: &'a File,
+    terminal: File,
     /// What they were.
     restore: Termios,
+    /// Whether this guard recorded them, and so is the one to drop the record.
+    recorded: bool,
 }
 
-impl<'a> Raw<'a> {
-    /// Raw mode over this terminal, or nothing when its attributes will not
-    /// read.
-    pub(crate) fn over(terminal: &'a File) -> Option<Self> {
-        let restore = tcgetattr(terminal).ok()?;
-        let mut raw = restore.clone();
+impl Raw {
+    /// The controlling terminal with echo and line editing off, or nothing when
+    /// there is none or its attributes will not read.
+    pub(crate) fn early() -> Option<Self> {
+        Self::over(probe()?)
+    }
+
+    /// Echo and line editing off over this terminal.
+    ///
+    /// The attributes are recorded for the signal path before they are
+    /// changed, so no signal can arrive between the change and the record of
+    /// what to put back.
+    fn over(terminal: File) -> Option<Self> {
+        let restore = tcgetattr(&terminal).ok()?;
+        let mut quiet = restore.clone();
+        quiet
+            .local_modes
+            .remove(LocalModes::ECHO | LocalModes::ICANON);
+        let recorded = remember(&restore);
+        let guard = Self {
+            terminal,
+            restore,
+            recorded,
+        };
+        tcsetattr(&guard.terminal, OptionalActions::Now, &quiet).ok()?;
+        Some(guard)
+    }
+
+    /// Raw mode: signals, extensions and flow control off as well, and a read
+    /// that times out. False when the terminal refused the change.
+    pub(crate) fn engage(&self) -> bool {
+        let mut raw = self.restore.clone();
         raw.local_modes
             .remove(LocalModes::ECHO | LocalModes::ICANON | LocalModes::ISIG | LocalModes::IEXTEN);
         raw.input_modes.remove(InputModes::IXON);
@@ -96,21 +206,20 @@ impl<'a> Raw<'a> {
         // the preview waits for observable from inside a blocking read loop.
         raw.special_codes[SpecialCodeIndex::VMIN] = 0;
         raw.special_codes[SpecialCodeIndex::VTIME] = READ_DECISECONDS;
-        if tcsetattr(terminal, OptionalActions::Now, &raw).is_err() {
-            return None;
-        }
-        if let Ok(mut saved) = SAVED.lock() {
-            *saved = Some(restore.clone());
-        }
-        Some(Self { terminal, restore })
+        tcsetattr(&self.terminal, OptionalActions::Now, &raw).is_ok()
+    }
+
+    /// The terminal the picker draws on and reads keystrokes from.
+    pub(crate) const fn terminal(&self) -> &File {
+        &self.terminal
     }
 }
 
-impl Drop for Raw<'_> {
+impl Drop for Raw {
     fn drop(&mut self) {
-        let _ = tcsetattr(self.terminal, OptionalActions::Now, &self.restore);
-        if let Ok(mut saved) = SAVED.lock() {
-            *saved = None;
+        let _ = tcsetattr(&self.terminal, OptionalActions::Now, &self.restore);
+        if self.recorded {
+            forget();
         }
     }
 }
@@ -140,7 +249,9 @@ mod tests {
         assert_eq!(DEVICE, "/dev/tty");
     }
 
-    /// The guard clears each of the five bits, and puts every one of them back.
+    /// The early step clears echo and line editing and leaves signals on; the
+    /// engaged guard clears each of the five bits; and dropping it puts every
+    /// one of them back.
     ///
     /// Per bit rather than in aggregate, so that dropping one of them from the
     /// cleared set reddens that bit alone.
@@ -174,8 +285,30 @@ mod tests {
             return;
         };
         {
-            let guard = Raw::over(&terminal);
-            assert!(guard.is_some(), "raw mode was not entered");
+            let Ok(taken) = terminal.try_clone() else {
+                return;
+            };
+            let guard = Raw::over(taken);
+            assert!(guard.is_some(), "the terminal was not taken");
+            let Ok(early) = tcgetattr(&terminal) else {
+                return;
+            };
+            for bit in [LocalModes::ECHO, LocalModes::ICANON] {
+                assert!(
+                    !early.local_modes.contains(bit),
+                    "the early step left {bit:?} set"
+                );
+            }
+            // A ^C typed while the declarations evaluate still interrupts the
+            // run, so the early step leaves the signal characters alone.
+            assert!(
+                early.local_modes.contains(LocalModes::ISIG),
+                "the early step cleared ISIG"
+            );
+            assert!(
+                guard.as_ref().is_some_and(Raw::engage),
+                "raw mode was not entered"
+            );
             let Ok(during) = tcgetattr(&terminal) else {
                 return;
             };

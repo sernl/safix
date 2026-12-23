@@ -199,11 +199,12 @@ With the flag the staging root is written to disk, usually under `$TMPDIR`, over
 `safix run` delivering variables alone, `env`, `get`, `set` and `import` stage nothing.
 `safix upload --directory` stages nothing and writes the key straight into the tree it names.
 
-## What sops-nix accepted here that safix refuses
+## Where safix differs from sops-nix here
 
-- `neededForUsers`: nix-darwin sets no password from a file, so nothing would read it; evaluation names the entry.
-- `reloadUnits`: launchd has no reload; evaluation names the entry and points to `restartUnits`.
-- A restart hook that nothing reads: sops-nix writes NixOS's activation lists on darwin, which nothing there consumes; safix asks launchd directly.
+- `neededForUsers`: sops-nix's nix-darwin module accepts it, but nix-darwin sets no password from a file, so nothing would read it; safix's evaluation refuses it and names the entry.
+- `reloadUnits`: launchd has no reload; safix's evaluation names the entry and points to `restartUnits`.
+- `restartUnits`: safix asks launchd to restart what it names.
+  sops-nix's nix-darwin module declares neither `restartUnits` nor `reloadUnits`, so a configuration setting either fails sops-nix's evaluation.
 
 ## Removing the module
 

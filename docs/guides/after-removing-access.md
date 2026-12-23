@@ -50,6 +50,8 @@ See the revocation rule in [Custody](../concepts/custody.md).
    ```
 
    This regenerates `.sops.yaml`, then re-wraps each governed file's data key to the audience the policy declares.
+   A file that lost a recipient is also re-encrypted under a new data key, so the removed person cannot read a value written into it from now on with the data key they unwrapped from an earlier commit.
+   Every value in such a file gets new ciphertext, so its diff covers the whole file.
    A stranded file is not governed, so `fix` neither re-wraps nor removes it.
    It commits nothing, so the diff is yours to read first.
 

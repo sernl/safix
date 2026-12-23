@@ -195,8 +195,27 @@ pub(super) fn hardware_recipient(recipient: &str) -> String {
     )
 }
 
-/// A recipient that is not shaped like an age X25519 or hybrid key.
+/// A recipient that is not shaped like an age X25519 or hybrid key, or that
+/// names an age plugin or hardware-key type safix does not enrol.
 pub(super) fn bad_recipient(recipient: &str) -> String {
+    if let Some(kind) = crate::adduser::unenrolled_recipient_type(recipient) {
+        let shown: String = recipient.chars().take(24).collect();
+        return format!(
+            "{shown}... is an age recipient of type {kind}, which safix does not enrol.\n\
+            \n\
+            An age1{kind}1 recipient belongs to an age plugin or a hardware key, such\n\
+            as a FIDO2 key, a TPM or a Secure Enclave. safix enrols, as a person's\n\
+            recipient, an X25519 recipient (age1 and 58 bech32 characters), a hybrid\n\
+            post-quantum recipient (age1pq1 and 1952), an ssh-ed25519 or ssh-rsa\n\
+            public key, or a PGP fingerprint (pgp: and 40 or 64 hex digits); and a\n\
+            YubiKey (age1yubikey1) as a recovery recipient, through safix enroll.\n\
+            \n\
+            They mint a recipient with safix keygen on their own machine, or convert\n\
+            an ed25519 ssh key they already hold:\n\
+            \n\
+            \x20   ssh-to-age -i ~/.ssh/id_ed25519.pub"
+        );
+    }
     format!(
         "{recipient} is not a well-formed age recipient.\n\
         \n\
@@ -1548,7 +1567,13 @@ pub(super) fn clan_address_unresolved(mapping: &str, generator: &str, file: &str
         rather than declared, so there is no second field on the mapping to check\n\
         against clan's own list.\n\
         \n\
-        Check the generator and file against what any machine in the fleet sees:\n\
+        Check the generator and file against every var of the clan, shared ones\n\
+        under Shared:\n\
+        \n\
+        \x20   clan vars list\n\
+        \n\
+        clan releases up to 26.05 require a machine there, and list what that\n\
+        machine sees:\n\
         \n\
         \x20   clan vars list <machine>"
     )

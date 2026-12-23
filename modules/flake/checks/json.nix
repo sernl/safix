@@ -1,7 +1,9 @@
 # The JSON reports' claims: that every committed schema is a schema, that every
 # document the suite emitted validates against the schema its `schema` field
 # names, and that the check schema names exactly the finding codes the command
-# defines.
+# defines. The declaration-file schema is held to the parser the same way:
+# every case the suite's parser accepted validates, every case it refused for
+# its shape does not, and every `safix.toml` the repository ships validates.
 #
 # The documents come from `safix-integration`, whose check phase sets
 # `SAFIX_JSON_CORPUS` and installs what the unit and integration tests wrote
@@ -41,16 +43,38 @@
               nativeBuildInputs = [
                 pkgs.check-jsonschema
                 pkgs.jq
+                pkgs.python3
               ];
               schemas = ../../../schema;
               corpus = "${config.checks.safix-integration}/share/safix/json-corpus";
+              # The `safix.toml` files the repository ships, each one the
+              # declaration-file schema must accept.
+              examples = ../../../examples;
+              fixtures = ./declaration-file/fixtures;
+              reference = ../../../docs/reference/declaration-file.md;
             }
             ''
               set -euo pipefail
               export HOME="$PWD"
 
+              toml_to_json() {
+                python3 -c 'import json, sys, tomllib; json.dump(tomllib.load(open(sys.argv[1], "rb")), sys.stdout)' "$1"
+              }
+
               # Every committed schema is a draft 2020-12 schema.
               check-jsonschema --check-metaschema "$schemas"/*.schema.json
+
+              # The declaration-file cases are TOML, the form the parser reads;
+              # each is validated as the JSON an editor reads it as. Those the
+              # parser refuses are set aside: each must fail validation.
+              cp -r "$corpus" corpus
+              chmod -R u+w corpus
+              corpus="$PWD/corpus"
+              for toml in "$corpus"/declaration-file/*.toml "$corpus"/declaration-file-refused/*.toml; do
+                toml_to_json "$toml" >"''${toml%.toml}.json"
+                rm "$toml"
+              done
+              mv "$corpus/declaration-file-refused" refused
 
               # Every committed schema has at least one emitted document, and
               # a corpus stem with no committed schema is a failure rather than
@@ -70,6 +94,40 @@
                 check-jsonschema --schemafile "$schema" "$directory"*.json
                 documents=$((documents + $(find "$directory" -name '*.json' | wc -l)))
               done
+
+              # Every case the parser refuses for its shape, the declaration-file
+              # schema refuses too: exit status 1 is a validation failure, where
+              # any other status is a failure to run.
+              refusals=0
+              for document in refused/*.json; do
+                status=0
+                check-jsonschema --schemafile "$schemas/declaration-file.schema.json" "$document" \
+                  >/dev/null 2>&1 || status=$?
+                [ "$status" -eq 1 ] \
+                  || { echo "the declaration-file schema accepts $(basename "$document"), which the parser refuses (status $status)" >&2; exit 1; }
+                refusals=$((refusals + 1))
+              done
+              [ "$refusals" -gt 0 ] || { echo "the suite emitted no refused declaration file" >&2; exit 1; }
+
+              # Every `safix.toml` the repository ships, and every TOML block in
+              # the declaration-file reference, validates. The fixtures under
+              # `refused/` are files safix refuses, many for rules that relate
+              # fields, which no schema states.
+              mkdir samples
+              n=0
+              for toml in $(find "$examples" "$fixtures" -name safix.toml -not -path '*/refused/*'); do
+                n=$((n + 1))
+                toml_to_json "$toml" >"samples/file-$n.json"
+              done
+              awk '/^```toml$/ { n++; file = "samples/reference-" n ".toml"; next }
+                   /^```$/ { file = ""; next }
+                   file != "" { print > file }' "$reference"
+              for toml in samples/reference-*.toml; do
+                toml_to_json "$toml" >"''${toml%.toml}.json"
+              done
+              ls samples/reference-*.json >/dev/null \
+                || { echo "no TOML block found in the declaration-file reference" >&2; exit 1; }
+              check-jsonschema --schemafile "$schemas/declaration-file.schema.json" samples/*.json
 
               # The finding codes the check schema names are the codes the
               # command defines, in both directions.

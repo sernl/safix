@@ -30,7 +30,8 @@
 
 mod harness;
 
-use harness::{ALICE_FILE, Fixture};
+use harness::{ALICE_FILE, Fixture, Held, Pick};
+use serde_json::json;
 
 /// A piped value is stored as its own bytes, and nothing was asked.
 ///
@@ -200,5 +201,154 @@ fn a_terminal_gets_the_hidden_double_prompt() {
         fixture.status(),
         "",
         "the unconfirmed value left the tree dirty"
+    );
+}
+
+/// A value typed while the run is still evaluating is not echoed, and is not
+/// stored either: what is stored is what was typed after the prompt appeared.
+///
+/// The run is held inside its first evaluation by a `nix` that waits to be let
+/// go, and the early value, with its return, is typed while it waits. A run
+/// that took the early line as the value would ask for the confirmation at
+/// once and be refused when the value typed after the prompt does not match.
+#[test]
+fn a_value_typed_before_the_prompt_is_neither_echoed_nor_stored() {
+    let fixture = Fixture::new();
+    fixture.make_sops_file(ALICE_FILE, &["api-token"]);
+    let nix = fixture.held_nix();
+
+    let picked = fixture.pick(&Pick {
+        arguments: &["set", "alice", "api-token"],
+        extra: &[("SAFIX_NIX", nix.program.as_str())],
+        prompts_on_terminal: true,
+        held: Some(Held {
+            keystrokes: "CANARY-early\r",
+            reached: &|| nix.reached(),
+            release: Some(&|| nix.release()),
+        }),
+        keystrokes: &[&["CANARY-typed\r"], &["CANARY-typed\r"]],
+        drawn_before: &[Some("value: "), Some("again: ")],
+        ..Pick::default()
+    });
+    assert_eq!(
+        picked.run.code,
+        Some(0),
+        "the value typed after the prompt was not stored\n{}",
+        picked.drawn
+    );
+    assert!(
+        !picked.drawn.contains("CANARY-early"),
+        "the value typed before the prompt was echoed onto the screen\n{}",
+        picked.drawn
+    );
+    assert!(picked.restored, "the terminal was left without echo");
+
+    let read = fixture
+        .run(&["get", "alice", "api-token"])
+        .expect_success("reading the typed value back");
+    assert_eq!(
+        read.stdout, b"CANARY-typed",
+        "something other than the value typed after the prompt was stored"
+    );
+}
+
+/// A `^C` at the value prompt exits 130 with echo back on.
+#[test]
+fn an_interrupt_at_the_value_prompt_restores_echo() {
+    let fixture = Fixture::new();
+    fixture.make_sops_file(ALICE_FILE, &["api-token"]);
+
+    let picked = fixture.pick(&Pick {
+        arguments: &["set", "alice", "api-token"],
+        prompts_on_terminal: true,
+        keystrokes: &[&["\x03"]],
+        drawn_before: &[Some("value: ")],
+        ..Pick::default()
+    });
+    assert_eq!(
+        picked.run.code,
+        Some(130),
+        "an interrupt at the prompt did not exit 130\n{}",
+        picked.drawn
+    );
+    assert!(
+        picked.restored,
+        "an interrupt at the prompt left the terminal without echo"
+    );
+}
+
+/// A `^C` while the run is still evaluating, with echo already off for the
+/// prompt to come, exits 130 with echo back on.
+#[test]
+fn an_interrupt_before_the_value_prompt_restores_echo() {
+    let fixture = Fixture::new();
+    fixture.make_sops_file(ALICE_FILE, &["api-token"]);
+    let nix = fixture.held_nix();
+
+    let picked = fixture.pick(&Pick {
+        arguments: &["set", "alice", "api-token"],
+        extra: &[("SAFIX_NIX", nix.program.as_str())],
+        prompts_on_terminal: true,
+        held: Some(Held {
+            keystrokes: "\x03",
+            reached: &|| nix.reached(),
+            release: None,
+        }),
+        ..Pick::default()
+    });
+    assert_eq!(
+        picked.run.code,
+        Some(130),
+        "an interrupt during the evaluation did not exit 130\n{}",
+        picked.drawn
+    );
+    assert!(
+        picked.restored,
+        "an interrupt during the evaluation left the terminal without echo"
+    );
+}
+
+/// A `^C` at a generator's hidden prompt exits 130 with echo back on.
+///
+/// `generate` takes echo off only at the prompt, so the restore here is the
+/// prompt's own record and no earlier one. It probes the envelope before it
+/// asks anything, so where the envelope cannot be applied there is no prompt
+/// to interrupt and the test is skipped as the generator suite's are.
+#[test]
+fn an_interrupt_at_a_hidden_generator_prompt_restores_echo() {
+    if !harness::envelope_or_skip() {
+        return;
+    }
+    let mut fixture = Fixture::new();
+    fixture.seed_generator(
+        "prompted",
+        ALICE_FILE,
+        &[],
+        &json!({
+            "script": "cat \"$prompts/pass-phrase\" > \"$out/prompted\"",
+            "network": false,
+            "runtimeInputs": ["coreutils"],
+            "prompts": { "pass-phrase": { "type": "hidden", "description": "the fixture passphrase" } },
+            "dependencies": [], "files": {},
+            "share": false, "validation": null, "description": null,
+        }),
+    );
+
+    let picked = fixture.pick(&Pick {
+        arguments: &["generate", "alice"],
+        prompts_on_terminal: true,
+        keystrokes: &[&["\x03"]],
+        drawn_before: &[Some("passphrase): ")],
+        ..Pick::default()
+    });
+    assert_eq!(
+        picked.run.code,
+        Some(130),
+        "an interrupt at the hidden prompt did not exit 130\n{}",
+        picked.drawn
+    );
+    assert!(
+        picked.restored,
+        "an interrupt at the hidden prompt left the terminal without echo"
     );
 }

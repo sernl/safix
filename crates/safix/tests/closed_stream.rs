@@ -113,6 +113,21 @@ fn a_json_document_nobody_reads_ends_with_the_pipe_status() {
     assert_eq!(String::from_utf8_lossy(&output.stderr), "");
 }
 
+/// Help is standard output, so `safix --help | head -1` ends the way a listing
+/// does once the reader is gone: the pipe status, no panic, nothing on
+/// standard error.
+#[test]
+fn help_nobody_reads_ends_quietly_with_the_pipe_status() {
+    let fixture = Fixture::new();
+
+    for arguments in [&["--help"][..], &["list", "-h"][..]] {
+        let output = with_stdout_closed(&fixture, arguments);
+
+        assert_eq!(output.status.code(), Some(CLOSED), "{arguments:?}");
+        assert_eq!(String::from_utf8_lossy(&output.stderr), "", "{arguments:?}");
+    }
+}
+
 /// The plan is written before anything is imported, so a reader that is
 /// already gone ends the run before the first value is written, and the source
 /// is still there to import from.

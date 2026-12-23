@@ -314,6 +314,40 @@ impl Sops {
         Ok(command)
     }
 
+    /// The command that re-encrypts one file's values under a newly drawn data
+    /// key, wrapped to the recipients the file already names.
+    ///
+    /// What follows a re-wrap that took a recipient out: `updatekeys` keeps the
+    /// data key, which whoever left can still unwrap from an earlier commit.
+    /// Handed back unrun and resolved against `root` and `config` for the
+    /// reasons [`Self::update_keys_command`] gives.
+    ///
+    /// # Errors
+    ///
+    /// Refuses unrecognized ciphertext extensions before starting SOPS.
+    pub fn rotate_command(
+        &self,
+        root: &Path,
+        relative: &str,
+        config: Option<&Path>,
+    ) -> Result<Command> {
+        let mut command = self.command();
+        if let Some(config) = config {
+            command.arg("--config").arg(config);
+        }
+        let format = crate::ciphertext::Format::from_path(Path::new(relative))?.as_str();
+        command
+            .arg("rotate")
+            .arg("--in-place")
+            .arg("--input-type")
+            .arg(format)
+            .arg("--output-type")
+            .arg(format)
+            .arg(relative)
+            .current_dir(root);
+        Ok(command)
+    }
+
     /// Construct every SOPS child with the same managed GPG home.
     pub(crate) fn command(&self) -> Command {
         let mut command = Command::new(&self.program);

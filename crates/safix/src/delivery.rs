@@ -149,7 +149,15 @@ pub(crate) fn run_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
         &delivery,
         inherit_identity,
     );
-    let mut spawned = match child.spawn() {
+    // Announced before the spawn, because the child runs before the spawn
+    // returns it, and a signal caught in between is the child's.
+    let starting = scratch::delivering();
+    let spawned = child.spawn();
+    match &spawned {
+        Ok(spawned) => starting.started(spawned.id()),
+        Err(_) => drop(starting),
+    }
+    let mut spawned = match spawned {
         Ok(spawned) => spawned,
         Err(error @ Error::CommandUnavailable { status, .. }) => {
             reporter::report(&error.into());
@@ -157,7 +165,6 @@ pub(crate) fn run_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
         }
         Err(error) => return Err(error.into()),
     };
-    scratch::deliver_to(spawned.id());
     let waited = spawned.wait();
     scratch::delivery_done();
     drop(delivery);

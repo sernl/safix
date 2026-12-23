@@ -50,7 +50,8 @@ Back the key up with `safix identity backup` before relying on it.
 
 `--show` prints the recipient of the identity already minted here and mints nothing.
 
-On macOS, when the file written is not the one standalone sops reads by default and `SOPS_AGE_KEY_FILE` does not already name it, `keygen` also prints an `export SOPS_AGE_KEY_FILE='<file>'` line for standalone sops and clan.
+On macOS, when the file written is not the one standalone sops reads by default and `SOPS_AGE_KEY_FILE` does not already name it, `keygen` also prints an `export SOPS_AGE_KEY_FILE='<file>'` line for standalone sops and clan's sops backend.
+clan's age backend reads `AGE_KEYFILE` instead; see [Which identity decrypts](../environment.md#which-identity-decrypts).
 
 ### Options
 
@@ -168,7 +169,7 @@ The hook runs after the commit, and whatever it writes is its own to stage.
 | Code | When |
 | --- | --- |
 | `safix::bad_user_name` | The name is outside `[a-z0-9][a-z0-9_-]*` |
-| `safix::bad_recipient`, `safix::hardware_recipient` | The recipient is malformed, or needs a card |
+| `safix::bad_recipient`, `safix::hardware_recipient` | The recipient is malformed or of an age plugin type safix does not enrol, or needs a card |
 | `safix::already_declared`, `safix::scaffold_exists` | The person is already declared, or the file exists and declares no person |
 | `safix::host_without_hook`, `safix::host_needs_hostname` | `--host` was given with no hook configured, or with no hostname after it |
 | `safix::scaffold_declined` | The confirmation was declined |

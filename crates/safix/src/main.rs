@@ -368,7 +368,7 @@ fn run(arguments: &[String]) -> Result<ExitCode, Refusal> {
     };
 
     if let Some(text) = help_requested(subcommand, rest) {
-        crate::output::err!("{text}");
+        crate::output::out!("{text}");
         return Ok(ExitCode::SUCCESS);
     }
 
@@ -377,7 +377,7 @@ fn run(arguments: &[String]) -> Result<ExitCode, Refusal> {
             || word == grammar::HELP.spelling
             || word == "help" =>
         {
-            crate::output::err!("{}", usage::SCAFFOLD);
+            crate::output::out!("{}", usage::SCAFFOLD);
             return Ok(ExitCode::SUCCESS);
         }
         word if word == grammar::VERSION.spelling => {
@@ -722,6 +722,9 @@ fn view_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
         rest = tail;
     }
 
+    // Before the evaluation, so keys typed meanwhile are the picker's query and
+    // never echo; a word naming an entry gives the terminal back below.
+    let mut held = (rest.len() < 2).then(tty::Raw::early).flatten();
     let workspace = workspace()?;
     let begin = |user: &str, named: &[&str]| {
         Access::begin(
@@ -743,6 +746,7 @@ fn view_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
                 picker::Scope::Everything,
                 options,
                 &access,
+                held.take(),
             )?;
             (user, chosen, access, access::Mode::Chosen)
         }
@@ -754,6 +758,7 @@ fn view_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
                 picker::Scope::Everything,
                 options,
                 &access,
+                held.take(),
             )?;
             (user.to_owned(), chosen, access, access::Mode::Chosen)
         }
@@ -773,6 +778,7 @@ fn view_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
         }
         Grammar::Unusable => return Err(Refusal::Usage { form: FORM }),
     };
+    drop(held);
 
     let placement = workspace.resolve_in_profile(&user, &name)?;
     let path = workspace.vault_absolute(&placement.file)?;
@@ -787,22 +793,21 @@ fn view_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
 
     access.record(&Terminal, mode, &user, &[name.as_str()], None)?;
     let decrypted = workspace.sops().decrypt_key(&path, &placement.key)?;
-    let written = if let Some(terminal) = tty::probe() {
-        let mut out: &std::fs::File = &terminal;
-        decrypted
-            .value
-            .write_to(&mut out)
-            .and_then(|()| out.flush())
-    } else {
-        let mut stdout = output::Stdout;
-        decrypted
-            .value
-            .write_to(&mut stdout)
-            .and_then(|()| stdout.flush())
-    };
-    written.map_err(|cause| Error::SecretRead { cause })?;
+    reveal(&decrypted.value).map_err(|cause| Error::SecretRead { cause })?;
 
     Ok(abort::exit_code(decrypted.status))
+}
+
+/// A value written to the terminal, or to standard output where no terminal
+/// opens.
+fn reveal(value: &safix_core::Secret) -> std::io::Result<()> {
+    if let Some(terminal) = tty::probe() {
+        let mut out: &std::fs::File = &terminal;
+        value.write_to(&mut out).and_then(|()| out.flush())
+    } else {
+        let mut stdout = output::Stdout;
+        value.write_to(&mut stdout).and_then(|()| stdout.flush())
+    }
 }
 
 /// One value, typed twice or piped once, written and committed.
@@ -812,6 +817,9 @@ fn set_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     {
         return set_missing(rest);
     }
+    // A run that will prompt takes echo off before it evaluates anything, so a
+    // value typed meanwhile is never echoed; the prompt discards it unread.
+    let _hushed = stream::stdin_is_a_terminal().then(tty::hush).flatten();
     let workspace = workspace()?;
     let (user, name) = match arguments {
         [name] => (workspace.default_user()?, name.clone()),
@@ -831,6 +839,9 @@ fn set_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
 /// Every required entry without a value, asked for one at a time on a
 /// terminal. A stream has `import` for several values at once.
 fn set_missing(arguments: &[String]) -> Result<ExitCode, Refusal> {
+    // As `set` does: echo is off before the evaluation and stays off between
+    // one entry's prompts and the next's.
+    let _hushed = stream::stdin_is_a_terminal().then(tty::hush).flatten();
     let workspace = workspace()?;
     let user = match arguments {
         [] => workspace.default_user()?,
@@ -903,6 +914,10 @@ fn edit_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
         rest = tail;
     }
 
+    // As `view` does, and only for the form that picks: the terminal is taken
+    // before the declarations are evaluated, so what is typed meanwhile is the
+    // query and never echo on the operator's screen.
+    let held = positional.is_empty().then(tty::Raw::early).flatten();
     let workspace = workspace()?;
     // Settled before the picker opens. `edit::run` reads it again, and that
     // duplication is deliberate: it keeps the ordering guarantee the library's
@@ -922,8 +937,14 @@ fn edit_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
         [] => {
             let user = workspace.default_user()?;
             let access = begin(&user, &[])?;
-            let chosen =
-                picker::choose(&workspace, &user, picker::Scope::Editable, offered, &access)?;
+            let chosen = picker::choose(
+                &workspace,
+                &user,
+                picker::Scope::Editable,
+                offered,
+                &access,
+                held,
+            )?;
             (user, chosen, access, access::Mode::Chosen)
         }
         [name] => {

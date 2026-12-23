@@ -246,6 +246,22 @@ in
             # a cycle: local-fs.target at boot, and a stop job at shutdown.
           }
         );
+    # userborn restarts on a switch only when its own unit changes, and its
+    # configuration names a hashedPasswordFile by path, so a new early value
+    # would be read at the next boot. The users manifest changes with each
+    # early entry's ciphertext, which it references by store path.
+    systemd.services.userborn =
+      lib.mkIf
+        (
+          cfg.installer.useSystemdActivation
+          && hasEarly
+          && options.services ? userborn
+          && config.services.userborn.enable
+          && !(config.services.userborn.static or false)
+        )
+        {
+          restartTriggers = [ usersManifest ];
+        };
     systemd.services.safix-install-secrets = lib.mkIf cfg.installer.useSystemdActivation (
       unitBase {
         script = installerScript;
