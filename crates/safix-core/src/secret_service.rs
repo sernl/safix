@@ -1,5 +1,5 @@
 //! The operator's Secret Service — the freedesktop.org keyring that GNOME
-//! Keyring, KeePassXC and oo7 serve on a Linux desktop's session bus — and the
+//! Keyring, `KeePassXC` and oo7 serve on a Linux desktop's session bus — and the
 //! whole of how `sync` reaches it.
 //!
 //! One transport: libsecret's own command, `secret-tool`, whose interface this
@@ -200,7 +200,7 @@ impl SecretService {
                 said
             })
         });
-        let deadline = Instant::now() + PREFLIGHT_DEADLINE;
+        let started = Instant::now();
         loop {
             if let Some(status) = child.try_wait().map_err(|cause| self.unavailable(cause))? {
                 if status.success() {
@@ -213,7 +213,7 @@ impl SecretService {
                     output: trimmed(&String::from_utf8_lossy(&said)),
                 });
             }
-            if Instant::now() >= deadline {
+            if started.elapsed() >= PREFLIGHT_DEADLINE {
                 // The reader is left behind rather than joined: a service
                 // D-Bus is still starting may hold the pipe open.
                 child.kill().map_err(|cause| self.unavailable(cause))?;

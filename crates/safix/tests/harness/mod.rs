@@ -190,7 +190,7 @@ pub fn bw_stub() -> &'static str {
         .as_str()
 }
 
-/// The `secret-tool` the secret_service tests delegate across, everywhere but
+/// The `secret-tool` the `secret_service` tests delegate across, everywhere but
 /// `checks.safix-secret-service-cli`. See the head of
 /// `tests/support/secret-tool-stub.rs`.
 pub fn secret_tool_stub() -> &'static str {
