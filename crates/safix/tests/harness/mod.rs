@@ -849,6 +849,14 @@ impl Fixture {
         self.write_fixtures();
     }
 
+    /// The same, for a raw age file: the audience says `format = "age"`, as the
+    /// module writes it for a placement of that format.
+    pub fn set_raw_age_audience(&mut self, file: &str, audience: &[&str], keys: &[&str]) {
+        self.set_audience(file, audience, keys);
+        self.audiences[file]["format"] = json!("age");
+        self.write_fixtures();
+    }
+
     /// Stop declaring anything in `file`: drop its audience and every
     /// placement naming it, leaving the ciphertext where it is.
     ///

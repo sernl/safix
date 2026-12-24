@@ -482,6 +482,7 @@ mod tests {
     #[test]
     fn a_mistyped_character_is_no_kind_rather_than_an_odd_plugin() {
         let mistyped = TPM.replace("qf5y", "qf5x");
+        assert_ne!(mistyped, TPM, "the edit changed nothing");
         assert_eq!(classify(&mistyped), None);
         assert_eq!(classify(&X25519.to_ascii_uppercase()), None);
         assert_eq!(classify("age1"), None);

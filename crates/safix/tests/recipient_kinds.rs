@@ -82,10 +82,28 @@ fn age_version() -> (u64, u64) {
     (major, minor)
 }
 
-/// alice's file held to alice and one more recipient.
+/// alice's file held to alice and one more recipient: its audience, and the
+/// creation rule the regenerated policy re-wraps it by.
 fn widen_alice(fixture: &mut Fixture, recipient: &str) {
     let alice = fixture.alice.clone();
     fixture.set_audience(ALICE_FILE, &["alice"], &[&alice, recipient]);
+    grant_alice(fixture, recipient);
+}
+
+/// alice's creation rule granting `entry` beside her own key: a key itself, or
+/// the alias of an anchor the regenerated policy will carry once an enrollment
+/// has declared it, such as `*alice_recovery_0` for her first recovery key.
+fn grant_alice(fixture: &Fixture, entry: &str) {
+    std::fs::write(
+        fixture.work.join("rules.txt"),
+        format!(
+            "creation_rules:\n  - path_regex: ^secrets/safix/users/alice/[^/]*\\.yaml$\n    \
+             key_groups:\n      - age:\n          - *alice\n          - {entry}\n  \
+             - path_regex: ^secrets/safix/shared/alice,bob/[^/]*\\.yaml$\n    \
+             key_groups:\n      - age:\n          - *alice\n          - *bob\n"
+        ),
+    )
+    .unwrap();
 }
 
 /// Decrypt alice's file with one identity file and nothing else, as the proof
@@ -103,6 +121,22 @@ fn opens_with(fixture: &Fixture, identity: &Path, extra: &[(&str, &str)]) -> boo
         command.env(name, value);
     }
     command.output().unwrap().status.success()
+}
+
+/// `safix enroll` with the card's tools pointed at the card stub, as the
+/// harness requires of every enrollment run, and `extra` after them.
+fn enroll(fixture: &Fixture, arguments: &[&str], extra: &[(&str, &str)]) -> harness::Run {
+    let mut environment = fixture.card_env();
+    environment.extend(
+        extra
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), (*value).to_owned())),
+    );
+    let pairs: Vec<(&str, &str)> = environment
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .collect();
+    fixture.run_env(arguments, None, &pairs)
 }
 
 // ── a TPM, through the real plugin ─────────────────────────────────────────
@@ -143,21 +177,21 @@ mod tpm {
 
     #[test]
     fn a_tpm_key_enrolls_through_its_generator_and_opens_the_file_alone() {
-        let mut fixture = Fixture::new();
+        let fixture = Fixture::new();
         fixture.seed_declarations();
         fixture
             .set("alice", "mail-password", "held-before-the-tpm")
             .expect_success("giving alice something to hold");
         declare_tpm(&fixture);
-        let recipient = recipient_of(&generated(&["--generate", "--tpm-recipient"]));
-        assert!(recipient.starts_with("age1tpm1"), "{recipient}");
-        widen_alice(&mut fixture, &recipient);
+        // The key is made by the generator safix runs, so the rule grants it by
+        // the anchor the enrollment's edit gives it rather than by its value.
+        grant_alice(&fixture, "*alice_recovery_0");
         let identity_file = fixture.card_identity_file();
         let keyfile = identity_file.to_string_lossy().into_owned();
 
-        let run = fixture.run_env(
+        let run = enroll(
+            &fixture,
             &["enroll", "alice", "--plugin", "tpm"],
-            None,
             &[SIMULATOR, ("SAFIX_AGE_KEY_FILE", &keyfile)],
         );
         assert_eq!(run.code, Some(0), "{}", run.stderr);
@@ -168,7 +202,8 @@ mod tpm {
             .lines()
             .find(|line| line.starts_with("AGE-PLUGIN-TPM-1"))
             .expect("no identity line was appended");
-        assert!(appended.contains(&format!("# Recipient: {recipient}")));
+        let recipient = recipient_of(&appended);
+        assert!(recipient.starts_with("age1tpm1"), "{recipient}");
         let stdout = String::from_utf8_lossy(&run.stdout);
         assert!(
             !stdout.contains(line) && !run.stderr.contains(line),
@@ -209,7 +244,8 @@ mod tpm {
         let declaration = fixture.declaration_text("alice");
         let keyfile = fixture.card_identity_file().to_string_lossy().into_owned();
 
-        let run = fixture.run_env(
+        let run = enroll(
+            &fixture,
             &[
                 "enroll",
                 "alice",
@@ -218,7 +254,6 @@ mod tpm {
                 "--identity",
                 &identity.to_string_lossy(),
             ],
-            None,
             &[SIMULATOR, ("SAFIX_AGE_KEY_FILE", &keyfile)],
         );
         assert_eq!(run.code, Some(1), "{}", run.stderr);
@@ -302,7 +337,8 @@ fn a_fido2_identity_file_enrolls_and_opens_the_file_through_the_plugin_protocol(
     widen_alice(&mut fixture, &recipient);
     let keyfile = fixture.card_identity_file().to_string_lossy().into_owned();
 
-    let run = fixture.run_env(
+    let run = enroll(
+        &fixture,
         &[
             "enroll",
             "alice",
@@ -313,7 +349,6 @@ fn a_fido2_identity_file_enrolls_and_opens_the_file_through_the_plugin_protocol(
             "--anchor",
             "desk-key",
         ],
-        None,
         &[("PATH", &path), ("SAFIX_AGE_KEY_FILE", &keyfile)],
     );
     assert_eq!(run.code, Some(0), "{}", run.stderr);
@@ -351,7 +386,8 @@ fn a_fido2_key_with_no_identity_file_enrolls_its_default_identity() {
     widen_alice(&mut fixture, &recipient);
     let keyfile = fixture.card_identity_file().to_string_lossy().into_owned();
 
-    let run = fixture.run_env(
+    let run = enroll(
+        &fixture,
         &[
             "enroll",
             "alice",
@@ -360,7 +396,6 @@ fn a_fido2_key_with_no_identity_file_enrolls_its_default_identity() {
             "--recipient",
             &recipient,
         ],
-        None,
         &[("PATH", &path), ("SAFIX_AGE_KEY_FILE", &keyfile)],
     );
     assert_eq!(run.code, Some(0), "{}", run.stderr);
@@ -380,14 +415,22 @@ fn the_card_and_an_undeclared_plugin_are_refused_by_enroll_plugin() {
     let fixture = Fixture::new();
     fixture.seed_declarations();
     let head = fixture.head();
-    let card = fixture.run_env(&["enroll", "alice", "--plugin", "yubikey"], None, &[]);
+    let card = enroll(&fixture, &["enroll", "alice", "--plugin", "yubikey"], &[]);
     assert_eq!(card.code, Some(1));
     card.says("Run safix enroll without --plugin");
-    let undeclared = fixture.run_env(&["enroll", "alice", "--plugin", "fido2-hmac"], None, &[]);
+    let undeclared = enroll(
+        &fixture,
+        &["enroll", "alice", "--plugin", "fido2-hmac"],
+        &[],
+    );
     assert_eq!(undeclared.code, Some(1));
     undeclared.says("[age_plugins.fido2-hmac]");
     fixture.set_age_plugins(&json!({ "fido2-hmac": { "interactive": true, "generate": null } }));
-    let nothing = fixture.run_env(&["enroll", "alice", "--plugin", "fido2-hmac"], None, &[]);
+    let nothing = enroll(
+        &fixture,
+        &["enroll", "alice", "--plugin", "fido2-hmac"],
+        &[],
+    );
     assert_eq!(nothing.code, Some(1));
     nothing.says("has no generator, and no identity was given");
     assert_eq!(fixture.head(), head);
@@ -401,7 +444,7 @@ fn a_raw_age_file_is_written_to_a_tagged_recipient_only_by_an_age_that_does_not_
     fixture.seed_declarations();
     let file = fixture.place_raw_age("alice", "deploy-token");
     let alice = fixture.alice.clone();
-    fixture.set_audience(&file, &["alice"], &[&alice, TAGTEST]);
+    fixture.set_raw_age_audience(&file, &["alice"], &[&alice, TAGTEST]);
 
     let run = fixture.set("alice", "deploy-token", "tagged-canary-7");
     if age_version() < (1, 4) {
@@ -415,7 +458,8 @@ fn a_raw_age_file_is_written_to_a_tagged_recipient_only_by_an_age_that_does_not_
         return;
     }
     run.expect_success("a tagged recipient under age 1.4.0");
-    let header = std::fs::read_to_string(fixture.repo.join(&file)).unwrap();
+    let written = std::fs::read(fixture.repo.join(&file)).unwrap();
+    let header = String::from_utf8_lossy(&written);
     assert!(header.contains("-> p256tagv2"), "{header}");
     assert!(!header.contains("-> p256tag "), "{header}");
     let opened = Command::new("age")
