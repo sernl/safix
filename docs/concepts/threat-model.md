@@ -106,6 +106,32 @@ What remains exposed is stated in [Generators](../guides/generators.md#the-sandb
 
 safix recognises tmpfs and ramfs by the Linux kernel's type numbers, so on macOS every staging root needs `--allow-disk-staging` and is written to disk, where the overwritten file's blocks can outlive it.
 
+## Generator scripts and the terminal
+
+A script generator and its validation fragments run code from the declarations, which may have come with a clone or from a colleague, and from the tools `runtimeInputs` names.
+The sandbox gives that code no terminal.
+Its standard input is empty, and a prompt's answer reaches a script only as a file under `$prompts`.
+Its standard output and standard error are pipes that safix copies to its own, so what a script prints reaches the screen and nothing else of the terminal reaches the script.
+On Linux a script runs in a session of its own with no controlling terminal, so `/dev/tty` does not open, and no descriptor it holds is a terminal.
+On macOS the sandbox profile refuses to open `/dev/tty`, and no descriptor a script holds is a terminal; the script stays in safix's session, because safix starts no new session there, and no macOS run has observed this yet.
+So a script cannot read what you type, cannot change the terminal's settings, and cannot push input into it.
+What a script prints reaches your screen as printed, escape sequences included, so a script can print a line that imitates a question.
+safix asks nothing while a script runs, so nothing typed then answers anything.
+
+The onboarding and enroll hooks, the command `safix run` starts, the editor `safix edit` opens and `sops` keep your terminal, because each is yours to interact with and none runs in the sandbox.
+
+### The exposure in 0.6.1 and earlier
+
+Up to 0.6.1 a script ran with safix's terminal as its standard output and standard error, in safix's session.
+On Linux it could read what was typed at the terminal while it ran, through `/dev/tty` or its standard error, including keys typed ahead of a later prompt.
+On macOS the profile already refused to open `/dev/tty`, but the standard error a script inherited was the terminal, and no macOS run has established whether the profile let a script read it or change the terminal's settings through it.
+On Linux a script could also write to the terminal through `/dev/tty`, change the terminal's settings, and print a question of its own and read the answer.
+On a kernel older than Linux 6.2, or a later one whose `dev.tty.legacy_tiocsti` setting is 1, it could also push input into the terminal, for the shell to run after safix exited.
+safix discards pending input before each of its own prompts, so the answer to a safix prompt was typed after any earlier script had ended and was out of that script's reach.
+Before 0.3.0 scripts ran with no sandbox at all and had the same access.
+
+If you ran generators whose declarations or `runtimeInputs` you did not trust under one of those versions, treat what you typed while their scripts ran as read, and change any passphrase or PIN among it.
+
 ## A child process under `safix run`
 
 `run` puts each selected value in the environment of the command it starts, for that command's lifetime.
