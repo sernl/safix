@@ -70,13 +70,6 @@ One-way modes are directions and not priorities: `safix-to-<target>` never moves
 A two-way mapping follows the one side that moved.
 Two movers with different bytes are a conflict for the whole entry, reported per mapping and never resolved by order, clock or target.
 
-## Mirrors
-
-A mirror is expanded at evaluation, in nix, into ordinary mappings of each target it names.
-So two mirror legs, or a mirror and a hand-written mapping, writing one address are refused by the target's own two-mappings-one-address rule, a pull into a generated entry by its own two-producers rule, and so on.
-Selection is by `users` (a list, empty meaning every declared user), `group` (a declared group whose user members are taken) and `names` (glob patterns with `*` and `?`).
-Entries carry no tags in safix's declarations, so selection by tag is not offered.
-
 ## The audit table
 
 `safix audit` with no target, or with a store target, adds a table of every safix entry that more than one selected mapping names, built from phase 1 of the engine with nothing written.

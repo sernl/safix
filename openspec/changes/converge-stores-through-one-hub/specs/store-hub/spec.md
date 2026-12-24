@@ -53,22 +53,6 @@ With movers holding different values, nothing SHALL be written for the entry and
 - **WHEN** one mapping of an entry cannot be read and another mapping's store moved
 - **THEN** safix is not written for that entry and the mappings that would have taken the moved value are reported as not judged, naming the unread mapping
 
-### Requirement: A mirror declares many mappings at once
-
-`flake.safix.mirrors.<name>` SHALL select declared entries by user, by declared group and by name pattern, and SHALL expand at evaluation into one mapping per selected entry for each target the mirror names, named `<name>.<user>.<entry>`, with `{user}` and `{name}` replaced in each address template.
-Every refusal a hand-written mapping of that target meets SHALL apply to each expanded mapping.
-
-#### Scenario: A mirror between two stores
-
-- **WHEN** a mirror selects alice's entries matching `grafana-*` and names KeePassXC under `{user}/{name}` and Bitwarden in folder `safix` under `{name}`, both two-way
-- **THEN** evaluation yields one KeePassXC mapping and one Bitwarden mapping for each matching entry
-- **AND** `safix sync` converges each entry across both stores as one group
-
-#### Scenario: A mirror colliding with a hand-written mapping is refused
-
-- **WHEN** a mirror's address template yields an address a hand-written mapping of the same target already names
-- **THEN** evaluation refuses, naming both mappings and the address
-
 ### Requirement: audit reports every multiply-mapped entry in one table
 
 `safix audit` SHALL report, beside the per-target findings, one row for each safix entry that more than one selected mapping names, with one cell per mapping saying whether that store agrees with safix, differs, holds nothing, or could not be read, and SHALL write nothing.
