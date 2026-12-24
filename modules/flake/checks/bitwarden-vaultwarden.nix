@@ -68,9 +68,12 @@
             environment.systemPackages = [ walk ];
           };
           testScript = ''
-            start_all()
+            # One machine after the other: booted together on a loaded builder,
+            # neither offers its shell within the driver's deadline.
+            server.start()
             server.wait_for_unit("vaultwarden.service")
             server.wait_for_open_port(8000)
+            client.start()
             client.wait_for_unit("multi-user.target")
             print(client.succeed("su - alice -c '${lib.getExe walk} http://server:8000' 2>&1"))
           '';
