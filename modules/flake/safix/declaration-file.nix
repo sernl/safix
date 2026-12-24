@@ -729,7 +729,10 @@ let
           let
             p = string file at "needed_for" v;
           in
-          if builtins.elem p phases then p else invalid file at "`needed_for` is not services, users, activation or initrd"
+          if builtins.elem p phases then
+            p
+          else
+            invalid file at "`needed_for` is not services, users, activation or initrd"
         );
         delivery = optional d "delivery" (
           v:

@@ -675,13 +675,13 @@ impl CopyRecord {
     fn read(mount_point: &Path) -> Result<Self> {
         let path = mount_point.join(COPY_RECORD);
         let paths = match std::fs::read(&path) {
-            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|cause| {
-                Error::DocumentOperation {
+            Ok(bytes) => {
+                serde_json::from_slice(&bytes).map_err(|cause| Error::DocumentOperation {
                     operation: "read the record of placed copies",
                     path: path.display().to_string(),
                     cause: cause.to_string(),
-                }
-            })?,
+                })?
+            }
             Err(cause) if cause.kind() == io::ErrorKind::NotFound => BTreeSet::new(),
             Err(cause) => {
                 return Err(Error::FileUnreadable {
@@ -783,7 +783,9 @@ fn refuse_copy_destinations<'a>(
             .ancestors()
             .find(|ancestor| ancestor.exists())
             .ok_or_else(|| layout_error("installation path has no existing ancestor"))?;
-        if let Some(filesystem) = copy_filesystem_refusal(manifest.user_mode, existing, mount_point)? {
+        if let Some(filesystem) =
+            copy_filesystem_refusal(manifest.user_mode, existing, mount_point)?
+        {
             return Err(Error::InstallCopyDestinationUnsafe {
                 name: entry.name.clone(),
                 path: entry.path.clone(),
@@ -847,11 +849,9 @@ fn copy_filesystem_refusal(
         cause: io::Error::from(cause),
     })?;
     let filesystem: Vec<u8> = c_bytes(&answer.f_fstypename).collect();
-    Ok(
-        (filesystem.as_slice() != DARWIN_STORE_FILESYSTEM
-            || answer.f_flags & DARWIN_IGNORE_OWNERSHIP != 0)
-            .then(|| String::from_utf8_lossy(&filesystem).into_owned()),
-    )
+    Ok((filesystem.as_slice() != DARWIN_STORE_FILESYSTEM
+        || answer.f_flags & DARWIN_IGNORE_OWNERSHIP != 0)
+        .then(|| String::from_utf8_lossy(&filesystem).into_owned()))
 }
 
 /// The platforms with no store refuse every copy outside one.
@@ -861,7 +861,9 @@ fn copy_filesystem_refusal(
     _directory: &Path,
     _mount_point: &Path,
 ) -> Result<Option<String>> {
-    Ok(Some("a filesystem this platform cannot classify".to_owned()))
+    Ok(Some(
+        "a filesystem this platform cannot classify".to_owned(),
+    ))
 }
 
 /// Whether a mount may hold a copy: the store's own test at system scope,
@@ -3889,7 +3891,9 @@ mod tests {
 
     /// A mount table line of the documented shape, for the filesystem tests.
     fn mount_line(id: u32, point: &str, filesystem: &str, options: &str) -> String {
-        format!("{id} 1 0:{id} / {point} rw,relatime shared:{id} - {filesystem} {filesystem} {options}")
+        format!(
+            "{id} 1 0:{id} / {point} rw,relatime shared:{id} - {filesystem} {filesystem} {options}"
+        )
     }
 
     #[test]
@@ -3975,7 +3979,11 @@ mod tests {
     fn a_copy_elsewhere_in_the_store_is_refused() {
         let refusal = layout_refusal(|json| {
             set(json, "/secrets/0/delivery", serde_json::json!("copy"));
-            set(json, "/secrets/0/path", serde_json::json!("/run/safix.d/1/alice-alone"));
+            set(
+                json,
+                "/secrets/0/path",
+                serde_json::json!("/run/safix.d/1/alice-alone"),
+            );
         });
         assert!(
             refusal.contains("output path collides with another location inside the secret stores"),
@@ -3990,7 +3998,10 @@ mod tests {
             set(&mut early, "/name", serde_json::json!("early"));
             set(&mut early, "/path", serde_json::json!("/run/safix/early"));
             set(&mut early, "/neededFor", serde_json::json!("activation"));
-            set(json, "/secrets/1", early);
+            json.pointer_mut("/secrets")
+                .and_then(serde_json::Value::as_array_mut)
+                .expect("the fixture has a secrets list")
+                .push(early);
         });
         assert!(
             refusal.contains("outputs of different phases require separate installation manifests"),
@@ -4018,10 +4029,16 @@ mod tests {
     fn a_user_installation_refuses_a_phase_before_services() {
         let refusal = layout_refusal(|json| {
             set(json, "/userMode", serde_json::json!(true));
-            set(json, "/secrets/0/neededFor", serde_json::json!("activation"));
+            set(
+                json,
+                "/secrets/0/neededFor",
+                serde_json::json!("activation"),
+            );
         });
         assert!(
-            refusal.contains("user installations cannot override ownership or request a phase before services"),
+            refusal.contains(
+                "user installations cannot override ownership or request a phase before services"
+            ),
             "{refusal}"
         );
     }
@@ -4029,7 +4046,11 @@ mod tests {
     #[test]
     fn an_ssh_key_command_named_by_a_relative_program_is_refused() {
         let refusal = layout_refusal(|json| {
-            set(json, "/ageSshKeyCommand", serde_json::json!(["cat", "/etc/ssh/key"]));
+            set(
+                json,
+                "/ageSshKeyCommand",
+                serde_json::json!(["cat", "/etc/ssh/key"]),
+            );
         });
         assert!(refusal.contains("absolute path"), "{refusal}");
     }
@@ -4056,10 +4077,8 @@ mod tests {
 
     #[test]
     fn the_copy_record_lists_what_was_placed_and_retires_what_is_gone() {
-        let directory = std::env::temp_dir().join(format!(
-            "safix-copy-record-{}",
-            std::process::id()
-        ));
+        let directory =
+            std::env::temp_dir().join(format!("safix-copy-record-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&directory);
         std::fs::create_dir_all(&directory).expect("the fixture directory is made");
         let kept = directory.join("kept");
@@ -4074,7 +4093,11 @@ mod tests {
 
         let record = CopyRecord::read(&directory).expect("an absent record reads as empty");
         record
-            .write(&[&kept, &retired, &replaced, &foreign].map(|path| as_string(path)).into())
+            .write(
+                &[&kept, &retired, &replaced, &foreign]
+                    .map(|path| as_string(path))
+                    .into(),
+            )
             .expect("the record is written");
         let record = CopyRecord::read(&directory).expect("the record reads");
         assert!(record.placed(&retired));
@@ -4086,13 +4109,19 @@ mod tests {
 
         assert!(kept.is_file(), "a copy still installed stays");
         assert!(!retired.exists(), "a copy no longer installed is removed");
-        assert!(replaced.is_file(), "a path another entry now owns is left to it");
+        assert!(
+            replaced.is_file(),
+            "a path another entry now owns is left to it"
+        );
         assert!(
             std::fs::symlink_metadata(&foreign).is_ok_and(|found| found.is_symlink()),
             "what is no longer a regular file is not the copy, and is left"
         );
         let after = CopyRecord::read(&directory).expect("the record reads");
-        assert_eq!(after.paths, copies, "the record lists only what is installed");
+        assert_eq!(
+            after.paths, copies,
+            "the record lists only what is installed"
+        );
         std::fs::remove_dir_all(&directory).expect("the fixture is removed");
     }
 }

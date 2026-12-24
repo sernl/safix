@@ -115,16 +115,18 @@ in
                   validate = true;
                 };
               };
-              system.activationScripts.safixActivationProbe = lib.stringAfter [ "safixInstallActivationSecrets" ] ''
-                {
-                  if [ "$(cat /run/safix-for-activation/activation-token)" = activation-value ]; then
-                    echo match
-                  else
-                    echo mismatch
-                  fi
-                  stat -L -c %a:%u /run/safix-for-activation/activation-token
-                } > /run/safix-activation-probe 2>&1 || true
-              '';
+              system.activationScripts.safixActivationProbe =
+                lib.stringAfter [ "safixInstallActivationSecrets" ]
+                  ''
+                    {
+                      if [ "$(cat /run/safix-for-activation/activation-token)" = activation-value ]; then
+                        echo match
+                      else
+                        echo mismatch
+                      fi
+                      stat -L -c %a:%u /run/safix-for-activation/activation-token
+                    } > /run/safix-activation-probe 2>&1 || true
+                  '';
 
               specialisation.withoutCopy.configuration.safix.lib = lib.mkForce (projection activationToken);
               specialisation.initrd.configuration = {
@@ -227,9 +229,11 @@ in
                 system.activation.scripts.safixFixtureIdentity = lib.stringAfter [ "specialfs" ] ''
                   install -m 0400 ${fixture}/identity.txt /run/safix-fixture-identity
                 '';
-                system.activation.scripts.safixActivationProbe = lib.stringAfter [ "safixInstallActivationSecrets" ] ''
-                  cat /run/safix-for-activation/activation-token > /run/safix-activation-probe || true
-                '';
+                system.activation.scripts.safixActivationProbe =
+                  lib.stringAfter [ "safixInstallActivationSecrets" ]
+                    ''
+                      cat /run/safix-for-activation/activation-token > /run/safix-activation-probe || true
+                    '';
               };
             testScript = ''
               machine.start()
