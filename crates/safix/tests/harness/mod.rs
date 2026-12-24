@@ -2009,8 +2009,8 @@ impl Fixture {
         id: &str,
         mode: &str,
         safix: (&str, &str),
-        store: serde_json::Value,
-        fields: serde_json::Value,
+        store: &serde_json::Value,
+        fields: &serde_json::Value,
     ) {
         let (user, name) = safix;
         let declared = self.stores.as_object_mut().unwrap();
@@ -4039,17 +4039,13 @@ fn refuse_a_real_database(fixture: &Fixture, arguments: &[&str], extra: &[(&str,
     // A run narrowed to another target never opens a database, real or fixture,
     // so it is exempt the way `sync clan` always was. The bare form still
     // reaches keepassxc and is still guarded.
-    let touches_keepassxc = match arguments.first() {
-        Some(&("sync" | "audit")) => {
-            !matches!(
-                arguments.get(1),
-                Some(&("clan" | "pass" | "bitwarden" | "1password"))
-            ) && !arguments
-                .get(1)
-                .is_some_and(|word| safix_core::target_report::StoreTarget::of(word).is_some())
-        }
-        _ => false,
-    } && !arguments.contains(&"-h")
+    let another_target = arguments.get(1).is_some_and(|word| {
+        matches!(*word, "clan" | "pass" | "bitwarden" | "1password")
+            || safix_core::target_report::StoreTarget::of(word).is_some()
+    });
+    let touches_keepassxc = matches!(arguments.first(), Some(&("sync" | "audit")))
+        && !another_target
+        && !arguments.contains(&"-h")
         && !arguments.contains(&"--help");
     if !touches_keepassxc {
         return;

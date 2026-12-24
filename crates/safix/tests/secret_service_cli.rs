@@ -272,8 +272,8 @@ fn declared(mode: &str, name: &str, attributes: serde_json::Value) -> Fixture {
         "item",
         mode,
         ("alice", name),
-        json!({ "attributes": attributes, "label": null }),
-        json!({}),
+        &json!({ "attributes": attributes, "label": null }),
+        &json!({}),
     );
     fixture
 }

@@ -135,8 +135,8 @@ fn declared() -> Fixture {
             id,
             mode,
             ("alice", name),
-            json!({ "attributes": { "service": service, "account": "alice" }, "label": label }),
-            json!({}),
+            &json!({ "attributes": { "service": service, "account": "alice" }, "label": label }),
+            &json!({}),
         );
     }
     fixture
@@ -488,8 +488,8 @@ fn a_declared_field_is_refused_at_run_time() {
         "push",
         "safix-to-secret-service",
         ("alice", "push-me"),
-        json!({ "attributes": { "service": "grafana" }, "label": null }),
-        json!({ "username": "alice@example.com" }),
+        &json!({ "attributes": { "service": "grafana" }, "label": null }),
+        &json!({ "username": "alice@example.com" }),
     );
     let spool = fixture.secret_service_spool();
     let extra = fixture.secret_service_env();

@@ -342,10 +342,7 @@ impl<'a> Selection<'a> {
                 .iter()
                 .filter(|store| wants(Target::Store(**store)))
                 .map(|store| {
-                    let declared = workspace
-                        .stores()?
-                        .get(store.word())
-                        .unwrap_or(&UNDECLARED);
+                    let declared = workspace.stores()?.get(store.word()).unwrap_or(&UNDECLARED);
                     let chosen =
                         target_report::selected(*store, declared, names(Target::Store(*store)))?;
                     Ok((*store, declared, chosen))
@@ -794,26 +791,53 @@ pub fn run(
                 account: declared.account.clone(),
                 lingering: survey.onepassword.1.clone(),
             });
-    let bitwarden = selection
+    let bitwarden = bitwarden_report(&selection, &opened, &survey, &mut next);
+    let stores = registered(&selection, &opened, &survey, &mut next);
+    opened.close();
+
+    Ok(Runs {
+        keepassxc,
+        pass,
+        bitwarden,
+        onepassword,
+        stores,
+    })
+}
+
+/// The bitwarden target's report, taking each mapping's outcome off `next`.
+fn bitwarden_report(
+    selection: &Selection<'_>,
+    opened: &Opened<'_>,
+    survey: &Survey,
+    next: &mut impl FnMut() -> Outcome,
+) -> Option<bitwarden::Report> {
+    selection
         .bitwarden
         .as_ref()
         .map(|(declared, chosen)| bitwarden::Report {
-            converged: lines(
-                opened.vault.is_some(),
-                chosen,
-                &mut next,
-                |mapping, outcome| bitwarden::Converged {
+            converged: lines(opened.vault.is_some(), chosen, next, |mapping, outcome| {
+                bitwarden::Converged {
                     mapping: mapping.id.clone(),
                     mode: mapping.mode,
                     safix: format!("{}.{}", mapping.safix.user, mapping.safix.name),
                     address: declared.address_of(mapping),
                     outcome,
-                },
-            ),
+                }
+            }),
             server: survey.bitwarden.0.clone(),
             lingering: survey.bitwarden.1.clone(),
-        });
-    let stores = selection
+        })
+}
+
+/// The report of every target registered through [`crate::target_report`],
+/// taking each mapping's outcome off `next` in the same order.
+fn registered(
+    selection: &Selection<'_>,
+    opened: &Opened<'_>,
+    survey: &Survey,
+    next: &mut impl FnMut() -> Outcome,
+) -> Vec<target_report::Report> {
+    selection
         .stores
         .iter()
         .zip(&opened.stores)
@@ -826,7 +850,7 @@ pub fn run(
             target_report::Report {
                 target: store.word(),
                 location: location.clone(),
-                converged: lines(slot.is_some(), chosen, &mut next, |mapping, outcome| {
+                converged: lines(slot.is_some(), chosen, next, |mapping, outcome| {
                     target_report::Converged {
                         mapping: mapping.id.clone(),
                         mode: store.mode(&mapping.mode),
@@ -838,16 +862,7 @@ pub fn run(
                 lingering: lingering.clone(),
             }
         })
-        .collect();
-    opened.close();
-
-    Ok(Runs {
-        keepassxc,
-        pass,
-        bitwarden,
-        onepassword,
-        stores,
-    })
+        .collect()
 }
 
 /// The mappings one run acts on, refusing before any of them is touched.
