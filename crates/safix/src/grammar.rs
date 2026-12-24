@@ -185,6 +185,8 @@ pub(crate) const KIND_AGE: Flag = Flag::valued("--kind", Kind::Words(&["age"]));
 pub(crate) const KIND_PGP: Flag = Flag::valued("--kind", Kind::Words(&["pgp"]));
 /// `--hybrid`.
 pub(crate) const HYBRID: Flag = Flag::switch("--hybrid");
+/// `--classic`.
+pub(crate) const CLASSIC: Flag = Flag::switch("--classic");
 /// `--uid <identity>`.
 pub(crate) const UID: Flag = Flag::valued("--uid", Kind::Free);
 /// `--expires <duration>`.
@@ -315,10 +317,10 @@ const USER_ENTRY: &[Kind] = &[Kind::UserOrEntry, Kind::Entry];
 pub(crate) const INIT: Grammar = Grammar {
     name: "init",
     form: "init [--from <dotenv>] [--user <name>] [--recipient <public-key>] \
-           [--project <name>] [--hybrid] [--yes]",
+           [--project <name>] [--hybrid|--classic] [--yes]",
     summary: "declare a project in safix.toml",
     forms: &[form(
-        &[FROM, USER, ONE_RECIPIENT, PROJECT, HYBRID, YES],
+        &[FROM, USER, ONE_RECIPIENT, PROJECT, HYBRID, CLASSIC, YES],
         &[],
     )],
 };
@@ -494,12 +496,12 @@ pub(crate) const SYNC: Grammar = Grammar {
 /// `safix keygen`.
 pub(crate) const KEYGEN: Grammar = Grammar {
     name: "keygen",
-    form: "keygen [--for-someone-else] [<user>] | keygen --show | keygen --kind age [--hybrid] | keygen --kind pgp --uid <identity> [--expires <2y>]",
+    form: "keygen [--for-someone-else] [--hybrid|--classic] [<user>] | keygen --show | keygen --kind age [--hybrid|--classic] | keygen --kind pgp --uid <identity> [--expires <2y>]",
     summary: "create a protected local identity",
     forms: &[
-        leading(&[FOR_SOMEONE_ELSE], &[Kind::User]),
+        leading(&[FOR_SOMEONE_ELSE, HYBRID, CLASSIC], &[Kind::User]),
         leading(&[SHOW], &[]),
-        leading(&[KIND_AGE, HYBRID], &[]),
+        leading(&[KIND_AGE, HYBRID, CLASSIC], &[]),
         leading(&[KIND_PGP, UID, EXPIRES], &[]),
     ],
 };

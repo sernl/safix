@@ -20,9 +20,9 @@ A person no organization manages is scaffolded by whoever can commit.
 ## keygen
 
 ```text
-safix keygen [--for-someone-else] [<user>]
+safix keygen [--for-someone-else] [--hybrid|--classic] [<user>]
 safix keygen --show
-safix keygen --kind age [--hybrid]
+safix keygen --kind age [--hybrid|--classic]
 safix keygen --kind pgp --uid <identity> [--expires <2y>]
 ```
 
@@ -30,17 +30,20 @@ Mints an age identity with `age-keygen` and appends it to the managed identity f
 The private half is never printed.
 It appends and never truncates: sops tries every identity in the file, so a second identity beside a first works, and overwriting would lose the key to everything the first opens.
 The identity is in that file unencrypted, protected by its mode `0600`.
+A file you have encrypted with `age -p` yourself is read at a terminal, but nothing is appended to it; see [Passphrase-encrypted identity files](../environment.md#passphrase-encrypted-identity-files).
 
 Run it on your own machine, as yourself.
 Minting another person's identity means holding their private key, so it takes `--for-someone-else`.
 An existing SSH key works instead: `ssh-to-age < ~/.ssh/id_ed25519.pub` prints its age recipient, and `safix.identity.sshKeyPaths` names the private half.
 
 The `--kind` forms need no repository.
-`--kind age --hybrid` mints a hybrid X25519 and ML-KEM-768 identity with `age-keygen -pq=true`, whose recipient is `age1pq1` followed by 1952 characters.
+An age identity is hybrid by default: X25519 combined with ML-KEM-768, minted with `age-keygen -pq=true`, whose recipient is `age1pq1` followed by 1952 characters.
+`--classic` mints a classic X25519 identity with `-pq=false` instead, whose recipient is `age1` followed by 58 characters; `--hybrid` names the default.
 Each hybrid recipient adds about 4.8 KB of metadata to every sops file wrapped to it, against about 0.57 KB for an X25519 one (measured with sops 3.13.3: one key's `sops.age` list is 4,814 bytes for a hybrid recipient and 570 bytes for an X25519 one), and every reader of such a file needs sops 3.12.0 or later, or age 1.3.0 or later.
-`keygen` runs the `age-keygen` that `SAFIX_AGE_KEYGEN` names, or the first on `PATH`, and asks it for the kind by name: `-pq=false` for a classic X25519 identity, the kind every age mint is without `--hybrid`, and `-pq=true` with it.
+A native-age file cannot be encrypted to hybrid and classic recipients at once, so a person who shares one with a machine or holds a hardware recovery key needs `--classic`; see [Hybrid post-quantum recipients](../../concepts/custody.md#hybrid-post-quantum-recipients).
+`keygen` runs the `age-keygen` that `SAFIX_AGE_KEYGEN` names, or the first on `PATH`, and asks it for the kind by name: `-pq=true` for a hybrid identity and `-pq=false` with `--classic`.
 Asking by name matters because the unflagged default differs between versions: age 1.3 mints a classic identity and age 1.4 a hybrid one.
-The recipient minted is read back before anything is appended, and an identity of the other kind is refused with `safix::keygen_kind_mismatch`, naming both kinds, so an `age-keygen` older than 1.3.0, which has no `-pq` and mints classic identities alone, cannot satisfy `--hybrid`.
+The recipient minted is read back before anything is appended, and an identity of the other kind is refused with `safix::keygen_kind_mismatch`, naming both kinds, so an `age-keygen` older than 1.3.0, which has no `-pq` and mints classic identities alone, can mint only with `--classic`.
 The Nix-wrapped `safix` sets `SAFIX_AGE_KEYGEN` to the `age-keygen` of the age it was built with.
 
 `--kind pgp` makes an expiring Ed25519 certification primary key and a Curve25519 encryption subkey in the protected keyring, `SAFIX_GNUPGHOME` or `$XDG_DATA_HOME/safix/gnupg`, and pinentry asks for the passphrase.
@@ -59,7 +62,8 @@ clan's age backend reads `AGE_KEYFILE` instead; see [Which identity decrypts](..
 --for-someone-else   mint an identity for a person who is not you
 --show               print the recipient of the identity already minted here
 --kind age|pgp       which key profile to mint, with no repository
---hybrid             after --kind age, mint a hybrid post-quantum identity
+--hybrid             mint a hybrid post-quantum identity, the default
+--classic            mint a classic X25519 identity instead
 --uid <identity>     the GnuPG user id; required by --kind pgp
 --expires <2y>       the GnuPG primary key's expiry
 ```
@@ -81,8 +85,9 @@ The identity appended to the managed age file, or the keys written into the mana
 | `safix::keygen_no_identity_yet` | `--show` found no identity minted here |
 | `safix::keygen_failed`, `safix::keygen_no_public_key` | `age-keygen` failed or printed no recipient; nothing was appended |
 | `safix::keygen_kind_mismatch` | `age-keygen` minted a classic identity where a hybrid one was asked for, or the reverse; nothing was appended |
+| `safix::identity_file_encrypted` | The identity file is encrypted with a passphrase; nothing was minted or appended |
 | `safix::key_management` | A precondition of key custody failed, such as an unsafe path or mode |
-| `safix::usage` | `--hybrid` anywhere but after `--kind age` |
+| `safix::usage` | `--hybrid` or `--classic` with `--show` or `--kind pgp`, or both at once |
 
 ## identity
 

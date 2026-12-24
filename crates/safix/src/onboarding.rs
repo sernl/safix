@@ -27,11 +27,16 @@ pub(crate) fn init_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     const FORM: &str = grammar::INIT.form;
     let mut request = init::Request::default();
     let mut rest = arguments;
+    let mut kind_named = false;
     while let Some((first, tail)) = rest.split_first() {
         let word = first.as_str();
         rest = tail;
-        if word == grammar::HYBRID.spelling {
-            request.hybrid = true;
+        if word == grammar::HYBRID.spelling || word == grammar::CLASSIC.spelling {
+            if kind_named {
+                return Err(Refusal::Usage { form: FORM });
+            }
+            kind_named = true;
+            request.classic = word == grammar::CLASSIC.spelling;
             continue;
         }
         if word == grammar::YES.spelling {

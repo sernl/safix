@@ -281,8 +281,11 @@
                 lib = config.flake.safix.lib;
                 user = "alice";
                 hostname = "workstation";
+                # Classic by declaration, so this check keeps holding the request
+                # by name against an age-keygen whose default is hybrid.
                 identity = {
                   generateKey = true;
+                  generateKeyKind = "classic";
                   keyFile = generatedKeyFile;
                 };
                 installer = {
