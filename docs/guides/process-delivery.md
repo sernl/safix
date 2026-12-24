@@ -83,7 +83,7 @@ A value split across two of the command's writes is still masked.
 
 To mask without the flag, declare it: `redact = true` on a scope masks every run of that scope, and `redact = true` on an entry masks that entry whenever it is decrypted for a run.
 `redact = false` on an entry keeps it visible even when its scope or `--redact` asks for masking, and `--no-redact` turns masking off for one run.
-Under a flake, the entry option `redact = true` or `false`, for example `flake.safix.users.alice.private.db-password.redact = true;`, does the same for one holder's entry.
+Under a flake the same declarations live in `flake.safix.delivery`: `flake.safix.delivery.entries.db-password.redact = true;` on an entry, and `flake.safix.delivery.scopes.server = { secrets = [ "DATABASE_URL" "STRIPE_KEY" ]; redact = true; };` for a scope.
 
 ```toml
 [scopes.server]

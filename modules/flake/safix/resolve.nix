@@ -938,7 +938,6 @@ let
           neededForUsers = entry.neededForUsers or false;
           restartUnits = entry.restartUnits or [ ];
           reloadUnits = entry.reloadUnits or [ ];
-          redact = entry.redact or null;
           key =
             if r.namingKey != null && logicalKey != "" then
               opaqueKeyOf r.namingKey (relativeTo r.storage.encrypted logicalFile) logicalKey

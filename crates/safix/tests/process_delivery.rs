@@ -1061,26 +1061,63 @@ fn set_missing_without_a_terminal_is_refused_before_anything_is_read() {
     assert_eq!(refused.refusal_code(), "missing_needs_terminal");
 }
 
-/// A nix entry's `redact` reaches its placement; `true` masks without the
-/// flag, and `false` keeps the value visible under it.
-// Drill: leaving the uncovered placement's `redact` at `None` in `deliverable_in`
-// turns this test red on the first run.
+/// The contract `flake.safix.delivery` projects for one stored entry of
+/// alice's, with no project, as a flake without a declaration file has.
+fn flake_delivery_contract(redact: Option<bool>, redacted_scope: bool) -> serde_json::Value {
+    serde_json::json!({
+        "project": null,
+        "profiles": { "default": { "mail-password": {
+            "placement": "mail-password",
+            "holders": ["alice"],
+            "variable": "MAIL_SECRET",
+            "description": "Mail account password",
+            "required": true,
+            "presence": { "atLeastOne": [], "exactlyOne": [] },
+            "default": null,
+            "type": null,
+            "generate": null,
+            "asPath": false,
+            "redact": redact,
+            "composed": null,
+            "encoding": null,
+            "extract": null,
+        } } },
+        "scopes": { "mail": ["mail-password"] },
+        "redactedScopes": if redacted_scope { vec!["mail"] } else { Vec::new() },
+    })
+}
+
+/// A flake's delivery declarations reach `run`: the declared variable, an
+/// entry's `redact` either way, and a scope declared `redact`.
+// Drill: reading the flake's contract as empty (the stub's default) turns
+// this test red on the first run, where `MAIL_SECRET` is unset.
 #[test]
-fn a_nix_entry_declared_redact_is_masked_and_one_declared_false_is_not() {
+fn a_flakes_delivery_declarations_reach_run() {
     let mut fixture = Fixture::new();
     fixture.make_sops_file(harness::ALICE_FILE, &["mail-password"]);
     fixture
         .set("alice", "mail-password", "nix-entry-canary-5")
         .expect_success("set");
-    let script = "printf '%s\\n' \"$MAIL_PASSWORD\"";
-    fixture.declare_redact("alice", "mail-password", true);
+    let script = "printf '%s\\n' \"$MAIL_SECRET\"";
+    let stdout = |output: &Run| String::from_utf8_lossy(&output.stdout).into_owned();
+
+    fixture.declare_contract(&flake_delivery_contract(Some(true), false));
     let masked = fixture
         .run(&["run", "--only", "mail-password", "--", "sh", "-c", script])
-        .expect_success("a declared entry");
-    assert_eq!(String::from_utf8_lossy(&masked.stdout), "[REDACTED]\n");
-    fixture.declare_redact("alice", "mail-password", false);
+        .expect_success("an entry declared redact");
+    assert_eq!(stdout(&masked), "[REDACTED]\n");
+
+    fixture.declare_contract(&flake_delivery_contract(Some(false), true));
     let shown = fixture
-        .run(&["run", "--redact", "--only", "mail-password", "--", "sh", "-c", script])
+        .run(&[
+            "run", "--redact", "--scope", "mail", "--", "sh", "-c", script,
+        ])
         .expect_success("an entry declared visible");
-    assert_eq!(String::from_utf8_lossy(&shown.stdout), "nix-entry-canary-5\n");
+    assert_eq!(stdout(&shown), "nix-entry-canary-5\n");
+
+    fixture.declare_contract(&flake_delivery_contract(None, true));
+    let scoped = fixture
+        .run(&["run", "--scope", "mail", "--", "sh", "-c", script])
+        .expect_success("a scope declared redact");
+    assert_eq!(stdout(&scoped), "[REDACTED]\n");
 }

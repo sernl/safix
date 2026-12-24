@@ -503,9 +503,22 @@ in
     policyText = policy.render policyRegistry;
     policyPlan = policy.plan registry;
 
-    # What each declaration of `flake.safix.declarationFile` promises its
-    # consumer, per profile; empty without one.
-    contract = if declared then declarationFile.contract else declarationFileLib.emptyContract;
+    # What each declaration promises its consumer, per profile: the
+    # declaration file's when one is set, `flake.safix.delivery`'s otherwise,
+    # and empty when neither declares anything.
+    contract =
+      if declared then
+        if cfg.delivery.entries != { } || cfg.delivery.scopes != { } then
+          throw "safix delivery: a declaration file declares delivery in its own [profiles] and [scopes]; declare it there rather than in flake.safix.delivery"
+        else
+          declarationFile.contract
+      else
+        declarationFileLib.moduleContract {
+          inherit (cfg) delivery;
+          holders = lib.zipAttrsWith (_: sortNames) (
+            lib.mapAttrsToList (user: lib.mapAttrs (_: _: user)) config.flake.safix.lib.placements
+          );
+        };
 
     # How strictly the repository asks for a reason before a value is
     # revealed; the runtime takes the stricter of this and the user's own.

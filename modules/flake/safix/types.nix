@@ -488,18 +488,6 @@ let
         default = [ ];
         description = "Units to restart when the installed value changes.";
       };
-      redact = lib.mkOption {
-        type = lib.types.nullOr lib.types.bool;
-        default = null;
-        description = ''
-          Whether `safix run` masks this value in the command's standard output
-          and standard error. true masks it in every run that decrypts it for
-          this holder, as `--redact` does; false never masks it, even under
-          `--redact`; null follows the flag. Masking is a filter over those two
-          streams and not containment: the command can still send the value
-          anywhere else, and a value shorter than 6 bytes is never masked.
-        '';
-      };
       reloadUnits = lib.mkOption {
         type = lib.types.listOf lib.types.str;
         default = [ ];

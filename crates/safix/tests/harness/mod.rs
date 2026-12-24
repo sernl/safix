@@ -790,11 +790,10 @@ impl Fixture {
         self.write_fixtures();
     }
 
-    /// Declare `redact` on one user's held name, as a nix entry's `redact`
-    /// reaches its placement.
-    pub fn declare_redact(&mut self, user: &str, name: &str, redact: bool) {
-        self.placements[user][name]["redact"] = json!(redact);
-        self.write_fixtures();
+    /// Declare the contract the flake's `flake.safix.lib.contract` evaluates
+    /// to, as `flake.safix.delivery` projects it.
+    pub fn declare_contract(&mut self, contract: &Value) {
+        write_json(&self.work.join("contract.json"), contract);
     }
 
     /// The plaintext a public output holds, read straight off the repository.
@@ -3078,6 +3077,10 @@ impl Fixture {
     }
 
     fn environment(&self, command: &mut Command, reporter: Reporter) {
+        let contract = self.work.join("contract.json");
+        if contract.exists() {
+            command.env("SAFIX_FIXTURE_CONTRACT", contract);
+        }
         command
             .current_dir(&self.repo)
             .env("HOME", &self.work)

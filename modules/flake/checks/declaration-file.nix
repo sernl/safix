@@ -69,6 +69,7 @@
         typed-profile = "typed-profile";
         guide-password = "guide-password";
         guide-keypairs = "guide-keypairs";
+        delivery = "delivery";
       };
 
       refused = builtins.attrNames (builtins.readDir (fixtures + "/refused"));
@@ -162,6 +163,150 @@
       notRefusedByNix = lib.filter (name: !(rustOnly name) && !(nixRefuses name)) refused;
 
       dump = "${config.checks.safix-integration}/libexec/safix-projection-dump";
+
+      # ── the nix form's delivery declarations ──
+      #
+      # `fixtures/delivery/module.nix` declares in `flake.safix.delivery` what
+      # `fixtures/delivery/safix.toml` declares in `[profiles.default]` and
+      # `[scopes]`, over the same users and custody. The two contracts are
+      # compared byte for byte without `project`, which only a declaration
+      # file has; the Rust resolver is held to the second by the agreement
+      # check above, where `delivery` is an accepted fixture.
+      moduleForm =
+        module:
+        lib.evalModules {
+          modules = [
+            ../safix
+            { _module.args.self = fixtures; }
+            module
+          ];
+        };
+
+      contractJson =
+        name: contract: pkgs.writeText "safix-delivery-${name}.json" (builtins.toJSON contract);
+
+      withoutProject = contract: builtins.removeAttrs contract [ "project" ];
+
+      tomlContract = (vault (fixtures + "/delivery/safix.toml")).config.flake.safix.lib.contract;
+      nixContract = (moduleForm (fixtures + "/delivery/module.nix")).config.flake.safix.lib.contract;
+
+      alice = {
+        recipient = "age1fixturedeclaaa0000000000000000000000000000000000000000000000";
+        private = {
+          token = { };
+          other = { };
+        };
+      };
+
+      # A repository declaring users and entries and no delivery.
+      undeclared =
+        (moduleForm { flake.safix.users = { inherit alice; }; }).config.flake.safix.lib.contract;
+      emptyContract = {
+        project = null;
+        profiles = { };
+        scopes = { };
+        redactedScopes = [ ];
+      };
+
+      # Each refused by the nix form, named after the declaration-file
+      # refusal it mirrors where one exists.
+      nixFormRefusals = {
+        declaration_invalid-composed-unknown.token.composed = "x\${NOPE}";
+        declaration_invalid-composed-malformed.token.composed = "x\${";
+        declaration_invalid-composed-cycle = {
+          token.composed = "\${OTHER}";
+          other.composed = "\${TOKEN}";
+        };
+        composed-with-encoding.token = {
+          composed = "x";
+          encoding = "hex";
+        };
+        declaration_invalid-encoding.token.encoding = "base32";
+        declaration_invalid-extract-format.token.extract = {
+          format = "yaml";
+          pointer = "/a";
+        };
+        declaration_invalid-extract-pointer.token.extract = {
+          format = "json";
+          pointer = "a";
+        };
+        declaration_invalid-extract-from-unknown.token.extract = {
+          format = "json";
+          pointer = "/a";
+          from = "missing";
+        };
+        declaration_invalid-extract-cycle = {
+          token.extract = {
+            format = "json";
+            pointer = "/a";
+            from = "other";
+          };
+          other.extract = {
+            format = "json";
+            pointer = "/a";
+            from = "token";
+          };
+        };
+        declaration_invalid-presence-one-member.token.required.atLeastOne = [ "lonely" ];
+        declaration_invalid-presence-two-modes = {
+          token.required.atLeastOne = [ "group" ];
+          other.required.exactlyOne = [ "group" ];
+        };
+        variable-shape.token.variable = "1BAD";
+        variable-collision = {
+          token.variable = "SAME";
+          other.variable = "SAME";
+        };
+        entry-key-shape.Bad-Key = { };
+        defaults-entry.defaults.description = "not an entry";
+        stored-without-placement.unheld.description = "no user holds this";
+      };
+
+      nixFormScopeRefusals = {
+        declaration_invalid-scope-unknown.only.secrets = [ "missing" ];
+        declaration_invalid-scope-empty.only.secrets = [ ];
+      };
+
+      refusedByNixForm =
+        delivery:
+        let
+          contract =
+            (moduleForm {
+              flake.safix = {
+                users = { inherit alice; };
+                inherit delivery;
+              };
+            }).config.flake.safix.lib.contract;
+          forced = builtins.tryEval (builtins.deepSeq contract true);
+        in
+        !forced.success;
+
+      besideDeclarationFile =
+        let
+          contract =
+            (moduleForm {
+              flake.safix = {
+                declarationFile = fixtures + "/minimal/safix.toml";
+                delivery.scopes.only.secrets = [ "token" ];
+              };
+            }).config.flake.safix.lib.contract;
+        in
+        !(builtins.tryEval (builtins.deepSeq contract true)).success;
+
+      acceptedByNixForm =
+        lib.attrNames (
+          lib.filterAttrs (_: entries: !(refusedByNixForm { inherit entries; })) nixFormRefusals
+        )
+        ++ lib.attrNames (
+          lib.filterAttrs (
+            _: scopes:
+            !(refusedByNixForm {
+              entries.token = { };
+              inherit scopes;
+            })
+          ) nixFormScopeRefusals
+        )
+        ++ lib.optional (!besideDeclarationFile) "beside-declaration-file";
     in
     {
       checks.safix-declaration-file-agreement =
@@ -215,6 +360,46 @@
                 failed=1
               fi
             done
+            [ "$failed" = 0 ]
+            touch "$out"
+          '';
+
+      # The nix form's delivery declarations project the contract the same
+      # declarations in a `safix.toml` project; a repository declaring none
+      # projects the empty contract; and each rule the declaration file's
+      # delivery tables are judged by refuses the nix form too, while one
+      # valid declaration over the same users is accepted.
+      # Drill: `moduleContract` reading `asPath` as null turns the first
+      # comparison red on `db-password`.
+      checks.safix-delivery-contract-agreement =
+        pkgs.runCommand "safix-delivery-contract-agreement"
+          {
+            nativeBuildInputs = [ pkgs.diffutils ];
+            acceptedByNixForm = lib.concatStringsSep " " acceptedByNixForm;
+            controlRefused =
+              if refusedByNixForm { entries.token.description = "a valid declaration"; } then "1" else "";
+          }
+          ''
+            set -eu
+            failed=0
+            if ! cmp -s ${contractJson "toml" (withoutProject tomlContract)} ${contractJson "nix" (withoutProject nixContract)}; then
+              echo "delivery: the nix form and the declaration file project different contracts:" >&2
+              diff <(tr ',' '\n' < ${contractJson "toml" (withoutProject tomlContract)}) \
+                <(tr ',' '\n' < ${contractJson "nix" (withoutProject nixContract)}) >&2 || true
+              failed=1
+            fi
+            if ! cmp -s ${contractJson "undeclared" undeclared} ${contractJson "empty" emptyContract}; then
+              echo "a nix-form repository declaring no delivery projects $(cat ${contractJson "undeclared" undeclared})" >&2
+              failed=1
+            fi
+            for name in $acceptedByNixForm; do
+              echo "$name: the nix form accepts a delivery declaration it should refuse" >&2
+              failed=1
+            done
+            if [ -n "$controlRefused" ]; then
+              echo "the nix form refuses a valid delivery declaration" >&2
+              failed=1
+            fi
             [ "$failed" = 0 ]
             touch "$out"
           '';

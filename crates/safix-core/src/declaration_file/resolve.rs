@@ -787,7 +787,6 @@ impl Resolved<'_> {
             "neededForUsers": entry.needed_for_users,
             "restartUnits": entry.restart_units,
             "reloadUnits": entry.reload_units,
-            "redact": null,
             "key": entry_key(entry, name),
             "public": public,
             "definitionRecord": record,

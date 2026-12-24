@@ -160,7 +160,7 @@ pub fn deliverable_in(
                 generated: placement.generator.is_some(),
                 default: None,
                 as_path: matches!(placement.format, Format::Binary | Format::Age),
-                redact: placement.redact,
+                redact: None,
                 composed: None,
                 encoding: None,
                 extract: None,

@@ -1386,17 +1386,108 @@ let
     ) judged.profiles;
     inherit (judged) scopes redactedScopes;
   };
-in
-{
-  inherit fileName;
 
-  # The contract of no declaration file.
+  # The contract of no declaration and no `flake.safix.delivery`.
   emptyContract = {
     project = null;
     profiles = { };
     scopes = { };
     redactedScopes = [ ];
   };
+in
+{
+  inherit fileName emptyContract;
+
+  # The contract `flake.safix.delivery` declares, read and judged as the
+  # `[profiles.default]` and `[scopes]` of a declaration file are, so the two
+  # forms mean one thing and refuse one thing. `holders` maps each placement
+  # name to the users who hold it, in name order: in the nix form a stored
+  # entry's placement is declared under `users` or `catalogue`, not here.
+  moduleContract =
+    { delivery, holders }:
+    let
+      label = "flake.safix.delivery, read as [profiles.default] and [scopes] of a declaration file";
+      written = lib.filterAttrs (_: v: v != null);
+      declarationOf =
+        d:
+        written {
+          inherit (d)
+            variable
+            description
+            composed
+            encoding
+            redact
+            ;
+          required =
+            if d.required == null || builtins.isBool d.required then
+              d.required
+            else
+              {
+                at_least_one = d.required.atLeastOne;
+                exactly_one = d.required.exactlyOne;
+              };
+          as_path = d.asPath;
+          extract = if d.extract == null then null else { inherit (d.extract) format pointer; };
+          from = if d.extract == null then null else d.extract.from;
+        };
+      judged = judge {
+        file = label;
+        project = null;
+        users = { };
+        storage = { };
+        rotation = { };
+        profiles = lib.optionalAttrs (delivery.entries != { }) {
+          ${defaultProfile} = readProfile label defaultProfile (
+            lib.mapAttrs (_: declarationOf) delivery.entries
+          );
+        };
+        scopes = lib.mapAttrs (
+          scope: s:
+          readScope label scope {
+            inherit (s) secrets redact;
+          }
+        ) delivery.scopes;
+      };
+      entryOf =
+        entry: e:
+        let
+          stored = e.storing != null;
+        in
+        if stored && !(holders ? ${entry}) then
+          invalid label "[profiles.${defaultProfile}.${e.key}]"
+            "is stored, and no user holds a placement named '${entry}'; declare it under `users` or `catalogue`"
+        else
+          {
+            placement = if stored then entry else null;
+            holders = if stored then holders.${entry} else [ ];
+            inherit (e)
+              variable
+              description
+              required
+              default
+              asPath
+              redact
+              composed
+              encoding
+              extract
+              ;
+            presence = {
+              inherit (e) atLeastOne exactlyOne;
+            };
+            type = e.kind;
+            generate = null;
+          };
+    in
+    if delivery.entries ? defaults then
+      invalid label "[profiles.${defaultProfile}]" "`defaults` is not an entry name"
+    else if delivery.entries == { } && delivery.scopes == { } then
+      emptyContract
+    else
+      {
+        project = null;
+        profiles = lib.mapAttrs (_: lib.mapAttrs entryOf) judged.profiles;
+        inherit (judged) scopes redactedScopes;
+      };
 
   # The records one declaration file declares, judged. `root` bounds every
   # `extends` target.
