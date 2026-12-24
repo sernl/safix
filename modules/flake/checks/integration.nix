@@ -154,6 +154,7 @@ let
     SAFIX_TEST_SHIM = "${suite}/libexec/safix-test-shim";
     SAFIX_TEST_CLAN_STUB = "${suite}/libexec/safix-clan-stub";
     SAFIX_TEST_CARD_STUB = "${suite}/libexec/safix-card-stub";
+    SAFIX_TEST_AGE_PLUGIN_STUB = "${suite}/libexec/safix-age-plugin-stub";
     SAFIX_TEST_TRANSPORT_STUB = "${suite}/libexec/safix-transport-stub";
     SAFIX_TEST_GIT_SHIM = "${suite}/libexec/safix-git-shim";
     # The one stubbed target that also has a real-binary check beside it:
