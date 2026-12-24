@@ -127,8 +127,11 @@ fn refuse_audience_mismatch(
         .ok_or_else(|| crate::Error::NoAudienceForFile {
             file: placement.file.clone(),
         })?;
-    let declared: std::collections::BTreeSet<String> =
-        audience.recipients.iter().map(|key| comparable(key)).collect();
+    let declared: std::collections::BTreeSet<String> = audience
+        .recipients
+        .iter()
+        .map(|key| comparable(key))
+        .collect();
     let planned: std::collections::BTreeSet<String> =
         recipients.iter().map(|key| comparable(key)).collect();
     if declared == planned {
@@ -184,7 +187,8 @@ fn resolve<'w>(
         }
         validate_recipients(&entry.recipients, placement.format).map_err(about(&name))?;
         refuse_audience_mismatch(workspace, placement, &entry.recipients).map_err(about(&name))?;
-        let source = prepare_source(entry.source, &read.base, output_names).map_err(about(&name))?;
+        let source =
+            prepare_source(entry.source, &read.base, output_names).map_err(about(&name))?;
         prepared.push(Prepared {
             name,
             user: destination.user,
@@ -274,7 +278,11 @@ impl Drop for Restore {
 }
 
 /// Read one entry's value under the target identities.
-fn read_as(workspace: &Workspace, placement: &Placement, identities: &Identities) -> Result<Secret> {
+fn read_as(
+    workspace: &Workspace,
+    placement: &Placement,
+    identities: &Identities,
+) -> Result<Secret> {
     ciphertext::read(
         &Source {
             path: workspace.vault_absolute(&placement.file)?,
@@ -388,7 +396,11 @@ fn publish_receipt(path: &Path, bytes: &[u8]) -> Result<()> {
 }
 
 /// Execute a plan into declared entries.
-pub(super) fn run(mut read: ReadPlan, progress: &dyn Progress, workspace: &Workspace) -> Result<i32> {
+pub(super) fn run(
+    mut read: ReadPlan,
+    progress: &dyn Progress,
+    workspace: &Workspace,
+) -> Result<i32> {
     if read.plan.deployment_output.is_some() {
         return Err(refused(
             "a plan into declared entries publishes no declaration module, because the declarations are already in place; remove deploymentOutput",
@@ -420,7 +432,10 @@ pub(super) fn run(mut read: ReadPlan, progress: &dyn Progress, workspace: &Works
 
     let mut files: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
     for (index, entry) in entries.iter().enumerate() {
-        files.entry(entry.placement.file.as_str()).or_default().push(index);
+        files
+            .entry(entry.placement.file.as_str())
+            .or_default()
+            .push(index);
     }
     let touches: Vec<(&Path, &str)> = files
         .keys()
@@ -478,7 +493,10 @@ pub(super) fn run(mut read: ReadPlan, progress: &dyn Progress, workspace: &Works
         if let Some(status) = scratch::interrupted() {
             return Ok(status);
         }
-        candidates.push((file, write_file(workspace, file, &written, &readers.target)?));
+        candidates.push((
+            file,
+            write_file(workspace, file, &written, &readers.target)?,
+        ));
     }
 
     let receipt = Receipt {

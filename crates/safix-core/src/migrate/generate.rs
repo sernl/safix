@@ -326,7 +326,11 @@ struct Subjects {
 fn comparable(key: &str) -> String {
     let key = key.trim();
     if ciphertext::is_ssh_recipient(key) {
-        return key.split_ascii_whitespace().take(2).collect::<Vec<_>>().join(" ");
+        return key
+            .split_ascii_whitespace()
+            .take(2)
+            .collect::<Vec<_>>()
+            .join(" ");
     }
     if let Some(fingerprint) = key.strip_prefix("pgp:") {
         return format!("pgp:{}", fingerprint.to_ascii_uppercase());
@@ -421,7 +425,11 @@ impl Subjects {
             let at = subject_of_root.get(&top).copied().unwrap_or_default();
             if let Some(subject) = subjects.list.get_mut(at) {
                 for key in &claim.keys {
-                    if !subject.keys.iter().any(|held| comparable(held) == comparable(key)) {
+                    if !subject
+                        .keys
+                        .iter()
+                        .any(|held| comparable(held) == comparable(key))
+                    {
                         subject.keys.push(key.clone());
                     }
                 }
@@ -476,18 +484,12 @@ impl Subjects {
 /// Read the subjects file: `[users.<name>] keys = [...]`,
 /// `[machines.<name>] key = "..."` and `[groups.<name>] members = [...]`.
 fn read_subjects(path: &Path) -> Result<(Vec<Claim>, BTreeMap<String, Vec<String>>)> {
-    let text = fs::read_to_string(path).map_err(|_| {
-        refused(format!("cannot read the subjects file {}", path.display()))
-    })?;
-    let document: toml_edit::DocumentMut = text.parse().map_err(|_| {
-        refused(format!("the subjects file {} is not TOML", path.display()))
-    })?;
-    let invalid = |what: &str| {
-        refused(format!(
-            "the subjects file {}: {what}",
-            path.display()
-        ))
-    };
+    let text = fs::read_to_string(path)
+        .map_err(|_| refused(format!("cannot read the subjects file {}", path.display())))?;
+    let document: toml_edit::DocumentMut = text
+        .parse()
+        .map_err(|_| refused(format!("the subjects file {} is not TOML", path.display())))?;
+    let invalid = |what: &str| refused(format!("the subjects file {}: {what}", path.display()));
     let strings = |item: &toml_edit::Item, what: &str| -> Result<Vec<String>> {
         item.as_array()
             .ok_or_else(|| invalid(&format!("{what} is not an array of strings")))?
@@ -515,7 +517,11 @@ fn read_subjects(path: &Path) -> Result<(Vec<Claim>, BTreeMap<String, Vec<String
                     "users" => "keys",
                     "machines" => "key",
                     "groups" => "members",
-                    _ => return Err(invalid(&format!("[{table}] is not users, machines or groups"))),
+                    _ => {
+                        return Err(invalid(&format!(
+                            "[{table}] is not users, machines or groups"
+                        )));
+                    }
                 };
                 if field != expected {
                     return Err(invalid(&format!(
@@ -538,16 +544,19 @@ fn read_subjects(path: &Path) -> Result<(Vec<Claim>, BTreeMap<String, Vec<String
                 "machines" => claims.push(Claim {
                     kind: Kind::Machine,
                     name: name.to_owned(),
-                    keys: vec![body
-                        .get("key")
-                        .and_then(toml_edit::Item::as_str)
-                        .ok_or_else(|| invalid(&format!("{what} key is not a string")))?
-                        .to_owned()],
+                    keys: vec![
+                        body.get("key")
+                            .and_then(toml_edit::Item::as_str)
+                            .ok_or_else(|| invalid(&format!("{what} key is not a string")))?
+                            .to_owned(),
+                    ],
                     origin: Origin::SubjectsFile,
                 }),
                 _ => {
                     if !safe_name(name) {
-                        return Err(invalid(&format!("{name} is not a group name safix declares")));
+                        return Err(invalid(&format!(
+                            "{name} is not a group name safix declares"
+                        )));
                     }
                     groups.insert(
                         name.to_owned(),
@@ -602,7 +611,9 @@ fn absolute(path: &Path) -> Result<PathBuf> {
 /// The root a file's evaluation may read under: its repository, or its
 /// directory outside one.
 fn evaluation_root(file: &Path) -> PathBuf {
-    let directory = file.parent().map_or_else(|| PathBuf::from("/"), Path::to_owned);
+    let directory = file
+        .parent()
+        .map_or_else(|| PathBuf::from("/"), Path::to_owned);
     let mut probe = directory.clone();
     loop {
         if probe.join(".git").exists() {
@@ -705,7 +716,10 @@ fn local_file(evaluated: &str, hosts: Option<&Hosts>) -> PathBuf {
     let root = evaluation_root(&directory.join("flake.nix"));
     for base in [root.as_path(), directory.as_path()] {
         let candidate = base.join(&rest);
-        if fs::read(&candidate).ok().is_some_and(|local| fs::read(&path).ok() == Some(local)) {
+        if fs::read(&candidate)
+            .ok()
+            .is_some_and(|local| fs::read(&path).ok() == Some(local))
+        {
             return candidate;
         }
     }
@@ -720,7 +734,10 @@ fn within_store_object(path: &Path) -> Option<PathBuf> {
     let mut components = path.components();
     for component in components.by_ref() {
         let name = component.as_os_str().as_encoded_bytes();
-        if name.len() > 33 && name[32] == b'-' && name[..32].iter().all(|byte| NIX_BASE32.contains(byte)) {
+        if name.len() > 33
+            && name[32] == b'-'
+            && name[..32].iter().all(|byte| NIX_BASE32.contains(byte))
+        {
             let rest = components.as_path();
             return (!rest.as_os_str().is_empty()).then(|| rest.to_owned());
         }
@@ -738,7 +755,10 @@ fn master_pubkey(master: &MasterView) -> Result<Option<String>> {
         return Ok(None);
     }
     let text = fs::read(path).map_err(|_| {
-        refused(format!("cannot read the master identity {}", path.display()))
+        refused(format!(
+            "cannot read the master identity {}",
+            path.display()
+        ))
     })?;
     let text = zeroize::Zeroizing::new(text);
     for line in text.split(|byte| *byte == b'\n') {
@@ -813,10 +833,12 @@ struct Item {
 }
 
 fn file_name_stem(path: &str) -> String {
-    let file = Path::new(path)
-        .file_name()
-        .map_or_else(|| path.to_owned(), |name| name.to_string_lossy().into_owned());
-    file.strip_suffix(".age").map_or(file.clone(), str::to_owned)
+    let file = Path::new(path).file_name().map_or_else(
+        || path.to_owned(),
+        |name| name.to_string_lossy().into_owned(),
+    );
+    file.strip_suffix(".age")
+        .map_or(file.clone(), str::to_owned)
 }
 
 /// What an agenix-rekey generator maps to, or the note saying why nothing.
@@ -856,7 +878,7 @@ fn rekey_generator(generator: &GeneratorView, name: &str) -> (Option<Generator>,
                 kind: "passphrase",
                 options: vec![("words", json!(6)), ("separator", json!(" "))],
                 runtime_inputs: Vec::new(),
-            tags: Vec::new(),
+                tags: Vec::new(),
             })
         }
         Some("dhparams") => Some(Generator {
@@ -873,7 +895,7 @@ fn rekey_generator(generator: &GeneratorView, name: &str) -> (Option<Generator>,
                 kind: "ssh_private_key",
                 options: vec![("algorithm", json!("ed25519"))],
                 runtime_inputs: Vec::new(),
-            tags: Vec::new(),
+                tags: Vec::new(),
             })
         }
         Some(other) => {
@@ -902,7 +924,11 @@ fn rekey_generator(generator: &GeneratorView, name: &str) -> (Option<Generator>,
 /// on its own branch; this function and its two callers in
 /// [`nix_declarations`] and [`toml_declarations`] are what depend on it.
 const fn copy_delivery(nix: bool) -> &'static str {
-    if nix { "delivery = \"copy\";" } else { "delivery = \"copy\"" }
+    if nix {
+        "delivery = \"copy\";"
+    } else {
+        "delivery = \"copy\""
+    }
 }
 
 /// A generator's `tags`, as the safix option a tag-selected run reads them
@@ -944,19 +970,21 @@ fn age_placement(secret: &AgeSecretView, default_dir: Option<&str>) -> Placement
     }
 }
 
-fn gather_agenix(
-    request: &Request,
-    hosts: &BTreeMap<String, HostView>,
-) -> Result<Gathered> {
+fn gather_agenix(request: &Request, hosts: &BTreeMap<String, HostView>) -> Result<Gathered> {
     let rules_path = request
         .rules
         .as_ref()
         .ok_or_else(|| refused("--from agenix reads the rules file; name it with --rules"))?;
     let rules_path = fs::canonicalize(rules_path).map_err(|_| {
-        refused(format!("cannot resolve the rules file {}", rules_path.display()))
+        refused(format!(
+            "cannot resolve the rules file {}",
+            rules_path.display()
+        ))
     })?;
     let rules = read_rules(&rules_path)?;
-    let directory = rules_path.parent().map_or_else(PathBuf::new, Path::to_owned);
+    let directory = rules_path
+        .parent()
+        .map_or_else(PathBuf::new, Path::to_owned);
     let mut by_file: BTreeMap<PathBuf, (String, &RuleView)> = BTreeMap::new();
     for (relative, rule) in &rules {
         let file = directory.join(relative);
@@ -992,7 +1020,8 @@ fn gather_agenix(
             used.insert(canonical.clone());
             let mut item_notes = Vec::new();
             if rule.armor {
-                item_notes.push("armor = true is not carried: safix writes binary raw age".to_owned());
+                item_notes
+                    .push("armor = true is not carried: safix writes binary raw age".to_owned());
             }
             let placement = age_placement(secret, agenix.secrets_dir.as_deref());
             items.push(Item {
@@ -1038,7 +1067,9 @@ fn gather_agenix(
     }
     let mut source_identities = request.source_identities.clone();
     if source_identities.is_empty() {
-        let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+        let home = std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .unwrap_or_default();
         for name in ["id_ed25519", "id_rsa"] {
             let key = home.join(".ssh").join(name);
             if key.is_file() {
@@ -1055,10 +1086,7 @@ fn gather_agenix(
     })
 }
 
-fn gather_rekey(
-    request: &Request,
-    hosts: &BTreeMap<String, HostView>,
-) -> Result<Gathered> {
+fn gather_rekey(request: &Request, hosts: &BTreeMap<String, HostView>) -> Result<Gathered> {
     let mut items: BTreeMap<PathBuf, Item> = BTreeMap::new();
     let mut claims = Vec::new();
     let mut notes = Vec::new();
@@ -1133,7 +1161,10 @@ fn gather_rekey(
         let storage = match rekey.storage_mode.as_str() {
             "local" => format!(
                 "{host}: storageMode = \"local\"; the per-host files in {} are derived from the master-encrypted sources, are not migrated, and are not deleted",
-                rekey.local_storage_dir.as_deref().unwrap_or("localStorageDir")
+                rekey
+                    .local_storage_dir
+                    .as_deref()
+                    .unwrap_or("localStorageDir")
             ),
             _ => format!(
                 "{host}: storageMode = \"{}\"; the per-host files in {} and the store are derived, and are not migrated",
@@ -1161,7 +1192,9 @@ fn gather_rekey(
             let (generator, generator_notes) = secret
                 .generator
                 .as_ref()
-                .map_or((None, Vec::new()), |generator| rekey_generator(generator, attribute));
+                .map_or((None, Vec::new()), |generator| {
+                    rekey_generator(generator, attribute)
+                });
             item_notes.extend(generator_notes);
             let entry = items.entry(canonical.clone()).or_insert_with(|| Item {
                 label: canonical
@@ -1186,13 +1219,21 @@ fn gather_rekey(
             if entry.placement != placement {
                 return Err(refused(format!(
                     "{attribute}: {host} places it differently from {}; an entry has one path, mode, owner and group",
-                    entry.hosts.iter().next().map_or("another host", String::as_str)
+                    entry
+                        .hosts
+                        .iter()
+                        .next()
+                        .map_or("another host", String::as_str)
                 )));
             }
             if !secret.intermediary {
                 entry.keys.push(rekey.host_pubkey.trim().to_owned());
                 entry.hosts.insert(host.clone());
-            } else if !entry.notes.iter().any(|note| note.starts_with("intermediary")) {
+            } else if !entry
+                .notes
+                .iter()
+                .any(|note| note.starts_with("intermediary"))
+            {
                 item_notes.push(format!(
                     "intermediary on {host}: the host is not granted it, as agenix-rekey does not rekey it for the host"
                 ));
@@ -1207,7 +1248,11 @@ fn gather_rekey(
     if !unnamed_masters.is_empty() {
         return Err(refused(format!(
             "the public key of the master identit{} {} cannot be read without unlocking it; give it as {{ identity; pubkey; }} in age.rekey.masterIdentities or name it in the subjects file",
-            if unnamed_masters.len() == 1 { "y" } else { "ies" },
+            if unnamed_masters.len() == 1 {
+                "y"
+            } else {
+                "ies"
+            },
             unnamed_masters.join(", ")
         )));
     }
@@ -1254,8 +1299,8 @@ fn gather_rekey(
 
 /// `.sops.yaml`'s key anchors, `- &name key`, as hints for a refusal.
 fn sops_anchors(path: &Path) -> Result<BTreeMap<String, String>> {
-    let text = fs::read_to_string(path)
-        .map_err(|_| refused(format!("cannot read {}", path.display())))?;
+    let text =
+        fs::read_to_string(path).map_err(|_| refused(format!("cannot read {}", path.display())))?;
     let mut anchors = BTreeMap::new();
     for line in text.lines() {
         let Some(rest) = line.trim_start().strip_prefix("- &") else {
@@ -1286,10 +1331,7 @@ fn sops_format(format: &str, label: &str) -> Result<Format> {
     })
 }
 
-fn gather_sops(
-    request: &Request,
-    hosts: &BTreeMap<String, HostView>,
-) -> Result<Gathered> {
+fn gather_sops(request: &Request, hosts: &BTreeMap<String, HostView>) -> Result<Gathered> {
     let mut items: BTreeMap<String, Item> = BTreeMap::new();
     let mut notes = Vec::new();
     for (host, view) in hosts {
@@ -1330,9 +1372,8 @@ fn gather_sops(
                 format!("{file_name}#{key}")
             };
             let identity = format!("{}#{key}", canonical.display());
-            let text = fs::read_to_string(&canonical).map_err(|_| {
-                refused(format!("cannot read {}", canonical.display()))
-            })?;
+            let text = fs::read_to_string(&canonical)
+                .map_err(|_| refused(format!("cannot read {}", canonical.display())))?;
             let recipients = crate::sops::document::recipients_of(&text)?;
             if let Some(unsupported) = recipients.iter().find(|key| key.starts_with('<')) {
                 return Err(refused(format!(
@@ -1343,7 +1384,11 @@ fn gather_sops(
             let mut item_notes = Vec::new();
             let default_path = format!(
                 "/run/{}/{}",
-                if secret.needed_for_users { "secrets-for-users" } else { "secrets" },
+                if secret.needed_for_users {
+                    "secrets-for-users"
+                } else {
+                    "secrets"
+                },
                 secret.name
             );
             if secret.uid != 0 || secret.gid != 0 {
@@ -1383,7 +1428,11 @@ fn gather_sops(
             if entry.placement != placement {
                 return Err(refused(format!(
                     "{attribute}: {host} places it differently from {}; an entry has one path, mode, owner, group and set of units",
-                    entry.hosts.iter().next().map_or("another host", String::as_str)
+                    entry
+                        .hosts
+                        .iter()
+                        .next()
+                        .map_or("another host", String::as_str)
                 )));
             }
             entry.hosts.insert(host.clone());
@@ -1480,12 +1529,18 @@ fn resolve_entries(
         }
         audience.sort_by(|a, b| {
             let (a, b) = (subjects.list.get(*a), subjects.list.get(*b));
-            a.map(|s| (s.kind, &s.name)).cmp(&b.map(|s| (s.kind, &s.name)))
+            a.map(|s| (s.kind, &s.name))
+                .cmp(&b.map(|s| (s.kind, &s.name)))
         });
         let people: Vec<usize> = audience
             .iter()
             .copied()
-            .filter(|index| subjects.list.get(*index).is_some_and(|s| s.kind == Kind::User))
+            .filter(|index| {
+                subjects
+                    .list
+                    .get(*index)
+                    .is_some_and(|s| s.kind == Kind::User)
+            })
             .collect();
         let holder = match (holder_index, people.as_slice()) {
             (Some(holder), _) if people.contains(&holder) => holder,
@@ -1512,22 +1567,36 @@ fn resolve_entries(
                 continue;
             }
         };
-        let mut grants: Vec<usize> = audience.iter().copied().filter(|index| *index != holder).collect();
+        let mut grants: Vec<usize> = audience
+            .iter()
+            .copied()
+            .filter(|index| *index != holder)
+            .collect();
         let mut groups = Vec::new();
         let mut ordered: Vec<(&String, &Vec<String>)> = subjects.groups.iter().collect();
         ordered.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then(a.0.cmp(b.0)));
         for (group, members) in ordered {
             let indices: Option<Vec<usize>> = members
                 .iter()
-                .map(|member| subjects.list.iter().position(|subject| &subject.name == member))
+                .map(|member| {
+                    subjects
+                        .list
+                        .iter()
+                        .position(|subject| &subject.name == member)
+                })
                 .collect();
             let Some(indices) = indices else {
                 return Err(refused(format!(
                     "group {group} names a member that is no subject"
                 )));
             };
-            let covered = indices.iter().all(|index| *index == holder || grants.contains(index));
-            let granted = indices.iter().filter(|index| grants.contains(index)).count();
+            let covered = indices
+                .iter()
+                .all(|index| *index == holder || grants.contains(index));
+            let granted = indices
+                .iter()
+                .filter(|index| grants.contains(index))
+                .count();
             if covered && granted >= 2 {
                 grants.retain(|index| !indices.contains(index));
                 groups.push(group.clone());
@@ -1548,8 +1617,16 @@ fn resolve_entries(
             report.push(format!(
                 "{}: also encrypted to {}, which the subjects file names as the same {}",
                 item.name,
-                widened.iter().map(|key| key.as_str()).collect::<Vec<_>>().join(", "),
-                if widened.len() == 1 { "subject's key" } else { "subjects' keys" }
+                widened
+                    .iter()
+                    .map(|key| key.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                if widened.len() == 1 {
+                    "subject's key"
+                } else {
+                    "subjects' keys"
+                }
             ));
         }
         entries.push(Entry {
@@ -1574,10 +1651,14 @@ fn resolve_entries(
 /// sources reaching one name.
 fn name_items(items: &mut [Item], renames: &[(String, String)]) -> Result<()> {
     for (label, name) in renames {
-        let matched = items.iter_mut().filter(|item| &item.label == label).fold(0, |count, item| {
-            item.name.clone_from(name);
-            count + 1
-        });
+        let matched =
+            items
+                .iter_mut()
+                .filter(|item| &item.label == label)
+                .fold(0, |count, item| {
+                    item.name.clone_from(name);
+                    count + 1
+                });
         if matched == 0 {
             return Err(refused(format!("--rename {label}={name} names no source")));
         }
@@ -1610,7 +1691,10 @@ fn nix_attribute(name: &str) -> String {
     if name
         .chars()
         .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
-        && name.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && name
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
     {
         name.to_owned()
     } else {
@@ -1638,7 +1722,12 @@ fn split_keys(subject: &Subject) -> (String, Vec<String>) {
         .find(|key| !hardware(key))
         .cloned()
         .unwrap_or_default();
-    let others = subject.keys.iter().filter(|key| **key != primary).cloned().collect();
+    let others = subject
+        .keys
+        .iter()
+        .filter(|key| **key != primary)
+        .cloned()
+        .collect();
     (primary, others)
 }
 
@@ -1651,13 +1740,19 @@ fn subjects_in_use<'s>(entries: &[Entry], subjects: &'s Subjects) -> Vec<&'s Sub
     for entry in entries {
         for group in &entry.groups {
             for member in subjects.groups.get(group).into_iter().flatten() {
-                if let Some(index) = subjects.list.iter().position(|subject| &subject.name == member) {
+                if let Some(index) = subjects
+                    .list
+                    .iter()
+                    .position(|subject| &subject.name == member)
+                {
                     used.insert(index);
                 }
             }
         }
     }
-    used.into_iter().filter_map(|index| subjects.list.get(index)).collect()
+    used.into_iter()
+        .filter_map(|index| subjects.list.get(index))
+        .collect()
 }
 
 fn nix_declarations(tool: Tool, entries: &[Entry], subjects: &Subjects) -> String {
@@ -1669,7 +1764,11 @@ fn nix_declarations(tool: Tool, entries: &[Entry], subjects: &Subjects) -> Strin
         match subject.kind {
             Kind::User => {
                 let (primary, others) = split_keys(subject);
-                let _ = writeln!(text, "  flake.safix.users.{} = {{", nix_attribute(&subject.name));
+                let _ = writeln!(
+                    text,
+                    "  flake.safix.users.{} = {{",
+                    nix_attribute(&subject.name)
+                );
                 let _ = writeln!(text, "    recipient = {};", nix_quote(&primary));
                 for (position, key) in others.iter().enumerate() {
                     let _ = writeln!(
@@ -1688,12 +1787,12 @@ fn nix_declarations(tool: Tool, entries: &[Entry], subjects: &Subjects) -> Strin
                     for note in &entry.item.notes {
                         let _ = writeln!(text, "    # {}: {note}", entry.item.name);
                     }
+                    let _ = writeln!(text, "    private.{} = {{", nix_attribute(&entry.item.name));
                     let _ = writeln!(
                         text,
-                        "    private.{} = {{",
-                        nix_attribute(&entry.item.name)
+                        "      format = {};",
+                        nix_quote(entry.item.format.as_str())
                     );
-                    let _ = writeln!(text, "      format = {};", nix_quote(entry.item.format.as_str()));
                     let placement = &entry.item.placement;
                     if let Some(path) = &placement.path {
                         let _ = writeln!(text, "      path = _: {};", nix_quote(path));
@@ -1712,7 +1811,8 @@ fn nix_declarations(tool: Tool, entries: &[Entry], subjects: &Subjects) -> Strin
                         ("reloadUnits", &placement.reload_units),
                     ] {
                         if !units.is_empty() {
-                            let listed: Vec<String> = units.iter().map(|unit| nix_quote(unit)).collect();
+                            let listed: Vec<String> =
+                                units.iter().map(|unit| nix_quote(unit)).collect();
                             let _ = writeln!(text, "      {field} = [ {} ];", listed.join(" "));
                         }
                     }
@@ -1726,12 +1826,17 @@ fn nix_declarations(tool: Tool, entries: &[Entry], subjects: &Subjects) -> Strin
                         let _ = writeln!(text, "      generator = {{");
                         let _ = writeln!(text, "        type = {};", nix_quote(generator.kind));
                         for (option, value) in &generator.options {
-                            let _ = writeln!(text, "        options.{option} = {};", nix_value(value));
+                            let _ =
+                                writeln!(text, "        options.{option} = {};", nix_value(value));
                         }
                         if !generator.runtime_inputs.is_empty() {
-                            let listed: Vec<String> =
-                                generator.runtime_inputs.iter().map(|input| nix_quote(input)).collect();
-                            let _ = writeln!(text, "        runtimeInputs = [ {} ];", listed.join(" "));
+                            let listed: Vec<String> = generator
+                                .runtime_inputs
+                                .iter()
+                                .map(|input| nix_quote(input))
+                                .collect();
+                            let _ =
+                                writeln!(text, "        runtimeInputs = [ {} ];", listed.join(" "));
                         }
                         if let Some(tags) = generator_tags(&generator.tags, nix_quote, true) {
                             let _ = writeln!(text, "        {tags}");
@@ -1744,11 +1849,17 @@ fn nix_declarations(tool: Tool, entries: &[Entry], subjects: &Subjects) -> Strin
                 for entry in &held {
                     for index in &entry.grants {
                         if let Some(grantee) = subjects.list.get(*index) {
-                            grants.entry(grantee.name.clone()).or_default().push(&entry.item.name);
+                            grants
+                                .entry(grantee.name.clone())
+                                .or_default()
+                                .push(&entry.item.name);
                         }
                     }
                     for group in &entry.groups {
-                        grants.entry(group.clone()).or_default().push(&entry.item.name);
+                        grants
+                            .entry(group.clone())
+                            .or_default()
+                            .push(&entry.item.name);
                     }
                 }
                 for (grantee, names) in grants {
@@ -1811,7 +1922,10 @@ fn toml_declarations(
     let mut reasons = Vec::new();
     for entry in entries {
         if entry.grants.iter().any(|index| {
-            subjects.list.get(*index).is_some_and(|subject| subject.kind == Kind::Machine)
+            subjects
+                .list
+                .get(*index)
+                .is_some_and(|subject| subject.kind == Kind::Machine)
         }) {
             reasons.push(format!("{} is granted to a machine", entry.item.name));
         }
@@ -1819,7 +1933,10 @@ fn toml_declarations(
             reasons.push(format!("{} is granted to a group", entry.item.name));
         }
         if entry.item.placement.path.is_some() {
-            reasons.push(format!("{} names its path, which in safix.toml is the host's choice", entry.item.name));
+            reasons.push(format!(
+                "{} names its path, which in safix.toml is the host's choice",
+                entry.item.name
+            ));
         }
     }
     if !reasons.is_empty() {
@@ -1835,7 +1952,12 @@ fn toml_declarations(
     );
     for subject in subjects_in_use(entries, subjects) {
         let (primary, others) = split_keys(subject);
-        let _ = write!(text, "\n[users.{}]\nrecipient = {}\n", subject.name, toml_quote(&primary));
+        let _ = write!(
+            text,
+            "\n[users.{}]\nrecipient = {}\n",
+            subject.name,
+            toml_quote(&primary)
+        );
         for (position, key) in others.iter().enumerate() {
             let _ = write!(
                 text,
@@ -1851,7 +1973,10 @@ fn toml_declarations(
         for note in &entry.item.notes {
             let _ = writeln!(text, "# {}: {note}", entry.item.name);
         }
-        let holder = subjects.list.get(entry.holder).map_or("", |s| s.name.as_str());
+        let holder = subjects
+            .list
+            .get(entry.holder)
+            .map_or("", |s| s.name.as_str());
         let mut fields = vec![
             format!("format = {}", toml_quote(entry.item.format.as_str())),
             format!("held_by = {}", toml_quote(holder)),
@@ -1898,8 +2023,11 @@ fn toml_declarations(
                 .map(|(option, value)| format!("{option} = {}", toml_value(value)))
                 .collect();
             if !generator.runtime_inputs.is_empty() {
-                let listed: Vec<String> =
-                    generator.runtime_inputs.iter().map(|input| toml_quote(input)).collect();
+                let listed: Vec<String> = generator
+                    .runtime_inputs
+                    .iter()
+                    .map(|input| toml_quote(input))
+                    .collect();
                 options.push(format!("runtime_inputs = [{}]", listed.join(", ")));
             }
             options.extend(generator_tags(&generator.tags, toml_quote, false));
@@ -1925,7 +2053,10 @@ fn identity_object(files: &[PathBuf], report: &mut Vec<String>, side: &str) -> R
     let mut ssh: Vec<PathBuf> = Vec::new();
     for file in files {
         let file = fs::canonicalize(file).map_err(|_| {
-            refused(format!("the {side} identity {} does not exist", file.display()))
+            refused(format!(
+                "the {side} identity {} does not exist",
+                file.display()
+            ))
         })?;
         let mut head = [0_u8; OPENSSH.len()];
         let openssh = fs::File::open(&file)
@@ -2036,7 +2167,12 @@ pub fn run(request: &Request, nix: &Nix, progress: &dyn Progress) -> Result<i32>
                     .hints
                     .get(&comparable(key))
                     .is_some_and(|hint| hint.starts_with("one of age.rekey.extraEncryptionPubkeys"))
-                    && !claims.iter().any(|claim| claim.keys.iter().any(|held| comparable(held) == comparable(key)))
+                    && !claims.iter().any(|claim| {
+                        claim
+                            .keys
+                            .iter()
+                            .any(|held| comparable(held) == comparable(key))
+                    })
                     && !extra_keys.contains(key)
                 {
                     extra_keys.push(key.clone());
@@ -2079,7 +2215,11 @@ pub fn run(request: &Request, nix: &Nix, progress: &dyn Progress) -> Result<i32>
             "no identity to decrypt the sources with: the tool's default is absent here, so name one with --source-identity",
         ));
     }
-    let source = identity_object(&gathered.source_identities, &mut identities_report, "source")?;
+    let source = identity_object(
+        &gathered.source_identities,
+        &mut identities_report,
+        "source",
+    )?;
     let target = if request.target_identities.is_empty() {
         source.clone()
     } else {
@@ -2117,7 +2257,10 @@ pub fn run(request: &Request, nix: &Nix, progress: &dyn Progress) -> Result<i32>
         })
         .and_then(|path| fs::canonicalize(path).ok())
         .map(|path| evaluation_root(&path))
-        .and_then(|root| root.file_name().map(|name| name.to_string_lossy().into_owned()))
+        .and_then(|root| {
+            root.file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+        })
         .unwrap_or_else(|| "migrated".to_owned());
     let toml_text = toml_declarations(request.tool, &entries, &subjects, &project);
 
@@ -2149,7 +2292,10 @@ pub fn run(request: &Request, nix: &Nix, progress: &dyn Progress) -> Result<i32>
     }
     text.push_str("\nEntries:\n");
     for entry in &entries {
-        let holder = subjects.list.get(entry.holder).map_or("", |s| s.name.as_str());
+        let holder = subjects
+            .list
+            .get(entry.holder)
+            .map_or("", |s| s.name.as_str());
         let mut granted: Vec<&str> = entry
             .grants
             .iter()
@@ -2157,7 +2303,11 @@ pub fn run(request: &Request, nix: &Nix, progress: &dyn Progress) -> Result<i32>
             .map(|subject| subject.name.as_str())
             .collect();
         granted.extend(entry.groups.iter().map(String::as_str));
-        let _ = write!(text, "  {} <- {}: held by {holder}", entry.item.name, entry.item.label);
+        let _ = write!(
+            text,
+            "  {} <- {}: held by {holder}",
+            entry.item.name, entry.item.label
+        );
         if !granted.is_empty() {
             let _ = write!(text, ", shared with {}", granted.join(", "));
         }
@@ -2177,7 +2327,12 @@ pub fn run(request: &Request, nix: &Nix, progress: &dyn Progress) -> Result<i32>
             let _ = writeln!(text, "  {note}");
         }
     }
-    let _ = write!(text, "\nWrote {} and {}", plan_path.display(), nix_path.display());
+    let _ = write!(
+        text,
+        "\nWrote {} and {}",
+        plan_path.display(),
+        nix_path.display()
+    );
     match &toml_text {
         Ok(_) => {
             let _ = writeln!(text, ", and {}.", toml_path.display());
@@ -2212,14 +2367,22 @@ mod tests {
     fn a_key_under_two_names_is_one_subject_named_by_the_first() {
         let subjects = Subjects::from_claims(vec![
             claim(Kind::Machine, "web", &["ssh-ed25519 AAAAweb web@host"]),
-            claim(Kind::Machine, "web-installer", &["ssh-ed25519 AAAAweb root@iso"]),
+            claim(
+                Kind::Machine,
+                "web-installer",
+                &["ssh-ed25519 AAAAweb root@iso"],
+            ),
         ])
         .expect("two names of one key resolve");
         assert_eq!(subjects.list.len(), 1);
         let subject = subjects.list.first().expect("one subject");
         assert_eq!(subject.name, "web");
         assert_eq!(subject.aliases, vec!["web-installer".to_owned()]);
-        assert_eq!(subject.keys.len(), 1, "the comment does not make a second key");
+        assert_eq!(
+            subject.keys.len(),
+            1,
+            "the comment does not make a second key"
+        );
     }
 
     #[test]
@@ -2236,11 +2399,8 @@ mod tests {
 
     #[test]
     fn a_person_named_only_by_a_card_is_refused() {
-        let refusal = Subjects::from_claims(vec![claim(
-            Kind::User,
-            "alice",
-            &["age1yubikey1qwerty"],
-        )]);
+        let refusal =
+            Subjects::from_claims(vec![claim(Kind::User, "alice", &["age1yubikey1qwerty"])]);
         assert!(
             matches!(&refusal, Err(crate::Error::MigrationRefused { reason }) if reason.contains("software key")),
             "{refusal:?}"

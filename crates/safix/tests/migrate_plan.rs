@@ -48,7 +48,11 @@ fn ssh_key(directory: &Path, name: &str) -> (PathBuf, String) {
         .expect("ssh-keygen cannot run");
     assert!(status.success(), "ssh-keygen could not mint {name}");
     let public = std::fs::read_to_string(path.with_extension("pub")).unwrap();
-    let public = public.split_whitespace().take(2).collect::<Vec<_>>().join(" ");
+    let public = public
+        .split_whitespace()
+        .take(2)
+        .collect::<Vec<_>>()
+        .join(" ");
     (path, public)
 }
 
@@ -178,7 +182,11 @@ struct Agenix {
 const AGENIX_VALUES: &[(&str, &str, &str)] = &[
     ("secret1.age", "secret1", "agenix-secret-one"),
     ("secret2.age", "secret2", "agenix-secret-two"),
-    ("-leading-hyphen-filename.age", "leading-hyphen", "agenix-leading-hyphen"),
+    (
+        "-leading-hyphen-filename.age",
+        "leading-hyphen",
+        "agenix-leading-hyphen",
+    ),
     ("armored-secret.age", "armored-secret", "agenix-armored"),
 ];
 
@@ -200,12 +208,18 @@ fn agenix(fixture: &Fixture) -> Agenix {
     .unwrap();
     for (file, _, value) in AGENIX_VALUES {
         let both = [public1.as_str(), public2.as_str()];
-        let recipients: &[&str] = if matches!(*file, "secret1.age" | "-leading-hyphen-filename.age") {
+        let recipients: &[&str] = if matches!(*file, "secret1.age" | "-leading-hyphen-filename.age")
+        {
             &both
         } else {
             &both[..1]
         };
-        age_encrypt(recipients, *file == "armored-secret.age", value, &legacy.join(file));
+        age_encrypt(
+            recipients,
+            *file == "armored-secret.age",
+            value,
+            &legacy.join(file),
+        );
     }
     let subjects = keys.join("subjects.toml");
     std::fs::write(
@@ -309,7 +323,9 @@ fn an_agenix_rules_file_lands_in_declared_entries_each_audience_opens() {
         "chore(safix): migrate 4 entries from plan.json"
     );
     assert_eq!(
-        fixture.git(&["rev-list", "--count", &format!("{}..HEAD", head.trim())]).trim(),
+        fixture
+            .git(&["rev-list", "--count", &format!("{}..HEAD", head.trim())])
+            .trim(),
         "1",
         "the whole migration is one commit"
     );
@@ -337,7 +353,11 @@ fn an_agenix_rules_file_lands_in_declared_entries_each_audience_opens() {
             .repo
             .join(entry["destination"]["file"].as_str().unwrap());
         let members = audience(name);
-        assert_eq!(stanzas(&file), members.len(), "{name} is wrapped to its audience alone");
+        assert_eq!(
+            stanzas(&file),
+            members.len(),
+            "{name} is wrapped to its audience alone"
+        );
         for identity in [legacy.user1.as_path(), legacy.user2.as_path()] {
             let opened = age_open(identity, &file);
             if members.contains(&identity) {
@@ -348,7 +368,11 @@ fn an_agenix_rules_file_lands_in_declared_entries_each_audience_opens() {
         }
     }
     for ((file, _, _), digest) in AGENIX_VALUES.iter().zip(&before) {
-        assert_eq!(&sha256(&legacy.legacy.join(file)), digest, "{file} is retained unchanged");
+        assert_eq!(
+            &sha256(&legacy.legacy.join(file)),
+            digest,
+            "{file} is retained unchanged"
+        );
     }
 
     let again = declared(&fixture, &["migrate", plan_path.to_str().unwrap()]);
@@ -386,13 +410,23 @@ fn a_candidate_the_target_cannot_open_lands_nothing() {
     let plan = legacy.out.join("plan.json");
     declared(&fixture, &["migrate", plan.to_str().unwrap()])
         .expect_refusal("a write the target identities cannot read back is refused");
-    assert_eq!(fixture.git(&["rev-parse", "HEAD"]), head, "nothing is committed");
+    assert_eq!(
+        fixture.git(&["rev-parse", "HEAD"]),
+        head,
+        "nothing is committed"
+    );
     assert!(
-        fixture.git(&["status", "--porcelain", "--untracked-files=all"]).trim().is_empty(),
+        fixture
+            .git(&["status", "--porcelain", "--untracked-files=all"])
+            .trim()
+            .is_empty(),
         "nothing is left in the tree: {}",
         fixture.git(&["status", "--porcelain", "--untracked-files=all"])
     );
-    assert!(!legacy.out.join("receipt.json").exists(), "no receipt is published");
+    assert!(
+        !legacy.out.join("receipt.json").exists(),
+        "no receipt is published"
+    );
 }
 
 #[test]
@@ -400,7 +434,10 @@ fn a_key_no_subject_names_is_refused_with_the_secrets_naming_it() {
     let fixture = Fixture::new();
     let legacy = agenix(&fixture);
     std::fs::write(&legacy.subjects, "").unwrap();
-    let refused = legacy.generate(&fixture, &["--rename", "-leading-hyphen-filename.age=leading-hyphen"]);
+    let refused = legacy.generate(
+        &fixture,
+        &["--rename", "-leading-hyphen-filename.age=leading-hyphen"],
+    );
     let refused = refused.expect_refusal("an unnamed key is refused");
     let text = refused.combined();
     assert!(text.contains("does not guess whose a key is"), "{text}");
@@ -429,14 +466,26 @@ fn a_rules_file_reading_outside_its_repository_is_refused() {
     let text = std::fs::read_to_string(&rules).unwrap();
     std::fs::write(
         &rules,
-        format!("let outside = import {}; in {text}", outside.display()),
+        format!(
+            "let outside = import {}; in builtins.seq outside ({text})",
+            outside.display()
+        ),
     )
     .unwrap();
-    let refused = legacy.generate(&fixture, &["--rename", "-leading-hyphen-filename.age=leading-hyphen"]);
+    let refused = legacy.generate(
+        &fixture,
+        &["--rename", "-leading-hyphen-filename.age=leading-hyphen"],
+    );
     let refused = refused.expect_refusal("a rules file reading outside its repository is refused");
     let text = refused.combined();
-    assert!(text.contains("forbidden in restricted mode"), "nix's own diagnosis is shown: {text}");
-    assert!(text.contains("nix could not evaluate the rules file"), "{text}");
+    assert!(
+        text.contains("forbidden in restricted mode"),
+        "nix's own diagnosis is shown: {text}"
+    );
+    assert!(
+        text.contains("nix could not evaluate the rules file"),
+        "{text}"
+    );
     assert_eq!(std::fs::read_dir(&legacy.out).unwrap().count(), 0);
 }
 
@@ -445,28 +494,53 @@ fn a_declaration_wider_than_the_plan_is_refused_at_migrate_time() {
     let fixture = Fixture::new();
     let legacy = agenix(&fixture);
     legacy
-        .generate(&fixture, &["--rename", "-leading-hyphen-filename.age=leading-hyphen"])
+        .generate(
+            &fixture,
+            &["--rename", "-leading-hyphen-filename.age=leading-hyphen"],
+        )
         .expect_success("the rules file generates a plan");
     let declarations = std::fs::read_to_string(legacy.out.join("declarations.toml")).unwrap();
     let widened = declarations.replace(
         "secret2 = { format = \"age\", held_by = \"user1\" }",
         "secret2 = { format = \"age\", held_by = \"user1\", shared_with = [\"user2\"] }",
     );
-    assert_ne!(widened, declarations, "the declaration of secret2 is the one the generator wrote");
+    assert_ne!(
+        widened, declarations,
+        "the declaration of secret2 is the one the generator wrote"
+    );
     std::fs::write(fixture.repo.join("safix.toml"), widened).unwrap();
     commit(&fixture, "declare secret2 wider than agenix encrypted it");
     declared(&fixture, &["fix", "--yes"]).expect_success("fix writes the policy");
     commit(&fixture, "policy");
     let head = fixture.git(&["rev-parse", "HEAD"]);
     let user2 = std::fs::read_to_string(legacy.user2.with_extension("pub")).unwrap();
-    let user2: String = user2.split_whitespace().take(2).collect::<Vec<_>>().join(" ");
-    let refused = declared(&fixture, &["migrate", legacy.out.join("plan.json").to_str().unwrap()]);
+    let user2: String = user2
+        .split_whitespace()
+        .take(2)
+        .collect::<Vec<_>>()
+        .join(" ");
+    let refused = declared(
+        &fixture,
+        &["migrate", legacy.out.join("plan.json").to_str().unwrap()],
+    );
     let refused = refused.expect_refusal("a declared audience the plan does not state is refused");
     let text = refused.combined();
     assert!(text.contains("secret2"), "{text}");
-    assert!(text.contains(&user2), "the refusal names the key the declarations add: {text}");
-    assert_eq!(fixture.git(&["rev-parse", "HEAD"]), head, "nothing is committed");
-    assert!(fixture.git(&["status", "--porcelain", "--untracked-files=all"]).trim().is_empty());
+    assert!(
+        text.contains(&user2),
+        "the refusal names the key the declarations add: {text}"
+    );
+    assert_eq!(
+        fixture.git(&["rev-parse", "HEAD"]),
+        head,
+        "nothing is committed"
+    );
+    assert!(
+        fixture
+            .git(&["status", "--porcelain", "--untracked-files=all"])
+            .trim()
+            .is_empty()
+    );
 }
 
 /// One agenix secret as `modules/age.nix` (agenix 60b6a60, lines 177-232)
@@ -493,8 +567,18 @@ fn an_agenix_host_configuration_names_places_and_grants_its_entries() {
         ),
     )
     .unwrap();
-    age_encrypt(&[&public1, &system1], false, "named-owner-value", &legacy.join("secret1.age"));
-    age_encrypt(&[&public1, &system1], false, "hashed-password", &legacy.join("passwordfile-user1.age"));
+    age_encrypt(
+        &[&public1, &system1],
+        false,
+        "named-owner-value",
+        &legacy.join("secret1.age"),
+    );
+    age_encrypt(
+        &[&public1, &system1],
+        false,
+        "hashed-password",
+        &legacy.join("passwordfile-user1.age"),
+    );
     // system1's `age.secrets` from agenix's `test/integration.nix`: a disabled
     // secret, `passwordfile-user1`, and `named-owner` reading `secret1.age`
     // owned by getpsyched, whose primary group is `users`.
@@ -511,7 +595,9 @@ fn an_agenix_host_configuration_names_places_and_grants_its_entries() {
     .unwrap();
     std::fs::write(
         keys.join("subjects.toml"),
-        format!("[users.user1]\nkeys = [\"{public1}\"]\n\n[machines.system1]\nkey = \"{system1}\"\n"),
+        format!(
+            "[users.user1]\nkeys = [\"{public1}\"]\n\n[machines.system1]\nkey = \"{system1}\"\n"
+        ),
     )
     .unwrap();
     let out = fixture.scratch_dir("host-plan");
@@ -552,18 +638,33 @@ fn an_agenix_host_configuration_names_places_and_grants_its_entries() {
         "sharedWith.system1 = {",
         &format!("flake.safix.machines.system1.recipient = \"{system1}\";"),
     ] {
-        assert!(nix.contains(expected), "declarations.nix holds {expected}:\n{nix}");
+        assert!(
+            nix.contains(expected),
+            "declarations.nix holds {expected}:\n{nix}"
+        );
     }
-    assert!(!nix.contains("disabled"), "a disabled secret is not migrated:\n{nix}");
-    assert!(!nix.contains("path ="), "a default path is not carried:\n{nix}");
-    let plan: Value = serde_json::from_slice(&std::fs::read(out.join("plan.json")).unwrap()).unwrap();
-    let names: Vec<&str> = plan["entries"]
+    assert!(
+        !nix.contains("disabled"),
+        "a disabled secret is not migrated:\n{nix}"
+    );
+    assert!(
+        !nix.contains("path ="),
+        "a default path is not carried:\n{nix}"
+    );
+    let plan: Value =
+        serde_json::from_slice(&std::fs::read(out.join("plan.json")).unwrap()).unwrap();
+    let mut names: Vec<&str> = plan["entries"]
         .as_array()
         .unwrap()
         .iter()
         .map(|entry| entry["name"].as_str().unwrap())
         .collect();
-    assert_eq!(names, ["passwordfile-user1", "named-owner"]);
+    names.sort_unstable();
+    assert_eq!(
+        names,
+        ["named-owner", "passwordfile-user1"],
+        "the two enabled secrets the rules name, and no other"
+    );
     let parsed = Command::new("nix-instantiate")
         .args(["--store", "dummy://", "--parse"])
         .arg(out.join("declarations.nix"))
@@ -594,9 +695,24 @@ fn agenix_rekey_sources_land_for_the_holder_and_the_host() {
     mint_identity(&stranger);
     let master = harness_key_file(&fixture);
     std::fs::copy(&master, legacy.join("master-identity.txt")).unwrap();
-    age_encrypt(&[&fixture.alice], false, "$y$root-hash", &legacy.join("root-pw-hash.age"));
-    age_encrypt(&[&fixture.alice], false, "wifi-generated-value", &legacy.join("wifi.age"));
-    age_encrypt(&[&fixture.alice], false, "only-for-the-repository", &legacy.join("ca-key.age"));
+    age_encrypt(
+        &[&fixture.alice],
+        false,
+        "$y$root-hash",
+        &legacy.join("root-pw-hash.age"),
+    );
+    age_encrypt(
+        &[&fixture.alice],
+        false,
+        "wifi-generated-value",
+        &legacy.join("wifi.age"),
+    );
+    age_encrypt(
+        &[&fixture.alice],
+        false,
+        "only-for-the-repository",
+        &legacy.join("ca-key.age"),
+    );
     std::fs::write(
         legacy.join("hosts.nix"),
         format!(
@@ -639,7 +755,10 @@ fn agenix_rekey_sources_land_for_the_holder_and_the_host() {
         "are not migrated, and are not deleted",
         "intermediary on host1",
     ] {
-        assert!(report.contains(expected), "the report says {expected}: {report}");
+        assert!(
+            report.contains(expected),
+            "the report says {expected}: {report}"
+        );
     }
     let nix = std::fs::read_to_string(out.join("declarations.nix")).unwrap();
     for expected in [
@@ -653,7 +772,10 @@ fn agenix_rekey_sources_land_for_the_holder_and_the_host() {
         "sharedWith.host1 = {",
         &format!("flake.safix.machines.host1.recipient = \"{host1}\";"),
     ] {
-        assert!(nix.contains(expected), "declarations.nix holds {expected}:\n{nix}");
+        assert!(
+            nix.contains(expected),
+            "declarations.nix holds {expected}:\n{nix}"
+        );
     }
     let plan_path = out.join("plan.json");
     let plan: Value = serde_json::from_slice(&std::fs::read(&plan_path).unwrap()).unwrap();
@@ -676,7 +798,11 @@ fn agenix_rekey_sources_land_for_the_holder_and_the_host() {
     let mut with_host = vec![fixture.alice.clone(), host1.clone()];
     with_host.sort();
     assert_eq!(recipients("root-pw-hash"), with_host);
-    assert_eq!(recipients("ca-key"), vec![fixture.alice.clone()], "an intermediary is the holder's alone");
+    assert_eq!(
+        recipients("ca-key"),
+        vec![fixture.alice.clone()],
+        "an intermediary is the holder's alone"
+    );
 
     // The declarations above, as the suite's projection stands for them.
     let shared = "secrets/safix/shared/alice,host1";
@@ -710,16 +836,28 @@ fn agenix_rekey_sources_land_for_the_holder_and_the_host() {
     for (file, value, host_opens) in [
         (format!("{shared}/root-pw-hash.age"), "$y$root-hash", true),
         (format!("{shared}/wifi.age"), "wifi-generated-value", true),
-        ("secrets/safix/users/alice/ca-key.age".to_owned(), "only-for-the-repository", false),
+        (
+            "secrets/safix/users/alice/ca-key.age".to_owned(),
+            "only-for-the-repository",
+            false,
+        ),
     ] {
         let path = fixture.repo.join(&file);
-        assert_eq!(age_open(&master, &path).as_deref(), Some(value), "{file} opens for alice");
+        assert_eq!(
+            age_open(&master, &path).as_deref(),
+            Some(value),
+            "{file} opens for alice"
+        );
         assert_eq!(
             age_open(&host_identity, &path).as_deref(),
             host_opens.then_some(value),
             "{file} opens for host1 exactly when it is granted"
         );
-        assert_eq!(age_open(&stranger, &path), None, "{file} does not open for a stranger");
+        assert_eq!(
+            age_open(&stranger, &path),
+            None,
+            "{file} does not open for a stranger"
+        );
     }
     keep_for_schemas("agenix-rekey", &plan_path, &out.join("receipt.json"));
 }
@@ -732,7 +870,7 @@ fn harness_key_file(fixture: &Fixture) -> PathBuf {
 /// A private raw-age placement, in the shape the suite's projection serves.
 fn harness_placement(file: &str, name: &str) -> Value {
     serde_json::json!({
-        "file": file, "key": "", "origin": "private",
+        "file": file, "format": "age", "key": "", "origin": "private",
         "owner": "alice", "shared": false, "generator": null, "public": null,
         "definitionRecord": format!("state/safix/definitions/alice/{name}"),
         "logicalFile": null, "logicalKey": null,
@@ -834,7 +972,10 @@ fn sops_nix_secrets_land_with_the_audience_their_metadata_names() {
     let unknown = declared(&fixture, &words);
     let unknown = unknown.expect_refusal("bob's key is named by nothing");
     assert!(
-        unknown.combined().contains(&format!("&admin_bob in {}", legacy.join(".sops.yaml").display())),
+        unknown.combined().contains(&format!(
+            "&admin_bob in {}",
+            legacy.join(".sops.yaml").display()
+        )),
         "the refusal names the anchor the key has in .sops.yaml: {}",
         unknown.combined()
     );
@@ -866,7 +1007,11 @@ fn sops_nix_secrets_land_with_the_audience_their_metadata_names() {
         ),
         "{toml}"
     );
-    std::fs::copy(out.join("declarations.toml"), fixture.repo.join("safix.toml")).unwrap();
+    std::fs::copy(
+        out.join("declarations.toml"),
+        fixture.repo.join("safix.toml"),
+    )
+    .unwrap();
     commit(&fixture, "declare the migrated entries");
     declared(&fixture, &["fix", "--yes"]).expect_success("fix writes the policy");
     commit(&fixture, "policy");
@@ -885,7 +1030,9 @@ fn sops_nix_secrets_land_with_the_audience_their_metadata_names() {
             .iter()
             .find(|entry| entry["name"] == name)
             .unwrap();
-        let file = fixture.repo.join(entry["destination"]["file"].as_str().unwrap());
+        let file = fixture
+            .repo
+            .join(entry["destination"]["file"].as_str().unwrap());
         let key = entry["destination"]["key"].as_str().unwrap();
         for (identity, opens) in [
             (&alice_identity, true),
@@ -902,7 +1049,11 @@ fn sops_nix_secrets_land_with_the_audience_their_metadata_names() {
                 .output()
                 .unwrap();
             if opens {
-                assert!(output.status.success(), "{name} opens for {}", identity.display());
+                assert!(
+                    output.status.success(),
+                    "{name} opens for {}",
+                    identity.display()
+                );
                 assert_eq!(String::from_utf8(output.stdout).unwrap(), value);
             } else {
                 assert!(!output.status.success(), "{name} does not open for nosaxa");
@@ -958,7 +1109,10 @@ fn passphrase_identity(fixture: &Fixture, plain: &Path, protected: &Path, passph
             }
         }
     });
-    assert!(child.wait().unwrap().success(), "age could not protect the identity");
+    assert!(
+        child.wait().unwrap().success(),
+        "age could not protect the identity"
+    );
     drop(terminal);
     let _ = reader.join();
 }
@@ -979,7 +1133,12 @@ fn a_passphrase_protected_source_identity_is_asked_for_once_and_left_nowhere() {
         format!("{{ \"token.age\".publicKeys = [ \"{recipient}\" ]; }}\n"),
     )
     .unwrap();
-    age_encrypt(&[&recipient], false, "token-behind-a-passphrase", &legacy.join("token.age"));
+    age_encrypt(
+        &[&recipient],
+        false,
+        "token-behind-a-passphrase",
+        &legacy.join("token.age"),
+    );
     std::fs::write(
         legacy.join("subjects.toml"),
         format!("[users.alice]\nkeys = [\"{recipient}\"]\n"),
@@ -1004,17 +1163,27 @@ fn a_passphrase_protected_source_identity_is_asked_for_once_and_left_nowhere() {
         ],
     )
     .expect_success("a protected identity generates a plan without being opened");
-    std::fs::copy(out.join("declarations.toml"), fixture.repo.join("safix.toml")).unwrap();
+    std::fs::copy(
+        out.join("declarations.toml"),
+        fixture.repo.join("safix.toml"),
+    )
+    .unwrap();
     commit(&fixture, "declare the migrated entry");
     declared(&fixture, &["fix", "--yes"]).expect_success("fix writes the policy");
     commit(&fixture, "policy");
 
     let plan = out.join("plan.json");
-    let without_terminal =
-        fixture.run_leading_a_session(&["migrate", plan.to_str().unwrap()], "", &[NO_NIX, DUMMY_STORE]);
-    let without_terminal = without_terminal.expect_refusal("with no terminal to ask on, the identity cannot be opened");
+    let without_terminal = fixture.run_leading_a_session(
+        &["migrate", plan.to_str().unwrap()],
+        "",
+        &[NO_NIX, DUMMY_STORE],
+    );
+    let without_terminal = without_terminal
+        .expect_refusal("with no terminal to ask on, the identity cannot be opened");
     assert!(
-        without_terminal.combined().contains("is protected by a passphrase"),
+        without_terminal
+            .combined()
+            .contains("is protected by a passphrase"),
         "{}",
         without_terminal.combined()
     );
@@ -1052,9 +1221,11 @@ fn a_passphrase_protected_source_identity_is_asked_for_once_and_left_nowhere() {
         protected.canonicalize().unwrap().to_str().unwrap(),
         "the receipt names the identity the plan named, not its unlocked copy"
     );
-    let file = fixture
-        .repo
-        .join(receipt["entries"][0]["destination"]["file"].as_str().unwrap());
+    let file = fixture.repo.join(
+        receipt["entries"][0]["destination"]["file"]
+            .as_str()
+            .unwrap(),
+    );
     assert_eq!(
         age_open(&kept, &file).as_deref(),
         Some("token-behind-a-passphrase"),
@@ -1067,7 +1238,8 @@ fn a_passphrase_protected_source_identity_is_asked_for_once_and_left_nowhere() {
     );
     assert!(
         !walk(&fixture.repo).iter().chain(&walk(&out)).any(|path| {
-            std::fs::read(path).is_ok_and(|bytes| bytes.windows(15).any(|w| w == b"AGE-SECRET-KEY-"))
+            std::fs::read(path)
+                .is_ok_and(|bytes| bytes.windows(15).any(|w| w == b"AGE-SECRET-KEY-"))
         }),
         "no unlocked identity is written into the repository or beside the plan"
     );
@@ -1114,7 +1286,11 @@ fn the_committed_declarations_are_what_the_generator_writes() {
             "sops-nix",
             vec![
                 ("--sops-config", ".sops.yaml", true),
-                ("--rename", "example.json#myservice/my_subdir/my_secret=my-secret", false),
+                (
+                    "--rename",
+                    "example.json#myservice/my_subdir/my_secret=my-secret",
+                    false,
+                ),
             ],
         ),
     ] {
@@ -1236,16 +1412,28 @@ fn a_plugin_source_identity_is_read_through_its_plugin() {
         )
         .expect_success("a plugin key beside a software key generates a plan");
     let declarations = std::fs::read_to_string(out.join("declarations.toml")).unwrap();
-    assert!(declarations.contains(&format!("key = \"{card}\"")), "{declarations}");
+    assert!(
+        declarations.contains(&format!("key = \"{card}\"")),
+        "{declarations}"
+    );
     std::fs::write(fixture.repo.join("safix.toml"), declarations).unwrap();
     commit(&fixture, "declare the plugin-held secret");
     declared(&fixture, &["fix", "--yes"]).expect_success("fix writes the policy");
     commit(&fixture, "policy");
     fixture
-        .run_env(&["migrate", out.join("plan.json").to_str().unwrap()], None, &with_plugin)
+        .run_env(
+            &["migrate", out.join("plan.json").to_str().unwrap()],
+            None,
+            &with_plugin,
+        )
         .expect_success("the source is read, and the candidate verified, through the plugin");
-    let receipt: Value = serde_json::from_slice(&std::fs::read(out.join("receipt.json")).unwrap()).unwrap();
-    let file = fixture.repo.join(receipt["entries"][0]["destination"]["file"].as_str().unwrap());
+    let receipt: Value =
+        serde_json::from_slice(&std::fs::read(out.join("receipt.json")).unwrap()).unwrap();
+    let file = fixture.repo.join(
+        receipt["entries"][0]["destination"]["file"]
+            .as_str()
+            .unwrap(),
+    );
     for opener in [&identity, &software] {
         let opened = Command::new("age")
             .env("PATH", &path)
@@ -1255,8 +1443,17 @@ fn a_plugin_source_identity_is_read_through_its_plugin() {
             .arg(&file)
             .output()
             .unwrap();
-        assert!(opened.status.success(), "{}", String::from_utf8_lossy(&opened.stderr));
-        assert_eq!(opened.stdout, b"plugin-held-token", "{} opens the migrated value", opener.display());
+        assert!(
+            opened.status.success(),
+            "{}",
+            String::from_utf8_lossy(&opened.stderr)
+        );
+        assert_eq!(
+            opened.stdout,
+            b"plugin-held-token",
+            "{} opens the migrated value",
+            opener.display()
+        );
     }
 }
 
@@ -1305,7 +1502,10 @@ fn a_flakes_host_configurations_name_the_same_entries_a_hosts_file_does() {
             out.to_str().unwrap(),
         ],
         None,
-        &[("NIX_CONFIG", config.as_str()), ("SAFIX_NIX", nix.to_str().unwrap())],
+        &[
+            ("NIX_CONFIG", config.as_str()),
+            ("SAFIX_NIX", nix.to_str().unwrap()),
+        ],
     );
     run.expect_success("a flake's nixosConfigurations generate a plan");
     assert_eq!(
@@ -1313,9 +1513,13 @@ fn a_flakes_host_configurations_name_the_same_entries_a_hosts_file_does() {
         std::fs::read_to_string(golden("agenix").join("declarations.nix")).unwrap(),
         "the store copies of the flake's files are traced back to the flake"
     );
-    let plan: Value = serde_json::from_slice(&std::fs::read(out.join("plan.json")).unwrap()).unwrap();
+    let plan: Value =
+        serde_json::from_slice(&std::fs::read(out.join("plan.json")).unwrap()).unwrap();
     for entry in plan["entries"].as_array().unwrap() {
         let source = entry["source"]["path"].as_str().unwrap();
-        assert!(source.starts_with(flake.to_str().unwrap()), "{source} is the flake's file, not its store copy");
+        assert!(
+            source.starts_with(flake.to_str().unwrap()),
+            "{source} is the flake's file, not its store copy"
+        );
     }
 }

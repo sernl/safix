@@ -1394,16 +1394,14 @@ fn migrate_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     const FORM: &str = grammar::MIGRATE.form;
     let status = match arguments {
         [word, rest @ ..] if word == "plan" => migrate_plan(rest)?,
-        [plan] if plan != grammar::ABANDON.spelling => safix_core::migrate::run(
-            std::path::Path::new(plan),
-            &Terminal,
-            &|| {
+        [plan] if plan != grammar::ABANDON.spelling => {
+            safix_core::migrate::run(std::path::Path::new(plan), &Terminal, &|| {
                 Ok(
                     Workspace::discover_with(NIX.get().cloned().unwrap_or_default())?
                         .with_profile(PROFILE.get().cloned().flatten()),
                 )
-            },
-        )?,
+            })?
+        }
         [flag, plan] if flag == grammar::ABANDON.spelling => {
             safix_core::migrate::abandon(std::path::Path::new(plan), &Terminal)?
         }

@@ -1878,11 +1878,11 @@ fn reverify_published(entry: &PreparedEntry, readers: &identity::Readers) -> Res
     let source_value = ciphertext::read(&entry.source, &readers.source)
         .map_err(|_| refused("migration source decryption failed; no outputs were published"))?;
     let target_value = ciphertext::read(&entry.destination, &readers.target).map_err(|_| {
-            refused(format!(
-                "independent target decryption of the kept output {} failed; nothing was published",
-                entry.destination.path.display()
-            ))
-        })?;
+        refused(format!(
+            "independent target decryption of the kept output {} failed; nothing was published",
+            entry.destination.path.display()
+        ))
+    })?;
     if !source_value.equals(&target_value) {
         return Err(refused(format!(
             "the kept migration output {} does not hold its source's bytes; nothing was published",
