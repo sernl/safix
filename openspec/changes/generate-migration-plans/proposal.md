@@ -15,7 +15,9 @@ Each of the three tools already states, in Nix, exactly who every file is encryp
   sops-nix: each `sops.secrets` entry with its audience read from the SOPS file's metadata, and `.sops.yaml` anchors to name a key in a refusal.
 - Every key becomes a subject named by a subjects file (`[users.<n>] keys`, `[machines.<n>] key`, `[groups.<n>] members`), by the host whose key it is, or by `--holder` for master identities; names sharing a key are one subject; a key nothing names is refused with every secret using it.
 - Each entry is held by one person and granted to every other subject, with a group granted in place of its members when all are in the audience.
-- agenix-rekey's built-in generators map to typed generators; what has no equivalent (generator scripts, dependencies, tags, `armor`, `symlink = false`, derived rekeyed files, sops-nix templates, `uid`/`gid`) is reported and commented, never silently dropped.
+- agenix-rekey's built-in generators map to typed generators, carrying their `tags`; agenix's `symlink = false` becomes `delivery = "copy"`; what has no equivalent (generator scripts, dependencies, `armor`, derived rekeyed files, sops-nix templates, `uid`/`gid`) is reported and commented, never silently dropped.
+- A flake's store copies are traced back to the flake's own files under any store directory, and relative paths are resolved before nix reads them.
+- `checks.safix-migrate-plan-declarations` evaluates the declarations generated from each tool's documented example through `mkVault`; `checks.safix-example-walk-migrating-from-agenix` runs the guide's agenix walk.
 - The rules file is evaluated with `restrict-eval` confined to its repository and no search path; a hosts file with nix's defaults; a flake in pure flake mode.
 - `safix migrate -h`, the grammar and completion tables, the migration-plan reference, the migration guide and the threat model describe the verb.
 

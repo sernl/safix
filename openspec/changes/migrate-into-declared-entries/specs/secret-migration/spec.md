@@ -2,10 +2,9 @@
 
 ### Requirement: A declared plan lands every value in its declared entry or none
 
-A plan whose `deploymentTarget` is `declared` SHALL write each entry's value into the entry its `destination.user` holds under the entry's name, as the repository's declarations resolve it in the selected profile.
-The run SHALL read every written value back under `targetIdentities` and compare it with its source byte for byte before anything is moved into place.
-The run SHALL commit every written file, every definition stamp it records, and nothing else, in one commit whose message names no value.
-A failure at any step before that commit SHALL leave every file as it was before the run and SHALL publish no receipt.
+A `declared` plan SHALL write each value into the entry its `destination.user` holds under the entry's name.
+Every written value SHALL be read back under `targetIdentities` and match its source before anything is moved into place.
+The written files and their stamps SHALL land in one commit naming no value; an earlier failure SHALL change nothing and publish no receipt.
 
 #### Scenario: A generated agenix plan migrates into safix.toml entries
 
