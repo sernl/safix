@@ -1738,7 +1738,13 @@ fn stale(
     };
 
     for dependency in &generator.dependencies {
-        let Some(input) = held.get(dependency) else {
+        // Through the same lookup the run stages with, so a granted entry and
+        // another person's `<owner>/<name>` public output are dated off their
+        // owner's stamps exactly as an own dependency is.
+        let Some(input) = placements
+            .dependency(user, dependency)
+            .map(|found| found.placement)
+        else {
             continue;
         };
         let Some(written) = stamps::read(workspace, input)? else {

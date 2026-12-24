@@ -29,6 +29,7 @@ pub(crate) struct Generator {
     pub(crate) files: BTreeMap<String, GeneratorFile>,
     pub(crate) runtime_inputs: Vec<String>,
     pub(crate) network: bool,
+    pub(crate) tags: Vec<String>,
 }
 
 /// What a placement carries about the entry it places.
@@ -39,6 +40,7 @@ pub(crate) struct Entry {
     pub(crate) rotation: Option<String>,
     pub(crate) shared: bool,
     pub(crate) needed_for_users: bool,
+    pub(crate) intermediary: bool,
     pub(crate) restart_units: Vec<String>,
     pub(crate) reload_units: Vec<String>,
     pub(crate) generator: Option<Generator>,
@@ -72,6 +74,7 @@ fn entry_of(storing: &Storing, shared: bool, generator: Option<Generator>) -> En
         rotation: storing.rotation.clone(),
         shared,
         needed_for_users: storing.needed_for_users,
+        intermediary: storing.intermediary,
         restart_units: storing.restart_units.clone(),
         reload_units: storing.reload_units.clone(),
         generator,
@@ -102,6 +105,7 @@ fn generator_of(generating: &Generating, profile: &str) -> Generator {
             .clone()
             .unwrap_or_else(|| vec!["coreutils".to_owned()]),
         network: written.network.unwrap_or(false),
+        tags: written.tags.clone().unwrap_or_default(),
     }
 }
 

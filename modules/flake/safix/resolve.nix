@@ -936,6 +936,7 @@ let
             if r.namingKey != null then vaultFile r.storage r.namingKey logicalFile format else logicalFile;
           inherit shared format;
           neededForUsers = entry.neededForUsers or false;
+          intermediary = entry.intermediary or false;
           restartUnits = entry.restartUnits or [ ];
           reloadUnits = entry.reloadUnits or [ ];
           key =
@@ -1124,18 +1125,25 @@ let
   # itself, and every name in that generator's `files` is produced by it too, so
   # a dependency on either kind of output resolves to the one generator that has
   # to run first.
+  #
+  # Only the user's own generators count. An entry another person's grant
+  # reaches carries its owner's generator, and that generator is the owner's to
+  # run: the grantee reads the value, and a run of theirs minting it would
+  # replace another person's value under their own name.
+  ownGenerator =
+    placements: n: placements.${n}.generator != null && placements.${n}.origin != "shared";
+
   producersOf =
     placements:
     lib.foldl' (
       acc: name:
-      let
-        g = placements.${name}.generator;
-      in
-      if g == null then acc else acc // lib.genAttrs ([ name ] ++ builtins.attrNames g.files) (_: name)
+      if !(ownGenerator placements name) then
+        acc
+      else
+        acc // lib.genAttrs ([ name ] ++ builtins.attrNames placements.${name}.generator.files) (_: name)
     ) { } (builtins.attrNames placements);
 
-  generatorsIn =
-    placements: lib.filter (n: placements.${n}.generator != null) (builtins.attrNames placements);
+  generatorsIn = placements: lib.filter (ownGenerator placements) (builtins.attrNames placements);
 
   # Generator name -> the generators it must run after. A dependency on a secret
   # nobody generates contributes no edge: its value is already in the file, and a
@@ -1344,19 +1352,76 @@ let
               ) (lib.filter (f: builtins.elem (roleOf f) typed.privateRoles && !(fileRecord n f).secret) claimed)
             ) typedGens;
 
+            # `<owner>/<name>` reads another person's public output, which is
+            # in the repository in the clear and so crosses people without an
+            # audience decision. Another person's secret is read only through
+            # a grant, which puts it in this user's own set under its bare
+            # name: the refusal names that grant rather than implying it.
+            crossParts = d: lib.splitString "/" d;
+            crossOwner = d: builtins.head (crossParts d);
+            crossName = d: lib.last (crossParts d);
+            grantHint =
+              owner: name:
+              "flake.safix.users.${owner}.sharedWith.${user}.${name} = { }; would put it in ${user}'s audience, after which the generator depends on '${name}'";
             crossUser = lib.concatMap (
               n:
-              map (
+              lib.concatMap (
                 d:
-                "${at n} depends on '${d}', which names another person's secret. Custody here is independent: the machine running the generator holds no identity that opens another person's file, so there is no plaintext for the script to read. Give this user their own entry for that value instead."
+                let
+                  owner = crossOwner d;
+                  name = crossName d;
+                  theirs = placements.${owner} or { };
+                  bareKeys = map (b: producers.${b} or b) (lib.filter (b: !(lib.hasInfix "/" b)) (deps n));
+                in
+                if builtins.length (crossParts d) != 2 || owner == "" || name == "" then
+                  [ "${at n} depends on '${d}', which is neither a name nor <owner>/<name>" ]
+                else if !(r.users ? ${owner}) then
+                  [ "${at n} depends on '${d}', but '${owner}' is not a declared person of flake.safix.users" ]
+                else if owner == user then
+                  [ "${at n} depends on '${d}', which names ${user}'s own entry; write '${name}'" ]
+                else if !(theirs ? ${name}) || theirs.${name}.origin == "shared" then
+                  [ "${at n} depends on '${d}', which flake.safix.users.${owner} does not hold" ]
+                else if theirs.${name}.public == null then
+                  [
+                    "${at n} depends on '${d}', which is a secret of ${owner}'s. Another person's secret is read only when its audience includes this user, and the dependency does not decide that: ${grantHint owner name}."
+                  ]
+                else if builtins.elem owner bareKeys then
+                  [
+                    "${at n} depends on '${d}' and on a value staged under $in/${owner}, so both would be staged at one path; rename one of them"
+                  ]
+                else
+                  [ ]
               ) (lib.filter (d: lib.hasInfix "/" d) (deps n))
             ) gens;
 
+            # Who else holds a name this user does not, so the refusal can say
+            # which grant would make it readable.
+            ownersOf =
+              d:
+              lib.filter (u: u != user && (placements.${u} ? ${d}) && placements.${u}.${d}.origin != "shared") (
+                builtins.attrNames r.users
+              );
             unknownDependency = lib.concatMap (
               n:
-              map (d: "${at n} depends on '${d}', which flake.safix.users.${user} does not hold") (
-                lib.filter (d: !(lib.hasInfix "/" d) && !(p ? ${d})) (deps n)
-              )
+              map (
+                d:
+                "${at n} depends on '${d}', which flake.safix.users.${user} does not hold"
+                + lib.concatMapStrings (
+                  owner:
+                  if placements.${owner}.${d}.public != null then
+                    "; ${owner} publishes it, so write '${owner}/${d}'"
+                  else
+                    "; ${owner} holds it, and ${grantHint owner d}"
+                ) (ownersOf d)
+              ) (lib.filter (d: !(lib.hasInfix "/" d) && !(p ? ${d})) (deps n))
+            ) gens;
+
+            unsafeTag = lib.concatMap (
+              n:
+              map (
+                t:
+                "${at n} carries the tag '${t}', which is not [a-z0-9][a-z0-9_-]* and so cannot be named on the command line"
+              ) (lib.filter (t: !(wellFormedName t)) p.${n}.generator.tags)
             ) gens;
 
             # A dependency this same generator produces — the entry it is
@@ -1511,6 +1576,7 @@ let
             structural =
               crossUser
               ++ unknownDependency
+              ++ unsafeTag
               ++ selfDependency
               ++ unknownFile
               ++ selfFile
@@ -2419,6 +2485,29 @@ let
           )
         ) (ownedNames r.users.${owner})
       ) names;
+
+      # An intermediary is never installed, and an audience naming a machine
+      # would hand that machine's host key a value nothing on it is meant to
+      # read: installing nothing does not take the decryption away.
+      intermediaryReachesMachine = lib.concatMap (
+        owner:
+        lib.concatMap (
+          name:
+          let
+            entry = ownEntry r owner name;
+            machinesIn = lib.unique (
+              lib.filter (isMachine r) (lib.concatMap (e: leavesOf r (refOfElement e)) (audienceOf r owner name))
+            );
+          in
+          lib.optional ((entry.intermediary or false) && machinesIn != [ ]) (
+            "flake.safix.users.${owner}'s '${name}' is intermediary, but its audience reaches the machine${
+              lib.optionalString (builtins.length machinesIn > 1) "s"
+            } ${lib.concatMapStringsSep ", " (m: "'${m}'") (sortNames machinesIn)}. "
+            + "An intermediary is never installed, and a machine in its audience could still decrypt it with its host key; "
+            + "drop the grant, or drop `intermediary` if the machine is meant to receive it."
+          )
+        ) (ownedNames r.users.${owner})
+      ) names;
       baseErrors =
         unsafeUserName
         ++ unsafeSubjectName
@@ -2452,7 +2541,8 @@ let
         ++ sharedTwice
         ++ sharedAndGranted
         ++ sharedPrivateEntry
-        ++ crossSiloAudience;
+        ++ crossSiloAudience
+        ++ intermediaryReachesMachine;
     in
     baseErrors
     ++ entryErrors
@@ -2670,6 +2760,7 @@ let
       # dropped from a person's: there is no ciphertext, no key and no creation
       # rule for the provisioner to decrypt.
       publicOwned = src: (placementsIn r).${src.owner}.${src.name}.public != null;
+      intermediaryOwned = src: (placementsIn r).${src.owner}.${src.name}.intermediary;
 
       forMachine =
         let
@@ -2711,7 +2802,7 @@ let
                 else
                   logicalKey;
             }
-        ) (lib.filterAttrs (_key: src: !(publicOwned src)) sources);
+        ) (lib.filterAttrs (_key: src: !(publicOwned src) && !(intermediaryOwned src)) sources);
 
       forUser =
         let
@@ -2732,9 +2823,9 @@ let
 
           forceSet = mergeSets ([ (profile.perHost.${hostname}.force or { }) ] ++ perTagSets "force");
 
-          selected = removeAttrs (
-            (removeAttrs addSet (builtins.attrNames omitSet)) // forceSet
-          ) publicOutputs;
+          selected = removeAttrs ((removeAttrs addSet (builtins.attrNames omitSet)) // forceSet) (
+            publicOutputs ++ intermediaries
+          );
 
           # A public output is dropped from the selection, and this is the one
           # place it is dropped, so that `resolveSet`, `resolveNames` and
@@ -2752,6 +2843,12 @@ let
           # A module reads its bytes with `flake.safix.lib.publicValue` at
           # evaluation, or its path with `outputPath`.
           publicOutputs = lib.filter (name: (placementsIn r).${user}.${name}.public != null) (
+            builtins.attrNames (placementsIn r).${user}
+          );
+
+          # An intermediary is dropped here too, for its own reason: it exists
+          # as an input to other generators and is never installed anywhere.
+          intermediaries = lib.filter (name: (placementsIn r).${user}.${name}.intermediary) (
             builtins.attrNames (placementsIn r).${user}
           );
         in

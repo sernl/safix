@@ -64,6 +64,7 @@ pub(crate) struct Storing {
     pub(crate) owner: Option<String>,
     pub(crate) group: Option<String>,
     pub(crate) needed_for_users: bool,
+    pub(crate) intermediary: bool,
     pub(crate) restart_units: Vec<String>,
     pub(crate) reload_units: Vec<String>,
 }
@@ -351,6 +352,7 @@ fn overlay(own: &Declaration, base: &Declaration) -> Declaration {
         owner: own.owner.clone().or_else(|| base.owner.clone()),
         group: own.group.clone().or_else(|| base.group.clone()),
         needed_for_users: own.needed_for_users.or(base.needed_for_users),
+        intermediary: own.intermediary.or(base.intermediary),
         restart_units: own
             .restart_units
             .clone()
@@ -619,6 +621,7 @@ impl Judge<'_> {
             owner: written.owner.clone(),
             group: written.group.clone(),
             needed_for_users: written.needed_for_users.unwrap_or(false),
+            intermediary: written.intermediary.unwrap_or(false),
             restart_units: written.restart_units.clone().unwrap_or_default(),
             reload_units: written.reload_units.clone().unwrap_or_default(),
         })
@@ -753,6 +756,7 @@ fn placement_written(written: &Declaration) -> bool {
         || written.owner.is_some()
         || written.group.is_some()
         || written.needed_for_users.is_some()
+        || written.intermediary.is_some()
         || written.restart_units.is_some()
         || written.reload_units.is_some()
 }

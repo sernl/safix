@@ -118,11 +118,14 @@ pub enum TypedKind {
     AgeIdentity,
     /// A self-signed certificate and its key, as an empty-password PKCS#12.
     X509Identity,
+    /// Finite-field Diffie-Hellman parameters in PKCS#3 PEM.
+    Dhparams,
 }
 
 impl TypedKind {
-    /// Every type, in the order secretspec's documentation lists them.
-    pub const ALL: [Self; 14] = [
+    /// Every type: secretspec's, in the order its documentation lists them,
+    /// then the ones safix adds.
+    pub const ALL: [Self; 15] = [
         Self::Password,
         Self::Passphrase,
         Self::Mnemonic,
@@ -137,6 +140,7 @@ impl TypedKind {
         Self::JwkPrivateKey,
         Self::AgeIdentity,
         Self::X509Identity,
+        Self::Dhparams,
     ];
 
     /// The type's name, as a declaration spells it.
@@ -157,11 +161,12 @@ impl TypedKind {
             Self::JwkPrivateKey => "jwk_private_key",
             Self::AgeIdentity => "age_identity",
             Self::X509Identity => "x509_identity",
+            Self::Dhparams => "dhparams",
         }
     }
 
     /// The type a declaration spells `name`, or `None` for a name that is not
-    /// one of the fourteen.
+    /// one of the fifteen.
     #[must_use]
     pub fn from_name(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|kind| kind.as_str() == name)
@@ -197,7 +202,9 @@ pub enum OptionValue {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Generator {
-    /// Other secrets of the same user whose plaintext the script reads.
+    /// Other secrets whose plaintext the script reads: a bare name in this
+    /// user's own resolved set, granted entries included, or `<owner>/<name>`
+    /// for another person's public output.
     pub dependencies: Vec<String>,
     /// What this generator mints, shown by `list` and `check`.
     pub description: Option<String>,
@@ -238,6 +245,11 @@ pub struct Generator {
     /// names secretspec gives them; empty for a script generator.
     #[serde(default)]
     pub options: BTreeMap<String, OptionValue>,
+    /// Labels that select this generator for `generate --tag`. A selection
+    /// rather than part of what the generator mints, so the definition digest
+    /// does not cover them.
+    #[serde(default)]
+    pub tags: Vec<String>,
 }
 
 impl Generator {
@@ -340,6 +352,10 @@ pub struct Placement {
     /// none of it.
     #[serde(rename = "neededForUsers", default)]
     pub needed_for_users: bool,
+    /// Whether the value is only an input to other generators and is never
+    /// delivered: no profile installs it and `run` sets no variable for it.
+    #[serde(default)]
+    pub intermediary: bool,
     /// Units the profile restarts when the installed value changes.
     #[serde(rename = "restartUnits", default)]
     pub restart_units: Vec<String>,
@@ -495,23 +511,123 @@ impl Placements {
     /// returning an order — while `placements` is not, so a drift report that
     /// read the plan would fall silent on exactly the trees whose declarations
     /// are wrong.
+    ///
+    /// Only the user's own generators count, as in the plan: an entry another
+    /// person's grant reaches carries that owner's generator, which is theirs
+    /// to run.
     #[must_use]
     pub fn producer_of(&self, user: &str, name: &str) -> Option<(&str, &Generator)> {
         let held = self.held_by(user)?;
+        let own = |placement: &'_ Placement| placement.origin != Origin::Shared;
         if let Some((entry, generator)) = held
             .get_key_value(name)
+            .filter(|(_, placement)| own(placement))
             .and_then(|(entry, placement)| Some((entry, placement.generator.as_ref()?)))
         {
             return Some((entry.as_str(), generator));
         }
-        held.iter().find_map(|(entry, placement)| {
-            let generator = placement.generator.as_ref()?;
-            generator
-                .files
-                .contains_key(name)
-                .then_some((entry.as_str(), generator))
+        held.iter()
+            .filter(|(_, placement)| own(placement))
+            .find_map(|(entry, placement)| {
+                let generator = placement.generator.as_ref()?;
+                generator
+                    .files
+                    .contains_key(name)
+                    .then_some((entry.as_str(), generator))
+            })
+    }
+
+    /// The placement one declared dependency of `user`'s reads, with the
+    /// person whose generator writes it and the name it has there.
+    ///
+    /// A bare name is the user's own resolved set, a granted entry included,
+    /// whose owner is the placement's own; `<owner>/<name>` is another
+    /// person's public output.
+    #[must_use]
+    pub fn dependency(&self, user: &str, dependency: &str) -> Option<Dependency<'_>> {
+        match dependency.split_once('/') {
+            Some((owner, name)) => {
+                let (owner, placements) = self.0.get_key_value(owner)?;
+                let (name, placement) = placements.get_key_value(name)?;
+                Some(Dependency {
+                    owner,
+                    name,
+                    placement,
+                })
+            }
+            None => {
+                let (name, placement) = self.held_by(user)?.get_key_value(dependency)?;
+                Some(Dependency {
+                    owner: &placement.owner,
+                    name,
+                    placement,
+                })
+            }
+        }
+    }
+
+    /// The directory under `$in` a dependency is staged in, as path
+    /// components: the entry its producer is declared on, preceded by the
+    /// owner for another person's public output. A dependency nothing
+    /// generates is keyed by its own name.
+    #[must_use]
+    pub fn staged_under(&self, user: &str, dependency: &str) -> Option<Vec<String>> {
+        let found = self.dependency(user, dependency)?;
+        let producer = self
+            .producer_of(found.owner, found.name)
+            .map_or(found.name, |(entry, _)| entry)
+            .to_owned();
+        Some(if dependency.contains('/') {
+            vec![found.owner.to_owned(), producer]
+        } else {
+            vec![producer]
         })
     }
+
+    /// Every generator of a person other than `user` that reads one of
+    /// `outputs` of `user`'s, as `(person, generator)` in name order.
+    ///
+    /// It reads either through a grant, where the dependency is the bare name
+    /// of an entry `user` owns, or as `<user>/<name>` for a public output.
+    #[must_use]
+    pub fn dependents_elsewhere(&self, user: &str, outputs: &[String]) -> Vec<(String, String)> {
+        let mut found = Vec::new();
+        for (other, held) in &self.0 {
+            if other == user {
+                continue;
+            }
+            for (entry, placement) in held {
+                let Some(generator) = placement
+                    .generator
+                    .as_ref()
+                    .filter(|_| placement.origin != Origin::Shared)
+                else {
+                    continue;
+                };
+                let reads = generator.dependencies.iter().any(|dependency| {
+                    self.dependency(other, dependency).is_some_and(|found| {
+                        found.owner == user && outputs.iter().any(|output| output == found.name)
+                    })
+                });
+                if reads {
+                    found.push((other.clone(), entry.clone()));
+                }
+            }
+        }
+        found
+    }
+}
+
+/// One dependency, resolved: whose generator writes it, under which name, and
+/// where it is placed.
+#[derive(Debug, Clone, Copy)]
+pub struct Dependency<'a> {
+    /// The person who owns the value.
+    pub owner: &'a str,
+    /// The name it has in the owner's set.
+    pub name: &'a str,
+    /// Where it is placed.
+    pub placement: &'a Placement,
 }
 
 /// Which side of a generator's name space one input came from.
@@ -681,7 +797,14 @@ impl UserPlan {
     /// edge, exactly as it contributes none at evaluation.
     #[must_use]
     pub fn cascade(&self, generator: &str) -> Vec<String> {
-        let mut marked: Vec<&str> = vec![generator];
+        self.cascade_all(&[generator.to_owned()])
+    }
+
+    /// Every generator that would derive from any of these, them included, in
+    /// the plan's own order: the union of their cascades as one ordered set.
+    #[must_use]
+    pub fn cascade_all(&self, generators: &[String]) -> Vec<String> {
+        let mut marked: Vec<&str> = generators.iter().map(String::as_str).collect();
         for candidate in &self.order {
             if marked.contains(&candidate.as_str()) {
                 continue;

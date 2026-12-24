@@ -1041,6 +1041,7 @@ mod tests {
             logical_audience: None,
             rotation: None,
             needed_for_users: false,
+            intermediary: false,
             restart_units: Vec::new(),
             reload_units: Vec::new(),
         }
