@@ -46,6 +46,15 @@
 #   - `cycleMessages` covers the length-two case and must not move under that
 #     drill: it is what says refusing self-dependency by name has not also
 #     stopped the graph-level refusal from seeing a cycle an operator did write.
+#
+# Two intermediary claims sit outside `structural`, because the refusal is a
+# custody violation and the omission is a selection rule:
+#   - Dropping `intermediaryReachesMachine` from `baseErrors` empties
+#     `intermediaryToMachineMessages` and turns `intermediaryToMachineFires`
+#     false, since nothing else stops a machine selecting the grant.
+#   - Dropping `intermediaries` from `forUser`'s `selected` puts `s` back into
+#     both `intermediarySelected` lists, which is the set an install manifest
+#     is built from; `t` stays in both, so neither list passes by being empty.
 {
   perSystem =
     {
@@ -186,6 +195,54 @@
           intermediary = true;
         };
       };
+
+      # alice's intermediary `s` granted to her machine. The fleet is otherwise
+      # well-formed, so the one violation is the one about the machine.
+      intermediaryToMachine = {
+        users = fleetOfTwo {
+          private.s = gen { } // {
+            intermediary = true;
+          };
+          sharedWith.deck.s = { };
+        } { };
+        machines = typed (lib.types.attrsOf types.machine) {
+          deck = {
+            recipient = "age1fixture000000000000000000000000000000000000000000000000002";
+            owner = "alice";
+          };
+        };
+      };
+
+      # The same intermediary and a plain sibling `t`, both granted to bob: what
+      # each person's selection keeps is what their install manifest names.
+      intermediaryGranted = {
+        users = fleetOfTwo {
+          private = {
+            s = gen { } // {
+              intermediary = true;
+            };
+            t = { };
+          };
+          sharedWith.bob = {
+            s = { };
+            t = { };
+          };
+        } { };
+      };
+
+      selectedBy =
+        fleet: subject:
+        builtins.attrNames (
+          resolve.selectFor (
+            fleet
+            // {
+              root = "";
+              hostname = "somewhere";
+              tags = [ ];
+            }
+            // subject
+          )
+        );
 
       # The one fleet the public-output claims are all made over, named once
       # because they are made about the same declarations from several angles.
@@ -428,6 +485,14 @@
             lib.mapAttrs (_: p: p.intermediary)
               (resolve.placementsOf { users = intermediaryFleet; }).alice;
 
+          intermediaryToMachineMessages = resolve.violations intermediaryToMachine;
+          intermediaryToMachineFires = fires (selectedBy intermediaryToMachine { machine = "deck"; });
+
+          intermediarySelected = {
+            alice = selectedBy intermediaryGranted { user = "alice"; };
+            bob = selectedBy intermediaryGranted { user = "bob"; };
+          };
+
           unknownDependencyMessages = violationsOf fixtures.unknownDependency;
           unknownDependencyFires = planFires fixtures.unknownDependency;
 
@@ -571,6 +636,16 @@
 
           intermediaryPlaced = {
             s = true;
+          };
+
+          intermediaryToMachineMessages = [
+            "flake.safix.users.alice's 's' is intermediary, but its audience reaches the machine 'deck'. An intermediary is never installed, and a machine in its audience could still decrypt it with its host key; drop the grant, or drop `intermediary` if the machine is meant to receive it."
+          ];
+          intermediaryToMachineFires = true;
+
+          intermediarySelected = {
+            alice = [ "t" ];
+            bob = [ "t" ];
           };
 
           unknownDependencyMessages = [
