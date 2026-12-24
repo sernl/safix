@@ -27,6 +27,14 @@ mod harness;
 use harness::{ALICE_FILE, Fixture, Held, Pick};
 use serde_json::{Value, json};
 
+/// How long a run is given before it is ended with `SIGTERM`, in seconds.
+///
+/// Longer than the harness's picker deadline: these runs create and commit
+/// encrypted files, and an enrollment runs the card tools on a pseudo-terminal
+/// of its own, so on a loaded machine the picker deadline ends them before
+/// they reach the point under test. A run that hangs still ends.
+const DEADLINE: &str = "180";
+
 /// A script generator record with these prompts and this script.
 fn prompted(script: &str, prompts: &Value) -> Value {
     json!({
@@ -87,6 +95,7 @@ fn generate_neither_echoes_nor_answers_with_keys_typed_while_it_evaluates() {
         }),
         keystrokes: &[&["CANARY-typed\r"]],
         drawn_before: &[Some("passphrase): ")],
+        interrupt: Some((DEADLINE, "TERM")),
         ..Pick::default()
     });
     assert_eq!(picked.run.code, Some(0), "{}", picked.drawn);
@@ -116,6 +125,7 @@ fn an_interrupt_while_generate_evaluates_restores_echo() {
             reached: &|| nix.reached(),
             release: None,
         }),
+        interrupt: Some((DEADLINE, "TERM")),
         ..Pick::default()
     });
     assert_eq!(picked.run.code, Some(130), "{}", picked.drawn);
@@ -173,6 +183,7 @@ fn an_early_return_does_not_answer_the_regeneration_confirmation() {
         }),
         keystrokes: &[&["\r"]],
         drawn_before: &[Some("[y/N] ")],
+        interrupt: Some((DEADLINE, "TERM")),
         ..Pick::default()
     });
     assert_eq!(
@@ -239,6 +250,7 @@ fn a_multiline_hidden_answer_is_read_twice_unechoed_and_joined() {
             Some("entered twice; end each entry with Ctrl-D:"),
             Some("key again, to confirm; end it with Ctrl-D:"),
         ],
+        interrupt: Some((DEADLINE, "TERM")),
         ..Pick::default()
     });
     assert_eq!(picked.run.code, Some(0), "{}", picked.drawn);
@@ -268,6 +280,7 @@ fn a_multiline_hidden_value_may_end_in_a_newline_and_must_match() {
         prompts_on_terminal: true,
         keystrokes: &[&["one\r", "\r", "\x04"], &["one\r", "\r", "\x04"]],
         drawn_before: &[Some("end each entry with Ctrl-D:"), Some("to confirm")],
+        interrupt: Some((DEADLINE, "TERM")),
         ..Pick::default()
     });
     assert_eq!(picked.run.code, Some(0), "{}", picked.drawn);
@@ -279,6 +292,7 @@ fn a_multiline_hidden_value_may_end_in_a_newline_and_must_match() {
         prompts_on_terminal: true,
         keystrokes: &[&["one\r", "\x04"], &["two\r", "\x04"]],
         drawn_before: &[Some("end each entry with Ctrl-D:"), Some("to confirm")],
+        interrupt: Some((DEADLINE, "TERM")),
         ..Pick::default()
     });
     assert_eq!(picked.run.code, Some(1), "{}", picked.drawn);
@@ -306,6 +320,7 @@ fn an_interrupt_inside_a_multiline_hidden_entry_restores_echo() {
         prompts_on_terminal: true,
         keystrokes: &[&["half a line\r", "\x03"]],
         drawn_before: &[Some("end each entry with Ctrl-D:")],
+        interrupt: Some((DEADLINE, "TERM")),
         ..Pick::default()
     });
     assert_eq!(picked.run.code, Some(130), "{}", picked.drawn);
@@ -418,6 +433,7 @@ fn rotate_neither_echoes_nor_answers_with_keys_typed_while_it_evaluates() {
         }),
         keystrokes: &[&["CANARY-rotated\r"]],
         drawn_before: &[Some("passphrase): ")],
+        interrupt: Some((DEADLINE, "TERM")),
         ..Pick::default()
     });
     assert_eq!(picked.run.code, Some(0), "{}", picked.drawn);
@@ -448,6 +464,7 @@ fn an_interrupt_at_a_rotate_prompt_restores_echo() {
         prompts_on_terminal: true,
         keystrokes: &[&["\x03"]],
         drawn_before: &[Some("passphrase): ")],
+        interrupt: Some((DEADLINE, "TERM")),
         ..Pick::default()
     });
     assert_eq!(picked.run.code, Some(130), "{}", picked.drawn);
@@ -508,6 +525,7 @@ fn sync_and_audit_neither_echo_nor_answer_with_keys_typed_while_they_evaluate() 
             }),
             keystrokes: &[&[answer.as_str()]],
             drawn_before: &[Some("password: ")],
+            interrupt: Some((DEADLINE, "TERM")),
             ..Pick::default()
         });
         assert_eq!(picked.run.code, Some(0), "{verb}\n{}", picked.drawn);
@@ -547,6 +565,7 @@ fn an_interrupt_at_each_stage_of_sync_restores_echo() {
             reached: &|| nix.reached(),
             release: None,
         }),
+        interrupt: Some((DEADLINE, "TERM")),
         ..Pick::default()
     });
     assert_eq!(picked.run.code, Some(130), "{}", picked.drawn);
@@ -562,6 +581,7 @@ fn an_interrupt_at_each_stage_of_sync_restores_echo() {
         prompts_on_terminal: true,
         keystrokes: &[&["\x03"]],
         drawn_before: &[Some("password: ")],
+        interrupt: Some((DEADLINE, "TERM")),
         ..Pick::default()
     });
     assert_eq!(picked.run.code, Some(130), "{}", picked.drawn);
@@ -573,13 +593,6 @@ fn an_interrupt_at_each_stage_of_sync_restores_echo() {
 /// The serial and recipient the card stand-in reports.
 const SERIAL: &str = "31000001";
 const CARD: &str = "age1yubikey1qfixturecard00000000000000000000000000000000000000000";
-
-/// How long an enrollment run is given before it is ended with `SIGTERM`.
-///
-/// An enrollment commits several times and runs the card tools on a
-/// pseudo-terminal of their own, so it is the longest run here; the harness's
-/// picker deadline ends it on a loaded machine before it reaches its hook.
-const ENROLL_DEADLINE: &str = "180";
 
 /// The environment that reaches the card stand-ins for one card.
 fn card_environment(fixture: &Fixture) -> Vec<(String, String)> {
@@ -619,7 +632,7 @@ fn enroll_neither_echoes_nor_answers_with_keys_typed_while_it_evaluates() {
         }),
         keystrokes: &[&["87654321\r"]],
         drawn_before: &[Some("PIN: ")],
-        interrupt: Some((ENROLL_DEADLINE, "TERM")),
+        interrupt: Some((DEADLINE, "TERM")),
         ..Pick::default()
     });
     assert!(
@@ -665,7 +678,7 @@ fn the_enrollment_hook_gets_the_terminal_as_the_operator_had_it() {
         arguments: &["enroll", "alice"],
         extra: &environment,
         prompts_on_terminal: true,
-        interrupt: Some((ENROLL_DEADLINE, "TERM")),
+        interrupt: Some((DEADLINE, "TERM")),
         ..Pick::default()
     });
     assert!(
@@ -709,6 +722,7 @@ fn an_early_yes_does_not_approve_a_scaffold() {
         }),
         keystrokes: &[&["\r"]],
         drawn_before: &[Some("scaffold this? [y/N] ")],
+        interrupt: Some((DEADLINE, "TERM")),
         ..Pick::default()
     });
     assert_eq!(
