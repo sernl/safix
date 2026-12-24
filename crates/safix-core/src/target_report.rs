@@ -39,30 +39,49 @@ use crate::sync::{Outcome, Tally};
 /// [`open`]; the order of the variants is the order a bare run opens, converges
 /// and reports them in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum StoreTarget {}
+pub enum StoreTarget {
+    /// The operator's LastPass vault, through `lpass`.
+    LastPass,
+    /// The operator's Proton Pass vaults, through `pass-cli`.
+    ProtonPass,
+    /// The operator's Dashlane vault, read through `dcli`.
+    Dashlane,
+}
 
 impl StoreTarget {
     /// Every target, in the order a bare run reaches them.
-    pub const ALL: &'static [Self] = &[];
+    pub const ALL: &'static [Self] = &[Self::LastPass, Self::ProtonPass, Self::Dashlane];
 
     /// The word the command line, the modes and the reports name this target
     /// by, and the key `flake.safix.lib.stores` projects it under.
     #[must_use]
     pub const fn word(self) -> &'static str {
-        match self {}
+        match self {
+            Self::LastPass => "lastpass",
+            Self::ProtonPass => "protonpass",
+            Self::Dashlane => "dashlane",
+        }
     }
 
     /// The option a consumer declares this target's mappings under, for a
     /// refusal that has to name it.
     #[must_use]
     pub const fn option(self) -> &'static str {
-        match self {}
+        match self {
+            Self::LastPass => "flake.safix.lastpass.mappings",
+            Self::ProtonPass => "flake.safix.protonpass.mappings",
+            Self::Dashlane => "flake.safix.dashlane.mappings",
+        }
     }
 
     /// How a refusal about the whole target names it.
     #[must_use]
     pub const fn phrase(self) -> &'static str {
-        match self {}
+        match self {
+            Self::LastPass => "the lastpass target",
+            Self::ProtonPass => "the protonpass target",
+            Self::Dashlane => "the dashlane target",
+        }
     }
 
     /// The two modes spelled with this target's word, `safix-to-<word>` and
@@ -70,7 +89,11 @@ impl StoreTarget {
     /// run.
     #[must_use]
     pub const fn directed(self) -> [&'static str; 2] {
-        match self {}
+        match self {
+            Self::LastPass => ["safix-to-lastpass", "lastpass-to-safix"],
+            Self::ProtonPass => ["safix-to-protonpass", "protonpass-to-safix"],
+            Self::Dashlane => ["safix-to-dashlane", "dashlane-to-safix"],
+        }
     }
 
     /// A declared mode as the literal this target spells it with.
@@ -210,8 +233,11 @@ pub(crate) fn open<'p>(
     declared: &StoreDeclared,
     progress: &'p dyn Progress,
 ) -> Result<Box<dyn StoreEndpoint + 'p>> {
-    let _ = (declared, progress);
-    match target {}
+    match target {
+        StoreTarget::LastPass => crate::lastpass::open(declared, progress),
+        StoreTarget::ProtonPass => crate::protonpass::open(declared, progress),
+        StoreTarget::Dashlane => crate::dashlane::open(declared, progress),
+    }
 }
 
 /// The mappings one run acts on, refusing before any of them is touched.

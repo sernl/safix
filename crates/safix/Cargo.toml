@@ -110,6 +110,34 @@ path = "tests/support/bw-stub.rs"
 name = "safix-op-stub"
 path = "tests/support/op-stub.rs"
 
+# The LastPass command the lastpass suite delegates to, for the reason clan is:
+# the claims are about the delegation, and a stub can be asked what it saw. It
+# exits non-zero when a fixture value appears in its argument vector or its
+# environment, and refuses every verb that deletes, moves or logs in, so two of
+# the transport's promises are enforced by the thing safix runs. Its answers are
+# held to `lpass` itself by `tests/lastpass_mock.rs`, which drives the real
+# client built against the mock server its own test suite links.
+[[bin]]
+name = "safix-lpass-stub"
+path = "tests/support/lpass-stub.rs"
+
+# The Proton Pass command the protonpass suite delegates to, for the reason
+# clan is. It exits non-zero when a fixture value appears in its argument vector
+# or its environment, and refuses `item update`, `item delete`, `item trash`,
+# `item move`, `login` and `logout`. No check runs the real `pass-cli`: every
+# command past `--help` needs a Proton account and the network.
+[[bin]]
+name = "safix-protonpass-stub"
+path = "tests/support/protonpass-stub.rs"
+
+# The Dashlane command the dashlane suite delegates to, for the reason clan is.
+# It refuses every command but `status`, `sync` and `password`, so a test reads
+# one file to assert safix only read. No check runs the real `dcli`: it needs a
+# Dashlane account and the network, and nixpkgs does not package it.
+[[bin]]
+name = "safix-dcli-stub"
+path = "tests/support/dcli-stub.rs"
+
 # The Rust half of `checks.safix-declaration-file-agreement`: every attribute
 # the declaration-file resolver computes, written in one canonical form beside
 # the nix resolver's own for the same file. It lives here because the check is

@@ -312,7 +312,7 @@ These targets share one set of codes; each refusal names the store, and a remedy
 | `safix::manager_refresh_failed` | The store could not refresh its local copy | Its own message is carried; every mapping is refused rather than compared against a copy that may predate another device's change |
 | `safix::manager_item_ambiguous` | One declared address matches more than one item, or matches one under another name | Rename one of the items so the address names exactly one |
 | `safix::manager_item_absent` | A pulling mapping's store holds no item at its address, or one with no value | Create the item or give it its value, and the next run converges safix onto it; or declare the mapping the other way round |
-| `safix::manager_change_refused` | The store has no private way to change an item that already exists | Change the item in the store's own app, as the message says; for Proton Pass, removing it there lets the next run create it |
+| `safix::manager_change_refused` | The store has no private way to change an item that already exists | Change the item in the store's own app, as the message says; for Proton Pass, removing it there lets the next run create it; for LastPass, a value or field holding a NUL byte, which `lpass edit` would cut short, is refused the same way |
 | `safix::manager_mode_refused` | A mapping's mode would write a store safix only reads, or needs a change the store cannot make privately | Declare the mode the message names as possible, such as `dashlane-to-safix`; under a 1Password Connect server, only `1password-to-safix` |
 | `safix::manager_command_failed` | The store's command refused over one item | It prints the arguments it ran, which carry no value, and the command's own output |
 

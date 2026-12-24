@@ -24,7 +24,7 @@
 //! is only ever read: a mapping in any mode that writes it is refused when the
 //! store is opened, and the declaration refuses it at evaluation.
 
-use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use serde::Deserialize;
@@ -36,7 +36,9 @@ use crate::endpoint::{
 use crate::enroll::custody::named;
 use crate::error::{Error, Result};
 use crate::manager::{self, Concealed};
+use crate::progress::{Progress, log};
 use crate::secret::Secret;
+use crate::target_report::{StoreDeclared, StoreEndpoint, StoreMapping, StoreTarget};
 
 /// The target word `sync` and `audit` name this store by.
 pub const TARGET: &str = "dashlane";
@@ -89,31 +91,53 @@ struct Credential {
     note: Option<Concealed>,
 }
 
+/// A mapping's Dashlane half, as `modules/flake/safix/dashlane.nix` types it.
 #[derive(Deserialize)]
-struct Titled {
-    #[serde(default)]
-    title: Option<String>,
+#[serde(deny_unknown_fields)]
+struct Side {
+    title: String,
+}
+
+/// Open the vault for one run: read every declared address, refuse every mode
+/// that would write Dashlane, then check the session and pull the vault, before
+/// any side is read.
+///
+/// # Errors
+///
+/// [`Error::StoreDeclarationUnreadable`] for a projection that does not carry
+/// the declared shape, [`Error::ManagerModeRefused`] for a mode that writes,
+/// and whatever [`Dashlane::preflight`] refuses.
+pub(crate) fn open<'p>(
+    declared: &StoreDeclared,
+    progress: &'p dyn Progress,
+) -> Result<Box<dyn StoreEndpoint + 'p>> {
+    let mut addresses = BTreeMap::new();
+    for mapping in &declared.mappings {
+        Dashlane::admit(&mapping.id, &mapping.mode)?;
+        let side: Side = mapping.side(StoreTarget::Dashlane)?;
+        addresses.insert(mapping.id.clone(), side.title);
+    }
+    let store = Dashlane::new(addresses, progress);
+    store.preflight()?;
+    Ok(Box::new(store))
 }
 
 /// The vault, for the length of one run.
-pub struct Dashlane {
+pub struct Dashlane<'p> {
     program: PathBuf,
-    titles: RefCell<Option<Vec<String>>>,
+    progress: &'p dyn Progress,
+    /// Each declared mapping's title, by mapping name.
+    addresses: BTreeMap<String, String>,
 }
 
-impl Default for Dashlane {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl Dashlane {
+impl<'p> Dashlane<'p> {
     /// The vault, not yet asked anything.
     #[must_use]
-    pub fn new() -> Self {
+    pub fn new(addresses: BTreeMap<String, String>, progress: &'p dyn Progress) -> Self {
         Self {
             program: dcli(),
-            titles: RefCell::new(None),
+            progress,
+            addresses,
         }
     }
 
@@ -167,6 +191,7 @@ impl Dashlane {
     }
 
     fn invoke(&self, arguments: &[&str]) -> Result<std::process::Output> {
+        log(self.progress, &format!("safix: dcli {}", arguments.join(" ")));
         manager::run(&self.program, arguments, &[], None).map_err(|cause| {
             Error::ManagerUnavailable {
                 store: STORE,
@@ -188,7 +213,17 @@ impl Dashlane {
     }
 }
 
-impl Endpoint for Dashlane {
+impl StoreEndpoint for Dashlane<'_> {
+    fn address_of(&self, mapping: &StoreMapping) -> String {
+        self.addresses.get(&mapping.id).cloned().unwrap_or_default()
+    }
+
+    fn location(&self) -> String {
+        String::from("the Dashlane vault dcli is logged in to")
+    }
+}
+
+impl Endpoint for Dashlane<'_> {
     fn target(&self) -> &'static str {
         TARGET
     }
@@ -255,25 +290,11 @@ impl Endpoint for Dashlane {
         Err(read_only(id))
     }
 
+    /// None: a Dashlane credential lives in no folder a mapping could name,
+    /// so there is no namespace to report undeclared credentials under, and
+    /// listing the whole vault would print every title in it.
     fn list(&self) -> Result<Vec<String>> {
-        if let Some(held) = self.titles.borrow().as_ref() {
-            return Ok(held.clone());
-        }
-        let arguments = ["password", "--output", "json"];
-        let printed = self.printed("", &arguments)?;
-        let all: Vec<Titled> = serde_json::from_slice(&printed).map_err(|cause| {
-            failed(
-                "",
-                &arguments,
-                format!("its output did not parse as the documented JSON: {cause}"),
-            )
-        })?;
-        let titles: Vec<String> = all
-            .into_iter()
-            .filter_map(|credential| credential.title.filter(|title| !title.is_empty()))
-            .collect();
-        *self.titles.borrow_mut() = Some(titles.clone());
-        Ok(titles)
+        Ok(Vec::new())
     }
 
     fn absent(&self, mapping: &str, id: &str, mode: &'static str, existing: Existing) -> Error {

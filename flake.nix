@@ -153,6 +153,7 @@
         ./modules/flake/checks/installer.nix
         ./modules/flake/checks/json.nix
         ./modules/flake/checks/keepassxc.nix
+        ./modules/flake/checks/lastpass.nix
         ./modules/flake/checks/materialization.nix
         ./modules/flake/checks/mirrors.nix
         ./modules/flake/checks/namespace.nix

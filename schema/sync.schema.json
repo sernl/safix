@@ -12,7 +12,7 @@
     "ok": { "type": "boolean", "description": "True exactly when no mapping has `fails` true." },
     "targets": {
       "type": "object",
-      "propertyNames": { "enum": ["clan", "keepassxc", "pass", "bitwarden", "1password"] },
+      "propertyNames": { "enum": ["clan", "keepassxc", "pass", "bitwarden", "1password", "lastpass", "protonpass", "dashlane"] },
       "additionalProperties": { "$ref": "#/$defs/target" }
     }
   },

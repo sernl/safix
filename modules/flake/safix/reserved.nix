@@ -33,5 +33,8 @@
     "bitwarden"
     "1password"
     "all"
+    "lastpass"
+    "protonpass"
+    "dashlane"
   ];
 }

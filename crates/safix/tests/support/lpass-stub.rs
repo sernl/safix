@@ -4,17 +4,19 @@
 //!
 //! Every answer below was read in the source of `lastpass-cli` 1.6.2, the
 //! version nixpkgs packages (`nix build nixpkgs#lastpass-cli.src`): `cmd-show.c`
-//! for the match rule, the multiple-match message and its exit status zero, and
-//! the `Could not find specified account(s).` death; `json-format.c` for the
-//! JSON keys; `cmd-edit.c` and `edit.c` for `edit --non-interactive`, which
-//! reads standard input to end of stream, drops one trailing newline, creates a
-//! site account for a name that matches nothing, dies on a name that matches
-//! several, and refuses `--field` on a site account; `cmd-ls.c` for the
-//! one-name-per-line listing when standard output is not a terminal;
-//! `cmd-status.c` for `status --quiet` exiting one with nothing printed when
-//! the agent holds no key. The same invocations are driven against the real
-//! `lpass` and its own mock server by `crates/safix/tests/lastpass_cli.rs`, so
-//! a difference between this file and the tool shows up there.
+//! for the match rule, the multiple-match message on standard output and its
+//! exit status zero, and the `Could not find specified account(s).` death;
+//! `json-format.c` for the JSON keys; `cmd-edit.c` and `edit.c` for `edit
+//! --non-interactive`, which reads standard input to end of stream, drops one
+//! trailing newline, creates a site account for a name that matches nothing,
+//! dies on a name that matches several, and refuses `--field` on a site
+//! account; `cmd-ls.c` for the one-name-per-line listing when standard output
+//! is not a terminal; `cmd-sync.c` and `cmd.c` for `sync`, which downloads
+//! nothing and dies with `Could not find decryption key` when nobody logged in;
+//! `blob.c` for `--sync=now`, the refresh. `tests/lastpass_mock.rs` drives the
+//! same invocations against the real client built with the mock server its own
+//! test suite links, so a difference between this file and the tool shows up
+//! there. What the mock cannot show is the service's own answers.
 //!
 //! # What makes it an instrument
 //!
@@ -38,9 +40,9 @@ use serde_json::{Map, Value, json};
 
 /// Where the store, the spool and the switches live.
 const SPOOL: &str = "SAFIX_LPASS_STUB_SPOOL";
-/// `status` answers that nobody is logged in.
+/// `sync` answers that nobody is logged in.
 const SIGNED_OUT: &str = "SAFIX_LPASS_STUB_SIGNED_OUT";
-/// `sync` cannot reach the service.
+/// The refresh, `ls --sync=now`, cannot reach the service.
 const SYNC_FAILS: &str = "SAFIX_LPASS_STUB_SYNC_FAILS";
 /// A comma-separated list of names whose `edit` refuses.
 const REFUSES: &str = "SAFIX_LPASS_STUB_REFUSES";
@@ -69,7 +71,6 @@ fn main() -> ! {
 
     let words: Vec<&str> = arguments.iter().map(String::as_str).collect();
     match words.as_slice() {
-        ["status", rest @ ..] => status(rest),
         ["sync", ..] => sync(),
         ["show", rest @ ..] => show(rest),
         ["edit", rest @ ..] => edit(rest),
@@ -86,28 +87,11 @@ fn main() -> ! {
     }
 }
 
-/// `status --quiet`: exit zero when logged in, one with nothing printed when
-/// not.
-fn status(rest: &[&str]) -> ! {
-    if !rest.contains(&"--quiet") && !rest.contains(&"-q") {
-        refuse("safix reads `status` through --quiet alone");
-    }
-    if std::env::var_os(SIGNED_OUT).is_some() {
-        record("exit", "signed-out");
-        std::process::exit(1);
-    }
-    record("exit", "ok");
-    std::process::exit(0);
-}
-
-/// `sync`: download the vault, or fail the way an unreachable service does.
+/// `sync`: load the key and wait for the upload queue, which here is empty.
 fn sync() -> ! {
     if std::env::var_os(SIGNED_OUT).is_some() {
+        record("exit", "signed-out");
         refuse("Error: Could not find decryption key. Perhaps you need to login with `lpass login`.");
-    }
-    if std::env::var_os(SYNC_FAILS).is_some() {
-        record("exit", "sync-failed");
-        refuse("Error: Unable to fetch blob. Either your session is invalid and you need to login with `lpass login`, you need to synchronize, your blob is empty, or there is something wrong with your internet connection.");
     }
     record("exit", "ok");
     std::process::exit(0);
@@ -158,6 +142,9 @@ fn show(rest: &[&str]) -> ! {
 fn edit(rest: &[&str]) -> ! {
     if !rest.contains(&"--non-interactive") {
         refuse("without --non-interactive lpass opens $EDITOR on a temporary file");
+    }
+    if !rest.contains(&"--sync=no") {
+        refuse("safix edits the local copy it refreshed, through --sync=no alone");
     }
     if rest.iter().any(|word| word.starts_with("--field")) {
         refuse("Error: Editing fields of entries that are not secure notes is currently not supported.");
@@ -227,6 +214,10 @@ fn edit(rest: &[&str]) -> ! {
 fn ls(rest: &[&str]) -> ! {
     if !rest.contains(&"--format=%aN") {
         refuse("safix lists through --format=%aN alone");
+    }
+    if rest.contains(&"--sync=now") && std::env::var_os(SYNC_FAILS).is_some() {
+        record("exit", "sync-failed");
+        refuse("Error: Unable to fetch blob. Either your session is invalid and you need to login with `lpass login`, you need to synchronize, your blob is empty, or there is something wrong with your internet connection.");
     }
     let group = rest.iter().rev().find(|word| !word.starts_with('-'));
     let accounts = load();

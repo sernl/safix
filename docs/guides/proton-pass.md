@@ -67,15 +67,31 @@ safix sync protonpass grafana
 
 ## What it refuses
 
-- Two active items with one title in one vault.
-- The `notes` and `tags` fields, because a login template carries neither.
-- A vault name containing `/`.
-- A signed-out session, naming `pass-cli login`, before any safix value is decrypted.
+| Refusal | When |
+| --- | --- |
+| `safix::manager_signed_out` | `pass-cli info` answers that no client is authenticated; run `pass-cli login` |
+| `safix::manager_unavailable` | `pass-cli` could not be run; install it or set `SAFIX_PROTON_PASS` |
+| `safix::manager_mode_refused` | a `two-way` mapping reached a run, which evaluation refuses first; nothing is read |
+| `safix::manager_item_ambiguous` | the vault holds several active items with the mapping's title |
+| `safix::manager_item_absent` | a `protonpass-to-safix` mapping found no item, or one with no password |
+| `safix::manager_change_refused` | the item exists and differs from safix's value; change it in a Proton Pass app, or remove it there so the next run creates it |
+| `safix::manager_command_failed` | `pass-cli` refused over one item; its words and its argument vector, which carries no value, are printed |
+
+Evaluation also refuses a `two-way` mapping, the `notes` and `tags` fields, because a login template carries neither, an empty vault or title, and a vault name containing `/`.
 
 safix runs `info`, `item list`, `item view` and `item create login` and nothing else, so nothing is ever changed or deleted.
+
+## Environment variables
+
+| Variable | Effect |
+| --- | --- |
+| `SAFIX_PROTON_PASS` | The `pass-cli` to run instead of the one on `PATH` |
+| `PROTON_PASS_AGENT_REASON` | Passed on when you set it; otherwise set to `safix sync protonpass` for every `pass-cli` child, as the reason an agent session records |
 
 ## What was not observed
 
 The command surface comes from the `--help` of `pass-cli` 2.5.1, and the signed-out wording was recorded from that binary.
 The JSON shapes and the wording for a missing item or field come from the published reference and were not observed against an account.
 Whether `item view --item-title` considers trashed items was not observed; safix counts active items only.
+`PROTON_PASS_AGENT_REASON` was read in the 2.8.2 source (`agent_monitor.rs`); whether 2.5.1 reads it was not established.
+No check runs the real `pass-cli`, because every command past `--help` needs a Proton account and the network.

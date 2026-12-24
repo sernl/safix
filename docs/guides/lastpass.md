@@ -17,8 +17,10 @@ Log in once yourself:
 lpass login alice@example.com
 ```
 
-safix never logs in and never sees your master password.
-It checks that the agent holds the key with `lpass status --quiet`, then refreshes the local copy with `lpass sync`, before it decrypts anything of its own.
+safix never logs in, never sees your master password and never stores a LastPass credential.
+Before it decrypts anything of its own it runs `lpass sync`, which needs the key and sends anything an earlier run queued, then `lpass ls --sync=now`, which fetches your vault when the service holds a newer copy than the one on disk.
+A key kept with `lpass login --plaintext-key` works as well as one held by the agent.
+Each account safix writes is changed in the local copy and then sent with `lpass sync`, which waits for the upload.
 
 ## A mapping
 
@@ -42,6 +44,8 @@ It checks that the agent holds the key with `lpass status --quiet`, then refresh
 ```
 
 `lastpass.name` is the account's full name, `<folder>/<name>`, as `lpass show` prints it.
+`mode` is one of `safix-to-lastpass`, `lastpass-to-safix`, `two-way` and `backup`.
+`fields` may name `username`, `url` and `notes`, each a literal or `{ entry = "<name>"; }` to read it from another of your entries.
 
 ## Running it
 
@@ -58,6 +62,7 @@ The second converges the `grafana` mapping, creating the account if the mode all
 Each field crosses on the standard input of its own `lpass edit --non-interactive` call, so no value is ever in an argument vector or an environment variable.
 `lpass` keeps the bytes exactly: safix adds one newline, and `lpass` drops exactly one.
 A multi-line value crosses whole.
+A value holding a NUL byte is refused, because `lpass` would keep only the bytes before it.
 
 Every call sets `LPASS_ASKPASS=false`, so a client that lost its key fails instead of reading the piped value as a master password.
 
@@ -65,19 +70,42 @@ Every call sets `LPASS_ASKPASS=false`, so a client that lost its key fails inste
 
 A two-way mapping remembers its last agreement as the password of a companion account named `<name>.safix-sync-state` in the same folder.
 LastPass refuses custom fields on site accounts, so there is nowhere on the account itself to keep it.
-Leave the companion account in place: removing it makes the next two-way run treat both sides as unagreed.
+
+You will see the companion in your vault.
+It holds the line `safix-sync-v1 ` followed by a SHA-256 digest of the value both sides last agreed on, and never the value itself.
+A digest confirms a guess at the value to anyone who can read it, which is why it stays in the same vault as the value and nowhere else.
+
+If you delete the companion, the next two-way run cannot tell which side moved: where the two sides differ it reports a conflict and writes nothing, and where one side is empty it writes the other.
+It never guesses.
+Run `safix sync lastpass <mapping>` once with a one-way mode to settle the conflict, or make the two sides equal by hand, and the next two-way run records a new agreement.
+`safix audit lastpass` reports a companion whose mapping is no longer declared as safix's own record, which is safe to remove.
 
 ## What it refuses
 
-- A name that matches several accounts, or whose one match has a different full name, because `lpass` also matches bare names and ids.
-- A name made of digits alone, because `lpass` reads it as an account id.
-- A name ending in `/`, which names a folder.
-- The `tags` field, because LastPass has no tags.
-- A signed-out client, naming `lpass login`, and a failed `lpass sync`, before any safix value is decrypted.
+| Refusal | When |
+| --- | --- |
+| `safix::manager_signed_out` | `lpass sync` found no key it can use without asking: nobody logged in, or the agent lost the key; run `lpass login <your LastPass email>` |
+| `safix::manager_refresh_failed` | `lpass ls --sync=now` could not fetch the vault, so the local copy may predate another device's change |
+| `safix::manager_unavailable` | `lpass` could not be run; install it or set `SAFIX_LPASS` |
+| `safix::manager_item_ambiguous` | the name matches several accounts, or its one match has a different full name, because `lpass` also matches bare names and ids |
+| `safix::manager_item_absent` | a `lastpass-to-safix` or `two-way` mapping found no account, or one with no password |
+| `safix::manager_change_refused` | the value or a field holds a NUL byte |
+| `safix::manager_command_failed` | `lpass` refused over one account; its words and its argument vector, which carries no value, are printed |
 
-Nothing is ever deleted, moved or renamed: safix runs `status`, `sync`, `show`, `ls` and `edit` and nothing else.
+Evaluation also refuses a name that is empty, ends with `/`, is made of digits alone (which `lpass` reads as an account id) or ends with `.safix-sync-state`, and the `tags` field, because LastPass has no tags.
+
+Nothing is ever deleted, moved or renamed: safix runs `sync`, `show`, `ls` and `edit` and nothing else.
+
+## Environment variables
+
+| Variable | Effect |
+| --- | --- |
+| `SAFIX_LPASS` | The `lpass` to run instead of the one on `PATH` |
+| `LPASS_ASKPASS` | Set to `false` for every `lpass` child; your own setting is not passed on |
+| `LPASS_HOME` and the rest of `lpass`'s own variables | Inherited unchanged, so `lpass` finds the session you logged in with |
 
 ## What was not observed
 
-The commands and their output were read in `lpass` 1.6.2's own source and driven against the mock server that `lpass` ships for its own tests.
-Behaviour against the LastPass service itself, such as shared folders, was not observed.
+The commands and their output were read in `lpass` 1.6.2's own source, the version nixpkgs packages.
+The behaviours safix depends on (one trailing newline dropped, several matches exiting zero, field edits refused on site accounts, the listing format, `lpass sync` leaving the local copy alone, the signed-out wording) are driven against `lpass-test`, the same client built against the mock server its own test suite links, by the check `safix-lastpass-mock`.
+Behaviour against the LastPass service itself was not observed: shared folders, read-only shares, password-reprompt accounts, and whether an upload the service rejects is reported, since `lpass sync` exits zero either way.

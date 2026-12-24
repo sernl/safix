@@ -54,7 +54,9 @@ use crate::endpoint::{
 use crate::enroll::custody::named;
 use crate::error::{Error, Result};
 use crate::manager;
+use crate::progress::{Progress, log};
 use crate::secret::Secret;
+use crate::target_report::{StoreDeclared, StoreEndpoint, StoreMapping, StoreTarget};
 
 /// The target word `sync` and `audit` name this store by.
 pub const TARGET: &str = "protonpass";
@@ -102,6 +104,38 @@ pub fn address(id: &str) -> (&str, &str) {
     id.split_once('/').unwrap_or((id, ""))
 }
 
+/// A mapping's Proton Pass half, as `modules/flake/safix/protonpass.nix`
+/// types it.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Side {
+    vault: String,
+    title: String,
+}
+
+/// Open the vaults for one run: read every declared address, refuse a mode
+/// this store cannot carry, then check the session, before any side is read.
+///
+/// # Errors
+///
+/// [`Error::StoreDeclarationUnreadable`] for a projection that does not carry
+/// the declared shape, [`Error::ManagerModeRefused`] for a two-way mapping,
+/// and whatever [`ProtonPass::preflight`] refuses.
+pub(crate) fn open<'p>(
+    declared: &StoreDeclared,
+    progress: &'p dyn Progress,
+) -> Result<Box<dyn StoreEndpoint + 'p>> {
+    let mut addresses = BTreeMap::new();
+    for mapping in &declared.mappings {
+        ProtonPass::admit(&mapping.id, &mapping.mode)?;
+        let side: Side = mapping.side(StoreTarget::ProtonPass)?;
+        addresses.insert(mapping.id.clone(), format!("{}/{}", side.vault, side.title));
+    }
+    let store = ProtonPass::new(addresses, progress);
+    store.preflight()?;
+    Ok(Box::new(store))
+}
+
 #[derive(Deserialize)]
 struct Listing {
     items: Vec<Listed>,
@@ -113,19 +147,22 @@ struct Listed {
 }
 
 /// The vaults, for the length of one run.
-pub struct ProtonPass {
+pub struct ProtonPass<'p> {
     program: PathBuf,
+    progress: &'p dyn Progress,
+    /// Each declared mapping's address, `<vault>/<title>`, by mapping name.
+    addresses: BTreeMap<String, String>,
     vaults: Vec<String>,
     /// How many active items carry each title, per vault, as listed once.
     titles: RefCell<BTreeMap<String, BTreeMap<String, usize>>>,
 }
 
-impl ProtonPass {
+impl<'p> ProtonPass<'p> {
     /// The vaults the declared addresses name, not yet asked anything.
     #[must_use]
-    pub fn new<'a>(addresses: impl IntoIterator<Item = &'a str>) -> Self {
+    pub fn new(addresses: BTreeMap<String, String>, progress: &'p dyn Progress) -> Self {
         let mut vaults: Vec<String> = Vec::new();
-        for id in addresses {
+        for id in addresses.values() {
             let vault = address(id).0.to_owned();
             if !vaults.contains(&vault) {
                 vaults.push(vault);
@@ -133,6 +170,8 @@ impl ProtonPass {
         }
         Self {
             program: pass_cli(),
+            progress,
+            addresses,
             vaults,
             titles: RefCell::new(BTreeMap::new()),
         }
@@ -237,6 +276,7 @@ impl ProtonPass {
     }
 
     fn invoke(&self, arguments: &[String], payload: Option<&[u8]>) -> Result<std::process::Output> {
+        log(self.progress, &format!("safix: pass-cli {}", arguments.join(" ")));
         let reason: OsString = std::env::var_os(AGENT_REASON)
             .unwrap_or_else(|| OsString::from(format!("safix sync {TARGET}")));
         manager::run(
@@ -255,7 +295,17 @@ impl ProtonPass {
     }
 }
 
-impl Endpoint for ProtonPass {
+impl StoreEndpoint for ProtonPass<'_> {
+    fn address_of(&self, mapping: &StoreMapping) -> String {
+        self.addresses.get(&mapping.id).cloned().unwrap_or_default()
+    }
+
+    fn location(&self) -> String {
+        format!("the Proton Pass vaults {}", self.vaults.join(", "))
+    }
+}
+
+impl Endpoint for ProtonPass<'_> {
     fn target(&self) -> &'static str {
         TARGET
     }

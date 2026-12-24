@@ -9,4 +9,7 @@
 # `crates/safix-core/src/target_report.rs`, keyed by each target's word.
 { lib }:
 {
+  lastpass = import ./lastpass.nix { inherit lib; };
+  protonpass = import ./protonpass.nix { inherit lib; };
+  dashlane = import ./dashlane.nix { inherit lib; };
 }

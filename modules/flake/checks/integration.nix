@@ -168,6 +168,15 @@ let
     # authentication path needs the network, so the stand-in is the only
     # `op` any check of this repository runs.
     SAFIX_TEST_OP_STUB = "${suite}/libexec/safix-op-stub";
+    # The LastPass client's stand-in. `checks.safix-lastpass-mock` holds its
+    # answers to the real `lpass`, built against the mock server its own
+    # test suite links, which needs no network and no account.
+    SAFIX_TEST_LPASS_STUB = "${suite}/libexec/safix-lpass-stub";
+    # The Proton Pass client's stand-in, the only `pass-cli` a check runs:
+    # every command past `--help` needs a Proton account and the network.
+    SAFIX_TEST_PROTON_PASS_STUB = "${suite}/libexec/safix-protonpass-stub";
+    # The Dashlane client's stand-in, the only `dcli` a check runs.
+    SAFIX_TEST_DCLI_STUB = "${suite}/libexec/safix-dcli-stub";
   };
 
   # One check that runs one test of the compiled suite, with something on `PATH`

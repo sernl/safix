@@ -178,6 +178,42 @@ pub fn op_stub() -> &'static str {
         .as_str()
 }
 
+/// The Dashlane command the dashlane tests delegate across, and the only `dcli`
+/// any check runs.
+pub fn dcli_stub() -> &'static str {
+    static PATH: OnceLock<String> = OnceLock::new();
+    PATH.get_or_init(|| located("SAFIX_TEST_DCLI_STUB", env!("CARGO_BIN_EXE_safix-dcli-stub")))
+        .as_str()
+}
+
+/// The Proton Pass command the protonpass tests delegate across, and the only
+/// `pass-cli` any check runs: every command past `--help` needs an account.
+pub fn protonpass_stub() -> &'static str {
+    static PATH: OnceLock<String> = OnceLock::new();
+    PATH.get_or_init(|| {
+        located(
+            "SAFIX_TEST_PROTON_PASS_STUB",
+            env!("CARGO_BIN_EXE_safix-protonpass-stub"),
+        )
+    })
+    .as_str()
+}
+
+/// The LastPass command the lastpass tests delegate across.
+///
+/// `tests/lastpass_mock.rs` holds its answers to the real `lpass`, built against
+/// the mock server its own test suite links; no test here reaches a vault.
+pub fn lpass_stub() -> &'static str {
+    static PATH: OnceLock<String> = OnceLock::new();
+    PATH.get_or_init(|| {
+        located(
+            "SAFIX_TEST_LPASS_STUB",
+            env!("CARGO_BIN_EXE_safix-lpass-stub"),
+        )
+    })
+    .as_str()
+}
+
 /// The Bitwarden client the bitwarden tests delegate across.
 ///
 /// The only `bw` this suite has: no check of this repository runs the real
@@ -2043,6 +2079,131 @@ impl Fixture {
         from_hex(&held)
     }
 
+    /// Where the stubbed `lpass` keeps its accounts, its spool and its
+    /// switches.
+    pub fn lastpass_spool(&self) -> PathBuf {
+        self.work.join("lpass-spool")
+    }
+
+    /// The environment a lastpass run needs: the command pointed at the stub
+    /// and the spool it records into, which this creates.
+    pub fn lastpass_env(&self) -> Vec<(String, String)> {
+        std::fs::create_dir_all(self.lastpass_spool()).unwrap();
+        vec![
+            ("SAFIX_LPASS".to_owned(), lpass_stub().to_owned()),
+            (
+                "SAFIX_LPASS_STUB_SPOOL".to_owned(),
+                self.lastpass_spool().to_string_lossy().into_owned(),
+            ),
+        ]
+    }
+
+    /// Every account the stubbed `lpass` holds, by id, as `show --json` would
+    /// print each one's columns.
+    pub fn lastpass_accounts(&self) -> serde_json::Map<String, Value> {
+        std::fs::read_to_string(self.lastpass_spool().join("accounts.json"))
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default()
+    }
+
+    /// The one account the stubbed `lpass` holds under a full name.
+    pub fn lastpass_account(&self, fullname: &str) -> Option<Value> {
+        self.lastpass_accounts()
+            .into_iter()
+            .map(|(_, account)| account)
+            .find(|account| account["fullname"] == json!(fullname))
+    }
+
+    /// Put an account into the stubbed `lpass` without going through safix:
+    /// the person's own account, under an id of the test's choosing.
+    pub fn lastpass_has(&self, id: &str, fullname: &str, password: &str) {
+        std::fs::create_dir_all(self.lastpass_spool()).unwrap();
+        let mut accounts = self.lastpass_accounts();
+        let (group, name) = fullname.rsplit_once('/').unwrap_or(("", fullname));
+        accounts.insert(
+            id.to_owned(),
+            json!({
+                "id": id, "name": name, "fullname": fullname, "group": group,
+                "username": "", "password": password, "url": "", "note": "",
+            }),
+        );
+        std::fs::write(
+            self.lastpass_spool().join("accounts.json"),
+            serde_json::to_string_pretty(&accounts).unwrap(),
+        )
+        .unwrap();
+    }
+
+    /// Where the stubbed `dcli` keeps its credentials and its spool.
+    pub fn dashlane_spool(&self) -> PathBuf {
+        self.work.join("dcli-spool")
+    }
+
+    /// The environment a dashlane run needs: the command pointed at the stub
+    /// and the spool it records into, which this creates.
+    pub fn dashlane_env(&self) -> Vec<(String, String)> {
+        std::fs::create_dir_all(self.dashlane_spool()).unwrap();
+        vec![
+            ("SAFIX_DCLI".to_owned(), dcli_stub().to_owned()),
+            (
+                "SAFIX_DCLI_STUB_SPOOL".to_owned(),
+                self.dashlane_spool().to_string_lossy().into_owned(),
+            ),
+        ]
+    }
+
+    /// One file the stubbed `dcli` recorded into, or the empty string.
+    pub fn dashlane_recorded(&self, file: &str) -> String {
+        std::fs::read_to_string(self.dashlane_spool().join(file)).unwrap_or_default()
+    }
+
+    /// Where the stubbed `pass-cli` keeps its vaults and its spool.
+    pub fn protonpass_spool(&self) -> PathBuf {
+        self.work.join("protonpass-spool")
+    }
+
+    /// The environment a protonpass run needs: the command pointed at the
+    /// stub and the spool it records into, which this creates.
+    pub fn protonpass_env(&self) -> Vec<(String, String)> {
+        std::fs::create_dir_all(self.protonpass_spool()).unwrap();
+        vec![
+            ("SAFIX_PROTON_PASS".to_owned(), protonpass_stub().to_owned()),
+            (
+                "SAFIX_PROTON_PASS_STUB_SPOOL".to_owned(),
+                self.protonpass_spool().to_string_lossy().into_owned(),
+            ),
+        ]
+    }
+
+    /// Every vault the stubbed `pass-cli` holds, each a list of items.
+    pub fn protonpass_vaults(&self) -> serde_json::Map<String, Value> {
+        std::fs::read_to_string(self.protonpass_spool().join("vaults.json"))
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default()
+    }
+
+    /// Replace what the stubbed `pass-cli` holds: vault name to items.
+    pub fn protonpass_holds(&self, vaults: &Value) {
+        std::fs::create_dir_all(self.protonpass_spool()).unwrap();
+        std::fs::write(
+            self.protonpass_spool().join("vaults.json"),
+            serde_json::to_string_pretty(vaults).unwrap(),
+        )
+        .unwrap();
+    }
+
+    /// One file the stubbed `pass-cli` recorded into, or the empty string.
+    pub fn protonpass_recorded(&self, file: &str) -> String {
+        std::fs::read_to_string(self.protonpass_spool().join(file)).unwrap_or_default()
+    }
+
+    /// One file the stubbed `lpass` recorded into, or the empty string.
+    pub fn lastpass_recorded(&self, file: &str) -> String {
+        std::fs::read_to_string(self.lastpass_spool().join(file)).unwrap_or_default()
+    }
+
     /// Put an item into the stubbed `op` without going through safix.
     ///
     /// The person's own item, which is what every divergence and every
@@ -2429,6 +2590,7 @@ impl Fixture {
         refuse_a_real_store(self, arguments, extra);
         refuse_a_real_vault(self, arguments, extra);
         refuse_a_real_onepassword(self, arguments, extra);
+        refuse_a_real_manager(self, arguments, extra);
         let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).expect("no pseudo-terminal");
         grantpt(&master).expect("could not grant the pseudo-terminal");
         unlockpt(&master).expect("could not unlock the pseudo-terminal");
@@ -3083,6 +3245,7 @@ impl Fixture {
         refuse_a_real_store(self, arguments, extra);
         refuse_a_real_vault(self, arguments, extra);
         refuse_a_real_onepassword(self, arguments, extra);
+        refuse_a_real_manager(self, arguments, extra);
         let mut command = match (stdin, detached()) {
             (Some(_), Some(setsid)) => {
                 let mut command = Command::new(setsid);
@@ -4274,6 +4437,63 @@ fn refuse_a_real_onepassword(fixture: &Fixture, arguments: &[&str], extra: &[(&s
          working configuration for this target, and naming one here would resolve an \
          account of the operator's."
     );
+}
+
+/// Each password-manager target a run may reach, the variable that points
+/// safix at its command, and that command's stub.
+fn manager_stubs() -> [(&'static str, &'static str, &'static str); 3] {
+    [
+        ("lastpass", "SAFIX_LPASS", lpass_stub()),
+        ("protonpass", "SAFIX_PROTON_PASS", protonpass_stub()),
+        ("dashlane", "SAFIX_DCLI", dcli_stub()),
+    ]
+}
+
+/// A structural guard against a run reaching a password manager's real command.
+///
+/// The machines this suite is developed on may have the operator's own `lpass`
+/// logged in, and an `edit` there replaces a password without asking. A `sync`
+/// or `audit` that names one of these targets, or a bare one over a fixture
+/// declaring a mapping on it, must point the target's variable at its stub or
+/// at a name inside the fixture's own scratch directory, which is what the
+/// "the command could not be run" refusal needs and cannot be a real program.
+fn refuse_a_real_manager(fixture: &Fixture, arguments: &[&str], extra: &[(&str, &str)]) {
+    if !matches!(arguments.first(), Some(&("sync" | "audit")))
+        || arguments.contains(&"-h")
+        || arguments.contains(&"--help")
+    {
+        return;
+    }
+    let declared: Value = std::fs::read_to_string(fixture.work.join("stores.json"))
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default();
+    let scratch = fixture.work.to_string_lossy().into_owned();
+    for (word, variable, stub) in manager_stubs() {
+        let declares = declared[word]["mappings"]
+            .as_array()
+            .is_some_and(|mappings| !mappings.is_empty());
+        let reaches = match arguments.get(1) {
+            Some(named) if *named == word => true,
+            None => declares,
+            Some(named) if named.starts_with('-') => declares,
+            Some(_) => false,
+        };
+        if !reaches {
+            continue;
+        }
+        let pointed = extra
+            .iter()
+            .find(|(held, _)| *held == variable)
+            .map(|(_, value)| *value);
+        assert!(
+            pointed == Some(stub) || pointed.is_some_and(|named| named.starts_with(&scratch)),
+            "a run reaching the {word} target was not pointed at its stub through \
+             {variable}, nor at a name inside the fixture's own scratch directory; it \
+             would have reached the real command, and the vault this machine's session \
+             can see is not a fixture. It was pointed at {pointed:?}."
+        );
+    }
 }
 
 /// One list the fixture keeps for the modelled database, as lines.

@@ -4,15 +4,23 @@
 //! # The contract, read out of the tool's own source
 //!
 //! Every claim here was read in `lastpass-cli` 1.6.2, the version nixpkgs
-//! packages (`edit.c`, `cmd-edit.c`, `cmd-show.c`, `cmd-ls.c`, `cmd-status.c`,
-//! `cmd.c`), against its manual page `lpass.1`, and the ones a run depends on
-//! are driven against `lpass` built with the mock server its own test suite
-//! links in place of the service (`crates/safix/tests/lastpass_mock.rs`):
+//! packages (`edit.c`, `cmd-edit.c`, `cmd-show.c`, `cmd-ls.c`, `cmd-sync.c`,
+//! `blob.c`, `agent.c`, `cmd.c`), against its manual page `lpass.1`, and the
+//! ones a run depends on are driven against `lpass` built with the mock server
+//! its own test suite links in place of the service
+//! (`crates/safix/tests/lastpass_mock.rs`):
 //!
-//! - `lpass status --quiet` exits zero exactly when the agent holds the
-//!   decryption key, which is what every later command needs without asking.
-//! - `lpass sync` downloads the vault into the local cache and exits non-zero
-//!   when it cannot.
+//! - `lpass sync` loads the decryption key and waits for the upload queue to
+//!   drain; it downloads nothing (`cmd_sync` passes no blob to `init_all`). A
+//!   client nobody logged in to dies with `Could not find decryption key`, and
+//!   one whose agent lost the key asks `LPASS_ASKPASS`, which here answers
+//!   nothing, so it dies with `Unable to retrieve password from askpass`. A key
+//!   kept with `login --plaintext-key` is found without the agent, which is why
+//!   the session is not judged by `lpass status`, which asks the agent alone.
+//! - `--sync=now` on a reading command fetches the vault when the service holds
+//!   a newer version than the local copy (`blob_get_latest`), so one `ls
+//!   --sync=now` refreshes the local copy and every later read takes
+//!   `--sync=no` from it.
 //! - `lpass show --sync=no --json <name>` prints a JSON array of the matching
 //!   accounts with `id`, `name`, `fullname`, `username`, `password`, `url` and
 //!   `note`; a name matches an account's id, its name or its full name
@@ -35,6 +43,11 @@
 //! - every prompt for the master password goes to `LPASS_ASKPASS` when it is
 //!   set (`password_prompt`), and to standard input when
 //!   `LPASS_DISABLE_PINENTRY=1`.
+//! - `edit --sync=no` changes the local copy and queues the upload, which the
+//!   `lpass sync` after each written account then waits for. `lpass sync` exits
+//!   zero whether or not the queued upload was accepted, so a write the service
+//!   rejected is not visible to safix here; this was not observed against the
+//!   service.
 //!
 //! # Values cross on standard input and nowhere else
 //!
@@ -108,6 +121,19 @@ pub const STATE_SUFFIX: &str = ".safix-sync-state";
 
 /// What the operator runs to sign in, as `lpass.1` documents it.
 pub const SIGN_IN: &str = "lpass login <your LastPass email>";
+
+/// What `lpass` says when it holds no key it can use without asking: nobody
+/// logged in (`cmd.c`), or an agent that lost the key and an askpass that
+/// answered nothing or could not be started (`password.c`).
+const SIGNED_OUT: [&str; 3] = [
+    "Could not find decryption key",
+    "Unable to retrieve password from askpass",
+    "Unable to execute askpass",
+];
+
+/// The id `lpass` gives an account it created locally and has not uploaded,
+/// which `find_matching_accounts` never matches as an id.
+const UNSAVED_ID: &str = "0";
 
 /// What this transport carries, per field.
 ///
@@ -213,24 +239,36 @@ impl<'p> LastPass<'p> {
     }
 
     /// The session check and the refresh, once per run and before any side is
-    /// read.
+    /// read: `lpass sync`, which needs the key and sends what an earlier run
+    /// queued, then one `ls --sync=now`, which fetches the vault when the
+    /// service holds a newer one.
     ///
     /// # Errors
     ///
     /// [`Error::ManagerUnavailable`] when `lpass` cannot be run,
-    /// [`Error::ManagerSignedOut`] when the agent does not hold the key, and
-    /// [`Error::ManagerRefreshFailed`] when the cache cannot be brought up to
-    /// date.
+    /// [`Error::ManagerSignedOut`] when it holds no key it can use without
+    /// asking, and [`Error::ManagerRefreshFailed`] when the local copy cannot be
+    /// brought up to date.
     pub fn preflight(&self) -> Result<()> {
-        let status = self.invoke(&words(&["status", "--quiet", "--color=never"]), None)?;
-        if !status.status.success() {
-            return Err(Error::ManagerSignedOut {
+        let session = self.invoke(&words(&["sync", "--color=never"]), None)?;
+        if !session.status.success() {
+            let output = said(&session);
+            if SIGNED_OUT.iter().any(|wording| output.contains(wording)) {
+                return Err(Error::ManagerSignedOut {
+                    store: STORE,
+                    remedy: SIGN_IN.to_owned(),
+                    output,
+                });
+            }
+            return Err(Error::ManagerRefreshFailed {
                 store: STORE,
                 remedy: SIGN_IN.to_owned(),
-                output: said(&status),
+                output,
             });
         }
-        let refreshed = self.invoke(&words(&["sync", "--color=never"]), None)?;
+        let mut refresh = words(&["ls", "--sync=now", "--color=never", "--format=%aN"]);
+        refresh.extend(self.folders.first().cloned());
+        let refreshed = self.invoke(&refresh, None)?;
         if !refreshed.status.success() {
             return Err(Error::ManagerRefreshFailed {
                 store: STORE,
@@ -239,6 +277,16 @@ impl<'p> LastPass<'p> {
             });
         }
         Ok(())
+    }
+
+    /// Send the uploads this run's edits queued, and wait for them.
+    fn flush(&self, address: &str) -> Result<()> {
+        let arguments = words(&["sync", "--color=never"]);
+        let finished = self.invoke(&arguments, None)?;
+        if finished.status.success() {
+            return Ok(());
+        }
+        Err(failed(address, &arguments, said(&finished)))
     }
 
     /// The account at one address, or none where the vault holds none.
@@ -313,7 +361,7 @@ impl<'p> LastPass<'p> {
         }
         let arguments = words(&[
             "edit",
-            "--sync=now",
+            "--sync=no",
             "--non-interactive",
             "--color=never",
             flag,
@@ -356,6 +404,18 @@ impl<'p> LastPass<'p> {
             }
         }
         Ok(())
+    }
+
+    /// The memory, as the password of the companion account, created where it
+    /// is absent.
+    fn write_memory(&self, address: &str, memory: &Secret) -> Result<()> {
+        let companion = companion_of(address);
+        let name = match self.account(&companion)? {
+            Some(account) if account.id != UNSAVED_ID => account.id,
+            _ => companion.clone(),
+        };
+        let bytes = manager::terminated(memory).map_err(|cause| Error::SecretRead { cause })?;
+        self.edit(&companion, &name, "--password", &bytes)
     }
 
     /// One invocation, with the askpass that answers nothing.
@@ -409,9 +469,11 @@ impl Endpoint for LastPass<'_> {
         let Some(account) = self.account(address)? else {
             return Ok(None);
         };
-        self.ids
-            .borrow_mut()
-            .insert(address.to_owned(), account.id.clone());
+        if account.id != UNSAVED_ID {
+            self.ids
+                .borrow_mut()
+                .insert(address.to_owned(), account.id.clone());
+        }
         let value = account
             .password
             .map(|Concealed(secret)| secret)
@@ -447,21 +509,16 @@ impl Endpoint for LastPass<'_> {
         memory: Option<&Secret>,
     ) -> Result<()> {
         self.write_account(address, record, existing)?;
-        match memory {
-            Some(memory) => self.remember(address, memory, ResolvedFields::default()),
-            None => Ok(()),
+        if let Some(memory) = memory {
+            self.write_memory(address, memory)?;
         }
+        self.flush(address)
     }
 
     /// The memory, as the companion account's password.
     fn remember(&mut self, address: &str, memory: &Secret, _declared: ResolvedFields) -> Result<()> {
-        let companion = companion_of(address);
-        let name = match self.account(&companion)? {
-            Some(account) => account.id,
-            None => companion.clone(),
-        };
-        let bytes = manager::terminated(memory).map_err(|cause| Error::SecretRead { cause })?;
-        self.edit(&companion, &name, "--password", &bytes)
+        self.write_memory(address, memory)?;
+        self.flush(address)
     }
 
     /// Every account in the folders the declared addresses live in.

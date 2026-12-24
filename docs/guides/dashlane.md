@@ -55,13 +55,28 @@ safix sync dashlane grafana
 
 ## What it refuses
 
-- Two credentials with the same title; `dcli` matches titles by substring, and safix keeps only exact matches.
-- The `tags` field.
-- A signed-out or locked vault, naming the command to run, and a failed `dcli sync`.
+| Refusal | When |
+| --- | --- |
+| `safix::manager_mode_refused` | a mapping declares `safix-to-dashlane`, `two-way` or `backup`, which evaluation refuses first; at run time nothing is read |
+| `safix::manager_signed_out` | `dcli status` does not say `Logged in: Yes`, naming `dcli sync`, or does not say `Locked: No`, naming `dcli configure save-master-password true` |
+| `safix::manager_refresh_failed` | `dcli sync` failed |
+| `safix::manager_unavailable` | `dcli` could not be run; install it or set `SAFIX_DCLI` |
+| `safix::manager_item_ambiguous` | two credentials have the mapping's title; `dcli` matches titles by substring, and safix keeps only exact matches |
+| `safix::manager_item_absent` | no credential has the title, or it holds no password |
 
+Evaluation also refuses an empty title and the `tags` field.
+
+Every `dcli` call runs with standard input at its end, so a locked vault that asks for the master password reads nothing and fails rather than waiting.
 safix runs `status`, `sync` and `password --output json` and nothing else.
+It does not list credentials no mapping declares: a Dashlane credential is in no folder a mapping names, and listing the whole vault would print every title in it.
+
+## Environment variables
+
+| Variable | Effect |
+| --- | --- |
+| `SAFIX_DCLI` | The `dcli` to run instead of the one on `PATH` |
 
 ## What was not observed
 
 Everything here was read in the source of `dcli` 6.2652.0.
-Nothing was run against a Dashlane account.
+Nothing was run against a Dashlane account, and nixpkgs does not package `dcli`, so no check runs it; the stand-in the tests use is held to that source alone.

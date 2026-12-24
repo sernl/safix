@@ -170,14 +170,14 @@ declaration and unset SAFIX_VAULT_ROOT yourself once it finishes.
 
 /// `safix audit -h`.
 pub const AUDIT: &str = "\
-safix audit [clan|keepassxc|pass|bitwarden|1password] [<mapping>...] [--direction <value>] [--json]
+safix audit [clan|keepassxc|pass|bitwarden|1password|lastpass|protonpass|dashlane] [<mapping>...] [--direction <value>] [--json]
 
 Compare declared mappings and change nothing. With no target it compares every
-mapping of all five targets; naming one narrows to that target's own mappings,
+mapping of every target; naming one narrows to that target's own mappings,
 and mapping names after it narrow further, to as many as are named \u{2014} with
 none named it acts on every mapping of the target chosen. --direction narrows
 the clan target to mappings declared with that value; it is refused on the
-other four, whose mappings declare a mode instead of a direction.
+other targets, whose mappings declare a mode instead of a direction.
 
 --json prints the report as one audit/1 document on standard output instead:
 each mapping's outcome word, whether it fails, and the names of diverged fields,
@@ -273,10 +273,10 @@ and why is the access log, which `safix log` prints.
 
 /// `safix sync -h`.
 pub const SYNC: &str = "\
-safix sync [clan|keepassxc|pass|bitwarden|1password] [<mapping>...] [--direction <value>] [--json]
+safix sync [clan|keepassxc|pass|bitwarden|1password|lastpass|protonpass|dashlane] [<mapping>...] [--direction <value>] [--json]
 
 Converge declared relationships. With no target it converges every mapping
-of all five targets, each in its own declared direction or mode;
+of every target, each in its own declared direction or mode;
 naming one target narrows to its own mappings, and mapping names after it
 narrow further, to as many as are named \u{2014} with none named it acts on every
 mapping of the target chosen. There is no all target: the bare form is the
@@ -654,6 +654,39 @@ No check of this repository runs the real command, and that absence is permanent
 the package is unfree, there is no self-hostable server to point a sandboxed node
 at, and every authentication path needs the network. SAFIX_OP points safix at the
 command to run.
+
+\u{2500}\u{2500} the lastpass target \u{2500}\u{2500}
+A mapping names a site account by its full name, <folder>/<name>, and declares
+one of safix-to-lastpass, lastpass-to-safix, two-way or backup. Before any side
+is read, `lpass sync` must find the key without asking and `lpass ls
+--sync=now` must refresh the local copy; a signed-out client is refused,
+naming `lpass login`, and safix never logs in. The value, the username, the url and
+the notes each cross on the standard input of their own `lpass edit
+--non-interactive` call, never in an argument vector or the environment, and
+every call sets LPASS_ASKPASS=false so a client that lost its key fails rather
+than reading the value as a master password. A name that matches several
+accounts, or one account under another full name, is refused. A two-way
+mapping keeps its last agreement, a digest and never the value, as the password
+of the account <name>.safix-sync-state beside it. No mode deletes, moves or
+renames an account. SAFIX_LPASS points safix at the command to run.
+
+\u{2500}\u{2500} the protonpass target \u{2500}\u{2500}
+A mapping names a login item by vault and title and declares one of
+safix-to-protonpass, protonpass-to-safix or backup; two-way is refused, because
+pass-cli changes an existing item only with the value in an argument vector.
+For the same reason safix creates an absent item from a template on standard
+input and refuses to change an item that exists, telling you to change it in a
+Proton Pass app. `pass-cli info` must answer for a session before any side is
+read; safix never signs in. A title several active items share is refused.
+Nothing is changed or deleted. SAFIX_PROTON_PASS points safix at the command.
+
+\u{2500}\u{2500} the dashlane target \u{2500}\u{2500}
+Read into safix only: dcli has no command that creates or changes a
+credential, so dashlane-to-safix is the one mode, and every other is refused
+before anything is read. A mapping names a credential by its exact title.
+`dcli status` must say Logged in: Yes and Locked: No, and `dcli sync` must
+succeed, before any side is read; safix never logs in. Undeclared credentials
+are not listed. SAFIX_DCLI points safix at the command to run.
 ";
 
 /// `safix get -h`.
@@ -1655,7 +1688,8 @@ safix \u{2014} secrets by declaration name, with explicit migration and key cust
   safix fix      [--yes]                            converge policy and ciphertext
   safix audit    [<target>] [<mapping>...]          report bridge or mirror drift
   safix sync     [<target>] [<mapping>...]          converge declared relationships
-                 <target> is clan, keepassxc, pass, bitwarden or 1password
+                 <target> is clan, keepassxc, pass, bitwarden, 1password,
+                 lastpass, protonpass or dashlane
   safix keygen   [--kind age [--hybrid]|pgp] [...]  create a protected local identity
   safix migrate [--abandon] <plan.json>            convert and verify before publishing
   safix identity backup|restore [...]              verified independent recovery
