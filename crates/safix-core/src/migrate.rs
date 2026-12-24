@@ -395,6 +395,7 @@ fn prepare_identities(
         age_key_file,
         age_ssh_key_paths,
         gnupg_home,
+        order: crate::offer::IdentityKind::default_order(),
         inherit_environment: false,
     })
 }

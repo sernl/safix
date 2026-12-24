@@ -236,6 +236,57 @@ impl DatabasePassword for Prompted {
     }
 }
 
+/// Reads the passphrase of a passphrase-encrypted age identity file, from a
+/// terminal and nowhere else.
+///
+/// Standard input is not a fallback here, because it can carry a value being
+/// set and because a passphrase arriving on a pipe has been written down
+/// somewhere. The question is written to the terminal too rather than to
+/// standard error, which a program running safix, such as secretspec running
+/// the provider, may have redirected. Asked once per run: the identities it
+/// unlocks are kept in memory for the rest of the process.
+pub struct IdentityPassphrase;
+
+impl safix_core::passphrase::PassphrasePrompt for IdentityPassphrase {
+    fn passphrase(&self, file: &std::path::Path) -> Result<Secret> {
+        let Ok(terminal) = File::options()
+            .read(true)
+            .write(true)
+            .open(crate::tty::DEVICE)
+        else {
+            return Err(Error::IdentityPassphraseNeedsTerminal {
+                file: file.display().to_string(),
+            });
+        };
+        let mut handle = &terminal;
+        let read = {
+            let _silenced = Silenced::over(&terminal);
+            let _ = tcflush(&terminal, QueueSelector::IFlush);
+            let _ = write!(
+                handle,
+                "safix: unlocking {}. The passphrase is not echoed.\n  passphrase: ",
+                file.display()
+            );
+            Secret::read_line_from(&mut handle)
+        };
+        let passphrase = read?.ok_or(Error::NoValueRead)?;
+        let _ = writeln!(handle);
+        if passphrase.is_empty() {
+            return Err(Error::EmptyValue);
+        }
+        Ok(passphrase)
+    }
+}
+
+/// `/dev/tty` opened for reading, when it can be opened for writing too.
+fn terminal() -> Option<File> {
+    File::options()
+        .write(true)
+        .open(crate::tty::DEVICE)
+        .ok()
+        .and_then(|_| File::options().read(true).open(crate::tty::DEVICE).ok())
+}
+
 /// Which answers mean yes, which is the shell runtime's own list.
 fn affirmative(answer: Option<&str>) -> bool {
     matches!(answer, Some("y" | "Y" | "yes" | "YES"))
@@ -247,9 +298,7 @@ fn affirmative(answer: Option<&str>) -> bool {
 /// `{ : >/dev/tty; } 2>/dev/null` does, and then opened again for reading — the
 /// two are separate descriptions and the write probe is discarded.
 fn open_source(announcement: &str) -> Source {
-    if File::options().write(true).open(crate::tty::DEVICE).is_ok()
-        && let Ok(terminal) = File::options().read(true).open(crate::tty::DEVICE)
-    {
+    if let Some(terminal) = terminal() {
         return Source::Terminal(terminal);
     }
     crate::output::errln!("{announcement}");

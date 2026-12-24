@@ -423,7 +423,7 @@ pub(crate) fn write_candidate(
     if format != crate::ciphertext::Format::Age && candidate.exists() {
         refuse_recipient_drift(workspace, relative, candidate)?;
     }
-    let identities = crate::ciphertext::Identities::from_environment();
+    let identities = crate::ciphertext::Identities::from_environment()?;
     let destination = crate::ciphertext::Source {
         path: candidate.to_path_buf(),
         format,

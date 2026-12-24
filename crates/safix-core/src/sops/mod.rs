@@ -92,17 +92,14 @@ impl Sops {
             format: crate::ciphertext::Format::from_path(file)?,
             key: key.to_owned(),
         };
-        let identities = crate::ciphertext::Identities::from_environment();
-        if source.format != crate::ciphertext::Format::Yaml
-            || key.is_empty()
-            || !identities.age_ssh_key_paths.is_empty()
-        {
+        let identities = crate::ciphertext::Identities::from_environment()?;
+        if source.format != crate::ciphertext::Format::Yaml || key.is_empty() {
             return Ok(Decrypted {
                 value: crate::ciphertext::read(&source, &identities)?,
                 status: 0,
             });
         }
-        let decrypted = self.decrypt_document_json(file, None)?;
+        let decrypted = self.decrypt_document_json(file, &identities)?;
         if decrypted.status != 0 {
             return Ok(decrypted);
         }
@@ -119,27 +116,37 @@ impl Sops {
 
     /// Decrypt one whole document to JSON in memory.
     ///
-    /// What the installer reads: one subprocess per distinct document rather
-    /// than one per entry, with the `/`-nested key lookup done here afterwards
-    /// — a host resolving eight entries out of one audience's file decrypts
-    /// once.
-    ///
-    /// `identity` names a file to export as `SOPS_AGE_KEY_FILE` for this child
-    /// alone. It is a child's environment rather than this process's because
-    /// `std::env::set_var` is `unsafe` under the 2024 edition and this
-    /// workspace forbids unsafe code; the effect on sops is the same one an
-    /// exported variable would have had. `None` leaves whatever the caller's
-    /// own environment names, which is what the build-time check mode runs
-    /// under.
+    /// One subprocess per distinct document rather than one per entry, with
+    /// the `/`-nested key lookup done afterwards. Where `identities` offers a
+    /// single attempt, sops runs once with the operator's standard error, and a
+    /// sops that refuses comes back in [`Decrypted::status`]. Where it offers
+    /// several, each is tried in order as [`crate::ciphertext`] tries them, and
+    /// a refusal is an error.
     ///
     /// # Errors
     ///
-    /// [`Error::SopsUnavailable`] when the binary cannot be run, and
-    /// [`Error::SecretRead`] when its output cannot be read. A sops that runs
-    /// and refuses comes back in [`Decrypted::status`], as it does for
-    /// [`Sops::decrypt_key`].
-    pub fn decrypt_document_json(&self, file: &Path, identity: Option<&Path>) -> Result<Decrypted> {
-        let mut command = self.command();
+    /// [`Error::SopsUnavailable`] when the binary cannot be run,
+    /// [`Error::SecretRead`] when its output cannot be read, what reading the
+    /// identities refuses with, and, for several attempts, the refusal of the
+    /// last.
+    pub fn decrypt_document_json(
+        &self,
+        file: &Path,
+        identities: &crate::ciphertext::Identities,
+    ) -> Result<Decrypted> {
+        let attempts = crate::offer::attempts(identities, true)?;
+        let [attempt] = attempts.as_slice() else {
+            let source = crate::ciphertext::Source {
+                path: file.to_path_buf(),
+                format: crate::ciphertext::Format::from_path(file)?,
+                key: String::new(),
+            };
+            return Ok(Decrypted {
+                value: crate::ciphertext::read_document_json(&source, identities)?,
+                status: 0,
+            });
+        };
+        let mut command = self.command_for(Some(attempt), identities);
         command
             .arg("decrypt")
             .arg("--output-type")
@@ -148,9 +155,6 @@ impl Sops {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit());
-        if let Some(identity) = identity {
-            command.env("SOPS_AGE_KEY_FILE", identity);
-        }
 
         let mut child = command.spawn().map_err(|cause| self.unavailable(cause))?;
 
@@ -215,7 +219,8 @@ impl Sops {
             cause,
         })?;
 
-        let mut command = self.command();
+        let mut command =
+            self.command_for(None, &crate::ciphertext::Identities::from_environment()?);
         if let Some(config) = config {
             command.arg("--config").arg(config);
         }
@@ -299,7 +304,7 @@ impl Sops {
         assume_yes: bool,
         config: Option<&Path>,
     ) -> Result<Command> {
-        let mut command = self.command();
+        let mut command = self.command()?;
         if let Some(config) = config {
             command.arg("--config").arg(config);
         }
@@ -331,7 +336,7 @@ impl Sops {
         relative: &str,
         config: Option<&Path>,
     ) -> Result<Command> {
-        let mut command = self.command();
+        let mut command = self.command()?;
         if let Some(config) = config {
             command.arg("--config").arg(config);
         }
@@ -348,8 +353,25 @@ impl Sops {
         Ok(command)
     }
 
-    /// Construct every SOPS child with the same managed GPG home.
-    pub(crate) fn command(&self) -> Command {
+    /// A sops child that may decrypt, offered every identity kind the run's
+    /// order names at once; see [`crate::offer::combined`].
+    ///
+    /// # Errors
+    ///
+    /// What reading the run's identities refuses with.
+    pub(crate) fn command(&self) -> Result<Command> {
+        let identities = crate::ciphertext::Identities::from_environment()?;
+        let offer = crate::offer::combined(&identities)?;
+        Ok(self.command_for(Some(&offer), &identities))
+    }
+
+    /// A sops child offered `attempt`'s identities, or with none only the
+    /// keyring an encryption to `pgp:` recipients reads public keys from.
+    fn command_for(
+        &self,
+        attempt: Option<&crate::offer::Attempt>,
+        identities: &crate::ciphertext::Identities,
+    ) -> Command {
         let mut command = Command::new(&self.program);
         crate::identity::configure_pinentry(&mut command);
         if std::env::var_os("SOPS_GPG_EXEC").is_none_or(|value| value.is_empty())
@@ -358,12 +380,13 @@ impl Sops {
             command.env("SOPS_GPG_EXEC", program);
         }
         crate::ciphertext::deny_vault_servers_by_default(&mut command);
-        let identities = crate::ciphertext::Identities::from_environment();
-        if let Some(home) = identities.gnupg_home {
-            command.env("GNUPGHOME", home);
-        }
-        if let Some(path) = identities.age_key_file {
-            command.env("SOPS_AGE_KEY_FILE", path);
+        if let Some(attempt) = attempt {
+            attempt.apply_to_sops(&mut command);
+        } else {
+            crate::offer::withhold_from_sops(&mut command, identities.inherit_environment);
+            if let Some(home) = &identities.gnupg_home {
+                command.env("GNUPGHOME", home);
+            }
         }
         command
     }

@@ -299,6 +299,11 @@ refusal_codes! {
     ProviderRootsUnsafe => "safix::provider_roots_unsafe",
     ProviderClaimConflict => "safix::provider_claim_conflict",
     StoragePathUnwalkable => "safix::storage_path_unwalkable",
+    IdentityOrderInvalid => "safix::identity_order_invalid",
+    IdentityPassphraseNeedsTerminal => "safix::identity_passphrase_needs_terminal",
+    IdentityPassphraseRejected => "safix::identity_passphrase_rejected",
+    IdentityPassphraseUnsupported => "safix::identity_passphrase_unsupported",
+    IdentityFileEncrypted => "safix::identity_file_encrypted",
 }
 
 /// The namespace shared by every refusal code.

@@ -217,7 +217,7 @@ fn rewrap_age(
             cause: "raw age shows its previous roster's SSH recipients by tag only and its other recipients not at all; pass --yes to replace its recipients with the declared audience".into(),
         });
     }
-    let identities = crate::ciphertext::Identities::from_environment();
+    let identities = crate::ciphertext::Identities::from_environment()?;
     let source = crate::ciphertext::Source {
         path: path.clone(),
         format: crate::ciphertext::Format::Age,
