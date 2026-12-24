@@ -87,7 +87,8 @@ The NixOS installer never uses this rule: it offers the keys its manifest names 
 The kinds are offered in the order `SAFIX_IDENTITY_ORDER` names, by default the identity file's software identities (`file`), then the identities in it a plugin answers for, such as a hardware key (`plugin`), then each SSH key (`ssh`), then the GnuPG keyring (`pgp`).
 Each kind is a separate sops or age child, and the first that opens the file ends the search, so a hardware key is not touched when a file identity opens the file, and a kind left out of the order is never offered.
 A write that no offered identity can open is refused naming what was offered; a read reports the sops or age failure as it did.
-`safix fix` does not follow the order yet: it re-wraps each file with one `sops updatekeys` child, and replaces a narrowed file's data key with one `sops rotate` child, each offered every kind in the order at once and only the first SSH key, so a hardware key may be asked to decrypt during `fix` although a file identity would have opened the file.
+`safix fix` follows the same order for its `sops updatekeys` re-wrap and for the `sops rotate` that replaces a narrowed file's data key: it runs each with one kind, and runs it again with the next kind only where sops exits with status 128, which sops 3.13.3 gives when no identity it was offered opens the data key.
+Without `--yes`, a re-wrap that the next kind runs again asks for its confirmation again.
 A mixed identity file, holding both software identities and plugin identities, reaches a sops child as text through `SOPS_AGE_KEY` rather than as a path, so that each kind can be offered alone.
 
 The GnuPG keyring is `GNUPGHOME`, then `SAFIX_GNUPGHOME`, then `$XDG_DATA_HOME/safix/gnupg`, with `$HOME/.local/share` where `XDG_DATA_HOME` is unset.

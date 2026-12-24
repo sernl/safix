@@ -11,7 +11,8 @@ A person holding a file identity and a hardware key had the card asked to touch 
 - `SAFIX_IDENTITY_ORDER` names the kinds and their order, and a kind left out is not offered; an invalid value is refused as `safix::identity_order_invalid`.
 - The home-manager options `safix.identity.order` and `safix.identity.exportToSession` export the order and the profile's identity options to the login session.
 - A write no offered identity opens is refused naming what was offered.
-- `safix fix` re-wraps with one child offered every listed kind and only the first SSH key, because sops's `updatekeys` and `rotate` take the identities once.
+- `safix fix` follows the order for its `sops updatekeys` re-wrap and the `sops rotate` after a narrowing, running each again with the next kind only where sops exits with status 128, which sops 3.13.3 gives when no offered identity opens the data key.
+- **BREAKING** `safix_core::sops::Sops::update_keys_command` and `Sops::rotate_command` are no longer public; they take the one attempt a run offers.
 - **BREAKING** `safix_core::ciphertext::Identities` gains `order`, `Identities::from_environment` returns a `Result`, and `Sops::decrypt_document_json` takes the identities.
 - New public module `safix_core::offer`.
 

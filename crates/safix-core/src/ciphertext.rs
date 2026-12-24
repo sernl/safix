@@ -411,7 +411,7 @@ fn filter(
 
 /// The exit status sops gives when no identity it holds opens a document's
 /// data key.
-const SOPS_NO_IDENTITY_OPENS: i32 = 128;
+pub(crate) const SOPS_NO_IDENTITY_OPENS: i32 = 128;
 
 /// Which subprocess failed and how it ended, without its standard error.
 ///

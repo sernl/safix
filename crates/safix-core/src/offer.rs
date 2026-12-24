@@ -464,43 +464,6 @@ pub(crate) fn attempts(identities: &Identities, sops: bool) -> Result<Vec<Attemp
     Ok(attempts)
 }
 
-/// Every kind the order names, offered to one sops child at once.
-///
-/// For the sops runs that are not repeated per kind: `fix`'s re-wrap and its
-/// data-key replacement. sops takes one SSH key from the environment, so the
-/// first SSH key is offered.
-///
-/// # Errors
-///
-/// What unlocking a passphrase-encrypted identity file refuses with.
-pub(crate) fn combined(identities: &Identities) -> Result<Attempt> {
-    let separate = attempts(identities, true)?;
-    let mut text = Zeroizing::new(Vec::new());
-    let mut files = Vec::new();
-    let mut combined = Attempt::bare(identities);
-    for attempt in separate {
-        if let Some(age) = attempt.age {
-            files.extend(age.file);
-            text.extend_from_slice(&age.text);
-        }
-        combined.key_command |= attempt.key_command;
-        if combined.ssh.is_none() {
-            combined.ssh = attempt.ssh;
-        }
-        if combined.gnupg.is_none() {
-            combined.gnupg = attempt.gnupg;
-        }
-        if combined.kind.is_none() {
-            combined.kind = attempt.kind;
-        }
-    }
-    let file = files.into_iter().next();
-    if file.is_some() || !text.is_empty() {
-        combined.age = Some(AgeOffer { file, text });
-    }
-    Ok(combined)
-}
-
 /// A sentence naming what a sequence of attempts offered, in order, for the
 /// refusal that follows when none of them opened a document.
 pub(crate) fn describe(attempts: &[Attempt]) -> Option<String> {
@@ -549,7 +512,7 @@ pub(crate) fn describe(attempts: &[Attempt]) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{IdentityKind, attempts, combined, describe, parse_order};
+    use super::{IdentityKind, attempts, describe, parse_order};
     use crate::ciphertext::Identities;
     use std::path::PathBuf;
 
@@ -657,36 +620,6 @@ mod tests {
         .unwrap();
         std::fs::remove_file(&path).unwrap();
         assert_eq!(kinds(&raw), [None], "a raw age file was offered a keyring");
-    }
-
-    #[test]
-    fn the_combined_offer_holds_every_named_kind_and_the_first_ssh_key() {
-        let path = scratch("combined", &format!("{SOFTWARE}\n{CARD}\n"));
-        let ssh = vec![PathBuf::from("/a/id_ed25519"), PathBuf::from("/a/id_rsa")];
-        let all = combined(&explicit(
-            Some(path.clone()),
-            ssh.clone(),
-            IdentityKind::default_order(),
-        ))
-        .unwrap();
-        let file_only = combined(&explicit(
-            Some(path.clone()),
-            ssh.clone(),
-            vec![IdentityKind::File],
-        ))
-        .unwrap();
-        std::fs::remove_file(&path).unwrap();
-        assert_eq!(
-            all.age.as_ref().unwrap().text.as_slice(),
-            format!("{SOFTWARE}\n{CARD}\n").as_bytes()
-        );
-        assert_eq!(all.ssh.as_ref(), ssh.first());
-        assert_eq!(all.gnupg.as_deref(), Some(std::path::Path::new("/keyring")));
-        assert_eq!(
-            file_only.age.as_ref().unwrap().text.as_slice(),
-            format!("{SOFTWARE}\n").as_bytes()
-        );
-        assert!(file_only.ssh.is_none() && file_only.gnupg.is_none());
     }
 
     #[test]

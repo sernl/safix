@@ -24,3 +24,17 @@ A value that is not a comma-separated list of those kinds, each named at most on
 - **WHEN** `SAFIX_IDENTITY_ORDER` is `file,file`, `file,card` or `file,,ssh`
 - **THEN** the run is refused as `safix::identity_order_invalid`, naming what is wrong
 - **AND** nothing is written to standard output
+
+#### Scenario: fix re-wraps with a file identity before a plugin is run
+
+- **GIVEN** an identity file holding a plugin identity ahead of a software identity that opens a SOPS file
+- **AND** a recipient taken out of that file's audience
+- **WHEN** `safix fix --yes` re-wraps the file and replaces its data key, one file at a time or fanned out
+- **THEN** it succeeds
+- **AND** the plugin is never run
+
+#### Scenario: fix offers the next kind only when no offered identity opened the file
+
+- **WHEN** `SAFIX_IDENTITY_ORDER=plugin` and the plugin cannot open the file `safix fix --yes` re-wraps
+- **THEN** the plugin is run
+- **AND** `fix` exits with the sops status 128 and says that no identity it offered opens the file, naming what it offered

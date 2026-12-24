@@ -47,7 +47,9 @@ use std::sync::Arc;
 use tokio::sync::Semaphore;
 
 use crate::age_audience;
+use crate::ciphertext::SOPS_NO_IDENTITY_OPENS;
 use crate::error::{Error, Result};
+use crate::offer::Attempt;
 use crate::progress::{Progress, log, note};
 use crate::relocation::{self, PlainLeaf, SecretDocument};
 use crate::scratch;
@@ -688,25 +690,24 @@ fn recipients(workspace: &Workspace, relative: &str) -> Result<Vec<String>> {
     crate::sops::document::recipients_of(&text)
 }
 
-/// The command that draws a new data key for a file whose re-wrap took out a
-/// recipient it named before, announced; `None` when nobody left.
+/// Whether a file's re-wrap took out a recipient it named before, announcing
+/// the new data key that follows when it did.
 ///
 /// `updatekeys` re-wraps the data key it finds, and whoever left can still
 /// unwrap that key from an earlier commit with their own identity, so a value
 /// written into the file under it later, by safix or by hand, would be theirs
 /// to read. Replacing it here, in the same diff as the re-wrap, is what keeps a
 /// later value from them. It unreads nothing they have already read.
-fn rotation_after_narrowing(
+fn narrowed(
     workspace: &Workspace,
     progress: &dyn Progress,
     relative: &str,
     before: &[String],
-    config: Option<&Path>,
-) -> Result<Option<std::process::Command>> {
+) -> Result<bool> {
     let after = recipients(workspace, relative)?;
     let left = before.iter().filter(|key| !after.contains(key)).count();
     if left == 0 {
-        return Ok(None);
+        return Ok(false);
     }
     log(
         progress,
@@ -714,13 +715,67 @@ fn rotation_after_narrowing(
             "==> sops rotate {relative}: {left} recipient(s) left it, so every value in it is re-encrypted under a new data key"
         ),
     );
-    workspace
-        .sops()
-        .rotate_command(workspace.vault_root(), relative, config)
-        .map(Some)
+    Ok(true)
 }
 
-/// One file at a time, with sops holding the operator's own three streams.
+/// Whether a sops run's status means another identity kind may still open the
+/// file: it ended because none of the identities it was offered did, and a
+/// later attempt offers others.
+fn try_next_kind(code: i32, attempt: usize, attempts: &[Attempt]) -> bool {
+    code == SOPS_NO_IDENTITY_OPENS && attempt + 1 < attempts.len()
+}
+
+/// Say what every attempt offered when none of them opened `relative`.
+fn none_opened(progress: &dyn Progress, relative: &str, code: i32, attempts: &[Attempt]) {
+    if code == SOPS_NO_IDENTITY_OPENS
+        && let Some(offered) = crate::offer::describe(attempts)
+    {
+        log(
+            progress,
+            &format!("safix: no identity safix offered opens {relative}; it offered {offered}"),
+        );
+    }
+}
+
+/// Run one sops operation on `relative` once per identity kind, in the run's
+/// order, until a run ends other than with the status that means no offered
+/// identity opened the file, and return that run's status.
+///
+/// The run holds the operator's own three streams, which an interactive
+/// confirmation and a hardware key's touch prompt need, so a run that a later
+/// kind supersedes has already shown its refusal; a line after it says the
+/// next kind is offered.
+fn each_kind_until_one_opens(
+    workspace: &Workspace,
+    progress: &dyn Progress,
+    relative: &str,
+    attempts: &[Attempt],
+    command: impl Fn(&Attempt) -> Result<std::process::Command>,
+) -> Result<i32> {
+    let mut code = SOPS_NO_IDENTITY_OPENS;
+    for (index, attempt) in attempts.iter().enumerate() {
+        let status = command(attempt)?
+            .stdin(Stdio::inherit())
+            .stdout(Stdio::inherit())
+            .stderr(Stdio::inherit())
+            .status()
+            .map_err(|cause| workspace.sops().unavailable(cause))?;
+        code = status.code().unwrap_or(1);
+        if !try_next_kind(code, index, attempts) {
+            break;
+        }
+        if let Some(offered) = crate::offer::describe(std::slice::from_ref(attempt)) {
+            log(
+                progress,
+                &format!("safix: {offered} did not open {relative}; offering the next kind"),
+            );
+        }
+    }
+    none_opened(progress, relative, code, attempts);
+    Ok(code)
+}
+
+/// One file at a time, with sops holding the operator's terminal.
 fn rewrap_one_at_a_time(
     workspace: &Workspace,
     progress: &dyn Progress,
@@ -728,6 +783,9 @@ fn rewrap_one_at_a_time(
     assume_yes: bool,
     config: Option<&Path>,
 ) -> Result<i32> {
+    let identities = crate::ciphertext::Identities::from_environment()?;
+    let attempts = crate::offer::attempts(&identities, true)?;
+    let sops = workspace.sops();
     for relative in managed {
         let present = workspace.vault_exists(relative)?;
         log(progress, &announce(relative, present));
@@ -735,28 +793,24 @@ fn rewrap_one_at_a_time(
             continue;
         }
         let before = recipients(workspace, relative)?;
-        let status = workspace
-            .sops()
-            .update_keys_command(workspace.vault_root(), relative, assume_yes, config)?
-            .stdin(Stdio::inherit())
-            .stdout(Stdio::inherit())
-            .stderr(Stdio::inherit())
-            .status()
-            .map_err(|cause| workspace.sops().unavailable(cause))?;
-        let code = status.code().unwrap_or(1);
+        let code =
+            each_kind_until_one_opens(workspace, progress, relative, &attempts, |attempt| {
+                sops.update_keys_command(
+                    workspace.vault_root(),
+                    relative,
+                    assume_yes,
+                    config,
+                    attempt,
+                )
+            })?;
         if code != 0 {
             return Ok(code);
         }
-        if let Some(mut rotation) =
-            rotation_after_narrowing(workspace, progress, relative, &before, config)?
-        {
-            let status = rotation
-                .stdin(Stdio::inherit())
-                .stdout(Stdio::inherit())
-                .stderr(Stdio::inherit())
-                .status()
-                .map_err(|cause| workspace.sops().unavailable(cause))?;
-            let code = status.code().unwrap_or(1);
+        if narrowed(workspace, progress, relative, &before)? {
+            let code =
+                each_kind_until_one_opens(workspace, progress, relative, &attempts, |attempt| {
+                    sops.rotate_command(workspace.vault_root(), relative, config, attempt)
+                })?;
             if code != 0 {
                 return Ok(code);
             }
@@ -772,7 +826,9 @@ fn rewrap_one_at_a_time(
 /// The re-wraps are started in declaration order and awaited in declaration
 /// order, and nothing is written until the file whose turn it is has finished.
 /// That is what makes the output a function of the declarations rather than of
-/// which re-wrap the scheduler happened to finish first.
+/// which re-wrap the scheduler happened to finish first. Each file's runs offer
+/// one identity kind at a time, in the run's order, and only the run that
+/// decided the file is replayed.
 fn rewrap_together(
     workspace: &Workspace,
     progress: &dyn Progress,
@@ -781,6 +837,8 @@ fn rewrap_together(
     config: Option<&Path>,
 ) -> Result<i32> {
     let sops = workspace.sops();
+    let identities = crate::ciphertext::Identities::from_environment()?;
+    let attempts = crate::offer::attempts(&identities, true)?;
     let mut present = Vec::new();
     let mut before = BTreeMap::new();
     for relative in managed {
@@ -801,20 +859,36 @@ fn rewrap_together(
         let mut running = Vec::with_capacity(present.len());
         for relative in present {
             let permit = Arc::clone(&semaphore);
-            let mut command = tokio::process::Command::from(sops.update_keys_command(
-                workspace.vault_root(),
-                &relative,
-                true,
-                config,
-            )?);
-            command
-                .stdin(Stdio::null())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .kill_on_drop(true);
+            let mut commands = Vec::with_capacity(attempts.len());
+            for attempt in &attempts {
+                let mut command = tokio::process::Command::from(sops.update_keys_command(
+                    workspace.vault_root(),
+                    &relative,
+                    true,
+                    config,
+                    attempt,
+                )?);
+                command
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped())
+                    .kill_on_drop(true);
+                commands.push(command);
+            }
             running.push(tokio::spawn(async move {
                 let held = permit.acquire_owned().await;
-                let outcome = command.output().await;
+                let count = commands.len();
+                let mut outcome = None;
+                for (index, mut command) in commands.into_iter().enumerate() {
+                    let output = command.output().await;
+                    let next = output.as_ref().is_ok_and(|output| {
+                        output.status.code() == Some(SOPS_NO_IDENTITY_OPENS) && index + 1 < count
+                    });
+                    outcome = Some(output);
+                    if !next {
+                        break;
+                    }
+                }
                 drop(held);
                 (relative, outcome)
             }));
@@ -832,6 +906,9 @@ fn rewrap_together(
         let (relative, output) = outcome.map_err(|cause| Error::RewrapUnschedulable {
             cause: cause.to_string(),
         })?;
+        let output = output.ok_or_else(|| Error::RewrapUnschedulable {
+            cause: format!("no sops run was started for {relative}"),
+        })?;
         by_file.insert(relative, output.map_err(|cause| sops.unavailable(cause))?);
     }
 
@@ -847,23 +924,34 @@ fn rewrap_together(
         progress.write(&String::from_utf8_lossy(&output.stderr));
         let code = output.status.code().unwrap_or(1);
         if code != 0 {
+            none_opened(progress, relative, code, &attempts);
             return Ok(code);
         }
         // One at a time and after the file's own re-wrap is replayed, so the
         // output stays a function of the declarations; a narrowing is rare
         // enough that this costs nothing a fan-out would win back.
-        let narrowed = before.get(relative).map_or(Ok(None), |before| {
-            rotation_after_narrowing(workspace, progress, relative, before, config)
-        })?;
-        if let Some(mut rotation) = narrowed {
-            let output = rotation
-                .stdin(Stdio::null())
-                .output()
-                .map_err(|cause| sops.unavailable(cause))?;
-            progress.write_output(&output.stdout);
-            progress.write(&String::from_utf8_lossy(&output.stderr));
-            let code = output.status.code().unwrap_or(1);
+        let rotate = match before.get(relative) {
+            Some(before) => narrowed(workspace, progress, relative, before)?,
+            None => false,
+        };
+        if rotate {
+            let mut code = SOPS_NO_IDENTITY_OPENS;
+            for (index, attempt) in attempts.iter().enumerate() {
+                let output = sops
+                    .rotate_command(workspace.vault_root(), relative, config, attempt)?
+                    .stdin(Stdio::null())
+                    .output()
+                    .map_err(|cause| sops.unavailable(cause))?;
+                code = output.status.code().unwrap_or(1);
+                if try_next_kind(code, index, &attempts) {
+                    continue;
+                }
+                progress.write_output(&output.stdout);
+                progress.write(&String::from_utf8_lossy(&output.stderr));
+                break;
+            }
             if code != 0 {
+                none_opened(progress, relative, code, &attempts);
                 return Ok(code);
             }
         }

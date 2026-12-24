@@ -22,7 +22,7 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use harness::{ALICE_FILE, Fixture, Pick};
+use harness::{ALICE_FILE, Fixture, Pick, SHARED_FILE};
 
 /// A well-formed plugin identity for a plugin named `fixture`: the
 /// `AGE-PLUGIN-FIXTURE-` prefix and a bech32 body over 32 bytes, which age
@@ -103,6 +103,96 @@ fn a_file_identity_opens_a_file_before_a_plugin_is_offered() {
         invocations.contains("--age-plugin=identity-v1"),
         "the plugin kind alone did not reach the plugin:\n{invocations}"
     );
+}
+
+/// alice, bob and carol on one shared file, committed, then carol out of its
+/// audience, so `fix` both re-wraps the file and draws it a new data key; with
+/// the plugin identity ahead of alice's software identity in her file.
+fn carol_leaves_a_file_alice_holds_a_plugin_for() -> Fixture {
+    let mut fixture = Fixture::new();
+    fixture.seed_declarations();
+    let (carol, _identity) = fixture.new_identity("carol");
+    fixture.declare_person("carol", &carol);
+    let alice = fixture.alice.clone();
+    let bob = fixture.bob.clone();
+    fixture.set_audience(
+        SHARED_FILE,
+        &["alice", "bob", "carol"],
+        &[&alice, &bob, &carol],
+    );
+    fixture.encrypt_to(SHARED_FILE, &[&alice, &bob, &carol], "wifi-psk: kept\n");
+    fixture.git(&["add", "-A"]);
+    fixture.git(&["commit", "-q", "-m", "fixture: a file carol can open"]);
+    fixture.set_audience(SHARED_FILE, &["alice", "bob"], &[&alice, &bob]);
+    fixture.write_policy_agreeing(&["alice", "bob"]);
+    fixture.git(&["add", "-A"]);
+    fixture.git(&[
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        "fixture: carol leaves the audience",
+    ]);
+    prepend_plugin_identity(&fixture);
+    fixture
+}
+
+/// `fix` follows the same order for its re-wrap and for the new data key that
+/// follows a narrowing, one file at a time and fanned out: the file identity
+/// opens the file and the plugin is never run. An order naming the plugin kind
+/// alone reaches the plugin and refuses, naming what it offered.
+///
+/// Drill: building `updatekeys` or `rotate` offered every kind at once, as the
+/// combined offer did, runs the plugin and turns the first assertion red.
+#[test]
+fn fix_rewraps_a_file_with_a_file_identity_before_a_plugin_is_offered() {
+    for concurrency in ["1", "4"] {
+        let fixture = carol_leaves_a_file_alice_holds_a_plugin_for();
+        let (record, path) = recording_plugin(&fixture);
+        let before = fixture.ciphertext_lines(SHARED_FILE);
+        let fixed = fixture
+            .run_env(
+                &["fix", "--yes"],
+                None,
+                &[("PATH", &path), ("SAFIX_FIX_CONCURRENCY", concurrency)],
+            )
+            .expect_success("fix with a file identity and a plugin identity");
+        assert!(
+            !record.exists(),
+            "concurrency {concurrency}: the plugin ran although the file identity opens the file:\n{}",
+            std::fs::read_to_string(&record).unwrap_or_default()
+        );
+        fixed.says("==> sops rotate");
+        assert_ne!(
+            fixture.ciphertext_lines(SHARED_FILE),
+            before,
+            "concurrency {concurrency}: no value moved to a new data key"
+        );
+
+        let fixture = carol_leaves_a_file_alice_holds_a_plugin_for();
+        let (record, path) = recording_plugin(&fixture);
+        let refused = fixture.run_env(
+            &["fix", "--yes"],
+            None,
+            &[
+                ("PATH", &path),
+                ("SAFIX_FIX_CONCURRENCY", concurrency),
+                ("SAFIX_IDENTITY_ORDER", "plugin"),
+            ],
+        );
+        assert_eq!(
+            refused.code,
+            Some(128),
+            "concurrency {concurrency}: {}",
+            refused.combined()
+        );
+        refused.says("no identity safix offered opens");
+        let invocations = std::fs::read_to_string(&record).unwrap_or_default();
+        assert!(
+            invocations.contains("--age-plugin=identity-v1"),
+            "concurrency {concurrency}: the plugin kind alone did not reach the plugin:\n{invocations}"
+        );
+    }
 }
 
 /// The same order holds for a raw age file, which `age` opens rather than sops.
@@ -476,8 +566,12 @@ fn fix_refuses_a_raw_age_audience_mixing_hybrid_and_classic_before_writing() {
     let refused = fixture.run_graphical_env(&["fix", "--yes"], &[]);
     assert_eq!(refused.code, Some(1), "{}", refused.combined());
     assert_eq!(refused.refusal_code(), "raw_age_recipients_mixed");
-    refused.says("safix keygen --kind age --classic");
-    refused.says("SOPS format");
+    // The graphical reporter wraps its prose to the terminal's width, which can
+    // split a command across lines; the plain one prints it whole.
+    let plain = fixture.run(&["fix", "--yes"]);
+    assert_eq!(plain.code, Some(1), "{}", plain.combined());
+    plain.says("safix keygen --kind age --classic");
+    plain.says("SOPS format");
     assert_eq!(
         std::fs::read(fixture.repo.join(&file)).unwrap(),
         before,

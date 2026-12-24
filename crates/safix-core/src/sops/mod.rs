@@ -294,17 +294,21 @@ impl Sops {
     /// discover — the disposable rendering names the scratch rules
     /// there instead of relying on that upward search.
     ///
+    /// The child is offered `attempt`'s identities alone, so a caller tries a
+    /// run's identity kinds one after another in its order.
+    ///
     /// # Errors
     ///
     /// Refuses unrecognized ciphertext extensions before starting SOPS.
-    pub fn update_keys_command(
+    pub(crate) fn update_keys_command(
         &self,
         root: &Path,
         relative: &str,
         assume_yes: bool,
         config: Option<&Path>,
+        attempt: &crate::offer::Attempt,
     ) -> Result<Command> {
-        let mut command = self.command()?;
+        let mut command = self.command_offering(attempt);
         if let Some(config) = config {
             command.arg("--config").arg(config);
         }
@@ -324,19 +328,21 @@ impl Sops {
     ///
     /// What follows a re-wrap that took a recipient out: `updatekeys` keeps the
     /// data key, which whoever left can still unwrap from an earlier commit.
-    /// Handed back unrun and resolved against `root` and `config` for the
-    /// reasons [`Self::update_keys_command`] gives.
+    /// Handed back unrun, resolved against `root` and `config` and offered
+    /// `attempt`'s identities alone for the reasons
+    /// [`Self::update_keys_command`] gives.
     ///
     /// # Errors
     ///
     /// Refuses unrecognized ciphertext extensions before starting SOPS.
-    pub fn rotate_command(
+    pub(crate) fn rotate_command(
         &self,
         root: &Path,
         relative: &str,
         config: Option<&Path>,
+        attempt: &crate::offer::Attempt,
     ) -> Result<Command> {
-        let mut command = self.command()?;
+        let mut command = self.command_offering(attempt);
         if let Some(config) = config {
             command.arg("--config").arg(config);
         }
@@ -353,18 +359,6 @@ impl Sops {
         Ok(command)
     }
 
-    /// A sops child that may decrypt, offered every identity kind the run's
-    /// order names at once; see [`crate::offer::combined`].
-    ///
-    /// # Errors
-    ///
-    /// What reading the run's identities refuses with.
-    pub(crate) fn command(&self) -> Result<Command> {
-        let identities = crate::ciphertext::Identities::from_environment()?;
-        let offer = crate::offer::combined(&identities)?;
-        Ok(self.command_for(Some(&offer), &identities))
-    }
-
     /// A sops child offered `attempt`'s identities, or with none only the
     /// keyring an encryption to `pgp:` recipients reads public keys from.
     fn command_for(
@@ -372,6 +366,27 @@ impl Sops {
         attempt: Option<&crate::offer::Attempt>,
         identities: &crate::ciphertext::Identities,
     ) -> Command {
+        if let Some(attempt) = attempt {
+            return self.command_offering(attempt);
+        }
+        let mut command = self.bare_command();
+        crate::offer::withhold_from_sops(&mut command, identities.inherit_environment);
+        if let Some(home) = &identities.gnupg_home {
+            command.env("GNUPGHOME", home);
+        }
+        command
+    }
+
+    /// A sops child offered exactly `attempt`'s identities.
+    fn command_offering(&self, attempt: &crate::offer::Attempt) -> Command {
+        let mut command = self.bare_command();
+        attempt.apply_to_sops(&mut command);
+        command
+    }
+
+    /// A sops child with the managed GPG program and no vault server, before
+    /// any identity is offered or withheld.
+    fn bare_command(&self) -> Command {
         let mut command = Command::new(&self.program);
         crate::identity::configure_pinentry(&mut command);
         if std::env::var_os("SOPS_GPG_EXEC").is_none_or(|value| value.is_empty())
@@ -380,14 +395,6 @@ impl Sops {
             command.env("SOPS_GPG_EXEC", program);
         }
         crate::ciphertext::deny_vault_servers_by_default(&mut command);
-        if let Some(attempt) = attempt {
-            attempt.apply_to_sops(&mut command);
-        } else {
-            crate::offer::withhold_from_sops(&mut command, identities.inherit_environment);
-            if let Some(home) = &identities.gnupg_home {
-                command.env("GNUPGHOME", home);
-            }
-        }
         command
     }
 
