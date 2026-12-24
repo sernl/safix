@@ -60,9 +60,9 @@ A person's identity is hybrid by default: `safix keygen`, `safix keygen --kind a
 An identity minted before this default is untouched and keeps working; [Moving to a hybrid identity](../guides/identity-backup.md#moving-to-a-hybrid-identity) replaces one.
 
 Three kinds of recipient stay classic, because nothing hybrid exists to derive them from.
-A machine declared by its SSH host key has a recipient derived from that key; one that mints its own with `safix.identity.generateKey` has the kind `generateKeyKind` names, hybrid by default.
+The recipient of a machine declared by its SSH host key is derived from that key by `ssh-to-age`; a machine that mints its own identity with `safix.identity.generateKey` has the kind `generateKeyKind` names, hybrid by default.
 An SSH recipient is an SSH public key, which age wraps to with X25519 or RSA.
-A hardware key's recipient, such as `age1yubikey1…`, is what the key's own plugin implements.
+A hardware key's recipient, such as `age1yubikey1…`, is what the key's own plugin implements, except a tagged one beginning `age1tagpq1`, which is hybrid.
 
 A sops file may name hybrid and classic recipients together, because sops wraps the data key to each recipient separately.
 Such a file is only as resistant to a quantum adversary as its classic recipients, so a file shared between a hybrid person and a machine is protected against a quantum adversary only as far as the machine's classic recipient is.

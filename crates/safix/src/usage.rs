@@ -1260,8 +1260,8 @@ them are committed in one commit; any failure puts every file back. No journal
 is written and there is nothing to abandon. An entry already holding the same
 value is reported and left; one holding a different value is refused.
 
-A passphrase-protected ageKeyFile is opened once by age, which asks on the
-terminal; the unlocked identity is held in memory-backed staging for the run.
+The passphrase of an encrypted ageKeyFile is asked for once, on the terminal;
+the unlocked identity stays in memory for the run and is written to no file.
 
 \u{2500}\u{2500} generating a plan \u{2500}\u{2500}
 migrate plan reads agenix's rules file and the hosts' age.secrets, the
