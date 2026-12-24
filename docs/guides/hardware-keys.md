@@ -107,6 +107,96 @@ See [Unattended hosts](unattended-hosts.md) for the other half of that split, an
 A machine's own key is `safix upload`, which writes an operator-held private half to a pre-seed tree or to the host itself before its first activation.
 That is covered in [Unattended hosts](unattended-hosts.md).
 
+## Other age plugins
+
+A key held by any other age plugin is enrolled with `safix enroll <user> --plugin <name>`, once the plugin is declared.
+The plugin's own tool makes the identity; safix appends its identity line to the identity file `safix keygen` uses, adds its recipient to the person's `recoveryRecipients`, re-wraps, commits, runs clan and the hook, and proves the key by opening one of the person's files with that identity line alone.
+Nothing in this path needs a terminal of safix's own: a plugin that asks for a touch or a PIN asks on yours.
+
+Declare each plugin a repository encrypts to, by the name its recipients carry (`age1<name>1…`), and whether decrypting with it needs a person present:
+
+```nix
+flake.safix.agePlugins = {
+  tpm = {
+    interactive = false;
+    generate = [ "--generate" "--tpm-recipient" ];
+  };
+  fido2-hmac.generate = [ "-g" ];
+  se.generate = [ "--generate" ];
+};
+```
+
+or, in `safix.toml`:
+
+```toml
+[age_plugins.tpm]
+interactive = false
+generate = ["--generate", "--tpm-recipient"]
+
+[age_plugins.fido2-hmac]
+generate = ["-g"]
+```
+
+`interactive` defaults to true, and an interactive plugin's recipient is refused as anyone's primary recipient with `safix::hardware_recipient`, as the card's is.
+A recipient of a plugin that is not declared is refused wherever it appears with `safix::recipient_kind_undeclared`, because encrypting to it runs `age-plugin-<name>` from `PATH` on every write.
+`generate` is the argument vector the plugin prints a new identity for on standard output; safix reads that output and prints it nowhere.
+Without one, pass `--identity <file>` for an identity file the plugin wrote, or `--recipient <age1…>` for a key whose plugin decrypts with its default identity (`age -d -j <name>`).
+The recovery anchor is `<name>-<first eight characters of the recipient's data>` unless `--anchor <name>` names another.
+An identity line is the plugin's handle to a key that stays in the device; it is written only to the identity file, and printed only in the commands an enrollment whose proof did not pass gives for repeating the proof.
+
+The plugin has to be on the `PATH` of every command that writes to an audience holding its recipient.
+`packages.safix.withAgePlugins [ pkgs.age-plugin-tpm ]` is the packaged command with the plugins you name appended to its `PATH`.
+
+### TPM (age-plugin-tpm)
+
+```sh
+safix enroll alice --plugin tpm
+```
+
+A TPM key without a PIN decrypts with nobody present, so it is the one plugin kind that may be a machine's or a person's primary recipient once declared `interactive = false`.
+Declare `--tpm-recipient` in its generator: it gives an `age1tpm1` recipient, which age-plugin-tpm 1.0.1 opens.
+Without it the plugin gives an `age1tag1` tagged recipient, which safix refuses to enroll with `safix::tag_recipient_plugin_unsupported`, because safix writes tagged recipients only in the `p256tagv2` form and no released age-plugin-tpm opens that form.
+
+Observed: the integration suite runs this command end to end against age-plugin-tpm 1.0.1's own software TPM (`_AGE_TPM_SIMULATOR=1`), re-wraps with sops and opens the file with the appended identity line alone, and drives the tagged refusal the same way.
+Not observed: a hardware TPM, its lockout behaviour, or a TPM key with a PIN.
+
+### FIDO2 (age-plugin-fido2-hmac)
+
+```sh
+safix enroll alice --plugin fido2-hmac
+```
+
+age-plugin-fido2-hmac 0.5.0 prints either an identity line or, for a credential the key finds by itself, a line saying to decrypt with `age -d -j fido2-hmac` and no identity file.
+safix enrolls the first as it stands and the second as the plugin's default identity, the identity line age itself builds for `-j fido2-hmac`.
+A FIDO2 key needs a touch for every file, so it stays a recovery recipient.
+
+Observed: the integration suite drives both forms through a stand-in plugin that speaks the age plugin protocol with no device behind it, against real sops; that real sops encrypts and decrypts through it is what holds the stand-in to the protocol.
+Not observed: age-plugin-fido2-hmac itself, or any FIDO2 key.
+
+### Secure Enclave (age-plugin-se)
+
+```sh
+safix enroll alice --plugin se
+```
+
+age-plugin-se gives an `age1se1` recipient, and can give an `age1tag1` tagged one; safix enrolls a tagged one only when `age-plugin-se --version` reports 0.3.0 or later, the first release that opens `p256tagv2`.
+A Secure Enclave key needs Touch ID or a passcode, so it stays a recovery recipient.
+
+Not observed: nothing in this repository runs age-plugin-se or a Secure Enclave, which needs Apple hardware.
+
+### Tagged recipients and which age writes them
+
+A tagged recipient (`age1tag1`, `age1tagpq1`) is a P-256 key a device holds, written by age itself rather than by a plugin.
+age before 1.4.0 writes it as a `p256tag` stanza, whose tag is derived from a four-byte hash of the recipient; upstream's own comment on `Recipient.Tag` in `tag/tag.go` (age at 27282b6) says this "allows linking files encrypted to the same recipient".
+The tags differ from file to file, so linking takes a search over the four-byte hashes rather than a comparison, and the search is small enough to run.
+age 1.4.0 writes `p256tagv2`, whose tag is derived from the whole hash and does not link files.
+
+So safix writes a raw age file to a tagged recipient only with age 1.4.0 or later (`safix::tag_recipient_needs_age` otherwise), and a SOPS file only with a sops that parses tagged recipients itself, a release after 3.13.3 (`safix::tag_recipient_needs_sops` otherwise).
+sops 3.13.3 reaches a tagged recipient only through whichever `age-plugin-tag` is on `PATH`, and writes the form that plugin's age release writes.
+A tagged recipient is never anyone's primary recipient.
+
+Observed: the integration suite writes a raw age file to a tagged recipient under age 1.4.0 and opens it with `age -d -j tagtest`, finds the refusal under age 1.3.2, finds the sops refusal under sops 3.13.3, and finds it lifted by a stand-in sops reporting 3.14.0.
+
 ## What is refused, and why
 
 No OTP slot is written under any flag.
