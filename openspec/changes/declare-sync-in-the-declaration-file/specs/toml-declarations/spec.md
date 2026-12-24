@@ -3,6 +3,7 @@
 ### Requirement: A declaration file declares store targets and mirrors
 
 `safix.toml` SHALL accept `[keepassxc]`, `[pass]`, `[bitwarden]` and `[onepassword]` with `[<target>.mappings.<id>]`, and `[mirrors.<name>]`, with the fields of `flake.safix.<target>` and `flake.safix.mirrors` in snake case, except a mirror's `group`.
+It SHALL accept a table under the word of every other registered store target, with that target's settings and mappings, the far side under the same word, and a leg of that word in `[mirrors.<name>]`.
 Both resolvers SHALL project them into the same records the runtime reads, with every mirror expanded.
 A mapping or an expansion a target's rules refuse SHALL be refused with `safix::declaration_invalid` when the file is resolved.
 
@@ -10,6 +11,11 @@ A mapping or an expansion a target's rules refuse SHALL be refused with `safix::
 
 - **WHEN** a `safix.toml` declares `[pass]` with one mapping and a mirror selecting `deploy*` for alice, and `safix sync pass` runs with no `nix` program
 - **THEN** the mapped entry and the selected entry are written to pass, the entry the glob leaves out is not, and no `nix` program is invoked
+
+#### Scenario: An entry in the keyring and in pass
+
+- **WHEN** a `safix.toml` maps one entry to `[secret-service]` and to `[pass]`, a mirror has a leg on each, and `safix sync` runs with no `nix` program
+- **THEN** one run writes the entry and the mirrored entries to both stores, and the next run reports them unchanged
 
 #### Scenario: Two mappings at one address
 

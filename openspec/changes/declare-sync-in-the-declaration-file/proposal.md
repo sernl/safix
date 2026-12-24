@@ -6,6 +6,7 @@ The tables were left out of the first version of the declaration file as a matte
 ## What changes
 
 - `safix.toml` accepts `[keepassxc]`, `[pass]`, `[bitwarden]`, `[onepassword]` with their mappings, and `[mirrors]`, with the fields of `flake.safix.<target>` in snake case.
+- Every target the registration of store targets names gets a table under its word, its mappings' far side under the same word, and a mirror leg, from that one registration on each side; a target registered without its declaration-file half does not compile.
 - Both resolvers project them into the same records, with mirrors expanded, and the agreement check holds them equal.
 - A mapping or expansion a target's rules refuse is refused at resolution with `safix::declaration_invalid` by both resolvers, because no flake check reads a declaration file under the built-in resolver; with a declaration file in a flake, the nix resolver refuses a nix-declared mapping those rules report as well.
 - `[bridge]` stays refused, now with its own reason: the clan bridge reads a clan flake, which only a nix evaluation can open.

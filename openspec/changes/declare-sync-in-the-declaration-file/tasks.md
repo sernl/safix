@@ -8,6 +8,7 @@
 
 - [x] 2.1 Project the tables into the records the runtime reads, with mirrors expanded, in the Rust resolver.
 - [x] 2.2 Refuse what a target's rules report, in both resolvers, at resolution.
+- [x] 2.3 Read and project every registered target from its registration, under `stores`, in both resolvers.
 
 ## 3. Verification
 
@@ -15,6 +16,7 @@
 - [x] 3.2 Refusal fixtures for each target rule and each mirror refusal, and the bridge fixture replacing the keepassxc one.
 - [x] 3.3 A run under the built-in resolver converges a file's mapping and mirror into pass.
 - [x] 3.4 The editor schema and its parser-level test name the new tables.
+- [x] 3.5 Hold the editor schema to every target's registration, and converge one entry with a registered target and pass in one run without nix.
 
 ## 4. Documentation
 
