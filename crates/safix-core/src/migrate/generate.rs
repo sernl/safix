@@ -591,6 +591,14 @@ fn nix_instantiate() -> Command {
     )
 }
 
+/// A path given relative to the working directory, as nix reads only an
+/// absolute one: `import` refuses a relative string, and a flake reference
+/// that is not absolute names a registry entry.
+fn absolute(path: &Path) -> Result<PathBuf> {
+    std::path::absolute(path)
+        .map_err(|cause| refused(format!("cannot resolve {}: {cause}", path.display())))
+}
+
 /// The root a file's evaluation may read under: its repository, or its
 /// directory outside one.
 fn evaluation_root(file: &Path) -> PathBuf {
@@ -608,6 +616,7 @@ fn evaluation_root(file: &Path) -> PathBuf {
 
 /// agenix's rules file, evaluated with `restrict-eval` under its repository.
 fn read_rules(rules: &Path) -> Result<BTreeMap<String, RuleView>> {
+    let rules = &absolute(rules)?;
     let mut command = nix_instantiate();
     command
         .arg("--eval")
@@ -646,7 +655,7 @@ fn read_hosts(hosts: &Hosts, nix: &Nix) -> Result<BTreeMap<String, HostView>> {
                 .arg("--json")
                 .arg("--argstr")
                 .arg("file")
-                .arg(file)
+                .arg(absolute(file)?)
                 .arg("--expr")
                 .arg(format!(
                     "{{ file }}: {{ nixos = ({PROJECTION}) (import file); darwin = {{ }}; }}"
@@ -655,7 +664,7 @@ fn read_hosts(hosts: &Hosts, nix: &Nix) -> Result<BTreeMap<String, HostView>> {
         }
         Hosts::Flake(directory) => {
             let mut command = Command::new(nix.program());
-            let mut target = directory.as_os_str().to_owned();
+            let mut target = absolute(directory)?.into_os_string();
             target.push("#.");
             command.arg("eval").arg("--json").arg(target).arg("--apply").arg(format!(
                 "outputs: let project = ({PROJECTION}); in {{ nixos = project (outputs.nixosConfigurations or {{ }}); darwin = project (outputs.darwinConfigurations or {{ }}); }}"
@@ -687,21 +696,36 @@ fn local_file(evaluated: &str, hosts: Option<&Hosts>) -> PathBuf {
     let Some(Hosts::Flake(directory)) = hosts else {
         return path;
     };
-    let Some(rest) = evaluated
-        .strip_prefix("/nix/store/")
-        .and_then(|rest| rest.split_once('/'))
-        .map(|(_, rest)| rest)
-    else {
+    let Some(rest) = within_store_object(&path) else {
+        return path;
+    };
+    let Ok(directory) = std::path::absolute(directory) else {
         return path;
     };
     let root = evaluation_root(&directory.join("flake.nix"));
     for base in [root.as_path(), directory.as_path()] {
-        let candidate = base.join(rest);
+        let candidate = base.join(&rest);
         if fs::read(&candidate).ok().is_some_and(|local| fs::read(&path).ok() == Some(local)) {
             return candidate;
         }
     }
     path
+}
+
+/// The part of a path below the store object it is in, whatever the store
+/// directory: the components after the first one shaped as a store object's
+/// name, 32 characters of nix's base-32 alphabet, a hyphen and a name.
+fn within_store_object(path: &Path) -> Option<PathBuf> {
+    const NIX_BASE32: &[u8] = b"0123456789abcdfghijklmnpqrsvwxyz";
+    let mut components = path.components();
+    for component in components.by_ref() {
+        let name = component.as_os_str().as_encoded_bytes();
+        if name.len() > 33 && name[32] == b'-' && name[..32].iter().all(|byte| NIX_BASE32.contains(byte)) {
+            let rest = components.as_path();
+            return (!rest.as_os_str().is_empty()).then(|| rest.to_owned());
+        }
+    }
+    None
 }
 
 /// The public key of a master identity, from what it says of itself.
@@ -760,6 +784,8 @@ struct Placement {
     restart_units: Vec<String>,
     reload_units: Vec<String>,
     needed_for_users: bool,
+    /// agenix's `symlink = false`: the value is installed as a regular file.
+    copy: bool,
 }
 
 /// A safix generator an agenix-rekey built-in maps to.
@@ -768,6 +794,7 @@ struct Generator {
     kind: &'static str,
     options: Vec<(&'static str, Value)>,
     runtime_inputs: Vec<&'static str>,
+    tags: Vec<String>,
 }
 
 /// One secret of the source tool, as it will become one entry.
@@ -797,14 +824,8 @@ fn rekey_generator(generator: &GeneratorView, name: &str) -> (Option<Generator>,
     let mut notes = Vec::new();
     if !generator.dependencies.is_empty() {
         notes.push(format!(
-            "agenix-rekey generator dependencies ({}) are not carried; a typed safix generator reads none",
+            "agenix-rekey generator dependencies ({}) are not carried: agenix-rekey's built-in generators read none, and a typed safix generator takes none",
             generator.dependencies.join(", ")
-        ));
-    }
-    if !generator.tags.is_empty() {
-        notes.push(format!(
-            "agenix-rekey generator tags ({}) are not carried; safix selects by person and name",
-            generator.tags.join(", ")
         ));
     }
     let mapped = match generator.script.as_deref() {
@@ -812,16 +833,19 @@ fn rekey_generator(generator: &GeneratorView, name: &str) -> (Option<Generator>,
             kind: "password",
             options: vec![("length", json!(48)), ("charset", json!("alphanumeric"))],
             runtime_inputs: Vec::new(),
+            tags: Vec::new(),
         }),
         Some("base64") => Some(Generator {
             kind: "base64",
             options: vec![("bytes", json!(32))],
             runtime_inputs: Vec::new(),
+            tags: Vec::new(),
         }),
         Some("hex") => Some(Generator {
             kind: "hex",
             options: vec![("bytes", json!(24))],
             runtime_inputs: Vec::new(),
+            tags: Vec::new(),
         }),
         Some("passphrase") => {
             notes.push(
@@ -832,12 +856,14 @@ fn rekey_generator(generator: &GeneratorView, name: &str) -> (Option<Generator>,
                 kind: "passphrase",
                 options: vec![("words", json!(6)), ("separator", json!(" "))],
                 runtime_inputs: Vec::new(),
+            tags: Vec::new(),
             })
         }
         Some("dhparams") => Some(Generator {
             kind: "command",
             options: vec![("command", json!("openssl dhparam 4096"))],
             runtime_inputs: vec!["openssl"],
+            tags: Vec::new(),
         }),
         Some("ssh-ed25519") => {
             notes.push(format!(
@@ -847,6 +873,7 @@ fn rekey_generator(generator: &GeneratorView, name: &str) -> (Option<Generator>,
                 kind: "ssh_private_key",
                 options: vec![("algorithm", json!("ed25519"))],
                 runtime_inputs: Vec::new(),
+            tags: Vec::new(),
             })
         }
         Some(other) => {
@@ -863,7 +890,35 @@ fn rekey_generator(generator: &GeneratorView, name: &str) -> (Option<Generator>,
             None
         }
     };
+    let mapped = mapped.map(|mapped| Generator {
+        tags: generator.tags.clone(),
+        ..mapped
+    });
     (mapped, notes)
+}
+
+/// `delivery = "copy"`, the safix option a regular-file installation is
+/// declared with. The option is added in the same release as this generator,
+/// on its own branch; this function and its two callers in
+/// [`nix_declarations`] and [`toml_declarations`] are what depend on it.
+const fn copy_delivery(nix: bool) -> &'static str {
+    if nix { "delivery = \"copy\";" } else { "delivery = \"copy\"" }
+}
+
+/// A generator's `tags`, as the safix option a tag-selected run reads them
+/// from: `generator.tags` in Nix and `generate.tags` in `safix.toml`. The
+/// option is added in the same release as this generator, on its own branch;
+/// this function and its two callers are what depend on it.
+fn generator_tags(tags: &[String], quote: fn(&str) -> String, nix: bool) -> Option<String> {
+    if tags.is_empty() {
+        return None;
+    }
+    let listed: Vec<String> = tags.iter().map(|tag| quote(tag)).collect();
+    Some(if nix {
+        format!("tags = [ {} ];", listed.join(" "))
+    } else {
+        format!("tags = [{}]", listed.join(", "))
+    })
 }
 
 /// Gather every secret, its keys and its placement, from the source tool's
@@ -877,19 +932,14 @@ struct Gathered {
     source_identities: Vec<PathBuf>,
 }
 
-fn age_placement(secret: &AgeSecretView, default_dir: Option<&str>, item_notes: &mut Vec<String>) -> Placement {
+fn age_placement(secret: &AgeSecretView, default_dir: Option<&str>) -> Placement {
     let default_path = default_dir.map(|dir| format!("{dir}/{}", secret.name));
-    if !secret.symlink {
-        item_notes.push(
-            "symlink = false is not carried: safix links an explicit path into its generation"
-                .to_owned(),
-        );
-    }
     Placement {
         path: (Some(&secret.path) != default_path.as_ref()).then(|| secret.path.clone()),
         mode: (secret.mode != "0400").then(|| secret.mode.clone()),
         owner: (!matches!(secret.owner.as_str(), "0" | "root")).then(|| secret.owner.clone()),
         group: (!matches!(secret.group.as_str(), "0" | "root")).then(|| secret.group.clone()),
+        copy: !secret.symlink,
         ..Placement::default()
     }
 }
@@ -944,7 +994,7 @@ fn gather_agenix(
             if rule.armor {
                 item_notes.push("armor = true is not carried: safix writes binary raw age".to_owned());
             }
-            let placement = age_placement(secret, agenix.secrets_dir.as_deref(), &mut item_notes);
+            let placement = age_placement(secret, agenix.secrets_dir.as_deref());
             items.push(Item {
                 label: relative.clone(),
                 name: attribute.clone(),
@@ -1107,7 +1157,7 @@ fn gather_rekey(
                 ))
             })?;
             let mut item_notes = Vec::new();
-            let placement = age_placement(secret, agenix.secrets_dir.as_deref(), &mut item_notes);
+            let placement = age_placement(secret, agenix.secrets_dir.as_deref());
             let (generator, generator_notes) = secret
                 .generator
                 .as_ref()
@@ -1310,6 +1360,7 @@ fn gather_sops(
                 restart_units: secret.restart_units.clone(),
                 reload_units: secret.reload_units.clone(),
                 needed_for_users: secret.needed_for_users,
+                copy: false,
             };
             let entry = items.entry(identity).or_insert_with(|| Item {
                 label: label.clone(),
@@ -1668,6 +1719,9 @@ fn nix_declarations(tool: Tool, entries: &[Entry], subjects: &Subjects) -> Strin
                     if placement.needed_for_users {
                         let _ = writeln!(text, "      neededForUsers = true;");
                     }
+                    if placement.copy {
+                        let _ = writeln!(text, "      {}", copy_delivery(true));
+                    }
                     if let Some(generator) = &entry.item.generator {
                         let _ = writeln!(text, "      generator = {{");
                         let _ = writeln!(text, "        type = {};", nix_quote(generator.kind));
@@ -1678,6 +1732,9 @@ fn nix_declarations(tool: Tool, entries: &[Entry], subjects: &Subjects) -> Strin
                             let listed: Vec<String> =
                                 generator.runtime_inputs.iter().map(|input| nix_quote(input)).collect();
                             let _ = writeln!(text, "        runtimeInputs = [ {} ];", listed.join(" "));
+                        }
+                        if let Some(tags) = generator_tags(&generator.tags, nix_quote, true) {
+                            let _ = writeln!(text, "        {tags}");
                         }
                         let _ = writeln!(text, "      }};");
                     }
@@ -1830,6 +1887,9 @@ fn toml_declarations(
         if placement.needed_for_users {
             fields.push("needed_for_users = true".to_owned());
         }
+        if placement.copy {
+            fields.push(copy_delivery(false).to_owned());
+        }
         if let Some(generator) = &entry.item.generator {
             fields.push(format!("type = {}", toml_quote(generator.kind)));
             let mut options: Vec<String> = generator
@@ -1842,6 +1902,7 @@ fn toml_declarations(
                     generator.runtime_inputs.iter().map(|input| toml_quote(input)).collect();
                 options.push(format!("runtime_inputs = [{}]", listed.join(", ")));
             }
+            options.extend(generator_tags(&generator.tags, toml_quote, false));
             fields.push(if options.is_empty() {
                 "generate = true".to_owned()
             } else {
