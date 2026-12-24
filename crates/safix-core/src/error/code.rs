@@ -302,6 +302,14 @@ refusal_codes! {
     SyncGroupIncomplete => "safix::sync_group_incomplete",
     SyncGroupPullRefused => "safix::sync_group_pull_refused",
     StoreDeclarationUnreadable => "safix::store_declaration_unreadable",
+    ManagerUnavailable => "safix::manager_unavailable",
+    ManagerSignedOut => "safix::manager_signed_out",
+    ManagerRefreshFailed => "safix::manager_refresh_failed",
+    ManagerItemAmbiguous => "safix::manager_item_ambiguous",
+    ManagerItemAbsent => "safix::manager_item_absent",
+    ManagerChangeRefused => "safix::manager_change_refused",
+    ManagerCommandFailed => "safix::manager_command_failed",
+    ManagerModeRefused => "safix::manager_mode_refused",
 }
 
 /// The namespace shared by every refusal code.

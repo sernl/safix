@@ -301,6 +301,21 @@ No message quotes a `default`: a refusal names the file, the table and the key.
 | `safix::onepassword_item_empty` | A pulling mapping's item exists and holds no value | Give the item its value, and the next run converges safix onto it; or declare the mapping the other way round |
 | `safix::onepassword_vault_absent` | This session cannot see a vault by the declared name | Grant the session that vault or name one it already has; a service account cannot reach a built-in vault at all |
 
+## LastPass, Proton Pass, Dashlane and Bitwarden Secrets Manager
+
+These targets share one set of codes; each refusal names the store, and a remedy names that store's own command.
+
+| Code | What it means | Remedy |
+| --- | --- | --- |
+| `safix::manager_unavailable` | The store's own command could not be run | Install it, or point safix at the one you have with the variable the message names: `SAFIX_LPASS`, `SAFIX_PROTON_PASS`, `SAFIX_DCLI` or `SAFIX_BWS` |
+| `safix::manager_signed_out` | The store would not answer for a session, or a Dashlane vault is locked | Run the command the message names, such as `lpass login`, `pass-cli login`, `dcli sync` or `export BWS_ACCESS_TOKEN=...`; safix never signs in, and refuses before decrypting anything of its own |
+| `safix::manager_refresh_failed` | The store could not refresh its local copy | Its own message is carried; every mapping is refused rather than compared against a copy that may predate another device's change |
+| `safix::manager_item_ambiguous` | One declared address matches more than one item, or matches one under another name | Rename one of the items so the address names exactly one |
+| `safix::manager_item_absent` | A pulling mapping's store holds no item at its address, or one with no value | Create the item or give it its value, and the next run converges safix onto it; or declare the mapping the other way round |
+| `safix::manager_change_refused` | The store has no private way to change an item that already exists | Change the item in the store's own app, as the message says; for Proton Pass, removing it there lets the next run create it |
+| `safix::manager_mode_refused` | A mapping's mode would write a store safix only reads, or needs a change the store cannot make privately | Declare the mode the message names as possible, such as `dashlane-to-safix`; under a 1Password Connect server, only `1password-to-safix` |
+| `safix::manager_command_failed` | The store's command refused over one item | It prints the arguments it ran, which carry no value, and the command's own output |
+
 ## One entry across stores
 
 | Code | What it means | Remedy |

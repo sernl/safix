@@ -1768,3 +1768,131 @@ pub(super) fn store_declaration_unreadable(
         the flake input and the binary together."
     )
 }
+
+/// A password manager's own command could not be run at all.
+pub(super) fn manager_unavailable(
+    store: &str,
+    target: &str,
+    program: &str,
+    variable: &str,
+) -> String {
+    format!(
+        "could not run {program}, so no {target} mapping was judged and nothing was\n\
+        written on either side.\n\
+        \n\
+        safix reaches {store} through the command the operator already signed in\n\
+        with; it speaks no protocol of its own. Install it, or point safix at the one\n\
+        you have:\n\
+        \n\
+        \x20   {variable}=/path/to/{program} safix sync {target}"
+    )
+}
+
+/// Nobody is signed in to a password manager.
+pub(super) fn manager_signed_out(store: &str, remedy: &str, output: &str) -> String {
+    format!(
+        "{store} says nobody is signed in, so no side of any mapping was read and\n\
+        nothing was written.\n\
+        \n\
+        Signing in is yours rather than safix's: safix never signs in, never asks for\n\
+        a master password and never holds a session. Sign in yourself, then run sync\n\
+        again:\n\
+        \n\
+        \x20   {remedy}\n\
+        \n\
+        The command said:\n\
+        \n\
+        {output}"
+    )
+}
+
+/// A password manager could not refresh its local copy.
+pub(super) fn manager_refresh_failed(store: &str, remedy: &str, output: &str) -> String {
+    format!(
+        "{store} could not bring its local copy up to date, so no side of any mapping\n\
+        was read and nothing was written: a comparison against a stale copy would\n\
+        report agreement the service no longer holds, and a write against it could\n\
+        overwrite a change made elsewhere.\n\
+        \n\
+        Repair the session, then run sync again:\n\
+        \n\
+        \x20   {remedy}\n\
+        \n\
+        The command said:\n\
+        \n\
+        {output}"
+    )
+}
+
+/// An address names more than one item.
+pub(super) fn manager_item_ambiguous(store: &str, address: &str, why: &str) -> String {
+    format!(
+        "the {store} address '{address}' does not name exactly one item: {why}.\n\
+        That mapping is refused and nothing was written for it; safix never picks one\n\
+        of several items. Rename the items in {store} so the address names one, or\n\
+        declare the address of the one that is meant."
+    )
+}
+
+/// A pulling mapping's store holds nothing at its address.
+pub(super) fn manager_item_absent(
+    store: &str,
+    target: &str,
+    mapping: &str,
+    address: &str,
+    mode: &str,
+    empty: bool,
+) -> String {
+    let found = if empty {
+        format!("the item '{address}' holds no value")
+    } else {
+        format!("{store} holds no item at '{address}'")
+    };
+    format!(
+        "the mapping '{mapping}' is {mode}, so {store} is where its value comes from,\n\
+        and {found}. Nothing was written.\n\
+        \n\
+        Give the item its value in {store}, and the next run converges safix onto it.\n\
+        If safix is the producer after all, the mapping is declared the wrong way\n\
+        round: mode = \"safix-to-{target}\" makes {store} follow safix."
+    )
+}
+
+/// A write a store cannot make without deleting, or without exposing the value.
+pub(super) fn manager_change_refused(store: &str, address: &str, why: &str, instead: &str) -> String {
+    format!(
+        "safix did not write '{address}' in {store}: {why}. Nothing was written and\n\
+        nothing was deleted.\n\
+        \n\
+        {instead}"
+    )
+}
+
+/// A password manager's command refused over one address.
+pub(super) fn manager_command_failed(
+    store: &str,
+    address: &str,
+    arguments: &str,
+    output: &str,
+) -> String {
+    format!(
+        "the {store} command refused over '{address}'. That mapping is refused and the\n\
+        rest of the run went on.\n\
+        \n\
+        It was run as (no value travels an argument vector):\n\
+        \n\
+        \x20   {arguments}\n\
+        \n\
+        It said:\n\
+        \n\
+        {output}"
+    )
+}
+
+/// A mapping declares a mode its store has no safe channel for.
+pub(super) fn manager_mode_refused(store: &str, mapping: &str, mode: &str, why: &str) -> String {
+    format!(
+        "the mapping '{mapping}' is {mode}, and {store} cannot carry that mode: {why}.\n\
+        No mapping was read and nothing was written. Declare a mode {store} can carry."
+    )
+}

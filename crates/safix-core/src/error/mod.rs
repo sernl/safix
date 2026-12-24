@@ -2748,6 +2748,115 @@ pub enum Error {
         /// What the deserializer objected to.
         cause: String,
     },
+
+    /// A password manager's own command could not be run at all.
+    #[error("{}", prose::manager_unavailable(store, target, program, variable))]
+    ManagerUnavailable {
+        /// The store's name, as its vendor spells it.
+        store: &'static str,
+        /// The target word `sync` and `audit` name it by.
+        target: &'static str,
+        /// The program that was reached for.
+        program: String,
+        /// The variable that points safix at another program.
+        variable: &'static str,
+        /// The underlying failure.
+        #[source]
+        cause: io::Error,
+    },
+
+    /// A password manager's own command says nobody is signed in, so no side of
+    /// any mapping was read.
+    #[error("{}", prose::manager_signed_out(store, remedy, output))]
+    ManagerSignedOut {
+        /// The store's name, as its vendor spells it.
+        store: &'static str,
+        /// The command the operator runs to sign in, as its vendor documents it.
+        remedy: String,
+        /// The command's own words, verbatim.
+        output: String,
+    },
+
+    /// A password manager's local copy could not be brought up to date with
+    /// its service, so no side of any mapping was read.
+    #[error("{}", prose::manager_refresh_failed(store, remedy, output))]
+    ManagerRefreshFailed {
+        /// The store's name, as its vendor spells it.
+        store: &'static str,
+        /// What the operator runs to repair the session.
+        remedy: String,
+        /// The command's own words, verbatim.
+        output: String,
+    },
+
+    /// A mapping's address names more than one item, or an item other than
+    /// the one declared.
+    #[error("{}", prose::manager_item_ambiguous(store, address, why))]
+    ManagerItemAmbiguous {
+        /// The store's name, as its vendor spells it.
+        store: &'static str,
+        /// The address as the mapping declares it.
+        address: String,
+        /// What the store answered instead of one item.
+        why: String,
+    },
+
+    /// A pulling mapping's store holds nothing to pull at its address.
+    #[error("{}", prose::manager_item_absent(store, target, mapping, address, mode, *empty))]
+    ManagerItemAbsent {
+        /// The store's name, as its vendor spells it.
+        store: &'static str,
+        /// The target word, for the remedy's mode.
+        target: &'static str,
+        /// The mapping being converged.
+        mapping: String,
+        /// The address the store holds nothing at.
+        address: String,
+        /// The mapping's mode, which is what makes the store the source.
+        mode: &'static str,
+        /// Whether an item is there and holds no value, rather than no item.
+        empty: bool,
+    },
+
+    /// A write a store can only make by deleting something, or cannot make at
+    /// all through a channel that keeps the value private.
+    #[error("{}", prose::manager_change_refused(store, address, why, instead))]
+    ManagerChangeRefused {
+        /// The store's name, as its vendor spells it.
+        store: &'static str,
+        /// The address the write was for.
+        address: String,
+        /// Why the store's own command cannot make this write safely.
+        why: &'static str,
+        /// What the operator does instead.
+        instead: String,
+    },
+
+    /// A password manager's own command refused over one address.
+    #[error("{}", prose::manager_command_failed(store, address, arguments, output))]
+    ManagerCommandFailed {
+        /// The store's name, as its vendor spells it.
+        store: &'static str,
+        /// The address it refused over.
+        address: String,
+        /// The argument vector it was run with, which carries no value.
+        arguments: String,
+        /// Its own words, verbatim.
+        output: String,
+    },
+
+    /// A mapping declares a mode its store has no safe channel for.
+    #[error("{}", prose::manager_mode_refused(store, mapping, mode, why))]
+    ManagerModeRefused {
+        /// The store's name, as its vendor spells it.
+        store: &'static str,
+        /// The mapping.
+        mapping: String,
+        /// The mode it declares.
+        mode: String,
+        /// Why the store cannot carry it.
+        why: &'static str,
+    },
 }
 
 /// The result type this crate returns.
