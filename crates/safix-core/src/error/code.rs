@@ -118,6 +118,8 @@ refusal_codes! {
     SopsCreateFailed => "safix::sops_create_failed",
     GeneratorCycle => "safix::generator_cycle",
     NoGenerator => "safix::no_generator",
+    UnknownTag => "safix::unknown_tag",
+    IntermediaryNotDelivered => "safix::intermediary_not_delivered",
     DependencyHasNoValue => "safix::dependency_has_no_value",
     GenerateNeedsNixpkgs => "safix::generate_needs_nixpkgs",
     SandboxUnavailable => "safix::sandbox_unavailable",

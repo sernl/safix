@@ -64,6 +64,18 @@ pub struct Deliverable {
     encoding: Option<String>,
     extract: Option<ContractExtract>,
     presence: Presence,
+    /// Whether its placement is an intermediary: readable by a `composed`
+    /// value, never selected itself.
+    intermediary: bool,
+}
+
+impl Deliverable {
+    /// Whether it is an intermediary, which a `composed` value of the same
+    /// profile reads and which no selection or provider serves itself.
+    #[must_use]
+    pub fn intermediary(&self) -> bool {
+        self.intermediary
+    }
 }
 
 /// Every entry `user` can be delivered under the workspace's profile, by entry
@@ -126,6 +138,11 @@ pub fn deliverable_in(
                     .as_ref()
                     .and_then(|placement| held_placements.get(placement))
                     .is_some_and(|placement| placement.generator.is_some());
+            let intermediary = entry
+                .placement
+                .as_ref()
+                .and_then(|placement| held_placements.get(placement))
+                .is_some_and(|placement| placement.intermediary);
             specs.insert(
                 name.clone(),
                 Deliverable {
@@ -139,6 +156,7 @@ pub fn deliverable_in(
                     encoding: entry.encoding.clone(),
                     extract: entry.extract.clone(),
                     presence: entry.presence.clone(),
+                    intermediary,
                 },
             );
         }
@@ -160,6 +178,7 @@ pub fn deliverable_in(
                 encoding: None,
                 extract: None,
                 presence: Presence::default(),
+                intermediary: placement.intermediary,
             },
         );
     }
@@ -318,14 +337,29 @@ pub fn plan<'w>(workspace: &'w Workspace, user: &str, selection: &Selection) -> 
         held: held_names(),
         declarations: workspace.declared(),
     };
+    // An intermediary stays among the specs, so a `composed` value can read
+    // it, and is never selected: `--all` passes over it, and naming it is
+    // refused rather than delivered.
+    let named = |name: &String| -> Result<()> {
+        match specs.get(name) {
+            None => Err(unknown(name)),
+            Some(spec) if spec.intermediary => Err(Error::IntermediaryNotDelivered {
+                user: user.to_owned(),
+                name: name.clone(),
+            }),
+            Some(_) => Ok(()),
+        }
+    };
     let selected: Vec<String> = match selection {
-        Selection::All => specs.keys().cloned().collect(),
+        Selection::All => specs
+            .iter()
+            .filter(|(_, spec)| !spec.intermediary)
+            .map(|(name, _)| name.clone())
+            .collect(),
         Selection::Only(names) => {
             let mut chosen: Vec<String> = Vec::new();
             for name in names {
-                if !specs.contains_key(name) {
-                    return Err(unknown(name));
-                }
+                named(name)?;
                 if !chosen.contains(name) {
                     chosen.push(name.clone());
                 }
@@ -343,9 +377,7 @@ pub fn plan<'w>(workspace: &'w Workspace, user: &str, selection: &Selection) -> 
                 })?;
             let mut chosen: Vec<String> = Vec::new();
             for name in listed {
-                if !specs.contains_key(name) {
-                    return Err(unknown(name));
-                }
+                named(name)?;
                 if !chosen.contains(name) {
                     chosen.push(name.clone());
                 }

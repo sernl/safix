@@ -168,6 +168,8 @@ pub(crate) const YES: Flag = Flag::switch("--yes");
 pub(crate) const NO_PREVIEW: Flag = Flag::switch("--no-preview");
 /// `--regenerate`.
 pub(crate) const REGENERATE: Flag = Flag::switch("--regenerate");
+/// `--tag <tag>`, once per tag.
+pub(crate) const TAG: Flag = Flag::repeated("--tag", Kind::Free);
 /// `--vault-rollback`.
 pub(crate) const VAULT_ROLLBACK: Flag = Flag::switch("--vault-rollback");
 /// `--direction <value>`.
@@ -443,9 +445,13 @@ pub(crate) const LOG: Grammar = Grammar {
 /// `safix generate`.
 pub(crate) const GENERATE: Grammar = Grammar {
     name: "generate",
-    form: "generate [--regenerate] [--yes] [--allow-disk-staging] [<user>] [<name>]",
+    form: "generate [--regenerate] [--yes] [--allow-disk-staging] [<user>] [<name>] | \
+           generate --tag <tag>... [--regenerate] [--yes] [--allow-disk-staging] [<user>]",
     summary: "mint values from generators",
-    forms: &[leading(&[REGENERATE, YES, ALLOW_DISK_STAGING], USER_ENTRY)],
+    forms: &[
+        leading(&[REGENERATE, YES, ALLOW_DISK_STAGING], USER_ENTRY),
+        leading(&[TAG, REGENERATE, YES, ALLOW_DISK_STAGING], &[Kind::User]),
+    ],
 };
 
 /// `safix check`.

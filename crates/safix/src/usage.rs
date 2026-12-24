@@ -932,6 +932,7 @@ flag changes the exit status, and the two are refused together.
 /// `safix generate -h`.
 pub const GENERATE: &str = "\
 safix generate [--regenerate] [--yes] [--allow-disk-staging] [<user>] [<name>]
+safix generate --tag <tag>... [--regenerate] [--yes] [--allow-disk-staging] [<user>]
 
 Run <user>'s generators, in the dependency order the declarations compute, for
 every declared secret with no value yet. --regenerate re-runs over values that
@@ -944,6 +945,10 @@ generator runs the generator that mints both, and both land in one commit.
 A single argument that names a declared user selects that user and runs all of
 their generators; anything else is read as a secret's name.
 
+--tag runs every generator carrying the tag, in the same order; give it more
+than once for any of several. A tag none of the person's generators carries is
+refused rather than read as nothing to do. A tag takes a person and no name.
+
 \u{2500}\u{2500} --regenerate cascades \u{2500}\u{2500}
 Rotating a named generator also re-runs every generator that reads what it
 writes, transitively, in the same dependency order. Otherwise a rotation would
@@ -954,7 +959,12 @@ no run that a value came from.
 The set is listed before anything runs and confirmed, because each re-run
 commits as it goes and declining afterwards takes nothing back out of history.
 --yes answers that confirmation in advance. A generator nothing reads is not a
-cascade and asks nothing.
+cascade and asks nothing. With --tag, the set is every tagged generator and
+everything derived from one, confirmed once.
+
+A generator of another person that reads a replaced value, through a grant or
+as <owner>/<name>, is named after the run with the command that re-derives it,
+and not run: its writes are its owner's, under its owner's identity.
 
 \u{2500}\u{2500} what a generator script sees \u{2500}\u{2500}
 A staging directory, with the script's working directory at its root:
@@ -962,6 +972,8 @@ A staging directory, with the script's working directory at its root:
   $out/<name>              write each declared output here
   $prompts/<name>          one answered prompt per file, when any are declared
   $in/<generator>/<name>   a dependency's plaintext, keyed by its producer
+  $in/<owner>/<generator>/<name>
+                           another person's public output, as <owner>/<name>
 
 This is the interface clan's own generators are written against, so a script
 written for either system runs under the other. Only the dependencies a

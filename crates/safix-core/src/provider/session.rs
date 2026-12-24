@@ -870,7 +870,7 @@ impl Loaded {
             .map_err(|error| refusal(&error))?;
         let mut declarations = serde_json::Map::new();
         for (name, deliverable) in &served {
-            if deliverable.placement.is_none() {
+            if deliverable.placement.is_none() || deliverable.intermediary() {
                 continue;
             }
             let description = contract

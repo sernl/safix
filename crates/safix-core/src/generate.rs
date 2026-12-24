@@ -123,21 +123,35 @@ enum Step<T> {
     Stopped(i32),
 }
 
-/// Run one user's generators, or the one that writes a named secret.
+/// Which of one person's generators a run is asked for.
+#[derive(Debug, Clone, Copy)]
+pub enum Select<'a> {
+    /// Every generator, in the plan's order.
+    All,
+    /// The one generator that writes this name.
+    Name(&'a str),
+    /// Every generator carrying any of these tags, in the plan's order.
+    Tags(&'a [String]),
+}
+
+/// Run one user's generators: all of them, the one that writes a named
+/// secret, or those carrying a tag.
 ///
 /// Returns zero, or the status `sops` exited with when `sops` refused.
 ///
 /// # Errors
 ///
 /// [`Error::UnknownUser`] and [`Error::UnknownName`] for a name no declaration
-/// places, [`Error::NoGenerator`] for one nothing mints, [`Error::CascadeDeclined`]
-/// when a rotation is declined, and every refusal one generator's run can raise.
+/// places, [`Error::NoGenerator`] for one nothing mints, [`Error::UnknownTag`]
+/// for a tag none of the person's generators carries,
+/// [`Error::CascadeDeclined`] when a rotation is declined, and every refusal
+/// one generator's run can raise.
 pub fn run(
     workspace: &Workspace,
     progress: &dyn Progress,
     interaction: &mut dyn Interaction,
     user: &str,
-    name: Option<&str>,
+    select: Select<'_>,
     options: Options,
 ) -> Result<i32> {
     scratch::set_floor(workspace.vault_root());
@@ -159,41 +173,54 @@ pub fn run(
         });
     }
 
-    let order: Vec<String> = if let Some(want) = name {
-        if !held.contains_key(want) {
-            return Err(Error::UnknownName {
-                user: user.to_owned(),
-                name: want.to_owned(),
-                held: held.keys().cloned().collect(),
-                declarations: workspace.declared(),
-            });
-        }
-        let producer = mine
-            .and_then(|mine| mine.producer_of(want))
-            .ok_or_else(|| Error::NoGenerator {
-                user: user.to_owned(),
-                name: want.to_owned(),
-            })?
-            .to_owned();
+    let order: Vec<String> = match select {
+        Select::Name(want) => {
+            if !held.contains_key(want) {
+                return Err(Error::UnknownName {
+                    user: user.to_owned(),
+                    name: want.to_owned(),
+                    held: held.keys().cloned().collect(),
+                    declarations: workspace.declared(),
+                });
+            }
+            let producer = mine
+                .and_then(|mine| mine.producer_of(want))
+                .ok_or_else(|| Error::NoGenerator {
+                    user: user.to_owned(),
+                    name: want.to_owned(),
+                })?
+                .to_owned();
 
-        // Only a rotation cascades. A first mint of one name leaves nothing
-        // derived from a value that no longer exists, and the bulk form already
-        // walks every generator in this same order.
-        if options.regenerate {
-            let cascade = mine.map(|mine| mine.cascade(&producer)).unwrap_or_default();
-            confirm_cascade(
-                progress,
-                interaction,
-                &producer,
-                &cascade,
-                options.assume_yes,
-            )?;
-            cascade
-        } else {
-            vec![producer]
+            // Only a rotation cascades. A first mint of one name leaves nothing
+            // derived from a value that no longer exists, and the bulk form already
+            // walks every generator in this same order.
+            if options.regenerate {
+                let cascade = mine.map(|mine| mine.cascade(&producer)).unwrap_or_default();
+                confirm_cascade(
+                    progress,
+                    interaction,
+                    &producer,
+                    &cascade,
+                    options.assume_yes,
+                )?;
+                cascade
+            } else {
+                vec![producer]
+            }
         }
-    } else {
-        mine.map(|mine| mine.order.clone()).unwrap_or_default()
+        Select::Tags(tags) => {
+            let tagged = tagged(workspace, user, mine, tags)?;
+            if options.regenerate {
+                let order = mine
+                    .map(|mine| mine.cascade_all(&tagged))
+                    .unwrap_or_default();
+                confirm_tagged(progress, interaction, tags, &order, options.assume_yes)?;
+                order
+            } else {
+                tagged
+            }
+        }
+        Select::All => mine.map(|mine| mine.order.clone()).unwrap_or_default(),
     };
 
     if order.is_empty() {
@@ -208,6 +235,48 @@ pub fn run(
     }
 
     walk(workspace, progress, interaction, user, &order, options)
+}
+
+/// The generators of `user` carrying any of `tags`, in the plan's order.
+///
+/// # Errors
+///
+/// [`Error::UnknownTag`] naming each tag no generator of the person carries,
+/// with the tags they do carry: a misspelt tag that selected nothing would
+/// report "0 generator(s) ran" over a rotation the operator believes happened.
+fn tagged(
+    workspace: &Workspace,
+    user: &str,
+    mine: Option<&UserPlan>,
+    tags: &[String],
+) -> Result<Vec<String>> {
+    let order = mine.map(|mine| mine.order.as_slice()).unwrap_or_default();
+    let mut carried: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    let mut selected = Vec::new();
+    for generator in order {
+        let record = workspace.resolve(user, generator)?.generator.as_ref();
+        let own = record
+            .map(|record| record.tags.as_slice())
+            .unwrap_or_default();
+        carried.extend(own.iter().cloned());
+        if own.iter().any(|tag| tags.contains(tag)) {
+            selected.push(generator.clone());
+        }
+    }
+    let unknown: Vec<String> = tags
+        .iter()
+        .filter(|tag| !carried.contains(*tag))
+        .cloned()
+        .collect();
+    if unknown.is_empty() {
+        Ok(selected)
+    } else {
+        Err(Error::UnknownTag {
+            user: user.to_owned(),
+            unknown,
+            carried: carried.into_iter().collect(),
+        })
+    }
 }
 
 /// Run an order somebody else computed, in the order they computed it.
@@ -295,6 +364,7 @@ fn walk(
     };
 
     let mut ran = 0_usize;
+    let mut replaced: Vec<String> = Vec::new();
     for generator in order {
         match run_one(
             workspace,
@@ -305,13 +375,60 @@ fn walk(
             envelope,
             options,
         )? {
-            Outcome::Ran => ran = ran.saturating_add(1),
+            Outcome::Ran => {
+                ran = ran.saturating_add(1);
+                if let Some(outputs) = workspace
+                    .generator_plan()?
+                    .for_user(user)
+                    .and_then(|mine| mine.outputs.get(generator))
+                {
+                    replaced.extend(outputs.iter().cloned());
+                }
+            }
             Outcome::Skipped => {}
             Outcome::Refused(status) => return Ok(status),
         }
     }
     note(progress, &format!("{ran} generator(s) ran."));
+    if options.regenerate {
+        report_dependents_elsewhere(workspace, progress, user, &replaced)?;
+    }
     Ok(0)
+}
+
+/// Name every generator of another person that reads a value this run
+/// replaced, with the command that re-derives it.
+///
+/// They are not run here. Each reads through a grant or a public output, and
+/// its run writes into its owner's custody, which needs its owner's identity
+/// to verify; a run that minted for them would be the cross-custody write the
+/// plan refuses. `safix check` reports each as stale, off the stamps, until it
+/// is regenerated.
+fn report_dependents_elsewhere(
+    workspace: &Workspace,
+    progress: &dyn Progress,
+    user: &str,
+    replaced: &[String],
+) -> Result<()> {
+    if replaced.is_empty() {
+        return Ok(());
+    }
+    let dependents = workspace.placements()?.dependents_elsewhere(user, replaced);
+    if dependents.is_empty() {
+        return Ok(());
+    }
+    let mut text = String::from(
+        "safix: these generators of other people read a value this run replaced, and were not \
+         re-run:\n",
+    );
+    for (person, generator) in &dependents {
+        text.push_str(&format!(
+            "    safix generate --regenerate {person} {generator}\n"
+        ));
+    }
+    text.push_str("  Each runs under its owner's identity; `safix check` reports it until then.");
+    log(progress, &text);
+    Ok(())
 }
 
 /// Say what a rotation carries with it, and get an answer before anything runs.
@@ -343,6 +460,54 @@ pub fn confirm_rotation(
     let mut announcement = format!(
         "\nsafix: {count} generator(s) run, which is everything past its deadline\n\
         and everything derived from one. In this order:\n\n",
+    );
+    for name in order {
+        announcement.push_str("    ");
+        announcement.push_str(name);
+        announcement.push('\n');
+    }
+    announcement.push_str(
+        "\nEach commits as it goes. Leaving them alone would leave values derived\n\
+        from the values being replaced, which nothing afterwards can tell apart\n\
+        from values derived from the new ones.\n\n",
+    );
+    progress.write(&announcement);
+
+    if assume_yes {
+        log(
+            progress,
+            &format!("safix: --yes given; re-running all {count}."),
+        );
+        return Ok(());
+    }
+    if interaction.confirm(&format!("  re-run all {count}? [y/N] "))? {
+        return Ok(());
+    }
+    Err(Error::CascadeDeclined)
+}
+
+/// The same question over the generators a tag selected and everything
+/// derived from them, asked before the first commit for the reason
+/// [`confirm_cascade`] asks it. One generator alone asks nothing, as one
+/// named generator nothing reads asks nothing.
+fn confirm_tagged(
+    progress: &dyn Progress,
+    interaction: &mut dyn Interaction,
+    tags: &[String],
+    order: &[String],
+    assume_yes: bool,
+) -> Result<()> {
+    let count = order.len();
+    if count <= 1 {
+        return Ok(());
+    }
+    let mut announcement = format!(
+        "\nsafix: {count} generator(s) re-run, which is every one tagged {} and\n\
+        everything derived from one. In this order:\n\n",
+        tags.iter()
+            .map(|tag| format!("'{tag}'"))
+            .collect::<Vec<_>>()
+            .join(" or "),
     );
     for name in order {
         announcement.push_str("    ");
@@ -709,27 +874,54 @@ fn mint(
                 // a hand-set value, which safix has and clan does not — is
                 // keyed by its own name, because there is no producer to name
                 // it after and inventing one would be a directory naming
-                // nothing.
+                // nothing. Another person's public output, `<owner>/<name>`,
+                // is keyed by its owner first, so two people's generators of
+                // one name never share a directory.
                 //
                 // Only the declared dependency is placed under it. clan
                 // materializes every file of the dependency generator, which
                 // would hand a script depending on a keypair's public half the
                 // private half as well.
-                let producer = plan
-                    .for_user(user)
-                    .and_then(|mine| mine.producer_of(&input.name))
-                    .unwrap_or(&input.name)
-                    .to_owned();
-                let placement = workspace.resolve(user, &input.name)?;
-                let absolute = workspace.vault_absolute(&placement.file)?;
-                tree.add_dependency(
-                    &producer,
-                    &input.name,
-                    workspace.sops(),
-                    &placement.file,
-                    &absolute,
-                    &placement.key,
-                )?;
+                let placements = workspace.placements()?;
+                let mismatch = || Error::NixSchemaMismatch {
+                    attribute: "flake.safix.lib.generatorPlan",
+                    cause: format!(
+                        "'{generator}' depends on '{}', which no placement resolves",
+                        input.name
+                    ),
+                };
+                let found = placements
+                    .dependency(user, &input.name)
+                    .ok_or_else(mismatch)?;
+                let under = placements
+                    .staged_under(user, &input.name)
+                    .ok_or_else(mismatch)?;
+                let placement = found.placement;
+                match &placement.public {
+                    Some(public) => tree.add_public_dependency(
+                        &under,
+                        found.name,
+                        public,
+                        &workspace.vault_absolute(public)?,
+                    )?,
+                    None if input.name.contains('/') => {
+                        return Err(Error::NixSchemaMismatch {
+                            attribute: "flake.safix.lib.generatorPlan",
+                            cause: format!(
+                                "'{generator}' depends on '{}', another person's secret",
+                                input.name
+                            ),
+                        });
+                    }
+                    None => tree.add_dependency(
+                        &under,
+                        found.name,
+                        workspace.sops(),
+                        &placement.file,
+                        &workspace.vault_absolute(&placement.file)?,
+                        &placement.key,
+                    )?,
+                }
             }
         }
     }

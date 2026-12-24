@@ -1060,6 +1060,7 @@ fn check_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
 fn generate_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     const FORM: &str = grammar::GENERATE.form;
     let mut options = generate::Options::default();
+    let mut tags: Vec<String> = Vec::new();
     let mut rest = arguments;
     while let Some((first, tail)) = rest.split_first() {
         match first.as_str() {
@@ -1068,6 +1069,14 @@ fn generate_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
             word if word == grammar::ALLOW_DISK_STAGING.spelling => {
                 options.allow_disk_staging = true;
             }
+            word if word == grammar::TAG.spelling => {
+                let Some((tag, after)) = tail.split_first() else {
+                    return Err(Refusal::Usage { form: FORM });
+                };
+                tags.push(tag.clone());
+                rest = after;
+                continue;
+            }
             flag if flag.starts_with("--") => return Err(Refusal::Usage { form: FORM }),
             _ => break,
         }
@@ -1075,8 +1084,13 @@ fn generate_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     }
 
     let workspace = workspace()?;
+    // A tag selects among one person's generators, so it takes a person and
+    // no name: naming a value as well would be two selections of which one
+    // has to lose.
     let (user, name) = match rest {
         [] => (workspace.default_user()?, None),
+        [only] if !tags.is_empty() => (only.clone(), None),
+        _ if !tags.is_empty() => return Err(Refusal::Usage { form: FORM }),
         // The one argument is a user when the declarations declare a user by
         // that name, and a secret's name otherwise. `generate`, `view` and the
         // nameless `edit` share the rule, because all three mean something with
@@ -1087,13 +1101,18 @@ fn generate_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
         [user, name] => (user.clone(), Some(name.clone())),
         _ => return Err(Refusal::Usage { form: FORM }),
     };
+    let select = match (&name, tags.is_empty()) {
+        (Some(name), _) => generate::Select::Name(name),
+        (None, false) => generate::Select::Tags(&tags),
+        (None, true) => generate::Select::All,
+    };
 
     let status = generate::run(
         &workspace,
         &Terminal,
         &mut prompt::Prompted,
         &user,
-        name.as_deref(),
+        select,
         options,
     )?;
     Ok(abort::exit_code(status))
@@ -2041,6 +2060,7 @@ mod tests {
             logical_audience: None,
             rotation: None,
             needed_for_users: false,
+            intermediary: false,
             restart_units: Vec::new(),
             reload_units: Vec::new(),
         };
