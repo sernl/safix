@@ -782,8 +782,8 @@ fn deployment_fields(
         }
         if let Some(needed) = deployment.needed_for_users {
             let rendered = match (target, needed) {
-                (DeploymentTarget::Safix, true) => "      neededFor = \"users\";\n".to_owned(),
-                (DeploymentTarget::Safix, false) => String::new(),
+                (FileTarget::Safix, true) => "      neededFor = \"users\";\n".to_owned(),
+                (FileTarget::Safix, false) => String::new(),
                 _ => format!("      neededForUsers = {needed};\n"),
             };
             output.push_str(&rendered);

@@ -439,7 +439,7 @@ pub(crate) fn write_candidate(
         key,
         value,
         data_key,
-        &crate::ciphertext::Identities::from_environment(),
+        &crate::ciphertext::Identities::from_environment()?,
     )
 }
 
