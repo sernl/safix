@@ -125,6 +125,13 @@ The runner hides a masked value in the job's log and hands it to every later ste
 A value composed into a delivered one is masked on its own as well as part of the whole.
 Masking is GitHub's best-effort filter over the job's log, not containment: a value a step transforms before printing is in the clear; [Using safix in CI](../guides/ci.md#what-the-runner-exposes) shows the case.
 
+## Values typed at a terminal
+
+A value typed at a hidden prompt reaches neither the screen nor anything safix writes but the file it is stored in.
+A run that may ask for one holds the terminal's echo off from its start, and every prompt and every question discards what was typed before it appeared, so a value or an answer typed early is neither shown nor read; see [What a run does to the terminal](../reference/cli.md#what-a-run-does-to-the-terminal).
+What the terminal echoed before safix started, and what a tool safix starts reads at its own prompt, are outside that.
+A visible prompt, `line` or `multiline`, shows its answer on the screen and in its scrollback, which is what the visible types are for.
+
 ## The access log
 
 Every `get`, `view`, `edit`, `run`, `env`, provider read and `identity backup` writes a record before anything is decrypted, to `$XDG_STATE_HOME/safix/access.jsonl`, mode `0600` in a `0700` directory.

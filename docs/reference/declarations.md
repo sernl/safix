@@ -276,15 +276,27 @@ The values the operator supplies when this generator runs, each readable from th
 
 #### `flake.safix.catalogue.<name>.generator.prompts.<name>.type`
 
-*Type:* one of `"hidden"`, `"line"`, `"multiline"`. *Default:* `"hidden"`.
+*Type:* one of `"hidden"`, `"line"`, `"multiline"`, `"multiline-hidden"`. *Default:* `"hidden"`.
 
-How the operator's input is read: without echoing it, with it echoed, or every line until end of input.
+How the operator's input is read: one line without echoing it, one line echoed, or every line until a line reading `EOF`.
+`"multiline-hidden"` reads every line without echoing them, twice, each entry ended with Ctrl-D, and the answer is the lines joined by newlines; it is clan's type of the same name.
+How each type is read from a stream instead of a terminal is in [Answering prompts without a terminal](../guides/generators.md#answering-prompts-without-a-terminal).
 
 #### `flake.safix.catalogue.<name>.generator.prompts.<name>.description`
 
 *Type:* string. *Default:* the prompt's own attribute name.
 
 What the operator is being asked for, shown at the prompt.
+
+#### `flake.safix.catalogue.<name>.generator.prompts.<name>.persist`
+
+*Type:* boolean. *Default:* `false`.
+
+Whether the answer is also stored, byte for byte, as this generator's output of the same name, before the script runs; clan's `persist`.
+The prompt's name must name an output of the generator, which is the entry it is declared on or one of its `files`, or evaluation refuses it.
+A generator whose every output is a persisted prompt needs no `script`, and runs nothing in the sandbox.
+A `hidden` or `multiline-hidden` answer persisted into an output with `secret = false` is refused, because it would publish in the clear a value read without echo.
+Only a declaration in nix can persist a prompt, because a `safix.toml` declares no prompts; there, `safix set` stores a typed value.
 
 #### `flake.safix.catalogue.<name>.generator.dependencies`
 
