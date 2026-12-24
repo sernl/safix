@@ -18,6 +18,7 @@ use serde_json::{Map, Value, json};
 use super::merge::Declarations;
 use super::names;
 use crate::bridge::RESERVED_MAPPING_WORDS;
+use crate::endpoint::{Capabilities, Channel};
 use crate::secret_service::STATE_ATTRIBUTE;
 use crate::target_report::StoreTarget;
 use crate::{Error, Result};
@@ -30,18 +31,9 @@ pub(crate) fn is_table(name: &str) -> bool {
     name == MIRRORS || targets().any(|target| target.table == name)
 }
 
-/// The suffix the companion of a two-way mapping's entry carries, on the two
+/// The suffix the companion of a two-way mapping's entry carries, on the
 /// targets that keep the memory in a companion entry.
 const STATE_SUFFIX: &str = ".safix-sync-state";
-
-/// How a target carries one field, as `modules/flake/safix/fields.nix`'s
-/// `channels` table says.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Channel {
-    Argv,
-    Stdin,
-    Unsupported,
-}
 
 /// What one field of a target's own table, or of a mapping's far side, holds.
 #[derive(Clone, Copy)]
@@ -219,12 +211,18 @@ static FIRST: [Target; 4] = [
 fn registered(target: StoreTarget) -> &'static Target {
     match target {
         StoreTarget::SecretService => &SECRET_SERVICE,
+        StoreTarget::LastPass => &LASTPASS,
+        StoreTarget::ProtonPass => &PROTONPASS,
+        StoreTarget::Dashlane => &DASHLANE,
+        StoreTarget::Bws => &BWS,
+        StoreTarget::Passbolt => &PASSBOLT,
+        StoreTarget::Keeper => &KEEPER,
     }
 }
 
 static SECRET_SERVICE: Target = Target {
     table: StoreTarget::SecretService.word(),
-    option: StoreTarget::SecretService.option(),
+    option: "flake.safix.secretService",
     word: StoreTarget::SecretService.word(),
     side: StoreTarget::SecretService.word(),
     settings: &[],
@@ -255,6 +253,171 @@ static SECRET_SERVICE: Target = Target {
     },
     refused_modes: &[],
     channels: [Channel::Unsupported; 4],
+};
+
+/// The channels a target's own table names, in [`FIELD_NAMES`]'s order.
+const fn channels(carries: &Capabilities) -> [Channel; 4] {
+    [carries.username, carries.url, carries.notes, carries.tags]
+}
+
+/// Whether a string is a UUID, hexadecimal in either case.
+fn is_uuid(text: &str) -> bool {
+    let groups: Vec<&str> = text.split('-').collect();
+    groups.iter().map(|group| group.len()).eq([8, 4, 4, 4, 12])
+        && groups
+            .iter()
+            .all(|group| group.bytes().all(|byte| byte.is_ascii_hexdigit()))
+}
+
+static LASTPASS: Target = Target {
+    table: "lastpass",
+    option: "flake.safix.lastpass",
+    word: "lastpass",
+    side: "lastpass",
+    settings: &[],
+    address: &[field("name", Holds::Required)],
+    names: |_, side| text(side, "name").to_owned(),
+    companion: Some("name"),
+    refuses: |side| {
+        let name = text(side, "name");
+        if name.is_empty() {
+            Some("is empty, so it names no account".to_owned())
+        } else if name.ends_with('/') {
+            Some("ends with '/', so it names a folder".to_owned())
+        } else if name.bytes().all(|byte| byte.is_ascii_digit()) {
+            Some("is all digits, so lpass reads it as an account id rather than a name".to_owned())
+        } else {
+            None
+        }
+    },
+    refused_modes: &[],
+    channels: channels(&crate::lastpass::CAPABILITIES),
+};
+
+static PROTONPASS: Target = Target {
+    table: "protonpass",
+    option: "flake.safix.protonpass",
+    word: "protonpass",
+    side: "protonpass",
+    settings: &[],
+    address: &[
+        field("vault", Holds::Required),
+        field("title", Holds::Required),
+    ],
+    names: |_, side| format!("{}/{}", text(side, "vault"), text(side, "title")),
+    companion: None,
+    refuses: |side| {
+        let vault = text(side, "vault");
+        if vault.is_empty() || text(side, "title").is_empty() {
+            Some("leaves the vault or the title empty".to_owned())
+        } else if vault.contains('/') {
+            Some(
+                "names a vault containing '/', which the address cannot tell apart from the title"
+                    .to_owned(),
+            )
+        } else {
+            None
+        }
+    },
+    refused_modes: &[("two-way", crate::protonpass::NO_TWO_WAY)],
+    channels: channels(&crate::protonpass::CAPABILITIES),
+};
+
+static DASHLANE: Target = Target {
+    table: "dashlane",
+    option: "flake.safix.dashlane",
+    word: "dashlane",
+    side: "dashlane",
+    settings: &[],
+    address: &[field("title", Holds::Required)],
+    names: |_, side| text(side, "title").to_owned(),
+    companion: None,
+    refuses: |side| {
+        text(side, "title")
+            .is_empty()
+            .then(|| "is empty, so it names no credential".to_owned())
+    },
+    refused_modes: &[
+        ("safix-to-dashlane", crate::dashlane::READ_ONLY),
+        ("two-way", crate::dashlane::READ_ONLY),
+        ("backup", crate::dashlane::READ_ONLY),
+    ],
+    channels: channels(&crate::dashlane::CAPABILITIES),
+};
+
+static BWS: Target = Target {
+    table: "bws",
+    option: "flake.safix.bws",
+    word: "bws",
+    side: "bws",
+    settings: &[],
+    address: &[
+        field("project", Holds::Required),
+        field("key", Holds::Required),
+    ],
+    names: |_, side| format!("{}/{}", text(side, "project"), text(side, "key")),
+    companion: None,
+    refuses: |side| {
+        if !is_uuid(text(side, "project")) {
+            Some("does not name its project by UUID".to_owned())
+        } else if text(side, "key").is_empty() {
+            Some("leaves the key empty".to_owned())
+        } else {
+            None
+        }
+    },
+    refused_modes: &[
+        ("safix-to-bws", crate::bws::READ_ONLY),
+        ("two-way", crate::bws::READ_ONLY),
+        ("backup", crate::bws::READ_ONLY),
+    ],
+    channels: channels(&crate::bws::CAPABILITIES),
+};
+
+static PASSBOLT: Target = Target {
+    table: "passbolt",
+    option: "flake.safix.passbolt",
+    word: "passbolt",
+    side: "passbolt",
+    settings: &[],
+    address: &[field("id", Holds::Required)],
+    names: |_, side| text(side, "id").to_owned(),
+    companion: None,
+    refuses: |side| {
+        (!is_uuid(text(side, "id")))
+            .then(|| "is not a UUID, the one thing the client reads a resource by".to_owned())
+    },
+    refused_modes: &[
+        ("safix-to-passbolt", crate::passbolt::READ_ONLY),
+        ("two-way", crate::passbolt::READ_ONLY),
+        ("backup", crate::passbolt::READ_ONLY),
+    ],
+    channels: channels(&crate::passbolt::CAPABILITIES),
+};
+
+static KEEPER: Target = Target {
+    table: "keeper",
+    option: "flake.safix.keeper",
+    word: "keeper",
+    side: "keeper",
+    settings: &[],
+    address: &[field("uid", Holds::Required)],
+    names: |_, side| text(side, "uid").to_owned(),
+    companion: None,
+    refuses: |side| {
+        let uid = text(side, "uid");
+        let shaped = uid.len() == 22
+            && uid
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'));
+        (!shaped).then(|| "is not a record UID: 22 letters, digits, '-' and '_'".to_owned())
+    },
+    refused_modes: &[
+        ("safix-to-keeper", crate::keeper::READ_ONLY),
+        ("two-way", crate::keeper::READ_ONLY),
+        ("backup", crate::keeper::READ_ONLY),
+    ],
+    channels: channels(&crate::keeper::CAPABILITIES),
 };
 
 /// Every target a declaration file may name.
@@ -537,11 +700,7 @@ impl Reader<'_> {
         };
         let mut sound = Vec::new();
         for m in mappings {
-            let (id, user, name) = (
-                text(m, "/id"),
-                text(m, "/safix/user"),
-                text(m, "/safix/name"),
-            );
+            let (id, user, name) = (text(m, "/id"), text(m, "/safix/user"), text(m, "/safix/name"));
             match self.placements.get(&user).and_then(Value::as_object) {
                 None => messages.push(format!(
                     "{} names the user '{user}', which flake.safix.users does not declare",
@@ -1025,7 +1184,17 @@ mod tests {
         let reference = |name: &str| json!({ "$ref": format!("#/$defs/{name}") });
         for target in targets() {
             let table = target.table;
-            let mode = json!({ "enum": modes(target) });
+            // An editor offers no mode the target refuses.
+            let served: Vec<String> = modes(target)
+                .into_iter()
+                .filter(|mode| {
+                    !target
+                        .refused_modes
+                        .iter()
+                        .any(|(refused, _)| refused == mode)
+                })
+                .collect();
+            let mode = json!({ "enum": served });
             let side = reference(&format!("{table}Side"));
             let expected = [
                 (

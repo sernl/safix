@@ -44,6 +44,8 @@
 //! - a service account reaches only the vaults it was granted and cannot reach a
 //!   built-in vault at all, which is why `--vault` is required rather than
 //!   optional on every item command.
+//! - with `OP_CONNECT_HOST` and `OP_CONNECT_TOKEN` set it answers `item get`
+//!   alone, the one command of those above documented for a Connect server.
 //!
 //! # What makes it an instrument rather than a convenience
 //!
@@ -83,6 +85,13 @@ const UNKNOWN_VAULT: &str = "SAFIX_OP_STUB_UNKNOWN_VAULT";
 /// switch cannot express that.
 const REFUSES: &str = "SAFIX_OP_STUB_REFUSES";
 
+/// The two variables that point `op` at a Connect server, where 1Password
+/// documents `op run`, `op inject`, `op read` and `op item get --format json` as
+/// the commands that work (<https://www.1password.dev/connect/cli/>, fetched
+/// 2026-12-24). What `op` says to another command there was not observed, so the
+/// refusal below is this file's own wording.
+const CONNECT: [&str; 2] = ["OP_CONNECT_HOST", "OP_CONNECT_TOKEN"];
+
 fn main() -> ! {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
 
@@ -109,6 +118,17 @@ fn main() -> ! {
         ["--account", _account, rest @ ..] => rest,
         rest => rest,
     };
+
+    let connected = CONNECT
+        .iter()
+        .all(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty()));
+    if connected && !matches!(rest, ["item", "get", ..]) {
+        record("exit", "not-under-connect");
+        refuse(&format!(
+            "the op stub answers `item get` alone under a Connect server, not `{}`",
+            rest.join(" ")
+        ));
+    }
 
     match rest {
         ["whoami", ..] => whoami(),

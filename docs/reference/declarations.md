@@ -1074,6 +1074,45 @@ The item's title inside that vault.
 
 What the item carries beside its value; every field is carried, and a declared url becomes the item's own autofill website.
 
+## LastPass, Proton Pass, Dashlane, Bitwarden Secrets Manager, Passbolt and Keeper
+
+These six share one shape, `flake.safix.<target>.mappings.<name>`, whose `safix` and `mode` are those of every mapping above.
+
+#### `flake.safix.lastpass.mappings`, `.protonpass.mappings`, `.dashlane.mappings`, `.bws.mappings`, `.passbolt.mappings`, `.keeper.mappings`
+
+*Type:* attribute set of mappings. *Default:* `{ }`.
+
+Every standing relationship between a safix entry and an address in that store, keyed by the mapping's own identifier.
+
+#### `flake.safix.<target>.mappings.<name>.mode`
+
+*Type:* one of `"safix-to-<target>"`, `"<target>-to-safix"`, `"two-way"`, `"backup"`. *No default.*
+
+Which way this mapping converges.
+A mode the store's own command cannot serve without exposing a value is refused at evaluation: `two-way` for `protonpass`, and every mode but `<target>-to-safix` for `dashlane`, `bws`, `passbolt` and `keeper`.
+
+#### `flake.safix.<target>.mappings.<name>.<target>`
+
+*Type:* a submodule. *No default.*
+
+The store half, which evaluation verifies the shape of and nothing else:
+
+| Option | Type | What it names |
+| --- | --- | --- |
+| `lastpass.name` | string | The account's full name, `<folder>/<name>` |
+| `protonpass.vault`, `protonpass.title` | string | The vault, by name, and the item's title in it |
+| `dashlane.title` | string | The credential's exact title |
+| `bws.project`, `bws.key` | string | The project's UUID and the secret's key in it |
+| `passbolt.id` | string | The resource's UUID |
+| `keeper.uid` | string | The record's UID, 22 characters |
+
+#### `flake.safix.<target>.mappings.<name>.<target>.fields`
+
+*Type:* the field submodule. *Default:* `{ }`.
+
+What the item carries beside its value.
+`tags` is refused for all six, `notes` for `protonpass`, and `username` and `url` for `bws`; a target that is only read has its fields compared and never written.
+
 ## Mirrors
 
 A mirror declares mappings for many entries at once.

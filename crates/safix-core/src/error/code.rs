@@ -325,6 +325,14 @@ refusal_codes! {
     SecretServiceNotExact => "safix::secret_service_not_exact",
     SecretServiceCommandFailed => "safix::secret_service_command_failed",
     SecretServiceItemAbsent => "safix::secret_service_item_absent",
+    ManagerUnavailable => "safix::manager_unavailable",
+    ManagerSignedOut => "safix::manager_signed_out",
+    ManagerRefreshFailed => "safix::manager_refresh_failed",
+    ManagerItemAmbiguous => "safix::manager_item_ambiguous",
+    ManagerItemAbsent => "safix::manager_item_absent",
+    ManagerChangeRefused => "safix::manager_change_refused",
+    ManagerCommandFailed => "safix::manager_command_failed",
+    ManagerModeRefused => "safix::manager_mode_refused",
 }
 
 /// The namespace shared by every refusal code.

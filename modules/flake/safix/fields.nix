@@ -160,6 +160,48 @@ let
       notes = "unsupported";
       tags = "unsupported";
     };
+
+    lastpass = {
+      username = "stdin";
+      url = "stdin";
+      notes = "stdin";
+      tags = "unsupported";
+    };
+
+    protonpass = {
+      username = "stdin";
+      url = "stdin";
+      notes = "unsupported";
+      tags = "unsupported";
+    };
+
+    dashlane = {
+      username = "stdin";
+      url = "stdin";
+      notes = "stdin";
+      tags = "unsupported";
+    };
+
+    bws = {
+      username = "unsupported";
+      url = "unsupported";
+      notes = "stdin";
+      tags = "unsupported";
+    };
+
+    passbolt = {
+      username = "stdin";
+      url = "stdin";
+      notes = "stdin";
+      tags = "unsupported";
+    };
+
+    keeper = {
+      username = "stdin";
+      url = "stdin";
+      notes = "stdin";
+      tags = "unsupported";
+    };
   };
 in
 {

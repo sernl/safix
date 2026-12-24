@@ -134,7 +134,19 @@ pub(crate) struct Grammar {
 }
 
 /// The target keywords `sync` and `audit` read as their first argument.
-pub(crate) const TARGETS: &[&str] = &["clan", "keepassxc", "pass", "bitwarden", "1password"];
+pub(crate) const TARGETS: &[&str] = &[
+    "clan",
+    "keepassxc",
+    "pass",
+    "bitwarden",
+    "1password",
+    "lastpass",
+    "protonpass",
+    "dashlane",
+    "bws",
+    "passbolt",
+    "keeper",
+];
 
 /// `--entry <file>`.
 pub(crate) const ENTRY: Flag = Flag::valued("--entry", Kind::Path);
@@ -570,7 +582,7 @@ const DISPATCH: &[Form] = &[Form {
 /// `safix audit`.
 pub(crate) const AUDIT: Grammar = Grammar {
     name: "audit",
-    form: "audit [clan|keepassxc|pass|bitwarden|1password] [<mapping>...] [--direction <value>] [--json]",
+    form: "audit [clan|keepassxc|pass|bitwarden|1password|lastpass|protonpass|dashlane|bws|passbolt|keeper] [<mapping>...] [--direction <value>] [--json]",
     summary: "report bridge or mirror drift",
     forms: DISPATCH,
 };
@@ -578,7 +590,7 @@ pub(crate) const AUDIT: Grammar = Grammar {
 /// `safix sync`.
 pub(crate) const SYNC: Grammar = Grammar {
     name: "sync",
-    form: "sync [clan|keepassxc|pass|bitwarden|1password] [<mapping>...] [--direction <value>] [--json]",
+    form: "sync [clan|keepassxc|pass|bitwarden|1password|lastpass|protonpass|dashlane|bws|passbolt|keeper] [<mapping>...] [--direction <value>] [--json]",
     summary: "converge declared relationships",
     forms: DISPATCH,
 };

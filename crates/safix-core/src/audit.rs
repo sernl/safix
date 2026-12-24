@@ -56,8 +56,8 @@ use crate::model::{
     BitwardenMode, ClanPlacement, Direction, Mapping, Mode, OnePasswordMode, PassMode,
 };
 use crate::progress::Silent;
-use crate::target_report::Found;
 use crate::sync::{self, Opened, Selection};
+use crate::target_report::Found;
 use crate::workspace::Workspace;
 
 /// The side of a mapping that holds a value the other side does not.
@@ -533,7 +533,10 @@ impl Report {
                 .onepassword
                 .as_ref()
                 .is_none_or(OnePasswordReport::is_clean)
-            && self.stores.iter().all(crate::target_report::Audit::is_clean)
+            && self
+                .stores
+                .iter()
+                .all(crate::target_report::Audit::is_clean)
     }
 }
 
@@ -577,7 +580,7 @@ pub fn run(
         pass: stores.pass,
         bitwarden: stores.bitwarden,
         onepassword: stores.onepassword,
-        stores: stores.stores,
+        stores: stores.registered,
         linked: stores.linked,
     })
 }
@@ -692,7 +695,7 @@ struct Stores {
     pass: Option<PassReport>,
     bitwarden: Option<BitwardenReport>,
     onepassword: Option<OnePasswordReport>,
-    stores: Vec<crate::target_report::Audit>,
+    registered: Vec<crate::target_report::Audit>,
     linked: Vec<Linked>,
 }
 
@@ -719,7 +722,7 @@ fn run_stores(
             pass: None,
             bitwarden: None,
             onepassword: None,
-            stores: Vec::new(),
+            registered: Vec::new(),
             linked: Vec::new(),
         });
     }
@@ -828,7 +831,25 @@ fn findings(selection: &Selection<'_>, opened: &Opened<'_>, compared: Vec<Compar
             server: survey.bitwarden.0.clone(),
             lingering: survey.bitwarden.1.clone(),
         });
-    let stores = selection
+    let registered = store_findings(selection, opened, &survey, &mut next);
+    Stores {
+        keepassxc,
+        pass,
+        bitwarden,
+        onepassword,
+        registered,
+        linked: Vec::new(),
+    }
+}
+
+/// The comparison of every [`Selection::stores`] entry, in the same order.
+fn store_findings(
+    selection: &Selection<'_>,
+    opened: &Opened<'_>,
+    survey: &sync::Survey,
+    next: &mut impl FnMut() -> Compared,
+) -> Vec<crate::target_report::Audit> {
+    selection
         .stores
         .iter()
         .zip(&opened.stores)
@@ -837,7 +858,7 @@ fn findings(selection: &Selection<'_>, opened: &Opened<'_>, compared: Vec<Compar
             |(((store, _, chosen), slot), (location, lingering))| crate::target_report::Audit {
                 target: store.word(),
                 location: location.clone(),
-                compared: sync::lines(slot.is_some(), chosen, &mut next, |mapping, found| {
+                compared: sync::lines(slot.is_some(), chosen, next, |mapping, found| {
                     crate::target_report::Finding {
                         mapping: mapping.id.clone(),
                         mode: store.mode(&mapping.mode),
@@ -851,15 +872,7 @@ fn findings(selection: &Selection<'_>, opened: &Opened<'_>, compared: Vec<Compar
                 lingering: lingering.clone(),
             },
         )
-        .collect();
-    Stores {
-        keepassxc,
-        pass,
-        bitwarden,
-        onepassword,
-        stores,
-        linked: Vec::new(),
-    }
+        .collect()
 }
 
 /// The four store targets' outcome words are one judgement, and this is it.

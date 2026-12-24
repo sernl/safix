@@ -34,5 +34,11 @@
     "1password"
     "all"
     "secret-service"
+    "lastpass"
+    "protonpass"
+    "dashlane"
+    "bws"
+    "passbolt"
+    "keeper"
   ];
 }

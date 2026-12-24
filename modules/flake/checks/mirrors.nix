@@ -104,8 +104,9 @@
           bitwarden = record "bitwarden" { server = str null; } { };
           onepassword = record "onepassword" { account = str null; } { };
         }
-        # Every target registered since, declaring nothing.
-        // lib.mapAttrs (_: _: { mappings = { }; }) (import ../safix/store-targets.nix { inherit lib; });
+        // lib.mapAttrs (target: _: record target { } { }) (
+          import ../safix/store-targets.nix { inherit lib; }
+        );
 
       work = {
         users = [ "alice" ];
@@ -439,7 +440,7 @@
             "flake.safix.mirrors.nobody covers no user: declare users, a group, or both"
             "flake.safix.mirrors.strangers.users names 'carol', which flake.safix.users does not declare"
             "flake.safix.mirrors.strangers.group names 'night', which flake.safix.groups does not declare"
-            "flake.safix.mirrors.strangers names no target: declare at least one of ${lib.concatStringsSep ", " (builtins.attrNames mirrors.targets)}"
+            "flake.safix.mirrors.strangers names no target: declare at least one of ${lib.concatStringsSep ", " (lib.attrNames mirrors.targets)}"
           ];
           refusedExpansionThrows = false;
         };

@@ -378,6 +378,10 @@ By inheriting a session the operator already established, or a service-account t
 safix runs no sign-in of its own and passes no session token in an argument vector.
 A signed-out run is refused before any mapping's safix side has been decrypted.
 
+With `OP_CONNECT_HOST` and `OP_CONNECT_TOKEN` both set, `op` talks to a 1Password Connect server, where 1Password documents no command that writes an item.
+There `safix sync 1password` serves `1password-to-safix` alone and refuses every other chosen mapping with `safix::manager_mode_refused` before it runs `op`; `safix audit 1password` compares every mode, and neither reports items no mapping declares.
+This was tested against a stand-in and not observed against a Connect server.
+
 #### What it refuses
 
 An absent vault, named as such rather than reported as a failed command.
@@ -385,6 +389,19 @@ An absent vault, named as such rather than reported as a failed command.
 An absent item under a mode that needs one.
 
 No verb this target issues deletes anything.
+
+### The other password managers
+
+Each has a page of its own; the modes, the conflict rule and the shared refusals above hold for all of them.
+
+| Target | Modes | Page |
+| --- | --- | --- |
+| `lastpass` | all four | [Syncing with LastPass](lastpass.md) |
+| `protonpass` | `safix-to-protonpass`, `protonpass-to-safix`, `backup`; an existing item is never changed | [Syncing with Proton Pass](proton-pass.md) |
+| `dashlane` | `dashlane-to-safix` | [Reading from Dashlane](dashlane.md) |
+| `bws` | `bws-to-safix` | [Reading from Bitwarden Secrets Manager](bitwarden-secrets-manager.md) |
+| `passbolt` | `passbolt-to-safix` | [Reading from Passbolt](passbolt.md) |
+| `keeper` | `keeper-to-safix` | [Reading from Keeper](keeper.md) |
 
 ## `audit` against `check`
 

@@ -327,6 +327,21 @@ No message quotes a `default`: a refusal names the file, the table and the key.
 | `safix::secret_service_command_failed` | `secret-tool` refused over one address | It prints the arguments it ran, which carry no value, and the command's own output |
 | `safix::secret_service_item_absent` | A pulling mapping's address holds no item, or an empty one | Store the value in the keyring, and the next run converges safix onto it; or declare the mapping the other way round |
 
+## LastPass, Proton Pass, Dashlane, Bitwarden Secrets Manager, Passbolt and Keeper
+
+These targets share one set of codes; each refusal names the store, and a remedy names that store's own command.
+
+| Code | What it means | Remedy |
+| --- | --- | --- |
+| `safix::manager_unavailable` | The store's own command could not be run | Install it, or point safix at the one you have with the variable the message names: `SAFIX_LPASS`, `SAFIX_PROTON_PASS`, `SAFIX_DCLI`, `SAFIX_BWS`, `SAFIX_PASSBOLT` or `SAFIX_KEEPER` |
+| `safix::manager_signed_out` | The store would not answer for a session, a Dashlane vault is locked, or a Passbolt or Keeper client could not log in without asking | Run the command the message names, such as `lpass login`, `pass-cli login`, `dcli sync` or `export BWS_ACCESS_TOKEN=...`; safix never signs in, and refuses before decrypting anything of its own |
+| `safix::manager_refresh_failed` | The store could not refresh its local copy | Its own message is carried; every mapping is refused rather than compared against a copy that may predate another device's change |
+| `safix::manager_item_ambiguous` | One declared address matches more than one item, or matches one under another name | Rename one of the items so the address names exactly one; for Keeper, declare the record's own UID |
+| `safix::manager_item_absent` | A pulling mapping's store holds no item at its address, or one with no value | Create the item or give it its value, and the next run converges safix onto it; or declare the mapping the other way round |
+| `safix::manager_change_refused` | The store has no private way to change an item that already exists | Change the item in the store's own app, as the message says; for Proton Pass, removing it there lets the next run create it; for LastPass, a value or field holding a NUL byte, which `lpass edit` would cut short, or a `url` without a scheme, which it would change, is refused the same way |
+| `safix::manager_mode_refused` | A mapping's mode would write a store safix only reads, or needs a change the store cannot make privately | Declare the mode the message names as possible, such as `dashlane-to-safix`, `bws-to-safix`, `passbolt-to-safix` or `keeper-to-safix`; under a 1Password Connect server, only `1password-to-safix` |
+| `safix::manager_command_failed` | The store's command refused over one item | It prints the arguments it ran, which carry no value, and the command's own output |
+
 ## One entry across stores
 
 | Code | What it means | Remedy |

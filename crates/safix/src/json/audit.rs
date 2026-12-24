@@ -217,31 +217,7 @@ impl Document {
             );
         }
         for target in &report.stores {
-            targets.insert(
-                target.target,
-                Target {
-                    location: target.location.clone(),
-                    examined: None,
-                    mappings: target
-                        .compared
-                        .iter()
-                        .map(|finding| {
-                            compared(
-                                &finding.mapping,
-                                finding.mode,
-                                &finding.safix,
-                                &finding.address,
-                                found(&finding.found),
-                            )
-                        })
-                        .collect(),
-                    lingering: target
-                        .lingering
-                        .iter()
-                        .map(|entry| entry.address.clone())
-                        .collect(),
-                },
-            );
+            targets.insert(target.target, adapted(target));
         }
         Self {
             envelope: Envelope::new(SCHEMA, report.is_clean()),
@@ -249,6 +225,29 @@ impl Document {
             linked: linked(&report.linked),
         }
     }
+}
+
+/// The section of a target that `safix_core::target_report` registers.
+fn adapted(target: &safix_core::target_report::Audit) -> Target {
+    let mappings = target
+        .compared
+        .iter()
+        .map(|finding| {
+            compared(
+                &finding.mapping,
+                finding.mode,
+                &finding.safix,
+                &finding.address,
+                found(&finding.found),
+            )
+        })
+        .collect();
+    let lingering: Vec<String> = target
+        .lingering
+        .iter()
+        .map(|entry| entry.address.clone())
+        .collect();
+    section(target.location.clone(), mappings, &lingering)
 }
 
 /// One store target's section.

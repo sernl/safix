@@ -3299,7 +3299,10 @@ fn push_store_lingering(out: &mut String, entries: &[safix_core::target_report::
         } else {
             detail(
                 out,
-                &format!("{} is in the store and no mapping declares it.", entry.address),
+                &format!(
+                    "{} is in the store and no mapping declares it.",
+                    entry.address
+                ),
             );
             detail(
                 out,

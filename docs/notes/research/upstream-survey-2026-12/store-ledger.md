@@ -568,3 +568,22 @@ Within B:
 - Whether the packaged moto includes its server, and whether the packaged localstack runs without its container image.
 - Whether `google-cloud-sdk` ships a Secret Manager emulator.
 - Whether vaultwarden serves the Bitwarden Secrets Manager API.
+
+## Corrections, 2026-12-24
+
+Read in the tools' own source while building the password-manager targets; each correction names where it was read.
+
+- **lastpass**, tool's own write channel: `lpass edit --non-interactive` reads standard input to the end of the stream for every field, not to the first newline, and drops exactly one trailing newline (`edit.c`, `read_file_buf` and the `value[len - 1]` strip in `edit_account`, `lastpass-cli` 1.6.2 as nixpkgs fetches it); it keeps the bytes before the first NUL, because the length is taken with `strlen`.
+- **lastpass**, addressing: `lpass show` prints `Multiple matches found.` on standard output and exits zero when several accounts match a name (`cmd-show.c`, the `found != last_found` branch calls `exit(EXIT_SUCCESS)`), so a caller must detect ambiguity itself; a name matches an account's id, its name or its full name (`cmd.c`, `find_matching_accounts`).
+- **lastpass**, last-agreement record: `lpass edit --field` is refused on a site account with "Editing fields of entries that are not secure notes is currently not supported." (`edit.c`), so `--field` cannot hold the record on the accounts a mapping names; safix keeps it in a companion account instead.
+- **lastpass**, offline stand-in: the source tree carries one; `cmake --build . --target lpass-test` builds the client with `-DTEST_BUILD`, which links `test/http_mock.c`, a fixed vault for `user@example.com`, in place of the HTTP layer, and needs no network.
+- **protonpass**, tool's own write channel: a template's `extra_fields` exist only from `pass-cli` 2.6.0; the 2.5.1 that nixpkgs packages accepts a template without them, so the hidden field cannot be set at creation with the packaged version.
+- **bws**, tool's own write channel: confirmed as having no private channel; `bws` 2.1.0 takes a secret's value only as a positional argument or `--value`, so the write direction is not built.
+- **passbolt**, tool's own write channel: confirmed as having no private channel; `go-passbolt-cli` 0.5.2 takes a resource's password only as `--password <value>`, so the write direction is not built.
+- **keeper**, Commander's channel: Keeper Commander's batch mode reads its commands from the same standard input as its own login prompt, so a value line could be read as a password attempt; no write through Commander keeps a value private.
+- **lastpass**, refreshing: `lpass sync` downloads nothing; it loads the key and waits for the upload queue to drain (`cmd-sync.c` calls `init_all` with no blob). A reading command with `--sync=now` is what fetches the vault, when the service holds a newer version than the local copy (`blob.c`, `blob_get_latest`).
+- **lastpass**, last-agreement record: `lpass show --json` prints `last_modified_gmt`, and it cannot stand in for a record of the agreement: the client never sets it, and saving the local copy writes the word `skipped` in its place for every account (`blob.c`, `write_account_chunk`), as `crates/safix/tests/lastpass_mock.rs` observes on the real client.
+- **bws**, offline stand-in: the tool's repository ships one, `crates/fake-server` at tag `bws-v2.1.0`, but it has no route for `bws secret list <project>` (`/api/projects/<id>/secrets`), answers with a fixed set of ciphertexts, and speaks plain HTTP, which the vendor's 2.1.0 build refuses with "URL scheme is not allowed".
+- **bws**, error wording: 2.1.0 prints a server's refusal as `Received error message from server: [404 Not Found] <body>`, seen on the vendor's build against a local server.
+- **passbolt**, offline stand-in: the packaged client logs in to and reads from any server that answers seven routes, which `crates/safix/tests/passbolt_client.rs` does.
+- **keeper**, reading: Commander 18.2.1 reads one record with `get --format json --legacy -- <uid>` and closed standard input; it runs a file in the working directory named like its command as a script (`__main__.py`), prints `******` for a password the account may not view (`record.py`), and exits zero having printed nothing when a persistent login needs an answer (`cli.py`, `do_command`).

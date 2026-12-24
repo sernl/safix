@@ -58,6 +58,44 @@ mode = "two-way"
 safix = { user = "alice", name = "mail-password" }
 secret-service = { attributes = { service = "mail", account = "alice" }, label = "Mail (alice)" }
 
+[lastpass.mappings.mail]
+mode = "two-way"
+safix = { user = "alice", name = "mail-password" }
+lastpass = { name = "Work/mail", fields = { url = "https://mail.example.org" } }
+
+[protonpass.mappings.mail]
+mode = "backup"
+safix = { user = "alice", name = "mail-password" }
+protonpass = { vault = "Work", title = "mail", fields = { url = "https://mail.example.org" } }
+
+[dashlane.mappings.mail]
+mode = "dashlane-to-safix"
+safix = { user = "alice", name = "mail-password" }
+dashlane = { title = "mail", fields = { url = "https://mail.example.org" } }
+
+[bws.mappings.mail]
+mode = "bws-to-safix"
+safix = { user = "alice", name = "mail-password" }
+bws = { project = "e325ea69-a3ab-4dff-836f-b02e013fe530", key = "MAIL", fields = { notes = "work" } }
+
+[passbolt.mappings.mail]
+mode = "passbolt-to-safix"
+safix = { user = "alice", name = "mail-password" }
+passbolt = { id = "E325EA69-A3AB-4DFF-836F-B02E013FE530", fields = { url = "https://mail.example.org" } }
+
+[keeper.mappings.mail]
+mode = "keeper-to-safix"
+safix = { user = "alice", name = "mail-password" }
+keeper = { uid = "-AAAAAAAAAAAAAAAAAAAA_", fields = { url = "https://mail.example.org" } }
+
+[mirrors.managers]
+users = ["bob"]
+names = ["api-key"]
+lastpass = { mode = "safix-to-lastpass", lastpass = { name = "{user}/{name}" } }
+protonpass = { mode = "protonpass-to-safix", protonpass = { vault = "{user}", title = "{name}" } }
+dashlane = { mode = "dashlane-to-safix", dashlane = { title = "{name}" } }
+bws = { mode = "bws-to-safix", bws = { project = "e325ea69-a3ab-4dff-836f-b02e013fe530", key = "{name}" } }
+
 [mirrors.keyring]
 users = ["alice", "bob"]
 names = ["deploy-*", "mail-*"]

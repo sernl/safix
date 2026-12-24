@@ -42,11 +42,31 @@ use crate::sync::{Outcome, Tally};
 pub enum StoreTarget {
     /// The freedesktop.org Secret Service, through libsecret's `secret-tool`.
     SecretService,
+    /// The operator's `LastPass` vault, through `lpass`.
+    LastPass,
+    /// The operator's Proton Pass vaults, through `pass-cli`.
+    ProtonPass,
+    /// The operator's Dashlane vault, read through `dcli`.
+    Dashlane,
+    /// Bitwarden Secrets Manager projects, read through `bws`.
+    Bws,
+    /// The operator's Passbolt server, read through `passbolt`.
+    Passbolt,
+    /// The operator's Keeper vault, read through Keeper Commander.
+    Keeper,
 }
 
 impl StoreTarget {
     /// Every target, in the order a bare run reaches them.
-    pub const ALL: &'static [Self] = &[Self::SecretService];
+    pub const ALL: &'static [Self] = &[
+        Self::SecretService,
+        Self::LastPass,
+        Self::ProtonPass,
+        Self::Dashlane,
+        Self::Bws,
+        Self::Passbolt,
+        Self::Keeper,
+    ];
 
     /// The word the command line, the modes and the reports name this target
     /// by, and the key `flake.safix.lib.stores` projects it under.
@@ -54,6 +74,12 @@ impl StoreTarget {
     pub const fn word(self) -> &'static str {
         match self {
             Self::SecretService => "secret-service",
+            Self::LastPass => "lastpass",
+            Self::ProtonPass => "protonpass",
+            Self::Dashlane => "dashlane",
+            Self::Bws => "bws",
+            Self::Passbolt => "passbolt",
+            Self::Keeper => "keeper",
         }
     }
 
@@ -62,7 +88,13 @@ impl StoreTarget {
     #[must_use]
     pub const fn option(self) -> &'static str {
         match self {
-            Self::SecretService => "flake.safix.secretService",
+            Self::SecretService => "flake.safix.secretService.mappings",
+            Self::LastPass => "flake.safix.lastpass.mappings",
+            Self::ProtonPass => "flake.safix.protonpass.mappings",
+            Self::Dashlane => "flake.safix.dashlane.mappings",
+            Self::Bws => "flake.safix.bws.mappings",
+            Self::Passbolt => "flake.safix.passbolt.mappings",
+            Self::Keeper => "flake.safix.keeper.mappings",
         }
     }
 
@@ -71,6 +103,12 @@ impl StoreTarget {
     pub const fn phrase(self) -> &'static str {
         match self {
             Self::SecretService => "the Secret Service",
+            Self::LastPass => "the lastpass target",
+            Self::ProtonPass => "the protonpass target",
+            Self::Dashlane => "the dashlane target",
+            Self::Bws => "the bws target",
+            Self::Passbolt => "the passbolt target",
+            Self::Keeper => "the keeper target",
         }
     }
 
@@ -81,6 +119,12 @@ impl StoreTarget {
     pub const fn directed(self) -> [&'static str; 2] {
         match self {
             Self::SecretService => ["safix-to-secret-service", "secret-service-to-safix"],
+            Self::LastPass => ["safix-to-lastpass", "lastpass-to-safix"],
+            Self::ProtonPass => ["safix-to-protonpass", "protonpass-to-safix"],
+            Self::Dashlane => ["safix-to-dashlane", "dashlane-to-safix"],
+            Self::Bws => ["safix-to-bws", "bws-to-safix"],
+            Self::Passbolt => ["safix-to-passbolt", "passbolt-to-safix"],
+            Self::Keeper => ["safix-to-keeper", "keeper-to-safix"],
         }
     }
 
@@ -227,11 +271,16 @@ pub(crate) fn open<'p>(
     declared: &StoreDeclared,
     progress: &'p dyn Progress,
 ) -> Result<Box<dyn StoreEndpoint + 'p>> {
-    let _ = progress;
     match target {
         StoreTarget::SecretService => Ok(Box::new(crate::secret_service::SecretService::open(
             declared,
         )?)),
+        StoreTarget::LastPass => crate::lastpass::open(declared, progress),
+        StoreTarget::ProtonPass => crate::protonpass::open(declared, progress),
+        StoreTarget::Dashlane => crate::dashlane::open(declared, progress),
+        StoreTarget::Bws => crate::bws::open(declared, progress),
+        StoreTarget::Passbolt => crate::passbolt::open(declared, progress),
+        StoreTarget::Keeper => crate::keeper::open(declared, progress),
     }
 }
 

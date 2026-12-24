@@ -123,6 +123,7 @@ The store targets `safix sync` and `safix audit` converge against, with the fiel
 `[<target>.mappings.<id>]` declares one mapping, with `mode`, `safix = { user = …, name = … }` and the far side under the same key as in nix: `kdbx`, `pass`, `bitwarden` or `onepassword`, each with its address fields and an optional `fields = { username, url, notes, tags }`.
 A field's value is a string or `{ entry = "<name>" }`; see [KeePassXC](declarations.md#keepassxc) and the sections after it.
 A store target added since those four has a table under its word, the one `safix sync` names it by, with the settings of its option in snake case, and a mapping's far side under the same word: `[secret-service.mappings.<id>]` takes `secret-service = { attributes = { … }, label = … }`, as [Secret Service](../guides/secret-service.md) describes.
+The others are `lastpass`, `protonpass`, `dashlane`, `bws`, `passbolt` and `keeper`, whose far sides are in [their section](declarations.md#lastpass-proton-pass-dashlane-bitwarden-secrets-manager-passbolt-and-keeper); a mode a store cannot serve, such as `backup` into `dashlane`, is refused by both resolvers.
 `name` is the entry name a user holds, which for a declaration in a profile other than `default` carries the profile's suffix.
 
 #### `[mirrors.<name>]`

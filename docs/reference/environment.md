@@ -142,6 +142,12 @@ Each variable below names the executable to run instead of the one `PATH` finds.
 | `SAFIX_PASS` | `pass` |
 | `SAFIX_BW` | `bw`, the Bitwarden client |
 | `SAFIX_OP` | `op`, the 1Password client |
+| `SAFIX_LPASS` | `lpass`, the LastPass client |
+| `SAFIX_PROTON_PASS` | `pass-cli`, the Proton Pass client |
+| `SAFIX_DCLI` | `dcli`, the Dashlane client |
+| `SAFIX_BWS` | `bws`, the Bitwarden Secrets Manager client |
+| `SAFIX_PASSBOLT` | `passbolt`, the `go-passbolt-cli` client |
+| `SAFIX_KEEPER` | `keeper`, Keeper Commander |
 | `SAFIX_YKMAN` | `ykman` |
 | `SAFIX_SSH` | `ssh` |
 | `SAFIX_SSH_KEYGEN` | `ssh-keygen` |
@@ -365,6 +371,31 @@ A session the operator established before the run reaches the client by inherita
 
 Not set and not read: safix signs nothing in to 1Password, and the `op` child inherits whatever authentication the operator's environment carries.
 The refusal for a signed-out session, `safix::onepassword_signed_out`, names this variable as one way to authenticate.
+
+#### `OP_CONNECT_HOST` and `OP_CONNECT_TOKEN`
+
+Not set and not read: safix asks only whether both are set and non-empty.
+When they are, `op` talks to a 1Password Connect server, where 1Password documents `op item get --format json` but no command that creates or edits an item, so `safix sync 1password` refuses every chosen mapping whose mode writes 1Password with `safix::manager_mode_refused`, skips `op whoami`, and reports no lingering items.
+
+#### `LPASS_ASKPASS`
+
+Set to `false` for every `lpass` child, so a client that has lost its key fails rather than reading the value on its standard input as a master password.
+
+#### `PROTON_PASS_AGENT_REASON`
+
+Set for `pass-cli` children to `safix sync protonpass` when the operator's environment does not already set it; an agent session of `pass-cli` records it as the reason for each item command.
+
+#### `BWS_ACCESS_TOKEN`
+
+Not set and not read: safix checks only that it is set and non-empty before running `bws`, which inherits it, and never passes `--access-token`.
+
+#### `SERVERADDRESS`, `USERPRIVATEKEY` and `USERPASSWORD`
+
+Not set and not read: `passbolt` children inherit them, and `go-passbolt-cli` reads each of its settings from a variable of the setting's name in capitals before its configuration file.
+
+#### `KEEPER_CONFIG_FILE`
+
+Not set and not read: `keeper` children inherit it, and run from `/`, so a relative path in it names no file of yours.
 
 #### `SAFIX_X509_SAN`, `SAFIX_X509_CN`, `SAFIX_X509_USAGES` and `SAFIX_X509_DAYS`
 
