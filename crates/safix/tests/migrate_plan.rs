@@ -1066,19 +1066,10 @@ fn sops_nix_secrets_land_with_the_audience_their_metadata_names() {
 /// An age identity protected by a passphrase, made by the real `age -p` on a
 /// terminal of the test's own, since age reads a passphrase from nowhere else.
 fn passphrase_identity(fixture: &Fixture, plain: &Path, protected: &Path, passphrase: &str) {
-    use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
-    let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap();
-    grantpt(&master).unwrap();
-    unlockpt(&master).unwrap();
-    let name = ptsname(&master, Vec::new()).unwrap();
-    let slave = std::fs::File::from(
-        rustix::fs::open(
-            String::from_utf8_lossy(name.as_bytes()).as_ref(),
-            rustix::fs::OFlags::RDWR | rustix::fs::OFlags::NOCTTY,
-            rustix::fs::Mode::empty(),
-        )
-        .unwrap(),
-    );
+    let master = harness::terminal_master();
+    let name = rustix::pty::ptsname(&master, Vec::new()).unwrap();
+    let slave =
+        harness::open_without_claiming(Path::new(&*String::from_utf8_lossy(name.as_bytes())));
     let age = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
         .map(|directory| directory.join("age"))
         .find(|candidate| candidate.is_file())
