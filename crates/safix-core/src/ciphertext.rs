@@ -820,9 +820,14 @@ pub(crate) fn is_hybrid_recipient(recipient: &str) -> bool {
 /// recipients, which age cannot encrypt one file to, before anything is
 /// written.
 pub(crate) fn refuse_mixed_raw_age(file: &str, recipients: &[String]) -> crate::Result<()> {
-    let hybrid = recipients.iter().filter(|recipient| is_hybrid_recipient(recipient)).count();
+    let hybrid = recipients
+        .iter()
+        .filter(|recipient| is_hybrid_recipient(recipient))
+        .count();
     if hybrid > 0 && hybrid < recipients.len() {
-        return Err(crate::Error::RawAgeRecipientsMixed { file: file.to_owned() });
+        return Err(crate::Error::RawAgeRecipientsMixed {
+            file: file.to_owned(),
+        });
     }
     Ok(())
 }
@@ -1298,11 +1303,8 @@ mod tests {
         }
     }
 
-    fn refused_for_mixing(result: crate::Result<(Vec<&str>, Vec<&str>)>) -> bool {
-        matches!(
-            result,
-            Err(crate::Error::RawAgeRecipientsMixed { .. })
-        )
+    fn refused_for_mixing(result: &crate::Result<(Vec<&str>, Vec<&str>)>) -> bool {
+        matches!(result, Err(crate::Error::RawAgeRecipientsMixed { .. }))
     }
 
     #[test]
@@ -1323,7 +1325,7 @@ mod tests {
         for classic in [CLASSIC, "ssh-ed25519 AAAA"] {
             let recipients = [hybrid('q'), classic.to_owned()];
             assert!(
-                refused_for_mixing(recipient_sets(&destination(Format::Age), &recipients)),
+                refused_for_mixing(&recipient_sets(&destination(Format::Age), &recipients)),
                 "a native age set mixing a hybrid recipient and {classic} was not refused"
             );
         }

@@ -64,8 +64,8 @@ fn recording_plugin(fixture: &Fixture) -> (PathBuf, String) {
 /// Put the plugin identity ahead of the software identity in alice's file, so
 /// a run that offered both kinds at once would reach the plugin first.
 fn prepend_plugin_identity(fixture: &Fixture) {
-    let software = std::fs::read_to_string(&key_file(fixture)).unwrap();
-    std::fs::write(&key_file(fixture), format!("{PLUGIN_IDENTITY}\n{software}")).unwrap();
+    let software = std::fs::read_to_string(key_file(fixture)).unwrap();
+    std::fs::write(key_file(fixture), format!("{PLUGIN_IDENTITY}\n{software}")).unwrap();
 }
 
 /// A file identity that opens the file ends the search before a plugin, such
@@ -285,8 +285,8 @@ fn encrypt_identity_file(fixture: &Fixture) {
         .status()
         .unwrap();
     assert!(status.success(), "age could not encrypt the identity file");
-    std::fs::rename(&encrypted, &key_file(fixture)).unwrap();
-    std::fs::set_permissions(&key_file(fixture), std::fs::Permissions::from_mode(0o600)).unwrap();
+    std::fs::rename(&encrypted, key_file(fixture)).unwrap();
+    std::fs::set_permissions(key_file(fixture), std::fs::Permissions::from_mode(0o600)).unwrap();
 }
 
 /// Every file under `directory` holding `needle`.
@@ -483,6 +483,10 @@ fn fix_refuses_a_raw_age_audience_mixing_hybrid_and_classic_before_writing() {
         before,
         "the raw age file changed"
     );
-    assert_eq!(fixture.read(".sops.yaml"), policy, "the policy was rewritten");
+    assert_eq!(
+        fixture.read(".sops.yaml"),
+        policy,
+        "the policy was rewritten"
+    );
     assert_eq!(fixture.head(), head, "a commit was made");
 }
