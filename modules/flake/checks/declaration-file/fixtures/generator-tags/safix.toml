@@ -1,0 +1,13 @@
+[project]
+name = "fixture"
+revision = "1.0"
+
+[users.alice]
+recipient = "age1fixturedeclaaa0000000000000000000000000000000000000000000000"
+
+[profiles.default]
+SEED = { held_by = "alice", type = "hex", intermediary = true, generate = { bytes = 32, tags = ["seed"] } }
+TOKEN = { held_by = "alice", type = "base64", generate = { tags = ["tls", "web"] } }
+DH = { held_by = "alice", type = "dhparams", generate = { group = "ffdhe2048", tags = ["tls"] } }
+DH_FRESH = { held_by = "alice", type = "dhparams", generate = { group = "generated", bits = 3072 } }
+URL = { composed = "https://${SEED}@example.org" }

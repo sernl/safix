@@ -731,6 +731,7 @@ fn levels() -> Vec<Level> {
                 ("owner", "owner = \"root\"".to_owned()),
                 ("group", "group = \"root\"".to_owned()),
                 ("needed_for_users", "needed_for_users = true".to_owned()),
+                ("intermediary", "intermediary = true".to_owned()),
                 ("restart_units", "restart_units = []".to_owned()),
                 ("reload_units", "reload_units = []".to_owned()),
             ]
@@ -790,6 +791,7 @@ fn levels() -> Vec<Level> {
                     declaring("generate = { runtime_inputs = [] }"),
                 ),
                 ("network", declaring("generate = { network = false }")),
+                ("tags", declaring("generate = { tags = [\"tls\"] }")),
             ],
             refused: ["script", "prompts", "dependencies", "validation"]
                 .into_iter()

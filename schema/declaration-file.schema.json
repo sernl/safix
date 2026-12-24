@@ -231,6 +231,7 @@
         "owner": { "type": "string" },
         "group": { "type": "string" },
         "needed_for_users": { "type": "boolean" },
+        "intermediary": { "type": "boolean" },
         "restart_units": { "$ref": "#/$defs/strings" },
         "reload_units": { "$ref": "#/$defs/strings" },
         "providers": false,
@@ -260,6 +261,10 @@
         },
         "runtime_inputs": { "$ref": "#/$defs/strings" },
         "network": { "type": "boolean" },
+        "tags": {
+          "type": "array",
+          "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]*$" }
+        },
         "script": false,
         "prompts": false,
         "dependencies": false,

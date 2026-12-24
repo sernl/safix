@@ -492,6 +492,7 @@ let
         "files"
         "runtime_inputs"
         "network"
+        "tags"
       ];
       scriptFields = [
         "script"
@@ -525,6 +526,7 @@ let
         files = { };
         runtimeInputs = null;
         network = null;
+        tags = null;
       }
     else if !(builtins.isAttrs value) then
       invalid file at "`generate` is neither true, false nor a table"
@@ -537,6 +539,7 @@ let
         files = if value ? files then readGenerateFiles file at value.files else { };
         runtimeInputs = optional value "runtime_inputs" (strings file at "generate.runtime_inputs");
         network = optional value "network" (flag file at "generate.network");
+        tags = optional value "tags" (strings file at "generate.tags");
       };
 
   # `generate.files`: declaration keys to the output each receives, keyed by
@@ -610,6 +613,7 @@ let
     "owner"
     "group"
     "needed_for_users"
+    "intermediary"
     "restart_units"
     "reload_units"
   ];
@@ -715,6 +719,7 @@ let
         owner = str "owner";
         group = str "group";
         neededForUsers = bool "needed_for_users";
+        intermediary = bool "intermediary";
         restartUnits = list "restart_units";
         reloadUnits = list "reload_units";
       })
@@ -872,6 +877,7 @@ let
     "owner"
     "group"
     "neededForUsers"
+    "intermediary"
     "restartUnits"
     "reloadUnits"
   ];
@@ -1092,6 +1098,7 @@ let
                     group
                     ;
                   neededForUsers = if d.neededForUsers == null then false else d.neededForUsers;
+                  intermediary = if d.intermediary == null then false else d.intermediary;
                   restartUnits = if d.restartUnits == null then [ ] else d.restartUnits;
                   reloadUnits = if d.reloadUnits == null then [ ] else d.reloadUnits;
                 };
@@ -1229,6 +1236,7 @@ let
       inherit (storing)
         format
         neededForUsers
+        intermediary
         restartUnits
         reloadUnits
         ;
@@ -1262,7 +1270,7 @@ let
           )
         ) e.generate.files;
       }
-      // lib.filterAttrs (_: v: v != null) { inherit (e.generate) runtimeInputs network; };
+      // lib.filterAttrs (_: v: v != null) { inherit (e.generate) runtimeInputs network tags; };
 
   records =
     judged:

@@ -526,6 +526,9 @@ fn typed_shape(refuse: &Refuse<'_>, name: &str, generator: &Generator) -> Result
     if !command && generator.network {
         return Err(refuse.at(&at, format!("is a typed {kind} generator and takes no network grant; only command runs a fragment of its own")));
     }
+    if let Some(tag) = generator.tags.iter().find(|tag| !super::names::is_name(tag)) {
+        return Err(refuse.at(&at, format!("carries the tag '{tag}', which is not [a-z0-9][a-z0-9_-]* and so cannot be named on the command line")));
+    }
     if !command && generator.runtime_inputs != ["coreutils"] {
         return Err(refuse.at(&at, format!("is a typed {kind} generator and takes no runtime_inputs; only command runs a fragment of its own")));
     }
