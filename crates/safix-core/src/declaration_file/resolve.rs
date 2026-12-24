@@ -867,7 +867,9 @@ impl Resolved<'_> {
     }
 
     /// `generatorPlanIn`: a typed generator reads nothing, so every round of
-    /// the order is one, in name order, and no generator has inputs.
+    /// the order is one, in name order, and no generator has inputs. A
+    /// grantee reads a granted value and never runs its owner's generator,
+    /// so a person's plan holds the generators they own and no other.
     pub(crate) fn generator_plan(&self) -> Value {
         let registry = self.registry;
         Value::Object(
@@ -878,6 +880,7 @@ impl Resolved<'_> {
                     let sources = registry.sources(user);
                     let generating: Vec<(&String, &Generator)> = sources
                         .iter()
+                        .filter(|(_, (_, owner))| *owner == user)
                         .filter_map(|(name, (_, owner))| {
                             registry
                                 .own_entry(owner, name)
@@ -1042,6 +1045,23 @@ mod tests {
                 kind.as_str()
             );
         }
+    }
+
+    /// A grantee holds the granted value without running its generator: the
+    /// owner's plan mints it and bob's names nothing, as `generatorPlanIn`
+    /// says, so `safix generate bob` cannot replace alice's value.
+    #[test]
+    fn a_granted_generated_entry_is_planned_for_its_owner_alone() {
+        let projection = projection(
+            "[profiles.default]\n\
+             TOKEN = { held_by = \"alice\", shared_with = [\"bob\"], type = \"hex\", generate = { bytes = 16 } }\n",
+        )
+        .unwrap();
+        assert!(placement(&projection, "bob", "token").generator.is_some());
+        let plan = projection.json(crate::nix::Attribute::GeneratorPlan);
+        assert_eq!(plan.pointer("/alice/order"), Some(&json!(["token"])));
+        assert_eq!(plan.pointer("/bob/order"), Some(&json!([])));
+        assert_eq!(plan.pointer("/bob/outputs"), Some(&json!({})));
     }
 
     #[test]
