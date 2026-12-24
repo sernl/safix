@@ -85,11 +85,14 @@ pub enum Attribute {
     /// The age plugins a repository may encrypt to, `name -> { interactive;
     /// generate; }`, the card plugin included.
     AgePlugins,
+    /// Every store target added since the first four, by word: each one's
+    /// settings and mappings, as `crate::target_report` reads them.
+    Stores,
 }
 
 impl Attribute {
     /// Every attribute, in declaration order.
-    pub const ALL: [Self; 22] = [
+    pub const ALL: [Self; 23] = [
         Self::Placements,
         Self::Audiences,
         Self::GovernedFiles,
@@ -112,6 +115,7 @@ impl Attribute {
         Self::Contract,
         Self::RequireReason,
         Self::AgePlugins,
+        Self::Stores,
     ];
 
     /// The attribute path under the flake, as `nix eval` takes it.
@@ -140,6 +144,7 @@ impl Attribute {
             Self::Contract => "safix.lib.contract",
             Self::RequireReason => "safix.lib.requireReason",
             Self::AgePlugins => "safix.lib.agePlugins",
+            Self::Stores => "safix.lib.stores",
         }
     }
 
@@ -169,6 +174,7 @@ impl Attribute {
             Self::Contract => "flake.safix.lib.contract",
             Self::RequireReason => "flake.safix.requireReason",
             Self::AgePlugins => "flake.safix.agePlugins",
+            Self::Stores => "flake.safix.lib.stores",
         }
     }
 

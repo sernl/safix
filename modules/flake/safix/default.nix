@@ -22,6 +22,7 @@ let
   bitwardenLib = import ./bitwarden.nix { inherit lib; };
   onepasswordLib = import ./onepassword.nix { inherit lib; };
   mirrorsLib = import ./mirrors.nix { inherit lib; };
+  storeTargets = import ./store-targets.nix { inherit lib; };
 
   cfg = config.flake.safix;
 
@@ -525,6 +526,13 @@ in
       inherit (cfg.onepassword) account;
       mappings = storeMappings.onepassword;
     };
+
+    # Every store target added since the first four, keyed by its word: its
+    # settings and its mappings, hand-written and expanded from a mirror, in
+    # the one shape `crates/safix-core/src/target_report.rs` reads.
+    stores = lib.mapAttrs' (
+      key: target: lib.nameValuePair target.word (target.projectionOf cfg.${key} storeMappings.${key})
+    ) storeTargets;
 
     # The alphabet a user, anchor or secret name must be drawn from, as the
     # unanchored pattern resolve.nix matches with. `safix adduser` reads it to

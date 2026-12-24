@@ -1884,3 +1884,129 @@ pub(super) fn tag_recipient_plugin_unsupported(
         --generate --tpm-recipient gives age1tpm1)."
     )
 }
+
+/// A store target's projected declaration that its own types do not read.
+pub(super) fn store_declaration_unreadable(
+    option: &str,
+    mapping: Option<&str>,
+    cause: &str,
+) -> String {
+    let what = mapping.map_or_else(
+        || format!("{option} evaluated to settings"),
+        |mapping| format!("{option}.{mapping} evaluated to a store half"),
+    );
+    format!(
+        "{what} this runtime does not read: {cause}.\n\
+        The nix module and this binary come from different safix versions; update\n\
+        the flake input and the binary together."
+    )
+}
+
+pub(super) fn secret_service_unavailable(program: &str) -> String {
+    format!(
+        "could not run {program}, so no secret-service mapping was judged and\n\
+        nothing was written on either side.\n\
+        \n\
+        safix reaches the keyring only through libsecret's own command. Install\n\
+        libsecret, or point safix at the secret-tool you have:\n\
+        \n\
+        \x20   SAFIX_SECRET_TOOL=/path/to/secret-tool safix sync secret-service"
+    )
+}
+
+pub(super) fn secret_service_unreachable(output: &str) -> String {
+    format!(
+        "secret-tool reached no Secret Service, so no secret-service mapping was\n\
+        judged and nothing was written on either side.\n\
+        \n\
+        The keyring is the one your desktop session's bus names in\n\
+        DBUS_SESSION_BUS_ADDRESS. Run this from a session whose keyring is running\n\
+        (GNOME Keyring, KeePassXC with Secret Service integration, or oo7).\n\
+        \n\
+        secret-tool said:\n\
+        \n\
+        {output}"
+    )
+}
+
+pub(super) fn secret_service_locked(address: &str, unlock: &str, output: &str) -> String {
+    format!(
+        "the keyring holding '{address}' is locked, so this mapping was not judged\n\
+        and nothing was written for it.\n\
+        \n\
+        safix never unlocks a keyring and never holds its password. Unlock it\n\
+        from your desktop's keyring window, or ask it to prompt you:\n\
+        \n\
+        \x20   {unlock}\n\
+        \n\
+        then run safix again.\n\
+        \n\
+        secret-tool said:\n\
+        \n\
+        {output}"
+    )
+}
+
+pub(super) fn secret_service_ambiguous(address: &str, items: usize) -> String {
+    format!(
+        "the attributes '{address}' match {items} items in the keyring, so this\n\
+        mapping was not judged and nothing was written for it.\n\
+        \n\
+        The Secret Service matches every item carrying at least the given\n\
+        attributes. Declare the attribute that tells the item apart; this lists\n\
+        every match with its attributes:\n\
+        \n\
+        \x20   secret-tool search --all {}",
+        address.replace('=', " ")
+    )
+}
+
+pub(super) fn secret_service_not_exact(address: &str, extra: &[String]) -> String {
+    format!(
+        "the item at '{address}' also carries the attributes {}, so nothing was\n\
+        written for this mapping.\n\
+        \n\
+        secret-tool updates an item only when its attributes equal the given\n\
+        ones; over this item it would add a second item instead, and the next\n\
+        run would find two. Declare the item's full attribute set in the\n\
+        mapping.",
+        extra.join(", ")
+    )
+}
+
+pub(super) fn secret_service_command_failed(
+    address: &str,
+    arguments: &str,
+    output: &str,
+) -> String {
+    format!(
+        "secret-tool refused over '{address}', so nothing more was written for this\n\
+        mapping.\n\
+        \n\
+        It was run as: secret-tool {arguments}\n\
+        \n\
+        It said:\n\
+        \n\
+        {output}"
+    )
+}
+
+pub(super) fn secret_service_item_absent(
+    mapping: &str,
+    address: &str,
+    mode: &str,
+    empty: bool,
+) -> String {
+    let held = if empty {
+        "holds an empty value"
+    } else {
+        "is not in the keyring"
+    };
+    format!(
+        "mapping '{mapping}' ({mode}) takes its value from '{address}', which\n\
+        {held}, so nothing was written for it.\n\
+        \n\
+        Store the value in the keyring first, or change the mapping's mode to one\n\
+        that writes the keyring from safix."
+    )
+}

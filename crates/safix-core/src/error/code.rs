@@ -317,6 +317,14 @@ refusal_codes! {
     PluginIdentityUnreadable => "safix::plugin_identity_unreadable",
     PluginAnchorUnusable => "safix::plugin_anchor_unusable",
     TagRecipientPluginUnsupported => "safix::tag_recipient_plugin_unsupported",
+    StoreDeclarationUnreadable => "safix::store_declaration_unreadable",
+    SecretServiceUnavailable => "safix::secret_service_unavailable",
+    SecretServiceUnreachable => "safix::secret_service_unreachable",
+    SecretServiceLocked => "safix::secret_service_locked",
+    SecretServiceAmbiguous => "safix::secret_service_ambiguous",
+    SecretServiceNotExact => "safix::secret_service_not_exact",
+    SecretServiceCommandFailed => "safix::secret_service_command_failed",
+    SecretServiceItemAbsent => "safix::secret_service_item_absent",
 }
 
 /// The namespace shared by every refusal code.

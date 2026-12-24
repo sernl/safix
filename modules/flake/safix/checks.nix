@@ -25,6 +25,19 @@ let
   pass = import ./pass.nix { inherit lib; };
   bitwarden = import ./bitwarden.nix { inherit lib; };
   onepassword = import ./onepassword.nix { inherit lib; };
+  storeTargets = import ./store-targets.nix { inherit lib; };
+
+  # ── the store targets added since the first four ──
+  # One check per target, over the rules ./store-target.nix gives it. As with
+  # every target above, only the half of a mapping in the consumer's own
+  # declarations is checked: the store's half needs the store.
+  mkStoreTargetCheck =
+    pkgs: registry: target: record:
+    mkMessageCheck pkgs {
+      name = "safix-${target.word}-refusals";
+      subject = "safix ${target.word}: these mappings break rules evaluation refuses on.";
+      messages = target.violationsOf registry record;
+    };
 
   # The one shell every message-bearing check runs: it fails while the file it
   # is handed has any line in it. Exposed so a drill runs these bytes rather
@@ -529,6 +542,9 @@ let
         account = null;
         mappings = { };
       },
+      # Each store target added since the first four, by the attribute it is
+      # declared under, as `flake.safix.<key>` holds it.
+      stores ? { },
     }:
     let
       registry = {
@@ -558,6 +574,12 @@ let
       safix-public-no-rule = mkPublicRuleCheck pkgs registry;
       safix-audience-separator = mkSeparatorCheck pkgs registry;
     }
+    // lib.mapAttrs' (
+      key: target:
+      lib.nameValuePair "safix-${target.word}-refusals" (
+        mkStoreTargetCheck pkgs registry target (stores.${key} or { mappings = { }; })
+      )
+    ) storeTargets
     // lib.optionalAttrs (committedPolicy != null) {
       safix-policy-drift = policy.mkDriftCheck pkgs {
         committed = committedPolicy;
@@ -602,5 +624,6 @@ in
     mkSeparatorCheck
     mkPathCollisionCheck
     mkChecks
+    mkStoreTargetCheck
     ;
 }

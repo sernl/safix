@@ -190,6 +190,20 @@ pub fn bw_stub() -> &'static str {
         .as_str()
 }
 
+/// The `secret-tool` the `secret_service` tests delegate across, everywhere but
+/// `checks.safix-secret-service-cli`. See the head of
+/// `tests/support/secret-tool-stub.rs`.
+pub fn secret_tool_stub() -> &'static str {
+    static PATH: OnceLock<String> = OnceLock::new();
+    PATH.get_or_init(|| {
+        located(
+            "SAFIX_TEST_SECRET_TOOL_STUB",
+            env!("CARGO_BIN_EXE_safix-secret-tool-stub"),
+        )
+    })
+    .as_str()
+}
+
 /// The master password every bitwarden run in this suite unlocks with.
 ///
 /// Plainly not a credential, the way [`OP_FIXTURE_TOKEN`] is plainly not one,
@@ -521,6 +535,9 @@ pub struct Fixture {
     /// The declared 1Password mirror, as `flake.safix.lib.onepassword` projects
     /// it.
     onepassword: Value,
+    /// Every store target added since the first four, by word, as
+    /// `flake.safix.lib.stores` projects them.
+    stores: Value,
     clan_flake: Option<PathBuf>,
     /// A second git repository this fixture also owns, once
     /// [`Fixture::declare_vault`] has stood one up. `None` is what makes
@@ -658,6 +675,7 @@ impl Fixture {
             // rather than a missing declaration, so `null` here is what every
             // fixture that declares no 1password mapping drives.
             onepassword: json!({ "account": null, "mappings": [] }),
+            stores: json!({}),
             subjects: json!({ "alice": [alice.clone()], "bob": [bob.clone()] }),
             subject_records: json!({ "machines": {}, "services": {}, "groups": {} }),
             // What a fleet that has never heard of delegation evaluates to, and
@@ -1658,6 +1676,35 @@ impl Fixture {
         self.work.join("password-store")
     }
 
+    /// Where the stubbed `secret-tool` keeps its keyring, its records and its
+    /// switches.
+    pub fn secret_service_spool(&self) -> PathBuf {
+        self.work.join("secret-tool-spool")
+    }
+
+    /// The environment that points a secret-service run at the stub.
+    ///
+    /// `DBUS_SESSION_BUS_ADDRESS` names a socket inside the scratch directory
+    /// that nothing listens on, so a run that escaped `SAFIX_SECRET_TOOL` and
+    /// reached a real `secret-tool` would find no keyring rather than the
+    /// operator's. [`refuse_a_real_keyring`] requires both.
+    pub fn secret_service_env(&self) -> Vec<(String, String)> {
+        vec![
+            (
+                "SAFIX_SECRET_TOOL".to_owned(),
+                secret_tool_stub().to_owned(),
+            ),
+            (
+                "SAFIX_SECRET_TOOL_STUB_SPOOL".to_owned(),
+                self.secret_service_spool().to_string_lossy().into_owned(),
+            ),
+            (
+                "DBUS_SESSION_BUS_ADDRESS".to_owned(),
+                format!("unix:path={}", self.work.join("no-bus").display()),
+            ),
+        ]
+    }
+
     /// Where the stubbed `pass` keeps its own store, its spool and its
     /// switches.
     pub fn pass_spool(&self) -> PathBuf {
@@ -1992,6 +2039,44 @@ impl Fixture {
         self.write_fixtures();
     }
 
+    /// Declare one mapping on a store target added since the first four, in
+    /// the uniform shape `modules/flake/safix/default.nix` projects under
+    /// `flake.safix.lib.stores.<target>`: `store` is the target's own address
+    /// record and `fields` the fields record, `json!({})` for none.
+    pub fn seed_store_mapping(
+        &mut self,
+        target: &str,
+        id: &str,
+        mode: &str,
+        safix: (&str, &str),
+        store: serde_json::Value,
+        fields: serde_json::Value,
+    ) {
+        let (user, name) = safix;
+        let declared = self.stores.as_object_mut().unwrap();
+        let entry = declared
+            .entry(target.to_owned())
+            .or_insert_with(|| json!({ "settings": {}, "mappings": [] }));
+        entry["mappings"].as_array_mut().unwrap().push(json!({
+            "id": id,
+            "mode": mode,
+            "safix": { "user": user, "name": name },
+            "fields": fields,
+            "store": store,
+        }));
+        self.write_fixtures();
+    }
+
+    /// Declare a store target's own settings, in its own shape.
+    pub fn store_settings_are(&mut self, target: &str, settings: serde_json::Value) {
+        let declared = self.stores.as_object_mut().unwrap();
+        let entry = declared
+            .entry(target.to_owned())
+            .or_insert_with(|| json!({ "settings": {}, "mappings": [] }));
+        entry["settings"] = settings;
+        self.write_fixtures();
+    }
+
     /// Declare the account every invocation of a 1password run names.
     pub fn onepassword_account_is(&mut self, account: &str) {
         self.onepassword["account"] = json!(account);
@@ -2267,6 +2352,7 @@ impl Fixture {
         write_json(&self.work.join("pass.json"), &self.pass);
         write_json(&self.work.join("bitwarden.json"), &self.bitwarden);
         write_json(&self.work.join("onepassword.json"), &self.onepassword);
+        write_json(&self.work.join("stores.json"), &self.stores);
         write_json(&self.work.join("recipients.json"), &self.subjects);
         write_json(&self.work.join("subjects-lib.json"), &self.subject_records);
         write_json(&self.work.join("governed.json"), &governed);
@@ -2426,6 +2512,7 @@ impl Fixture {
         refuse_a_real_store(self, arguments, extra);
         refuse_a_real_vault(self, arguments, extra);
         refuse_a_real_onepassword(self, arguments, extra);
+        refuse_a_real_keyring(self, arguments, extra);
         let master = terminal_master();
         let name = ptsname(&master, Vec::new()).expect("the pair has no name");
         let slave = open_without_claiming(Path::new(&*String::from_utf8_lossy(name.as_bytes())));
@@ -3076,6 +3163,7 @@ impl Fixture {
         refuse_a_real_store(self, arguments, extra);
         refuse_a_real_vault(self, arguments, extra);
         refuse_a_real_onepassword(self, arguments, extra);
+        refuse_a_real_keyring(self, arguments, extra);
         let mut command = match (stdin, detached()) {
             (Some(_), Some(setsid)) => {
                 let mut command = Command::new(setsid);
@@ -3144,6 +3232,7 @@ impl Fixture {
                 "SAFIX_FIXTURE_ONEPASSWORD",
                 self.work.join("onepassword.json"),
             )
+            .env("SAFIX_FIXTURE_STORES", self.work.join("stores.json"))
             .env("SAFIX_FIXTURE_HOOK", self.work.join("hook.json"))
             .env(
                 "SAFIX_FIXTURE_ENROLL_HOOK",
@@ -3992,10 +4081,14 @@ fn refuse_a_real_database(fixture: &Fixture, arguments: &[&str], extra: &[(&str,
     // so it is exempt the way `sync clan` always was. The bare form still
     // reaches keepassxc and is still guarded.
     let touches_keepassxc = match arguments.first() {
-        Some(&("sync" | "audit")) => !matches!(
-            arguments.get(1),
-            Some(&("clan" | "pass" | "bitwarden" | "1password"))
-        ),
+        Some(&("sync" | "audit")) => {
+            !matches!(
+                arguments.get(1),
+                Some(&("clan" | "pass" | "bitwarden" | "1password"))
+            ) && !arguments
+                .get(1)
+                .is_some_and(|word| safix_core::target_report::StoreTarget::of(word).is_some())
+        }
         _ => false,
     } && !arguments.contains(&"-h")
         && !arguments.contains(&"--help");
@@ -4026,6 +4119,57 @@ fn refuse_a_real_database(fixture: &Fixture, arguments: &[&str], extra: &[(&str,
              scratch directory {scratch}. Declare Fixture::kdbx and nothing else."
         );
     }
+}
+
+/// Refuse a run reaching the secret-service target that could reach the
+/// session bus of the machine running the suite.
+///
+/// A machine that develops this suite plausibly runs an unlocked desktop
+/// keyring, and `secret-tool store` replaces an item without asking. The bus
+/// is what reaches it, so the bus is what is checked: it must be a socket
+/// inside the fixture's own scratch directory, where either nothing listens
+/// ([`Fixture::secret_service_env`], with the stub) or a keyring
+/// `secret_service_cli.rs` started for the test does. `SAFIX_SECRET_TOOL` must
+/// be named too, so no run resolves `secret-tool` from the path by accident. A
+/// bare `sync` or `audit` over a fixture declaring a secret-service mapping
+/// reaches the target too, so it is guarded the same way as one naming it.
+fn refuse_a_real_keyring(fixture: &Fixture, arguments: &[&str], extra: &[(&str, &str)]) {
+    let declares = std::fs::read_to_string(fixture.work.join("stores.json"))
+        .unwrap_or_default()
+        .contains("\"secret-service\"");
+    let reaches = match arguments.first() {
+        Some(&("sync" | "audit")) => match arguments.get(1) {
+            Some(&"secret-service") => true,
+            None => declares,
+            Some(word) if word.starts_with('-') => declares,
+            Some(_) => false,
+        },
+        _ => false,
+    } && !arguments.contains(&"-h")
+        && !arguments.contains(&"--help");
+    if !reaches {
+        return;
+    }
+    let named = |variable: &str| {
+        extra
+            .iter()
+            .find(|(held, _)| *held == variable)
+            .map(|(_, value)| *value)
+    };
+    assert!(
+        named("SAFIX_SECRET_TOOL").is_some(),
+        "a run reaching the secret-service target did not name SAFIX_SECRET_TOOL, so \
+         it would have run whichever secret-tool the path holds. Build the environment \
+         with Fixture::secret_service_env."
+    );
+    let scratch = format!("unix:path={}/", fixture.work.display());
+    assert!(
+        named("DBUS_SESSION_BUS_ADDRESS").is_some_and(|bus| bus.starts_with(&scratch)),
+        "a run reaching the secret-service target did not point DBUS_SESSION_BUS_ADDRESS \
+         at a socket inside the fixture's scratch directory {scratch}, so it could reach \
+         the keyring of this machine's own session. Build the environment with \
+         Fixture::secret_service_env."
+    );
 }
 
 /// Refuse a sync or audit run that has not been pointed at the `pass` stub.

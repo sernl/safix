@@ -1261,6 +1261,7 @@ mod tests {
                 Attribute::Contract => read::<Contract>(value, attribute),
                 Attribute::RequireReason => read::<crate::access::Level>(value, attribute),
                 Attribute::AgePlugins => read::<crate::recipient::Plugins>(value, attribute),
+                Attribute::Stores => read::<crate::target_report::Stores>(value, attribute),
                 Attribute::VaultDeclared => read::<bool>(value, attribute),
                 Attribute::PolicyText | Attribute::NameRegex => read::<String>(value, attribute),
                 Attribute::OnboardingHook

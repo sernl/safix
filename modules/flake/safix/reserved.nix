@@ -21,7 +21,7 @@
 # reasonably name a mapping buys nothing.
 #
 # `crates/safix-core/src/bridge.rs`'s `RESERVED_MAPPING_WORDS` carries the same
-# six words in the same order, and `checks.safix-reserved-words` is what holds
+# words in the same order, and `checks.safix-reserved-words` is what holds
 # the two equal — the runtime reaches a mapping name from a projection no
 # `violationsOf` ever saw, so both halves need the list and neither may be the
 # one that drifts.
@@ -33,5 +33,6 @@
     "bitwarden"
     "1password"
     "all"
+    "secret-service"
   ];
 }

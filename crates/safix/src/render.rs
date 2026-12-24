@@ -1299,6 +1299,9 @@ pub fn audit(report: &audit::Report) -> String {
     if let Some(onepassword) = &report.onepassword {
         push_onepassword_audit(&mut out, onepassword);
     }
+    for store in &report.stores {
+        push_store_audit(&mut out, store);
+    }
     push_linked(&mut out, &report.linked);
     out
 }
@@ -3012,6 +3015,301 @@ fn push_bitwarden_lingering(out: &mut String, entries: &[String]) {
     }
 }
 
+/// What a sync run did on one store target added since the first four, one
+/// line per selected mapping.
+///
+/// [`pass`]'s shape, over the target's own word: every such target reports the
+/// same set of outcomes, so one renderer serves them all and the remedies name
+/// the target the mapping is declared on.
+#[must_use]
+pub fn store_target(report: &safix_core::target_report::Report) -> String {
+    let mut out = String::new();
+    if report.converged.is_empty() {
+        let empty = format!("{PROGRAM}: no {} mapping is declared.\n", report.target);
+        out.push_str(&empty);
+        return out;
+    }
+
+    for entry in &report.converged {
+        let line = format!(
+            "{PROGRAM}: {mapping}  {flow}  {mode}  {outcome}\n",
+            mapping = entry.mapping,
+            flow = store_flow(entry),
+            mode = entry.mode,
+            outcome = entry.outcome.as_str(),
+        );
+        out.push_str(&line);
+        push_store_detail(&mut out, report.target, entry);
+    }
+
+    push_store_lingering(&mut out, &report.lingering);
+
+    let tally = report.tally();
+    let fields_updated = counted("fields updated", tally.fields_updated);
+    let fields_diverged = counted("fields diverged", tally.fields_diverged);
+    let closing = format!(
+        "{PROGRAM}: {total} {target} mapping(s) against {location}: {} updated, {} pulled, \
+         {} unchanged, {} conflict, {} refused, {} not judged{fields_updated}{fields_diverged}.\n",
+        tally.updated,
+        tally.pulled,
+        tally.unchanged,
+        tally.conflict,
+        tally.refused,
+        tally.not_judged,
+        total = report.converged.len(),
+        target = report.target,
+        location = report.location.as_deref().unwrap_or(report.target),
+    );
+    out.push_str(&closing);
+    out
+}
+
+/// One mapping's endpoints, in the order the value moved between them, by
+/// [`pass_flow`]'s rule.
+fn store_flow(entry: &safix_core::target_report::Converged) -> String {
+    use safix_core::sync::Outcome;
+    match entry.outcome {
+        Outcome::Updated | Outcome::FieldsUpdated(_) => {
+            format!("{} -> {}", entry.safix, entry.address)
+        }
+        Outcome::Pulled => format!("{} -> {}", entry.address, entry.safix),
+        _ => format!("{} <-> {}", entry.safix, entry.address),
+    }
+}
+
+/// The paragraph under a store-target mapping whose two sides both moved.
+fn push_store_conflict(
+    out: &mut String,
+    target: &str,
+    entry: &safix_core::target_report::Converged,
+) {
+    out.push('\n');
+    if entry.mode == "backup" {
+        detail(
+            out,
+            &format!(
+                "{} holds a value that is not {}'s, and backup never overwrites one.",
+                entry.address, entry.safix
+            ),
+        );
+        detail(
+            out,
+            "Nothing was written, and no field either. Either accept the store's value,",
+        );
+        detail(out, "or declare");
+        remedy(out, &format!("mode = \"safix-to-{target}\";"));
+        detail(out, "on that mapping, which makes the store follow safix.");
+        return;
+    }
+    detail(
+        out,
+        &format!(
+            "{} and {} have both changed since the last agreement.",
+            entry.safix, entry.address
+        ),
+    );
+    detail(
+        out,
+        "Nothing was written, and nothing here decides which of the two was meant:",
+    );
+    detail(
+        out,
+        "last-writer-wins over secrets rewards whichever clock lied best.",
+    );
+    remedy(out, "to keep safix's value, declare on this mapping:");
+    remedy(out, &format!("    mode = \"safix-to-{target}\";"));
+    remedy(out, "to keep the store's, declare instead:");
+    remedy(out, &format!("    mode = \"{target}-to-safix\";"));
+    remedy(
+        out,
+        &format!(
+            "then:  {PROGRAM} sync {target} {mapping}",
+            mapping = entry.mapping
+        ),
+    );
+    remedy(out, "and put the mode back to two-way afterwards.");
+}
+
+/// The paragraph under a store-target mapping that needs a person.
+fn push_store_detail(out: &mut String, target: &str, entry: &safix_core::target_report::Converged) {
+    use safix_core::sync::Outcome;
+
+    match &entry.outcome {
+        Outcome::Contested(movers) => push_contested(out, &entry.safix, movers),
+        Outcome::Conflict => push_store_conflict(out, target, entry),
+
+        Outcome::Refused(reason) | Outcome::NotJudged(reason) => {
+            out.push('\n');
+            for line in reason.to_string().lines() {
+                detail(out, line);
+            }
+            out.push('\n');
+        }
+
+        Outcome::FieldsUpdated(fields) => {
+            out.push('\n');
+            detail(
+                out,
+                &format!(
+                    "{} already held {}'s value; the declared fields written are: {}.",
+                    entry.address,
+                    entry.safix,
+                    named_fields(fields),
+                ),
+            );
+        }
+
+        Outcome::FieldsDiverged(fields) => {
+            out.push('\n');
+            detail(
+                out,
+                &format!(
+                    "{} and {} agree on the value; these declared fields differ: {}.",
+                    entry.safix,
+                    entry.address,
+                    named_fields(fields),
+                ),
+            );
+            detail(out, "Nothing was written.");
+            push_store_field_remedy(out, target, entry.mode, &entry.mapping);
+        }
+
+        Outcome::Unchanged | Outcome::Updated | Outcome::Pulled => {}
+    }
+}
+
+/// What resolves a field divergence under one mode, for `sync` and `audit`
+/// alike.
+fn push_store_field_remedy(out: &mut String, target: &str, mode: &str, mapping: &str) {
+    if mode == "backup" {
+        detail(
+            out,
+            "backup never overwrites an existing entry, and writing its fields while",
+        );
+        detail(out, "refusing its value would make backup half a mode.");
+    } else if mode.starts_with("safix-to-") || mode == "two-way" {
+        remedy(out, &format!("{PROGRAM} sync {target} {mapping}"));
+    } else {
+        detail(
+            out,
+            "This mode writes safix rather than the store, and a field has one",
+        );
+        detail(
+            out,
+            "author: the declaration. Edit the declaration to say what the store",
+        );
+        detail(out, "holds, or declare a mode that writes the store:");
+        remedy(out, &format!("mode = \"safix-to-{target}\";"));
+    }
+}
+
+/// One store target's section of an audit report, one line per compared
+/// mapping, agreeing included.
+fn push_store_audit(out: &mut String, report: &safix_core::target_report::Audit) {
+    use safix_core::target_report::Found;
+
+    if report.compared.is_empty() {
+        let empty = format!("{PROGRAM}: no {} mapping is declared.\n", report.target);
+        out.push_str(&empty);
+        return;
+    }
+
+    for entry in &report.compared {
+        let line = format!(
+            "{PROGRAM}: {mapping}  {safix} <-> {address} {mode}  {outcome}\n",
+            mapping = entry.mapping,
+            safix = entry.safix,
+            address = entry.address,
+            mode = entry.mode,
+            outcome = entry.found.as_str(),
+        );
+        out.push_str(&line);
+        match &entry.found {
+            Found::Diverged => {
+                remedy(
+                    out,
+                    &format!("{PROGRAM} sync {} {}", report.target, entry.mapping),
+                );
+            }
+            Found::FieldsDiverged(fields) => {
+                out.push('\n');
+                detail(
+                    out,
+                    &format!(
+                        "The two sides agree on the value; these declared fields differ: {}.",
+                        named_fields(fields),
+                    ),
+                );
+                push_store_field_remedy(out, report.target, entry.mode, &entry.mapping);
+                out.push('\n');
+            }
+            Found::Unjudgeable(reason) => {
+                out.push('\n');
+                for line in reason.to_string().lines() {
+                    out.push_str("  ");
+                    out.push_str(line);
+                    out.push('\n');
+                }
+                out.push('\n');
+            }
+            Found::Agreeing => {}
+        }
+    }
+
+    push_store_lingering(out, &report.lingering);
+
+    let counting = |wanted: &str| {
+        report
+            .compared
+            .iter()
+            .filter(|entry| entry.found.as_str() == wanted)
+            .count()
+    };
+    let fields = counted("fields diverged", counting("fields diverged"));
+    let closing = format!(
+        "{PROGRAM}: {total} {target} mapping(s) against {location}: {agreeing} agreeing, \
+         {diverged} diverged, {unjudgeable} unjudgeable{fields}.\n",
+        total = report.compared.len(),
+        target = report.target,
+        location = report.location.as_deref().unwrap_or(report.target),
+        agreeing = counting("agreeing"),
+        diverged = counting("diverged"),
+        unjudgeable = counting("unjudgeable"),
+    );
+    out.push_str(&closing);
+}
+
+/// Addresses in a store target that no declared mapping accounts for.
+fn push_store_lingering(out: &mut String, entries: &[safix_core::target_report::Lingering]) {
+    for entry in entries {
+        out.push('\n');
+        if entry.companion {
+            detail(
+                out,
+                &format!(
+                    "{} is safix's own record of a two-way agreement, and the",
+                    entry.address
+                ),
+            );
+            detail(
+                out,
+                "mapping it belonged to is no longer declared. It holds no value \u{2014} only a",
+            );
+            detail(out, "digest of one \u{2014} and removing it is safe.");
+        } else {
+            detail(
+                out,
+                &format!("{} is in the store and no mapping declares it.", entry.address),
+            );
+            detail(
+                out,
+                "A removed mapping and an item a person made by hand look the same here.",
+            );
+        }
+        detail(out, "Nothing here will remove it; a person does that.");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use safix_core::audit::{ClanReport, Report};
@@ -3030,6 +3328,7 @@ mod tests {
             pass: None,
             bitwarden: None,
             onepassword: None,
+            stores: Vec::new(),
             linked: Vec::new(),
         };
         let rendered = audit(&report);

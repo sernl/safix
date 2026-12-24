@@ -65,6 +65,7 @@ pub fn oracle(input: &[u8]) {
     reads_as::<Option<String>>(&projection, Attribute::OnboardingHook);
     reads_as::<Option<String>>(&projection, Attribute::EnrollHook);
     reads_as::<bool>(&projection, Attribute::VaultDeclared);
+    reads_as::<crate::target_report::Stores>(&projection, Attribute::Stores);
 }
 
 #[cfg(test)]

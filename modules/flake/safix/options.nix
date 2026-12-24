@@ -27,6 +27,7 @@ let
   bitwarden = import ./bitwarden.nix { inherit lib; };
   onepassword = import ./onepassword.nix { inherit lib; };
   mirrors = import ./mirrors.nix { inherit lib; };
+  storeTargets = import ./store-targets.nix { inherit lib; };
 
   # The declared factors that unlock a database whose own composite key needs
   # more than a password. Local to this file rather than exported from
@@ -1104,5 +1105,8 @@ in
         refuses, such as two mappings naming one address.
       '';
     };
-  };
+  }
+  # One option per store target added since the first four, each declared by
+  # its own module through ./store-target.nix.
+  // lib.mapAttrs (_: target: target.declaration) storeTargets;
 }

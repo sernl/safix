@@ -118,6 +118,16 @@ path = "tests/support/bw-stub.rs"
 name = "safix-op-stub"
 path = "tests/support/op-stub.rs"
 
+# The `secret-tool` the secret_service suite delegates to everywhere but
+# `checks.safix-secret-service-cli`, which drives libsecret's real command over
+# a private session bus. Its header says how its answers were measured. It
+# refuses an invocation whose argument vector carries a value it holds and the
+# `clear` and `lock` verbs, so two of the transport's promises are enforced by
+# the thing safix runs.
+[[bin]]
+name = "safix-secret-tool-stub"
+path = "tests/support/secret-tool-stub.rs"
+
 # The Rust half of `checks.safix-declaration-file-agreement`: every attribute
 # the declaration-file resolver computes, written in one canonical form beside
 # the nix resolver's own for the same file. It lives here because the check is

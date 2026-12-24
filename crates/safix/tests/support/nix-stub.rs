@@ -44,7 +44,7 @@ use std::process::Command;
 /// The read mode is part of the assertion: `--raw` is a string taken verbatim
 /// and `--json` is a document, and a runtime that swapped them would be reading
 /// a quoted string as a pattern.
-const ATTRIBUTES: [(&str, Mode, Source); 22] = [
+const ATTRIBUTES: [(&str, Mode, Source); 23] = [
     (
         "safix.lib.placements",
         Mode::Json,
@@ -99,6 +99,11 @@ const ATTRIBUTES: [(&str, Mode, Source); 22] = [
         "safix.lib.onepassword",
         Mode::Json,
         Source::Fixture("SAFIX_FIXTURE_ONEPASSWORD"),
+    ),
+    (
+        "safix.lib.stores",
+        Mode::Json,
+        Source::Fixture("SAFIX_FIXTURE_STORES"),
     ),
     (
         "safix.onboardingHook",
