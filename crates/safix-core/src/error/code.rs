@@ -299,6 +299,8 @@ refusal_codes! {
     ProviderRootsUnsafe => "safix::provider_roots_unsafe",
     ProviderClaimConflict => "safix::provider_claim_conflict",
     StoragePathUnwalkable => "safix::storage_path_unwalkable",
+    SyncGroupIncomplete => "safix::sync_group_incomplete",
+    SyncGroupPullRefused => "safix::sync_group_pull_refused",
 }
 
 /// The namespace shared by every refusal code.

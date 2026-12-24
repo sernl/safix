@@ -100,10 +100,26 @@ A profile other than `default` inherits every declaration of `default`, field by
 A field is taken from the declaration itself, then from the declaration it inherits, then from the profile's `defaults`.
 `--profile` or `SAFIX_PROFILE` selects the profile a run reads names in; with one selected, `list` and `check` report that profile alone.
 
+#### `[keepassxc]`, `[pass]`, `[bitwarden]`, `[onepassword]`
+
+The store targets `safix sync` and `safix audit` converge against, with the fields of `flake.safix.<target>` in snake case: `[keepassxc]` takes `database`, `group`, `key_file` and `yubikey = { slot = …, serial = … }`, `[pass]` takes `store`, `[bitwarden]` takes `server`, and `[onepassword]` takes `account`.
+`[<target>.mappings.<id>]` declares one mapping, with `mode`, `safix = { user = …, name = … }` and the far side under the same key as in nix: `kdbx`, `pass`, `bitwarden` or `onepassword`, each with its address fields and an optional `fields = { username, url, notes, tags }`.
+A field's value is a string or `{ entry = "<name>" }`; see [KeePassXC](declarations.md#keepassxc) and the sections after it.
+`name` is the entry name a user holds, which for a declaration in a profile other than `default` carries the profile's suffix.
+
+#### `[mirrors.<name>]`
+
+One mirror, as in [Mirrors](declarations.md#mirrors): `users` (array of user names), `names` (array of globs, `["*"]` by default) and one table per target, holding `mode` and the far side with `{user}` and `{name}` in its strings.
+`group` is not read here, because groups are declared in nix.
+
+A mapping or an expanded mirror that a target's rules refuse is refused with `safix::declaration_invalid` when the file is resolved: an undeclared user or a name the user does not hold, a pull or two-way mapping onto a generated entry, two mappings at one address, an address ending in `.safix-sync-state`, an id that is a target keyword, a field the target cannot carry, and a field sourced from another entry on a target that carries it in an argument vector.
+A mirror is refused as well when it names an undeclared user, covers nobody, names no target, or expands to an id a hand-written mapping already has.
+In nix the same rules are flake checks; a declaration file has no flake check under its own resolver, so both resolvers refuse at resolution, and with a declaration file in a flake the nix resolver also refuses a nix-declared mapping those rules report.
+
 ## Extends
 
 `extends` merges the named files in order, a later one winning and a shared ancestor applied once.
-A child's declaration replaces the parent's for the same entry and profile, and a child's scope replaces the parent's of the same name; profile `defaults` merge field by field, `[users]` and `[rotation]` replace per name, `[storage]` merges per field, and `[project]` is never inherited.
+A child's declaration replaces the parent's for the same entry and profile, and a child's scope replaces the parent's of the same name; profile `defaults` merge field by field, `[users]` and `[rotation]` replace per name, a store target's fields and mappings replace per name, a mirror is replaced whole, `[storage]` merges per field, and `[project]` is never inherited.
 A target that is missing, resolves outside the repository after symbolic links are followed, or forms a cycle is refused with `safix::declaration_extends_unresolvable`.
 
 ## What is refused
@@ -114,7 +130,8 @@ Each of these is refused with `safix::declaration_field_refused`, naming the fie
 | --- | --- |
 | `providers`, `ref`, `refs`, `[providers]`, `[defaults]`, a profile's `defaults.providers` | safix is the store, so a declaration names no provider |
 | `[machines]`, `[services]`, `[groups]`, `[organizations]`, `[silos]` | declared in nix, beside the hosts that consume them |
-| `[vault]`, `[bridge]`, `[keepassxc]`, `[pass]`, `[bitwarden]`, `[onepassword]`, `onboarding_hook`, `enroll_hook`, `extra_governed_files` | declared in nix only |
+| `[vault]`, `onboarding_hook`, `enroll_hook`, `extra_governed_files` | declared in nix only |
+| `[bridge]` | the clan bridge reads a clan flake, which only a nix evaluation can open |
 | a user's `escrowed_to`, `managed_by` | reach organizations, declared in nix only |
 | a user's `carries`, `private`, `shared_with` | custody is declared on each secret |
 | a user's `per_host`, `per_tag` | reach hosts, declared in nix only |

@@ -39,7 +39,8 @@
         "outcome": { "type": "string", "pattern": "^[a-z_]+$", "description": "The outcome word, for example unchanged, updated, pulled, fields_updated, fields_diverged, conflict, refused, not_judged, absent_at_source, updated_toward_clan, updated_toward_safix. A later release of the same major may add words." },
         "fails": { "type": "boolean" },
         "fields": { "type": "array", "items": { "type": "string" } },
-        "refusal": { "$ref": "#/$defs/refusal" }
+        "refusal": { "$ref": "#/$defs/refusal" },
+        "contested_with": { "type": "array", "items": { "type": "string" }, "description": "For a sync conflict the hub raised across stores: every mapping of the same safix entry that moved since the last run. Absent otherwise." }
       }
     },
     "target": {

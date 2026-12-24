@@ -3035,6 +3035,7 @@ in
     wellFormedStorageRoot
     storageOverlap
     storageViolations
+    expandGroups
     ;
 
   violations = entryPoint violationsIn;

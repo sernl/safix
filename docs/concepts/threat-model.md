@@ -150,6 +150,14 @@ A value it serves leaves safix's custody: secretspec holds it in memory, may cac
 Each value served is recorded in the access log with the reason secretspec passes.
 The claim `safix provider register` writes names the executable and the variables the endpoint may read, so secretspec passes it those and not your whole environment; [Reading safix entries from secretspec](../guides/secretspec.md) has the details.
 
+## Values copied into another store
+
+`safix sync` copies a mapped value into clan, a KeePassXC database, a `pass` store, a Bitwarden vault or 1Password, and from there it is that store's: its encryption, its sharing, its backups, its devices and its own history decide who can read it, and nothing safix records reaches it.
+Removing a person from a safix audience does not remove them from a store they can read, and a new value written in safix reaches a store only on the next `sync`.
+On the way, a value travels on the store command's standard input or a pipe, never in an argument vector, and is held in memory by safix and by that command while it runs; the Bitwarden client's session key is in the environment of its child processes, where the same user can read it.
+One run judges every KeePassXC, `pass`, Bitwarden and 1Password mapping of one entry together, so a value moved in one of those stores reaches the others mapped to the same entry in that run; with safix as the hub, each store mapped to an entry can read what any other store mapped to it last changed.
+On those four targets the memory of a two-way agreement is a format tag and a SHA-256 digest of the agreed value, held in the store beside the value it is about and never in the repository; anyone who can read that store can read the value itself.
+
 ## Shell completion
 
 Completion offers names, never values.

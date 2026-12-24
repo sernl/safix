@@ -1720,3 +1720,34 @@ pub(super) fn storage_path_unwalkable(
         outside it. {remedy} the declaration that names {named}, then re-run."
     )
 }
+
+/// A mapping of a group left unwritten because another of its mappings could
+/// not be read.
+pub(super) fn sync_group_incomplete(mapping: &str, unjudged: &[String]) -> String {
+    format!(
+        "the mapping '{mapping}' was not written: another store moved the value of\n\
+        its safix entry, and {unread} of the same entry could not be read, so safix\n\
+        cannot tell whether that store moved too. Nothing was written for the entry.\n\
+        \n\
+        Taking one store's change while another store is out of sight is how a\n\
+        second change gets overwritten without anyone deciding it. Make {them}\n\
+        readable and run sync again, or run sync naming only the mappings you mean\n\
+        to converge.",
+        unread = if unjudged.len() == 1 {
+            format!("the mapping '{}'", unjudged.join(""))
+        } else {
+            format!("the mappings '{}'", unjudged.join("', '"))
+        },
+        them = if unjudged.len() == 1 { "it" } else { "them" },
+    )
+}
+
+/// A mapping of a group left unwritten because safix refused the group's pull.
+pub(super) fn sync_group_pull_refused(mapping: &str, pulled_by: &str) -> String {
+    format!(
+        "the mapping '{mapping}' was not written: it would have carried the value the\n\
+        mapping '{pulled_by}' pulled into safix, and safix's own write path refused that\n\
+        value, as the report says under '{pulled_by}'. A store is never given a value\n\
+        safix did not take."
+    )
+}

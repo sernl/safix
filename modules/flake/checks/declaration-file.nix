@@ -69,6 +69,7 @@
         typed-profile = "typed-profile";
         guide-password = "guide-password";
         guide-keypairs = "guide-keypairs";
+        stores = "stores";
       };
 
       refused = builtins.attrNames (builtins.readDir (fixtures + "/refused"));
@@ -152,6 +153,10 @@
               projection.contract
               projection.policyText
               projection.generatorPlan
+              projection.keepassxc
+              projection.pass
+              projection.bitwarden
+              projection.onepassword
             ] (projection.violations == [ ])
           );
         in

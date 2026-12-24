@@ -962,3 +962,38 @@ The item's title inside that vault.
 *Type:* the field submodule. *Default:* `{ }`.
 
 What the item carries beside its value; every field is carried, and a declared url becomes the item's own autofill website.
+
+## Mirrors
+
+A mirror declares mappings for many entries at once.
+Evaluation expands it into one ordinary mapping per selected entry on every target it names, named `<mirror>.<user>.<name>`, and `safix sync` and `safix audit` treat each one exactly as a hand-written mapping.
+
+#### `flake.safix.mirrors`
+
+*Type:* attribute set of mirrors. *Default:* `{ }`.
+
+Evaluation refuses a mirror naming an undeclared user or group, one covering nobody or naming no target, an expanded id a hand-written mapping already has, and an expanded mapping any rule of its target refuses, such as two mappings naming one address or a pull into a generated entry; the message names the mirror.
+
+#### `flake.safix.mirrors.<name>.users`
+
+*Type:* list of strings. *Default:* `[ ]`.
+
+The users whose entries the mirror covers.
+
+#### `flake.safix.mirrors.<name>.group`
+
+*Type:* null or string. *Default:* `null`.
+
+A declared group whose people the mirror covers as well, nested groups expanded; machines and services in it are not covered.
+
+#### `flake.safix.mirrors.<name>.names`
+
+*Type:* list of strings. *Default:* `[ "*" ]`.
+
+Glob patterns over the names a covered user holds, owned or shared: `*` matches any run of characters and `?` one character.
+
+#### `flake.safix.mirrors.<name>.keepassxc`, `.pass`, `.bitwarden`, `.onepassword`
+
+*Type:* null or a leg. *Default:* `null`.
+
+A leg names a `mode` the target accepts and the far side in the target's own shape (`kdbx`, `pass`, `bitwarden` or `onepassword`), with `{user}` and `{name}` replaced in every string by the entry's user and name.

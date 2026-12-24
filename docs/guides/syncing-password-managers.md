@@ -7,8 +7,8 @@ title: "Syncing to password managers"
 This page shows you how to keep a declared entry and one entry in another store from drifting apart.
 At the end a mapping names both sides, `safix audit` tells you whether they agree, and `safix sync` converges the one that has not moved.
 
-Mappings are declared in nix, in a flake-parts module of the declaring flake.
-A `safix.toml` refuses the `[bridge]`, `[keepassxc]`, `[pass]`, `[bitwarden]` and `[onepassword]` tables with `safix::declaration_field_refused`.
+Mappings are declared in nix, in a flake-parts module of the declaring flake, or in a `safix.toml`; [In safix.toml](#in-safixtoml) shows the second.
+The clan bridge is declared in nix alone, and a `safix.toml` refuses `[bridge]` with `safix::declaration_field_refused`.
 
 ## A mapping
 
@@ -65,6 +65,112 @@ Deleting a companion is safe and returns the mapping to bootstrap.
 
 A conflict is a finding and never a guess.
 Where both sides have moved since the last agreement, nothing is written, and the report names the two one-way modes that each resolve it.
+
+## One entry in several stores
+
+Map the same safix entry to more than one of KeePassXC, `pass`, Bitwarden and 1Password, and safix is the hub between them: one `safix sync` judges every mapping of that entry together.
+
+```nix
+{
+  flake.safix.keepassxc.mappings.api = {
+    mode = "two-way";
+    safix = { user = "alice"; name = "api-token"; };
+    kdbx.path = "alice/api";
+  };
+  flake.safix.bitwarden.mappings.api-bw = {
+    mode = "two-way";
+    safix = { user = "alice"; name = "api-token"; };
+    bitwarden.item = "api";
+  };
+  flake.safix.onepassword.mappings.api-op = {
+    mode = "two-way";
+    safix = { user = "alice"; name = "api-token"; };
+    onepassword = { vault = "Private"; item = "api"; };
+  };
+}
+```
+
+Change the item in Bitwarden on your phone and run `safix sync`: the one run pulls the new value into safix and writes it to the KeePassXC entry and the 1Password item.
+
+```text
+api  alice.api-token -> safix/alice/api  two-way  updated
+api-bw  api -> alice.api-token  two-way  pulled
+api-op  alice.api-token -> Private/api  two-way  updated
+```
+
+A store moved when it changed since its last agreement on a two-way mapping, or when a `<target>-to-safix` mapping names it and it holds a value other than safix's.
+There is no ranking of stores; the rules are these.
+
+- One store moved, or several moved to the same value: safix takes that value once, and every other mapping of the entry converges to it in its own mode, in the same run.
+- Two stores moved to different values: nothing is written for the entry, and every mapping of it reports `conflict` and names the mappings that moved.
+- A `<target>-to-safix` mapping whose store would be left holding the old value is never written to, so it is a conflict as well, named with the store that moved.
+- A mapping of the entry that could not be read withholds the whole entry, because its store may have moved too; each mapping that would have been written reports `safix::sync_group_incomplete` instead.
+
+A run narrowed to a target or to named mappings judges only the mappings it selected, as if the others were not declared.
+Run a bare `safix sync` to converge an entry across all of its stores.
+
+`safix audit` prints the entry's stores side by side, after every target's own section:
+
+```text
+across stores:
+  alice.api-token
+    keepassxc  agrees         safix/alice/api  (api)
+    1password  agrees         Private/api  (api-op)
+    bitwarden  differs        api  (api-bw)
+```
+
+Each line says whether that store agrees with safix, differs, holds nothing, has a declared field that differs, or could not be read.
+The table never changes the exit status, which the findings above it already decide.
+
+## Many entries at once
+
+A mirror writes the mappings for you: it selects entries by who holds them and by name, and names an address template on each store.
+
+```nix
+{
+  flake.safix.mirrors.work = {
+    users = [ "alice" ];
+    group = "oncall";
+    names = [ "api-*" ];
+    keepassxc = {
+      mode = "two-way";
+      kdbx.path = "{user}/{name}";
+    };
+    bitwarden = {
+      mode = "two-way";
+      bitwarden = { folder = "safix"; item = "{user}-{name}"; };
+    };
+  };
+}
+```
+
+Every entry alice or a person in `oncall` holds whose name starts with `api-` gets a KeePassXC mapping and a Bitwarden mapping, named for example `work.alice.api-token`, and the hub judges the two together.
+`safix sync keepassxc work.alice.api-token` narrows to one of them like any mapping.
+An expansion that would reuse a hand-written mapping's name or address, or that a target's own rule refuses, fails evaluation naming the mirror.
+
+## In safix.toml
+
+A project without nix declares the same mappings and mirrors in its `safix.toml`, with the option names in snake case.
+This declares one pass mapping and mirrors every `deploy*` entry of alice's into pass:
+
+```toml
+[pass]
+store = "~/.password-store"
+
+[pass.mappings.api]
+mode = "safix-to-pass"
+safix = { user = "alice", name = "api_token" }
+pass = { path = "alice/api" }
+
+[mirrors.deploys]
+users = ["alice"]
+names = ["deploy*"]
+pass = { mode = "safix-to-pass", pass = { path = "mirrored/{user}/{name}" } }
+```
+
+`safix sync pass` then pushes `api_token` to `alice/api` and each selected entry to `mirrored/alice/<name>`, and no `nix` program runs.
+A mapping the target's rules refuse, which nix reports in a flake check, is refused when the file is read, with `safix::declaration_invalid`.
+A mirror in `safix.toml` selects by `users` and `names` alone, because groups are declared in nix.
 
 ## What is never deleted
 

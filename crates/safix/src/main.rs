@@ -66,9 +66,8 @@ use std::sync::OnceLock;
 
 use safix_core::access::{self, Access, Supplied};
 use safix_core::{
-    Error, Progress, Workspace, adduser, audit, bitwarden, bridge, check, edit, enroll, fix,
-    generate, group, install, keygen, model::Direction, nix::Nix, onepassword, pass, rotate, set,
-    sync, upload,
+    Error, Progress, Workspace, adduser, audit, bridge, check, edit, enroll, fix, generate, group,
+    install, keygen, model::Direction, nix::Nix, rotate, set, sync, upload,
 };
 
 use reporter::Refusal;
@@ -1294,29 +1293,31 @@ fn sync_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
         out.push_str(&render::bridge_sync(&converged));
         document.clan(&run, &converged);
     }
-    if matches!(dispatch.target, None | Some(bridge::Target::Keepassxc)) {
-        let report = sync::run(&workspace, progress, &mut prompt::Prompted, &dispatch.names)?;
-        refused |= !report.is_clean();
-        out.push_str(&render::sync(&report));
-        document.keepassxc(&report);
-    }
-    if matches!(dispatch.target, None | Some(bridge::Target::Pass)) {
-        let report = pass::run(&workspace, progress, &dispatch.names)?;
-        refused |= !report.is_clean();
-        out.push_str(&render::pass(&report));
-        document.pass(&report);
-    }
-    if matches!(dispatch.target, None | Some(bridge::Target::Bitwarden)) {
-        let report = bitwarden::run(&workspace, progress, &mut prompt::Prompted, &dispatch.names)?;
-        refused |= !report.is_clean();
-        out.push_str(&render::bitwarden(&report));
-        document.bitwarden(&report);
-    }
-    if matches!(dispatch.target, None | Some(bridge::Target::OnePassword)) {
-        let report = onepassword::run(&workspace, progress, &dispatch.names)?;
-        refused |= !report.is_clean();
-        out.push_str(&render::onepassword(&report));
-        document.onepassword(&report);
+    if dispatch.target != Some(bridge::Target::Clan) {
+        let runs = sync::run(
+            &workspace,
+            progress,
+            &mut prompt::Prompted,
+            dispatch.target,
+            &dispatch.names,
+        )?;
+        refused |= !runs.is_clean();
+        if let Some(report) = &runs.keepassxc {
+            out.push_str(&render::sync(report));
+            document.keepassxc(report);
+        }
+        if let Some(report) = &runs.pass {
+            out.push_str(&render::pass(report));
+            document.pass(report);
+        }
+        if let Some(report) = &runs.bitwarden {
+            out.push_str(&render::bitwarden(report));
+            document.bitwarden(report);
+        }
+        if let Some(report) = &runs.onepassword {
+            out.push_str(&render::onepassword(report));
+            document.onepassword(report);
+        }
     }
 
     if json::requested() {

@@ -1,10 +1,16 @@
 //! What a far side of a mapping is asked, and the one decision every target
 //! reaches.
 //!
-//! A far side is asked five things and nothing else: to unlock, to read one
-//! address as a value and the metadata declared beside it, to write both
-//! together, to enumerate what it holds, and to say what it can carry. That is
-//! the whole of [`Endpoint`].
+//! A far side is an adapter: [`Endpoint`] is the whole of what
+//! [`crate::converge`] asks a store, and a new store is one implementation of
+//! it plus a declaration module. It is asked its own word, what it can carry,
+//! to read one address as a value and the metadata declared beside it, where it
+//! remembers a two-way agreement, to write a value, its fields and that memory
+//! together, to enumerate what it holds, and its own words for the refusals
+//! only a store can raise. How a store is unlocked is not a question here: a
+//! store is opened by its own constructor, before the first mapping is read,
+//! because what opening needs (a prompt, a session, a refresh) differs per
+//! store and none of it may happen once a mapping has been judged.
 //!
 //! Every refusal only one far side can raise stays outside the trait, is raised
 //! by that far side alone, and is named here so a later target does not inherit
@@ -347,45 +353,105 @@ pub fn judge(
     }
 }
 
-/// The far side of a mapping, as the five questions a convergence asks it.
+/// What one read of a far side found: the record, and the agreement the far
+/// side remembers when it carries that memory on the item itself.
+pub struct Reading {
+    /// The value and the fields at the address.
+    pub record: Record,
+    /// The memory, when it rides on the item and arrived with this read; none
+    /// where this store keeps it apart, which [`Endpoint::recall`] answers.
+    pub memory: Option<Secret>,
+}
+
+/// The far side of a mapping, as the questions a convergence asks it.
+///
+/// Every value and every field read from another entry crosses to the store on
+/// standard input, a pipe, or a channel its tool documents as readable by the
+/// same account alone, and never in an argument vector; [`Capabilities`] is
+/// where a store says which of its fields could only travel one.
 pub trait Endpoint {
-    /// Whatever the far side needs before the first mapping is touched.
-    ///
-    /// # Errors
-    ///
-    /// The far side's own refusal to open.
-    fn unlock(&mut self) -> Result<()>;
+    /// The word the command line, the modes and the refusals name this store
+    /// by.
+    fn target(&self) -> &'static str;
+
+    /// What this far side can carry, per field.
+    fn capabilities(&self) -> Capabilities;
 
     /// What the far side holds at one address, or nothing where it holds no
-    /// entry there.
+    /// entry there. An entry that exists without a value is a reading whose
+    /// record has no value, which is how a pulling mode tells an empty item
+    /// from an absent one.
     ///
     /// `declared` is what decides which attributes are asked for and whether a
-    /// second invocation happens at all: a mapping that declares no field is
-    /// read with exactly the argument vector it was read with before fields
-    /// existed, and the value and the fields never share a pipe.
+    /// second invocation happens at all.
     ///
     /// # Errors
     ///
-    /// The far side's own refusal over that address.
-    fn read(&self, id: &str, declared: &ResolvedFields) -> Result<Option<Record>>;
+    /// The far side's own refusal over that address, including an address that
+    /// names more than one item.
+    fn read(&self, address: &str, declared: &ResolvedFields) -> Result<Option<Reading>>;
 
-    /// Write a value and the declared fields beside it, in one write.
+    /// The agreement remembered for one address, when the store keeps it apart
+    /// from the item. Asked only of a two-way mapping whose two values differ.
+    ///
+    /// An unreadable memory is no memory: it is safix's own bookkeeping, and a
+    /// run that stopped over it would refuse a mapping whose two sides it can
+    /// see.
+    fn recall(&self, _address: &str) -> Option<Secret> {
+        None
+    }
+
+    /// Write a value, the declared fields beside it and, when given, the
+    /// memory: in one write where the store allows, otherwise the memory after
+    /// the value and never before it.
     ///
     /// # Errors
     ///
     /// The far side's own refusal over that address, including a value its own
     /// channel cannot carry whole.
-    fn write(&mut self, id: &str, record: &Record, existing: Existing) -> Result<()>;
+    fn write(
+        &mut self,
+        address: &str,
+        record: &Record,
+        existing: Existing,
+        memory: Option<&Secret>,
+    ) -> Result<()>;
 
-    /// Every address the far side holds under the mapped namespace.
+    /// Record the memory after a pull, against what the store already holds.
+    ///
+    /// # Errors
+    ///
+    /// The far side's own refusal over that address.
+    fn remember(&mut self, address: &str, memory: &Secret, declared: ResolvedFields) -> Result<()>;
+
+    /// Every address the far side holds under the declared namespace.
     ///
     /// # Errors
     ///
     /// The far side's own refusal to enumerate.
     fn list(&self) -> Result<Vec<String>>;
 
-    /// What this far side can carry, per field.
-    fn capabilities(&self) -> Capabilities;
+    /// Every address [`Endpoint::list`] may name that one mapping accounts
+    /// for: its own address, and a companion where the memory is kept apart.
+    fn claims(&self, address: &str) -> Vec<String> {
+        vec![address.to_owned()]
+    }
+
+    /// This store's refusal for a pulling mapping whose address holds nothing
+    /// to pull: no entry at all, or, where `existing` is present, an entry
+    /// without a value.
+    fn absent(&self, mapping: &str, address: &str, mode: &'static str, existing: Existing)
+    -> Error;
+
+    /// Whether a read error refuses the mapping, because the operator has to
+    /// change something, rather than leaving it unjudged.
+    fn refuses(&self, _error: &Error) -> bool {
+        false
+    }
+
+    /// This store's refusal for a pull safix's own write path did not land,
+    /// carrying what that path said.
+    fn failed(&self, address: &str, output: String) -> Error;
 }
 
 /// Resolve a mapping's declared fields against what the target can carry.

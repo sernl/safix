@@ -1299,7 +1299,41 @@ pub fn audit(report: &audit::Report) -> String {
     if let Some(onepassword) = &report.onepassword {
         push_onepassword_audit(&mut out, onepassword);
     }
+    push_linked(&mut out, &report.linked);
     out
+}
+
+/// Every entry mapped to more than one store, one block each: the entry, then
+/// one line per store saying what it holds against safix.
+///
+/// After every target's own section, because it is a view across them: the
+/// findings above already decided the exit status, and this is where an
+/// operator sees one entry's drift in every store at once.
+fn push_linked(out: &mut String, rows: &[audit::Linked]) {
+    use std::fmt::Write as _;
+    if rows.is_empty() {
+        return;
+    }
+    out.push_str("\nacross stores:\n");
+    for row in rows {
+        let _ = writeln!(out, "  {}", row.safix);
+        let wide = row
+            .cells
+            .iter()
+            .map(|cell| cell.target.len())
+            .max()
+            .unwrap_or(0);
+        for cell in &row.cells {
+            let _ = writeln!(
+                out,
+                "    {target:<wide$}  {holds:<13}  {address}  ({mapping})",
+                target = cell.target,
+                holds = cell.holds.as_str(),
+                address = cell.address,
+                mapping = cell.mapping,
+            );
+        }
+    }
 }
 
 /// The clan target's section of an audit report.
@@ -1823,6 +1857,7 @@ fn push_sync_detail(out: &mut String, entry: &safix_core::sync::Converged) {
     use safix_core::sync::Outcome;
 
     match &entry.outcome {
+        Outcome::Contested(movers) => push_contested(out, &entry.safix, movers),
         Outcome::Conflict if entry.mode == Mode::Backup => {
             out.push('\n');
             detail(
@@ -2325,7 +2360,7 @@ pub fn pass(report: &safix_core::pass::Report) -> String {
 /// store and points the way `updated` does, and `fields diverged` wrote nothing
 /// and therefore shows no arrow.
 fn pass_flow(entry: &safix_core::pass::Converged) -> String {
-    use safix_core::pass::Outcome;
+    use safix_core::sync::Outcome;
     match entry.outcome {
         Outcome::Updated | Outcome::FieldsUpdated(_) => {
             format!("{} -> {}", entry.safix, entry.entry)
@@ -2389,9 +2424,10 @@ fn push_pass_conflict(out: &mut String, entry: &safix_core::pass::Converged) {
 /// The paragraph under a pass mapping that needs a person.
 fn push_pass_detail(out: &mut String, entry: &safix_core::pass::Converged) {
     use safix_core::model::PassMode;
-    use safix_core::pass::Outcome;
+    use safix_core::sync::Outcome;
 
     match &entry.outcome {
+        Outcome::Contested(movers) => push_contested(out, &entry.safix, movers),
         Outcome::Conflict => push_pass_conflict(out, entry),
 
         Outcome::Refused(reason) | Outcome::NotJudged(reason) => {
@@ -2524,7 +2560,7 @@ pub fn onepassword(report: &safix_core::onepassword::Report) -> String {
 
 /// One mapping's endpoints, in the order the value moved between them.
 fn onepassword_flow(entry: &safix_core::onepassword::Converged) -> String {
-    use safix_core::onepassword::Outcome;
+    use safix_core::sync::Outcome;
     match entry.outcome {
         Outcome::Updated | Outcome::FieldsUpdated(_) => {
             format!("{} -> {}", entry.safix, entry.item)
@@ -2537,9 +2573,10 @@ fn onepassword_flow(entry: &safix_core::onepassword::Converged) -> String {
 /// The paragraph under a 1password mapping that needs a person.
 fn push_onepassword_detail(out: &mut String, entry: &safix_core::onepassword::Converged) {
     use safix_core::model::OnePasswordMode;
-    use safix_core::onepassword::Outcome;
+    use safix_core::sync::Outcome;
 
     match &entry.outcome {
+        Outcome::Contested(movers) => push_contested(out, &entry.safix, movers),
         Outcome::Conflict if entry.mode == OnePasswordMode::Backup => {
             out.push('\n');
             detail(
@@ -2699,6 +2736,34 @@ fn bitwarden_server(server: &str) -> String {
     server.to_owned()
 }
 
+/// The paragraph under a mapping whose entry moved in more than one store.
+///
+/// The same paragraph on every store target, because the conflict is the
+/// entry's rather than any one target's, and every mapping of the entry
+/// carries it.
+fn push_contested(out: &mut String, safix: &str, movers: &[String]) {
+    out.push('\n');
+    detail(
+        out,
+        &format!(
+            "{safix} moved in more than one place since the last run: {}.",
+            movers.join(", "),
+        ),
+    );
+    detail(
+        out,
+        "nothing was written for this entry; taking one change would overwrite",
+    );
+    detail(out, "the other without anyone deciding which one stands.");
+    remedy(
+        out,
+        "make the stores agree on the value to keep, or declare all but",
+    );
+    remedy(out, "one of these mappings one-way from safix, then:");
+    remedy(out, &format!("    {PROGRAM} sync"));
+    out.push('\n');
+}
+
 /// One mapping's endpoints, in the order the value moved between them.
 fn bitwarden_flow(entry: &safix_core::bitwarden::Converged) -> String {
     use safix_core::sync::Outcome;
@@ -2717,6 +2782,7 @@ fn push_bitwarden_detail(out: &mut String, entry: &safix_core::bitwarden::Conver
     use safix_core::sync::Outcome;
 
     match &entry.outcome {
+        Outcome::Contested(movers) => push_contested(out, &entry.safix, movers),
         Outcome::Conflict if entry.mode == BitwardenMode::Backup => {
             out.push('\n');
             detail(
@@ -2964,6 +3030,7 @@ mod tests {
             pass: None,
             bitwarden: None,
             onepassword: None,
+            linked: Vec::new(),
         };
         let rendered = audit(&report);
         assert!(rendered.contains(

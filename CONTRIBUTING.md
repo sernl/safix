@@ -151,6 +151,53 @@ cargo test --locked --workspace
 cargo-deny --offline --all-features check bans licenses sources
 ```
 
+## Writing a store adapter
+
+`safix sync` and `safix audit` converge every store target other than clan in one engine, `crates/safix-core/src/converge.rs`.
+A target is an adapter: a type implementing `endpoint::Endpoint` for one store's own tool.
+The engine owns the selection, the per-mode decision, the hub across stores, the write order and the report; an adapter answers questions about its store and nothing else.
+
+What an adapter answers, method by method:
+
+- `target`: the word mapping modes and reports use, such as `pass`.
+- `capabilities`: the channel each field travels on, read off `modules/flake/safix/fields.nix`'s `channels` table so the nix rules and the runtime cannot disagree.
+- `read`: the value, the declared fields and, where the store keeps it on the item itself, the two-way memory, or `None` where the address holds nothing.
+  An error here makes the mapping unjudgeable and withholds its entry across every store.
+- `recall`: the memory, for a store that keeps it in a companion entry rather than on the item.
+- `write`: the value, its declared fields and, when given, the memory, and nothing else; `existing` says whether `read` found something there.
+- `remember`: the memory alone, for a pull into safix, without changing the value the store holds.
+- `list` and `claims`: every address under the declared namespace, and the addresses one mapping accounts for, so the report can name what nobody declares.
+- `absent`, `refuses` and `failed`: the target's own refusals for an empty pulling side, for a read error that refuses the mapping rather than leaving the store unknown (an ambiguous address), and for a failed write.
+
+The rules an adapter keeps, each of which a test must be able to fail on:
+
+- A value and an entry-sourced field travel the tool's standard input, a pipe or another channel the tool documents as secure, never an argument vector, and never a child's environment unless the tool offers no other channel and the docs say so.
+- The adapter never authenticates: it checks the session the operator established, in a preflight before any side is read, and refuses naming what the operator does.
+- Nothing is deleted. A store whose only way to change an existing item's value is to delete and recreate it writes a new item and refuses an existing one, with a refusal saying what the operator does instead.
+- An address that matches more than one item is refused, not resolved.
+- A refresh the tool needs before a read either succeeds or refuses the run.
+
+Wiring a new target touches, besides its own module:
+
+- `crates/safix-core/src/sync.rs`: a field on `Selection`, `Opened` and `Runs`, its opening and preflight in `Opened::open`, its links in `Opened::links`, its location and lingering entries in `Opened::survey`, and its report in `run`;
+- `crates/safix-core/src/audit.rs`: its section in `findings`;
+- `crates/safix/src/main.rs`, `render.rs` and `json/{sync,audit}.rs`: its report;
+- `bridge::Target`, `bridge::RESERVED_MAPPING_WORDS` and `modules/flake/safix/reserved.nix`, which `checks.safix-reserved-words` holds equal;
+- its nix module beside `modules/flake/safix/pass.nix`, its projection in `default.nix`, its entry in `mirrors.nix`'s `targets`, and its refusal check in `checks.nix`.
+
+Links are built in a fixed target order and each target's results are taken off in that order, so a new target takes the same position in `links`, `run` and `findings`.
+
+A store that cannot run in a `nix build` sandbox is tested through a stand-in under `crates/safix/tests/support/`, and the stand-in has to prove claims rather than echo them:
+
+- it answers the tool's documented interface for the version its header cites: the argument vectors, the output shape, the exit codes and the error text a refusal carries;
+- it fails an invocation carrying a fixture value in its argument vector or environment, rather than recording it for a test to look for;
+- it records every invocation, so a test can assert that a refused run made no mutation at all;
+- it has a switch for each failure the adapter refuses on, such as signed out, locked, unreachable, an ambiguous address and a refused write;
+- `harness::refuse_a_real_*` refuses a run whose override does not name the stand-in, so the suite never reaches a store of the operator's.
+
+Where the real tool runs offline, a check runs it as well, as `store_cli.rs` does for `keepassxc-cli` and `withPass` in `modules/flake/checks/cli.nix` does for `pass`.
+A claim the stand-in cannot make, such as a real server's behaviour, is stated as unobserved in the guide.
+
 ## Fuzzing the hand-written readers
 
 Every reader safix wrote itself over bytes someone else can write has an oracle in `crates/safix-core/src/fuzzing/`, run as a seeded property test and a replay of committed inputs by `safix-rs-test`.

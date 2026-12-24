@@ -1,35 +1,35 @@
-//! Converging a declared safix entry and a declared database entry, per mode.
+//! `safix sync` over the store targets: keepassxc, pass, bitwarden and
+//! 1password, opened together and converged by [`crate::converge`] in one run.
 //!
 //! The mappings are declarations — see `modules/flake/safix/keepassxc.nix` for
-//! why a standing relationship is written down rather than passed as arguments —
-//! and this module is what acts on them. [`crate::store`] is how the database is
-//! reached, and nothing here opens the file itself.
+//! why a standing relationship is written down rather than passed as arguments
+//! — and this module is what selects them, opens each store they name, hands
+//! them to the engine as one set, and words what happened as each target's own
+//! report.
 //!
-//! # Two phases, because every write rewrites the whole database
+//! # One run, every store opened first
 //!
-//! A kdbx save rewrites and re-uploads the entire file, which on the fleet this
-//! was written for is 292 MB. So a run reads both sides of every mapping and
-//! decides, and only then writes: every database write is issued consecutively,
-//! with no read between two of them, and the safix writes follow. A run over
-//! mappings that agree writes nothing anywhere, which is the property the whole
-//! shape exists to hold.
+//! Every selected store is opened before any mapping is read: the database's
+//! composite key asked for, the `pass` store checked, the 1Password session
+//! checked, and the Bitwarden client unlocked and refreshed, in that order. A
+//! refusal there stops the run before safix's side of any mapping has been
+//! decrypted. The Bitwarden client goes last because it is the one store a run
+//! unlocks, and so the one it must lock again on every path out.
 //!
-//! # A pull is the ordinary write path wearing a different source
+//! # Judged together
 //!
-//! `keepassxc-to-safix` and the pulling half of `two-way` feed the database's
-//! value to [`crate::set::run_committing`] through a [`ValueSource`] holding it.
-//! Everything that path does happens: the empty-value refusal, the
-//! recipient-drift refusal, the staged write, the rename, and a commit naming the
-//! mapping and never the value. An imported value takes the hand-set path's
-//! refusals because it *is* the hand-set path.
+//! Because every selected mapping reaches the engine at once, mappings of one
+//! safix entry on different stores are judged as one group — the hub
+//! [`crate::converge`] describes. A run narrowed to one target, or to named
+//! mappings, judges what it selected as the whole group.
 //!
 //! # Two-way remembers inside the encrypted store, and that is a security
 //! decision
 //!
 //! Three-way convergence needs the last agreed state, and a committed digest of
 //! a secret value is an oracle: anyone holding the tree could confirm a guess
-//! offline. So the memory is a digest of the agreed value held in the *password*
-//! of a companion entry beside the mapped one — [`store::companion_of`] — and the
+//! offline. So the memory is a digest of the agreed value held in the store the
+//! mapping names — a companion entry, or a hidden field on the item — and the
 //! repository carries no value-derived state at all.
 //!
 //! The memory is written only as part of a converging write, never on its own.
@@ -37,27 +37,25 @@
 //! sides already agree before safix ever ran has no memory, so its first
 //! divergence is a conflict rather than a guess; and a run interrupted between a
 //! converging write and its memory leaves a memory of the older agreement, whose
-//! next divergence is also a conflict. Both are the safe direction: a conflict
-//! writes nothing and names two remedies, where a guess would pick a side.
-//!
-//! # No value appears anywhere
-//!
-//! A report line names the mapping, its two endpoints and its outcome. A commit
-//! message names the mapping. The comparison that decides between `Unchanged` and
-//! a write is [`Secret::equals`] over two values that are zeroed when this
-//! returns, and the digest that decides a two-way tiebreak never leaves the
-//! database.
+//! next divergence is also a conflict. Both are the safe direction.
 
-use crate::endpoint::{self, ResolvedFields, Verdict};
+use crate::bitwarden::{self, Bitwarden as Vault};
+use crate::bridge::Target;
+use crate::converge::{self, Flow, Link};
+use crate::endpoint::Endpoint;
 use crate::enroll::custody::DatabasePassword;
 use crate::error::{Error, Result};
-use crate::model::{Keepassxc, Mode, SyncMapping};
-use crate::progress::{Progress, log};
+use crate::model::{
+    Bitwarden as BitwardenDeclared, BitwardenMapping, Keepassxc, Mode, OnePassword as Mirror,
+    OnePasswordMapping, Pass, PassMapping, SyncMapping,
+};
+use crate::onepassword::{self, OnePassword as Service};
+use crate::pass::{self, Store as PassStore};
+use crate::progress::Progress;
 use crate::secret::Secret;
-use crate::set::{self, ValueSource};
-use crate::store::{self, Database};
+use crate::store::Database;
 use crate::workspace::Workspace;
-use crate::{bridge, enroll, scratch};
+use crate::{enroll, scratch};
 
 /// The tag the recorded agreement carries, and the whole of how a change to what
 /// it covers is told apart from universal drift.
@@ -96,6 +94,13 @@ pub enum Outcome {
     /// The two sides disagree and the mode does not say who wins, so nothing was
     /// written.
     Conflict,
+    /// Another mapping of the same safix entry moved too, to a different
+    /// value, so nothing was written for the entry; these are the mappings
+    /// whose stores moved.
+    ///
+    /// Reported with the word `conflict`: it is one, judged across the entry
+    /// rather than across one mapping's two sides.
+    Contested(Vec<String>),
     /// This mapping was refused, and this is why.
     Refused(Error),
     /// This mapping could not be judged, and this is why.
@@ -117,7 +122,7 @@ impl Outcome {
             Self::Pulled => "pulled",
             Self::FieldsUpdated(_) => "fields updated",
             Self::FieldsDiverged(_) => "fields diverged",
-            Self::Conflict => "conflict",
+            Self::Conflict | Self::Contested(_) => "conflict",
             Self::Refused(_) => "refused",
             Self::NotJudged(_) => "not judged",
         }
@@ -136,7 +141,11 @@ impl Outcome {
     pub const fn is_failure(&self) -> bool {
         matches!(
             self,
-            Self::Conflict | Self::Refused(_) | Self::NotJudged(_) | Self::FieldsDiverged(_)
+            Self::Conflict
+                | Self::Contested(_)
+                | Self::Refused(_)
+                | Self::NotJudged(_)
+                | Self::FieldsDiverged(_)
         )
     }
 }
@@ -227,178 +236,495 @@ pub struct Tally {
     pub not_judged: usize,
 }
 
-/// A value already in hand, for the write path that expects to read one.
+/// What one `sync` run did, per store target it selected.
 ///
-/// The same seam [`crate::bridge`] uses and for the same reason: a mirrored value
-/// was read once, from the database, and there is nothing to compare it against,
-/// so this hands it over and the rest of the write path is unchanged.
-struct Held(Option<Secret>);
+/// A target the run did not select is `None`; a selected target declaring no
+/// mapping is a report with none.
+pub struct Runs {
+    /// The keepassxc target's report.
+    pub keepassxc: Option<Report>,
+    /// The pass target's report.
+    pub pass: Option<pass::Report>,
+    /// The bitwarden target's report.
+    pub bitwarden: Option<bitwarden::Report>,
+    /// The 1password target's report.
+    pub onepassword: Option<onepassword::Report>,
+}
 
-impl ValueSource for Held {
-    fn read(&mut self, _user: &str, _name: &str) -> Result<Secret> {
-        self.0.take().ok_or(Error::NoValueRead)
+impl Runs {
+    /// Whether every mapping of every selected target converged without a
+    /// conflict, a refusal or an unjudgeable side.
+    #[must_use]
+    pub fn is_clean(&self) -> bool {
+        self.keepassxc.as_ref().is_none_or(Report::is_clean)
+            && self.pass.as_ref().is_none_or(pass::Report::is_clean)
+            && self
+                .bitwarden
+                .as_ref()
+                .is_none_or(bitwarden::Report::is_clean)
+            && self
+                .onepassword
+                .as_ref()
+                .is_none_or(onepassword::Report::is_clean)
     }
 }
 
-/// What a mapping's two sides came back as, and what is to be done about it.
+/// Which mappings of every store target one run acts on.
 ///
-/// No `Debug`, and every value here is zeroed when the run returns.
-enum Decision {
-    /// Nothing to do.
-    Settled(Outcome),
-    /// Write the database's side.
-    Push(Pushing),
-    /// Write this value into safix, and record the agreement when the mode
-    /// remembers one.
-    Pull { value: Secret, remember: bool },
+/// `pub(crate)` because [`crate::audit`] selects exactly the same way, so that
+/// scoping a comparison and scoping a write cannot answer "which mappings"
+/// differently.
+pub(crate) struct Selection<'a> {
+    pub(crate) keepassxc: Option<(&'a Keepassxc, Vec<&'a SyncMapping>)>,
+    pub(crate) pass: Option<(&'a Pass, Vec<&'a PassMapping>)>,
+    pub(crate) bitwarden: Option<(&'a BitwardenDeclared, Vec<&'a BitwardenMapping>)>,
+    pub(crate) onepassword: Option<(&'a Mirror, Vec<&'a OnePasswordMapping>)>,
 }
 
-/// One database write: the value, the declared fields beside it, and whether
-/// the agreement is recorded afterwards.
-///
-/// One push arm and one struct rather than a second arm for a field repair,
-/// because a value repair and a field repair are the same single `add` or
-/// `edit`: a kdbx save rewrites the whole file, so a second write path to the
-/// same command would be a second whole-file save of the same entry.
-///
-/// A struct rather than four fields on the variant so that [`push`] takes one
-/// parameter for them rather than four.
-struct Pushing {
-    /// The value the entry will hold, which is the one it already holds when
-    /// only the fields moved.
-    value: Secret,
-    /// Whether this mode records the agreement afterwards.
-    remember: bool,
-    /// The declared fields, resolved, that ride along in the same write.
-    resolved: ResolvedFields,
-    /// The declared fields the entry did not match, when the value itself
-    /// agreed; empty when the value is what moved.
+impl<'a> Selection<'a> {
+    /// The declared mappings of each target `target` names, or of every store
+    /// target when it names none, narrowed to `only` on the named target.
     ///
-    /// Empty is what makes the report say `updated`: a value divergence is
-    /// decided first and a field divergence never displaces it, so the only
-    /// push that reports `fields updated` is one whose value agreed.
-    drifted: Vec<&'static str>,
+    /// # Errors
+    ///
+    /// [`Error::UnknownSyncMapping`] when a named mapping is not declared, and
+    /// whatever evaluating the declarations failed with. Both are raised before
+    /// any store is opened.
+    pub(crate) fn of(
+        workspace: &'a Workspace,
+        target: Option<Target>,
+        only: &[String],
+    ) -> Result<Self> {
+        let wants = |wanted: Target| target.is_none() || target == Some(wanted);
+        let names = |wanted: Target| {
+            if target == Some(wanted) { only } else { &[] }
+        };
+        Ok(Self {
+            keepassxc: if wants(Target::Keepassxc) {
+                let declared = workspace.keepassxc()?;
+                Some((declared, selected(declared, names(Target::Keepassxc))?))
+            } else {
+                None
+            },
+            pass: if wants(Target::Pass) {
+                let declared = workspace.pass()?;
+                Some((declared, pass::selected(declared, names(Target::Pass))?))
+            } else {
+                None
+            },
+            bitwarden: if wants(Target::Bitwarden) {
+                let declared = workspace.bitwarden()?;
+                Some((
+                    declared,
+                    bitwarden::selected(declared, names(Target::Bitwarden))?,
+                ))
+            } else {
+                None
+            },
+            onepassword: if wants(Target::OnePassword) {
+                let declared = workspace.onepassword()?;
+                Some((
+                    declared,
+                    onepassword::selected(declared, names(Target::OnePassword))?,
+                ))
+            } else {
+                None
+            },
+        })
+    }
 }
 
-impl Pushing {
-    /// What a completed write of this push is reported as.
+/// Every store a selection reaches, opened, in the order they are opened.
+///
+/// A target with no selected mapping is not reached at all, not even for its
+/// preflight.
+pub(crate) struct Opened<'p> {
+    pub(crate) database: Option<Database>,
+    pub(crate) store: Option<PassStore>,
+    pub(crate) service: Option<Service<'p>>,
+    pub(crate) vault: Option<Vault>,
+}
+
+impl<'p> Opened<'p> {
+    /// Open every store the selection has a mapping for.
     ///
-    /// The whole of the precedence between a value and a field, in one place:
-    /// an empty `drifted` is a value that moved, and a non-empty one is a value
-    /// that agreed and fields that did not.
-    fn outcome(self) -> Outcome {
-        if self.drifted.is_empty() {
-            return Outcome::Updated;
+    /// # Errors
+    ///
+    /// [`Error::NoStoreDatabase`] and [`Error::StoreLocked`] for the database,
+    /// whatever [`Database::open`], [`PassStore::new`],
+    /// [`Service::preflight`] and [`Vault::preflight`] refuse with. The vault is
+    /// unlocked last and locked again when its own preflight refuses.
+    pub(crate) fn open(
+        selection: &Selection<'_>,
+        progress: &'p dyn Progress,
+        password: &mut dyn DatabasePassword,
+    ) -> Result<Self> {
+        let database = match &selection.keepassxc {
+            Some((declared, chosen)) if !chosen.is_empty() => {
+                let Some(named) = declared.database.clone() else {
+                    return Err(Error::NoStoreDatabase {
+                        mappings: declared.mappings.len(),
+                    });
+                };
+                // Before the password is asked for and before any side is
+                // read: a run that prompted into the void would already have
+                // decrypted safix's side of every mapping.
+                if !enroll::terminal_present() {
+                    return Err(Error::StoreLocked { database: named });
+                }
+                Some(Database::open(
+                    std::path::PathBuf::from(&named),
+                    declared,
+                    password,
+                )?)
+            }
+            _ => None,
+        };
+        let store = match &selection.pass {
+            Some((declared, chosen)) if !chosen.is_empty() => {
+                Some(PassStore::new(&declared.store, declared.mappings.len())?)
+            }
+            _ => None,
+        };
+        let service = match &selection.onepassword {
+            Some((declared, chosen)) if !chosen.is_empty() => {
+                let mut service = Service::new(declared, progress);
+                service.preflight()?;
+                Some(service)
+            }
+            _ => None,
+        };
+        let vault = match &selection.bitwarden {
+            Some((declared, chosen)) if !chosen.is_empty() => {
+                let mut vault = Vault::new(declared);
+                if let Err(reason) = vault.preflight(password) {
+                    vault.lock();
+                    return Err(reason);
+                }
+                Some(vault)
+            }
+            _ => None,
+        };
+        Ok(Self {
+            database,
+            store,
+            service,
+            vault,
+        })
+    }
+
+    /// The opened stores as endpoints, and the links of every selected
+    /// mapping, each naming its store by index.
+    pub(crate) fn links<'s, 'a>(
+        &'s mut self,
+        selection: &'a Selection<'a>,
+    ) -> (Vec<&'s mut dyn Endpoint>, Vec<Link<'a>>) {
+        let mut endpoints: Vec<&'s mut dyn Endpoint> = Vec::new();
+        let mut links: Vec<Link<'a>> = Vec::new();
+
+        if let (Some(database), Some((declared, chosen))) =
+            (self.database.as_mut(), &selection.keepassxc)
+        {
+            let at = endpoints.len();
+            endpoints.push(database);
+            links.extend(chosen.iter().map(|mapping| Link {
+                endpoint: at,
+                id: &mapping.id,
+                flow: flow(mapping.mode.as_str(), "keepassxc"),
+                mode: mapping.mode.as_str(),
+                safix: &mapping.safix,
+                address: declared.entry_of(mapping),
+                fields: &mapping.kdbx.fields,
+            }));
         }
-        Outcome::FieldsUpdated(self.drifted)
+        if let (Some(store), Some((declared, chosen))) = (self.store.as_mut(), &selection.pass) {
+            let at = endpoints.len();
+            endpoints.push(store);
+            links.extend(chosen.iter().map(|mapping| Link {
+                endpoint: at,
+                id: &mapping.id,
+                flow: flow(mapping.mode.as_str(), "pass"),
+                mode: mapping.mode.as_str(),
+                safix: &mapping.safix,
+                address: declared.entry_of(mapping),
+                fields: &mapping.pass.fields,
+            }));
+        }
+        if let (Some(service), Some((declared, chosen))) =
+            (self.service.as_mut(), &selection.onepassword)
+        {
+            let at = endpoints.len();
+            endpoints.push(service);
+            links.extend(chosen.iter().map(|mapping| Link {
+                endpoint: at,
+                id: &mapping.id,
+                flow: flow(mapping.mode.as_str(), "1password"),
+                mode: mapping.mode.as_str(),
+                safix: &mapping.safix,
+                address: declared.item_of(mapping),
+                fields: &mapping.onepassword.fields,
+            }));
+        }
+        if let (Some(vault), Some((declared, chosen))) = (self.vault.as_mut(), &selection.bitwarden)
+        {
+            let at = endpoints.len();
+            endpoints.push(vault);
+            links.extend(chosen.iter().map(|mapping| Link {
+                endpoint: at,
+                id: &mapping.id,
+                flow: flow(mapping.mode.as_str(), "bitwarden"),
+                mode: mapping.mode.as_str(),
+                safix: &mapping.safix,
+                address: declared.address_of(mapping),
+                fields: &mapping.bitwarden.fields,
+            }));
+        }
+        (endpoints, links)
+    }
+
+    /// Lock the vault again when this run is what unlocked it.
+    pub(crate) fn close(&mut self) {
+        if let Some(vault) = self.vault.as_mut() {
+            vault.lock();
+        }
+    }
+
+    /// Each selected target's location and lingering entries.
+    ///
+    /// The location is what the opened store reports where it was opened, and
+    /// the declaration's own words where it was not; the lingering entries are
+    /// over every declared mapping of the target, so a narrowed run never
+    /// reports a declared entry it did not select as lingering.
+    pub(crate) fn survey(&self, selection: &Selection<'_>) -> Survey {
+        let unclaimed = |endpoint: Option<&dyn Endpoint>, declared: Vec<String>| {
+            endpoint.map_or_else(Vec::new, |endpoint| {
+                converge::lingering(endpoint, &declared)
+            })
+        };
+        let mut survey = Survey::default();
+        if let Some((declared, _)) = selection.keepassxc {
+            survey.keepassxc = (
+                self.database.as_ref().map_or_else(
+                    || declared.database.clone().unwrap_or_default(),
+                    |database| database.path().display().to_string(),
+                ),
+                unclaimed(
+                    self.database
+                        .as_ref()
+                        .map(|database| database as &dyn Endpoint),
+                    declared
+                        .mappings
+                        .iter()
+                        .map(|mapping| declared.entry_of(mapping))
+                        .collect(),
+                ),
+            );
+        }
+        if let Some((declared, _)) = selection.pass {
+            survey.pass = (
+                self.store.as_ref().map_or_else(
+                    || declared.store.clone(),
+                    |store| store.root().display().to_string(),
+                ),
+                unclaimed(
+                    self.store.as_ref().map(|store| store as &dyn Endpoint),
+                    declared
+                        .mappings
+                        .iter()
+                        .map(|mapping| declared.entry_of(mapping))
+                        .collect(),
+                ),
+            );
+        }
+        if let Some((declared, _)) = selection.onepassword {
+            survey.onepassword = (
+                declared.account.clone().unwrap_or_default(),
+                unclaimed(
+                    self.service
+                        .as_ref()
+                        .map(|service| service as &dyn Endpoint),
+                    declared
+                        .mappings
+                        .iter()
+                        .map(|mapping| declared.item_of(mapping))
+                        .collect(),
+                ),
+            );
+        }
+        if let Some((declared, _)) = selection.bitwarden {
+            survey.bitwarden = (
+                self.vault.as_ref().map_or_else(
+                    || declared.server.clone().unwrap_or_default(),
+                    Vault::server,
+                ),
+                unclaimed(
+                    self.vault.as_ref().map(|vault| vault as &dyn Endpoint),
+                    declared
+                        .mappings
+                        .iter()
+                        .map(|mapping| declared.address_of(mapping))
+                        .collect(),
+                ),
+            );
+        }
+        survey
     }
 }
 
-/// Converge every declared mapping, or the ones named.
+/// Each store target's location and lingering entries, as [`Opened::survey`]
+/// found them; empty for a target the selection does not reach.
+#[derive(Default)]
+pub(crate) struct Survey {
+    pub(crate) keepassxc: (String, Vec<String>),
+    pub(crate) pass: (String, Vec<String>),
+    pub(crate) onepassword: (String, Vec<String>),
+    pub(crate) bitwarden: (String, Vec<String>),
+}
+
+/// One report line per selected mapping, taking each mapping's result off the
+/// run's results in order; none where the target's store was never opened,
+/// which is a selection with nothing in it.
+pub(crate) fn lines<M, O, T>(
+    opened: bool,
+    chosen: &[&M],
+    next: &mut impl FnMut() -> O,
+    line: impl Fn(&M, O) -> T,
+) -> Vec<T> {
+    if !opened {
+        return Vec::new();
+    }
+    chosen.iter().map(|mapping| line(mapping, next())).collect()
+}
+
+/// A declared mode as the engine reads it.
+///
+/// Every mode the four declaration types can hold is one of the four flows, so
+/// a mode this does not read is a defect in the model rather than a state of a
+/// declaration.
+fn flow(mode: &str, target: &str) -> Flow {
+    Flow::of(mode, target)
+        .unwrap_or_else(|| unreachable!("{mode} is not a mode of the {target} target"))
+}
+
+/// Converge every selected mapping of every store target, as one run.
 ///
 /// # Errors
 ///
-/// [`Error::NoStoreDatabase`] when mappings are declared and no database is,
-/// [`Error::UnknownSyncMapping`] when a named mapping is not one that is
-/// declared, [`Error::StoreLocked`] when there is no terminal to ask for the
-/// database's password on, [`Error::DatabaseUnreadable`] when it will not open,
-/// and whatever evaluating the declarations failed with. Each of those stops the
-/// whole run and is raised before the first mapping is read, for the reason
-/// [`crate::bridge`] raises its own there: a run that discovered them partway
-/// through would already have said "unchanged" about mappings it never looked
-/// at. Anything about one mapping is that mapping's outcome rather than the
-/// run's.
+/// Everything [`Selection::of`] and [`Opened::open`] refuse with. Each stops
+/// the whole run before the first mapping is read: a run that discovered them
+/// partway through would already have said "unchanged" about mappings it never
+/// looked at. Anything about one mapping is that mapping's outcome rather than
+/// the run's.
 pub fn run(
     workspace: &Workspace,
     progress: &dyn Progress,
     password: &mut dyn DatabasePassword,
+    target: Option<Target>,
     only: &[String],
-) -> Result<Report> {
+) -> Result<Runs> {
     scratch::set_floor(workspace.vault_root());
     let _guard = scratch::Guard;
 
-    let mirror = workspace.keepassxc()?;
-    let selected = selected(mirror, only)?;
-    if selected.is_empty() {
-        return Ok(Report {
-            database: mirror.database.clone().unwrap_or_default(),
-            converged: Vec::new(),
-            lingering: Vec::new(),
-        });
-    }
-
-    let Some(named) = mirror.database.clone() else {
-        return Err(Error::NoStoreDatabase {
-            mappings: mirror.mappings.len(),
-        });
+    let selection = Selection::of(workspace, target, only)?;
+    let mut opened = Opened::open(&selection, progress, password)?;
+    let outcomes = {
+        let (mut endpoints, links) = opened.links(&selection);
+        converge::converge(workspace, progress, &mut endpoints, &links)
     };
-    // Before the password is asked for and before any side is read, which is what
-    // makes this a refusal that costs the operator nothing: a run that prompted
-    // into the void would already have decrypted safix's side of every mapping.
-    if !enroll::terminal_present() {
-        return Err(Error::StoreLocked { database: named });
-    }
-    let mut database = Database::open(std::path::PathBuf::from(&named), mirror, password)?;
+    let mut outcomes = outcomes.into_iter();
+    let mut next = || {
+        outcomes
+            .next()
+            .unwrap_or(Outcome::NotJudged(Error::NoValueRead))
+    };
 
-    let mut decided: Vec<(&SyncMapping, Decision)> = Vec::with_capacity(selected.len());
-    for mapping in &selected {
-        decided.push((*mapping, decide(workspace, &database, mirror, mapping)));
-    }
-
-    // Every database write, consecutively. The reads are all behind us, so this
-    // is the burst the whole-file rewrite cost is bounded by.
-    let mut written: Vec<(&SyncMapping, Outcome)> = Vec::with_capacity(decided.len());
-    let mut pulls: Vec<(&SyncMapping, Secret, bool)> = Vec::new();
-    for (mapping, decision) in decided {
-        match decision {
-            Decision::Settled(outcome) => written.push((mapping, outcome)),
-            Decision::Push(pushing) => {
-                let outcome = push(progress, &mut database, mirror, mapping, pushing);
-                written.push((mapping, outcome));
-            }
-            // Held rather than acted on here, so that the database writes stay
-            // one burst: a pull commits in this repository, and a commit between
-            // two database writes is a commit inside the window the burst exists
-            // to keep one save wide.
-            Decision::Pull { value, remember } => pulls.push((mapping, value, remember)),
-        }
-    }
-
-    for (mapping, value, remember) in pulls {
-        let outcome = pull(
-            workspace,
-            progress,
-            &mut database,
-            mirror,
-            mapping,
-            value,
-            remember,
-        );
-        written.push((mapping, outcome));
-    }
-
-    // Back into declaration order, which is the order the mappings were selected
-    // in: the report is about the declarations rather than about the order a run
-    // happened to act in.
-    let mut converged: Vec<Converged> = Vec::with_capacity(written.len());
-    for mapping in &selected {
-        let Some(at) = written.iter().position(|(done, _)| done.id == mapping.id) else {
-            continue;
-        };
-        let (_, outcome) = written.remove(at);
-        converged.push(Converged {
-            mapping: mapping.id.clone(),
-            mode: mapping.mode,
-            safix: format!("{}.{}", mapping.safix.user, mapping.safix.name),
-            kdbx: mirror.entry_of(mapping),
-            outcome,
+    // The links were built keepassxc, pass, 1password, bitwarden, and each
+    // target's outcomes are taken off in that same order.
+    let survey = opened.survey(&selection);
+    let keepassxc = selection
+        .keepassxc
+        .as_ref()
+        .map(|(declared, chosen)| Report {
+            converged: lines(
+                opened.database.is_some(),
+                chosen,
+                &mut next,
+                |mapping, outcome| Converged {
+                    mapping: mapping.id.clone(),
+                    mode: mapping.mode,
+                    safix: format!("{}.{}", mapping.safix.user, mapping.safix.name),
+                    kdbx: declared.entry_of(mapping),
+                    outcome,
+                },
+            ),
+            database: survey.keepassxc.0.clone(),
+            lingering: survey.keepassxc.1.clone(),
         });
-    }
+    let pass = selection
+        .pass
+        .as_ref()
+        .map(|(declared, chosen)| pass::Report {
+            converged: lines(
+                opened.store.is_some(),
+                chosen,
+                &mut next,
+                |mapping, outcome| pass::Converged {
+                    mapping: mapping.id.clone(),
+                    mode: mapping.mode,
+                    safix: format!("{}.{}", mapping.safix.user, mapping.safix.name),
+                    entry: declared.entry_of(mapping),
+                    outcome,
+                },
+            ),
+            store: survey.pass.0.clone(),
+            lingering: survey.pass.1.clone(),
+        });
+    let onepassword =
+        selection
+            .onepassword
+            .as_ref()
+            .map(|(declared, chosen)| onepassword::Report {
+                converged: lines(
+                    opened.service.is_some(),
+                    chosen,
+                    &mut next,
+                    |mapping, outcome| onepassword::Converged {
+                        mapping: mapping.id.clone(),
+                        mode: mapping.mode,
+                        safix: format!("{}.{}", mapping.safix.user, mapping.safix.name),
+                        item: declared.item_of(mapping),
+                        outcome,
+                    },
+                ),
+                account: declared.account.clone(),
+                lingering: survey.onepassword.1.clone(),
+            });
+    let bitwarden = selection
+        .bitwarden
+        .as_ref()
+        .map(|(declared, chosen)| bitwarden::Report {
+            converged: lines(
+                opened.vault.is_some(),
+                chosen,
+                &mut next,
+                |mapping, outcome| bitwarden::Converged {
+                    mapping: mapping.id.clone(),
+                    mode: mapping.mode,
+                    safix: format!("{}.{}", mapping.safix.user, mapping.safix.name),
+                    address: declared.address_of(mapping),
+                    outcome,
+                },
+            ),
+            server: survey.bitwarden.0.clone(),
+            lingering: survey.bitwarden.1.clone(),
+        });
+    opened.close();
 
-    Ok(Report {
-        database: database.path().display().to_string(),
-        lingering: lingering(&database, mirror),
-        converged,
+    Ok(Runs {
+        keepassxc,
+        pass,
+        bitwarden,
+        onepassword,
     })
 }
 
@@ -430,408 +756,12 @@ pub(crate) fn selected<'a>(mirror: &'a Keepassxc, only: &[String]) -> Result<Vec
     Ok(mappings)
 }
 
-/// Entries under the declared group that no declared mapping accounts for.
-///
-/// Every mapping accounts for its own entry and for the companion beside it, so a
-/// companion whose mapping is gone lingers exactly as its entry does — which is
-/// the point of computing this from the listing rather than from the mappings.
-///
-/// `pub(crate)` rather than private: [`crate::audit`]'s keepassxc target reports
-/// the identical list, over a database it opened itself, rather than a second
-/// computation of it.
-pub(crate) fn lingering(database: &Database, mirror: &Keepassxc) -> Vec<String> {
-    let mut claimed: Vec<String> = Vec::new();
-    for mapping in &mirror.mappings {
-        let entry = mirror.entry_of(mapping);
-        claimed.push(store::companion_of(&entry));
-        claimed.push(entry);
-    }
-    database
-        .under(&mirror.group)
-        .filter(|entry| !claimed.iter().any(|held| held == entry))
-        .map(str::to_owned)
-        .collect()
-}
-
-/// Read both sides of one mapping and decide what its mode says to do.
-///
-/// # The order, which is a precedence rather than a sequence
-///
-/// The value verdict is decided first and a field divergence never displaces
-/// it: a mapping whose value and whose declared fields both differ is `updated`
-/// or `conflict`, never `fields diverged`, because the same write that repairs
-/// the value carries the fields, and reporting the lesser fact would bury the
-/// greater one. That is held in the code by where `drifted` is filled in: only
-/// the arms whose two values already agree carry it, so a push that repairs a
-/// value reports `updated` by construction rather than by a later check.
-///
-/// # Two reads, and the second only sometimes
-///
-/// The fields read is its own invocation and happens only for a mapping that
-/// declares a field over an entry that is there. Both reads are in this
-/// function, which is entirely before the first write of a run, so the write
-/// burst the whole-file save requires is unaffected.
-fn decide(
-    workspace: &Workspace,
-    database: &Database,
-    mirror: &Keepassxc,
-    mapping: &SyncMapping,
-) -> Decision {
-    let entry = mirror.entry_of(mapping);
-
-    // Before either side is read: a declaration this target cannot honour is
-    // refused rather than partly written, and the refusal costs no read.
-    let declared = match endpoint::resolve_fields(
-        workspace,
-        "keepassxc",
-        &mapping.safix.user,
-        &mapping.kdbx.fields,
-        &database.capabilities(),
-    ) {
-        Ok(declared) => declared,
-        Err(reason) => return Decision::Settled(Outcome::Refused(reason)),
-    };
-
-    let theirs = match database.read(&entry) {
-        Ok(held) => held,
-        Err(reason) => return Decision::Settled(Outcome::NotJudged(reason)),
-    };
-    // An entry that is not there carries no field, and asking the store about
-    // one would be asking about an entry its own listing says is absent.
-    let held_fields = if theirs.is_some() {
-        match database.read_fields(&entry, &declared) {
-            Ok(held) => held,
-            Err(reason) => return Decision::Settled(Outcome::NotJudged(reason)),
-        }
-    } else {
-        ResolvedFields::default()
-    };
-    let ours = match bridge::held_by_safix(
-        workspace,
-        &mapping.id,
-        &mapping.safix.user,
-        &mapping.safix.name,
-    ) {
-        Ok(held) => held,
-        Err(reason) => return Decision::Settled(Outcome::NotJudged(reason)),
-    };
-
-    let drifted = declared.diff(&held_fields);
-
-    match mapping.mode {
-        Mode::SafixToKeepassxc => match (ours, theirs) {
-            (None, _) => Decision::Settled(Outcome::Refused(empty_source(workspace, mapping))),
-            (Some(ours), Some(theirs)) if ours.equals(&theirs) => {
-                repairing_fields(ours, declared, drifted, false)
-            }
-            (Some(ours), _) => Decision::Push(Pushing {
-                value: ours,
-                remember: false,
-                resolved: declared,
-                drifted: Vec::new(),
-            }),
-        },
-
-        Mode::KeepassxcToSafix => match (ours, theirs) {
-            (_, None) => Decision::Settled(Outcome::Refused(Error::StoreEntryAbsent {
-                mapping: mapping.id.clone(),
-                entry,
-                mode: mapping.mode.as_str(),
-            })),
-            // The declaration is the author of a field, and this mode writes
-            // safix rather than the database, so a field difference is reported
-            // and nothing is written.
-            (Some(ours), Some(theirs)) if ours.equals(&theirs) => diverging_fields(drifted),
-            (_, Some(theirs)) => Decision::Pull {
-                value: theirs,
-                remember: false,
-            },
-        },
-
-        Mode::Backup => match (ours, theirs) {
-            (None, _) => Decision::Settled(Outcome::Refused(empty_source(workspace, mapping))),
-            // Absence is the one case `backup` writes, so the declared fields
-            // ride along with the value that creates the entry.
-            (Some(ours), None) => Decision::Push(Pushing {
-                value: ours,
-                remember: false,
-                resolved: declared,
-                drifted: Vec::new(),
-            }),
-            // `backup` never overwrites an existing entry, and writing its
-            // fields while refusing its value would make `backup` half a mode.
-            (Some(ours), Some(theirs)) if ours.equals(&theirs) => diverging_fields(drifted),
-            // The whole of what `backup` is: an existing differing value is
-            // reported and never overwritten.
-            (Some(_), Some(_)) => Decision::Settled(Outcome::Conflict),
-        },
-
-        Mode::TwoWay => two_way(database, &entry, ours, theirs, declared, drifted),
-    }
-}
-
-/// A two-way mapping's decision: the shared judge's verdict over the two
-/// values and the agreement the companion entry remembers, worded as this
-/// target's own.
-///
-/// `agrees` is passed into the judge rather than derived inside it, because
-/// this mechanism's memory carries [`FORMAT`] and the bridge target's carries
-/// its own, deliberately distinct tag.
-fn two_way(
-    database: &Database,
-    entry: &str,
-    ours: Option<Secret>,
-    theirs: Option<Secret>,
-    declared: ResolvedFields,
-    drifted: Vec<&'static str>,
-) -> Decision {
-    let remembered = recorded(database, entry);
-    let agreement = |remembered: &Secret, value: &Secret| agrees(remembered, value);
-    let verdict = endpoint::judge(
-        ours.as_ref(),
-        theirs.as_ref(),
-        remembered.as_ref(),
-        &agreement,
-    );
-    match verdict {
-        Verdict::Unchanged => match ours {
-            // A field has one author, so a two-way mapping's fields converge
-            // toward the declaration — and no agreement is recorded for one,
-            // because there is nothing for a memory to arbitrate.
-            Some(ours) => repairing_fields(ours, declared, drifted, false),
-            None => Decision::Settled(Outcome::Unchanged),
-        },
-        Verdict::Conflict => Decision::Settled(Outcome::Conflict),
-        Verdict::PushValue { remember } => match ours {
-            Some(value) => Decision::Push(Pushing {
-                value,
-                remember,
-                resolved: declared,
-                drifted: Vec::new(),
-            }),
-            None => unreachable!("a push was asked for where safix holds no value"),
-        },
-        Verdict::PullValue { remember } => match theirs {
-            Some(value) => Decision::Pull { value, remember },
-            None => unreachable!("a pull was asked for where the database holds no value"),
-        },
-    }
-}
-
-/// The two sides' values agree: either there is nothing to do, or the declared
-/// fields moved and this mode writes them.
-fn repairing_fields(
-    ours: Secret,
-    resolved: ResolvedFields,
-    drifted: Vec<&'static str>,
-    remember: bool,
-) -> Decision {
-    if drifted.is_empty() {
-        return Decision::Settled(Outcome::Unchanged);
-    }
-    Decision::Push(Pushing {
-        value: ours,
-        remember,
-        resolved,
-        drifted,
-    })
-}
-
-/// The two sides' values agree and this mode does not write the database's
-/// side, so a field difference is the finding.
-fn diverging_fields(drifted: Vec<&'static str>) -> Decision {
-    if drifted.is_empty() {
-        return Decision::Settled(Outcome::Unchanged);
-    }
-    Decision::Settled(Outcome::FieldsDiverged(drifted))
-}
-
-/// The agreement the companion entry remembers, as the bytes it holds.
-///
-/// A companion that will not read is treated as absent rather than as a refusal:
-/// the memory is safix's own bookkeeping, and a run that stopped over it would
-/// refuse a mapping whose two sides it can see perfectly well.
-fn recorded(database: &Database, entry: &str) -> Option<Secret> {
-    database.read(&store::companion_of(entry)).ok().flatten()
-}
-
-/// Whether the remembered agreement is the one this value would have recorded.
-///
-/// Compared as bytes against the line a converging write would have written,
-/// rather than by parsing the memory into a tag and a digest. That is what makes
-/// a memory written under a tag this version does not know behave as no memory:
-/// it matches neither side, and every path that consults it then reports a
-/// conflict rather than guessing — which is what bootstrap semantics do with two
-/// differing values too.
-fn agrees(remembered: &Secret, value: &Secret) -> bool {
-    let line = memory_of(value);
-    Secret::read_from(&mut line.as_bytes()).is_ok_and(|written| written.equals(remembered))
-}
-
 /// The line a converging two-way write records the agreement as.
 ///
 /// `pub(crate)` rather than public: it is a derivative of a value, and the one
-/// place it may land is the encrypted database.
+/// place it may land is the store it is about.
 pub(crate) fn memory_of(value: &Secret) -> String {
     format!("{FORMAT} {}", value.fingerprint())
-}
-
-/// safix holds nothing for this mapping, and its mode makes safix the source.
-fn empty_source(workspace: &Workspace, mapping: &SyncMapping) -> Error {
-    let (file, generated) = workspace
-        .resolve(&mapping.safix.user, &mapping.safix.name)
-        .map_or_else(
-            |_| (String::new(), false),
-            |placement| (placement.file.clone(), placement.generator.is_some()),
-        );
-    Error::SyncSourceEmpty {
-        mapping: mapping.id.clone(),
-        user: mapping.safix.user.clone(),
-        name: mapping.safix.name.clone(),
-        file,
-        generated,
-    }
-}
-
-/// Write the database's side — the value and the declared fields in one write —
-/// and the agreement when the mode remembers one.
-///
-/// The log line names the two endpoints and no field, because the log is about
-/// which sides a value moved between; which fields were written is the report's
-/// own sentence, under the mapping's line.
-fn push(
-    progress: &dyn Progress,
-    database: &mut Database,
-    mirror: &Keepassxc,
-    mapping: &SyncMapping,
-    pushing: Pushing,
-) -> Outcome {
-    let entry = mirror.entry_of(mapping);
-    log(
-        progress,
-        &format!(
-            "safix: flake.safix.users.{}.{} -> {entry}",
-            mapping.safix.user, mapping.safix.name,
-        ),
-    );
-    if let Err(reason) = database.write(&entry, &pushing.value, &pushing.resolved) {
-        return Outcome::Refused(reason);
-    }
-    if let Err(reason) = remembered_after(database, &entry, &pushing.value, pushing.remember) {
-        return Outcome::Refused(reason);
-    }
-    pushing.outcome()
-}
-
-/// Write safix's side through the ordinary write path, and the agreement when
-/// the mode remembers one.
-///
-/// Only the value crosses. A field is a declaration and safix's side has
-/// nowhere to hold one — a safix entry is a file, a key inside it and an
-/// audience — so this function is unchanged by the field axis except for the
-/// companion's own write, which carries no field because a companion is
-/// safix's bookkeeping rather than a mirrored entry.
-fn pull(
-    workspace: &Workspace,
-    progress: &dyn Progress,
-    database: &mut Database,
-    mirror: &Keepassxc,
-    mapping: &SyncMapping,
-    value: Secret,
-    remember: bool,
-) -> Outcome {
-    let entry = mirror.entry_of(mapping);
-    log(
-        progress,
-        &format!(
-            "safix: {entry} -> flake.safix.users.{}.{}",
-            mapping.safix.user, mapping.safix.name,
-        ),
-    );
-
-    // The memory is written from a second copy, because the write path below
-    // consumes the value it is handed.
-    let memory = memory_of(&value);
-    let status = set::run_committing(
-        workspace,
-        progress,
-        &mut Held(Some(value)),
-        &mapping.safix.user,
-        &mapping.safix.name,
-        &commit_subject(mapping),
-    );
-    match status {
-        Err(reason) => return Outcome::Refused(reason),
-        // sops refused and has said why on its own standard error, which is
-        // inherited. Reporting it as this mapping's refusal is what keeps the
-        // rest of the run going and the report honest about which mapping it was.
-        Ok(status) if status != 0 => {
-            return Outcome::Refused(Error::StoreCommandFailed {
-                entry: entry.clone(),
-                arguments: String::from("<the safix write path>"),
-                output: format!("sops exited {status}; its own message is above"),
-            });
-        }
-        Ok(_) => {}
-    }
-
-    if remember {
-        let recorded = match Secret::read_from(&mut memory.as_bytes()) {
-            Ok(recorded) => recorded,
-            Err(reason) => return Outcome::Refused(reason),
-        };
-        if let Err(reason) = database.write(
-            &store::companion_of(&entry),
-            &recorded,
-            &ResolvedFields::default(),
-        ) {
-            return Outcome::Refused(reason);
-        }
-    }
-    Outcome::Pulled
-}
-
-/// Record the agreement, after the value it is about has landed.
-///
-/// The memory follows the value because the other order loses data. A memory written
-/// first and then not followed by its value would say the two sides agreed on a
-/// value only one of them holds, and the next run would read that as "the side
-/// holding the new value never changed" and converge the other way — overwriting
-/// the new value with the old one.
-///
-/// The companion carries no declared field, because it is safix's own
-/// bookkeeping rather than an entry a mapping mirrors: nothing declares it, so
-/// there is nothing to declare about it.
-fn remembered_after(
-    database: &mut Database,
-    entry: &str,
-    value: &Secret,
-    remember: bool,
-) -> Result<()> {
-    if !remember {
-        return Ok(());
-    }
-    let line = memory_of(value);
-    let recorded = Secret::read_from(&mut line.as_bytes())?;
-    database.write(
-        &store::companion_of(entry),
-        &recorded,
-        &ResolvedFields::default(),
-    )
-}
-
-/// The commit subject a mirrored value lands under, for a caller that wants to
-/// assert it without running a sync.
-///
-/// The shape [`crate::bridge::commit_subject`] has, because a pulled value is
-/// not "set by hand" either and a commit saying it was would be the one sentence
-/// in the history that is wrong about where the value came from.
-#[must_use]
-pub fn commit_subject(mapping: &SyncMapping) -> String {
-    format!(
-        "chore(safix): sync {} for {}",
-        mapping.id, mapping.safix.user
-    )
 }
 
 #[cfg(test)]
@@ -872,10 +802,8 @@ mod tests {
 
     #[test]
     fn a_commit_subject_names_the_mapping_and_the_person_and_never_a_value() {
-        let mirror = mirror("keepassxc-to-safix");
-        let mapping = mirror.named("grafana").expect("the fixture mapping");
         assert_eq!(
-            commit_subject(mapping),
+            converge::commit_subject("grafana", "alice"),
             "chore(safix): sync grafana for alice"
         );
     }
@@ -899,6 +827,18 @@ mod tests {
     }
 
     #[test]
+    fn every_declared_mode_is_a_flow_of_its_own_target() {
+        for (mode, word) in [
+            (Mode::SafixToKeepassxc.as_str(), "keepassxc"),
+            (Mode::KeepassxcToSafix.as_str(), "keepassxc"),
+            (Mode::TwoWay.as_str(), "keepassxc"),
+            (Mode::Backup.as_str(), "keepassxc"),
+        ] {
+            assert!(Flow::of(mode, word).is_some(), "{mode}");
+        }
+    }
+
+    #[test]
     fn every_outcome_has_a_word_and_only_the_ones_needing_an_operator_fail_the_run() {
         let outcomes = [
             (Outcome::Unchanged, "unchanged", false),
@@ -915,6 +855,11 @@ mod tests {
                 true,
             ),
             (Outcome::Conflict, "conflict", true),
+            (
+                Outcome::Contested(vec!["one".to_owned(), "two".to_owned()]),
+                "conflict",
+                true,
+            ),
             (Outcome::Refused(Error::StorePipeMissing), "refused", true),
             (
                 Outcome::NotJudged(Error::StorePipeMissing),
@@ -926,42 +871,5 @@ mod tests {
             assert_eq!(outcome.as_str(), word);
             assert_eq!(outcome.is_failure(), failure, "{word} fails the run");
         }
-    }
-
-    /// A value divergence is decided first and a field divergence never
-    /// displaces it.
-    ///
-    /// Held here at the seam where the precedence lives: `decide` fills
-    /// `drifted` only in the arms whose two values already agree, so a push
-    /// that repairs a value carries an empty one and reports the value's
-    /// outcome however far the fields have drifted. The other half of this
-    /// claim — that a run really does report `updated` for a mapping whose
-    /// value and declared fields both differ — is
-    /// `crates/safix/tests/sync_path.rs`'s
-    /// `each_mode_converges_exactly_as_its_name_says`, whose pushing mapping
-    /// declares a field and differs in its value.
-    #[test]
-    fn a_field_drift_does_not_displace_a_value_divergence() {
-        let declared = || endpoint::ResolvedFields {
-            username: Some(endpoint::Field::Literal("alice@example".to_owned())),
-            ..endpoint::ResolvedFields::default()
-        };
-        let value = || Secret::read_from(&mut b"safix-side".as_slice()).expect("a fixture value");
-
-        let moved = Pushing {
-            value: value(),
-            remember: false,
-            resolved: declared(),
-            drifted: Vec::new(),
-        };
-        assert_eq!(moved.outcome().as_str(), "updated");
-
-        let repaired = Pushing {
-            value: value(),
-            remember: false,
-            resolved: declared(),
-            drifted: vec!["username"],
-        };
-        assert_eq!(repaired.outcome().as_str(), "fields updated");
     }
 }

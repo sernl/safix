@@ -15,9 +15,36 @@
       "description": "One section per target the run compared, keyed by the target's word. A target the run did not compare is absent.",
       "propertyNames": { "enum": ["clan", "keepassxc", "pass", "bitwarden", "1password"] },
       "additionalProperties": { "$ref": "#/$defs/target" }
+    },
+    "linked": {
+      "type": "array",
+      "description": "Every safix entry more than one compared store mapping names, with what each store holds against safix. A view across the targets above; it never moves `ok`. Absent when no entry is mapped to more than one store.",
+      "items": { "$ref": "#/$defs/linked" }
     }
   },
   "$defs": {
+    "linked": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["safix", "stores"],
+      "properties": {
+        "safix": { "type": "string", "description": "`<user>.<name>`." },
+        "stores": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["target", "mapping", "endpoint", "holds"],
+            "properties": {
+              "target": { "type": "string" },
+              "mapping": { "type": "string" },
+              "endpoint": { "type": "string" },
+              "holds": { "enum": ["agrees", "fields_differ", "differs", "holds_nothing", "unreadable"] }
+            }
+          }
+        }
+      }
+    },
     "refusal": {
       "type": "object",
       "additionalProperties": false,
@@ -41,7 +68,8 @@
         "fails": { "type": "boolean" },
         "side": { "enum": ["clan", "safix"], "description": "The side holding a value, for a one-sided clan disagreement." },
         "fields": { "type": "array", "items": { "type": "string" }, "description": "Names of the diverged fields; never their contents." },
-        "refusal": { "$ref": "#/$defs/refusal" }
+        "refusal": { "$ref": "#/$defs/refusal" },
+        "contested_with": { "type": "array", "items": { "type": "string" }, "description": "For a sync conflict the hub raised across stores: every mapping of the same safix entry that moved since the last run. Absent otherwise." }
       }
     },
     "target": {

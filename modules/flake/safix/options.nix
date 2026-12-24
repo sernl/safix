@@ -26,6 +26,7 @@ let
   pass = import ./pass.nix { inherit lib; };
   bitwarden = import ./bitwarden.nix { inherit lib; };
   onepassword = import ./onepassword.nix { inherit lib; };
+  mirrors = import ./mirrors.nix { inherit lib; };
 
   # The declared factors that unlock a database whose own composite key needs
   # more than a password. Local to this file rather than exported from
@@ -924,6 +925,45 @@ in
           remote service, and answering needs a session.
         '';
       };
+    };
+
+    mirrors = lib.mkOption {
+      default = { };
+      type = lib.types.attrsOf mirrors.mirror;
+      example = lib.literalExpression ''
+        {
+          work = {
+            users = [ "alice" ];
+            names = [ "api-*" ];
+            keepassxc = {
+              mode = "two-way";
+              kdbx.path = "{user}/{name}";
+            };
+            bitwarden = {
+              mode = "two-way";
+              bitwarden = {
+                folder = "safix";
+                item = "{name}";
+              };
+            };
+          };
+        }
+      '';
+      description = ''
+        Mirrors between stores for many entries at once, each expanded at
+        evaluation into one ordinary mapping per selected entry on every target
+        it names, named `<mirror>.<user>.<name>`.
+
+        A mirror selects the entries its users, and the people of its group,
+        hold whose names match one of its glob patterns. Each leg names a mode
+        and the far side in the target's own shape, with `{user}` and `{name}`
+        replaced in every string.
+
+        Evaluation refuses a mirror naming an undeclared user or group, one
+        covering nobody or naming no target, an expanded id a hand-written
+        mapping already has, and an expanded mapping any rule of its target
+        refuses, such as two mappings naming one address.
+      '';
     };
   };
 }
