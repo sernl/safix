@@ -36,6 +36,16 @@ An identity minted before this default SHALL NOT be changed.
 
 ## ADDED Requirements
 
+### Requirement: A raw age audience mixing hybrid and classic recipients is refused before anything is written
+
+A raw age file whose declared audience holds both hybrid and classic recipients SHALL be refused as `safix::raw_age_recipients_mixed`, naming a classic identity and a SOPS format as the remedies, before `fix` writes the policy or any file and before any write encrypts it.
+
+#### Scenario: A hybrid person beside a machine in a raw age audience
+
+- **WHEN** a raw age file's audience holds a hybrid recipient and an SSH recipient and `safix fix --yes` runs
+- **THEN** it is refused as `safix::raw_age_recipients_mixed`, naming `safix keygen --kind age --classic` and a SOPS format
+- **AND** the raw age file, `.sops.yaml` and the commit history are unchanged
+
 ### Requirement: A minted age identity is hybrid unless classic is asked for
 
 An age identity minted by `keygen` or `init` SHALL be the kind the operator asked for: classic X25519 with `--classic`, and hybrid X25519 + ML-KEM-768 otherwise, whichever `age-keygen` is run.

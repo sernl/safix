@@ -18,3 +18,8 @@
 
 - [x] 3.1 State the default, what stays classic, the native-age mixing rule and `AGE_PQC_REQUIRED` in the custody concept, the environment reference, the `keygen` reference and `safix keygen -h`.
 - [x] 3.2 Verify `openspec validate mint-hybrid-identities-by-default --strict`.
+
+## 4. The raw age cost
+
+- [x] 4.1 Refuse a raw age audience mixing hybrid and classic recipients as `safix::raw_age_recipients_mixed` before `fix` writes anything and at every write, naming both remedies; `adduser` only declares, and the refusal comes at the `fix` it tells the operator to run.
+  Recorded, not observed: `fix_refuses_a_raw_age_audience_mixing_hybrid_and_classic_before_writing` in `identity_offer.rs` was written and clippy-clean but not yet run when this change was written.
