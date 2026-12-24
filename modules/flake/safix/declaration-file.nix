@@ -48,6 +48,7 @@ let
     "jwk_private_key"
     "age_identity"
     "x509_identity"
+    "dhparams"
   ];
   conversionTypes = [
     "pkcs12"

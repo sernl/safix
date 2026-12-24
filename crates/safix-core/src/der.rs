@@ -1,4 +1,5 @@
-//! PEM armour and the one DER structure safix reads: a PKCS#1 RSA private key.
+//! PEM armour and the two DER structures safix reads: a PKCS#1 RSA private key
+//! and PKCS#3 Diffie-Hellman parameters.
 //!
 //! `jwk_private_key` with `algorithm = "rsa"` takes its key from `ssh-keygen
 //! -m PEM`, which writes PKCS#1, because PKCS#1 carries the CRT parameters a
@@ -140,9 +141,52 @@ pub(crate) fn rsa_private_key(der: &[u8]) -> Option<RsaPrivateKey> {
     Some(key)
 }
 
+/// PKCS#3 `DHParameter`: the prime and the generator, as unsigned big-endian
+/// bytes with no leading zero.
+#[derive(Debug)]
+pub(crate) struct DhParameters {
+    /// The prime modulus.
+    pub(crate) p: Vec<u8>,
+    /// The generator.
+    pub(crate) g: Vec<u8>,
+}
+
+impl DhParameters {
+    /// The bit length of the prime.
+    pub(crate) fn prime_bits(&self) -> usize {
+        self.p.first().map_or(0, |first| {
+            self.p
+                .len()
+                .saturating_sub(1)
+                .saturating_mul(8)
+                .saturating_add(8_usize.saturating_sub(first.leading_zeros() as usize))
+        })
+    }
+}
+
+/// Read a PKCS#3 `DHParameter` from DER: a sequence of the prime, the
+/// generator, and an optional private value length.
+pub(crate) fn dh_parameters(der: &[u8]) -> Option<DhParameters> {
+    let mut outer = Der(der);
+    let sequence = outer.element(0x30)?;
+    if !outer.0.is_empty() {
+        return None;
+    }
+    let mut inner = Der(sequence);
+    let p = inner.unsigned()?.to_vec();
+    let g = inner.unsigned()?.to_vec();
+    if !inner.0.is_empty() {
+        inner.unsigned()?;
+    }
+    if !inner.0.is_empty() || p.is_empty() || g.is_empty() {
+        return None;
+    }
+    Some(DhParameters { p, g })
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{pem, rsa_private_key};
+    use super::{dh_parameters, pem, rsa_private_key};
     use crate::key_fixtures::RSA_PKCS1 as RSA;
 
     #[test]
@@ -211,5 +255,51 @@ mod tests {
                 .as_slice(),
             [0, 0, 0]
         );
+    }
+
+    /// RFC 7919's ffdhe2048 group as `openssl genpkey -genparam` writes it.
+    const FFDHE2048: &str = "-----BEGIN DH PARAMETERS-----
+MIIBCAKCAQEA//////////+t+FRYortKmq/cViAnPTzx2LnFg84tNpWp4TZBFGQz
++8yTnc4kmz75fS/jY2MMddj2gbICrsRhetPfHtXV/WVhJDP1H18GbtCFY2VVPe0a
+87VXE15/V8k1mE8McODmi3fipona8+/och3xWKE2rec1MKzKT0g6eXq8CrGCsyT7
+YdEIqUuyyOP7uWrat2DX9GgdT0Kj3jlN9K5W7edjcrsZCwenyO4KbXCeAvzhzffi
+7MA0BM0oNC9hkXL+nOmFg/+OTxIy7vKBg8P+OxtMb61zO7X8vC7CIAXFjvGDfRaD
+ssbzSibBsu/6iGtCOGEoXJf//////////wIBAg==
+-----END DH PARAMETERS-----
+";
+
+    #[test]
+    fn dh_parameters_read_the_prime_and_generator() {
+        let der = pem(FFDHE2048.as_bytes(), "DH PARAMETERS").unwrap();
+        let parameters = dh_parameters(&der).unwrap();
+        assert_eq!(parameters.prime_bits(), 2048);
+        assert_eq!(parameters.g, [2]);
+        assert_eq!(parameters.p.last(), Some(&0xff));
+    }
+
+    #[test]
+    fn dh_parameters_refuse_truncation_and_trailing_bytes() {
+        let der = pem(FFDHE2048.as_bytes(), "DH PARAMETERS").unwrap();
+        for cut in [0, 1, 4, der.len() / 2, der.len().saturating_sub(1)] {
+            assert!(dh_parameters(der.get(..cut).unwrap()).is_none(), "{cut}");
+        }
+        let mut longer = der.to_vec();
+        longer.push(0);
+        assert!(dh_parameters(&longer).is_none());
+    }
+
+    #[test]
+    fn a_private_value_length_is_accepted_and_nothing_after_it() {
+        let with = |extra: &[u8]| {
+            let mut fields = vec![0x02, 0x01, 0x17, 0x02, 0x01, 0x02];
+            fields.extend_from_slice(extra);
+            let mut der = vec![0x30, u8::try_from(fields.len()).unwrap()];
+            der.extend_from_slice(&fields);
+            der
+        };
+        assert_eq!(dh_parameters(&with(&[])).unwrap().prime_bits(), 5);
+        assert!(dh_parameters(&with(&[0x02, 0x01, 0x40])).is_some());
+        assert!(dh_parameters(&with(&[0x02, 0x01, 0x40, 0x02, 0x01, 0x01])).is_none());
+        assert!(dh_parameters(&with(&[0x04, 0x01, 0x40])).is_none());
     }
 }

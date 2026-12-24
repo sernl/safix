@@ -10,7 +10,8 @@
 //! - by a pinned tool driven with an argument vector safix owns, outside the
 //!   envelope, writing into a directory inside the staging root
 //!   (`ssh_private_key`, `rsa_private_key`, `jwk_private_key`,
-//!   `openpgp_private_key`, and `age_identity` with `hybrid`);
+//!   `openpgp_private_key`, and `age_identity` with `hybrid`), or to standard
+//!   output (`dhparams`);
 //! - inside the envelope through nixpkgs, because the code is not safix's
 //!   (`command`) or no tool on the wrapper's `PATH` performs the step
 //!   (`x509_identity`).
@@ -35,6 +36,7 @@ use crate::random::Os;
 use crate::secret::Secret;
 use crate::staging::Staging;
 
+mod dh;
 mod jwk;
 mod openpgp;
 pub(crate) mod options;
@@ -243,6 +245,7 @@ pub(crate) fn mint(
                 (sign, encrypt),
             )
         })?,
+        Spec::Dhparams { group } => dh::dhparams(&Tool::openssl(), generator, group)?,
         Spec::Command { .. } | Spec::X509Identity { .. } => {
             return Err(Error::NixSchemaMismatch {
                 attribute: "flake.safix.lib.placements",
