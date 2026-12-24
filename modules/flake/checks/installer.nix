@@ -832,6 +832,9 @@
               nonRootActivationEntry = refusedWith "must be root-owned" {
                 safix.importedSecrets.fixture-activation.owner = "nobody";
               };
+              initrdDocumentOutsideTheStore = refusedWith "absent from the initrd" {
+                safix.importedSecrets.fixture-initrd.sopsFile = lib.mkForce "/var/lib/safix/initrd.yaml";
+              };
               retiredNeededForUsers = refusedWith "neededFor = \"users\"" {
                 safix.importedSecrets.fixture-activation.neededForUsers = true;
               };
@@ -875,6 +878,7 @@
               noInitrdIdentity = true;
               copyOutsideTheInitrdStore = true;
               nonRootActivationEntry = true;
+              initrdDocumentOutsideTheStore = true;
               retiredNeededForUsers = true;
             };
           };

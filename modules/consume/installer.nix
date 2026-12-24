@@ -362,6 +362,17 @@ in
           assertion = false;
           message = "safix: '${e.name}' is installed in the initrd phase and delivered as a copy to ${e.path}, outside the initrd store. Only the store is removed before the initrd hands over to the root filesystem, so a copy there would outlive it. Leave its path at the default.";
         }) (lib.filter (e: e.delivery == "copy" && !(lib.hasPrefix "${initrdMount}/" e.path)) initrdEntries)
+        ++
+          map
+            (e: {
+              assertion = false;
+              message = "safix: '${e.name}' is installed in the initrd phase from ${toString e.sopsFile}, which is outside the Nix store and so absent from the initrd. Name its ciphertext by a path the build copies into the store, such as a path literal.";
+            })
+            (
+              lib.filter (
+                e: !(builtins.isPath e.sopsFile || lib.hasPrefix "${builtins.storeDir}/" e.sopsFile)
+              ) initrdEntries
+            )
         ++ map (unit: {
           assertion = false;
           message = "safix: safix.installer.afterUnits names ${unit}, which has default dependencies and so runs after sysinit.target; safix-install-secrets runs before sysinit.target, so the ordering is a cycle. Set DefaultDependencies=no on ${unit} or remove it from afterUnits.";
@@ -394,10 +405,23 @@ in
           ${toString cfg.initrd.identity.keyFile} = cfg.initrd.identity.embedFrom;
         };
         systemd = {
+          # make-initrd-ng copies what is listed here, with the libraries
+          # its executables link, and nothing a script or a manifest merely
+          # names, so every program and document the installer reads is
+          # listed by itself.
           storePaths = [
             initrdScript
             initrdRemoval
-          ];
+            initrdManifest
+            initrdPackage
+            pkgs.age
+            pkgs.sops
+            pkgs.coreutils
+            pkgs.findutils
+            pkgs.util-linux
+          ]
+          ++ cfg.installer.agePlugins
+          ++ map (e: "${e.sopsFile}") initrdEntries;
           # Before sysinit.target, so before anything in the initrd that opens
           # a device or mounts a filesystem with one of these values; stopped,
           # and so removed, before the switch to the root filesystem starts.
