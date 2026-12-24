@@ -177,6 +177,15 @@ let
     SAFIX_TEST_PROTON_PASS_STUB = "${suite}/libexec/safix-protonpass-stub";
     # The Dashlane client's stand-in, the only `dcli` a check runs.
     SAFIX_TEST_DCLI_STUB = "${suite}/libexec/safix-dcli-stub";
+    # The Bitwarden Secrets Manager client's stand-in, the only `bws` a check
+    # runs: nixpkgs marks the package unfree.
+    SAFIX_TEST_BWS_STUB = "${suite}/libexec/safix-bws-stub";
+    # The Passbolt client's stand-in. `checks.safix-passbolt-client` runs the
+    # real `passbolt` against a server the test answers for.
+    SAFIX_TEST_PASSBOLT_STUB = "${suite}/libexec/safix-passbolt-stub";
+    # The Keeper client's stand-in, the only `keeper` a check runs: nixpkgs
+    # does not package Keeper Commander.
+    SAFIX_TEST_KEEPER_STUB = "${suite}/libexec/safix-keeper-stub";
   };
 
   # One check that runs one test of the compiled suite, with something on `PATH`

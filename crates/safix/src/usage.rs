@@ -170,7 +170,7 @@ declaration and unset SAFIX_VAULT_ROOT yourself once it finishes.
 
 /// `safix audit -h`.
 pub const AUDIT: &str = "\
-safix audit [clan|keepassxc|pass|bitwarden|1password|lastpass|protonpass|dashlane] [<mapping>...] [--direction <value>] [--json]
+safix audit [clan|keepassxc|pass|bitwarden|1password|lastpass|protonpass|dashlane|bws|passbolt|keeper] [<mapping>...] [--direction <value>] [--json]
 
 Compare declared mappings and change nothing. With no target it compares every
 mapping of every target; naming one narrows to that target's own mappings,
@@ -273,7 +273,7 @@ and why is the access log, which `safix log` prints.
 
 /// `safix sync -h`.
 pub const SYNC: &str = "\
-safix sync [clan|keepassxc|pass|bitwarden|1password|lastpass|protonpass|dashlane] [<mapping>...] [--direction <value>] [--json]
+safix sync [clan|keepassxc|pass|bitwarden|1password|lastpass|protonpass|dashlane|bws|passbolt|keeper] [<mapping>...] [--direction <value>] [--json]
 
 Converge declared relationships. With no target it converges every mapping
 of every target, each in its own declared direction or mode;
@@ -687,6 +687,34 @@ before anything is read. A mapping names a credential by its exact title.
 `dcli status` must say Logged in: Yes and Locked: No, and `dcli sync` must
 succeed, before any side is read; safix never logs in. Undeclared credentials
 are not listed. SAFIX_DCLI points safix at the command to run.
+
+\u{2500}\u{2500} the bws target \u{2500}\u{2500}
+Bitwarden Secrets Manager, read into safix only: bws writes a secret only with
+its value in an argument vector, so bws-to-safix is the one mode, and every
+other is refused before anything is read. A mapping names a secret by project,
+a UUID, and key; a key two secrets of the project share is refused.
+BWS_ACCESS_TOKEN must be set and bws must accept it before any side is read;
+bws inherits it, and safix neither reads nor stores it. SAFIX_BWS points safix
+at the command to run.
+
+\u{2500}\u{2500} the passbolt target \u{2500}\u{2500}
+Read into safix only: go-passbolt-cli writes a password only as --password
+<value>, an argument vector, so passbolt-to-safix is the one mode, and every
+other is refused before anything is read. A mapping names a resource by its
+UUID. The client logs in on every call from its own configuration; safix closes
+its standard input, so a passphrase or a TOTP code it would ask for is refused.
+Undeclared resources are not listed. SAFIX_PASSBOLT points safix at the command
+to run.
+
+\u{2500}\u{2500} the keeper target \u{2500}\u{2500}
+Read into safix only, through Keeper Commander, which has no private way to
+write a password, so keeper-to-safix is the one mode, and every other is
+refused before anything is read. A mapping names a record by its UID. Commander
+must hold a persistent login, which you set up in its shell; safix closes its
+standard input and runs it from /, because it runs a file named like its command
+as a script. A password the vault does not let you view is refused rather than
+read as its mask. Undeclared records are not listed. SAFIX_KEEPER points safix
+at the command to run.
 ";
 
 /// `safix get -h`.
@@ -1689,7 +1717,8 @@ safix \u{2014} secrets by declaration name, with explicit migration and key cust
   safix audit    [<target>] [<mapping>...]          report bridge or mirror drift
   safix sync     [<target>] [<mapping>...]          converge declared relationships
                  <target> is clan, keepassxc, pass, bitwarden, 1password,
-                 lastpass, protonpass or dashlane
+                 lastpass, protonpass, dashlane, bws, passbolt or
+                 keeper
   safix keygen   [--kind age [--hybrid]|pgp] [...]  create a protected local identity
   safix migrate [--abandon] <plan.json>            convert and verify before publishing
   safix identity backup|restore [...]              verified independent recovery

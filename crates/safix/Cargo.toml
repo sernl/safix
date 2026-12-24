@@ -138,6 +138,28 @@ path = "tests/support/protonpass-stub.rs"
 name = "safix-dcli-stub"
 path = "tests/support/dcli-stub.rs"
 
+# The Bitwarden Secrets Manager command the bws suite delegates to, for the
+# reason clan is. It refuses every command but `secret list`. No check runs the
+# real `bws`: nixpkgs marks it unfree, so naming it from a check would fail
+# evaluation for a consumer who has not allowed unfree packages.
+[[bin]]
+name = "safix-bws-stub"
+path = "tests/support/bws-stub.rs"
+
+# The Passbolt command the passbolt suite delegates to, for the reason clan is.
+# It refuses every command but `get resource`. `tests/passbolt_client.rs` holds
+# its answers to the real client, against a server that test answers for.
+[[bin]]
+name = "safix-passbolt-stub"
+path = "tests/support/passbolt-stub.rs"
+
+# The Keeper command the keeper suite delegates to, for the reason clan is. It
+# refuses every command but `get`, and any run whose working directory is not
+# `/`. No check runs the real `keeper`: nixpkgs does not package it.
+[[bin]]
+name = "safix-keeper-stub"
+path = "tests/support/keeper-stub.rs"
+
 # The Rust half of `checks.safix-declaration-file-agreement`: every attribute
 # the declaration-file resolver computes, written in one canonical form beside
 # the nix resolver's own for the same file. It lives here because the check is

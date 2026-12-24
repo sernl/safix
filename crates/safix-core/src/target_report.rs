@@ -40,17 +40,30 @@ use crate::sync::{Outcome, Tally};
 /// and reports them in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum StoreTarget {
-    /// The operator's LastPass vault, through `lpass`.
+    /// The operator's `LastPass` vault, through `lpass`.
     LastPass,
     /// The operator's Proton Pass vaults, through `pass-cli`.
     ProtonPass,
     /// The operator's Dashlane vault, read through `dcli`.
     Dashlane,
+    /// Bitwarden Secrets Manager projects, read through `bws`.
+    Bws,
+    /// The operator's Passbolt server, read through `passbolt`.
+    Passbolt,
+    /// The operator's Keeper vault, read through Keeper Commander.
+    Keeper,
 }
 
 impl StoreTarget {
     /// Every target, in the order a bare run reaches them.
-    pub const ALL: &'static [Self] = &[Self::LastPass, Self::ProtonPass, Self::Dashlane];
+    pub const ALL: &'static [Self] = &[
+        Self::LastPass,
+        Self::ProtonPass,
+        Self::Dashlane,
+        Self::Bws,
+        Self::Passbolt,
+        Self::Keeper,
+    ];
 
     /// The word the command line, the modes and the reports name this target
     /// by, and the key `flake.safix.lib.stores` projects it under.
@@ -60,6 +73,9 @@ impl StoreTarget {
             Self::LastPass => "lastpass",
             Self::ProtonPass => "protonpass",
             Self::Dashlane => "dashlane",
+            Self::Bws => "bws",
+            Self::Passbolt => "passbolt",
+            Self::Keeper => "keeper",
         }
     }
 
@@ -71,6 +87,9 @@ impl StoreTarget {
             Self::LastPass => "flake.safix.lastpass.mappings",
             Self::ProtonPass => "flake.safix.protonpass.mappings",
             Self::Dashlane => "flake.safix.dashlane.mappings",
+            Self::Bws => "flake.safix.bws.mappings",
+            Self::Passbolt => "flake.safix.passbolt.mappings",
+            Self::Keeper => "flake.safix.keeper.mappings",
         }
     }
 
@@ -81,6 +100,9 @@ impl StoreTarget {
             Self::LastPass => "the lastpass target",
             Self::ProtonPass => "the protonpass target",
             Self::Dashlane => "the dashlane target",
+            Self::Bws => "the bws target",
+            Self::Passbolt => "the passbolt target",
+            Self::Keeper => "the keeper target",
         }
     }
 
@@ -93,6 +115,9 @@ impl StoreTarget {
             Self::LastPass => ["safix-to-lastpass", "lastpass-to-safix"],
             Self::ProtonPass => ["safix-to-protonpass", "protonpass-to-safix"],
             Self::Dashlane => ["safix-to-dashlane", "dashlane-to-safix"],
+            Self::Bws => ["safix-to-bws", "bws-to-safix"],
+            Self::Passbolt => ["safix-to-passbolt", "passbolt-to-safix"],
+            Self::Keeper => ["safix-to-keeper", "keeper-to-safix"],
         }
     }
 
@@ -119,7 +144,10 @@ impl StoreTarget {
     /// The target a word names, or none where it names no target here.
     #[must_use]
     pub fn of(word: &str) -> Option<Self> {
-        Self::ALL.iter().copied().find(|target| target.word() == word)
+        Self::ALL
+            .iter()
+            .copied()
+            .find(|target| target.word() == word)
     }
 }
 
@@ -195,7 +223,10 @@ impl StoreDeclared {
     /// Every declared mapping's name, for a refusal that has to list them.
     #[must_use]
     pub fn declared(&self) -> Vec<String> {
-        self.mappings.iter().map(|mapping| mapping.id.clone()).collect()
+        self.mappings
+            .iter()
+            .map(|mapping| mapping.id.clone())
+            .collect()
     }
 }
 
@@ -237,6 +268,9 @@ pub(crate) fn open<'p>(
         StoreTarget::LastPass => crate::lastpass::open(declared, progress),
         StoreTarget::ProtonPass => crate::protonpass::open(declared, progress),
         StoreTarget::Dashlane => crate::dashlane::open(declared, progress),
+        StoreTarget::Bws => crate::bws::open(declared, progress),
+        StoreTarget::Passbolt => crate::passbolt::open(declared, progress),
+        StoreTarget::Keeper => crate::keeper::open(declared, progress),
     }
 }
 

@@ -277,6 +277,9 @@
             lastpass = reservedIdMessagesFor "lastpass";
             protonpass = reservedIdMessagesFor "protonpass";
             dashlane = reservedIdMessagesFor "dashlane";
+            bws = reservedIdMessagesFor "bws";
+            passbolt = reservedIdMessagesFor "passbolt";
+            keeper = reservedIdMessagesFor "keeper";
           };
 
           # The words asserted above are the whole of the shared list rather
@@ -412,6 +415,15 @@
             dashlane = [
               "flake.safix.pass.mappings.dashlane is named 'dashlane', which sync and audit read as a target keyword rather than a mapping name"
             ];
+            bws = [
+              "flake.safix.pass.mappings.bws is named 'bws', which sync and audit read as a target keyword rather than a mapping name"
+            ];
+            passbolt = [
+              "flake.safix.pass.mappings.passbolt is named 'passbolt', which sync and audit read as a target keyword rather than a mapping name"
+            ];
+            keeper = [
+              "flake.safix.pass.mappings.keeper is named 'keeper', which sync and audit read as a target keyword rather than a mapping name"
+            ];
           };
 
           reservedWords = [
@@ -424,6 +436,9 @@
             "lastpass"
             "protonpass"
             "dashlane"
+            "bws"
+            "passbolt"
+            "keeper"
           ];
 
           bothFaultsMessages = [

@@ -1859,7 +1859,12 @@ pub(super) fn manager_item_absent(
 }
 
 /// A write a store cannot make without deleting, or without exposing the value.
-pub(super) fn manager_change_refused(store: &str, address: &str, why: &str, instead: &str) -> String {
+pub(super) fn manager_change_refused(
+    store: &str,
+    address: &str,
+    why: &str,
+    instead: &str,
+) -> String {
     format!(
         "safix did not write '{address}' in {store}: {why}. Nothing was written and\n\
         nothing was deleted.\n\

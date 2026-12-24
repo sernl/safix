@@ -143,6 +143,9 @@ pub(crate) const TARGETS: &[&str] = &[
     "lastpass",
     "protonpass",
     "dashlane",
+    "bws",
+    "passbolt",
+    "keeper",
 ];
 
 /// `--entry <file>`.
@@ -487,7 +490,7 @@ const DISPATCH: &[Form] = &[Form {
 /// `safix audit`.
 pub(crate) const AUDIT: Grammar = Grammar {
     name: "audit",
-    form: "audit [clan|keepassxc|pass|bitwarden|1password|lastpass|protonpass|dashlane] [<mapping>...] [--direction <value>] [--json]",
+    form: "audit [clan|keepassxc|pass|bitwarden|1password|lastpass|protonpass|dashlane|bws|passbolt|keeper] [<mapping>...] [--direction <value>] [--json]",
     summary: "report bridge or mirror drift",
     forms: DISPATCH,
 };
@@ -495,7 +498,7 @@ pub(crate) const AUDIT: Grammar = Grammar {
 /// `safix sync`.
 pub(crate) const SYNC: Grammar = Grammar {
     name: "sync",
-    form: "sync [clan|keepassxc|pass|bitwarden|1password|lastpass|protonpass|dashlane] [<mapping>...] [--direction <value>] [--json]",
+    form: "sync [clan|keepassxc|pass|bitwarden|1password|lastpass|protonpass|dashlane|bws|passbolt|keeper] [<mapping>...] [--direction <value>] [--json]",
     summary: "converge declared relationships",
     forms: DISPATCH,
 };

@@ -42,7 +42,39 @@ pub(crate) fn run<A: AsRef<OsStr>>(
     environment: &[(&str, &OsStr)],
     payload: Option<&[u8]>,
 ) -> io::Result<Output> {
-    let mut command = Command::new(program);
+    spawned(Command::new(program), arguments, environment, payload)
+}
+
+/// One invocation in `directory`, for a command that would otherwise take the
+/// files it finds in this process's own directory for its script or its
+/// configuration.
+///
+/// # Errors
+///
+/// Those of [`run`], and the failure to resolve a relative `program` against
+/// this process's own directory.
+pub(crate) fn run_in<A: AsRef<OsStr>>(
+    directory: &Path,
+    program: &Path,
+    arguments: &[A],
+) -> io::Result<Output> {
+    // A bare name is looked up on `PATH`; a path with a directory in it would
+    // otherwise be read from `directory`.
+    let mut command = if program.components().count() > 1 {
+        Command::new(std::path::absolute(program)?)
+    } else {
+        Command::new(program)
+    };
+    command.current_dir(directory);
+    spawned(command, arguments, &[], None)
+}
+
+fn spawned<A: AsRef<OsStr>>(
+    mut command: Command,
+    arguments: &[A],
+    environment: &[(&str, &OsStr)],
+    payload: Option<&[u8]>,
+) -> io::Result<Output> {
     command
         .args(arguments)
         .stdin(if payload.is_some() {

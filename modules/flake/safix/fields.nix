@@ -179,6 +179,20 @@ let
       notes = "stdin";
       tags = "unsupported";
     };
+
+    passbolt = {
+      username = "stdin";
+      url = "stdin";
+      notes = "stdin";
+      tags = "unsupported";
+    };
+
+    keeper = {
+      username = "stdin";
+      url = "stdin";
+      notes = "stdin";
+      tags = "unsupported";
+    };
   };
 in
 {

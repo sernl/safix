@@ -159,6 +159,7 @@
         ./modules/flake/checks/namespace.nix
         ./modules/flake/checks/onepassword.nix
         ./modules/flake/checks/pass.nix
+        ./modules/flake/checks/passbolt.nix
         ./modules/flake/checks/policy.nix
         ./modules/flake/checks/portability.nix
         ./modules/flake/checks/process-delivery.nix
@@ -170,6 +171,7 @@
         ./modules/flake/checks/reserved-words.nix
         ./modules/flake/checks/single-runtime.nix
         ./modules/flake/checks/storage.nix
+        ./modules/flake/checks/store-targets.nix
         ./modules/flake/checks/subjects.nix
         ./modules/flake/checks/typed-generators.nix
         ./modules/flake/checks/typed-generator-tools.nix

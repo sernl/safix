@@ -182,8 +182,13 @@ pub fn op_stub() -> &'static str {
 /// any check runs.
 pub fn dcli_stub() -> &'static str {
     static PATH: OnceLock<String> = OnceLock::new();
-    PATH.get_or_init(|| located("SAFIX_TEST_DCLI_STUB", env!("CARGO_BIN_EXE_safix-dcli-stub")))
-        .as_str()
+    PATH.get_or_init(|| {
+        located(
+            "SAFIX_TEST_DCLI_STUB",
+            env!("CARGO_BIN_EXE_safix-dcli-stub"),
+        )
+    })
+    .as_str()
 }
 
 /// The Proton Pass command the protonpass tests delegate across, and the only
@@ -199,7 +204,42 @@ pub fn protonpass_stub() -> &'static str {
     .as_str()
 }
 
-/// The LastPass command the lastpass tests delegate across.
+/// The Bitwarden Secrets Manager command the bws tests delegate across, and
+/// the only `bws` any check runs: the package is unfree.
+pub fn bws_stub() -> &'static str {
+    static PATH: OnceLock<String> = OnceLock::new();
+    PATH.get_or_init(|| located("SAFIX_TEST_BWS_STUB", env!("CARGO_BIN_EXE_safix-bws-stub")))
+        .as_str()
+}
+
+/// The Passbolt command the passbolt tests delegate across.
+///
+/// `tests/passbolt_client.rs` holds its answers to the real client.
+pub fn passbolt_stub() -> &'static str {
+    static PATH: OnceLock<String> = OnceLock::new();
+    PATH.get_or_init(|| {
+        located(
+            "SAFIX_TEST_PASSBOLT_STUB",
+            env!("CARGO_BIN_EXE_safix-passbolt-stub"),
+        )
+    })
+    .as_str()
+}
+
+/// The Keeper command the keeper tests delegate across, and the only `keeper`
+/// any check runs.
+pub fn keeper_stub() -> &'static str {
+    static PATH: OnceLock<String> = OnceLock::new();
+    PATH.get_or_init(|| {
+        located(
+            "SAFIX_TEST_KEEPER_STUB",
+            env!("CARGO_BIN_EXE_safix-keeper-stub"),
+        )
+    })
+    .as_str()
+}
+
+/// The `lpass` the lastpass tests delegate across.
 ///
 /// `tests/lastpass_mock.rs` holds its answers to the real `lpass`, built against
 /// the mock server its own test suite links; no test here reaches a vault.
@@ -2010,13 +2050,14 @@ impl Fixture {
         let entry = declared
             .entry(target.to_owned())
             .or_insert_with(|| json!({ "settings": {}, "mappings": [] }));
-        entry["mappings"].as_array_mut().unwrap().push(json!({
+        let mut mapping = json!({
             "id": id,
             "mode": mode,
             "safix": { "user": user, "name": name },
-            "fields": fields,
-            "store": store,
-        }));
+        });
+        mapping["fields"] = fields;
+        mapping["store"] = store;
+        entry["mappings"].as_array_mut().unwrap().push(mapping);
         self.write_fixtures();
     }
 
@@ -2197,6 +2238,40 @@ impl Fixture {
     /// One file the stubbed `pass-cli` recorded into, or the empty string.
     pub fn protonpass_recorded(&self, file: &str) -> String {
         std::fs::read_to_string(self.protonpass_spool().join(file)).unwrap_or_default()
+    }
+
+    /// The environment a run against one of the read-only managers needs: the
+    /// command pointed at its stub, and the spool it records into, which this
+    /// creates and [`Fixture::manager_spool`] names.
+    pub fn manager_env(&self, target: &str) -> Vec<(String, String)> {
+        let (_, variable, stub) = manager_stubs()
+            .into_iter()
+            .find(|(word, ..)| *word == target)
+            .unwrap_or_else(|| panic!("{target} is no password-manager target"));
+        std::fs::create_dir_all(self.manager_spool(target)).unwrap();
+        vec![
+            (variable.to_owned(), stub.to_owned()),
+            (
+                format!("{variable}_STUB_SPOOL"),
+                self.manager_spool(target).to_string_lossy().into_owned(),
+            ),
+        ]
+    }
+
+    /// Where one stubbed manager keeps what it holds and what it recorded.
+    pub fn manager_spool(&self, target: &str) -> PathBuf {
+        self.work.join(format!("{target}-spool"))
+    }
+
+    /// Put `held` into one stubbed manager, as the file it reads.
+    pub fn manager_holds(&self, target: &str, file: &str, held: &Value) {
+        std::fs::create_dir_all(self.manager_spool(target)).unwrap();
+        std::fs::write(self.manager_spool(target).join(file), held.to_string()).unwrap();
+    }
+
+    /// One file a stubbed manager recorded into, or the empty string.
+    pub fn manager_recorded(&self, target: &str, file: &str) -> String {
+        std::fs::read_to_string(self.manager_spool(target).join(file)).unwrap_or_default()
     }
 
     /// One file the stubbed `lpass` recorded into, or the empty string.
@@ -4158,12 +4233,14 @@ fn refuse_a_real_database(fixture: &Fixture, arguments: &[&str], extra: &[(&str,
     // so it is exempt the way `sync clan` always was. The bare form still
     // reaches keepassxc and is still guarded.
     let touches_keepassxc = match arguments.first() {
-        Some(&("sync" | "audit")) => !matches!(
-            arguments.get(1),
-            Some(&("clan" | "pass" | "bitwarden" | "1password"))
-        ) && !arguments
-            .get(1)
-            .is_some_and(|word| safix_core::target_report::StoreTarget::of(word).is_some()),
+        Some(&("sync" | "audit")) => {
+            !matches!(
+                arguments.get(1),
+                Some(&("clan" | "pass" | "bitwarden" | "1password"))
+            ) && arguments
+                .get(1)
+                .is_none_or(|word| safix_core::target_report::StoreTarget::of(word).is_none())
+        }
         _ => false,
     } && !arguments.contains(&"-h")
         && !arguments.contains(&"--help");
@@ -4441,11 +4518,14 @@ fn refuse_a_real_onepassword(fixture: &Fixture, arguments: &[&str], extra: &[(&s
 
 /// Each password-manager target a run may reach, the variable that points
 /// safix at its command, and that command's stub.
-fn manager_stubs() -> [(&'static str, &'static str, &'static str); 3] {
+fn manager_stubs() -> [(&'static str, &'static str, &'static str); 6] {
     [
         ("lastpass", "SAFIX_LPASS", lpass_stub()),
         ("protonpass", "SAFIX_PROTON_PASS", protonpass_stub()),
         ("dashlane", "SAFIX_DCLI", dcli_stub()),
+        ("bws", "SAFIX_BWS", bws_stub()),
+        ("passbolt", "SAFIX_PASSBOLT", passbolt_stub()),
+        ("keeper", "SAFIX_KEEPER", keeper_stub()),
     ]
 }
 
@@ -4470,13 +4550,13 @@ fn refuse_a_real_manager(fixture: &Fixture, arguments: &[&str], extra: &[(&str, 
         .unwrap_or_default();
     let scratch = fixture.work.to_string_lossy().into_owned();
     for (word, variable, stub) in manager_stubs() {
-        let declares = declared[word]["mappings"]
+        let mapped = declared[word]["mappings"]
             .as_array()
             .is_some_and(|mappings| !mappings.is_empty());
         let reaches = match arguments.get(1) {
             Some(named) if *named == word => true,
-            None => declares,
-            Some(named) if named.starts_with('-') => declares,
+            None => mapped,
+            Some(named) if named.starts_with('-') => mapped,
             Some(_) => false,
         };
         if !reaches {

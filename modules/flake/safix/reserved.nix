@@ -36,5 +36,8 @@
     "lastpass"
     "protonpass"
     "dashlane"
+    "bws"
+    "passbolt"
+    "keeper"
   ];
 }

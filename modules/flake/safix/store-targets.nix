@@ -12,4 +12,7 @@
   lastpass = import ./lastpass.nix { inherit lib; };
   protonpass = import ./protonpass.nix { inherit lib; };
   dashlane = import ./dashlane.nix { inherit lib; };
+  bws = import ./bws.nix { inherit lib; };
+  passbolt = import ./passbolt.nix { inherit lib; };
+  keeper = import ./keeper.nix { inherit lib; };
 }
