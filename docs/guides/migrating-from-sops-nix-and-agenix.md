@@ -121,6 +121,24 @@ safix's own declarations file is also called `secrets.nix`, in [`examples/nixos/
 agenix 0.16.0 and later still discover a `secrets.nix` in the working directory as a legacy rules file, so running `agenix` in a directory holding safix's `secrets.nix` picks up safix's declarations as its rules.
 Run `agenix` from another directory, or select its rules file explicitly with `AGENIX_RULES`.
 
+### RSA host keys
+
+agenix encrypts to whatever SSH public key a rule names, so a host that has only an RSA host key has its files wrapped to an `ssh-rsa` line.
+safix accepts that line as the machine's recipient, `flake.safix.machines.<name>.recipient = "ssh-rsa AAAA…"`, and as a recipient in a migration plan.
+The key must be 2048 bits or more, the smallest age and sops encrypt to; a smaller `ssh-rsa` recipient is refused with `safix::rsa_recipient_too_small` before anything is written, and the remedy is a new host key (`ssh-keygen -t rsa -b 4096`, or better an ed25519 key).
+
+The host decrypts with the RSA key only when its profile says so, because the default derives from ed25519 host keys alone:
+
+```nix
+{
+  safix.identity.deriveHostKeyTypes = [ "ed25519" "rsa" ];
+}
+```
+
+An RSA key is not converted to an age identity; the installer hands its path to sops and age, which decrypt with it directly.
+`safix upload <machine> --identity <rsa-private-key>` writes it to `etc/ssh/ssh_host_rsa_key`, and refuses a key whose public half is not the declared `ssh-rsa` line.
+Once the host also has an ed25519 key, declare its `ssh-to-age` form as the recipient, run `safix fix`, and drop `"rsa"` from the list.
+
 ### agenix-rekey
 
 agenix-rekey keeps each secret twice: a `rekeyFile` encrypted to the master identities, and per-host files derived from it.

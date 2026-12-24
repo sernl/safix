@@ -187,8 +187,8 @@ Not observed: nothing in this repository runs age-plugin-se or a Secure Enclave,
 ### Tagged recipients and which age writes them
 
 A tagged recipient (`age1tag1`, `age1tagpq1`) is a P-256 key a device holds, written by age itself rather than by a plugin.
-age before 1.4.0 writes it as a `p256tag` stanza, whose tag is derived from a four-byte hash of the recipient; upstream's own comment on `Recipient.Tag` in `tag/tag.go` (age at 27282b6) says this "allows linking files encrypted to the same recipient".
-The tags differ from file to file, so linking takes a search over the four-byte hashes rather than a comparison, and the search is small enough to run.
+age before 1.4.0 writes it as a `p256tag` stanza, whose tag is derived from a hash of the recipient truncated to 32 bits; upstream's own comment on `Recipient.Tag` in [`tag/tag.go` at age 27282b6](https://github.com/FiloSottile/age/blob/27282b6/tag/tag.go) says this "allows linking files encrypted to the same recipient".
+The tags differ from file to file, so linking files takes a search over the 32-bit truncated hash rather than a comparison, and a search over 2³² values is small enough to run.
 age 1.4.0 writes `p256tagv2`, whose tag is derived from the whole hash and does not link files.
 
 So safix writes a raw age file to a tagged recipient only with age 1.4.0 or later (`safix::tag_recipient_needs_age` otherwise), and a SOPS file only with a sops that parses tagged recipients itself, a release after 3.13.3 (`safix::tag_recipient_needs_sops` otherwise).

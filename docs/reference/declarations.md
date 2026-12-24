@@ -105,6 +105,31 @@ A `safix` output that leaves it out is read as `null`.
 A shell fragment `safix enroll` runs after the card's identity, its recipient and the regenerated policy are committed, receiving the person's name, the card's serial and its age recipient.
 A `safix` output that leaves it out is read as `null`; one that declares it and fails to evaluate is refused with `safix::enroll_hook_unreadable` before the card changes.
 
+#### `flake.safix.agePlugins`
+
+*Type:* attribute set of plugin records, keyed by plugin name. *Default:* `{ }`.
+
+The age plugins a recipient here may name, by the name its recipients carry: `age1<name>1…`, encrypted to and decrypted by `age-plugin-<name>` from `PATH`.
+A plugin runs with your identity on every write to every audience naming it, so the set is declared rather than found, and a recipient of a plugin not named here is refused with `safix::recipient_kind_undeclared`.
+The card plugin, `yubikey`, is built in and cannot be redeclared; nor can `pq`, `tag` and `tagpq`, which age implements itself.
+Written in `safix.toml` as [`[age_plugins.<name>]`](declaration-file.md#age_pluginsname); the declared set with the card plugin beside it is published as `flake.safix.lib.agePlugins`.
+
+#### `flake.safix.agePlugins.<name>.interactive`
+
+*Type:* boolean. *Default:* `true`.
+
+Whether decrypting with this plugin's keys needs a person present: a touch, a PIN, a fingerprint.
+An interactive plugin's recipient is refused as a person's or a machine's own recipient with `safix::hardware_recipient`, because activation decrypts with that one unattended; it belongs among `recoveryRecipients`.
+
+#### `flake.safix.agePlugins.<name>.generate`
+
+*Type:* null or list of strings. *Default:* `null`.
+
+The arguments `age-plugin-<name>` is run with to print a new identity on standard output, which is what `safix enroll <user> --plugin <name>` runs when it is given neither `--identity` nor `--recipient`.
+safix reads that output and prints it nowhere.
+`null` when the plugin makes identities some other way.
+See [Hardware keys](../guides/hardware-keys.md#other-age-plugins).
+
 #### `flake.safix.lib`
 
 *Type:* attribute set. *Read-only, no default.*
@@ -575,6 +600,7 @@ Overrides the rotation policy in this scope; `null` leaves the entry's policy st
 *Type:* null or string. *Default:* `null`.
 
 The age public key this machine's system scope already decrypts with, the `ssh-to-age` form of the host's ed25519 key, so declaring a machine mints no second identity.
+A host with only an RSA host key declares its `ssh-rsa` line, of 2048 bits or more, and derives from it with `safix.identity.deriveHostKeyTypes`; see [RSA host keys](../guides/migrating-from-sops-nix-and-agenix.md#rsa-host-keys).
 
 #### `flake.safix.machines.<name>.recipientNote`
 

@@ -255,8 +255,17 @@ The private GnuPG home directory; where set, it must be a readable directory at 
 
 *Type:* boolean. *Default:* `true`. **System only.**
 
-Derive SSH identities from OpenSSH ed25519 host keys where no explicit identity is configured and `services.openssh.enable` or `services.openssh.generateHostKeys` is on; keys in either safix store are excluded.
+Derive SSH identities from the OpenSSH host keys of the types [`safix.identity.deriveHostKeyTypes`](#safixidentityderivehostkeytypes) names, ed25519 alone by default, where no explicit identity is configured and `services.openssh.enable` or `services.openssh.generateHostKeys` is on; keys in either safix store are excluded.
 See [Unattended hosts](../guides/unattended-hosts.md).
+
+#### `safix.identity.deriveHostKeyTypes`
+
+*Type:* list of `"ed25519"` and `"rsa"`. *Default:* `[ "ed25519" ]`. **System only.**
+
+The host key types a derived identity is taken from, in the order they are tried.
+An ed25519 key is converted to an age identity with `ssh-to-age`; an RSA key is not converted, because age and sops decrypt with it directly, and it opens only what is wrapped to its `ssh-rsa` line.
+Add `"rsa"` only where a host's files are wrapped to its RSA host key, as on a host migrated from agenix that has no ed25519 key; the RSA key must be 2048 bits or more, the smallest age and sops encrypt to, and a smaller `ssh-rsa` recipient is refused with `safix::rsa_recipient_too_small`.
+See [Coming from agenix](../guides/migrating-from-sops-nix-and-agenix.md#rsa-host-keys).
 
 #### `safix.identity.derivedHostKeys`
 
@@ -467,7 +476,7 @@ launchd has no ordering between jobs, so a daemon that needs a secret when it st
 
 ### Identity
 
-`safix.identity.deriveHostKeys` derives the ed25519 entries of `services.openssh.hostKeys`, `/etc/ssh/ssh_host_ed25519_key` by default.
+`safix.identity.deriveHostKeys` derives the entries of `services.openssh.hostKeys` of the types `safix.identity.deriveHostKeyTypes` names, `/etc/ssh/ssh_host_ed25519_key` by default; add `"rsa"` to that list to derive an RSA host key as well.
 nix-darwin generates declared host keys whether or not the SSH daemon is enabled, so no daemon switch is consulted.
 
 ### Hooks and owners
