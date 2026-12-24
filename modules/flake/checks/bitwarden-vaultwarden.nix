@@ -80,15 +80,34 @@
             users.users.alice.isNormalUser = true;
             environment.systemPackages = [ walk ];
           };
+          # Every bound here is for a builder sharing its cores with other work:
+          # the driver's own five minutes for a guest's shell and fifteen for one
+          # command have both run out on one.
+          globalTimeout = 7200;
           testScript = ''
-            # One machine after the other: booted together on a loaded builder,
-            # neither offers its shell within the driver's deadline.
-            server.start()
+            import datetime as dt
+
+            def booted(machine):
+                """Start one guest, giving its shell four of the driver's waits."""
+                machine.start()
+                for attempt in range(4):
+                    try:
+                        machine.connect()
+                        return
+                    except RuntimeError as error:
+                        if attempt == 3 or "Shell did not start in time" not in str(error):
+                            raise
+
+            # One after the other, so neither boot competes with the other.
+            booted(server)
             server.wait_for_unit("vaultwarden.service")
             server.wait_for_open_port(8000)
-            client.start()
+            booted(client)
             client.wait_for_unit("multi-user.target")
-            print(client.succeed("su - alice -c '${lib.getExe walk} https://server:8000 ${tls}/ca.pem' 2>&1"))
+            print(client.succeed(
+                "su - alice -c '${lib.getExe walk} https://server:8000 ${tls}/ca.pem' 2>&1",
+                timeout=dt.timedelta(minutes=60),
+            ))
           '';
         };
       };
