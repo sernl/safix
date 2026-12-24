@@ -1130,7 +1130,8 @@ fn parse_dispatch(
         // `1password` and never `op`: one spelling per target, and `op` is the
         // name of the program the transport invokes.
         Some("1password") => Some(bridge::Target::OnePassword),
-        _ => None,
+        Some(word) => safix_core::target_report::StoreTarget::of(word).map(bridge::Target::Store),
+        None => None,
     };
     if target.is_some()
         && let Some((_, tail)) = rest.split_first()
@@ -1168,7 +1169,9 @@ fn parse_dispatch(
                 }
                 .into());
             }
-            name if bridge::RESERVED_MAPPING_WORDS.contains(&name) => {
+            name if bridge::RESERVED_MAPPING_WORDS.contains(&name)
+                || safix_core::target_report::StoreTarget::of(name).is_some() =>
+            {
                 return Err(Error::ReservedMappingWord {
                     word: name.to_owned(),
                 }
@@ -1188,6 +1191,7 @@ fn parse_dispatch(
                 Some(bridge::Target::Pass) => "the pass target",
                 Some(bridge::Target::Bitwarden) => "the bitwarden target",
                 Some(bridge::Target::OnePassword) => "the 1password target",
+                Some(bridge::Target::Store(store)) => store.phrase(),
                 _ => "every target, with none named",
             },
         }
@@ -1290,6 +1294,10 @@ fn sync_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
         if let Some(report) = &runs.onepassword {
             out.push_str(&render::onepassword(report));
             document.onepassword(report);
+        }
+        for report in &runs.stores {
+            out.push_str(&render::store_target(report));
+            document.store_target(report);
         }
     }
 

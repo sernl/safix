@@ -177,15 +177,17 @@ The rules an adapter keeps, each of which a test must be able to fail on:
 - An address that matches more than one item is refused, not resolved.
 - A refresh the tool needs before a read either succeeds or refuses the run.
 
-Wiring a new target touches, besides its own module:
+keepassxc, pass, bitwarden and 1password are wired by hand through `sync.rs`, `audit.rs`, `render.rs` and `json/{sync,audit}.rs`, each with its own declaration, report and renderer.
+Every target added since registers instead through one shared layer, `crates/safix-core/src/target_report.rs`, and touches, besides its own adapter module:
 
-- `crates/safix-core/src/sync.rs`: a field on `Selection`, `Opened` and `Runs`, its opening and preflight in `Opened::open`, its links in `Opened::links`, its location and lingering entries in `Opened::survey`, and its report in `run`;
-- `crates/safix-core/src/audit.rs`: its section in `findings`;
-- `crates/safix/src/main.rs`, `render.rs` and `json/{sync,audit}.rs`: its report;
-- `bridge::Target`, `bridge::RESERVED_MAPPING_WORDS` and `modules/flake/safix/reserved.nix`, which `checks.safix-reserved-words` holds equal;
-- its nix module beside `modules/flake/safix/pass.nix`, its projection in `default.nix`, its entry in `mirrors.nix`'s `targets`, and its refusal check in `checks.nix`.
+- `target_report.rs`: one `StoreTarget` variant, appended to `StoreTarget::ALL`, with its arm in `word`, `option`, `phrase` and `directed`, and one arm in `open` that reads its settings and store halves (`StoreDeclared::settings`, `StoreMapping::side`), runs its preflight and returns its adapter boxed as a `StoreEndpoint`;
+- its adapter, which implements `Endpoint` and `StoreEndpoint` (`address_of`, `location`, `is_companion`, `close`);
+- `bridge::RESERVED_MAPPING_WORDS`, `modules/flake/safix/reserved.nix` and both JSON schemas' `propertyNames`, with its word appended;
+- `modules/flake/safix/fields.nix`'s `channels`, with its row appended, and its nix module, a call to `modules/flake/safix/store-target.nix`'s `make`, registered by one line in `modules/flake/safix/store-targets.nix`.
 
-Links are built in a fixed target order and each target's results are taken off in that order, so a new target takes the same position in `links`, `run` and `findings`.
+Nothing else names it: the option `flake.safix.<key>`, the projection `flake.safix.lib.stores.<word>`, the mirrors leg, the refusal check `safix-<word>-refusals`, `safix sync <word>` and `safix audit <word>`, the report, its rendering and its JSON section all follow from that registration.
+Its links and results come after the first four targets', in `StoreTarget::ALL` order, in `links`, `run` and `findings` alike.
+Tests declare its mappings with `Fixture::seed_store_mapping` and its settings with `Fixture::store_settings_are`.
 
 A store that cannot run in a `nix build` sandbox is tested through a stand-in under `crates/safix/tests/support/`, and the stand-in has to prove claims rather than echo them:
 

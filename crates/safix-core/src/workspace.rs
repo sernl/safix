@@ -48,6 +48,7 @@ pub struct Workspace {
     pass: OnceLock<Pass>,
     bitwarden: OnceLock<Bitwarden>,
     onepassword: OnceLock<OnePassword>,
+    stores: OnceLock<crate::target_report::Stores>,
     subjects: OnceLock<Subjects>,
     rotation: OnceLock<RotationPolicies>,
     vault_creation_rules_text: OnceLock<Option<String>>,
@@ -350,6 +351,7 @@ impl Workspace {
             pass: OnceLock::new(),
             bitwarden: OnceLock::new(),
             onepassword: OnceLock::new(),
+            stores: OnceLock::new(),
             subjects: OnceLock::new(),
             rotation: OnceLock::new(),
             vault_creation_rules_text: OnceLock::new(),
@@ -535,6 +537,16 @@ impl Workspace {
     /// [`Error::NixEvalFailed`] or [`Error::NixSchemaMismatch`].
     pub fn onepassword(&self) -> Result<&OnePassword> {
         cached(&self.onepassword, || self.eval(Attribute::OnePassword))
+    }
+
+    /// Every store target added since the first four that this consumer
+    /// declares, by word, with its settings and mappings.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::NixEvalFailed`] or [`Error::NixSchemaMismatch`].
+    pub fn stores(&self) -> Result<&crate::target_report::Stores> {
+        cached(&self.stores, || self.eval(Attribute::Stores))
     }
 
     /// The subject records: every declared machine, service and group.

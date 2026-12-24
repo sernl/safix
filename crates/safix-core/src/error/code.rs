@@ -301,6 +301,7 @@ refusal_codes! {
     StoragePathUnwalkable => "safix::storage_path_unwalkable",
     SyncGroupIncomplete => "safix::sync_group_incomplete",
     SyncGroupPullRefused => "safix::sync_group_pull_refused",
+    StoreDeclarationUnreadable => "safix::store_declaration_unreadable",
 }
 
 /// The namespace shared by every refusal code.

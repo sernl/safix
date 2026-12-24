@@ -1751,3 +1751,20 @@ pub(super) fn sync_group_pull_refused(mapping: &str, pulled_by: &str) -> String 
         safix did not take."
     )
 }
+
+/// A store target's projected declaration that its own types do not read.
+pub(super) fn store_declaration_unreadable(
+    option: &str,
+    mapping: Option<&str>,
+    cause: &str,
+) -> String {
+    let what = mapping.map_or_else(
+        || format!("{option} evaluated to settings"),
+        |mapping| format!("{option}.{mapping} evaluated to a store half"),
+    );
+    format!(
+        "{what} this runtime does not read: {cause}.\n\
+        The nix module and this binary come from different safix versions; update\n\
+        the flake input and the binary together."
+    )
+}
