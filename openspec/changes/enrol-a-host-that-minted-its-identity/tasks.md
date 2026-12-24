@@ -7,4 +7,4 @@
   Verified by evaluating a NixOS configuration: `safixGenerateIdentity` exists and is among the dependencies of both installation steps.
 - [x] 1.3 Document the bootstrap.
 - [x] 1.4 Verify `openspec validate enrol-a-host-that-minted-its-identity --strict`.
-- [x] 1.5 The minting of the identity on a booted host is recorded, not observed: no VM check boots a host that mints its own key; the script is the one the home scope ran in 0.6.1, which its tests hold.
+- [x] 1.5 Hold the minting on a booted host and the bootstrap in `safix-installer-phases-vm`: the `fresh` node mints its key at first boot with nothing granted, publishes `<keyFile>.pub` mode 0444 equal to the key's recipient, and installs a value encrypted to that recipient after a switch to a configuration that grants it.

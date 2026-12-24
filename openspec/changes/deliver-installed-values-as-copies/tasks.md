@@ -19,3 +19,10 @@
 
 - [x] 3.1 State the placement rules, the record, what happens to a stale copy and the new refusal in the profile options, refusals, threat model and guides.
 - [x] 3.2 Verify `openspec validate deliver-installed-values-as-copies --strict`.
+
+## 4. Placement and samples
+
+- [x] 4.1 Refuse a copy on a disk filesystem before anything is decrypted.
+  Verify `cargo test -j 3 -p safix --locked --test install -- a_copy_on_a_disk_filesystem`.
+- [x] 4.2 State that a copy never survives a reboot on linux or at system scope on darwin, what a disabled module leaves, and the darwin home-scope exception.
+- [x] 4.3 Show a template read from a file and delivered as a copy in `examples/services/hosts/web.nix`, held by `safix-examples-services` and `safix-guide-templates-and-services-snippets`.

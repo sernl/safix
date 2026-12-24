@@ -43,3 +43,17 @@ An initrd identity in the Nix store, or embedded in the initrd without `safix.in
 
 - **WHEN** a configuration sets `safix.initrd.identity.embedFrom` without `safix.initrd.acceptUnencryptedIdentity`
 - **THEN** evaluation fails stating that the initrd lies unencrypted on most machines
+
+### Requirement: The retired neededForUsers is refused naming its replacement
+
+A configuration, a nix declaration or a `safix.toml` declaration that sets `neededForUsers` or `needed_for_users` SHALL fail evaluation or parsing with a message naming `neededFor = "users"` (or `needed_for = "users"`), rather than with an unknown-option error.
+
+#### Scenario: A 0.6 configuration is told the new name
+
+- **WHEN** an entry sets `neededForUsers = true`
+- **THEN** evaluation fails with a message naming the entry and `neededFor = "users"`
+
+#### Scenario: A 0.6 safix.toml is told the new name
+
+- **WHEN** a declaration in `safix.toml` sets `needed_for_users = true`
+- **THEN** parsing refuses the field by name, stating that `needed_for = "users"` replaced it

@@ -169,10 +169,12 @@ The phase the value is installed in.
 `users` installs before user creation, for a password file.
 `activation` installs during activation, before the steps that name `safixInstallActivationSecrets` among their dependencies, for an activation step that reads a secret.
 `initrd` installs in the systemd initrd, before `cryptsetup-pre.target` and `local-fs-pre.target`, and the store is removed before the switch to the real root; see [`safix.initrd`](#safixinitrdidentitykeyfile).
+An initrd entry's `sopsFile` must be in the Nix store, because the initrd holds nothing else from it; evaluation refuses one that is not.
 Each phase other than `services` has its own root-only store and link, named with the phase's suffix, and requires root ownership and an owner-only mode.
 A home scope accepts only `services`; nix-darwin refuses every other phase; Finix refuses `initrd`.
 A template may reference only `services` entries.
 This option replaces `neededForUsers`: `neededForUsers = true` is now `neededFor = "users"`.
+A configuration that still sets `neededForUsers`, to either value, fails evaluation with a message naming `neededFor = "users"`, as does a declaration in nix and `needed_for_users` in `safix.toml`.
 
 #### `safix.secrets.<name>.delivery`
 
