@@ -972,14 +972,26 @@ impl Fixture {
     /// underscores — so a change to that mapping on one side and not the other
     /// fails here.
     pub fn seed_generator(&mut self, name: &str, file: &str, outputs: &[&str], record: &Value) {
-        self.placements["alice"][name] = json!({
+        self.seed_generator_as("alice", name, file, outputs, record);
+    }
+
+    /// [`Fixture::seed_generator`] for any declared person.
+    pub fn seed_generator_as(
+        &mut self,
+        user: &str,
+        name: &str,
+        file: &str,
+        outputs: &[&str],
+        record: &Value,
+    ) {
+        self.placements[user][name] = json!({
             "file": file, "key": name, "origin": "private",
-            "owner": "alice", "shared": false, "generator": record.clone(),
+            "owner": user, "shared": false, "generator": record.clone(),
             "public": null,
-            "definitionRecord": format!("state/safix/definitions/alice/{name}"),
+            "definitionRecord": format!("state/safix/definitions/{user}/{name}"),
             "logicalFile": null, "logicalKey": null,
             "logicalPublic": null, "logicalRecord": null,
-            "stampRecord": format!("state/safix/definitions/alice/{name}.stamps"),
+            "stampRecord": format!("state/safix/definitions/{user}/{name}.stamps"),
             "logicalStamp": null,
             "rotation": null,
         });
@@ -988,13 +1000,13 @@ impl Fixture {
         // now that the script addresses its inputs by path rather than through a
         // shell identifier.
         let mut inputs = serde_json::Map::new();
-        if let Some(prompts) = self.placements["alice"][name]["generator"]["prompts"].as_object() {
+        if let Some(prompts) = self.placements[user][name]["generator"]["prompts"].as_object() {
             for prompt in prompts.keys() {
                 inputs.insert(prompt.clone(), json!({ "kind": "prompt", "name": prompt }));
             }
         }
         if let Some(dependencies) =
-            self.placements["alice"][name]["generator"]["dependencies"].as_array()
+            self.placements[user][name]["generator"]["dependencies"].as_array()
         {
             for dependency in dependencies.iter().filter_map(Value::as_str) {
                 inputs.insert(
@@ -1006,12 +1018,22 @@ impl Fixture {
 
         let mut declared = vec![name.to_owned()];
         declared.extend(outputs.iter().map(|output| (*output).to_owned()));
-        self.genplan["alice"]["order"]
+        self.genplan[user]["order"]
             .as_array_mut()
             .unwrap()
             .push(json!(name));
-        self.genplan["alice"]["outputs"][name] = json!(declared);
-        self.genplan["alice"]["inputs"][name] = Value::Object(inputs);
+        self.genplan[user]["outputs"][name] = json!(declared);
+        self.genplan[user]["inputs"][name] = Value::Object(inputs);
+        self.write_fixtures();
+    }
+
+    /// Grant `owner`'s `name` to `grantee` as the resolver places a grant: the
+    /// owner's placement, generator and all, under origin `shared`, and
+    /// nothing in the grantee's run plan.
+    pub fn grant(&mut self, owner: &str, name: &str, grantee: &str) {
+        let mut granted = self.placements[owner][name].clone();
+        granted["origin"] = json!("shared");
+        self.placements[grantee][name] = granted;
         self.write_fixtures();
     }
 
@@ -2217,6 +2239,8 @@ impl Fixture {
             "managed": managed,
             "encryptedRoot": encrypted_root,
             "readableRoot": readable_root,
+            "publicRoot": if self.vault.is_some() { "public" } else { "public/safix" },
+            "recordsRoot": if self.vault.is_some() { "state" } else { "state/safix/definitions" },
         });
 
         write_json(&self.work.join("placements.json"), &self.placements);

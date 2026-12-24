@@ -1219,3 +1219,123 @@ fn a_typed_run_needs_no_backend() {
         String::from_utf8_lossy(&derived.stderr)
     );
 }
+
+/// RFC 7919's ffdhe2048, as `openssl genpkey -genparam` writes it.
+const FFDHE2048: &str = "-----BEGIN DH PARAMETERS-----
+MIIBCAKCAQEA//////////+t+FRYortKmq/cViAnPTzx2LnFg84tNpWp4TZBFGQz
++8yTnc4kmz75fS/jY2MMddj2gbICrsRhetPfHtXV/WVhJDP1H18GbtCFY2VVPe0a
+87VXE15/V8k1mE8McODmi3fipona8+/och3xWKE2rec1MKzKT0g6eXq8CrGCsyT7
+YdEIqUuyyOP7uWrat2DX9GgdT0Kj3jlN9K5W7edjcrsZCwenyO4KbXCeAvzhzffi
+7MA0BM0oNC9hkXL+nOmFg/+OTxIy7vKBg8P+OxtMb61zO7X8vC7CIAXFjvGDfRaD
+ssbzSibBsu/6iGtCOGEoXJf//////////wIBAg==
+-----END DH PARAMETERS-----";
+
+/// A named group is the published group, byte for byte: there is nothing
+/// random in it, so the stored value has exactly one right answer.
+#[test]
+fn a_named_dh_group_is_the_published_one() {
+    if !installed("openssl") {
+        return;
+    }
+    let mut fixture = Fixture::new();
+    fixture.make_sops_file(ALICE_FILE, &["api-token"]);
+    fixture.seed_generator(
+        "dh",
+        ALICE_FILE,
+        &[],
+        &typed("dhparams", &json!({ "group": "ffdhe2048" }), &json!({})),
+    );
+    fixture
+        .run_graphical_env(
+            &["generate", "alice", "dh"],
+            &[("SAFIX_OPENSSL", "openssl")],
+        )
+        .expect_success("a named DH group");
+    assert_eq!(fixture.value(ALICE_FILE, "dh").trim_end(), FFDHE2048);
+}
+
+/// An `openssl` that answers `dhparam -outform PEM <bits>` with `answer` and
+/// records its arguments, so the fresh-prime path is exercised without a prime
+/// search that takes minutes. Faithful to the real tool in what safix reads:
+/// the argument vector `openssl dhparam` documents and a PKCS#3 PEM on
+/// standard output.
+fn dhparam_stub(fixture: &Fixture, answer: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+    let bash = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|directory| directory.join("bash"))
+        .find(|candidate| candidate.is_file())
+        .expect("bash is on PATH");
+    let log = fixture.work.join("tmp/openssl-argv");
+    let stub = fixture.work.join("tmp/openssl");
+    std::fs::write(
+        &stub,
+        format!(
+            "#!{}\nprintf '%s\\n' \"$*\" >> '{}'\ncat <<'PEM'\n{answer}\nPEM\n",
+            bash.display(),
+            log.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&stub, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    (stub, log)
+}
+
+#[test]
+fn a_generated_dh_group_asks_openssl_for_a_fresh_prime_of_the_declared_size() {
+    let mut fixture = Fixture::new();
+    fixture.make_sops_file(ALICE_FILE, &["api-token"]);
+    fixture.seed_generator(
+        "dh",
+        ALICE_FILE,
+        &[],
+        &typed(
+            "dhparams",
+            &json!({ "group": "generated", "bits": 2048 }),
+            &json!({}),
+        ),
+    );
+    let (stub, log) = dhparam_stub(&fixture, FFDHE2048);
+    fixture
+        .run_graphical_env(
+            &["generate", "alice", "dh"],
+            &[("SAFIX_OPENSSL", stub.to_str().unwrap())],
+        )
+        .expect_success("a generated DH group");
+    assert_eq!(
+        std::fs::read_to_string(&log).unwrap(),
+        "dhparam -outform PEM 2048\n"
+    );
+    assert_eq!(fixture.value(ALICE_FILE, "dh").trim_end(), FFDHE2048);
+}
+
+/// Parameters of another size than declared are refused and nothing is
+/// committed: a tool that ignored the size would otherwise be stored.
+#[test]
+fn dh_parameters_of_the_wrong_size_are_refused() {
+    let mut fixture = Fixture::new();
+    fixture.make_sops_file(ALICE_FILE, &["api-token"]);
+    fixture.seed_generator(
+        "dh",
+        ALICE_FILE,
+        &[],
+        &typed(
+            "dhparams",
+            &json!({ "group": "generated", "bits": 3072 }),
+            &json!({}),
+        ),
+    );
+    let (stub, _) = dhparam_stub(&fixture, FFDHE2048);
+    let head = fixture.head();
+    let refused = fixture
+        .run_graphical_env(
+            &["generate", "alice", "dh"],
+            &[("SAFIX_OPENSSL", stub.to_str().unwrap())],
+        )
+        .expect_refusal("parameters of the wrong size");
+    assert_eq!(
+        refused.refusal_code(),
+        "typed_generator_mismatch",
+        "{}",
+        refused.combined()
+    );
+    assert_eq!(fixture.head(), head, "a refused mint committed");
+}
