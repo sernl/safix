@@ -13,7 +13,10 @@
 
 - [x] 2.1 Let the harness mint hybrid fixture identities under the test-only `SAFIX_TEST_IDENTITY_KIND=hybrid`, read by `crates/safix/tests/harness` alone, and add `safix-integration-hybrid` and `safix-integration-hybrid-age-1-4-0`, which rerun the built suite with it.
 - [x] 2.2 Run the whole suite in hybrid mode against age 1.3.2 and age 1.4.0.
-  Recorded, not observed: started after this change was written; its result is reported with the change, not here.
+  Recorded, not observed: the whole-suite run is made once on the merged tree.
+- [x] 2.3 Run one test file per path the default touches with `SAFIX_TEST_IDENTITY_KIND=hybrid`.
+  Verify `SAFIX_TEST_IDENTITY_KIND=hybrid cargo test -j 3 -p safix --locked --test write_path --test read_path --test data_key_replacement --test raw_age_roster --test install --test identity_custody --test migrate --test pass_path --test secretspec_provider`.
+  Done: 8, 4, 5, 9, 23, 3, 25, 13 and 21 passed. Two had first failed in hybrid mode only, on fixtures and not on safix: `an_x25519_recipient_keeps_the_file_unverifiable` encrypted one raw age file to an SSH recipient beside the hybrid fixture recipient, which age refuses, and the mix case of `a_raw_age_destination_is_written_to_hybrid_recipients_and_refused_a_mix` used the fixture recipient as its classic one. Both now mint an explicit classic recipient and pass in hybrid and classic mode.
 
 ## 3. Documentation
 

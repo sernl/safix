@@ -720,9 +720,9 @@ fn narrowed(
 
 /// Whether a sops run's status means another identity kind may still open the
 /// file: it ended because none of the identities it was offered did, and a
-/// later attempt offers others.
-fn try_next_kind(code: i32, attempt: usize, attempts: &[Attempt]) -> bool {
-    code == SOPS_NO_IDENTITY_OPENS && attempt + 1 < attempts.len()
+/// later one of the `count` attempts offers others.
+fn try_next_kind(code: Option<i32>, index: usize, count: usize) -> bool {
+    code == Some(SOPS_NO_IDENTITY_OPENS) && index.saturating_add(1) < count
 }
 
 /// Say what every attempt offered when none of them opened `relative`.
@@ -761,7 +761,7 @@ fn each_kind_until_one_opens(
             .status()
             .map_err(|cause| workspace.sops().unavailable(cause))?;
         code = status.code().unwrap_or(1);
-        if !try_next_kind(code, index, attempts) {
+        if !try_next_kind(Some(code), index, attempts.len()) {
             break;
         }
         if let Some(offered) = crate::offer::describe(std::slice::from_ref(attempt)) {
@@ -881,9 +881,9 @@ fn rewrap_together(
                 let mut outcome = None;
                 for (index, mut command) in commands.into_iter().enumerate() {
                     let output = command.output().await;
-                    let next = output.as_ref().is_ok_and(|output| {
-                        output.status.code() == Some(SOPS_NO_IDENTITY_OPENS) && index + 1 < count
-                    });
+                    let next = output
+                        .as_ref()
+                        .is_ok_and(|output| try_next_kind(output.status.code(), index, count));
                     outcome = Some(output);
                     if !next {
                         break;
@@ -935,23 +935,8 @@ fn rewrap_together(
             None => false,
         };
         if rotate {
-            let mut code = SOPS_NO_IDENTITY_OPENS;
-            for (index, attempt) in attempts.iter().enumerate() {
-                let output = sops
-                    .rotate_command(workspace.vault_root(), relative, config, attempt)?
-                    .stdin(Stdio::null())
-                    .output()
-                    .map_err(|cause| sops.unavailable(cause))?;
-                code = output.status.code().unwrap_or(1);
-                if try_next_kind(code, index, &attempts) {
-                    continue;
-                }
-                progress.write_output(&output.stdout);
-                progress.write(&String::from_utf8_lossy(&output.stderr));
-                break;
-            }
+            let code = rotate_replaying(workspace, progress, relative, config, &attempts)?;
             if code != 0 {
-                none_opened(progress, relative, code, &attempts);
                 return Ok(code);
             }
         }
@@ -959,6 +944,37 @@ fn rewrap_together(
 
     finish(progress);
     Ok(0)
+}
+
+/// Replace a narrowed file's data key with its output captured, offering one
+/// identity kind at a time, and replay the run that decided it.
+fn rotate_replaying(
+    workspace: &Workspace,
+    progress: &dyn Progress,
+    relative: &str,
+    config: Option<&Path>,
+    attempts: &[Attempt],
+) -> Result<i32> {
+    let sops = workspace.sops();
+    let mut code = SOPS_NO_IDENTITY_OPENS;
+    for (index, attempt) in attempts.iter().enumerate() {
+        let output = sops
+            .rotate_command(workspace.vault_root(), relative, config, attempt)?
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|cause| sops.unavailable(cause))?;
+        code = output.status.code().unwrap_or(1);
+        if try_next_kind(Some(code), index, attempts.len()) {
+            continue;
+        }
+        progress.write_output(&output.stdout);
+        progress.write(&String::from_utf8_lossy(&output.stderr));
+        break;
+    }
+    if code != 0 {
+        none_opened(progress, relative, code, attempts);
+    }
+    Ok(code)
 }
 
 fn finish(progress: &dyn Progress) {
