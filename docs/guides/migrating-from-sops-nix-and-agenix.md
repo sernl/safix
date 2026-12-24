@@ -227,13 +227,7 @@ agenix encrypts to whatever SSH public key a rule names, so a host that has only
 safix accepts that line as the machine's recipient, `flake.safix.machines.<name>.recipient = "ssh-rsa AAAA…"`, and as a recipient in a migration plan.
 The key must be 2048 bits or more, the smallest age and sops encrypt to; a smaller `ssh-rsa` recipient is refused with `safix::rsa_recipient_too_small` before anything is written, and the remedy is a new host key (`ssh-keygen -t rsa -b 4096`, or better an ed25519 key).
 
-The host decrypts with the RSA key only when its profile says so, because the default derives from ed25519 host keys alone:
-
-```nix
-{
-  safix.identity.deriveHostKeyTypes = [ "ed25519" "rsa" ];
-}
-```
+The host decrypts with the RSA key only when its profile says so, because the default derives from ed25519 host keys alone: set `safix.identity.deriveHostKeyTypes = [ "ed25519" "rsa" ];`.
 
 An RSA key is not converted to an age identity; the installer hands its path to sops and age, which decrypt with it directly.
 `safix upload <machine> --identity <rsa-private-key>` writes it to `etc/ssh/ssh_host_rsa_key`, and refuses a key whose public half is not the declared `ssh-rsa` line.
