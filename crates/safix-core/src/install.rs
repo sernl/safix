@@ -2751,7 +2751,7 @@ mod tests {
     /// workspace denies the construction that can. Adding a field the fixture
     /// does not have is deliberate rather than accidental here: several tests
     /// are about exactly that — a manifest carrying `templates`, an entry
-    /// carrying `neededForUsers` — so a missing pointer means the parent
+    /// carrying `neededFor` — so a missing pointer means the parent
     /// object, and only a missing parent is the fixture having drifted.
     fn set(json: &mut serde_json::Value, pointer: &str, value: serde_json::Value) {
         if let Some(slot) = json.pointer_mut(pointer) {
@@ -3885,5 +3885,214 @@ mod tests {
         let _ = std::fs::remove_dir_all(&directory);
         std::fs::create_dir_all(&directory).expect("the fixture directory is made");
         directory
+    }
+
+    /// A mount table line of the documented shape, for the filesystem tests.
+    fn mount_line(id: u32, point: &str, filesystem: &str, options: &str) -> String {
+        format!("{id} 1 0:{id} / {point} rw,relatime shared:{id} - {filesystem} {filesystem} {options}")
+    }
+
+    #[test]
+    fn the_mount_holding_a_path_is_the_deepest_and_of_stacked_ones_the_last() {
+        let table = [
+            mount_line(1, "/", "ext4", "rw"),
+            mount_line(2, "/run", "tmpfs", "rw,mode=755"),
+            mount_line(3, "/run/keys", "ramfs", "rw"),
+            mount_line(4, "/run/keys", "tmpfs", "rw,noswap"),
+            mount_line(5, "/run/keyset", "ext4", "rw"),
+        ]
+        .join("\n");
+        let at = |path: &str| {
+            mount_entry_containing(&table, Path::new(path))
+                .map(|entry| (entry.filesystem, entry.super_options))
+        };
+        assert_eq!(at("/run/keys/app/token"), Some(("tmpfs", "rw,noswap")));
+        assert_eq!(at("/run/keyset-not/token"), Some(("tmpfs", "rw,mode=755")));
+        assert_eq!(at("/run/keyset/token"), Some(("ext4", "rw")));
+        assert_eq!(at("/var/lib/token"), Some(("ext4", "rw")));
+    }
+
+    #[test]
+    fn a_copy_outside_the_store_needs_a_filesystem_no_weaker_than_the_store() {
+        let entry = |filesystem, super_options| MountEntry {
+            mount_point: "/run/keys",
+            filesystem,
+            super_options,
+        };
+        for (filesystem, options, system, user) in [
+            ("ramfs", "rw", true, true),
+            ("tmpfs", "rw,noswap", true, true),
+            ("tmpfs", "rw,size=10%", false, true),
+            ("ext4", "rw", false, false),
+            ("btrfs", "rw,noswap", false, false),
+        ] {
+            assert_eq!(
+                copy_filesystem_acceptable(false, &entry(filesystem, options)),
+                system,
+                "system scope, {filesystem} {options}"
+            );
+            assert_eq!(
+                copy_filesystem_acceptable(true, &entry(filesystem, options)),
+                user,
+                "user scope, {filesystem} {options}"
+            );
+        }
+    }
+
+    fn layout_refusal(edit: impl FnOnce(&mut serde_json::Value)) -> String {
+        let mut json = manifest_json();
+        edit(&mut json);
+        let manifest: Manifest = serde_json::from_value(json).expect("it parses");
+        validate_layout(&manifest, manifest.secrets.iter())
+            .expect_err("the layout is refused")
+            .to_string()
+    }
+
+    #[test]
+    fn a_copy_at_its_own_store_path_or_outside_the_link_is_accepted() {
+        for path in ["/run/safix.d/copy/alice-alone", "/run/keys/alice-alone"] {
+            let mut json = manifest_json();
+            set(&mut json, "/secrets/0/delivery", serde_json::json!("copy"));
+            set(&mut json, "/secrets/0/path", serde_json::json!(path));
+            let manifest: Manifest = serde_json::from_value(json).expect("it parses");
+            validate_layout(&manifest, manifest.secrets.iter())
+                .unwrap_or_else(|refusal| panic!("{path}: {refusal}"));
+        }
+    }
+
+    #[test]
+    fn a_copy_inside_the_generation_link_is_refused() {
+        let refusal = layout_refusal(|json| {
+            set(json, "/secrets/0/delivery", serde_json::json!("copy"));
+        });
+        assert!(
+            refusal.contains("a copied output must be placed outside the current-generation link"),
+            "{refusal}"
+        );
+    }
+
+    #[test]
+    fn a_copy_elsewhere_in_the_store_is_refused() {
+        let refusal = layout_refusal(|json| {
+            set(json, "/secrets/0/delivery", serde_json::json!("copy"));
+            set(json, "/secrets/0/path", serde_json::json!("/run/safix.d/1/alice-alone"));
+        });
+        assert!(
+            refusal.contains("output path collides with another location inside the secret stores"),
+            "{refusal}"
+        );
+    }
+
+    #[test]
+    fn outputs_of_two_phases_in_one_manifest_are_refused() {
+        let refusal = layout_refusal(|json| {
+            let mut early = secret_json();
+            set(&mut early, "/name", serde_json::json!("early"));
+            set(&mut early, "/path", serde_json::json!("/run/safix/early"));
+            set(&mut early, "/neededFor", serde_json::json!("activation"));
+            set(json, "/secrets/1", early);
+        });
+        assert!(
+            refusal.contains("outputs of different phases require separate installation manifests"),
+            "{refusal}"
+        );
+    }
+
+    #[test]
+    fn a_phase_before_services_needs_root_ownership_and_owner_only_bits() {
+        for (field, value) in [
+            ("/secrets/0/owner", serde_json::json!("alice")),
+            ("/secrets/0/mode", serde_json::json!("0440")),
+        ] {
+            for phase in ["users", "activation", "initrd"] {
+                let refusal = layout_refusal(|json| {
+                    set(json, "/secrets/0/neededFor", serde_json::json!(phase));
+                    set(json, field, value.clone());
+                });
+                assert!(refusal.contains("root"), "{phase} {field}: {refusal}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_user_installation_refuses_a_phase_before_services() {
+        let refusal = layout_refusal(|json| {
+            set(json, "/userMode", serde_json::json!(true));
+            set(json, "/secrets/0/neededFor", serde_json::json!("activation"));
+        });
+        assert!(
+            refusal.contains("user installations cannot override ownership or request a phase before services"),
+            "{refusal}"
+        );
+    }
+
+    #[test]
+    fn an_ssh_key_command_named_by_a_relative_program_is_refused() {
+        let refusal = layout_refusal(|json| {
+            set(json, "/ageSshKeyCommand", serde_json::json!(["cat", "/etc/ssh/key"]));
+        });
+        assert!(refusal.contains("absolute path"), "{refusal}");
+    }
+
+    #[test]
+    fn an_ssh_key_command_that_fails_or_prints_nothing_is_a_refusal() {
+        let converter = Path::new("/nonexistent/ssh-to-age");
+        for (command, reason) in [
+            (vec!["/bin/sh", "-c", "exit 3"], "exited 3"),
+            (vec!["/bin/sh", "-c", "true"], "printed nothing"),
+            (vec!["/nonexistent/key-command"], "could not be run"),
+        ] {
+            let command: Vec<String> = command.into_iter().map(str::to_owned).collect();
+            let Err(refusal) = convert_commanded_ssh_key(converter, &command) else {
+                panic!("{command:?}: the command's failure is refused");
+            };
+            assert_eq!(
+                refusal.code().as_str(),
+                "safix::install_ssh_key_command_failed"
+            );
+            assert!(refusal.to_string().contains(reason), "{refusal}");
+        }
+    }
+
+    #[test]
+    fn the_copy_record_lists_what_was_placed_and_retires_what_is_gone() {
+        let directory = std::env::temp_dir().join(format!(
+            "safix-copy-record-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).expect("the fixture directory is made");
+        let kept = directory.join("kept");
+        let retired = directory.join("retired");
+        let replaced = directory.join("replaced");
+        let foreign = directory.join("foreign");
+        for path in [&kept, &retired, &replaced] {
+            std::fs::write(path, b"value").expect("a copy is placed");
+        }
+        std::os::unix::fs::symlink(&kept, &foreign).expect("a link is made");
+        let as_string = |path: &Path| path.display().to_string();
+
+        let record = CopyRecord::read(&directory).expect("an absent record reads as empty");
+        record
+            .write(&[&kept, &retired, &replaced, &foreign].map(|path| as_string(path)).into())
+            .expect("the record is written");
+        let record = CopyRecord::read(&directory).expect("the record reads");
+        assert!(record.placed(&retired));
+
+        let copies = BTreeSet::from([as_string(&kept)]);
+        let replaced_text = as_string(&replaced);
+        let destinations = BTreeSet::from([replaced_text.as_str()]);
+        retire_copies(&record, &copies, &destinations).expect("the stale copy is removed");
+
+        assert!(kept.is_file(), "a copy still installed stays");
+        assert!(!retired.exists(), "a copy no longer installed is removed");
+        assert!(replaced.is_file(), "a path another entry now owns is left to it");
+        assert!(
+            std::fs::symlink_metadata(&foreign).is_ok_and(|found| found.is_symlink()),
+            "what is no longer a regular file is not the copy, and is left"
+        );
+        let after = CopyRecord::read(&directory).expect("the record reads");
+        assert_eq!(after.paths, copies, "the record lists only what is installed");
+        std::fs::remove_dir_all(&directory).expect("the fixture is removed");
     }
 }

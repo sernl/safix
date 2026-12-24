@@ -725,8 +725,12 @@ fn deployment_fields(
             }
         }
         if let Some(needed) = deployment.needed_for_users {
-            std::fmt::Write::write_fmt(output, format_args!("      neededForUsers = {needed};\n"))
-                .map_err(|_| refused("cannot render early-user deployment"))?;
+            let rendered = match (target, needed) {
+                (DeploymentTarget::Safix, true) => "      neededFor = \"users\";\n".to_owned(),
+                (DeploymentTarget::Safix, false) => String::new(),
+                _ => format!("      neededForUsers = {needed};\n"),
+            };
+            output.push_str(&rendered);
         }
     }
     Ok(())

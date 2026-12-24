@@ -9,7 +9,7 @@ This page lets you look up every option under `safix.*` — what a NixOS or nix-
 Most options exist at both scopes.
 Where one exists at a single scope, the entry says so: **system only** for the NixOS and nix-darwin modules, **home only** for the home-manager module.
 Where a default differs between the two, both are given.
-What the nix-darwin module does differently, and the options it does not declare, are in [nix-darwin](#nix-darwin) at the end of this page.
+What the nix-darwin and Finix modules do differently, and the options each does not declare, are in [nix-darwin](#nix-darwin) and [Finix](#finix) at the end of this page.
 
 The declarations these profiles bind to are in [Declaration options](declarations.md).
 safix reads no option outside its own namespace — see the namespace rule in [The model](../concepts/model.md).
@@ -94,9 +94,14 @@ The slash-separated document key; an empty string selects the whole document.
 
 #### `safix.secrets.<name>.path`
 
-*Type:* string. *Default:* the entry name below `safix.installer.symlinkPath`, or below `symlinkPath-for-users` for early entries.
+*Type:* string.
+*Default:* for a link, the entry name below `safix.installer.symlinkPath`; for a copy, the entry name below `<secretsMountPoint>/copy`.
+An entry of a phase other than `services` takes the phase's suffix on the root: `-for-users`, `-for-activation` or `-for-initrd`.
 
 The installed path; an explicit path is preserved.
+A link may be placed anywhere outside the stores.
+A copy may be placed at its default path, or at an explicit path on a filesystem no weaker than the store: at system scope on linux, ramfs or a tmpfs mounted `noswap`; at home scope on linux, any tmpfs or ramfs; at system scope on darwin, a tmpfs that honours ownership; at home scope on darwin, the filesystem of the store.
+The installation refuses any other placement of a copy with `safix::install_copy_destination_unsafe`, before it decrypts anything.
 
 #### `safix.secrets.<name>.sopsFile`
 
@@ -155,11 +160,32 @@ On darwin these are launchd labels, restarted with `launchctl kickstart -k` in t
 The units reloaded when the installed value changes; a user installation uses `systemctl --user`.
 Refused at evaluation on darwin, where launchd has no reload verb.
 
-#### `safix.secrets.<name>.neededForUsers`
+#### `safix.secrets.<name>.neededFor`
 
-*Type:* boolean. *Default:* `false`.
+*Type:* one of `"services"`, `"users"`, `"activation"`, `"initrd"`. *Default:* `"services"`.
 
-Install before user creation, in an independent root-only store; unsupported at home scope, and refused on nix-darwin, which sets no user password from a file.
+The phase the value is installed in.
+`services` installs after users exist and before services start.
+`users` installs before user creation, for a password file.
+`activation` installs during activation, before the steps that name `safixInstallActivationSecrets` among their dependencies, for an activation step that reads a secret.
+`initrd` installs in the systemd initrd, before `cryptsetup-pre.target` and `local-fs-pre.target`, and the store is removed before the switch to the real root; see [`safix.initrd`](#safixinitrdidentitykeyfile).
+Each phase other than `services` has its own root-only store and link, named with the phase's suffix, and requires root ownership and an owner-only mode.
+A home scope accepts only `services`; nix-darwin refuses every other phase; Finix refuses `initrd`.
+A template may reference only `services` entries.
+This option replaces `neededForUsers`: `neededForUsers = true` is now `neededFor = "users"`.
+
+#### `safix.secrets.<name>.delivery`
+
+*Type:* one of `"link"`, `"copy"`. *Default:* `"link"`.
+
+How the value reaches its path.
+A link is a symbolic link into the current generation, replaced by a rename when the generation changes.
+A copy is a regular file holding the value, for a program that refuses a symbolic link; it is written beside its destination with the entry's mode, owner and group, synced, and moved into place by a rename, so a reader sees the old file or the new one.
+The store records every copy it placed, in `<secretsMountPoint>/copies.json`, which holds paths and no value.
+A copy never replaces a file the record does not list, and an installation that finds one refuses before it decrypts anything.
+When an entry stops being a copy, or is removed, its copy is deleted after the new generation is published; a path some entry now links is left to the link.
+A copy that cannot be deleted stays in the record, the installation reports it after publishing, and the next installation deletes it.
+A copy on a memory filesystem is gone at reboot; when the NixOS or home-manager module is disabled, its copies stay until reboot or logout, as the store does, and the nix-darwin module's removal deletes every copy the record lists before it empties the store.
 
 ## Templates
 
@@ -169,15 +195,35 @@ Install before user creation, in an independent root-only store; unsupported at 
 
 Public templates rendered with secrets only in private runtime state.
 
+#### `safix.templates.<name>.name`
+
+*Type:* string. *Default:* the attribute name.
+
+The rendered template's name: the file name in the generation and the name refusals use.
+Two templates with one name are refused at evaluation.
+
 #### `safix.templates.<name>.content`
 
-*Type:* lines. *No default.*
+*Type:* lines. *Default:* the contents of `file` where it is set, otherwise empty.
 
 The public template text containing `safix.placeholder` tokens; this text enters the Nix store, so never put plaintext secrets in it — substitution happens only at runtime.
 
+#### `safix.templates.<name>.file`
+
+*Type:* null or path. *Default:* `null`.
+
+A file holding the template text, read at evaluation in place of `content`; setting both, or neither, is refused at evaluation.
+Like `content`, the file's text enters the Nix store and must carry placeholders, never values.
+
+#### `safix.templates.<name>.delivery`
+
+*Type:* one of `"link"`, `"copy"`. *Default:* `"link"`.
+
+How the rendered template reaches its path, as for an entry's [`delivery`](#safixsecretsnamedelivery).
+
 #### `safix.templates.<name>.path`
 
-*Type:* string. *Default:* the template name below `safix.installer.symlinkPath`.
+*Type:* string. *Default:* `name` below `safix.installer.symlinkPath`, or below `<secretsMountPoint>/copy` for a copy.
 
 The installed rendered-template path.
 
@@ -245,6 +291,18 @@ The absolute private age identity path.
 
 The absolute private SSH identity paths, outside the Nix store; an unreadable individual SSH key is skipped.
 
+#### `safix.identity.sshKeyCommand`
+
+*Type:* null, or a nonempty list of strings whose first is an absolute path. *Default:* `null`.
+
+A command that prints the SSH private key to decrypt with, run as an argument vector with no shell.
+Its standard output is read into memory and handed to `ssh-to-age` on its standard input, so the key is never written to a file and never appears in an argument vector; the age identity it converts to is written where every converted identity goes, the identity file on the store.
+Its standard error reaches the installation's log, and its standard input is empty.
+A command that cannot run, exits non-zero, prints nothing, or prints a key that does not convert refuses the installation with `safix::install_ssh_key_command_failed`.
+The command runs within `safix.installer.timeout`.
+It is an explicit identity, so at system scope it turns host-key derivation off.
+Only an ed25519 key converts; an RSA key from a command is refused, where an RSA key file in `sshKeyPaths` is used natively.
+
 #### `safix.identity.gnupgHome`
 
 *Type:* null, or an absolute path outside the Nix store. *Default:* `null`.
@@ -266,9 +324,12 @@ The derived host identity paths, shared by the manifest, the preflight and the m
 
 #### `safix.identity.generateKey`
 
-*Type:* boolean. *Default:* `false`. **Home only.**
+*Type:* boolean. *Default:* `false`.
 
-Generate the configured age `keyFile` at activation where it is absent; its public recipient must still be enrolled separately, and an existing private identity is never overwritten.
+Generate the configured age `keyFile` at activation where it is absent, and publish its public recipient beside it as `<keyFile>.pub`, mode 0444; an existing private identity is never overwritten, and the recipient file is rewritten from it at every activation.
+The activation prints the recipient when it mints one.
+At system scope the step runs whether or not `safix.enable` is set, so a host with nothing to install yet mints the identity it will be enrolled with, and it runs before every installation step; see [Unattended hosts](../guides/unattended-hosts.md#enrolling-a-host-that-minted-its-own-identity).
+Requires `keyFile`.
 The identity is classic X25519, asked of the `age-keygen` that `SAFIX_AGE_KEYGEN` names (by default the one this module was built with) as `-pq=false` wherever its help names `-pq`, because age 1.4 mints a hybrid identity unless asked otherwise.
 Its recipient is read back before the file is installed, and an `age-keygen` that mints any other kind fails the step, naming itself and the kind it minted, and leaves no key file.
 There is no hybrid choice here; `safix keygen --kind age --hybrid` mints one into the same identity file.
@@ -425,6 +486,7 @@ Identity paths must therefore be on filesystems mounted before `sysinit.target`;
 *Type:* list of strings. *Default:* `[ ]`. **System only.**
 
 Additional legacy activation steps the normal installer waits for; early identities must be available before user creation.
+The activation-phase installer, the step `safixInstallActivationSecrets`, waits for them too; it runs under either activation mechanism, because activation scripts run under both.
 
 #### `safix.installer.afterUnits`
 
@@ -434,6 +496,36 @@ Additional units the normal installer waits for; these are not added to the pre-
 
 The installer runs before `sysinit.target`, so each named unit must itself run before `sysinit.target`, which for a service means default dependencies off.
 Evaluation refuses a named service defined through `systemd.services` with default dependencies on; units defined elsewhere are not checked.
+
+#### `safix.initrd.identity.keyFile`
+
+*Type:* null, or an absolute path outside the Nix store. *Default:* `null`. **NixOS only.**
+
+The age identity the initrd phase decrypts with, as a path inside the initrd.
+Required when an entry sets `neededFor = "initrd"`.
+The initrd installer reads only this identity: the host's other identities are on filesystems the initrd has not mounted.
+
+#### `safix.initrd.identity.embedFrom`
+
+*Type:* null, or an absolute path outside the Nix store. *Default:* `null`. **NixOS only.**
+
+A path on the running host whose file the boot loader appends to the initrd at `keyFile`, through `boot.initrd.secrets`.
+The initrd file is written by the boot loader installation, outside the Nix store, and is readable by anyone who can read the boot partition; with an unencrypted boot partition the identity is at rest in plaintext.
+Requires `safix.initrd.acceptUnencryptedIdentity`.
+`keyFile` may also be provided by other means, such as a `boot.initrd.systemd` unit that reads it from a TPM, in which case `embedFrom` stays `null`.
+
+#### `safix.initrd.acceptUnencryptedIdentity`
+
+*Type:* boolean. *Default:* `false`. **NixOS only.**
+
+The explicit acceptance that the initrd identity is held in the initrd image, unencrypted.
+Evaluation refuses `embedFrom` without it, and refuses an initrd identity placed in the Nix store, or in `boot.initrd.systemd.contents`, which puts files in the store, in every case.
+
+#### `safix.initrd.afterUnits`
+
+*Type:* list of strings. *Default:* `[ ]`. **NixOS only.**
+
+Initrd units the initrd installer waits for, such as one that places `keyFile`.
 
 #### `safix.installer.manifest`
 
@@ -473,5 +565,15 @@ nix-darwin generates declared host keys whether or not the SSH daemon is enabled
 ### Hooks and owners
 
 `restartUnits` names launchd labels, such as `org.nixos.<name>` for a `launchd.daemons.<name>`.
-`reloadUnits` and `neededForUsers` are refused at evaluation.
+`reloadUnits`, and `neededFor` naming any phase but `services`, are refused at evaluation.
+A copy is supported, and its explicit path must be on a tmpfs that honours ownership.
+`safix.initrd` is not declared.
 Owner and group names are resolved in the local directory node with `dscl .`, never a network directory.
+
+## Finix
+
+`finixModules.safix` is the system scope on [Finix](https://github.com/finix-community/finix), a NixOS-shaped system whose init is finit rather than systemd.
+It declares the binding, entry, template and identity options above and `safix.installer.useTmpfs` and `safix.installer.afterActivation`; it does not declare `safix.installer.useSystemdActivation`, `safix.installer.afterUnits`, `safix.initrd` or `safix.secretspecProvider.enable`.
+It installs only through activation steps: `safixInstallUsersSecrets` before Finix's `users` step, `safixInstallActivationSecrets` after `specialfs`, and `safixInstallSecrets` after `users`.
+`restartUnits` and `reloadUnits` are refused at evaluation, because finit's service manager is not one the installer drives, and so is `neededFor = "initrd"`, because Finix has no systemd initrd.
+Finix declares no SSH host keys as options, so no host key is derived; the identity is `keyFile`, `sshKeyPaths`, `sshKeyCommand` or `gnupgHome`.

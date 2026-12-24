@@ -340,11 +340,12 @@
           # evaluated entry, so a re-default is a failing diff even where no
           # fixture happens to exercise the field.
           defaults = lib.mapAttrs (name: _: entrySubOptions.${name}.default) {
+            delivery = null;
             format = null;
             gid = null;
             group = null;
             mode = null;
-            neededForUsers = null;
+            neededFor = null;
             owner = null;
             reloadUnits = null;
             restartUnits = null;
@@ -372,13 +373,14 @@
 
         expected = {
           fields = [
+            "delivery"
             "format"
             "gid"
             "group"
             "key"
             "mode"
             "name"
-            "neededForUsers"
+            "neededFor"
             "owner"
             "path"
             "reloadUnits"
@@ -388,11 +390,12 @@
           ];
 
           defaults = {
+            delivery = "link";
             format = "yaml";
             gid = 0;
             group = null;
             mode = "0400";
-            neededForUsers = false;
+            neededFor = "services";
             owner = null;
             reloadUnits = [ ];
             restartUnits = [ ];
@@ -604,7 +607,7 @@
         safix.importedSecrets.fixture-early = {
           sopsFile = pkgs.writeText "safix-fixture-early.yaml" "fixture: encrypted\n";
           key = "fixture";
-          neededForUsers = true;
+          neededFor = "users";
         };
       };
 
@@ -1522,7 +1525,7 @@
                 "a mode that is not octal was accepted" "$(jq -r '.secrets[0].name' built.json)"
 
               # Both injected names are near misses of a field the schema does
-              # carry — `templates` and `neededForUsers` — because a name the
+              # carry — `templates` and `neededFor` — because a name the
               # schema has never heard of would be refused by a rule that a
               # typo of a real one could still slip past. The needle is the
               # quoted field alone: the renderer wraps a refusal across lines,
@@ -1533,9 +1536,9 @@
               refuse manifest top-field.json \
                 "an unknown top-level field was ignored rather than refused" '`template`'
 
-              jq '.secrets[0] += { neededForUser: false }' built.json > entry-field.json
+              jq '.secrets[0] += { neededFors: "users" }' built.json > entry-field.json
               refuse manifest entry-field.json \
-                "an unknown entry field was ignored rather than refused" '`neededForUser`'
+                "an unknown entry field was ignored rather than refused" '`neededFors`'
 
               # ── the document tier, over ciphertext this check made ──
               # The built manifest's documents are paths into this flake that no

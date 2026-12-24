@@ -61,8 +61,10 @@
     # A check dependency only, and no output references it. The Finix module
     # is held by booting a Finix virtual machine with finix's own test driver,
     # which this input supplies; finix's modules are evaluated against this
-    # flake's nixpkgs, as its test library takes them.
-    finix.url = "github:finix-community/finix";
+    # flake's nixpkgs, as its test library takes them. Pinned to the revision
+    # sops-nix tests against, because later revisions call make-initrd-ng with
+    # an argument this flake's nixpkgs does not have.
+    finix.url = "github:finix-community/finix/5c208948fb84f3576c725ff62ecba4cccc92c6eb";
     finix.flake = false;
   };
 
@@ -165,6 +167,7 @@
         ./modules/flake/checks/generators.nix
         ./modules/flake/checks/installer-vm.nix
         ./modules/flake/checks/installer.nix
+        ./modules/flake/checks/installer-phases-vm.nix
         ./modules/flake/checks/json.nix
         ./modules/flake/checks/keepassxc.nix
         ./modules/flake/checks/materialization.nix

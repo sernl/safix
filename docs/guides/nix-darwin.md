@@ -19,7 +19,12 @@ What changes is the store, when it is filled, and what a hook can do.
 | Installed at | activation and every boot, before ordinary services | activation, and every boot by a launchd daemon running beside the others |
 | `restartUnits` | systemd units | launchd labels |
 | `reloadUnits` | systemd units | refused |
-| `neededForUsers` | before user creation | refused |
+| `neededFor = "users"` | before user creation | refused |
+| `neededFor = "activation"` | during activation, before the steps that wait for it | refused |
+| `neededFor = "initrd"` | in the systemd initrd | refused |
+| `delivery = "copy"` | a regular file, on the store, ramfs or a `noswap` tmpfs | a regular file, on the store or a tmpfs that honours ownership |
+| `identity.sshKeyCommand` | supported | supported |
+| `identity.generateKey` | supported, with `<keyFile>.pub` | supported, with `<keyFile>.pub` |
 | Owners resolved in | `/etc/passwd`, `/etc/group` | the local directory node |
 
 The store does not survive a restart and safix never writes it to a disk filesystem.
@@ -201,7 +206,8 @@ With the flag the staging root is written to disk, usually under `$TMPDIR`, over
 
 ## Where safix differs from sops-nix here
 
-- `neededForUsers`: sops-nix's nix-darwin module accepts it, but nix-darwin sets no password from a file, so nothing would read it; safix's evaluation refuses it and names the entry.
+- `neededForUsers`: sops-nix's nix-darwin module accepts it, but nix-darwin sets no password from a file, so nothing would read it; safix's `neededFor = "users"` is refused by evaluation, which names the entry.
+  The `activation` and `initrd` phases are refused the same way: nix-darwin has no initrd, and its activation is a fixed sequence no step can be ordered against.
 - `reloadUnits`: launchd has no reload; safix's evaluation names the entry and points to `restartUnits`.
 - `restartUnits`: safix asks launchd to restart what it names.
   sops-nix's nix-darwin module declares neither `restartUnits` nor `reloadUnits`, so a configuration setting either fails sops-nix's evaluation.

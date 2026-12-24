@@ -935,7 +935,8 @@ let
           file =
             if r.namingKey != null then vaultFile r.storage r.namingKey logicalFile format else logicalFile;
           inherit shared format;
-          neededForUsers = entry.neededForUsers or false;
+          neededFor = entry.neededFor or "services";
+          delivery = entry.delivery or "link";
           restartUnits = entry.restartUnits or [ ];
           reloadUnits = entry.reloadUnits or [ ];
           key =
@@ -2952,7 +2953,8 @@ let
           {
             inherit (secret) mode sopsFile;
             format = secret.format or "yaml";
-            neededForUsers = secret.neededForUsers or false;
+            neededFor = secret.neededFor or "services";
+            delivery = secret.delivery or "link";
             restartUnits = secret.restartUnits or [ ];
             reloadUnits = secret.reloadUnits or [ ];
           }

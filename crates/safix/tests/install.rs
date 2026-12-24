@@ -927,3 +927,238 @@ fn an_installing_run_hands_sops_no_vault_credentials() {
         "the Vault address reached sops"
     );
 }
+
+/// Where a test may put a copy outside the store: a directory on a memory
+/// filesystem, made fresh for the one test.
+///
+/// On linux that is `/dev/shm`, a tmpfs on every system and in the build
+/// sandbox, because the fixture's own directory may be on a disk and a
+/// user-scope copy must be on tmpfs or ramfs. On darwin a user-scope copy
+/// must be on the store's filesystem, which the runtime directory is.
+fn copy_directory(store: &Store, name: &str) -> PathBuf {
+    let directory = if cfg!(target_os = "linux") {
+        PathBuf::from("/dev/shm").join(format!("safix-test-{}-{name}", std::process::id()))
+    } else {
+        store.runtime.join(format!("copies-{name}"))
+    };
+    let _ = std::fs::remove_dir_all(&directory);
+    std::fs::create_dir_all(&directory).unwrap();
+    directory
+}
+
+fn copied(mut entry: Value) -> Value {
+    entry["delivery"] = json!("copy");
+    entry
+}
+
+fn is_regular_file(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|found| found.file_type().is_file())
+}
+
+/// A copy at the store's own copy directory is a regular file holding the
+/// value at its declared mode; a second installation replaces it by a rename,
+/// so a reader holding the old file keeps the old one whole; a changed mode
+/// lands; and an entry removed from the manifest takes its copy with it.
+#[test]
+fn a_copy_in_the_store_is_a_file_replaced_whole_and_removed_with_its_entry() {
+    let store = Store::new("copy-default");
+    let target = store.runtime.join("safix.d").join("copy").join("alice-alone");
+    let mut manifest = store.manifest();
+    manifest["secrets"][0] = copied(store.entry(
+        "alice-alone",
+        "alice-alone",
+        "%r/safix.d/copy/alice-alone",
+        "0400",
+    ));
+    let path = store.write("copy-default", &manifest);
+    store
+        .install(&["install", path.to_str().unwrap()])
+        .expect_success("the first install");
+    assert!(is_regular_file(&target), "a copy is a regular file, not a link");
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "a value");
+    assert_eq!(mode_of(&target), 0o400);
+    assert!(
+        !store.store_root().join("alice-alone").exists(),
+        "a copied entry is not also linked into the generation"
+    );
+
+    let held = std::fs::File::open(&target).unwrap();
+    let before = std::fs::metadata(&target).unwrap().ino();
+    manifest["secrets"][0]["mode"] = json!("0440");
+    let path = store.write("copy-default", &manifest);
+    store
+        .install(&["install", path.to_str().unwrap()])
+        .expect_success("the second install");
+    assert_ne!(
+        std::fs::metadata(&target).unwrap().ino(),
+        before,
+        "the copy was replaced by a new file, not rewritten in place"
+    );
+    assert_eq!(held.metadata().unwrap().nlink(), 0, "the old copy is unlinked");
+    assert_eq!(mode_of(&target), 0o440, "a changed mode is the new copy's");
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "a value");
+
+    manifest["secrets"] = json!([manifest["secrets"][1].clone()]);
+    let path = store.write("copy-default", &manifest);
+    store
+        .install(&["install", path.to_str().unwrap()])
+        .expect_success("the install without the copied entry");
+    assert!(
+        std::fs::symlink_metadata(&target).is_err(),
+        "the copy of an entry no longer installed is removed"
+    );
+}
+
+/// A copy may be placed outside the store on a memory filesystem; a stale
+/// one is removed after the new generation is published; and a file the
+/// installation did not place there is never overwritten.
+#[test]
+fn a_copy_outside_the_store_is_removed_when_stale_and_never_replaces_a_foreign_file() {
+    let store = Store::new("copy-outside");
+    let directory = copy_directory(&store, "outside");
+    let target = directory.join("token");
+    let mut manifest = store.manifest();
+    manifest["secrets"][1] = copied(store.entry(
+        "team-token",
+        "services/nginx/token",
+        target.to_str().unwrap(),
+        "0440",
+    ));
+    let path = store.write("copy-outside", &manifest);
+
+    std::fs::write(&target, b"somebody else's").unwrap();
+    store
+        .install(&["install", path.to_str().unwrap()])
+        .expect_refusal("a copy over a file the installer did not place")
+        .says(target.to_str().unwrap());
+    assert_eq!(std::fs::read(&target).unwrap(), b"somebody else's");
+    std::fs::remove_file(&target).unwrap();
+
+    store
+        .install(&["install", path.to_str().unwrap()])
+        .expect_success("the copy outside the store");
+    assert!(is_regular_file(&target));
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "deep");
+    assert_eq!(mode_of(&target), 0o440);
+
+    store
+        .install(&["install", path.to_str().unwrap()])
+        .expect_success("a copy the installer placed is replaced");
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "deep");
+
+    manifest["secrets"] = json!([manifest["secrets"][0].clone()]);
+    let path = store.write("copy-outside", &manifest);
+    store
+        .install(&["install", path.to_str().unwrap()])
+        .expect_success("the install without the copied entry");
+    assert!(
+        std::fs::symlink_metadata(&target).is_err(),
+        "the stale copy outside the store is removed"
+    );
+    std::fs::remove_dir_all(&directory).unwrap();
+}
+
+/// One path may change from a link to a copy and back: each installation
+/// replaces what the last one placed there, and a path that is now a link is
+/// not removed as a retired copy.
+#[test]
+fn a_path_changes_between_link_and_copy_in_either_direction() {
+    let store = Store::new("copy-transition");
+    let directory = copy_directory(&store, "transition");
+    let target = directory.join("token");
+    let link = store.entry(
+        "team-token",
+        "services/nginx/token",
+        target.to_str().unwrap(),
+        "0440",
+    );
+    let mut manifest = store.manifest();
+    manifest["secrets"][1] = link.clone();
+    let path = store.write("copy-transition", &manifest);
+    store
+        .install(&["install", path.to_str().unwrap()])
+        .expect_success("the link");
+    assert!(std::fs::symlink_metadata(&target).unwrap().is_symlink());
+
+    manifest["secrets"][1] = copied(link.clone());
+    let path = store.write("copy-transition", &manifest);
+    store
+        .install(&["install", path.to_str().unwrap()])
+        .expect_success("the link replaced by a copy");
+    assert!(is_regular_file(&target));
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "deep");
+
+    manifest["secrets"][1] = link;
+    let path = store.write("copy-transition", &manifest);
+    store
+        .install(&["install", path.to_str().unwrap()])
+        .expect_success("the copy replaced by a link");
+    assert!(std::fs::symlink_metadata(&target).unwrap().is_symlink());
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "deep");
+
+    store
+        .install(&["install", path.to_str().unwrap()])
+        .expect_success("a further install");
+    assert!(
+        std::fs::symlink_metadata(&target).unwrap().is_symlink(),
+        "a path that is a link again is not retired as a copy"
+    );
+    std::fs::remove_dir_all(&directory).unwrap();
+}
+
+/// An identity read from a command decrypts, and its key text reaches
+/// neither the output nor any file but the assembled identity's.
+#[test]
+fn an_ssh_key_printed_by_a_command_decrypts_without_reaching_a_file_or_the_output() {
+    let store = Store::new("key-command");
+    let private = store.fixture.tmpdir().join("key-command-host");
+    let generated = std::process::Command::new("ssh-keygen")
+        .args(["-q", "-t", "ed25519", "-N", "", "-f"])
+        .arg(&private)
+        .output()
+        .unwrap();
+    assert!(generated.status.success());
+    let converted = std::process::Command::new("ssh-to-age")
+        .arg("-i")
+        .arg(private.with_extension("pub"))
+        .output()
+        .unwrap();
+    assert!(converted.status.success());
+    let recipient = String::from_utf8(converted.stdout).unwrap();
+    let document = "secrets/safix/machines/host/install.yaml";
+    store
+        .fixture
+        .encrypt_to(document, &[recipient.trim()], "host-token: from the command\n");
+
+    let command = store.fixture.tmpdir().join("print-host-key");
+    std::fs::write(
+        &command,
+        format!("#!/bin/sh\nexec cat '{}'\n", private.display()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&command, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let mut manifest = store.manifest();
+    manifest["ageKeyFile"] = Value::Null;
+    manifest["ageSshKeyCommand"] = json!([command]);
+    let mut entry = store.entry("host-token", "host-token", "%r/safix/host-token", "0400");
+    entry["sopsFile"] = json!(store.fixture.repo.join(document));
+    manifest["secrets"] = json!([entry]);
+    let path = store.write("key-command", &manifest);
+    let installed = store.install(&["install", path.to_str().unwrap()]);
+    let key_text = std::fs::read_to_string(&private).unwrap();
+    let key_body = key_text.lines().nth(1).unwrap();
+    assert!(!installed.combined().contains(key_body));
+    installed.expect_success("the command's key decrypts");
+    assert_eq!(
+        std::fs::read_to_string(store.store_root().join("host-token")).unwrap(),
+        "from the command"
+    );
+
+    std::fs::write(&command, "#!/bin/sh\nexit 4\n").unwrap();
+    let refused = store.install(&["install", path.to_str().unwrap()]);
+    assert_eq!(refused.refusal_code(), "install_ssh_key_command_failed");
+    refused
+        .expect_refusal("a command that fails")
+        .says("exited 4");
+}

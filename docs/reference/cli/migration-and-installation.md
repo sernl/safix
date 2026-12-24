@@ -87,6 +87,7 @@ Neither check mode decrypts anything or needs a key, and neither proves that the
 ### What it writes
 
 A new generation holding the installed files, the links that point at it, and the removal of older generations; then whatever the service hooks do.
+An entry delivered as a copy is written as a regular file at its path instead of a link, and the store's record of copies, `copies.json`, names it; a copy whose entry is gone is deleted after the generation is published.
 `--check-mode=manifest`, `--check-mode=document` and `--dry-run` publish nothing.
 
 ### Exit status
@@ -103,3 +104,5 @@ A new generation holding the installed files, the links that point at it, and th
 | `safix::install_document_unparsable`, `safix::install_decrypt_failed` | A document cannot be parsed, or decrypted with the identities configured |
 | `safix::identity_key_file_unreadable`, `safix::install_ssh_key_unconvertible` | An identity cannot be read, or an SSH key cannot be converted to age |
 | `safix::install_runtime_dir_unknown`, `safix::install_mount_failed` | A user-scope install has no runtime directory, or the memory-backed mount failed |
+| `safix::install_ssh_key_command_failed` | The SSH key command failed, printed nothing, or printed a key that does not convert |
+| `safix::install_copy_destination_unsafe` | A copy is declared on a filesystem weaker than the store |

@@ -202,11 +202,20 @@ The owning account of the decrypted file, or `null` to leave it to the provision
 
 The owning group of the decrypted file, refused at user scope on the same ground as `owner`.
 
-#### `flake.safix.catalogue.<name>.neededForUsers`
+#### `flake.safix.catalogue.<name>.neededFor`
 
-*Type:* boolean. *Default:* `false`.
+*Type:* one of `"services"`, `"users"`, `"activation"`, `"initrd"`. *Default:* `"services"`.
 
-Whether to install this value before user creation at system scope.
+The phase a system scope installs this value in; a home scope refuses any but `services`.
+See [`safix.secrets.<name>.neededFor`](profile-options.md#safixsecretsnameneededfor).
+It replaces `neededForUsers`, whose `true` is `"users"`.
+
+#### `flake.safix.catalogue.<name>.delivery`
+
+*Type:* one of `"link"`, `"copy"`. *Default:* `"link"`.
+
+Whether the installed path is a link into the current generation or a copy, a regular file.
+See [`safix.secrets.<name>.delivery`](profile-options.md#safixsecretsnamedelivery).
 
 #### `flake.safix.catalogue.<name>.restartUnits`
 

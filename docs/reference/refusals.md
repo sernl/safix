@@ -359,6 +359,8 @@ No message quotes a `default`: a refusal names the file, the table and the key.
 | `safix::install_document_unparsable` | A document decrypted to something this runtime does not read | It names the document and what the parser objected to |
 | `safix::install_mount_failed` | A secret store's filesystem could not be mounted | It names the filesystem and the path |
 | `safix::install_runtime_dir_unknown` | The variable a user-mode manifest's `%r` expands from names no runtime directory | It names the variable |
+| `safix::install_ssh_key_command_failed` | The command `identity.sshKeyCommand` names could not be run, exited non-zero, printed nothing, or printed a key that does not convert | It names the program and how it failed; its own error output is above |
+| `safix::install_copy_destination_unsafe` | A copy is declared at a path whose filesystem keeps a value less well than the store does | It names the entry, the path and the filesystem; place the copy at its default path, or on ramfs or a `noswap` tmpfs |
 
 ## Migration
 

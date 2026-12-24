@@ -1,5 +1,6 @@
 {
   "ageKeyFile": null,
+  "ageSshKeyCommand": null,
   "ageSshKeyPaths": [
     "/etc/ssh/safix-fixture-identity"
   ],
@@ -11,13 +12,14 @@
   "manifestInputHash": null,
   "secrets": [
     {
+      "delivery": "link",
       "format": "yaml",
       "gid": 0,
       "group": "staff",
       "key": "bob-service",
       "mode": "0400",
       "name": "bob-service",
-      "neededForUsers": false,
+      "neededFor": "services",
       "owner": "bob",
       "path": "/var/lib/safix-fixture/bob-service",
       "reloadUnits": [],
@@ -26,13 +28,14 @@
       "uid": 0
     },
     {
+      "delivery": "link",
       "format": "yaml",
       "gid": 0,
       "group": null,
       "key": "ops-handover",
       "mode": "0400",
       "name": "ops-handover",
-      "neededForUsers": false,
+      "neededFor": "services",
       "owner": null,
       "path": "/run/safix/ops-handover",
       "reloadUnits": [],
@@ -41,13 +44,14 @@
       "uid": 0
     },
     {
+      "delivery": "link",
       "format": "yaml",
       "gid": 0,
       "group": null,
       "key": "ops_tooling",
       "mode": "0400",
       "name": "ops-tooling",
-      "neededForUsers": false,
+      "neededFor": "services",
       "owner": null,
       "path": "/run/safix/ops-tooling",
       "reloadUnits": [],
@@ -56,13 +60,14 @@
       "uid": 0
     },
     {
+      "delivery": "link",
       "format": "yaml",
       "gid": 0,
       "group": null,
       "key": "team-vault",
       "mode": "0400",
       "name": "team-vault",
-      "neededForUsers": false,
+      "neededFor": "services",
       "owner": null,
       "path": "/run/safix/team-vault",
       "reloadUnits": [],

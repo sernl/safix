@@ -1,0 +1,254 @@
+# The phases and the copy delivery, on booted machines. All keys and values
+# below are disposable fixtures.
+#
+# `safix-installer-phases-vm` boots one NixOS machine from a disk with a boot
+# loader. Its first boot holds the activation phase, read by an activation
+# step ordered after it, and a copy on the ramfs `/run/keys`; a switch to a
+# configuration without the copy removes it. It then embeds an initrd identity
+# from a file on the running machine, installs the boot entry of a
+# configuration with an initrd entry, crashes and boots again: an initrd unit
+# ordered after the installer records what it read, and stage 2 holds that
+# the record matched, that the initrd store was ramfs, and that neither the
+# store, its link nor the identity reached the root filesystem.
+#
+# `safix-finix-vm` boots a Finix machine with finix's own test driver and
+# holds that its activation steps install a users-phase entry before the
+# account that reads it is created, an activation-phase entry before a step
+# that reads it, and a services-phase entry with its owner.
+#
+# Drilled red: dropping the `conflicts` edge on the initrd unit leaves the
+# store in the booted system's /run; ordering the activation step after its
+# reader leaves the reader's record empty; and dropping the record of copies
+# leaves the copy at /run/keys after the switch.
+{
+  config,
+  inputs,
+  lib,
+  ...
+}:
+let
+  flakeConfig = config;
+in
+{
+  perSystem =
+    { pkgs, self', ... }:
+    let
+      fixture =
+        pkgs.runCommand "safix-phases-fixture"
+          {
+            nativeBuildInputs = [
+              pkgs.age
+              pkgs.sops
+            ];
+          }
+          ''
+            mkdir -p $out
+            export HOME="$TMPDIR"
+            age-keygen -pq=false -o $out/identity.txt 2>/dev/null
+            age-keygen -pq=false -o $out/initrd.txt 2>/dev/null
+            host=$(age-keygen -y $out/identity.txt)
+            initrd=$(age-keygen -y $out/initrd.txt)
+            printf 'activation-token: activation-value\ncopied-token: copied-value\nuser-password: %s\nservice-token: service-value\n' \
+              '$6$safix-vm$VHlET0mnTccqPLIVZZEB4kFdjuWnAqGqoeradXAWoDVEPJikXUJW43ob9lq3F/.yB.DHSn2eyt/dcWSY1Zsep.' > host.yaml
+            printf 'disk-key: initrd-value\n' > initrd.yaml
+            sops encrypt --age "$host" host.yaml > $out/host.yaml
+            sops encrypt --age "$initrd" initrd.yaml > $out/initrd.yaml
+          '';
+      entry = document: key: extra: {
+        ${key} = {
+          inherit key;
+          mode = "0400";
+          sopsFile = "${fixture}/${document}";
+        }
+        // extra;
+      };
+      projection = entries: {
+        violations = [ ];
+        materialize = _args: _cfg: entries;
+      };
+      activationToken = entry "host.yaml" "activation-token" { neededFor = "activation"; };
+      copiedToken = entry "host.yaml" "copied-token" {
+        delivery = "copy";
+        path = "/run/keys/copied-token";
+        mode = "0440";
+      };
+      diskKey = entry "initrd.yaml" "disk-key" { neededFor = "initrd"; };
+
+      initrdProbe = pkgs.writeShellScript "safix-initrd-probe" ''
+        export PATH=${pkgs.coreutils}/bin
+        {
+          if [ "$(cat /run/safix-for-initrd/disk-key)" = initrd-value ]; then
+            echo match
+          else
+            echo mismatch
+          fi
+          stat -f -c %T /run/safix.d-for-initrd
+          stat -L -c %a:%u /run/safix-for-initrd/disk-key
+        } > /run/safix-initrd-probe 2>&1
+      '';
+    in
+    {
+      checks = lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+        safix-installer-phases-vm = pkgs.testers.runNixOSTest {
+          name = "safix-installer-phases-vm";
+          nodes.machine =
+            { lib, ... }:
+            {
+              imports = [ flakeConfig.flake.nixosModules.safix ];
+              virtualisation = {
+                useBootLoader = true;
+                useEFIBoot = true;
+                mountHostNixStore = true;
+              };
+              boot.loader.systemd-boot.enable = true;
+              environment.etc."safix-identity.txt" = {
+                source = "${fixture}/identity.txt";
+                mode = "0400";
+              };
+              safix = {
+                lib = projection (activationToken // copiedToken);
+                user = "alice";
+                hostname = "vm";
+                identity.keyFile = "/etc/safix-identity.txt";
+                installer = {
+                  package = self'.packages.safix;
+                  validate = true;
+                };
+              };
+              system.activationScripts.safixActivationProbe = lib.stringAfter [ "safixInstallActivationSecrets" ] ''
+                {
+                  if [ "$(cat /run/safix-for-activation/activation-token)" = activation-value ]; then
+                    echo match
+                  else
+                    echo mismatch
+                  fi
+                  stat -L -c %a:%u /run/safix-for-activation/activation-token
+                } > /run/safix-activation-probe 2>&1 || true
+              '';
+
+              specialisation.withoutCopy.configuration.safix.lib = lib.mkForce (projection activationToken);
+              specialisation.initrd.configuration = {
+                safix.lib = lib.mkForce (projection (activationToken // diskKey));
+                safix.initrd = {
+                  identity.keyFile = "/etc/safix/initrd-identity";
+                  identity.embedFrom = "/var/lib/safix/initrd-identity";
+                  acceptUnencryptedIdentity = true;
+                };
+                boot.initrd.systemd.storePaths = [ initrdProbe ];
+                boot.initrd.systemd.services.safix-initrd-probe = {
+                  wantedBy = [ "sysinit.target" ];
+                  after = [ "safix-install-initrd-secrets.service" ];
+                  requires = [ "safix-install-initrd-secrets.service" ];
+                  before = [ "sysinit.target" ];
+                  unitConfig.DefaultDependencies = false;
+                  serviceConfig = {
+                    Type = "oneshot";
+                    ExecStart = "${initrdProbe}";
+                  };
+                };
+              };
+            };
+
+          testScript =
+            { nodes, ... }:
+            let
+              specialisations = "${nodes.machine.system.build.toplevel}/specialisation";
+            in
+            ''
+              machine.wait_for_unit("multi-user.target")
+
+              with subtest("the activation phase is installed before the step that reads it"):
+                  probe = machine.succeed("cat /run/safix-activation-probe").split()
+                  assert probe == ["match", "400:0"], probe
+                  machine.succeed("findmnt -n -o FSTYPE /run/safix.d-for-activation | grep -qx ramfs")
+
+              with subtest("a copy is a regular file with its mode, on the ramfs it was placed on"):
+                  machine.succeed("test -f /run/keys/copied-token && ! test -L /run/keys/copied-token")
+                  assert machine.succeed("stat -c %a:%u /run/keys/copied-token").strip() == "440:0"
+                  assert machine.succeed("cat /run/keys/copied-token") == "copied-value"
+                  machine.succeed("grep -q /run/keys/copied-token /run/safix.d/copies.json")
+                  machine.fail("grep -q copied-value /run/safix.d/copies.json")
+
+              with subtest("a copy whose entry is gone is removed by the next switch"):
+                  machine.succeed("${specialisations}/withoutCopy/bin/switch-to-configuration test")
+                  machine.fail("test -e /run/keys/copied-token")
+                  machine.fail("grep -q /run/keys/copied-token /run/safix.d/copies.json")
+
+              with subtest("the initrd phase decrypts in the initrd and leaves nothing behind"):
+                  machine.succeed("install -D -m 0400 ${fixture}/initrd.txt /var/lib/safix/initrd-identity")
+                  machine.succeed("${specialisations}/initrd/bin/switch-to-configuration boot")
+                  machine.succeed("sync")
+                  machine.crash()
+                  machine.wait_for_unit("multi-user.target")
+                  probe = machine.succeed("cat /run/safix-initrd-probe").split()
+                  assert probe == ["match", "ramfs", "400:0"], probe
+                  machine.fail("test -e /run/safix.d-for-initrd")
+                  machine.fail("test -e /run/safix-for-initrd")
+                  machine.fail("test -e /etc/safix/initrd-identity")
+                  machine.fail("findmnt /run/safix.d-for-initrd")
+            '';
+        };
+
+        safix-finix-vm =
+          let
+            testLib = import "${inputs.finix}/tests/lib" {
+              inherit (pkgs) lib;
+              inherit pkgs;
+            };
+          in
+          testLib.mkTest {
+            name = "safix-finix-vm";
+            nodes.machine =
+              { config, lib, ... }:
+              {
+                imports = [ flakeConfig.flake.finixModules.safix ];
+                services.getty.enable = true;
+                services.mdevd.enable = true;
+                safix = {
+                  lib = projection (
+                    activationToken
+                    // entry "host.yaml" "user-password" { neededFor = "users"; }
+                    // entry "host.yaml" "service-token" { owner = "observer"; }
+                  );
+                  user = "alice";
+                  hostname = "finix";
+                  identity.keyFile = "/run/safix-fixture-identity";
+                  installer = {
+                    package = self'.packages.safix;
+                    validationPackage = self'.packages.safix;
+                    validate = true;
+                    afterActivation = [ "safixFixtureIdentity" ];
+                  };
+                };
+                users.users.observer = {
+                  isNormalUser = true;
+                  passwordFile = config.safix.secrets.user-password.path;
+                };
+                system.activation.scripts.safixFixtureIdentity = lib.stringAfter [ "specialfs" ] ''
+                  install -m 0400 ${fixture}/identity.txt /run/safix-fixture-identity
+                '';
+                system.activation.scripts.safixActivationProbe = lib.stringAfter [ "safixInstallActivationSecrets" ] ''
+                  cat /run/safix-for-activation/activation-token > /run/safix-activation-probe || true
+                '';
+              };
+            testScript = ''
+              machine.start()
+              machine.wait_for_console_text("entering runlevel 2")
+
+              with subtest("the users phase is installed before the account that reads it"):
+                  machine.succeed("test -f /run/safix-for-users/user-password")
+                  machine.succeed("grep -q '^observer:\$6\$safix-vm\$' /etc/shadow")
+
+              with subtest("the activation phase is installed before the step that reads it"):
+                  assert machine.succeed("cat /run/safix-activation-probe") == "activation-value"
+
+              with subtest("the services phase is installed with its owner"):
+                  assert machine.succeed("cat /run/safix/service-token") == "service-value"
+                  assert machine.succeed("stat -L -c %U /run/safix/service-token").strip() == "observer"
+
+              machine.shutdown()
+            '';
+          };
+      };
+    };
+}

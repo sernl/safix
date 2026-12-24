@@ -91,6 +91,21 @@ Each installed file has the mode, owner and group its entry declares, and is rea
 On nix-darwin the store is tmpfs, which macOS can page out to swap files it encrypts; [nix-darwin](../guides/nix-darwin.md) states what follows.
 A host's own identity is unattended by construction, so whoever takes its disk takes every value granted to the machine and to the services on it.
 
+An entry delivered as a copy is a regular file at its path rather than a link into the store.
+Its directory must be on a filesystem no weaker than the store: on NixOS, ramfs or tmpfs mounted `noswap`, so a copy is never written to a disk or to swap either; at home scope on linux, any tmpfs or ramfs; on nix-darwin, a tmpfs, or at home scope the store's own filesystem.
+The store records the copies it placed, by path and with no value, and deletes a copy whose entry is gone after it publishes the next generation; a copy left by a module that was disabled stays until reboot, on NixOS, or until the module's removal, on nix-darwin.
+A copy is not inside the store, so a program running as its owner that can write its directory can replace it, as it can replace a link.
+
+A value installed in the activation phase is in its own root-only store, `<mount>-for-activation`, from the activation that installs it until the next reboot.
+
+A value installed in the initrd phase is decrypted inside the initrd, into a ramfs store that is emptied and unmounted before the switch to the root filesystem, so it never reaches the running system.
+The initrd decrypts with its own identity, at `safix.initrd.identity.keyFile`.
+Where that identity is embedded with `safix.initrd.identity.embedFrom`, the boot loader writes it into the initrd image on the boot partition, which on most machines is not encrypted: whoever reads the boot partition, or the disk while the machine is off, has that identity and every value encrypted to it.
+Evaluation refuses an embedded identity unless `safix.initrd.acceptUnencryptedIdentity` is set, and refuses one in the Nix store in every case; granting the initrd identity only the values the initrd needs bounds what it exposes.
+
+An identity printed by `safix.identity.sshKeyCommand` reaches the installer through a pipe and the converter through another, and is in no file and no argument vector; its age form is written to the identity file on the store, as a converted key file's is.
+Whatever the command reads the key from is the command's.
+
 ## Staging while a run is in progress
 
 `edit`, script generators, the key-pair typed generators that call `ssh-keygen` or `gpg`, `enroll`'s proof, `upload`, and `run` for an entry delivered as a file write plaintext into a staging root of mode `0700`, with files of mode `0600`, or `0400` for a file `run` delivers.
