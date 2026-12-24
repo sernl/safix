@@ -132,7 +132,20 @@ in
   options.safix.identity.deriveHostKeys = lib.mkOption {
     type = lib.types.bool;
     default = true;
-    description = "Derive SSH identities from OpenSSH ed25519 host keys when no explicit identity is configured. Keys in either safix store are excluded.";
+    description = "Derive SSH identities from OpenSSH host keys of the types `safix.identity.deriveHostKeyTypes` names when no explicit identity is configured. Keys in either safix store are excluded.";
+  };
+  options.safix.identity.deriveHostKeyTypes = lib.mkOption {
+    type = lib.types.listOf (
+      lib.types.enum [
+        "ed25519"
+        "rsa"
+      ]
+    );
+    default = [
+      "ed25519"
+      "rsa"
+    ];
+    description = "The host key types a derived identity is taken from, in the order they are tried. An ed25519 key is converted to an age identity; an RSA key is not converted, because age and sops decrypt with it directly, and it decrypts only what is wrapped to its `ssh-rsa` line, which must be 2048 bits or more.";
   };
   options.safix.identity.derivedHostKeys = lib.mkOption {
     type = lib.types.listOf lib.types.str;
@@ -149,19 +162,22 @@ in
           || (options.services.openssh ? generateHostKeys && config.services.openssh.generateHostKeys)
         )
       then
-        map (e: e.path) (
-          lib.filter (
-            e:
-            e.type == "ed25519"
-            && !(lib.any (root: lib.hasPrefix root e.path) [
-              cfg.installer.symlinkPath
-              cfg.installer.secretsMountPoint
-            ])
-          ) config.services.openssh.hostKeys
-        )
+        lib.concatMap (
+          type:
+          map (e: e.path) (
+            lib.filter (
+              e:
+              e.type == type
+              && !(lib.any (root: lib.hasPrefix root e.path) [
+                cfg.installer.symlinkPath
+                cfg.installer.secretsMountPoint
+              ])
+            ) config.services.openssh.hostKeys
+          )
+        ) cfg.identity.deriveHostKeyTypes
       else
         [ ];
-    defaultText = lib.literalMD "eligible ed25519 host keys, when no explicit identity was supplied and `services.openssh.enable` or `services.openssh.generateHostKeys` is on";
+    defaultText = lib.literalMD "eligible host keys of the types `safix.identity.deriveHostKeyTypes` names, in that order, when no explicit identity was supplied and `services.openssh.enable` or `services.openssh.generateHostKeys` is on";
     description = "Derived host identity paths shared by the manifest, preflight and mount ordering.";
   };
 

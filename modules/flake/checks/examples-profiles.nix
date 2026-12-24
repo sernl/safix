@@ -429,7 +429,10 @@ in
         ownershipRefused = true;
         identity = {
           derivedHostKeysAreNotEmpty = true;
-          derivedHostKeys = [ "/etc/ssh/ssh_host_ed25519_key" ];
+          derivedHostKeys = [
+            "/etc/ssh/ssh_host_ed25519_key"
+            "/etc/ssh/ssh_host_rsa_key"
+          ];
           preflight = false;
         };
         installerSurface = {

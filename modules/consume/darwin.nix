@@ -137,7 +137,20 @@ in
         identity.deriveHostKeys = lib.mkOption {
           type = lib.types.bool;
           default = true;
-          description = "Derive SSH identities from the ed25519 host keys nix-darwin declares when no explicit identity is configured. nix-darwin generates every declared host key during activation whether or not the SSH daemon is enabled, so no daemon switch is consulted. Keys in safix's own store are excluded.";
+          description = "Derive SSH identities from the host keys nix-darwin declares, of the types `safix.identity.deriveHostKeyTypes` names, when no explicit identity is configured. nix-darwin generates every declared host key during activation whether or not the SSH daemon is enabled, so no daemon switch is consulted. Keys in safix's own store are excluded.";
+        };
+        identity.deriveHostKeyTypes = lib.mkOption {
+          type = lib.types.listOf (
+            lib.types.enum [
+              "ed25519"
+              "rsa"
+            ]
+          );
+          default = [
+            "ed25519"
+            "rsa"
+          ];
+          description = "The host key types a derived identity is taken from, in the order they are tried. An ed25519 key is converted to an age identity; an RSA key is not converted, because age and sops decrypt with it directly, and it decrypts only what is wrapped to its `ssh-rsa` line, which must be 2048 bits or more.";
         };
         identity.derivedHostKeys = lib.mkOption {
           type = lib.types.listOf lib.types.str;
@@ -150,19 +163,22 @@ in
               && cfg.identity.gnupgHome == null
               && cfg.identity.sshKeyPaths == [ ]
             then
-              map (e: e.path) (
-                lib.filter (
-                  e:
-                  e.type == "ed25519"
-                  && !(lib.any (root: lib.hasPrefix root e.path) [
-                    cfg.installer.symlinkPath
-                    cfg.installer.secretsMountPoint
-                  ])
-                ) hostKeys
-              )
+              lib.concatMap (
+                type:
+                map (e: e.path) (
+                  lib.filter (
+                    e:
+                    e.type == type
+                    && !(lib.any (root: lib.hasPrefix root e.path) [
+                      cfg.installer.symlinkPath
+                      cfg.installer.secretsMountPoint
+                    ])
+                  ) hostKeys
+                )
+              ) cfg.identity.deriveHostKeyTypes
             else
               [ ];
-          defaultText = lib.literalMD "eligible ed25519 entries of `services.openssh.hostKeys`, when no explicit identity was supplied";
+          defaultText = lib.literalMD "eligible entries of `services.openssh.hostKeys` of the types `safix.identity.deriveHostKeyTypes` names, in that order, when no explicit identity was supplied";
           description = "Derived host identity paths shared by the manifest and the preflight.";
         };
         removal = lib.mkOption {
