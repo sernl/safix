@@ -507,10 +507,55 @@ pub(crate) const KEYGEN: Grammar = Grammar {
 /// `safix migrate`.
 pub(crate) const MIGRATE: Grammar = Grammar {
     name: "migrate",
-    form: "migrate <plan.json> | migrate --abandon <plan.json>",
+    form: "migrate <plan.json> | migrate --abandon <plan.json> | migrate plan --from <agenix|agenix-rekey|sops-nix> --out <directory> [--rules <file>] [--hosts <file>|--flake <directory>] [--sops-config <file>] [--subjects <file>] [--holder <user>] [--rename <source>=<name>]... [--source-identity <file>]... [--target-identity <file>]...",
     summary: "convert and verify before publishing",
-    forms: &[form(&[], &[Kind::Path]), leading(&[ABANDON], &[Kind::Path])],
+    forms: &[
+        form(&[], &[Kind::Path]),
+        leading(&[ABANDON], &[Kind::Path]),
+        form(
+            &[
+                MIGRATE_FROM,
+                MIGRATE_OUT,
+                MIGRATE_RULES,
+                MIGRATE_HOSTS,
+                MIGRATE_FLAKE,
+                MIGRATE_SOPS_CONFIG,
+                MIGRATE_SUBJECTS,
+                MIGRATE_HOLDER,
+                MIGRATE_RENAME,
+                MIGRATE_SOURCE_IDENTITY,
+                MIGRATE_TARGET_IDENTITY,
+            ],
+            &[Kind::Words(&["plan"])],
+        ),
+    ],
 };
+
+/// `--from <tool>`, the tool `migrate plan` reads.
+pub(crate) const MIGRATE_FROM: Flag = Flag::valued(
+    "--from",
+    Kind::Words(&["agenix", "agenix-rekey", "sops-nix"]),
+);
+/// `--out <directory>`, where `migrate plan` writes.
+pub(crate) const MIGRATE_OUT: Flag = Flag::valued("--out", Kind::Path);
+/// `--rules <file>`, agenix's rules file.
+pub(crate) const MIGRATE_RULES: Flag = Flag::valued("--rules", Kind::Path);
+/// `--hosts <file>`, a Nix file of host configurations.
+pub(crate) const MIGRATE_HOSTS: Flag = Flag::valued("--hosts", Kind::Path);
+/// `--flake <directory>`, a local flake of host configurations.
+pub(crate) const MIGRATE_FLAKE: Flag = Flag::valued("--flake", Kind::Path);
+/// `--sops-config <file>`, sops's `.sops.yaml`.
+pub(crate) const MIGRATE_SOPS_CONFIG: Flag = Flag::valued("--sops-config", Kind::Path);
+/// `--subjects <file>`, the file naming each public key.
+pub(crate) const MIGRATE_SUBJECTS: Flag = Flag::valued("--subjects", Kind::Path);
+/// `--holder <user>`, who holds what several people or nobody can open.
+pub(crate) const MIGRATE_HOLDER: Flag = Flag::valued("--holder", Kind::Free);
+/// `--rename <source>=<name>`, once per renamed source.
+pub(crate) const MIGRATE_RENAME: Flag = Flag::repeated("--rename", Kind::Free);
+/// `--source-identity <file>`, once per identity the sources open with.
+pub(crate) const MIGRATE_SOURCE_IDENTITY: Flag = Flag::repeated("--source-identity", Kind::Path);
+/// `--target-identity <file>`, once per identity the outputs verify with.
+pub(crate) const MIGRATE_TARGET_IDENTITY: Flag = Flag::repeated("--target-identity", Kind::Path);
 
 /// `safix identity`.
 pub(crate) const IDENTITY_VERB: Grammar = Grammar {
