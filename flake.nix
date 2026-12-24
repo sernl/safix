@@ -130,6 +130,7 @@
       imports = [
         ./modules/flake/checks/access-log.nix
         ./modules/flake/checks/bitwarden.nix
+        ./modules/flake/checks/bitwarden-vaultwarden.nix
         ./modules/flake/checks/bridge.nix
         ./modules/flake/checks/bridge-sync.nix
         ./modules/flake/checks/cli.nix
