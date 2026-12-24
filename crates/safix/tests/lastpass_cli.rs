@@ -49,7 +49,12 @@ fn password(fixture: &Fixture, fullname: &str) -> Option<String> {
 }
 
 fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    use std::fmt::Write as _;
+    let mut text = String::new();
+    for byte in bytes {
+        let _ = write!(text, "{byte:02x}");
+    }
+    text
 }
 
 /// No invocation the stub refused as one safix must never make.
@@ -87,9 +92,30 @@ fn each_mode_converges_exactly_as_its_name_says() {
             "notes": "minted by safix",
         }),
     );
-    map(&mut fixture, "pull", "lastpass-to-safix", "pull-me", "safix/pulled", json!({}));
-    map(&mut fixture, "both", "two-way", "both-ways", "safix/both", json!({}));
-    map(&mut fixture, "copy", "backup", "back-me-up", "safix/copied", json!({}));
+    map(
+        &mut fixture,
+        "pull",
+        "lastpass-to-safix",
+        "pull-me",
+        "safix/pulled",
+        json!({}),
+    );
+    map(
+        &mut fixture,
+        "both",
+        "two-way",
+        "both-ways",
+        "safix/both",
+        json!({}),
+    );
+    map(
+        &mut fixture,
+        "copy",
+        "backup",
+        "back-me-up",
+        "safix/copied",
+        json!({}),
+    );
     let extra = fixture.lastpass_env();
     let extra = borrowed(&extra);
 
@@ -111,13 +137,19 @@ fn each_mode_converges_exactly_as_its_name_says() {
     run.says("pull  safix/pulled -> alice.pull-me  lastpass-to-safix  pulled");
     run.says("both  alice.both-ways -> safix/both  two-way  updated");
 
-    assert_eq!(password(&fixture, "safix/pushed").as_deref(), Some("safix-push-me"));
+    assert_eq!(
+        password(&fixture, "safix/pushed").as_deref(),
+        Some("safix-push-me")
+    );
     let pushed = fixture.lastpass_account("safix/pushed").unwrap();
     assert_eq!(pushed["username"], json!("alice@example.com"));
     assert_eq!(pushed["url"], json!("https://grafana.example.invalid"));
     assert_eq!(pushed["note"], json!("minted by safix"));
     assert_eq!(fixture.value(ALICE_FILE, "pull-me"), "vault-pulled");
-    assert_eq!(password(&fixture, "safix/both").as_deref(), Some("safix-both-ways"));
+    assert_eq!(
+        password(&fixture, "safix/both").as_deref(),
+        Some("safix-both-ways")
+    );
     assert_eq!(
         password(&fixture, "safix/copied").as_deref(),
         Some("vault-keeps-this"),
@@ -128,18 +160,36 @@ fn each_mode_converges_exactly_as_its_name_says() {
     // account: a digest under a format tag, never the value.
     let memory = password(&fixture, "safix/both.safix-sync-state")
         .expect("a two-way mapping recorded no agreement");
-    assert!(memory.starts_with("safix-sync-v1 "), "untagged memory: {memory}");
-    assert!(!memory.contains("safix-both-ways"), "the memory holds the value");
-    assert!(fixture.lastpass_account("safix/pushed.safix-sync-state").is_none());
-    assert!(fixture.lastpass_account("safix/copied.safix-sync-state").is_none());
+    assert!(
+        memory.starts_with("safix-sync-v1 "),
+        "untagged memory: {memory}"
+    );
+    assert!(
+        !memory.contains("safix-both-ways"),
+        "the memory holds the value"
+    );
+    assert!(
+        fixture
+            .lastpass_account("safix/pushed.safix-sync-state")
+            .is_none()
+    );
+    assert!(
+        fixture
+            .lastpass_account("safix/copied.safix-sync-state")
+            .is_none()
+    );
 
     // The order is the session check, the refresh, then the reads, and every
     // written account is followed by the `sync` that sends it.
     let argv = fixture.lastpass_recorded("argv");
-    let mut lines = argv.lines();
-    assert!(lines.next().unwrap().starts_with("sync"));
-    assert!(lines.next().unwrap().starts_with("ls --sync=now"));
-    assert!(lines.last().unwrap().starts_with("sync"), "the last write was not sent:\n{argv}");
+    let lines: Vec<&str> = argv.lines().collect();
+    assert!(lines[0].starts_with("sync"));
+    assert!(lines[1].starts_with("ls --sync=now"));
+    let last_of = |verb: &str| lines.iter().rposition(|line| line.starts_with(verb));
+    assert!(
+        last_of("edit").is_some() && last_of("edit") < last_of("sync "),
+        "the last write was not sent:\n{argv}"
+    );
     nothing_deleted(&fixture);
 
     // A second run over converged mappings writes nothing.
@@ -182,10 +232,7 @@ fn no_value_and_no_field_ever_travels_an_argument_vector_or_the_environment() {
         "SAFIX-URL-FIELD",
     ];
     let mut extra = fixture.lastpass_env();
-    extra.push((
-        "SAFIX_LPASS_STUB_FORBIDDEN".to_owned(),
-        carried.join(","),
-    ));
+    extra.push(("SAFIX_LPASS_STUB_FORBIDDEN".to_owned(), carried.join(",")));
     let extra = borrowed(&extra);
     fixture
         .run_env(&["sync", "lastpass"], None, &extra)
@@ -217,7 +264,10 @@ fn no_value_and_no_field_ever_travels_an_argument_vector_or_the_environment() {
     );
     let argv = fixture.lastpass_recorded("argv");
     for word in carried {
-        assert!(!argv.contains(word), "{word} reached an argument vector:\n{argv}");
+        assert!(
+            !argv.contains(word),
+            "{word} reached an argument vector:\n{argv}"
+        );
     }
     let environment = fixture.lastpass_recorded("env");
     assert!(
@@ -233,8 +283,22 @@ fn an_address_naming_several_accounts_or_another_full_name_is_refused() {
     let mut fixture = Fixture::new();
     fixture.seed_output("twice", ALICE_FILE);
     fixture.seed_output("short", ALICE_FILE);
-    map(&mut fixture, "twice", "safix-to-lastpass", "twice", "safix/grafana", json!({}));
-    map(&mut fixture, "short", "lastpass-to-safix", "short", "deck", json!({}));
+    map(
+        &mut fixture,
+        "twice",
+        "safix-to-lastpass",
+        "twice",
+        "safix/grafana",
+        json!({}),
+    );
+    map(
+        &mut fixture,
+        "short",
+        "lastpass-to-safix",
+        "short",
+        "deck",
+        json!({}),
+    );
     for name in ["twice", "short"] {
         fixture
             .run_with(&["set", "alice", name], "safix-value")
@@ -261,7 +325,10 @@ fn an_address_naming_several_accounts_or_another_full_name_is_refused() {
         "an ambiguous address was written"
     );
     assert_eq!(fixture.value(ALICE_FILE, "short"), "safix-value");
-    assert_eq!(password(&fixture, "team/deck").as_deref(), Some("not-this-one"));
+    assert_eq!(
+        password(&fixture, "team/deck").as_deref(),
+        Some("not-this-one")
+    );
     nothing_deleted(&fixture);
 }
 
@@ -269,7 +336,14 @@ fn an_address_naming_several_accounts_or_another_full_name_is_refused() {
 fn a_signed_out_client_is_refused_before_any_side_is_read() {
     let mut fixture = Fixture::new();
     fixture.seed_output("push-me", ALICE_FILE);
-    map(&mut fixture, "push", "safix-to-lastpass", "push-me", "safix/pushed", json!({}));
+    map(
+        &mut fixture,
+        "push",
+        "safix-to-lastpass",
+        "push-me",
+        "safix/pushed",
+        json!({}),
+    );
     fixture
         .run_with(&["set", "alice", "push-me"], "safix-value")
         .expect_success("seeding the safix side");
@@ -299,7 +373,10 @@ fn a_signed_out_client_is_refused_before_any_side_is_read() {
     let mut extra = fixture.lastpass_env();
     extra.retain(|(name, _)| name != "SAFIX_LPASS");
     let nowhere = fixture.work.join("there-is-no-lpass-here");
-    extra.push(("SAFIX_LPASS".to_owned(), nowhere.to_string_lossy().into_owned()));
+    extra.push((
+        "SAFIX_LPASS".to_owned(),
+        nowhere.to_string_lossy().into_owned(),
+    ));
     let absent = borrowed(&extra);
     let refused = fixture
         .run_graphical_env(&["sync", "lastpass"], &absent)
@@ -314,7 +391,14 @@ fn a_signed_out_client_is_refused_before_any_side_is_read() {
 fn two_way_follows_the_side_that_moved_and_refuses_to_guess_without_its_memory() {
     let mut fixture = Fixture::new();
     fixture.seed_output("both-ways", ALICE_FILE);
-    map(&mut fixture, "both", "two-way", "both-ways", "safix/both", json!({}));
+    map(
+        &mut fixture,
+        "both",
+        "two-way",
+        "both-ways",
+        "safix/both",
+        json!({}),
+    );
     let extra = fixture.lastpass_env();
     let extra = borrowed(&extra);
     fixture
@@ -353,7 +437,10 @@ fn two_way_follows_the_side_that_moved_and_refuses_to_guess_without_its_memory()
         .expect_refusal("two differing sides and no memory")
         .says("conflict");
     assert_eq!(fixture.lastpass_recorded("mutations"), before);
-    assert_eq!(password(&fixture, "safix/both").as_deref(), Some("moved-in-the-vault"));
+    assert_eq!(
+        password(&fixture, "safix/both").as_deref(),
+        Some("moved-in-the-vault")
+    );
     assert_eq!(fixture.value(ALICE_FILE, "both-ways"), "moved-in-safix");
     nothing_deleted(&fixture);
 }
@@ -362,13 +449,24 @@ fn two_way_follows_the_side_that_moved_and_refuses_to_guess_without_its_memory()
 fn the_companion_is_never_read_as_a_value_and_nothing_undeclared_is_removed() {
     let mut fixture = Fixture::new();
     fixture.seed_output("pull-me", ALICE_FILE);
-    map(&mut fixture, "pull", "lastpass-to-safix", "pull-me", "safix/pulled", json!({}));
+    map(
+        &mut fixture,
+        "pull",
+        "lastpass-to-safix",
+        "pull-me",
+        "safix/pulled",
+        json!({}),
+    );
     fixture
         .run_with(&["set", "alice", "pull-me"], "safix-keeps-this")
         .expect_success("seeding the safix side");
     // Only the companion of the address exists, plus a stray companion and an
     // account somebody made by hand in the same folder.
-    fixture.lastpass_has("6001", "safix/pulled.safix-sync-state", "safix-sync-v1 0000");
+    fixture.lastpass_has(
+        "6001",
+        "safix/pulled.safix-sync-state",
+        "safix-sync-v1 0000",
+    );
     fixture.lastpass_has("6002", "safix/gone.safix-sync-state", "safix-sync-v1 1111");
     fixture.lastpass_has("6003", "safix/by-hand", "a person's own");
     let extra = fixture.lastpass_env();
@@ -382,7 +480,7 @@ fn the_companion_is_never_read_as_a_value_and_nothing_undeclared_is_removed() {
     refused.says("safix/by-hand is in the store and no mapping declares it.");
     refused.silent_about("safix/pulled.safix-sync-state is");
     assert_eq!(fixture.value(ALICE_FILE, "pull-me"), "safix-keeps-this");
-    assert!(fixture.lastpass_recorded("mutations").is_empty());
+    assert_eq!(fixture.lastpass_recorded("mutations"), "");
     assert_eq!(fixture.lastpass_accounts().len(), 3);
     nothing_deleted(&fixture);
 }
@@ -391,7 +489,14 @@ fn the_companion_is_never_read_as_a_value_and_nothing_undeclared_is_removed() {
 fn audit_compares_without_writing() {
     let mut fixture = Fixture::new();
     fixture.seed_output("push-me", ALICE_FILE);
-    map(&mut fixture, "push", "safix-to-lastpass", "push-me", "safix/pushed", json!({}));
+    map(
+        &mut fixture,
+        "push",
+        "safix-to-lastpass",
+        "push-me",
+        "safix/pushed",
+        json!({}),
+    );
     fixture
         .run_with(&["set", "alice", "push-me"], "safix-value")
         .expect_success("seeding the safix side");
@@ -405,6 +510,35 @@ fn audit_compares_without_writing() {
     run.says("diverged");
     run.silent_about("vault-value");
     run.silent_about("safix-value");
-    assert!(fixture.lastpass_recorded("mutations").is_empty());
-    assert_eq!(password(&fixture, "safix/pushed").as_deref(), Some("vault-value"));
+    assert_eq!(fixture.lastpass_recorded("mutations"), "");
+    assert_eq!(
+        password(&fixture, "safix/pushed").as_deref(),
+        Some("vault-value")
+    );
+}
+
+/// `lpass` puts `http://` before a url that names no scheme, so the stored one
+/// would never equal the declared one; the refusal comes before the password.
+#[test]
+fn a_url_without_a_scheme_is_refused_before_any_field_is_written() {
+    let mut fixture = Fixture::new();
+    fixture.seed_output("push-me", ALICE_FILE);
+    map(
+        &mut fixture,
+        "push",
+        "safix-to-lastpass",
+        "push-me",
+        "safix/pushed",
+        json!({ "url": "grafana.example.invalid" }),
+    );
+    fixture
+        .run_with(&["set", "alice", "push-me"], "SECRET-VALUE")
+        .expect_success("seeding the safix side");
+    let extra = fixture.lastpass_env();
+    let refused = fixture.run_env(&["sync", "lastpass"], None, &borrowed(&extra));
+    let said = refused
+        .expect_refusal("a url lpass would store changed")
+        .shown();
+    assert!(said.contains("names no scheme"), "{said}");
+    assert!(password(&fixture, "safix/pushed").is_none());
 }

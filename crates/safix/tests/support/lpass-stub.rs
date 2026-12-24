@@ -1,4 +1,4 @@
-//! A LastPass command whose behaviour is asserted rather than assumed.
+//! An `lpass` whose behaviour is asserted rather than assumed.
 //!
 //! # How its fidelity was established
 //!
@@ -10,7 +10,8 @@
 //! --non-interactive`, which reads standard input to end of stream, drops one
 //! trailing newline, creates a site account for a name that matches nothing,
 //! dies on a name that matches several, and refuses `--field` on a site
-//! account; `cmd-ls.c` for the one-name-per-line listing when standard output
+//! account; `account_set_url` in `blob.c` for the `http://` a url naming no
+//! scheme is given; `cmd-ls.c` for the one-name-per-line listing when standard output
 //! is not a terminal; `cmd-sync.c` and `cmd.c` for `sync`, which downloads
 //! nothing and dies with `Could not find decryption key` when nobody logged in;
 //! `blob.c` for `--sync=now`, the refresh. `tests/lastpass_mock.rs` drives the
@@ -54,18 +55,23 @@ fn main() -> ! {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     record("argv", &arguments.join(" "));
     let environment: Vec<String> = std::env::vars()
-        .map(|(name, value)| format!("{name}={value}"))
+        .filter(|(name, _)| name != FORBIDDEN)
+        .map(|(name, value)| format!("{name}={value}").replace('\n', " "))
         .collect();
     record("env", &environment.join(" "));
 
     for word in forbidden() {
         if arguments.iter().any(|argument| argument.contains(&word)) {
             record("exit", "value-in-argv");
-            refuse(&format!("the argument vector carries the fixture value '{word}'"));
+            refuse(&format!(
+                "the argument vector carries the fixture value '{word}'"
+            ));
         }
         if environment.iter().any(|variable| variable.contains(&word)) {
             record("exit", "value-in-environment");
-            refuse(&format!("the environment carries the fixture value '{word}'"));
+            refuse(&format!(
+                "the environment carries the fixture value '{word}'"
+            ));
         }
     }
 
@@ -75,8 +81,11 @@ fn main() -> ! {
         ["show", rest @ ..] => show(rest),
         ["edit", rest @ ..] => edit(rest),
         ["ls", rest @ ..] => ls(rest),
-        [verb @ ("rm" | "mv" | "duplicate" | "generate" | "import" | "export" | "login"
-        | "logout" | "passwd" | "add" | "share"), ..] => {
+        [
+            verb @ ("rm" | "mv" | "duplicate" | "generate" | "import" | "export" | "login"
+            | "logout" | "passwd" | "add" | "share"),
+            ..,
+        ] => {
             record("exit", &format!("forbidden-{verb}"));
             refuse(&format!("safix never runs `lpass {verb}`"));
         }
@@ -91,7 +100,9 @@ fn main() -> ! {
 fn sync() -> ! {
     if std::env::var_os(SIGNED_OUT).is_some() {
         record("exit", "signed-out");
-        refuse("Error: Could not find decryption key. Perhaps you need to login with `lpass login`.");
+        refuse(
+            "Error: Could not find decryption key. Perhaps you need to login with `lpass login`.",
+        );
     }
     record("exit", "ok");
     std::process::exit(0);
@@ -113,24 +124,33 @@ fn show(rest: &[&str]) -> ! {
             refuse("Error: Could not find specified account(s).");
         }
         [only] => {
-            let account = &accounts[only.as_str()];
+            let account = accounts.get(only).unwrap_or(&Value::Null);
             let mut object = Map::new();
             for key in ["id", "name", "fullname", "username", "password"] {
-                object.insert(key.to_owned(), account[key].clone());
+                object.insert(key.to_owned(), at(account, key).clone());
             }
             object.insert("last_modified_gmt".to_owned(), json!("1766534400"));
             object.insert("last_touch".to_owned(), json!("0"));
             for key in ["group", "url", "note"] {
-                object.insert(key.to_owned(), account[key].clone());
+                object.insert(key.to_owned(), at(account, key).clone());
             }
-            println!("{}", serde_json::to_string_pretty(&json!([object])).unwrap_or_default());
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&json!([object])).unwrap_or_default()
+            );
             record("exit", "shown");
             std::process::exit(0);
         }
         several => {
             println!("Multiple matches found.");
             for id in several {
-                println!("{} [id: {id}]", accounts[id.as_str()]["fullname"].as_str().unwrap_or(""));
+                println!(
+                    "{} [id: {id}]",
+                    accounts
+                        .get(id)
+                        .and_then(|account| at(account, "fullname").as_str())
+                        .unwrap_or("")
+                );
             }
             record("exit", "several");
             std::process::exit(0);
@@ -147,7 +167,9 @@ fn edit(rest: &[&str]) -> ! {
         refuse("safix edits the local copy it refreshed, through --sync=no alone");
     }
     if rest.iter().any(|word| word.starts_with("--field")) {
-        refuse("Error: Editing fields of entries that are not secure notes is currently not supported.");
+        refuse(
+            "Error: Editing fields of entries that are not secure notes is currently not supported.",
+        );
     }
     let field = if rest.contains(&"--password") || rest.contains(&"-p") {
         "password"
@@ -184,13 +206,13 @@ fn edit(rest: &[&str]) -> ! {
     let found = matching(&accounts, name);
     let id = match found.as_slice() {
         [] => {
-            let id = format!("{}", 1000 + accounts.len());
+            let id = format!("{}", accounts.len().saturating_add(1000));
             let (group, short) = name.rsplit_once('/').unwrap_or(("", name));
             accounts.insert(
                 id.clone(),
                 json!({
                     "id": id, "name": short, "fullname": name, "group": group,
-                    "username": "", "password": "", "url": "", "note": "",
+                    "username": "", "password": "", "url": "http://", "note": "",
                 }),
             );
             record("mutations", &format!("create {name}"));
@@ -201,8 +223,14 @@ fn edit(rest: &[&str]) -> ! {
             "Error: Multiple matches found for '{name}'. You must specify an ID instead of a name."
         )),
     };
-    if let Some(account) = accounts.get_mut(&id) {
-        account[field] = json!(text);
+    if let Some(account) = accounts.get_mut(&id).and_then(Value::as_object_mut) {
+        // `account_set_url` gives a url that names no scheme one.
+        let stored = if field == "url" && !text.contains("://") {
+            json!(format!("http://{text}"))
+        } else {
+            json!(text)
+        };
+        account.insert(field.to_owned(), stored);
     }
     record("mutations", &format!("edit {id} {field}"));
     save(&accounts);
@@ -217,18 +245,20 @@ fn ls(rest: &[&str]) -> ! {
     }
     if rest.contains(&"--sync=now") && std::env::var_os(SYNC_FAILS).is_some() {
         record("exit", "sync-failed");
-        refuse("Error: Unable to fetch blob. Either your session is invalid and you need to login with `lpass login`, you need to synchronize, your blob is empty, or there is something wrong with your internet connection.");
+        refuse(
+            "Error: Unable to fetch blob. Either your session is invalid and you need to login with `lpass login`, you need to synchronize, your blob is empty, or there is something wrong with your internet connection.",
+        );
     }
     let group = rest.iter().rev().find(|word| !word.starts_with('-'));
     let accounts = load();
     let mut names: Vec<&str> = accounts
         .values()
-        .filter_map(|account| account["fullname"].as_str())
+        .filter_map(|account| at(account, "fullname").as_str())
         .filter(|fullname| match group {
             None => true,
-            Some(group) => fullname
-                .strip_prefix(group)
-                .is_some_and(|tail| tail.is_empty() || tail.starts_with('/') || group.ends_with('/')),
+            Some(group) => fullname.strip_prefix(group).is_some_and(|tail| {
+                tail.is_empty() || tail.starts_with('/') || group.ends_with('/')
+            }),
         })
         .collect();
     names.sort_unstable();
@@ -247,7 +277,7 @@ fn matching(accounts: &BTreeMap<String, Value>, name: &str) -> Vec<String> {
     }
     accounts
         .iter()
-        .filter(|(_, account)| account["name"] == json!(name) || account["fullname"] == json!(name))
+        .filter(|(_, account)| at(account, "name") == name || at(account, "fullname") == name)
         .map(|(id, _)| id.clone())
         .collect()
 }
@@ -291,7 +321,12 @@ fn refusing() -> Vec<String> {
 }
 
 fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    use std::fmt::Write as _;
+    let mut text = String::new();
+    for byte in bytes {
+        let _ = write!(text, "{byte:02x}");
+    }
+    text
 }
 
 fn record(file: &str, line: &str) {
@@ -310,4 +345,9 @@ fn record(file: &str, line: &str) {
 fn refuse(message: &str) -> ! {
     eprintln!("{message}");
     std::process::exit(1);
+}
+
+/// A member of an object, or null where it has none.
+fn at<'a>(object: &'a Value, member: &str) -> &'a Value {
+    object.get(member).unwrap_or(&Value::Null)
 }

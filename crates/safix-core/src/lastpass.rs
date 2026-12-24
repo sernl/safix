@@ -1,4 +1,4 @@
-//! The operator's LastPass vault, reached through `lpass`, and the whole of how
+//! The operator's `LastPass` vault, reached through `lpass`, and the whole of how
 //! `sync` and `audit` reach it.
 //!
 //! # The contract, read out of the tool's own source
@@ -78,8 +78,14 @@
 //! A two-way mapping's agreement is the password of `<address>.safix-sync-state`
 //! beside the mapped account, because a site account carries no field safix can
 //! write. What it holds is the line `safix-sync-v1 <sha256 of the agreed
-//! value>`: no value, but a digest that confirms a guess at the value, which is
-//! why it lives in the same vault as the value it is about and nowhere else.
+//! value>`: no value, but a digest that confirms a guess at the value to anyone
+//! who can read the companion. `lpass share limit` can show a member of a shared
+//! folder the companion and not the account, which `docs/guides/lastpass.md`
+//! states with what to do about it. The account's `last_modified_gmt`, which would
+//! give nothing away, cannot replace it: `lpass` writes the word `skipped` for it
+//! on every local save (`blob.c`), so after any change it says nothing about which
+//! side moved.
+//!
 //! The companion is created by the same `edit` that writes any value; when it
 //! is missing, a two-way mapping whose sides differ is a conflict that writes
 //! nothing.
@@ -97,9 +103,7 @@ use std::path::PathBuf;
 use serde::Deserialize;
 use zeroize::Zeroizing;
 
-use crate::endpoint::{
-    Capabilities, Channel, Endpoint, Existing, Reading, Record, ResolvedFields,
-};
+use crate::endpoint::{Capabilities, Channel, Endpoint, Existing, Reading, Record, ResolvedFields};
 use crate::enroll::custody::named;
 use crate::error::{Error, Result};
 use crate::manager::{self, Concealed};
@@ -138,7 +142,7 @@ const UNSAVED_ID: &str = "0";
 /// What this transport carries, per field.
 ///
 /// Every field `lpass edit` has a flag for crosses on standard input; tags do
-/// not exist in a LastPass account. `multiline` because each `edit` reads to end
+/// not exist in a `LastPass` account. `multiline` because each `edit` reads to end
 /// of stream.
 pub const CAPABILITIES: Capabilities = Capabilities {
     username: Channel::Stdin,
@@ -160,7 +164,7 @@ pub fn companion_of(address: &str) -> String {
     format!("{address}{STATE_SUFFIX}")
 }
 
-/// A mapping's LastPass half, as `modules/flake/safix/lastpass.nix` types it.
+/// A mapping's `LastPass` half, as `modules/flake/safix/lastpass.nix` types it.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Side {
@@ -227,7 +231,11 @@ impl<'p> LastPass<'p> {
     pub fn new(addresses: BTreeMap<String, String>, progress: &'p dyn Progress) -> Self {
         let folders = addresses
             .values()
-            .filter_map(|address| address.rsplit_once('/').map(|(folder, _)| folder.to_owned()))
+            .filter_map(|address| {
+                address
+                    .rsplit_once('/')
+                    .map(|(folder, _)| folder.to_owned())
+            })
             .collect();
         Self {
             program: lpass_cli(),
@@ -295,9 +303,7 @@ impl<'p> LastPass<'p> {
             return Err(Error::ManagerItemAmbiguous {
                 store: STORE,
                 address: address.to_owned(),
-                why: String::from(
-                    "lpass reads an address made of digits alone as an account id",
-                ),
+                why: String::from("lpass reads an address made of digits alone as an account id"),
             });
         }
         let arguments = words(&["show", "--sync=no", "--json", "--color=never", address]);
@@ -317,14 +323,13 @@ impl<'p> LastPass<'p> {
                 why: String::from("lpass found several accounts by that name"),
             });
         }
-        let mut accounts: Vec<Account> =
-            serde_json::from_slice(&printed).map_err(|cause| {
-                failed(
-                    address,
-                    &arguments,
-                    format!("its answer did not parse as the documented JSON: {cause}"),
-                )
-            })?;
+        let mut accounts: Vec<Account> = serde_json::from_slice(&printed).map_err(|cause| {
+            failed(
+                address,
+                &arguments,
+                format!("its answer did not parse as the documented JSON: {cause}"),
+            )
+        })?;
         match (accounts.pop(), accounts.is_empty()) {
             (None, _) => Ok(None),
             (Some(account), true) if account.fullname == address => Ok(Some(account)),
@@ -347,18 +352,6 @@ impl<'p> LastPass<'p> {
 
     /// One `edit` of one field, its bytes on standard input.
     fn edit(&self, address: &str, name: &str, flag: &str, bytes: &[u8]) -> Result<()> {
-        // `edit_account` keeps `strlen` of what it read, so a NUL would end the
-        // stored value early.
-        if bytes.contains(&0) {
-            return Err(Error::ManagerChangeRefused {
-                store: STORE,
-                address: address.to_owned(),
-                why: NUL_REFUSED,
-                instead: String::from(
-                    "store a value without a NUL byte, or keep this one out of LastPass",
-                ),
-            });
-        }
         let arguments = words(&[
             "edit",
             "--sync=no",
@@ -371,7 +364,11 @@ impl<'p> LastPass<'p> {
         if finished.status.success() {
             return Ok(());
         }
-        Err(failed(address, &arguments, manager::trimmed(&finished.stderr)))
+        Err(failed(
+            address,
+            &arguments,
+            manager::trimmed(&finished.stderr),
+        ))
     }
 
     /// The value, then each declared field, at one account.
@@ -391,17 +388,25 @@ impl<'p> LastPass<'p> {
             Existing::Absent => address.to_owned(),
         };
         let bytes = manager::terminated(value).map_err(|cause| Error::SecretRead { cause })?;
-        self.edit(address, &name, "--password", &bytes)?;
+        let mut edits = vec![("--password", bytes)];
         for (field, flag) in [
             (record.fields.username.as_ref(), "--username"),
             (record.fields.url.as_ref(), "--url"),
             (record.fields.notes.as_ref(), "--notes"),
         ] {
             if let Some(field) = field {
-                let bytes =
-                    manager::field_terminated(field).map_err(|cause| Error::SecretRead { cause })?;
-                self.edit(address, &name, flag, &bytes)?;
+                let bytes = manager::field_terminated(field)
+                    .map_err(|cause| Error::SecretRead { cause })?;
+                edits.push((flag, bytes));
             }
+        }
+        // All of them before the first is sent, so a refusal leaves the account
+        // as it was.
+        for (flag, bytes) in &edits {
+            keeps(address, flag, bytes)?;
+        }
+        for (flag, bytes) in &edits {
+            self.edit(address, &name, flag, bytes)?;
         }
         Ok(())
     }
@@ -420,7 +425,10 @@ impl<'p> LastPass<'p> {
 
     /// One invocation, with the askpass that answers nothing.
     fn invoke(&self, arguments: &[String], payload: Option<&[u8]>) -> Result<std::process::Output> {
-        log(self.progress, &format!("safix: lpass {}", arguments.join(" ")));
+        log(
+            self.progress,
+            &format!("safix: lpass {}", arguments.join(" ")),
+        );
         manager::run(
             &self.program,
             arguments,
@@ -440,6 +448,34 @@ impl<'p> LastPass<'p> {
 /// Why a value holding a NUL byte is not written.
 const NUL_REFUSED: &str = "lpass edit keeps only the bytes before the first NUL it reads, so \
      what LastPass stored would be shorter than the value";
+
+/// Why a url without a scheme is not sent.
+const SCHEMELESS_REFUSED: &str = "lpass puts http:// in front of a url that names no scheme, so \
+     the url LastPass stored would differ from the declared one on every run";
+
+/// Whether `lpass edit` would store these bytes as they are.
+fn keeps(address: &str, flag: &str, bytes: &[u8]) -> Result<()> {
+    let (why, instead) = if bytes.contains(&0) {
+        // `edit_account` keeps `strlen` of what it read.
+        (
+            NUL_REFUSED,
+            "Store a value without a NUL byte, or keep this one out of LastPass",
+        )
+    } else if flag == "--url" && !bytes.windows(3).any(|run| run == b"://") {
+        (
+            SCHEMELESS_REFUSED,
+            "Declare the url with its scheme, as in https://grafana.example",
+        )
+    } else {
+        return Ok(());
+    };
+    Err(Error::ManagerChangeRefused {
+        store: STORE,
+        address: address.to_owned(),
+        why,
+        instead: instead.to_owned(),
+    })
+}
 
 impl StoreEndpoint for LastPass<'_> {
     fn address_of(&self, mapping: &StoreMapping) -> String {
@@ -516,7 +552,12 @@ impl Endpoint for LastPass<'_> {
     }
 
     /// The memory, as the companion account's password.
-    fn remember(&mut self, address: &str, memory: &Secret, _declared: ResolvedFields) -> Result<()> {
+    fn remember(
+        &mut self,
+        address: &str,
+        memory: &Secret,
+        _declared: ResolvedFields,
+    ) -> Result<()> {
         self.write_memory(address, memory)?;
         self.flush(address)
     }
@@ -529,16 +570,14 @@ impl Endpoint for LastPass<'_> {
     fn list(&self) -> Result<Vec<String>> {
         let mut found = Vec::new();
         for folder in &self.folders {
-            let arguments = words(&[
-                "ls",
-                "--sync=no",
-                "--color=never",
-                "--format=%aN",
-                folder,
-            ]);
+            let arguments = words(&["ls", "--sync=no", "--color=never", "--format=%aN", folder]);
             let finished = self.invoke(&arguments, None)?;
             if !finished.status.success() {
-                return Err(failed(folder, &arguments, manager::trimmed(&finished.stderr)));
+                return Err(failed(
+                    folder,
+                    &arguments,
+                    manager::trimmed(&finished.stderr),
+                ));
             }
             found.extend(
                 String::from_utf8_lossy(&finished.stdout)
@@ -556,7 +595,13 @@ impl Endpoint for LastPass<'_> {
         vec![address.to_owned(), companion_of(address)]
     }
 
-    fn absent(&self, mapping: &str, address: &str, mode: &'static str, existing: Existing) -> Error {
+    fn absent(
+        &self,
+        mapping: &str,
+        address: &str,
+        mode: &'static str,
+        existing: Existing,
+    ) -> Error {
         Error::ManagerItemAbsent {
             store: STORE,
             target: TARGET,
@@ -629,16 +674,26 @@ mod tests {
     #[test]
     fn the_companion_sits_beside_the_account_and_is_recognised_as_one() {
         let store = vault(&["safix/grafana"]);
-        assert_eq!(companion_of("safix/grafana"), "safix/grafana.safix-sync-state");
+        assert_eq!(
+            companion_of("safix/grafana"),
+            "safix/grafana.safix-sync-state"
+        );
         assert!(store.is_companion("safix/other.safix-sync-state"));
         assert!(!store.is_companion("safix/grafana"));
     }
 
     #[test]
-    fn a_nul_byte_is_refused_before_lpass_is_run() {
-        let mut store = vault(&["safix/grafana"]);
-        store.program = PathBuf::from("/nonexistent/lpass-is-never-run");
-        let refused = store.edit("safix/grafana", "safix/grafana", "--password", b"a\0b\n");
-        assert!(matches!(refused, Err(Error::ManagerChangeRefused { .. })));
+    fn what_lpass_would_store_changed_is_refused() {
+        let refused = |flag, bytes: &[u8]| {
+            matches!(
+                keeps("safix/grafana", flag, bytes),
+                Err(Error::ManagerChangeRefused { .. })
+            )
+        };
+        assert!(refused("--password", b"a\0b\n"));
+        assert!(refused("--notes", b"a\0b\n"));
+        assert!(refused("--url", b"grafana.example.invalid\n"));
+        assert!(!refused("--url", b"https://grafana.example.invalid\n"));
+        assert!(!refused("--password", b"grafana.example.invalid\n"));
     }
 }

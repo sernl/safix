@@ -16,7 +16,8 @@ The other password-manager targets converge declared mappings through one engine
 - The value, the username, the url and the notes each cross on the standard input of their own `lpass edit --non-interactive` call; every call sets `LPASS_ASKPASS=false`.
   A value or field holding a NUL byte is refused with `safix::manager_change_refused`, because `lpass` keeps only the bytes before it.
 - An address that matches several accounts, or one account under another full name, is refused with `safix::manager_item_ambiguous`, detected by safix because `lpass show` exits zero when several match.
-- A two-way mapping records its last agreement, a format tag and a SHA-256 digest of the agreed value, as the password of the account `<name>.safix-sync-state` beside the mapped account, because `lpass` refuses custom fields on site accounts.
+- A two-way mapping records its last agreement, a format tag and a SHA-256 digest of the agreed value, as the password of the account `<name>.safix-sync-state` beside the mapped account, because `lpass` refuses custom fields on site accounts and prints no modification time that survives a local change.
+  The guide says whom that digest helps: someone who can read the companion and not the account, which `lpass share limit` can produce.
 - No mode deletes, moves or renames an account.
 - `lastpass` is reserved as a mapping name and accepted as a target word by both report schemas.
 

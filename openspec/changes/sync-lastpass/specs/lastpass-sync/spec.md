@@ -23,12 +23,19 @@ No mode SHALL delete, move or rename an account.
 Every value and every declared field SHALL cross to `lpass` on the standard input of its own `edit --non-interactive` call, followed by one newline, and SHALL NOT appear in an argument vector or an environment variable.
 Every invocation SHALL set `LPASS_ASKPASS=false`.
 
+A value or field `lpass` would store changed, one holding a NUL byte or a url naming no scheme, SHALL be refused with `safix::manager_change_refused` before anything of its account is written.
+
 #### Scenario: A multi-line value with sourced fields
 
 - **WHEN** a two-way mapping declares a username, a url and notes sourced from another entry, and its value spans two lines
 - **THEN** each of them crosses standard input alone with exactly one trailing newline
 - **AND** none of them is in any argument vector or environment the client was given
 - **AND** the account holds the value byte for byte
+
+#### Scenario: A url without a scheme
+
+- **WHEN** a mapping declares the url `grafana.example.invalid` and safix would write its account
+- **THEN** the mapping is refused and the account does not change
 
 ### Requirement: An address names exactly one account
 

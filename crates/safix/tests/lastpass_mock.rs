@@ -9,6 +9,8 @@
 //! network and no account, so `checks.safix-lastpass-mock` builds it from the
 //! source nixpkgs packages and runs this file against it.
 //!
+//! The last test points safix itself at that client.
+//!
 //! Each test logs in to its own `LPASS_HOME` with `--plaintext-key` and
 //! `LPASS_AGENT_DISABLE=1`, so no agent process outlives it, and every
 //! invocation names that home: the operator's own configuration is never read.
@@ -25,10 +27,14 @@
     clippy::indexing_slicing
 )]
 
+mod harness;
+
 use std::io::Write as _;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+
+use harness::{ALICE_FILE, Fixture};
 
 /// One logged-in client in a home of its own, removed when dropped.
 struct Client {
@@ -48,10 +54,8 @@ impl Client {
             eprintln!("{test}: skipped, SAFIX_TEST_LPASS_MOCK names no lpass-test");
             return None;
         };
-        let home = std::env::temp_dir().join(format!(
-            "safix-lpass-mock-{}-{test}",
-            std::process::id()
-        ));
+        let home =
+            std::env::temp_dir().join(format!("safix-lpass-mock-{}-{test}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
         std::fs::create_dir_all(&home).unwrap();
         let askpass = home.join("askpass");
@@ -75,7 +79,11 @@ impl Client {
         assert!(login.status.success(), "login failed: {}", said(&login));
         // The refresh a run starts with, which downloads the vault.
         let refreshed = client.run(&["ls", "--sync=now", "--color=never", "--format=%aN"], None);
-        assert!(refreshed.status.success(), "refresh failed: {}", said(&refreshed));
+        assert!(
+            refreshed.status.success(),
+            "refresh failed: {}",
+            said(&refreshed)
+        );
         Some(client)
     }
 
@@ -115,21 +123,30 @@ impl Client {
 
     fn edit(&self, flag: &str, name: &str, input: &[u8]) -> Output {
         self.run(
-            &["edit", "--sync=no", "--non-interactive", "--color=never", flag, name],
+            &[
+                "edit",
+                "--sync=no",
+                "--non-interactive",
+                "--color=never",
+                flag,
+                name,
+            ],
             Some(input),
         )
     }
 
     fn show(&self, name: &str) -> Output {
-        self.run(&["show", "--sync=no", "--json", "--color=never", name], None)
+        self.run(
+            &["show", "--sync=no", "--json", "--color=never", name],
+            None,
+        )
     }
 
     /// The one account `show --json` prints for a name.
     fn account(&self, name: &str) -> serde_json::Value {
         let shown = self.show(name);
         assert!(shown.status.success(), "show {name}: {}", said(&shown));
-        let mut accounts: Vec<serde_json::Value> =
-            serde_json::from_slice(&shown.stdout).unwrap();
+        let mut accounts: Vec<serde_json::Value> = serde_json::from_slice(&shown.stdout).unwrap();
         assert_eq!(accounts.len(), 1);
         accounts.pop().unwrap()
     }
@@ -163,13 +180,28 @@ fn edit_reads_to_the_end_of_input_and_drops_exactly_one_newline() {
 
     // A field edit on the account the first edit created finds it by its full
     // name and changes that field alone.
-    for (flag, key) in [("--username", "username"), ("--url", "url"), ("--notes", "note")] {
+    for (flag, key) in [
+        ("--username", "username"),
+        ("--url", "url"),
+        ("--notes", "note"),
+    ] {
         let edited = client.edit(flag, "safix/grafana", format!("{key}-value\n").as_bytes());
         assert!(edited.status.success(), "{flag}: {}", said(&edited));
     }
     let account = client.account("safix/grafana");
     assert_eq!(account["username"], "username-value");
-    assert_eq!(account["url"], "url-value");
+    // A url that names no scheme is given one.
+    assert_eq!(account["url"], "http://url-value");
+    let edited = client.edit(
+        "--url",
+        "safix/grafana",
+        b"https://grafana.example.invalid\n",
+    );
+    assert!(edited.status.success(), "{}", said(&edited));
+    assert_eq!(
+        client.account("safix/grafana")["url"],
+        "https://grafana.example.invalid"
+    );
     assert_eq!(account["note"], "note-value");
     assert_eq!(account["password"], "first\nsecond\n");
 }
@@ -215,8 +247,9 @@ fn field_edits_are_refused_on_a_site_account() {
     let refused = client.edit("--field=safix-sync-state", "safix/grafana", b"memory\n");
     assert!(!refused.status.success());
     assert!(
-        String::from_utf8_lossy(&refused.stderr)
-            .contains("Editing fields of entries that are not secure notes is currently not supported"),
+        String::from_utf8_lossy(&refused.stderr).contains(
+            "Editing fields of entries that are not secure notes is currently not supported"
+        ),
         "{}",
         said(&refused)
     );
@@ -227,11 +260,18 @@ fn ls_prints_one_full_name_per_line_under_a_folder() {
     let Some(client) = Client::logged_in("ls") else {
         return;
     };
-    for name in ["safix/grafana", "safix/grafana.safix-sync-state", "other/deck"] {
+    for name in [
+        "safix/grafana",
+        "safix/grafana.safix-sync-state",
+        "other/deck",
+    ] {
         let created = client.edit("--password", name, b"value\n");
         assert!(created.status.success(), "{}", said(&created));
     }
-    let listed = client.run(&["ls", "--sync=no", "--color=never", "--format=%aN", "safix"], None);
+    let listed = client.run(
+        &["ls", "--sync=no", "--color=never", "--format=%aN", "safix"],
+        None,
+    );
     assert!(listed.status.success(), "{}", said(&listed));
     let mut lines: Vec<String> = String::from_utf8_lossy(&listed.stdout)
         .lines()
@@ -263,8 +303,78 @@ fn sync_sends_without_downloading_and_judges_a_plaintext_key_logged_in() {
     let locked = client.run(&["sync", "--color=never"], None);
     assert!(!locked.status.success());
     assert!(
-        String::from_utf8_lossy(&locked.stderr).contains("Unable to retrieve password from askpass"),
+        String::from_utf8_lossy(&locked.stderr)
+            .contains("Unable to retrieve password from askpass"),
         "{}",
         said(&locked)
+    );
+}
+
+/// Why the two-way memory is a digest rather than a stamp of the account:
+/// `lpass` saves its local copy without the modification time, so after any
+/// local change the time it prints is the word `skipped` for every account.
+#[test]
+fn the_modification_time_does_not_survive_a_local_change() {
+    let Some(client) = Client::logged_in("stamp") else {
+        return;
+    };
+    let created = client.edit("--password", "safix/grafana", b"first\n");
+    assert!(created.status.success(), "{}", said(&created));
+    let first = client.account("safix/grafana")["last_modified_gmt"].clone();
+    let changed = client.edit("--password", "safix/grafana", b"second\n");
+    assert!(changed.status.success(), "{}", said(&changed));
+    let second = client.account("safix/grafana");
+    assert_eq!(second["password"], "second");
+    assert_eq!(second["last_modified_gmt"], first);
+    assert_eq!(first, "skipped");
+}
+
+/// safix itself, pointed at the real client: a two-way mapping creates the
+/// account and its companion with the declared fields, and an audit of what
+/// that left agrees.
+#[test]
+fn safix_writes_and_reads_back_through_the_real_client() {
+    let Some(client) = Client::logged_in("safix") else {
+        return;
+    };
+    let mut fixture = Fixture::new();
+    fixture.seed_output("both-ways", ALICE_FILE);
+    fixture.seed_store_mapping(
+        "lastpass",
+        "both",
+        "two-way",
+        ("alice", "both-ways"),
+        serde_json::json!({ "name": "safix/both" }),
+        serde_json::json!({ "username": "alice@example.com", "notes": "line one\nline two" }),
+    );
+    fixture
+        .run_with(&["set", "alice", "both-ways"], "first line\nsecond line")
+        .expect_success("seeding the safix side");
+
+    // The guard admits a program inside the fixture's scratch directory; this
+    // one is the client whose HTTP layer is its own mock server.
+    let program = fixture.work.join("lpass");
+    std::os::unix::fs::symlink(&client.program, &program).unwrap();
+    let extra = [
+        ("SAFIX_LPASS", program.to_str().unwrap()),
+        ("LPASS_HOME", client.home.to_str().unwrap()),
+        ("LPASS_AGENT_DISABLE", "1"),
+    ];
+    fixture
+        .run_env(&["sync", "lastpass"], None, &extra)
+        .expect_success("a push through the real client")
+        .says("both  alice.both-ways -> safix/both  two-way  updated");
+
+    let account = client.account("safix/both");
+    let held = fixture.value(ALICE_FILE, "both-ways");
+    assert_eq!(account["password"], held.as_str());
+    assert_eq!(account["username"], "alice@example.com");
+    assert_eq!(account["note"], "line one\nline two");
+    let memory = client.account("safix/both.safix-sync-state");
+    assert!(
+        memory["password"]
+            .as_str()
+            .is_some_and(|line| line.starts_with("safix-sync-v1 ")),
+        "the companion holds no agreement"
     );
 }
