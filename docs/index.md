@@ -45,6 +45,9 @@ Each is a complete tree under [`examples/`](../examples/README.md) that this rep
 - [Identity backup](guides/identity-backup.md): minting, backing up and restoring an identity, and the independence rule.
 - [Vaults](guides/vault.md): opaque names, the two roots and the commit order.
 - [Syncing to password managers](guides/syncing-password-managers.md): clan, KeePassXC, pass, Bitwarden and 1Password, one section per target.
+- [Syncing with LastPass](guides/lastpass.md): both directions through `lpass`, and what the two-way companion account gives away.
+- [Syncing with Proton Pass](guides/proton-pass.md): pulling an item and creating an absent one, never changing one that exists.
+- [Reading from Dashlane](guides/dashlane.md), [from Bitwarden Secrets Manager](guides/bitwarden-secrets-manager.md), [from Passbolt](guides/passbolt.md) and [from Keeper](guides/keeper.md): pulls into safix alone, because none of their clients can write a value privately.
 - [flake-parts](guides/flake-parts.md): the flake module in a dendritic flake, built file by file from the worked example.
 
 ## Concepts

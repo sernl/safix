@@ -146,6 +146,8 @@ Each variable below names the executable to run instead of the one `PATH` finds.
 | `SAFIX_PROTON_PASS` | `pass-cli`, the Proton Pass client |
 | `SAFIX_DCLI` | `dcli`, the Dashlane client |
 | `SAFIX_BWS` | `bws`, the Bitwarden Secrets Manager client |
+| `SAFIX_PASSBOLT` | `passbolt`, the `go-passbolt-cli` client |
+| `SAFIX_KEEPER` | `keeper`, Keeper Commander |
 | `SAFIX_YKMAN` | `ykman` |
 | `SAFIX_SSH` | `ssh` |
 | `SAFIX_SSH_KEYGEN` | `ssh-keygen` |
@@ -386,6 +388,14 @@ Set for `pass-cli` children to `safix sync protonpass` when the operator's envir
 #### `BWS_ACCESS_TOKEN`
 
 Not set and not read: safix checks only that it is set and non-empty before running `bws`, which inherits it, and never passes `--access-token`.
+
+#### `SERVERADDRESS`, `USERPRIVATEKEY` and `USERPASSWORD`
+
+Not set and not read: `passbolt` children inherit them, and `go-passbolt-cli` reads each of its settings from a variable of the setting's name in capitals before its configuration file.
+
+#### `KEEPER_CONFIG_FILE`
+
+Not set and not read: `keeper` children inherit it, and run from `/`, so a relative path in it names no file of yours.
 
 #### `SAFIX_X509_SAN`, `SAFIX_X509_CN`, `SAFIX_X509_USAGES` and `SAFIX_X509_DAYS`
 

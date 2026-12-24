@@ -137,7 +137,7 @@ A two-way mapping keeps its last agreement, a format tag and a digest of the agr
 Lingering accounts are listed from the folders the declared addresses live in, and a companion whose mapping is gone is reported as safix's own record.
 `SAFIX_LPASS` names the `lpass` to run.
 
-Its refusals are `safix::manager_signed_out`, `safix::manager_refresh_failed`, `safix::manager_unavailable`, `safix::manager_item_ambiguous`, `safix::manager_item_absent`, `safix::manager_change_refused` for a value holding a NUL byte, and `safix::manager_command_failed`; see [Refusal codes](../refusals.md) and [Syncing with LastPass](../../guides/lastpass.md).
+Its refusals are `safix::manager_signed_out`, `safix::manager_refresh_failed`, `safix::manager_unavailable`, `safix::manager_item_ambiguous`, `safix::manager_item_absent`, `safix::manager_change_refused` for a value holding a NUL byte or a `url` without a scheme, and `safix::manager_command_failed`; see [Refusal codes](../refusals.md) and [Syncing with LastPass](../../guides/lastpass.md).
 
 ## The protonpass target
 
@@ -162,3 +162,40 @@ A mapping under `flake.safix.dashlane.mappings` names a credential by its exact 
 Before any side is read, `dcli status` must say `Logged in: Yes` and `Locked: No` and `dcli sync` must succeed; safix never logs in.
 No lingering credentials are reported, since a credential is in no folder a mapping could name.
 `SAFIX_DCLI` names the `dcli` to run; see [Syncing with Dashlane](../../guides/dashlane.md).
+
+## The bws target
+
+```text
+safix audit bws [<mapping>...] [--json]
+safix sync bws [<mapping>...] [--json]
+```
+
+A mapping under `flake.safix.bws.mappings` names a Bitwarden Secrets Manager secret by `project`, a UUID, and `key`, and declares `bws-to-safix`, the one mode: `bws` writes a secret only with its value in an argument vector, so `safix-to-bws`, `two-way` and `backup` are refused at evaluation and, should one reach a run, with `safix::manager_mode_refused` before anything is read.
+`BWS_ACCESS_TOKEN` must be set, and `bws` must accept it for the first mapped project, before any side is read.
+Each project is listed once with `bws secret list <project> --output json`; a key two of its secrets share is refused with `safix::manager_item_ambiguous`, and a secret no mapping declares is reported.
+`SAFIX_BWS` names the `bws` to run; see [Reading from Bitwarden Secrets Manager](../../guides/bitwarden-secrets-manager.md).
+
+## The passbolt target
+
+```text
+safix audit passbolt [<mapping>...] [--json]
+safix sync passbolt [<mapping>...] [--json]
+```
+
+A mapping under `flake.safix.passbolt.mappings` names a resource by its UUID, `id`, and declares `passbolt-to-safix`, the one mode: `go-passbolt-cli` writes a password only as `--password <value>`, so `safix-to-passbolt`, `two-way` and `backup` are refused at evaluation and, should one reach a run, with `safix::manager_mode_refused` before anything is read.
+Each resource is read with `passbolt get resource --id <id> --json`, standard input closed; the client logs in on every call from its own configuration, and the first call is the login check, before any side is read.
+No lingering resources are reported.
+`SAFIX_PASSBOLT` names the `passbolt` to run; see [Reading from Passbolt](../../guides/passbolt.md).
+
+## The keeper target
+
+```text
+safix audit keeper [<mapping>...] [--json]
+safix sync keeper [<mapping>...] [--json]
+```
+
+A mapping under `flake.safix.keeper.mappings` names a record by its `uid` and declares `keeper-to-safix`, the one mode: Keeper Commander has no private way to write a password, so `safix-to-keeper`, `two-way` and `backup` are refused at evaluation and, should one reach a run, with `safix::manager_mode_refused` before anything is read.
+Each record is read with `keeper --skip-scan get --format json --legacy -- <uid>`, standard input closed and the working directory `/`; the first call is the login check, before any side is read.
+An object that is not the record with that UID is refused with `safix::manager_item_ambiguous`, and a password Commander masks because the vault withholds it with `safix::manager_command_failed`.
+No lingering records are reported.
+`SAFIX_KEEPER` names the `keeper` to run; see [Reading from Keeper](../../guides/keeper.md).
