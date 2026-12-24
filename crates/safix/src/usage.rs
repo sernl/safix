@@ -1135,6 +1135,10 @@ an X25519 one. Every reader needs sops 3.12.0 or later, or age 1.3.0 or later.
 pub const MIGRATE: &str = "\
 safix migrate <plan.json>
 safix migrate --abandon <plan.json>
+safix migrate plan --from <agenix|agenix-rekey|sops-nix> --out <directory>
+    [--rules <file>] [--hosts <file>|--flake <directory>] [--sops-config <file>]
+    [--subjects <file>] [--holder <user>] [--rename <source>=<name>]...
+    [--source-identity <file>]... [--target-identity <file>]...
 
 Execute a version-1 migration plan. Paths are relative to the plan's directory.
 Each entry names source and destination {path, format, key}, public recipients,
@@ -1142,10 +1146,10 @@ and deployment metadata. Supported formats: yaml, json, dotenv, ini, binary,
 and age. An empty key selects the whole document.
 
 The plan names sourceIdentities, targetIdentities, receipt, deploymentOutput,
-and deploymentTarget (safix, sops-nix or agenix). Identities are explicit:
-ageKeyFile, ageSshKeyPaths and gnupgHome. Ambient keys cannot satisfy target
-verification. Every candidate must decrypt byte-identically before any output
-is published. Existing outputs are refused. Sources are always retained.
+and deploymentTarget (declared, safix, sops-nix or agenix). Identities are
+explicit: ageKeyFile, ageSshKeyPaths and gnupgHome. Ambient keys cannot satisfy
+target verification. Every candidate must decrypt byte-identically before any
+output is published. Existing outputs are refused. Sources are always retained.
 Unsupported target deployment semantics are refused rather than dropped.
 Templates use <safix:secret-name> references. Agenix cannot retain templates or
 service hooks. An early-user entry is published as an ordinary agenix entry,
@@ -1176,6 +1180,28 @@ matches. Sources are retained on every path, abandonment included.
 
 An interrupting signal between steps rolls the run back the way any other
 recoverable error does and exits with the signal's own status.
+
+\u{2500}\u{2500} declared entries \u{2500}\u{2500}
+With deploymentTarget declared, each entry's destination is {user}: the value
+lands in the entry that user holds under that name, as the workspace declares
+it, and recipients must equal the entry's declared audience. Every value is
+decrypted, written, and read back through the target identities, then all of
+them are committed in one commit; any failure puts every file back. No journal
+is written and there is nothing to abandon. An entry already holding the same
+value is reported and left; one holding a different value is refused.
+
+A passphrase-protected ageKeyFile is opened once by age, which asks on the
+terminal; the unlocked identity is held in memory-backed staging for the run.
+
+\u{2500}\u{2500} generating a plan \u{2500}\u{2500}
+migrate plan reads agenix's rules file and the hosts' age.secrets, the
+hosts' age.rekey and age.secrets, or the hosts' sops.secrets and the files
+they name, and writes plan.json, declarations.nix, and declarations.toml when
+every audience is people alone, into an existing directory. It replaces no
+file. Every public key must be named by the subjects file or be a host's own
+key; one named twice becomes one subject, one named by nothing is refused.
+The rules file is evaluated with restrict-eval under its repository; a hosts
+file with nix's defaults; a flake in pure flake mode. Nothing is decrypted.
 ";
 
 /// `safix identity -h`.
@@ -1730,6 +1756,8 @@ safix \u{2014} secrets by declaration name, with explicit migration and key cust
                  <target> is clan, keepassxc, pass, bitwarden or 1password
   safix keygen   [--kind age [--hybrid]|pgp] [...]  create a protected local identity
   safix migrate [--abandon] <plan.json>            convert and verify before publishing
+  safix migrate plan --from <tool> --out <dir> [...]
+                                                    write a plan from another tool
   safix identity backup|restore [...]              verified independent recovery
   safix adduser  <name> <recipient> [...]           declare a person who holds none
   safix enroll   [<user>] [--serial <n>] [...]      a hardware key, proven

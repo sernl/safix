@@ -186,12 +186,10 @@ fn aws_without_its_variables_is_refused() {
 #[test]
 #[cfg(target_os = "linux")]
 fn a_terminal_on_standard_output_is_refused_before_decrypting() {
-    use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
+    use rustix::pty::ptsname;
 
     let fixture = tools();
-    let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap();
-    grantpt(&master).unwrap();
-    unlockpt(&master).unwrap();
+    let master = harness::terminal_master();
     let name = ptsname(&master, Vec::new()).unwrap();
     let terminal = std::fs::OpenOptions::new()
         .write(true)
@@ -385,21 +383,34 @@ fn registry_stand_in() -> (u16, std::thread::JoinHandle<Option<String>>) {
                 request.extend_from_slice(buffer.get(..read).unwrap());
             }
             let text = String::from_utf8_lossy(&request).into_owned();
-            let path = text.split_whitespace().nth(1).unwrap_or_default().to_owned();
+            let path = text
+                .split_whitespace()
+                .nth(1)
+                .unwrap_or_default()
+                .to_owned();
             let body = if path == "/quit" {
                 break;
             } else if path == "/config.json" {
-                format!("{{\"dl\":\"http://127.0.0.1:{port}/dl\",\"api\":\"http://127.0.0.1:{port}\"}}")
+                format!(
+                    "{{\"dl\":\"http://127.0.0.1:{port}/dl\",\"api\":\"http://127.0.0.1:{port}\"}}"
+                )
             } else if path.ends_with("/owners") {
                 authorization = text
                     .lines()
-                    .find_map(|line| line.strip_prefix("authorization: ").or_else(|| line.strip_prefix("Authorization: ")))
+                    .find_map(|line| {
+                        line.strip_prefix("authorization: ")
+                            .or_else(|| line.strip_prefix("Authorization: "))
+                    })
                     .map(str::to_owned);
                 "{\"users\":[{\"id\":1,\"login\":\"alice-owner\",\"name\":null}]}".to_owned()
             } else {
                 String::new()
             };
-            let status = if body.is_empty() { "404 Not Found" } else { "200 OK" };
+            let status = if body.is_empty() {
+                "404 Not Found"
+            } else {
+                "200 OK"
+            };
             write!(
                 stream,
                 "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -420,7 +431,11 @@ fn registry_stand_in() -> (u16, std::thread::JoinHandle<Option<String>>) {
 #[test]
 fn cargo_itself_gets_a_registry_token_from_safix() {
     let fixture = declared("CARGO_REGISTRIES_LOCAL_TOKEN = {}");
-    set(&fixture, "cargo_registries_local_token", "cargo-local-token-4");
+    set(
+        &fixture,
+        "cargo_registries_local_token",
+        "cargo-local-token-4",
+    );
     let (port, serving) = registry_stand_in();
     let cargo_home = fixture.scratch_dir("cargo-home");
     std::fs::write(
@@ -458,7 +473,10 @@ fn cargo_itself_gets_a_registry_token_from_safix() {
     let authorization = serving.join().unwrap();
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{stderr}");
-    assert!(String::from_utf8_lossy(&output.stdout).contains("alice-owner"), "{stderr}");
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("alice-owner"),
+        "{stderr}"
+    );
     assert_eq!(authorization.as_deref(), Some("cargo-local-token-4"));
     let last = records(&fixture).pop().unwrap();
     assert_eq!(last["command"], "cargo");

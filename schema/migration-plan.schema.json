@@ -2,19 +2,28 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://safix.invalid/schema/migration-plan.schema.json",
   "title": "safix migration plan",
-  "description": "The plan `safix migrate` executes. Every object forbids unknown fields; relative paths resolve against the plan file's directory. The rules beyond shape (recipient shapes, name collisions, per-target refusals) are the command's and are documented in docs/reference/migration-plan.md.",
+  "description": "The plan `safix migrate` executes and `safix migrate plan` writes. Every object forbids unknown fields; relative paths resolve against the plan file's directory. With deploymentTarget declared, each entry's destination names the user whose declared entry receives the value, and the plan carries no deploymentOutput, deployment or templates; every other target names a destination file, a deployment per entry and a deploymentOutput. The rules beyond shape (recipient shapes, name collisions, per-target refusals) are the command's and are documented in docs/reference/migration-plan.md.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["version", "entries", "receipt", "deploymentOutput", "deploymentTarget"],
+  "required": ["version", "entries", "receipt", "deploymentTarget"],
   "properties": {
     "version": { "const": 1 },
     "sourceIdentities": { "$ref": "#/$defs/identities" },
     "targetIdentities": { "$ref": "#/$defs/identities" },
-    "entries": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/entry" } },
+    "entries": { "type": "array", "minItems": 1 },
     "templates": { "type": "array", "items": { "$ref": "#/$defs/template" } },
     "receipt": { "type": "string" },
     "deploymentOutput": { "type": "string" },
-    "deploymentTarget": { "enum": ["safix", "sops-nix", "agenix"] }
+    "deploymentTarget": { "enum": ["declared", "safix", "sops-nix", "agenix"] }
+  },
+  "if": { "properties": { "deploymentTarget": { "const": "declared" } } },
+  "then": {
+    "properties": { "entries": { "items": { "$ref": "#/$defs/declaredEntry" } } },
+    "not": { "anyOf": [{ "required": ["deploymentOutput"] }, { "required": ["templates"] }] }
+  },
+  "else": {
+    "required": ["deploymentOutput"],
+    "properties": { "entries": { "items": { "$ref": "#/$defs/entry" } } }
   },
   "$defs": {
     "identities": {
@@ -61,6 +70,22 @@
         "destination": { "$ref": "#/$defs/document" },
         "recipients": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "type": "string" } },
         "deployment": { "$ref": "#/$defs/deployment" }
+      }
+    },
+    "declaredEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "source", "destination", "recipients"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "source": { "$ref": "#/$defs/document" },
+        "destination": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["user"],
+          "properties": { "user": { "type": "string", "minLength": 1 } }
+        },
+        "recipients": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "type": "string" } }
       }
     },
     "template": {

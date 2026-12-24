@@ -1451,8 +1451,14 @@ fn keygen_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
 fn migrate_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     const FORM: &str = grammar::MIGRATE.form;
     let status = match arguments {
+        [word, rest @ ..] if word == "plan" => migrate_plan(rest)?,
         [plan] if plan != grammar::ABANDON.spelling => {
-            safix_core::migrate::run(std::path::Path::new(plan), &Terminal)?
+            safix_core::migrate::run(std::path::Path::new(plan), &Terminal, &|| {
+                Ok(
+                    Workspace::discover_with(NIX.get().cloned().unwrap_or_default())?
+                        .with_profile(PROFILE.get().cloned().flatten()),
+                )
+            })?
         }
         [flag, plan] if flag == grammar::ABANDON.spelling => {
             safix_core::migrate::abandon(std::path::Path::new(plan), &Terminal)?
@@ -1460,6 +1466,104 @@ fn migrate_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
         _ => return Err(Refusal::Usage { form: FORM }),
     };
     Ok(abort::exit_code(status))
+}
+
+/// `safix migrate plan`: read another tool's configuration and write a plan.
+fn migrate_plan(arguments: &[String]) -> Result<i32, Refusal> {
+    use safix_core::migrate::generate::{Hosts, Request, Tool};
+    const FORM: &str = grammar::MIGRATE.form;
+    let refused = |reason: String| Refusal::from(safix_core::Error::MigrationRefused { reason });
+    let mut tool = None;
+    let mut out = None;
+    let mut rules = None;
+    let mut hosts = None;
+    let mut sops_config = None;
+    let mut subjects = None;
+    let mut holder = None;
+    let mut renames = Vec::new();
+    let mut source_identities = Vec::new();
+    let mut target_identities = Vec::new();
+    let mut words = arguments.iter();
+    while let Some(flag) = words.next() {
+        let value = words.next().ok_or(Refusal::Usage { form: FORM })?;
+        let once = |slot: &mut Option<std::path::PathBuf>| {
+            if slot.replace(std::path::PathBuf::from(value)).is_some() {
+                return Err(Refusal::Usage { form: FORM });
+            }
+            Ok(())
+        };
+        match flag.as_str() {
+            word if word == grammar::MIGRATE_FROM.spelling => {
+                let named = Tool::named(value).ok_or_else(|| {
+                    refused(format!(
+                        "--from takes {}, not {value}",
+                        Tool::NAMES.join(", ")
+                    ))
+                })?;
+                if tool.replace(named).is_some() {
+                    return Err(Refusal::Usage { form: FORM });
+                }
+            }
+            word if word == grammar::MIGRATE_OUT.spelling => once(&mut out)?,
+            word if word == grammar::MIGRATE_RULES.spelling => once(&mut rules)?,
+            word if word == grammar::MIGRATE_SOPS_CONFIG.spelling => once(&mut sops_config)?,
+            word if word == grammar::MIGRATE_SUBJECTS.spelling => once(&mut subjects)?,
+            word if word == grammar::MIGRATE_HOSTS.spelling
+                || word == grammar::MIGRATE_FLAKE.spelling =>
+            {
+                let path = std::path::PathBuf::from(value);
+                let given = if word == grammar::MIGRATE_HOSTS.spelling {
+                    Hosts::File(path)
+                } else {
+                    Hosts::Flake(path)
+                };
+                if hosts.replace(given).is_some() {
+                    return Err(refused(
+                        "host configurations come from one --hosts file or one --flake, not several"
+                            .to_owned(),
+                    ));
+                }
+            }
+            word if word == grammar::MIGRATE_HOLDER.spelling => {
+                if holder.replace(value.clone()).is_some() {
+                    return Err(Refusal::Usage { form: FORM });
+                }
+            }
+            word if word == grammar::MIGRATE_RENAME.spelling => {
+                let (source, name) = value.rsplit_once('=').ok_or_else(|| {
+                    refused(format!("--rename takes <source>=<name>, not {value}"))
+                })?;
+                renames.push((source.to_owned(), name.to_owned()));
+            }
+            word if word == grammar::MIGRATE_SOURCE_IDENTITY.spelling => {
+                source_identities.push(std::path::PathBuf::from(value));
+            }
+            word if word == grammar::MIGRATE_TARGET_IDENTITY.spelling => {
+                target_identities.push(std::path::PathBuf::from(value));
+            }
+            _ => return Err(Refusal::Usage { form: FORM }),
+        }
+    }
+    let (Some(tool), Some(out)) = (tool, out) else {
+        return Err(Refusal::Usage { form: FORM });
+    };
+    let request = Request {
+        tool,
+        rules,
+        sops_config,
+        hosts,
+        subjects,
+        holder,
+        renames,
+        source_identities,
+        target_identities,
+        out,
+    };
+    Ok(safix_core::migrate::generate::run(
+        &request,
+        &NIX.get().cloned().unwrap_or_default(),
+        &Terminal,
+    )?)
 }
 
 fn identity_command(arguments: &[String]) -> Result<ExitCode, Refusal> {

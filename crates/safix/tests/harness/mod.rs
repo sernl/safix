@@ -846,10 +846,27 @@ impl Fixture {
     ///
     /// Widened, it is the other half of the same fact: the file does not move, so
     /// the convergence is a re-wrap of the file that is there.
+    ///
+    /// The format is the one the placements already seeded into the file declare,
+    /// because `resolve.nix` takes both from the one entry: an audience that said
+    /// nothing here would read as YAML over a raw age file, which no evaluation
+    /// produces.
     pub fn set_audience(&mut self, file: &str, audience: &[&str], keys: &[&str]) {
+        let format = self
+            .placements
+            .as_object()
+            .into_iter()
+            .flat_map(serde_json::Map::values)
+            .filter_map(Value::as_object)
+            .flat_map(serde_json::Map::values)
+            .find(|placement| placement["file"] == json!(file))
+            .and_then(|placement| placement["format"].as_str())
+            .unwrap_or("yaml")
+            .to_owned();
         self.audiences[file] = json!({
             "audience": audience,
             "dir": Path::new(file).parent().unwrap().to_str().unwrap(),
+            "format": format,
             "recipients": keys,
         });
         self.write_fixtures();
@@ -2402,16 +2419,14 @@ impl Fixture {
         extra: &[(&str, &str)],
         session: Session,
     ) -> Run {
-        use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
+        use rustix::pty::ptsname;
 
         refuse_a_real_card(arguments, extra);
         refuse_a_real_database(self, arguments, extra);
         refuse_a_real_store(self, arguments, extra);
         refuse_a_real_vault(self, arguments, extra);
         refuse_a_real_onepassword(self, arguments, extra);
-        let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).expect("no pseudo-terminal");
-        grantpt(&master).expect("could not grant the pseudo-terminal");
-        unlockpt(&master).expect("could not unlock the pseudo-terminal");
+        let master = terminal_master();
         let name = ptsname(&master, Vec::new()).expect("the pair has no name");
         let slave = open_without_claiming(Path::new(&*String::from_utf8_lossy(name.as_bytes())));
 
@@ -2821,11 +2836,9 @@ impl Fixture {
 
     /// One picker run, in whichever of its shapes a test needs.
     pub fn pick(&self, pick: &Pick) -> Picked {
-        use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
+        use rustix::pty::ptsname;
 
-        let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).expect("no pseudo-terminal");
-        grantpt(&master).expect("could not grant the pseudo-terminal");
-        unlockpt(&master).expect("could not unlock the pseudo-terminal");
+        let master = terminal_master();
         let name = ptsname(&master, Vec::new()).expect("the pair has no name");
         let path = PathBuf::from(String::from_utf8_lossy(name.as_bytes()).into_owned());
         // `NOCTTY`, and the run depends on it: opening a terminal without it makes
@@ -3621,12 +3634,9 @@ struct Pty {
 
 impl Pty {
     fn open() -> Self {
-        use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
+        use rustix::pty::ptsname;
 
-        let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY)
-            .expect("this platform has no pseudoterminals");
-        grantpt(&master).expect("the pseudoterminal could not be granted");
-        unlockpt(&master).expect("the pseudoterminal could not be unlocked");
+        let master = terminal_master();
         let name = ptsname(&master, Vec::new()).expect("the pseudoterminal has no name");
         let path = PathBuf::from(String::from_utf8_lossy(name.as_bytes()).into_owned());
 
@@ -4432,11 +4442,35 @@ fn binary_on_path(name: &str) -> String {
         )
 }
 
-/// A terminal, opened without making it this process's controlling one.
-fn open_without_claiming(path: &Path) -> std::fs::File {
+/// The master of a new pseudo-terminal, held by this process alone.
+///
+/// Close-on-exec, or every program a run executes would inherit it, and could
+/// type into the terminal the run is on and read what is shown there. On Linux
+/// the flag is set as the master is opened, because another test's thread may
+/// be starting a program at any moment; elsewhere `openpt` takes no such flag
+/// and it is set just after.
+pub fn terminal_master() -> std::os::fd::OwnedFd {
+    use rustix::pty::{OpenptFlags, grantpt, openpt, unlockpt};
+
+    let flags = OpenptFlags::RDWR | OpenptFlags::NOCTTY;
+    #[cfg(target_os = "linux")]
+    let flags = flags | OpenptFlags::CLOEXEC;
+    let master = openpt(flags).expect("no pseudo-terminal");
+    #[cfg(not(target_os = "linux"))]
+    rustix::io::fcntl_setfd(&master, rustix::io::FdFlags::CLOEXEC)
+        .expect("could not mark the pseudo-terminal close-on-exec");
+    grantpt(&master).expect("could not grant the pseudo-terminal");
+    unlockpt(&master).expect("could not unlock the pseudo-terminal");
+    master
+}
+
+/// A terminal, opened without making it this process's controlling one, and
+/// close-on-exec: a program gets it as a standard stream or not at all.
+pub fn open_without_claiming(path: &Path) -> std::fs::File {
     use rustix::fs::{Mode, OFlags, open};
 
-    let opened = open(path, OFlags::RDWR | OFlags::NOCTTY, Mode::empty())
+    let flags = OFlags::RDWR | OFlags::NOCTTY | OFlags::CLOEXEC;
+    let opened = open(path, flags, Mode::empty())
         .unwrap_or_else(|cause| panic!("{} could not be opened: {cause}", path.display()));
     std::fs::File::from(opened)
 }

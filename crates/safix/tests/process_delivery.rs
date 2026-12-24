@@ -647,11 +647,9 @@ fn at_a_terminal(
     words: &[&str],
     script: &str,
 ) -> (std::process::Child, std::fs::File) {
-    use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
+    use rustix::pty::ptsname;
 
-    let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap();
-    grantpt(&master).unwrap();
-    unlockpt(&master).unwrap();
+    let master = harness::terminal_master();
     let name = ptsname(&master, Vec::new()).unwrap();
     let slave = || {
         std::fs::OpenOptions::new()

@@ -37,7 +37,8 @@ A `safix.toml` at the repository root that is a symbolic link is refused the sam
 What a clone can still do:
 
 - a flake's declarations are code that nix evaluates, and a declared vault root names a repository safix writes into, so evaluating a clone's flake trusts its author as far as nix's own evaluation does;
-- `safix migrate` writes where the plan you pass it says, which may be outside the repository by design, and refuses to overwrite anything already there.
+- `safix migrate` writes where the plan you pass it says, which may be outside the repository by design, and refuses to overwrite anything already there;
+- `safix migrate plan` evaluates the rules file, hosts file or flake you name for public metadata alone: the rules file under `restrict-eval` confined to its own repository, a hosts file with nix's defaults, and a flake in pure flake mode, so naming a hosts file or a flake trusts its author as far as `nixos-rebuild` on it would.
 
 The walk and the read or write after it are two steps, and the read or write opens its path again.
 A process that replaces a component with a link between the two can still redirect it, and safix makes no attempt to close that window: such a process runs as you or as root with write access to your working tree, and this page already excludes both from what safix protects against.
@@ -108,7 +109,8 @@ Whatever the command reads the key from is the command's.
 
 ## Staging while a run is in progress
 
-`edit`, script generators, the key-pair typed generators that call `ssh-keygen` or `gpg`, `enroll`'s proof, `upload`, and `run` for an entry delivered as a file write plaintext into a staging root of mode `0700`, with files of mode `0600`, or `0400` for a file `run` delivers.
+`edit`, script generators, the key-pair typed generators that call `ssh-keygen` or `gpg`, `enroll`'s proof, `upload`, `run` for an entry delivered as a file, and `migrate` for a passphrase-protected `ageKeyFile`, whose unlocked identities it holds for the run, write plaintext into a staging root of mode `0700`, with files of mode `0600`, or `0400` for a file `run` delivers.
+`migrate` takes no `--allow-disk-staging`, so where no memory-backed mount exists a passphrase-protected identity is refused rather than unlocked onto a disk.
 safix asks the kernel whether the mount is tmpfs or ramfs and refuses any other unless `--allow-disk-staging` is given; it never falls back to `/tmp`.
 The root is overwritten and removed on return, on error and on interrupt.
 

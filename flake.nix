@@ -192,6 +192,7 @@
         ./modules/flake/checks/typed-generator-tools.nix
         ./modules/flake/checks/vault-projection.nix
         ./modules/flake/checks/vault.nix
+        ./modules/flake/checks/migrate-plan.nix
         ./modules/flake/devshell.nix
         ./modules/flake/fuzz.nix
         ./modules/flake/lib.nix

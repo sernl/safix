@@ -4,124 +4,224 @@ title: "Migrating from sops-nix and agenix"
 
 ## What you will have
 
-This page walks you through converting encrypted files you already have into new ciphertext, verified byte for byte, without deleting or rewriting the originals.
-At the end you have the new files, a generated module declaring how each one deploys, and a receipt recording what was verified.
+This page moves secrets you keep with agenix, agenix-rekey or sops-nix into entries a safix repository declares.
+At the end each value sits in a safix entry, encrypted to the same people and machines it was encrypted to before, verified byte for byte, and committed in one commit; a receipt records what was verified; and every original file is where it was, unchanged.
 
-`safix migrate` needs no declarations of its own.
-It reads one plan file and nothing else.
+The walk has three steps:
 
-## Steps
+1. `safix migrate plan` reads the old tool's configuration and writes a plan and the declarations it lands in.
+2. You review the declarations, put them in the repository and let `safix fix` write the policy.
+3. `safix migrate` decrypts each value, writes it into its entry, reads it back, and commits.
 
-1. Write the plan.
-   Paths in it are relative to the plan file unless absolute:
+Nothing is decrypted until the third step, and nothing is published unless every value has verified.
 
-   ```json
-   {
-     "version": 1,
-     "sourceIdentities": { "ageKeyFile": "/home/alice/keys/source.txt" },
-     "targetIdentities": { "ageKeyFile": "/home/alice/keys/target.txt" },
-     "entries": [
-       {
-         "name": "service-token",
-         "source": { "path": "old/token.age", "format": "age", "key": "" },
-         "destination": { "path": "new/token.binary", "format": "binary", "key": "" },
-         "recipients": ["age1TARGET..."],
-         "deployment": {
-           "path": "/run/service/token",
-           "mode": "0400",
-           "owner": "service",
-           "group": "service",
-           "restartUnits": ["service.service"]
-         }
-       }
-     ],
-     "deploymentTarget": "safix",
-     "deploymentOutput": "new/deployment.nix",
-     "receipt": "new/receipt.json"
-   }
-   ```
+## Walk it with agenix
 
-   Every field is listed in [The migration plan](../reference/migration-plan.md).
+The commands below build a small agenix repository after agenix's own example, `example/secrets.nix`, and migrate it.
+Run them in an empty directory with `safix`, `age`, `ssh-keygen`, `git` and `nix-instantiate` on `PATH`.
 
-2. Create the destination directories.
-   The run does not make them:
+Step 1: Make two people's keys:
 
-   ```console
-   $ mkdir -p new
-   ```
+```console title="examples/migrating-from-agenix/walk.sh#keys"
+$ mkdir keys legacy repo migration
+$ ssh-keygen -q -t ed25519 -N '' -f keys/user1
+$ ssh-keygen -q -t ed25519 -N '' -f keys/user2
+$ user1=$(cut -d' ' -f1,2 keys/user1.pub) user2=$(cut -d' ' -f1,2 keys/user2.pub)
+```
 
-3. Run it:
+Step 2: Save agenix's rules as `legacy/secrets.nix`.
+`-leading-hyphen-filename.age` is agenix's own example of a file name, and it is not a name safix declares, which step 4 deals with:
 
-   ```console
-   $ safix migrate plan.json
-   ```
+```nix title="examples/migrating-from-agenix/secrets.nix"
+let
+  user1 = "@user1@";
+  user2 = "@user2@";
+in
+{
+  "secret1.age".publicKeys = [
+    user1
+    user2
+  ];
+  "secret2.age".publicKeys = [ user1 ];
+  "-leading-hyphen-filename.age".publicKeys = [
+    user1
+    user2
+  ];
+  "armored-secret.age" = {
+    publicKeys = [ user1 ];
+    armor = true;
+  };
+}
+```
 
-4. Read the receipt at the path the plan named, then import the generated module beside the consumer it targets:
+Put the two keys in it and encrypt a value for each file, as `agenix -e` would:
 
-   ```nix
-   {
-     imports = [
-       inputs.safix.nixosModules.default
-       ./new/deployment.nix
-     ];
+```console title="examples/migrating-from-agenix/walk.sh#legacy"
+$ sed -i -e "s|@user1@|$user1|" -e "s|@user2@|$user2|" legacy/secrets.nix
+$ printf one | age -r "$user1" -r "$user2" -o legacy/secret1.age
+$ printf two | age -r "$user1" -o legacy/secret2.age
+$ printf three | age -r "$user1" -r "$user2" -o legacy/-leading-hyphen-filename.age
+$ printf four | age -a -r "$user1" -o legacy/armored-secret.age
+```
 
-     safix.identity.keyFile = "/var/lib/safix/identity.txt";
-   }
-   ```
+Step 3: Say whose each key is.
+safix does not guess: a key the subjects file does not name is refused, with every secret that uses it:
 
-   The generated module declares deployment and nothing else.
-   Private identities stay yours to configure — see [`safix.identity.keyFile`](../reference/profile-options.md#safixidentitykeyfile).
+```console title="examples/migrating-from-agenix/walk.sh#subjects"
+$ printf '[users.user1]\nkeys = ["%s"]\n\n[users.user2]\nkeys = ["%s"]\n' "$user1" "$user2" >keys/subjects.toml
+```
+
+Step 4: Generate the plan.
+Without `--rename`, the run is refused with `-leading-hyphen-filename is not a name safix declares; pass --rename '-leading-hyphen-filename.age=<name>'`, and writes nothing:
+
+```console title="examples/migrating-from-agenix/walk.sh#plan"
+$ safix migrate plan --from agenix --rules legacy/secrets.nix --subjects keys/subjects.toml --source-identity keys/user1 --out migration --rename -leading-hyphen-filename.age=leading-hyphen
+```
+
+The run prints each subject, each entry with who holds it and who it is shared with, and what is not carried, here agenix's `armor`.
+`migration/` now holds `plan.json`, `declarations.nix` and, because every audience is people, `declarations.toml`:
+
+```toml
+[users.user1]
+recipient = "ssh-ed25519 AAAA…"
+
+[users.user2]
+recipient = "ssh-ed25519 AAAA…"
+
+[profiles.default]
+leading-hyphen = { format = "age", held_by = "user1", shared_with = ["user2"] }
+# armored-secret: armor = true is not carried: safix writes binary raw age
+armored-secret = { format = "age", held_by = "user1" }
+secret1 = { format = "age", held_by = "user1", shared_with = ["user2"] }
+secret2 = { format = "age", held_by = "user1" }
+```
+
+Step 5: Put the declarations in a repository and let safix write the policy:
+
+```console title="examples/migrating-from-agenix/walk.sh#declare"
+$ cd repo && git init -q
+$ cp ../migration/declarations.toml safix.toml
+$ git add safix.toml && git commit -qm 'declare the migrated secrets'
+$ safix fix --yes && git add -A && git commit -qm 'safix policy'
+```
+
+In a flake, add `migration/declarations.nix` to the modules your flake hands `safix.lib.mkVault` instead, and run `safix fix` the same way.
+
+Step 6: Migrate:
+
+```console title="examples/migrating-from-agenix/walk.sh#migrate"
+$ safix migrate ../migration/plan.json
+Migration complete: 4 entries written into their declared placements, 0 already held; the receipt is …/migration/receipt.json, and every source was retained.
+```
+
+The run made one commit, `chore(safix): migrate 4 entries from plan.json`.
+`safix check` reports no drift, `user2` can open `secret1` and not `secret2`, and every file under `legacy/` is byte for byte what it was.
+
+The check `safix-example-walk-migrating-from-agenix` runs `examples/migrating-from-agenix/walk.sh`, the file these blocks are quoted from, and checks each of those claims after it.
+
+## Hosts, machines and groups
+
+With `--hosts` or `--flake`, the hosts' own configurations name the entries and say where they land.
+For agenix, each enabled `age.secrets` entry names the value its `file` reads and carries its `path`, `mode`, `owner` and `group` where they differ from agenix's defaults; a rules path no host reads keeps its file name.
+A host's key in a rules file is a machine, which you name in the subjects file:
+
+```toml
+[machines.system1]
+key = "ssh-ed25519 AAAA…"
+```
+
+An entry encrypted to a machine, or to every member of a group the subjects file declares, is granted to it in `declarations.nix`; `safix.toml` declares neither, so no `declarations.toml` is written and the report says which entry kept it from being written.
+
+```console
+$ safix migrate plan --from agenix --rules secrets.nix --flake . \
+    --subjects subjects.toml --out migration
+```
+
+What is evaluated, and with which restrictions, is in [Generating a plan](../reference/migration-plan.md#what-is-evaluated-and-how).
+
+## Coming from agenix-rekey
+
+agenix-rekey keeps each secret twice: a `rekeyFile` encrypted to the master identities, and copies rekeyed for each host.
+With `storageMode = "local"` the copies sit under `age.rekey.localStorageDir`, which the example configuration sets to a directory per host; with `storageMode = "derivation"` they sit in `age.rekey.cacheDir` and the Nix store.
+The `rekeyFile` is the source; the copies are derived, and are neither migrated nor deleted.
+
+```console
+$ safix migrate plan --from agenix-rekey --flake . --holder alice --out migration
+```
+
+Each host's `hostPubkey` is a machine named after the host, the master identities' keys are `--holder`'s, and `extraEncryptionPubkeys` become that person's recovery recipients.
+A secret marked `intermediary` is not granted to its host, as agenix-rekey does not rekey it for the host.
+A host still on agenix-rekey's placeholder key is refused.
+The built-in generators become typed safix generators, listed in [the reference](../reference/migration-plan.md#generating-a-plan); a generator script runs outside any sandbox and is reported rather than carried.
+
+A master identity protected by a passphrase is opened once: `safix migrate` runs `age --decrypt` on it, age asks for the passphrase on the terminal, and the unlocked identity is held in safix's memory-backed staging for the run and removed when it ends.
+A YubiKey or FIDO2 master identity is read by `age` and `sops` through its plugin, `age-plugin-yubikey` or `age-plugin-fido2-hmac`, which has to be on `PATH` and asks for its own PIN or touch; neither has been observed in a migration here.
+
+## Coming from sops-nix
+
+```console
+$ safix migrate plan --from sops-nix --flake . --sops-config .sops.yaml \
+    --subjects subjects.toml --out migration
+```
+
+Each `sops.secrets` entry's audience is read from the metadata of the SOPS file it names, and a key nothing names is refused with the anchor `.sops.yaml` gives it, such as `&admin_bob`.
+A file with several key groups, a Shamir threshold or a cloud KMS key is refused, because a safix audience cannot express it.
+A key such as `myservice/my_subdir/my_secret` is not a safix name; the refusal gives the `--rename` to pass, `example.yaml#myservice/my_subdir/my_secret=<name>`.
+`restartUnits` and `reloadUnits` carry over, and `neededForUsers = true` becomes `neededFor = "users"`; `uid` and `gid` are reported, and so are `sops.templates`, which are declared again under `safix.templates`.
 
 ## What the run verifies before it publishes
 
-Each candidate is decrypted again, independently, with the plan's `targetIdentities`, and the bytes are compared with what came out of the source.
+Each value is written into a candidate of its declared file, and every candidate is decrypted again with the plan's `targetIdentities` alone and compared with the source byte for byte.
+Those identities are explicit on purpose: ambient keys cannot satisfy the check, because a key that happened to be lying around would let a wrong write pass.
+Before anything is written, the plan's `recipients` must equal the audience the declarations give each entry, so a migration cannot quietly widen or narrow who reads a value.
 
-Those identities are explicit on purpose.
-Ambient keys cannot satisfy target verification, because a key that happened to be lying around would let a wrong target credential pass.
+A failure at any step puts every file back and publishes nothing.
+An entry already holding the same value is left and reported; one holding a different value is refused.
+Sources are retained on every path, so the originals stay the recovery path until you remove them yourself.
 
-Verification failures publish nothing.
-Sources are retained on every path, so the originals remain the recovery path and remain authoritative.
+## Plans that write files instead
 
-Encrypted sources are copied into the Nix store where the generated module names them.
-No plaintext and no private identity is copied there.
+A plan whose `deploymentTarget` is `safix`, `sops-nix` or `agenix` writes new ciphertext files, a module declaring how each deploys, and a receipt, at paths the plan names, rather than into declared entries.
+It is written by hand; every field is in [The migration plan](../reference/migration-plan.md):
 
-## What the generated declarations look like
+```json
+{
+  "version": 1,
+  "sourceIdentities": { "ageKeyFile": "/home/alice/keys/source.txt" },
+  "targetIdentities": { "ageKeyFile": "/home/alice/keys/target.txt" },
+  "entries": [
+    {
+      "name": "service-token",
+      "source": { "path": "old/token.age", "format": "age", "key": "" },
+      "destination": { "path": "new/token.binary", "format": "binary", "key": "" },
+      "recipients": ["age1TARGET..."],
+      "deployment": { "path": "/run/service/token", "mode": "0400", "restartUnits": ["service.service"] }
+    }
+  ],
+  "deploymentTarget": "safix",
+  "deploymentOutput": "new/deployment.nix",
+  "receipt": "new/receipt.json"
+}
+```
 
-`deploymentTarget` chooses which consumer the generated module is written for: safix's own modules, sops-nix, or agenix.
+Create the destination directories first, run `safix migrate plan.json`, and import the generated module beside the consumer it targets.
+The module declares deployment and nothing else; private identities stay yours to configure, as [`safix.identity.keyFile`](../reference/profile-options.md#safixidentitykeyfile) describes.
+Encrypted sources are copied into the Nix store where the module names them, and no plaintext and no private identity is.
 
-For each entry the module carries the deployment metadata the plan gave: the path, the mode, and the owner and group or the numeric uid and gid.
-The safix and sops-nix targets also carry the units to restart or reload, and whether the value is needed before user creation.
-The agenix target carries neither field: it refuses restart and reload units, and it satisfies an early-user request through agenix's own ordering, which installs every secret before users are created.
+The agenix target is written for agenix 0.18.0 or later and names a group for every entry.
+Under the sops-nix target, a JSON destination whose key is nested with `/` needs sops-nix at or after commit `311ef94` (2026-10-09), and a destination encrypted to an SSH public key opens only with `sops.age.sshKeyFile` or `sops.age.sshKeyCmd` set, which exist from sops-nix commit `59705de` (2026-11-06) on.
 
-Optional `templates` carry a name, public `content` using `<safix:secret-name>` references, and their own deployment metadata.
+### Recovering an interrupted run
 
-The agenix target is written for agenix 0.18.0 or later.
-It names a group for every entry: the plan's group or gid where the plan gives one, otherwise the group agenix 0.18.0 defaults to for the entry's owner, and `0` for an entry with no owner.
-Naming the group keeps the module evaluating under agenix 0.16.0 and 0.17.0 on nix-darwin too, whose own default fails for an owner whose user has no group.
+A file-writing run that is killed part-way leaves a journal at the receipt's path plus `.journal`, recording the plan and each output already published; it holds no plaintext and no digest of plaintext.
+Rerun the same plan to resume: each recorded output is re-verified and kept, the rest are published, and the journal is removed last.
+`safix migrate --abandon plan.json` instead removes exactly the outputs the journal records and still match their records, then the journal.
+A journal for another plan, and a recorded output that changed, are refused by name.
+The tests `a_rerun_finishes_what_the_crash_left` and `abandoning_removes_only_what_the_journal_proves` in `crates/safix/tests/migrate.rs` run both.
 
-Under the sops-nix target, a JSON destination whose key is nested with `/` needs sops-nix at or after commit `311ef94` (2026-10-09).
-Earlier sops-nix fails at activation with "does not refer to a dictionary".
+A plan into declared entries writes no journal: it commits once, or puts everything back.
 
-Importing the generated module alongside the consumer's own module is the whole of the wiring, with one exception.
-Under the sops-nix target, a destination encrypted to an SSH public key opens only with `sops.age.sshKeyFile` or `sops.age.sshKeyCmd` set, which exist from sops-nix commit `59705de` (2026-11-06) on; `sops.age.sshKeyPaths` converts the key to a native age identity, which does not match an SSH recipient, and the generated module sets neither.
-No source is deleted and no cutover happens on its own.
-
-## The receipt
-
-The receipt records the mappings, the paths of the identities used, the deployment metadata and the successful byte verification.
-
-It holds no plaintext and no digest of plaintext, which is what lets it be committed and reviewed.
-
-## Coming from agenix
-
-agenix 0.16.0 renamed its rules file from `secrets.nix` to `agenix-rules.nix`.
-`safix migrate` reads neither, because the plan names every path it reads.
-
-safix's own declarations file is also called `secrets.nix`, in [`examples/nixos/secrets.nix`](../../examples/nixos/secrets.nix) and in [Your first secret](../tutorials/first-secret.md).
-agenix 0.16.0 and later still discover a `secrets.nix` in the working directory as a legacy rules file, so running `agenix` in a directory holding safix's `secrets.nix` picks up safix's declarations as its rules.
-Run `agenix` from another directory, or select its rules file explicitly with `AGENIX_RULES`.
-
-### RSA host keys
+## RSA host keys
 
 agenix encrypts to whatever SSH public key a rule names, so a host that has only an RSA host key has its files wrapped to an `ssh-rsa` line.
 safix accepts that line as the machine's recipient, `flake.safix.machines.<name>.recipient = "ssh-rsa AAAA…"`, and as a recipient in a migration plan.
@@ -139,74 +239,24 @@ An RSA key is not converted to an age identity; the installer hands its path to 
 `safix upload <machine> --identity <rsa-private-key>` writes it to `etc/ssh/ssh_host_rsa_key`, and refuses a key whose public half is not the declared `ssh-rsa` line.
 Once the host also has an ed25519 key, declare its `ssh-to-age` form as the recipient, run `safix fix`, and drop `"rsa"` from the list.
 
-### agenix-rekey
+## A note on `secrets.nix`
 
-agenix-rekey keeps each secret twice: a `rekeyFile` encrypted to the master identities, and per-host files derived from it.
-With `storageMode = "local"` the per-host files sit in the directory `age.rekey.localStorageDir` names; with `storageMode = "derivation"` they sit in `age.rekey.cacheDir` and the Nix store.
-The master-encrypted `rekeyFile` sources are what a plan names as its sources.
-The per-host outputs are derived, and are not migrated.
-
-A YubiKey master identity file, holding an `AGE-PLUGIN-YUBIKEY-…` identity, can be named as `sourceIdentities.ageKeyFile`.
-`safix migrate` decrypts raw age through the `age` command, which runs `age-plugin-yubikey` from `PATH`, so the plugin has to be on `PATH` for the run.
-
-A passphrase-encrypted master identity, an `.age` file, can be named the same way when the run has a terminal: `age` asks for the passphrase once for each raw age source.
-Without a terminal the run is refused with `safix::migration_refused` and publishes nothing.
-A FIDO2 identity file as a source identity is untested.
-
-## Recovering an interrupted migration
-
-A run that is killed part-way leaves a journal at the receipt's path plus `.journal`.
-It is written before the first output lands and removed once the receipt is published, so a completed migration leaves none.
-
-The journal records the plan it belongs to and each output already published: its path, which of the three kinds of output it is, the device and inode the file was created with, and a digest of its bytes.
-It holds no plaintext and no digest of plaintext.
-Every field is listed in [The journal](../reference/migration-plan.md#the-journal).
-
-Rerun the same plan to resume:
-
-```console
-$ safix migrate plan.json
-```
-
-The rerun does not refuse the outputs the journal proves are its own.
-Each is re-verified, by its identity, its bytes, and for ciphertext a fresh decryption through the plan's `targetIdentities`, and kept.
-The rest are published, and the journal is removed last.
-
-Two states refuse.
-A journal written for a different plan is refused naming both plans, so resume or abandon that migration before running this one.
-A recorded output whose identity or bytes changed since is refused by name, and is neither removed nor overwritten.
-
-To discard the interrupted run instead:
-
-```console
-$ safix migrate --abandon plan.json
-```
-
-That removes exactly the outputs the journal records and still match their records, the staging directories the journal names, and then the journal.
-A file nobody recorded is left where it is.
-It refuses when there is no journal beside the receipt, when the journal names another plan, and when a recorded output no longer matches — a completed migration's outputs are not this command's to remove.
-
-Sources are retained on every path, abandonment included, so the originals stay the recovery path throughout.
-
-The command blocks in this guide name your own plan, so no sample runs them as written.
-The integration tests in `crates/safix/tests/migrate.rs` run each against a plan and encrypted sources they generate: `a_rerun_finishes_what_the_crash_left` resumes, and `abandoning_removes_only_what_the_journal_proves` abandons.
+agenix 0.16.0 renamed its rules file from `secrets.nix` to `agenix-rules.nix` and still discovers a `secrets.nix` in the working directory as a legacy rules file.
+safix's own NixOS example also names its declarations `secrets.nix`, so running `agenix` beside it picks up safix's declarations as its rules.
+Run `agenix` from another directory, or select its rules file with `AGENIX_RULES`.
 
 ## What can go wrong
 
-Everything below refuses rather than dropping the semantic it cannot express.
+Everything below refuses rather than dropping what it cannot express, under `safix::migration_refused`, with the message naming which it hit:
 
-- `safix::migration_refused` is the code the whole verb reports under.
-  The message names which of the following it hit.
-- An output path that already exists.
-  Nothing is overwritten.
-- Two entries naming one input, which is an alias rather than two migrations.
-- An unknown field anywhere in the plan, because a field silently ignored is a semantic silently dropped.
-- A format the destination cannot represent.
-  Dotenv, INI and text-only surfaces refuse bytes they would have to alter.
-- Native sops-nix as the target for a keyed binary or intentionally empty value.
-  Sops-nix cannot decode safix's keyed byte envelope, so choose a whole SOPS binary destination for those.
-- Agenix as the target for a template or a service hook.
-  Agenix requires whole raw-age files and carries neither.
-- A cloud-provider recipient that isolated verification cannot be explicitly configured against.
+- a key no subject names, a key named as both a person and a machine, or a person named only by card keys;
+- a name safix cannot declare, or two sources reaching one name;
+- two hosts placing one secret differently;
+- an output that already exists, from `migrate plan` or from `migrate`;
+- recipients that differ from an entry's declared audience;
+- an entry holding a different value already;
+- a passphrase-protected identity with no terminal to ask on;
+- an unknown field anywhere in a plan;
+- for the file-writing targets, a format the destination cannot represent, a keyed binary or empty value under sops-nix, and a template or service hook under agenix.
 
 Every code is listed in [Refusals](../reference/refusals.md).

@@ -432,6 +432,28 @@ pub(crate) fn write_candidate(
     value: &Secret,
     data_key: DataKey,
 ) -> Result<DataKey> {
+    write_candidate_as(
+        workspace,
+        relative,
+        candidate,
+        key,
+        value,
+        data_key,
+        &crate::ciphertext::Identities::from_environment(),
+    )
+}
+
+/// [`write_candidate`], reading and verifying the candidate under the
+/// identities given rather than the operator's own.
+pub(crate) fn write_candidate_as(
+    workspace: &Workspace,
+    relative: &str,
+    candidate: &Path,
+    key: &str,
+    value: &Secret,
+    data_key: DataKey,
+    identities: &crate::ciphertext::Identities,
+) -> Result<DataKey> {
     let audience =
         workspace
             .audiences()?
@@ -443,7 +465,6 @@ pub(crate) fn write_candidate(
     if format != crate::ciphertext::Format::Age && candidate.exists() {
         refuse_recipient_drift(workspace, relative, candidate)?;
     }
-    let identities = crate::ciphertext::Identities::from_environment();
     let destination = crate::ciphertext::Source {
         path: candidate.to_path_buf(),
         format,
@@ -451,24 +472,24 @@ pub(crate) fn write_candidate(
     };
     let data_key = if candidate.exists() && !key.is_empty() {
         let before = read_candidate(candidate)?;
-        if !crate::ciphertext::set_value(&destination, value, &identities)? {
-            crate::ciphertext::write(&destination, value, &audience.recipients, &identities)?;
+        if !crate::ciphertext::set_value(&destination, value, identities)? {
+            crate::ciphertext::write(&destination, value, &audience.recipients, identities)?;
             DataKey::Drawn
         } else if data_key == DataKey::Inherited && read_candidate(candidate)? != before {
-            crate::ciphertext::replace_data_key(&destination, &identities)?;
+            crate::ciphertext::replace_data_key(&destination, identities)?;
             DataKey::Drawn
         } else {
             data_key
         }
     } else if !candidate.exists()
-        || !crate::ciphertext::read(&destination, &identities)?.equals(value)
+        || !crate::ciphertext::read(&destination, identities)?.equals(value)
     {
-        crate::ciphertext::write(&destination, value, &audience.recipients, &identities)?;
+        crate::ciphertext::write(&destination, value, &audience.recipients, identities)?;
         DataKey::Drawn
     } else {
         data_key
     };
-    let verified = crate::ciphertext::read(&destination, &identities)?;
+    let verified = crate::ciphertext::read(&destination, identities)?;
     if !verified.equals(value) {
         return Err(Error::DocumentOperation {
             operation: "verify ciphertext candidate",
