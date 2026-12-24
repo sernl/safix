@@ -342,10 +342,7 @@ impl<'a> Selection<'a> {
                 .iter()
                 .filter(|store| wants(Target::Store(**store)))
                 .map(|store| {
-                    let declared = workspace
-                        .stores()?
-                        .get(store.word())
-                        .unwrap_or(&UNDECLARED);
+                    let declared = workspace.stores()?.get(store.word()).unwrap_or(&UNDECLARED);
                     let chosen =
                         target_report::selected(*store, declared, names(Target::Store(*store)))?;
                     Ok((*store, declared, chosen))
@@ -412,7 +409,6 @@ impl<'p> Opened<'p> {
         };
         let service = match &selection.onepassword {
             Some((declared, chosen)) if !chosen.is_empty() => {
-                onepassword::admit_under_connect(chosen.iter().copied())?;
                 let mut service = Service::new(declared, progress);
                 service.preflight()?;
                 Some(service)
@@ -722,11 +718,24 @@ pub fn run(
     let _guard = scratch::Guard;
 
     let selection = Selection::of(workspace, target, only)?;
+    // Here rather than where the stores are opened: `audit` opens them too, and
+    // only reads.
+    if let Some((_, chosen)) = &selection.onepassword {
+        onepassword::admit_under_connect(chosen.iter().copied())?;
+    }
     let mut opened = Opened::open(&selection, progress, password)?;
     let outcomes = {
         let (mut endpoints, links) = opened.links(&selection);
         converge::converge(workspace, progress, &mut endpoints, &links)
     };
+    let runs = reports(&selection, &opened, outcomes);
+    opened.close();
+    Ok(runs)
+}
+
+/// Each selected target's report, from the outcomes taken in the order the links
+/// were built.
+fn reports(selection: &Selection<'_>, opened: &Opened<'_>, outcomes: Vec<Outcome>) -> Runs {
     let mut outcomes = outcomes.into_iter();
     let mut next = || {
         outcomes
@@ -736,7 +745,7 @@ pub fn run(
 
     // The links were built keepassxc, pass, 1password, bitwarden, and each
     // target's outcomes are taken off in that same order.
-    let survey = opened.survey(&selection);
+    let survey = opened.survey(selection);
     let keepassxc = selection
         .keepassxc
         .as_ref()
@@ -814,7 +823,25 @@ pub fn run(
             server: survey.bitwarden.0.clone(),
             lingering: survey.bitwarden.1.clone(),
         });
-    let stores = selection
+    let stores = store_reports(selection, opened, &survey, &mut next);
+
+    Runs {
+        keepassxc,
+        pass,
+        bitwarden,
+        onepassword,
+        stores,
+    }
+}
+
+/// The report of every [`Selection::stores`] entry, in the same order.
+fn store_reports(
+    selection: &Selection<'_>,
+    opened: &Opened<'_>,
+    survey: &Survey,
+    next: &mut impl FnMut() -> Outcome,
+) -> Vec<target_report::Report> {
+    selection
         .stores
         .iter()
         .zip(&opened.stores)
@@ -827,7 +854,7 @@ pub fn run(
             target_report::Report {
                 target: store.word(),
                 location: location.clone(),
-                converged: lines(slot.is_some(), chosen, &mut next, |mapping, outcome| {
+                converged: lines(slot.is_some(), chosen, next, |mapping, outcome| {
                     target_report::Converged {
                         mapping: mapping.id.clone(),
                         mode: store.mode(&mapping.mode),
@@ -839,16 +866,7 @@ pub fn run(
                 lingering: lingering.clone(),
             }
         })
-        .collect();
-    opened.close();
-
-    Ok(Runs {
-        keepassxc,
-        pass,
-        bitwarden,
-        onepassword,
-        stores,
-    })
+        .collect()
 }
 
 /// The mappings one run acts on, refusing before any of them is touched.

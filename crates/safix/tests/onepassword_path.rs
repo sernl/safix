@@ -995,6 +995,93 @@ fn audit_compares_without_writing_and_names_a_field_without_printing_it() {
     );
 }
 
+/// The variables that point `op` at a Connect server, added to a run's
+/// environment.
+fn under_connect(fixture: &Fixture) -> Vec<(String, String)> {
+    let mut extra = fixture.onepassword_env();
+    extra.push((
+        "OP_CONNECT_HOST".to_owned(),
+        "http://connect.example.invalid:8080".to_owned(),
+    ));
+    extra.push((
+        "OP_CONNECT_TOKEN".to_owned(),
+        "fixture-connect-token".to_owned(),
+    ));
+    extra
+}
+
+/// Under a Connect server the one command that works is `item get`, so a pull
+/// and an audit ask nothing else: no `whoami`, and no listing for the report.
+#[test]
+fn under_a_connect_server_a_pull_and_an_audit_ask_op_for_items_alone() {
+    let fixture = declared();
+    for name in ["pull-me", "both-ways"] {
+        fixture
+            .run_with(&["set", "alice", name], "safix-value")
+            .expect_success("seeding the safix side");
+    }
+    fixture.onepassword_seed_item(VAULT, "pulled", &item("pulled", "vault-pulled"));
+    fixture.onepassword_seed_item(VAULT, "both", &item("both", "safix-value"));
+    let extra = under_connect(&fixture);
+    let extra = borrowed(&extra);
+
+    fixture
+        .run_env(&["sync", "1password", "pull"], None, &extra)
+        .expect_success("a pull, beside declared mappings that write and are not chosen")
+        .says("pulled");
+    assert_eq!(fixture.value(ALICE_FILE, "pull-me"), "vault-pulled");
+    fixture
+        .run_env(&["audit", "1password", "both"], None, &extra)
+        .expect_success("an audit of a mapping that writes, which only reads");
+
+    let argv = fixture.onepassword_recorded("argv");
+    assert!(argv.len() > 1, "op was run {} times", argv.len());
+    for line in &argv {
+        assert!(line.contains("item get "), "safix ran `op {line}`");
+    }
+    assert!(
+        argv.iter().all(|line| !line.contains("connect")),
+        "a Connect setting reached an argument vector"
+    );
+}
+
+#[test]
+fn under_a_connect_server_every_mode_that_writes_is_refused_before_op_is_run() {
+    for mapping in ["push", "both", "copy"] {
+        let fixture = declared();
+        let extra = under_connect(&fixture);
+        let refused = fixture
+            .run_graphical_env(&["sync", "1password", mapping], &borrowed(&extra))
+            .expect_refusal(mapping);
+        assert_eq!(refused.refusal_code(), "manager_mode_refused");
+        refused.says("OP_CONNECT_HOST");
+        assert!(
+            fixture.onepassword_recorded("argv").is_empty(),
+            "op was run for the mapping {mapping}"
+        );
+    }
+}
+
+/// `op` needs both variables to talk to a Connect server, so one of them alone
+/// leaves the ordinary session check in place.
+#[test]
+fn one_connect_variable_alone_is_an_ordinary_session() {
+    let fixture = declared();
+    for (name, value) in under_connect(&fixture).into_iter().skip(3) {
+        let mut extra = fixture.onepassword_env();
+        extra.push((name.clone(), value));
+        extra.push(("SAFIX_OP_STUB_SIGNED_OUT".to_owned(), "1".to_owned()));
+        let refused = fixture
+            .run_graphical_env(&["sync", "1password", "push"], &borrowed(&extra))
+            .expect_refusal(&name);
+        assert_eq!(
+            refused.refusal_code(),
+            "onepassword_signed_out",
+            "with {name}"
+        );
+    }
+}
+
 /// Neither a value nor a derivative of one reaches the repository.
 fn assert_no_oracle(fixture: &Fixture, values: &[&str]) {
     for value in values {
