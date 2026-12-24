@@ -39,30 +39,59 @@ use crate::sync::{Outcome, Tally};
 /// [`open`]; the order of the variants is the order a bare run opens, converges
 /// and reports them in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum StoreTarget {}
+pub enum StoreTarget {
+    /// OpenBao's KV version 2 engine, through `bao`.
+    OpenBao,
+    /// HashiCorp Vault's KV version 2 engine, through `vault`.
+    HashicorpVault,
+    /// AWS Secrets Manager, through `aws`.
+    AwsSecretsManager,
+    /// AWS Systems Manager Parameter Store, through `aws`.
+    AwsParameterStore,
+}
 
 impl StoreTarget {
     /// Every target, in the order a bare run reaches them.
-    pub const ALL: &'static [Self] = &[];
+    pub const ALL: &'static [Self] = &[
+        Self::OpenBao,
+        Self::HashicorpVault,
+        Self::AwsSecretsManager,
+        Self::AwsParameterStore,
+    ];
 
     /// The word the command line, the modes and the reports name this target
     /// by, and the key `flake.safix.lib.stores` projects it under.
     #[must_use]
     pub const fn word(self) -> &'static str {
-        match self {}
+        match self {
+            Self::OpenBao => "openbao",
+            Self::HashicorpVault => "hashicorp-vault",
+            Self::AwsSecretsManager => "aws-secrets-manager",
+            Self::AwsParameterStore => "aws-parameter-store",
+        }
     }
 
     /// The option a consumer declares this target's mappings under, for a
     /// refusal that has to name it.
     #[must_use]
     pub const fn option(self) -> &'static str {
-        match self {}
+        match self {
+            Self::OpenBao => "flake.safix.openbao.mappings",
+            Self::HashicorpVault => "flake.safix.hashicorpVault.mappings",
+            Self::AwsSecretsManager => "flake.safix.awsSecretsManager.mappings",
+            Self::AwsParameterStore => "flake.safix.awsParameterStore.mappings",
+        }
     }
 
     /// How a refusal about the whole target names it.
     #[must_use]
     pub const fn phrase(self) -> &'static str {
-        match self {}
+        match self {
+            Self::OpenBao => "the openbao target",
+            Self::HashicorpVault => "the hashicorp-vault target",
+            Self::AwsSecretsManager => "the aws-secrets-manager target",
+            Self::AwsParameterStore => "the aws-parameter-store target",
+        }
     }
 
     /// The two modes spelled with this target's word, `safix-to-<word>` and
@@ -70,7 +99,12 @@ impl StoreTarget {
     /// run.
     #[must_use]
     pub const fn directed(self) -> [&'static str; 2] {
-        match self {}
+        match self {
+            Self::OpenBao => ["safix-to-openbao", "openbao-to-safix"],
+            Self::HashicorpVault => ["safix-to-hashicorp-vault", "hashicorp-vault-to-safix"],
+            Self::AwsSecretsManager => ["safix-to-aws-secrets-manager", "aws-secrets-manager-to-safix"],
+            Self::AwsParameterStore => ["safix-to-aws-parameter-store", "aws-parameter-store-to-safix"],
+        }
     }
 
     /// A declared mode as the literal this target spells it with.
@@ -211,7 +245,12 @@ pub(crate) fn open<'p>(
     progress: &'p dyn Progress,
 ) -> Result<Box<dyn StoreEndpoint + 'p>> {
     let _ = (declared, progress);
-    match target {}
+    match target {
+        StoreTarget::OpenBao
+        | StoreTarget::HashicorpVault
+        | StoreTarget::AwsSecretsManager
+        | StoreTarget::AwsParameterStore => crate::secret_store::open(target, declared),
+    }
 }
 
 /// The mappings one run acts on, refusing before any of them is touched.

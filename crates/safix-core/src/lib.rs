@@ -120,6 +120,7 @@ pub mod rotate;
 pub mod sandbox;
 pub mod scratch;
 mod secret;
+pub mod secret_store;
 pub mod set;
 pub mod sops;
 pub mod staging;

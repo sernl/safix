@@ -110,8 +110,18 @@ pub enum Target {
 /// words — `pass`, `bitwarden` and `1password` — are reserved before the
 /// targets that answer to them exist, so that those three changes consume a
 /// settled list rather than moving the same equality check three times.
-pub const RESERVED_MAPPING_WORDS: [&str; 6] =
-    ["clan", "keepassxc", "pass", "bitwarden", "1password", "all"];
+pub const RESERVED_MAPPING_WORDS: [&str; 10] = [
+    "clan",
+    "keepassxc",
+    "pass",
+    "bitwarden",
+    "1password",
+    "all",
+    "openbao",
+    "hashicorp-vault",
+    "aws-secrets-manager",
+    "aws-parameter-store",
+];
 
 /// What happened to one mapping.
 ///
@@ -1380,10 +1390,21 @@ mod tests {
     /// reordering the nix list alone turns that check red while every test in
     /// this file stays green.
     #[test]
-    fn the_reserved_words_are_the_six_the_declaration_carries() {
+    fn the_reserved_words_are_the_ones_the_declaration_carries() {
         assert_eq!(
             RESERVED_MAPPING_WORDS,
-            ["clan", "keepassxc", "pass", "bitwarden", "1password", "all"]
+            [
+                "clan",
+                "keepassxc",
+                "pass",
+                "bitwarden",
+                "1password",
+                "all",
+                "openbao",
+                "hashicorp-vault",
+                "aws-secrets-manager",
+                "aws-parameter-store"
+            ]
         );
     }
 

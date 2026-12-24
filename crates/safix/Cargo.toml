@@ -118,6 +118,16 @@ path = "tests/support/op-stub.rs"
 name = "safix-projection-dump"
 path = "tests/support/projection-dump.rs"
 
+# The `bao` and `vault` the secret-server suite delegates to. One stand-in for
+# both, because the two clients take the same `kv` vectors; it is held to the
+# real `bao` by `checks.safix-openbao-cli`, which drives a `bao server -dev`.
+# It refuses any invocation whose argv or environment carries a value it
+# holds, a `kv` write without `-cas`, and every `kv` verb but get, put, patch
+# and list, so nothing the suite runs can delete.
+[[bin]]
+name = "safix-bao-stub"
+path = "tests/support/bao-stub.rs"
+
 [dependencies]
 safix-core.workspace = true
 thiserror.workspace = true

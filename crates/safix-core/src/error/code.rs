@@ -302,6 +302,14 @@ refusal_codes! {
     SyncGroupIncomplete => "safix::sync_group_incomplete",
     SyncGroupPullRefused => "safix::sync_group_pull_refused",
     StoreDeclarationUnreadable => "safix::store_declaration_unreadable",
+    SecretStoreUnavailable => "safix::secret_store_unavailable",
+    SecretStoreSignedOut => "safix::secret_store_signed_out",
+    SecretStoreCommandFailed => "safix::secret_store_command_failed",
+    SecretStoreEntryAbsent => "safix::secret_store_entry_absent",
+    SecretStoreAnswerUnreadable => "safix::secret_store_answer_unreadable",
+    SecretStoreValueNotText => "safix::secret_store_value_not_text",
+    SecretStoreMoved => "safix::secret_store_moved",
+    SecretStoreAddressAmbiguous => "safix::secret_store_address_ambiguous",
 }
 
 /// The namespace shared by every refusal code.

@@ -9,4 +9,8 @@
 # `crates/safix-core/src/target_report.rs`, keyed by each target's word.
 { lib }:
 {
+  openbao = (import ./secret-stores.nix { inherit lib; }).openbao;
+  hashicorpVault = (import ./secret-stores.nix { inherit lib; }).hashicorpVault;
+  awsSecretsManager = (import ./secret-stores.nix { inherit lib; }).awsSecretsManager;
+  awsParameterStore = (import ./secret-stores.nix { inherit lib; }).awsParameterStore;
 }

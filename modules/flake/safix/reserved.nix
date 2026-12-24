@@ -33,5 +33,9 @@
     "bitwarden"
     "1password"
     "all"
+    "openbao"
+    "hashicorp-vault"
+    "aws-secrets-manager"
+    "aws-parameter-store"
   ];
 }
