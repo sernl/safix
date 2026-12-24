@@ -1870,7 +1870,7 @@ pub(super) fn secret_store_value_not_text(target: &str, address: &str) -> String
 pub(super) fn secret_store_moved(target: &str, address: &str) -> String {
     format!(
         "the secret at '{address}' in {target} changed after this run read it, so the\n\
-        store refused the write and nothing was written for this mapping.\n\
+        write was refused and nothing was written for this mapping.\n\
         \n\
         safix writes only on top of the version it compared against. Run sync again:\n\
         the next run compares against the new version."
@@ -1878,12 +1878,51 @@ pub(super) fn secret_store_moved(target: &str, address: &str) -> String {
 }
 
 /// One declared address names more than one secret in the store.
-pub(super) fn secret_store_address_ambiguous(target: &str, address: &str, matched: usize) -> String {
+pub(super) fn secret_store_address_ambiguous(
+    target: &str,
+    address: &str,
+    matched: usize,
+) -> String {
     format!(
         "the address '{address}' names {matched} secrets in {target}, so this mapping\n\
         was refused and nothing was read or written for it.\n\
         \n\
         safix does not pick one: which secret a sync wrote would depend on the order\n\
         the store listed them in. Give the mapping an address that names one secret."
+    )
+}
+
+/// A secret server is sealed.
+pub(super) fn secret_store_sealed(target: &str, remedy: &str, output: &str) -> String {
+    format!(
+        "the {target} server is sealed, so no {target} mapping was read and nothing\n\
+        was written.\n\
+        \n\
+        Unsealing is the operator's rather than safix's: safix never holds an unseal\n\
+        key. Unseal the server the way you normally do, for example:\n\
+        \n\
+        \x20   {remedy}\n\
+        \n\
+        and run sync again. The client said:\n\
+        \n\
+        {output}"
+    )
+}
+
+/// A value holding bytes the store's channel would change.
+pub(super) fn secret_store_value_altered(
+    target: &str,
+    address: &str,
+    channel: &str,
+    bytes: &str,
+) -> String {
+    format!(
+        "the value for '{address}' holds {bytes}, which {channel} would change on\n\
+        the way to {target}, so nothing was sent and nothing was written for it.\n\
+        \n\
+        safix sends a value only where the store receives it exactly: a value that\n\
+        arrived changed would differ from safix's on every run. Keep this entry out of\n\
+        the store, or store an encoding of it in safix (base64, for example) and decode\n\
+        it where it is used."
     )
 }

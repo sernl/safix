@@ -32,7 +32,12 @@
 //! AWS CLI version 2, fetched 2026-12-24). The file named here is
 //! `/dev/stdin`, so the value travels the child's standard input, a pipe only
 //! this process holds, and the argument vector carries the literal
-//! `file:///dev/stdin`. The CLI documents no `-` for standard input (the
+//! `file:///dev/stdin`. The CLI opens that file in Python's text mode
+//! (`awscli/paramfile.py`'s `get_file` through `compat.py`'s `compat_open`,
+//! awscli2 2.36.31), which decodes it in the locale's encoding and turns a
+//! carriage return, alone or before a newline, into a newline. So the child
+//! runs with `PYTHONUTF8=1`, and a value holding a carriage return is refused
+//! before anything is sent. The CLI documents no `-` for standard input (the
 //! request is open as https://github.com/aws/aws-cli/issues/5982), which is
 //! why the device path is used. Measured against `awscli2` 2.36.31 and `moto`
 //! 5.2.3: the bytes arrive as given, a trailing newline included. A platform
@@ -60,7 +65,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use super::{Backend, Held, StoreTarget, Location, json, process};
+use super::{Backend, Held, Location, StoreTarget, json, process};
 use crate::error::{Error, Result};
 use crate::secret::Secret;
 
@@ -149,13 +154,15 @@ impl Aws {
     }
 
     fn run(&self, arguments: &[String], body: Option<&[u8]>) -> Result<process::Answer> {
-        // No pager: the CLI would otherwise hand a long answer to one.
+        // No pager: the CLI would otherwise hand a long answer to one. UTF-8
+        // mode: the CLI decodes a `file://` parameter and encodes its answer in
+        // the locale's encoding otherwise.
         process::run(
             self.kind.word(),
             AWS_OVERRIDE,
             &self.program,
             arguments,
-            &[("AWS_PAGER", "")],
+            &[("AWS_PAGER", ""), ("PYTHONUTF8", "1")],
             body,
         )
     }
@@ -283,6 +290,20 @@ impl Backend for Aws {
                         "the secret holds a binary value, and safix syncs a secret string",
                     ));
                 }
+                // `--secret-id` also resolves a partial ARN, so a name ending
+                // in what reads as a random suffix may answer with another
+                // secret; evaluation refuses such names, and this refuses an
+                // answer about any secret but the one named.
+                if !matches!(
+                    json::text(&answer.stdout, &["Name"]),
+                    Ok(Some(answered)) if plain(&answered) == name
+                ) {
+                    return Err(Error::SecretStoreAddressAmbiguous {
+                        target: self.kind.word(),
+                        address: name.to_owned(),
+                        matched: 2,
+                    });
+                }
                 let value = json::text(&answer.stdout, &["SecretString"])
                     .map_err(|reason| self.unreadable(name, reason))?;
                 let version = json::text(&answer.stdout, &["VersionId"])
@@ -312,6 +333,14 @@ impl Backend for Aws {
             return Err(Error::SecretStoreValueNotText {
                 target: self.kind.word(),
                 address: name.to_owned(),
+            });
+        }
+        if value.contains_byte(b'\r') {
+            return Err(Error::SecretStoreValueAltered {
+                target: self.kind.word(),
+                address: name.to_owned(),
+                channel: "the AWS CLI's file:// parameter, read in text mode with newline translation,",
+                bytes: "a carriage return",
             });
         }
         let observed = self.observed.borrow().get(name).cloned();
@@ -400,7 +429,8 @@ impl Backend for Aws {
                 _ => None,
             },
         };
-        let version = version.ok_or_else(|| self.unreadable(name, "the write's answer names no version"))?;
+        let version =
+            version.ok_or_else(|| self.unreadable(name, "the write's answer names no version"))?;
         self.observed
             .borrow_mut()
             .insert(name.to_owned(), Observed::Current(version));
@@ -530,8 +560,14 @@ mod tests {
 
     #[test]
     fn expired_and_missing_credentials_are_signed_out_and_a_denial_is_not() {
-        assert!(signed_out("Unable to locate credentials. You can configure credentials by running \"aws configure\"."));
-        assert!(signed_out("An error occurred (ExpiredToken) when calling the GetCallerIdentity operation"));
-        assert!(!signed_out("An error occurred (AccessDeniedException) when calling the GetSecretValue operation"));
+        assert!(signed_out(
+            "Unable to locate credentials. You can configure credentials by running \"aws configure\"."
+        ));
+        assert!(signed_out(
+            "An error occurred (ExpiredToken) when calling the GetCallerIdentity operation"
+        ));
+        assert!(!signed_out(
+            "An error occurred (AccessDeniedException) when calling the GetSecretValue operation"
+        ));
     }
 }

@@ -89,6 +89,8 @@ let
           "holds '#' in its path, which an address uses to separate the key"
         else if side.key == "" then
           "has an empty key"
+        else if lib.hasInfix "#" side.key then
+          "has '#' in its key, which an address uses to separate the path from the key"
         else if lib.hasInfix "=" side.key then
           "has '=' in its key, which the client reads as the end of the key"
         else if lib.hasPrefix "-" side.key then

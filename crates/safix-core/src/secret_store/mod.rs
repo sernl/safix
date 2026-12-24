@@ -51,9 +51,7 @@ use std::path::PathBuf;
 
 use serde::Deserialize;
 
-use crate::endpoint::{
-    Capabilities, Channel, Endpoint, Existing, Reading, Record, ResolvedFields,
-};
+use crate::endpoint::{Capabilities, Channel, Endpoint, Existing, Reading, Record, ResolvedFields};
 use crate::error::{Error, Result};
 use crate::secret::Secret;
 use crate::target_report::{StoreDeclared, StoreEndpoint, StoreMapping, StoreTarget};
@@ -284,7 +282,12 @@ impl Endpoint for Store {
         }
     }
 
-    fn remember(&mut self, address: &str, memory: &Secret, _declared: ResolvedFields) -> Result<()> {
+    fn remember(
+        &mut self,
+        address: &str,
+        memory: &Secret,
+        _declared: ResolvedFields,
+    ) -> Result<()> {
         let companion = self.backend.companion(address);
         // Read first, so the backend knows whether the companion is created or
         // replaced and on top of which version.
@@ -302,7 +305,13 @@ impl Endpoint for Store {
         claimed
     }
 
-    fn absent(&self, mapping: &str, address: &str, mode: &'static str, existing: Existing) -> Error {
+    fn absent(
+        &self,
+        mapping: &str,
+        address: &str,
+        mode: &'static str,
+        existing: Existing,
+    ) -> Error {
         Error::SecretStoreEntryAbsent {
             target: self.kind.word(),
             mapping: mapping.to_owned(),

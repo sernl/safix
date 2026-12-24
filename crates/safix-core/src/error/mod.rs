@@ -2775,7 +2775,10 @@ pub enum Error {
     },
 
     /// A secret store's client refused over one address.
-    #[error("{}", prose::secret_store_command_failed(target, address, arguments, output))]
+    #[error(
+        "{}",
+        prose::secret_store_command_failed(target, address, arguments, output)
+    )]
     SecretStoreCommandFailed {
         /// The store target's word.
         target: &'static str,
@@ -2829,6 +2832,33 @@ pub enum Error {
         target: &'static str,
         /// The address that was not written.
         address: String,
+    },
+
+    /// A secret server is sealed, so no side was read.
+    #[error("{}", prose::secret_store_sealed(target, remedy, output))]
+    SecretStoreSealed {
+        /// The store target's word.
+        target: &'static str,
+        /// The command the operator runs to unseal it.
+        remedy: String,
+        /// The client's own words, verbatim.
+        output: String,
+    },
+
+    /// A value holding bytes the store's channel would change on the way.
+    #[error(
+        "{}",
+        prose::secret_store_value_altered(target, address, channel, bytes)
+    )]
+    SecretStoreValueAltered {
+        /// The store target's word.
+        target: &'static str,
+        /// The address that was not written.
+        address: String,
+        /// The channel, as the refusal names it.
+        channel: &'static str,
+        /// What the value holds that the channel changes.
+        bytes: &'static str,
     },
 
     /// One declared address names more than one secret in the store.

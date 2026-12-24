@@ -102,8 +102,14 @@ impl StoreTarget {
         match self {
             Self::OpenBao => ["safix-to-openbao", "openbao-to-safix"],
             Self::HashicorpVault => ["safix-to-hashicorp-vault", "hashicorp-vault-to-safix"],
-            Self::AwsSecretsManager => ["safix-to-aws-secrets-manager", "aws-secrets-manager-to-safix"],
-            Self::AwsParameterStore => ["safix-to-aws-parameter-store", "aws-parameter-store-to-safix"],
+            Self::AwsSecretsManager => [
+                "safix-to-aws-secrets-manager",
+                "aws-secrets-manager-to-safix",
+            ],
+            Self::AwsParameterStore => [
+                "safix-to-aws-parameter-store",
+                "aws-parameter-store-to-safix",
+            ],
         }
     }
 
@@ -130,7 +136,10 @@ impl StoreTarget {
     /// The target a word names, or none where it names no target here.
     #[must_use]
     pub fn of(word: &str) -> Option<Self> {
-        Self::ALL.iter().copied().find(|target| target.word() == word)
+        Self::ALL
+            .iter()
+            .copied()
+            .find(|target| target.word() == word)
     }
 }
 
@@ -206,7 +215,10 @@ impl StoreDeclared {
     /// Every declared mapping's name, for a refusal that has to list them.
     #[must_use]
     pub fn declared(&self) -> Vec<String> {
-        self.mappings.iter().map(|mapping| mapping.id.clone()).collect()
+        self.mappings
+            .iter()
+            .map(|mapping| mapping.id.clone())
+            .collect()
     }
 }
 

@@ -62,10 +62,9 @@ pub(crate) fn text(document: &[u8], path: &[&str]) -> Result<Option<Secret>, Str
     match leaf(document, path)? {
         Leaf::Text(value) => Ok(Some(value)),
         Leaf::Missing | Leaf::Null => Ok(None),
-        Leaf::Number(_) | Leaf::Flag | Leaf::Other => Err(format!(
-            "the member at {} is not a string",
-            path.join(".")
-        )),
+        Leaf::Number(_) | Leaf::Flag | Leaf::Other => {
+            Err(format!("the member at {} is not a string", path.join(".")))
+        }
     }
 }
 
@@ -140,9 +139,7 @@ impl<'de> Visitor<'de> for Walk<'_> {
     }
 
     fn visit_i64<E: de::Error>(self, number: i64) -> Result<Leaf, E> {
-        Ok(self.at_leaf(
-            u64::try_from(number).map_or(Leaf::Other, Leaf::Number),
-        ))
+        Ok(self.at_leaf(u64::try_from(number).map_or(Leaf::Other, Leaf::Number)))
     }
 
     fn visit_f64<E: de::Error>(self, _: f64) -> Result<Leaf, E> {
@@ -180,7 +177,8 @@ mod tests {
 
     #[test]
     fn one_member_is_read_and_its_siblings_are_not_kept() {
-        let document = br#"{"data":{"data":{"other":"not ours","value":"s3cr\nt"},"metadata":{"version":7}}}"#;
+        let document =
+            br#"{"data":{"data":{"other":"not ours","value":"s3cr\nt"},"metadata":{"version":7}}}"#;
         let Leaf::Text(found) = leaf(document, &["data", "data", "value"]).unwrap() else {
             unreachable!("the value was not found")
         };
@@ -206,7 +204,11 @@ mod tests {
             leaf(document, &["data", "data", "value"]).unwrap(),
             Leaf::Missing
         ));
-        assert!(text(document, &["data", "data", "value"]).unwrap().is_none());
+        assert!(
+            text(document, &["data", "data", "value"])
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]
@@ -217,7 +219,7 @@ mod tests {
 
     #[test]
     fn a_syntax_error_names_no_input() {
-        let refusal = leaf(br#"{"value":"hunter2"#, &["value"]).unwrap_err();
+        let refusal = leaf(br#"{"value":"hunter2"#, &["value"]).err().unwrap();
         assert!(!refusal.contains("hunter2"));
     }
 }

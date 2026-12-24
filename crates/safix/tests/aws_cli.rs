@@ -47,7 +47,9 @@ fn installed() -> bool {
         "this run requires aws and moto_server on the path and fixture credentials set"
     );
     if !present {
-        eprintln!("aws_cli: aws, moto_server or the fixture credentials are absent; nothing was asserted");
+        eprintln!(
+            "aws_cli: aws, moto_server or the fixture credentials are absent; nothing was asserted"
+        );
     }
     present
 }
@@ -216,20 +218,45 @@ fn a_secret_changed_after_the_read_is_refused_and_kept() {
     }
     let server = Server::start();
     server.aws(
-        &["secretsmanager", "create-secret", "--name", "app/api", "--secret-string", "first"],
+        &[
+            "secretsmanager",
+            "create-secret",
+            "--name",
+            "app/api",
+            "--secret-string",
+            "first",
+        ],
         None,
     );
     let mut store = Store::open(StoreTarget::AwsSecretsManager, &server.location("app/")).unwrap();
     assert!(held(&store, "app/api").unwrap().equals(&value("first")));
     server.aws(
-        &["secretsmanager", "put-secret-value", "--secret-id", "app/api", "--secret-string", "theirs"],
+        &[
+            "secretsmanager",
+            "put-secret-value",
+            "--secret-id",
+            "app/api",
+            "--secret-string",
+            "theirs",
+        ],
         None,
     );
     let refusal = store
         .write("app/api", &record("ours"), Existing::Present, None)
         .unwrap_err();
-    assert!(matches!(refusal, Error::SecretStoreMoved { .. }), "{refusal}");
-    let kept = server.aws(&["secretsmanager", "get-secret-value", "--secret-id", "app/api"], None);
+    assert!(
+        matches!(refusal, Error::SecretStoreMoved { .. }),
+        "{refusal}"
+    );
+    let kept = server.aws(
+        &[
+            "secretsmanager",
+            "get-secret-value",
+            "--secret-id",
+            "app/api",
+        ],
+        None,
+    );
     assert_eq!(kept["SecretString"], "theirs");
 }
 
@@ -242,15 +269,33 @@ fn a_create_onto_a_name_another_writer_took_is_refused() {
     let mut store = Store::open(StoreTarget::AwsParameterStore, &server.location("/app")).unwrap();
     assert!(held(&store, "/app/token").is_none());
     server.aws(
-        &["ssm", "put-parameter", "--name", "/app/token", "--type", "SecureString", "--value", "theirs"],
+        &[
+            "ssm",
+            "put-parameter",
+            "--name",
+            "/app/token",
+            "--type",
+            "SecureString",
+            "--value",
+            "theirs",
+        ],
         None,
     );
     let refusal = store
         .write("/app/token", &record("ours"), Existing::Absent, None)
         .unwrap_err();
-    assert!(matches!(refusal, Error::SecretStoreMoved { .. }), "{refusal}");
+    assert!(
+        matches!(refusal, Error::SecretStoreMoved { .. }),
+        "{refusal}"
+    );
     let kept = server.aws(
-        &["ssm", "get-parameter", "--name", "/app/token", "--with-decryption"],
+        &[
+            "ssm",
+            "get-parameter",
+            "--name",
+            "/app/token",
+            "--with-decryption",
+        ],
         None,
     );
     assert_eq!(kept["Parameter"]["Value"], "theirs");
@@ -274,7 +319,13 @@ fn parameter_store_keeps_the_type_and_the_history() {
     assert_eq!(current["Parameter"]["Type"], "SecureString");
     assert_eq!(current["Parameter"]["Version"], 2);
     let history = server.aws(
-        &["ssm", "get-parameter-history", "--name", "/app/db", "--with-decryption"],
+        &[
+            "ssm",
+            "get-parameter-history",
+            "--name",
+            "/app/db",
+            "--with-decryption",
+        ],
         None,
     );
     assert_eq!(history["Parameters"][0]["Value"], "first\n");
@@ -287,20 +338,85 @@ fn the_memory_lands_in_the_companion_and_the_listing_claims_both() {
     }
     let server = Server::start();
     server.aws(
-        &["ssm", "put-parameter", "--name", "/app/stray", "--type", "SecureString", "--value", "x"],
+        &[
+            "ssm",
+            "put-parameter",
+            "--name",
+            "/app/stray",
+            "--type",
+            "SecureString",
+            "--value",
+            "x",
+        ],
         None,
     );
     let mut store = Store::open(StoreTarget::AwsParameterStore, &server.location("/app")).unwrap();
     store.read("/app/db", &ResolvedFields::default()).unwrap();
     let memory = value("safix-sync-v1 0000");
     store
-        .write("/app/db", &record("agreed"), Existing::Absent, Some(&memory))
+        .write(
+            "/app/db",
+            &record("agreed"),
+            Existing::Absent,
+            Some(&memory),
+        )
         .unwrap();
     assert!(store.recall("/app/db").unwrap().equals(&memory));
     let mut listed = store.list().unwrap();
     listed.sort();
-    assert_eq!(listed, ["/app/db", "/app/db.safix-sync-state", "/app/stray"]);
+    assert_eq!(
+        listed,
+        ["/app/db", "/app/db.safix-sync-state", "/app/stray"]
+    );
     let claimed = store.claims("/app/db");
     assert!(claimed.contains(&String::from("/app/db.safix-sync-state")));
     assert!(!claimed.contains(&String::from("/app/stray")));
+}
+
+/// The CLI reads a `file://` parameter in text mode and turns a carriage
+/// return into a newline, so safix refuses such a value before sending it.
+#[test]
+fn a_carriage_return_is_refused_because_the_cli_would_change_it() {
+    if !installed() {
+        return;
+    }
+    let server = Server::start();
+    // What the CLI does with it, sent by the test rather than by safix.
+    server.aws(
+        &[
+            "secretsmanager",
+            "create-secret",
+            "--name",
+            "app/crlf",
+            "--secret-string",
+            "file:///dev/stdin",
+        ],
+        Some("line\r\nnext"),
+    );
+    let stored = server.aws(
+        &[
+            "secretsmanager",
+            "get-secret-value",
+            "--secret-id",
+            "app/crlf",
+        ],
+        None,
+    );
+    assert_eq!(stored["SecretString"], "line\nnext");
+
+    let mut store = Store::open(StoreTarget::AwsSecretsManager, &server.location("app/")).unwrap();
+    assert!(held(&store, "app/refused").is_none());
+    let refusal = store
+        .write(
+            "app/refused",
+            &record("line\r\nnext"),
+            Existing::Absent,
+            None,
+        )
+        .unwrap_err();
+    assert!(
+        matches!(refusal, Error::SecretStoreValueAltered { .. }),
+        "{refusal}"
+    );
+    assert!(held(&store, "app/refused").is_none());
 }

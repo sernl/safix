@@ -58,7 +58,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use super::{Backend, Held, StoreTarget, Location, json, process};
+use super::{Backend, Held, Location, StoreTarget, json, process};
 use crate::error::{Error, Result};
 use crate::secret::Secret;
 
@@ -86,6 +86,12 @@ pub fn address(path: &str, key: &str) -> String {
 /// default one.
 fn parts(address: &str) -> (&str, &str) {
     address.rsplit_once('#').unwrap_or((address, DEFAULT_KEY))
+}
+
+/// How many ways an address splits into a path and a key: one, unless a `#`
+/// sits in the path or the key as well as between them.
+fn readings(address: &str) -> usize {
+    address.matches('#').count().max(1)
 }
 
 /// What a read observed of a secret's newest version.
@@ -130,7 +136,10 @@ impl Kv {
             variable,
             address: location.address.clone(),
             namespace: location.namespace.clone(),
-            mount: location.mount.clone().unwrap_or_else(|| String::from("secret")),
+            mount: location
+                .mount
+                .clone()
+                .unwrap_or_else(|| String::from("secret")),
             prefix: location.prefix.clone(),
             observed: RefCell::new(BTreeMap::new()),
         };
@@ -185,6 +194,9 @@ impl Kv {
         if answer.success {
             return Ok(());
         }
+        if sealed(&answer.stderr) {
+            return Err(self.sealed(answer.stderr));
+        }
         if signed_out(&answer.stderr) {
             return Err(Error::SecretStoreSignedOut {
                 target: self.kind.word(),
@@ -208,6 +220,9 @@ impl Kv {
     }
 
     fn failed(&self, address: &str, arguments: &[String], output: String) -> Error {
+        if sealed(&output) {
+            return self.sealed(output);
+        }
         if signed_out(&output) && !output.contains("permission denied") {
             return Error::SecretStoreSignedOut {
                 target: self.kind.word(),
@@ -219,6 +234,30 @@ impl Kv {
             target: self.kind.word(),
             address: address.to_owned(),
             arguments: arguments.join(" "),
+            output,
+        }
+    }
+
+    /// The path and key of an address that names exactly one of each.
+    fn split<'a>(&self, address: &'a str) -> Result<(&'a str, &'a str)> {
+        match readings(address) {
+            1 => Ok(parts(address)),
+            matched => Err(Error::SecretStoreAddressAmbiguous {
+                target: self.kind.word(),
+                address: address.to_owned(),
+                matched,
+            }),
+        }
+    }
+
+    fn sealed(&self, output: String) -> Error {
+        let remedy = match &self.address {
+            Some(address) => format!("{} operator unseal -address={address}", self.client()),
+            None => format!("{} operator unseal", self.client()),
+        };
+        Error::SecretStoreSealed {
+            target: self.kind.word(),
+            remedy,
             output,
         }
     }
@@ -272,9 +311,10 @@ impl Kv {
 
 impl Backend for Kv {
     fn location(&self) -> String {
-        let server = self.address.clone().unwrap_or_else(|| {
-            format!("the server {} is configured for", self.client())
-        });
+        let server = self
+            .address
+            .clone()
+            .unwrap_or_else(|| format!("the server {} is configured for", self.client()));
         match &self.namespace {
             Some(namespace) => format!("{server}, namespace {namespace}, mount {}", self.mount),
             None => format!("{server}, mount {}", self.mount),
@@ -282,7 +322,7 @@ impl Backend for Kv {
     }
 
     fn read(&self, address: &str) -> Result<Option<Held>> {
-        let (path, key) = parts(address);
+        let (path, key) = self.split(address)?;
         let arguments = self.kv("get", &[], path);
         let answer = self.run(&arguments, None)?;
         if !answer.success {
@@ -331,7 +371,7 @@ impl Backend for Kv {
                 address: address.to_owned(),
             });
         }
-        let (path, key) = parts(address);
+        let (path, key) = self.split(address)?;
         let observed = self.observed.borrow().get(path).copied();
         let observed = match observed {
             Some(observed) => observed,
@@ -357,7 +397,10 @@ impl Backend for Kv {
             .map_err(|cause| Error::SecretRead { cause })?;
         let answer = self.run(&arguments, Some(&body))?;
         if !answer.success {
-            if answer.stderr.contains("check-and-set parameter did not match") {
+            if answer
+                .stderr
+                .contains("check-and-set parameter did not match")
+            {
                 return Err(Error::SecretStoreMoved {
                     target: self.kind.word(),
                     address: address.to_owned(),
@@ -395,6 +438,12 @@ impl Backend for Kv {
     }
 }
 
+/// Whether a client's refusal says the server is sealed: `bao` and `vault`
+/// relay the server's 503 with its error, which names the seal.
+fn sealed(output: &str) -> bool {
+    output.contains("Code: 503") && output.contains("sealed")
+}
+
 /// Whether a client's refusal says it holds no token the server accepts.
 ///
 /// A forbidden path on an accepted token is also `permission denied`, which
@@ -415,5 +464,12 @@ mod tests {
         assert_eq!(address("app/db", "password"), "app/db#password");
         assert_eq!(parts("app/db#password"), ("app/db", "password"));
         assert_eq!(parts("app/db"), ("app/db", DEFAULT_KEY));
+    }
+
+    #[test]
+    fn an_address_with_a_second_separator_reads_two_ways() {
+        assert_eq!(readings("app/db#password"), 1);
+        assert_eq!(readings("app/db"), 1);
+        assert_eq!(readings("app#db#password"), 2);
     }
 }

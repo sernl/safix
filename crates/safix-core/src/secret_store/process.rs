@@ -66,9 +66,7 @@ pub(crate) fn run(
                 target,
                 address: String::from("<the store>"),
                 arguments: arguments.join(" "),
-                output: String::from(
-                    "the client was started without the pipe its value travels",
-                ),
+                output: String::from("the client was started without the pipe its value travels"),
             });
         };
         stdin

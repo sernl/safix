@@ -218,6 +218,13 @@ impl Secret {
         self.0.expose_secret().contains(&0)
     }
 
+    /// Whether the value holds `byte`, for a channel that changes it on the
+    /// way.
+    #[must_use]
+    pub(crate) fn contains_byte(&self, byte: u8) -> bool {
+        self.0.expose_secret().contains(&byte)
+    }
+
     /// A second value holding the same bytes, zeroed independently.
     #[must_use]
     pub(crate) fn duplicate(&self) -> Self {

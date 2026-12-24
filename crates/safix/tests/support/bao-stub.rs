@@ -31,6 +31,8 @@
 //!
 //! # Switches
 //!
+//! - `SAFIX_BAO_STUB_SEALED`: every request answers the 503 a sealed server
+//!   gets.
 //! - `SAFIX_BAO_STUB_SIGNED_OUT`: every request answers the 403 an unaccepted
 //!   token gets.
 //! - `SAFIX_BAO_STUB_REFUSES=<path>`: requests on that path answer 403.
@@ -50,6 +52,9 @@ fn main() -> ! {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     record("argv", &arguments.join(" "));
     refuse_a_value_in_argv_or_environment(&arguments);
+    if named("SAFIX_BAO_STUB_SEALED").is_some() {
+        sealed("auth/token/lookup-self");
+    }
     if named("SAFIX_BAO_STUB_SIGNED_OUT").is_some() {
         forbidden("auth/token/lookup-self");
     }
@@ -62,7 +67,10 @@ fn main() -> ! {
             std::process::exit(0);
         }
         ["kv", verb, rest @ ..] => kv(verb, rest),
-        other => refuse(&format!("Usage: bao <command> [args]\n(stub) {}", other.join(" "))),
+        other => refuse(&format!(
+            "Usage: bao <command> [args]\n(stub) {}",
+            other.join(" ")
+        )),
     }
 }
 
@@ -113,7 +121,9 @@ fn get(mount: &str, path: &str) -> ! {
         .as_ref()
         .map_or_else(|| String::from("null"), |data| object(data));
     if named("SAFIX_BAO_STUB_KV1").is_some() {
-        println!(r#"{{"request_id":"stub","lease_id":"","lease_duration":2764800,"renewable":false,"data":{data},"warnings":null}}"#);
+        println!(
+            r#"{{"request_id":"stub","lease_id":"","lease_duration":2764800,"renewable":false,"data":{data},"warnings":null}}"#
+        );
     } else {
         println!(
             r#"{{"request_id":"stub","lease_id":"","lease_duration":0,"renewable":false,"data":{{"data":{data},"metadata":{{"created_time":"2026-12-24T02:02:44Z","custom_metadata":null,"deletion_time":"","destroyed":false,"version":{}}}}},"warnings":null}}"#,
@@ -156,7 +166,12 @@ fn write(verb: &str, mount: &str, path: &str, cas: Option<u64>, assignment: Opti
         refuse("(stub) the value is not UTF-8");
     };
     let mut data = match (verb, existing) {
-        ("patch", Some(Secret { data: Some(data), .. })) => data,
+        (
+            "patch",
+            Some(Secret {
+                data: Some(data), ..
+            }),
+        ) => data,
         _ => BTreeMap::new(),
     };
     data.insert(key.to_owned(), value);
@@ -276,12 +291,22 @@ fn forbidden(path: &str) -> ! {
     ));
 }
 
+/// The 503 a sealed server answers every request with, as `bao` 2.7.2 prints
+/// it.
+fn sealed(path: &str) -> ! {
+    refuse(&format!(
+        "Error making API request.\n\nURL: GET http://127.0.0.1:8200/v1/{path}\nCode: 503. Errors:\n\n* Vault is sealed"
+    ));
+}
+
 fn spool() -> PathBuf {
     PathBuf::from(named(SPOOL).unwrap_or_else(|| refuse(&format!("{SPOOL} names no directory"))))
 }
 
 fn named(variable: &str) -> Option<String> {
-    std::env::var(variable).ok().filter(|value| !value.is_empty())
+    std::env::var(variable)
+        .ok()
+        .filter(|value| !value.is_empty())
 }
 
 fn record(name: &str, line: &str) {
@@ -295,6 +320,8 @@ fn record(name: &str, line: &str) {
 }
 
 fn refuse(message: &str) -> ! {
-    let _ = std::io::stderr().lock().write_all(format!("{message}\n").as_bytes());
+    let _ = std::io::stderr()
+        .lock()
+        .write_all(format!("{message}\n").as_bytes());
     std::process::exit(2);
 }

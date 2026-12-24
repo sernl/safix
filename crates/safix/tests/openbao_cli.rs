@@ -21,8 +21,9 @@
 //!
 //! - a client with no token the server accepts is refused as signed out,
 //!   naming `bao login`;
+//! - a sealed server is refused as sealed, naming `bao operator unseal`;
 //! - an absent path reads as absent, and a create stores the bytes given, a
-//!   trailing newline included;
+//!   carriage return and a trailing newline included;
 //! - a change merges into the secret's other keys rather than replacing them;
 //! - a secret changed after the run's read is refused as moved and keeps the
 //!   other writer's value;
@@ -87,10 +88,8 @@ impl Server {
             .local_addr()
             .unwrap()
             .port();
-        let home = std::env::temp_dir().join(format!(
-            "safix-openbao-cli-{label}-{}",
-            std::process::id()
-        ));
+        let home =
+            std::env::temp_dir().join(format!("safix-openbao-cli-{label}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
         std::fs::create_dir_all(&home).unwrap();
         let mut child = Command::new("bao")
@@ -224,18 +223,38 @@ fn a_create_stores_the_bytes_and_a_change_keeps_the_other_keys() {
             .is_none()
     );
     store
-        .write("apps/db#password", &record("s3cr\nt\n"), Existing::Absent, None)
+        .write(
+            "apps/db#password",
+            &record("s3cr\r\nt\n"),
+            Existing::Absent,
+            None,
+        )
         .unwrap();
-    assert!(held(&store, "apps/db#password").unwrap().equals(&value("s3cr\nt\n")));
+    assert!(
+        held(&store, "apps/db#password")
+            .unwrap()
+            .equals(&value("s3cr\r\nt\n"))
+    );
 
     // Another writer adds a key; safix's next change must not remove it.
-    let other = server.bao(&["kv", "patch", "-mount=secret", "apps/db", "user=-"], Some("alice"));
+    let other = server.bao(
+        &["kv", "patch", "-mount=secret", "apps/db", "user=-"],
+        Some("alice"),
+    );
     assert!(other.contains("version"));
     assert!(held(&store, "apps/db#password").is_some());
     store
-        .write("apps/db#password", &record("rotated"), Existing::Present, None)
+        .write(
+            "apps/db#password",
+            &record("rotated"),
+            Existing::Present,
+            None,
+        )
         .unwrap();
-    let after = server.bao(&["kv", "get", "-format=json", "-mount=secret", "apps/db"], None);
+    let after = server.bao(
+        &["kv", "get", "-format=json", "-mount=secret", "apps/db"],
+        None,
+    );
     let after: serde_json::Value = serde_json::from_str(&after).unwrap();
     assert_eq!(after["data"]["data"]["user"], "alice");
     assert_eq!(after["data"]["data"]["password"], "rotated");
@@ -243,10 +262,17 @@ fn a_create_stores_the_bytes_and_a_change_keeps_the_other_keys() {
     // there to read.
     assert_eq!(after["data"]["metadata"]["version"], 3);
     let first = server.bao(
-        &["kv", "get", "-format=json", "-version=1", "-mount=secret", "apps/db"],
+        &[
+            "kv",
+            "get",
+            "-format=json",
+            "-version=1",
+            "-mount=secret",
+            "apps/db",
+        ],
         None,
     );
-    assert!(first.contains("s3cr\\nt\\n"));
+    assert!(first.contains("s3cr\\r\\nt\\n"));
 }
 
 #[test]
@@ -255,16 +281,32 @@ fn a_change_another_writer_made_after_the_read_is_refused_and_kept() {
         return;
     }
     let server = Server::start("moved", &token());
-    server.bao(&["kv", "put", "-mount=secret", "apps/api", "value=-"], Some("first"));
+    server.bao(
+        &["kv", "put", "-mount=secret", "apps/api", "value=-"],
+        Some("first"),
+    );
     let mut store = Store::open(StoreTarget::OpenBao, &server.location()).unwrap();
-    assert!(held(&store, "apps/api#value").unwrap().equals(&value("first")));
+    assert!(
+        held(&store, "apps/api#value")
+            .unwrap()
+            .equals(&value("first"))
+    );
 
-    server.bao(&["kv", "put", "-mount=secret", "apps/api", "value=-"], Some("theirs"));
+    server.bao(
+        &["kv", "put", "-mount=secret", "apps/api", "value=-"],
+        Some("theirs"),
+    );
     let refusal = store
         .write("apps/api#value", &record("ours"), Existing::Present, None)
         .unwrap_err();
-    assert!(matches!(refusal, Error::SecretStoreMoved { .. }), "{refusal}");
-    let kept = server.bao(&["kv", "get", "-field=value", "-mount=secret", "apps/api"], None);
+    assert!(
+        matches!(refusal, Error::SecretStoreMoved { .. }),
+        "{refusal}"
+    );
+    let kept = server.bao(
+        &["kv", "get", "-field=value", "-mount=secret", "apps/api"],
+        None,
+    );
     assert_eq!(kept, "theirs");
 }
 
@@ -274,7 +316,10 @@ fn a_deleted_newest_version_is_present_without_a_value_and_takes_a_new_one() {
         return;
     }
     let server = Server::start("deleted", &token());
-    server.bao(&["kv", "put", "-mount=secret", "apps/old", "value=-"], Some("gone"));
+    server.bao(
+        &["kv", "put", "-mount=secret", "apps/old", "value=-"],
+        Some("gone"),
+    );
     server.bao(&["kv", "delete", "-mount=secret", "apps/old"], None);
     let mut store = Store::open(StoreTarget::OpenBao, &server.location()).unwrap();
 
@@ -286,7 +331,11 @@ fn a_deleted_newest_version_is_present_without_a_value_and_takes_a_new_one() {
     store
         .write("apps/old#value", &record("back"), Existing::Present, None)
         .unwrap();
-    assert!(held(&store, "apps/old#value").unwrap().equals(&value("back")));
+    assert!(
+        held(&store, "apps/old#value")
+            .unwrap()
+            .equals(&value("back"))
+    );
 }
 
 #[test]
@@ -295,8 +344,14 @@ fn a_version_one_mount_is_refused() {
         return;
     }
     let server = Server::start("kv1", &token());
-    server.bao(&["secrets", "enable", "-path=legacy", "-version=1", "kv"], None);
-    server.bao(&["kv", "put", "-mount=legacy", "apps/one", "value=-"], Some("flat"));
+    server.bao(
+        &["secrets", "enable", "-path=legacy", "-version=1", "kv"],
+        None,
+    );
+    server.bao(
+        &["kv", "put", "-mount=legacy", "apps/one", "value=-"],
+        Some("flat"),
+    );
     let location = Location {
         mount: Some(String::from("legacy")),
         ..server.location()
@@ -318,12 +373,22 @@ fn the_memory_lands_in_the_companion_and_the_listing_claims_both() {
         return;
     }
     let server = Server::start("memory", &token());
-    server.bao(&["kv", "put", "-mount=secret", "apps/stray", "value=-"], Some("nobody's"));
+    server.bao(
+        &["kv", "put", "-mount=secret", "apps/stray", "value=-"],
+        Some("nobody's"),
+    );
     let mut store = Store::open(StoreTarget::OpenBao, &server.location()).unwrap();
-    store.read("apps/db#value", &ResolvedFields::default()).unwrap();
+    store
+        .read("apps/db#value", &ResolvedFields::default())
+        .unwrap();
     let memory = value("safix-sync-v1 0000");
     store
-        .write("apps/db#value", &record("agreed"), Existing::Absent, Some(&memory))
+        .write(
+            "apps/db#value",
+            &record("agreed"),
+            Existing::Absent,
+            Some(&memory),
+        )
         .unwrap();
     assert!(store.recall("apps/db#value").unwrap().equals(&memory));
 
@@ -338,4 +403,23 @@ fn the_memory_lands_in_the_companion_and_the_listing_claims_both() {
     assert!(claimed.contains(&String::from("apps/db.safix-sync-state")));
     assert!(store.is_companion("apps/db.safix-sync-state"));
     assert!(!claimed.contains(&String::from("apps/stray")));
+}
+
+#[test]
+fn a_sealed_server_is_refused_naming_the_unseal() {
+    if !installed() {
+        return;
+    }
+    let server = Server::start("sealed", &token());
+    server.bao(&["operator", "seal"], None);
+    let Err(refusal) = Store::open(StoreTarget::OpenBao, &server.location()) else {
+        panic!("a store opened on a sealed server");
+    };
+    let Error::SecretStoreSealed { remedy, .. } = refusal else {
+        panic!("not refused as sealed: {refusal}");
+    };
+    assert_eq!(
+        remedy,
+        format!("bao operator unseal -address={}", server.address)
+    );
 }

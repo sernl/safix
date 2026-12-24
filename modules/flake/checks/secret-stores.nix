@@ -33,10 +33,9 @@
       integration = import ./integration.nix { inherit pkgs; };
       withServer =
         tools: environment: name: target:
-        (integration.runOneWith tools config.checks.safix-integration name target "").overrideAttrs
-          (old: {
-            env = old.env // environment;
-          });
+        (integration.runOneWith tools config.checks.safix-integration name target "").overrideAttrs (old: {
+          env = old.env // environment;
+        });
     in
     lib.mkIf pkgs.stdenv.hostPlatform.isLinux {
       checks.safix-openbao-cli = withServer [ pkgs.openbao ] {

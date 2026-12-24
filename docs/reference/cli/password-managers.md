@@ -121,3 +121,21 @@ A refused mapping does not stop the others.
 
 The refusals of `audit` apply, and `safix::source_has_no_value`, `safix::sync_source_empty` and `safix::generator_definition_drifted` refuse a mapping whose safix side holds no value or whose clan generator is outdated; `safix::sync_group_incomplete` and `safix::sync_group_pull_refused` are reported for a mapping another mapping of its entry withheld.
 Each target's own refusals are in [Refusal codes](../refusals.md#the-clan-bridge).
+
+## Secret servers and cloud secret stores
+
+```text
+safix audit [openbao|hashicorp-vault|aws-secrets-manager|aws-parameter-store] [<mapping>...] [--json]
+safix sync [openbao|hashicorp-vault|aws-secrets-manager|aws-parameter-store] [<mapping>...] [--json]
+```
+
+Both subcommands take these targets the way they take the password managers', with the modes `<target>-to-safix`, `safix-to-<target>`, `two-way` and `backup`; see [Syncing to secret servers and cloud secret stores](../../guides/secret-servers.md).
+Before any mapping is read the client is checked to be authenticated (`bao token lookup`, `vault token lookup`, `aws sts get-caller-identity`), and a client that is not is refused with `safix::secret_store_signed_out`, a sealed server with `safix::secret_store_sealed`; safix runs neither a login nor an unseal.
+
+A value reaches the client on standard input as `kv put` or `kv patch` with `<key>=-`, and every write carries `-cas` with the version this run read, so a secret another writer changed in between is refused with `safix::secret_store_moved` and kept.
+A change patches the mapped key and keeps the secret's other keys.
+No mode deletes, destroys or rolls back a version; the versions a write supersedes stay readable in the store.
+On the two AWS targets a value reaches `aws` as `file:///dev/stdin`, a value holding a carriage return is refused with `safix::secret_store_value_altered` because the CLI's text-mode reader would turn it into a newline, a create fails where the name exists, and a change is preceded by a recheck of the version this run read, which narrows a race with another writer without closing it.
+`audit` lists the secrets under the declared `prefix` that no mapping declares as lingering, and leaves out the companion secrets named `<path>.safix-sync-state`, where a two-way mapping keeps its last agreement.
+
+The refusals are in [Refusal codes](../refusals.md#secret-servers-and-cloud-secret-stores).

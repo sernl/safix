@@ -128,6 +128,14 @@ path = "tests/support/projection-dump.rs"
 name = "safix-bao-stub"
 path = "tests/support/bao-stub.rs"
 
+# The `aws` the Secrets Manager and Parameter Store suite delegates to, held to
+# the real CLI against moto by `checks.safix-aws-cli`. It refuses any invocation
+# whose argv or environment carries a value it holds, a value passed other than
+# as `file:///dev/stdin`, and every operation but the eight safix runs.
+[[bin]]
+name = "safix-aws-stub"
+path = "tests/support/aws-stub.rs"
+
 [dependencies]
 safix-core.workspace = true
 thiserror.workspace = true

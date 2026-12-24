@@ -168,6 +168,11 @@ let
     # authentication path needs the network, so the stand-in is the only
     # `op` any check of this repository runs.
     SAFIX_TEST_OP_STUB = "${suite}/libexec/safix-op-stub";
+    # OpenBao's and HashiCorp Vault's client. `checks.safix-openbao-cli`
+    # holds it to the real `bao`; `vault` is unfree and no check runs it.
+    SAFIX_TEST_BAO_STUB = "${suite}/libexec/safix-bao-stub";
+    # The AWS CLI, held to the real one against moto by `checks.safix-aws-cli`.
+    SAFIX_TEST_AWS_STUB = "${suite}/libexec/safix-aws-stub";
   };
 
   # One check that runs one test of the compiled suite, with something on `PATH`
