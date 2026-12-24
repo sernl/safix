@@ -304,6 +304,7 @@ refusal_codes! {
     IdentityPassphraseRejected => "safix::identity_passphrase_rejected",
     IdentityPassphraseUnsupported => "safix::identity_passphrase_unsupported",
     IdentityFileEncrypted => "safix::identity_file_encrypted",
+    RawAgeRecipientsMixed => "safix::raw_age_recipients_mixed",
 }
 
 /// The namespace shared by every refusal code.

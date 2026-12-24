@@ -2760,6 +2760,14 @@ pub enum Error {
         /// The encrypted identity file.
         file: String,
     },
+
+    /// A raw age file's audience holds both hybrid post-quantum and classic
+    /// recipients, which age cannot encrypt one file to; nothing was written.
+    #[error("{}", prose::raw_age_recipients_mixed(file))]
+    RawAgeRecipientsMixed {
+        /// The raw age file.
+        file: String,
+    },
 }
 
 /// The result type this crate returns.

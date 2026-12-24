@@ -264,6 +264,12 @@ fn one_ssh_rule_opens_sops_and_raw_age_files_alike() {
     );
 }
 
+/// How long a run that unlocks the identity file is given before it is ended:
+/// age's passphrase decryption is an scrypt of work factor 18, about a second
+/// on an idle machine and many times that on a loaded one, which the picker's
+/// own deadline for keystrokes alone does not allow for.
+const PASSPHRASE_DEADLINE: &str = "180";
+
 /// The passphrase the identity file below is encrypted with.
 const PASSPHRASE: &str = "fixture identity passphrase";
 
@@ -323,6 +329,7 @@ fn a_passphrase_encrypted_identity_file_opens_a_file_at_a_terminal() {
         arguments: &["get", "alice", "api-token"],
         keystrokes: &[&[&format!("{PASSPHRASE}\n")]],
         drawn_before: &[Some("passphrase: ")],
+        deadline: Some(PASSPHRASE_DEADLINE),
         ..Pick::default()
     });
     assert_eq!(
@@ -364,6 +371,7 @@ fn a_wrong_passphrase_is_refused_and_decrypts_nothing() {
         arguments: &["get", "alice", "api-token"],
         keystrokes: &[&["not the passphrase\n"]],
         drawn_before: &[Some("passphrase: ")],
+        deadline: Some(PASSPHRASE_DEADLINE),
         graphical: true,
         ..Pick::default()
     });
@@ -426,4 +434,55 @@ fn keygen_refuses_a_passphrase_encrypted_identity_file() {
         "the encrypted identity file changed"
     );
     refused.silent_about("AGE-SECRET-KEY");
+}
+
+/// A raw age audience holding a hybrid person beside a classic recipient, as
+/// adding a hybrid person to a file a machine holds makes one, is refused by
+/// `fix` before it writes anything, naming both remedies.
+///
+/// Drill: without the check before the policy write, `fix` rewrote
+/// `.sops.yaml` and then failed inside age's own refusal.
+#[test]
+fn fix_refuses_a_raw_age_audience_mixing_hybrid_and_classic_before_writing() {
+    let mut fixture = Fixture::new();
+    fixture.seed_holder_of_nothing("alice");
+    let file = fixture.place_raw_age("alice", "deploy-key");
+    let hybrid_key = fixture.scratch("hybrid-key.txt");
+    let minted = Command::new("age-keygen")
+        .arg("-pq=true")
+        .arg("-o")
+        .arg(&hybrid_key)
+        .status()
+        .unwrap();
+    assert!(minted.success(), "could not mint a hybrid identity");
+    let hybrid = String::from_utf8(
+        Command::new("age-keygen")
+            .arg("-y")
+            .arg(&hybrid_key)
+            .output()
+            .unwrap()
+            .stdout,
+    )
+    .unwrap()
+    .trim()
+    .to_owned();
+    let machine = fixture.ssh_recipient();
+    fixture.set_audience(&file, &["alice"], &[&hybrid, &machine]);
+    commit(&fixture, &file, &encrypted(&[&machine]));
+    let before = std::fs::read(fixture.repo.join(&file)).unwrap();
+    let policy = fixture.read(".sops.yaml");
+    let head = fixture.head();
+
+    let refused = fixture.run_graphical_env(&["fix", "--yes"], &[]);
+    assert_eq!(refused.code, Some(1), "{}", refused.combined());
+    assert_eq!(refused.refusal_code(), "raw_age_recipients_mixed");
+    refused.says("safix keygen --kind age --classic");
+    refused.says("SOPS format");
+    assert_eq!(
+        std::fs::read(fixture.repo.join(&file)).unwrap(),
+        before,
+        "the raw age file changed"
+    );
+    assert_eq!(fixture.read(".sops.yaml"), policy, "the policy was rewritten");
+    assert_eq!(fixture.head(), head, "a commit was made");
 }

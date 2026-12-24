@@ -1780,3 +1780,17 @@ pub(super) fn identity_file_encrypted(file: &str) -> String {
         or decrypt the file, add the identity and encrypt it again with age -p yourself."
     )
 }
+
+/// A raw age audience mixes hybrid and classic recipients.
+pub(super) fn raw_age_recipients_mixed(file: &str) -> String {
+    format!(
+        "{file} is a raw age file, and its audience holds both hybrid post-quantum (age1pq1…) \
+        and classic recipients, which age cannot encrypt one file to, so nothing was written.\n\
+        \n\
+        A machine's recipient, an SSH key and a hardware key are always classic, so a person \
+        with a hybrid identity cannot share a raw age file with them. Either give that person \
+        a classic identity: safix keygen --kind age --classic, and declare its recipient for \
+        them; or keep the value in a SOPS format, which wraps the data key to each recipient \
+        separately and may mix the two."
+    )
+}

@@ -816,6 +816,17 @@ pub(crate) fn is_hybrid_recipient(recipient: &str) -> bool {
     recipient.starts_with("age1pq1")
 }
 
+/// Refuse a raw age file whose audience holds both hybrid and classic
+/// recipients, which age cannot encrypt one file to, before anything is
+/// written.
+pub(crate) fn refuse_mixed_raw_age(file: &str, recipients: &[String]) -> crate::Result<()> {
+    let hybrid = recipients.iter().filter(|recipient| is_hybrid_recipient(recipient)).count();
+    if hybrid > 0 && hybrid < recipients.len() {
+        return Err(crate::Error::RawAgeRecipientsMixed { file: file.to_owned() });
+    }
+    Ok(())
+}
+
 fn recipient_sets<'a>(
     destination: &Source,
     recipients: &'a [String],
@@ -866,11 +877,9 @@ fn recipient_sets<'a>(
         && age.iter().any(|recipient| is_hybrid_recipient(recipient))
         && !age.iter().all(|recipient| is_hybrid_recipient(recipient))
     {
-        return Err(document_error(
-            "encrypt",
-            &destination.path,
-            "native age cannot mix post-quantum and classic recipients",
-        ));
+        return Err(crate::Error::RawAgeRecipientsMixed {
+            file: destination.path.display().to_string(),
+        });
     }
     if age.is_empty() && pgp.is_empty() {
         return Err(document_error(
@@ -1292,8 +1301,7 @@ mod tests {
     fn refused_for_mixing(result: crate::Result<(Vec<&str>, Vec<&str>)>) -> bool {
         matches!(
             result,
-            Err(crate::Error::DocumentOperation { cause, .. })
-                if cause == "native age cannot mix post-quantum and classic recipients"
+            Err(crate::Error::RawAgeRecipientsMixed { .. })
         )
     }
 

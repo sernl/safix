@@ -129,6 +129,15 @@ pub fn run(
         .map(|file| (workspace.vault_root(), file.as_str()))
         .collect();
     crate::set::refuse_bad_repository_state(workspace, &touches)?;
+    let audiences = workspace.audiences()?;
+    for relative in &managed {
+        if crate::ciphertext::Format::from_path(Path::new(relative))?
+            == crate::ciphertext::Format::Age
+            && let Some(audience) = raw_age_audience(audiences, relative)
+        {
+            crate::ciphertext::refuse_mixed_raw_age(relative, &audience.recipients)?;
+        }
+    }
 
     write_policy(workspace, progress)?;
 
@@ -168,6 +177,19 @@ pub fn run(
     }
 }
 
+/// The audience a raw age file is wrapped to: its own, or its directory's.
+fn raw_age_audience<'a>(
+    audiences: &'a crate::model::Audiences,
+    relative: &str,
+) -> Option<&'a crate::model::Audience> {
+    audiences.for_file(relative).or_else(|| {
+        Path::new(relative)
+            .parent()
+            .and_then(Path::to_str)
+            .and_then(|directory| audiences.covering_dir(directory))
+    })
+}
+
 /// Re-wrap one raw age file to its declared audience, unless its audience
 /// record says it already is.
 ///
@@ -187,15 +209,8 @@ fn rewrap_age(
         return Ok(());
     }
     let audiences = workspace.audiences()?;
-    let audience = audiences
-        .for_file(relative)
-        .or_else(|| {
-            std::path::Path::new(relative)
-                .parent()
-                .and_then(std::path::Path::to_str)
-                .and_then(|directory| audiences.covering_dir(directory))
-        })
-        .ok_or_else(|| Error::NoAudienceForFile {
+    let audience =
+        raw_age_audience(audiences, relative).ok_or_else(|| Error::NoAudienceForFile {
             file: relative.into(),
         })?;
     let declared = age_audience::audience_digest(&audience.recipients);

@@ -179,6 +179,7 @@ No message quotes a `default`: a refusal names the file, the table and the key.
 | `safix::identity_passphrase_rejected` | The passphrase typed did not decrypt the identity file to an age identity; nothing was decrypted | It names the file; run again and type the passphrase it was encrypted with by `age -p` |
 | `safix::identity_passphrase_unsupported` | The age identity file is encrypted with a passphrase, and no `age-plugin-batchpass` is beside `age` or on `PATH` to decrypt it | It names the `age`; point `SAFIX_AGE` at the `age` of release 1.3.1 or later, which ships the plugin |
 | `safix::identity_file_encrypted` | `safix keygen`, `safix init` or enrolment was about to append an identity to an identity file encrypted with a passphrase; nothing was minted or appended | It names the file; point `SAFIX_AGE_KEY_FILE` at a plain identity file, or decrypt, append and re-encrypt the file yourself |
+| `safix::raw_age_recipients_mixed` | A raw age file's audience holds both hybrid (`age1pq1…`) and classic recipients, such as a hybrid person beside a machine or a hardware key, which age cannot encrypt one file to; nothing was written | It names the file; give the hybrid person a classic identity with `safix keygen --kind age --classic` and declare its recipient, or keep the value in a SOPS format, which may mix them |
 | `safix::keygen_no_identity_yet` | `--show` was asked and no identity has been minted here | Mint one first with `safix keygen` |
 | `safix::identity_key_file_unreadable` | The age key file could not be read | It names the path |
 
