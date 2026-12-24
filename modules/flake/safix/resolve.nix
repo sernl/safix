@@ -982,7 +982,8 @@ let
           file =
             if r.namingKey != null then vaultFile r.storage r.namingKey logicalFile format else logicalFile;
           inherit shared format;
-          neededForUsers = entry.neededForUsers or false;
+          neededFor = entry.neededFor or "services";
+          delivery = entry.delivery or "link";
           restartUnits = entry.restartUnits or [ ];
           reloadUnits = entry.reloadUnits or [ ];
           key =
@@ -2599,8 +2600,29 @@ let
         ++ sharedAndGranted
         ++ sharedPrivateEntry
         ++ crossSiloAudience;
+
+      # sops-nix's name for the users phase, and safix's up to 0.6.x, named
+      # with its replacement rather than accepted and dropped.
+      retiredNeededForUsers =
+        let
+          retired =
+            path: entries:
+            map
+              (
+                name:
+                "${path}.${name}.neededForUsers was replaced in safix 0.7.0: write neededFor = \"users\" for an entry installed before user creation, and remove neededForUsers = false, which is the default"
+              )
+              (
+                sortNames (builtins.attrNames (lib.filterAttrs (_: e: (e.neededForUsers or null) != null) entries))
+              );
+        in
+        retired "flake.safix.catalogue" r.catalogue
+        ++ lib.concatMap (user: retired "flake.safix.users.${user}.private" r.users.${user}.private) (
+          sortNames (builtins.attrNames r.users)
+        );
     in
-    baseErrors
+    retiredNeededForUsers
+    ++ baseErrors
     ++ entryErrors
     ++ undefinedRotationPolicy
     ++ recipientErrors
@@ -3104,7 +3126,8 @@ let
           {
             inherit (secret) mode sopsFile;
             format = secret.format or "yaml";
-            neededForUsers = secret.neededForUsers or false;
+            neededFor = secret.neededFor or "services";
+            delivery = secret.delivery or "link";
             restartUnits = secret.restartUnits or [ ];
             reloadUnits = secret.reloadUnits or [ ];
           }

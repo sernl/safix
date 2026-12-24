@@ -63,7 +63,8 @@ pub(crate) struct Storing {
     pub(crate) mode: Option<String>,
     pub(crate) owner: Option<String>,
     pub(crate) group: Option<String>,
-    pub(crate) needed_for_users: bool,
+    pub(crate) needed_for: String,
+    pub(crate) delivery: String,
     pub(crate) restart_units: Vec<String>,
     pub(crate) reload_units: Vec<String>,
 }
@@ -368,7 +369,8 @@ fn overlay(own: &Declaration, base: &Declaration) -> Declaration {
         mode: own.mode.clone().or_else(|| base.mode.clone()),
         owner: own.owner.clone().or_else(|| base.owner.clone()),
         group: own.group.clone().or_else(|| base.group.clone()),
-        needed_for_users: own.needed_for_users.or(base.needed_for_users),
+        needed_for: own.needed_for.clone().or_else(|| base.needed_for.clone()),
+        delivery: own.delivery.clone().or_else(|| base.delivery.clone()),
         restart_units: own
             .restart_units
             .clone()
@@ -637,7 +639,14 @@ impl Judge<'_> {
             mode: written.mode.clone(),
             owner: written.owner.clone(),
             group: written.group.clone(),
-            needed_for_users: written.needed_for_users.unwrap_or(false),
+            needed_for: written
+                .needed_for
+                .clone()
+                .unwrap_or_else(|| "services".to_owned()),
+            delivery: written
+                .delivery
+                .clone()
+                .unwrap_or_else(|| "link".to_owned()),
             restart_units: written.restart_units.clone().unwrap_or_default(),
             reload_units: written.reload_units.clone().unwrap_or_default(),
         })
@@ -771,7 +780,8 @@ fn placement_written(written: &Declaration) -> bool {
         || written.mode.is_some()
         || written.owner.is_some()
         || written.group.is_some()
-        || written.needed_for_users.is_some()
+        || written.needed_for.is_some()
+        || written.delivery.is_some()
         || written.restart_units.is_some()
         || written.reload_units.is_some()
 }

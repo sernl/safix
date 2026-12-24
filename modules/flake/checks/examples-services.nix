@@ -162,6 +162,16 @@ in
           "restartUnits"
         ] systemProfile.safix.templates."grafana.env";
 
+        # A template whose text is a file beside the host, delivered as a copy
+        # at its default path on the store.
+        copiedTemplate = lib.getAttrs [
+          "content"
+          "path"
+          "delivery"
+          "owner"
+          "group"
+        ] systemProfile.safix.templates."grafana-security.ini";
+
         # The deadline, read off the placement the resolver emitted rather than
         # off the declaration that set it. The generated value carries none, because
         # grafana cannot re-encrypt under a new secret key.
@@ -226,6 +236,17 @@ in
           owner = null;
           group = null;
           restartUnits = [ "grafana.service" ];
+        };
+        copiedTemplate = {
+          content = ''
+            [security]
+            admin_password = <safix:grafana-admin-password>
+            secret_key = <safix:grafana-secret-key>
+          '';
+          path = "/run/safix.d/copy/grafana-security.ini";
+          delivery = "copy";
+          owner = "grafana";
+          group = "grafana";
         };
         rotationOnHandSet = {
           policy = "quarterly";

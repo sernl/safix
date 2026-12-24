@@ -135,7 +135,8 @@ pub(crate) struct Declaration {
     pub(crate) mode: Option<String>,
     pub(crate) owner: Option<String>,
     pub(crate) group: Option<String>,
-    pub(crate) needed_for_users: Option<bool>,
+    pub(crate) needed_for: Option<String>,
+    pub(crate) delivery: Option<String>,
     pub(crate) restart_units: Option<Vec<String>>,
     pub(crate) reload_units: Option<Vec<String>>,
 }
@@ -207,9 +208,16 @@ const NO_CONVERSION: &str = "safix does not convert between key formats; store t
 const NO_PATH: &str = "where a value lands is a host's choice, declared in nix";
 const NO_SCRIPT: &str = "a script generator is declared in nix only";
 const NIX_BRIDGE: &str = "the clan bridge reads a clan flake, which only a nix evaluation can open";
+const NEEDED_FOR_USERS: &str = "0.7.0 replaced it with needed_for = \"users\"; needed_for_users = false is the default and is removed";
 
 /// The formats a ciphertext document may take.
 pub(crate) const FORMATS: [&str; 6] = ["yaml", "json", "dotenv", "ini", "binary", "age"];
+
+/// The phases an entry may be installed in, as `needed_for` names them.
+pub(crate) const PHASES: [&str; 4] = ["services", "users", "activation", "initrd"];
+
+/// The two ways an installed value reaches its path, as `delivery` names them.
+pub(crate) const DELIVERIES: [&str; 2] = ["link", "copy"];
 
 const CONVERSION_TYPES: [&str; 5] = [
     "pkcs12",
@@ -826,7 +834,23 @@ impl Reader<'_> {
             "mode" => declaration.mode = Some(self.string(item, at, key)?),
             "owner" => declaration.owner = Some(self.string(item, at, key)?),
             "group" => declaration.group = Some(self.string(item, at, key)?),
-            "needed_for_users" => declaration.needed_for_users = Some(self.flag(item, at, key)?),
+            "needed_for" => {
+                let phase = self.string(item, at, key)?;
+                if !PHASES.contains(&phase.as_str()) {
+                    return Err(self.invalid(
+                        at,
+                        "`needed_for` is not services, users, activation or initrd",
+                    ));
+                }
+                declaration.needed_for = Some(phase);
+            }
+            "delivery" => {
+                let delivery = self.string(item, at, key)?;
+                if !DELIVERIES.contains(&delivery.as_str()) {
+                    return Err(self.invalid(at, "`delivery` is not link or copy"));
+                }
+                declaration.delivery = Some(delivery);
+            }
             "restart_units" => declaration.restart_units = Some(self.strings(item, at, key)?),
             "reload_units" => declaration.reload_units = Some(self.strings(item, at, key)?),
             _ => return Ok(false),
@@ -894,6 +918,7 @@ impl Reader<'_> {
                 "credentials" => return Err(self.refused(at, key, NO_CONVERSION)),
                 "path" => return Err(self.refused(at, key, NO_PATH)),
                 "generator" => return Err(self.refused(at, key, NO_SCRIPT)),
+                "needed_for_users" => return Err(self.refused(at, key, NEEDED_FOR_USERS)),
                 other => return Err(self.unknown(at, other)),
             }
         }
@@ -1189,8 +1214,13 @@ mod tests {
     }
 
     /// Entry fields a `safix.toml` refuses.
-    fn entry_rows() -> [Row; 7] {
+    fn entry_rows() -> [Row; 8] {
         [
+            (
+                "[profiles.default]\nA = { needed_for_users = true }\n".into(),
+                "needed_for_users",
+                NEEDED_FOR_USERS,
+            ),
             (
                 "[profiles.default]\nA = { prompt = \"value?\" }\n".into(),
                 "prompt",

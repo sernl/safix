@@ -149,6 +149,58 @@ const DARWIN_IGNORE_OWNERSHIP: u32 = 0x0020_0000;
 #[cfg(target_os = "macos")]
 const DARWIN_STORE_CEILING: &str = "128m";
 
+/// The directory under a store's mount point that holds the copies whose
+/// entries name no path of their own. Not a number, so pruning never takes it
+/// for a generation.
+pub const COPY_DIRECTORY: &str = "copy";
+
+/// The record, under a store's mount point, of every copy the last
+/// installation placed, which is what lets the next one replace or remove a
+/// copy and refuse to replace anything else.
+const COPY_RECORD: &str = "copies.json";
+
+/// When an entry is installed, relative to the host's boot and activation.
+///
+/// Every phase but [`Phase::Services`] runs before the accounts a service
+/// runs as can be relied on, so its entries are root-owned with owner-only
+/// permission bits, and each phase has its own manifest and its own store.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Phase {
+    /// After users exist, before services start: the normal store.
+    #[default]
+    Services,
+    /// Before user creation, for what creating users reads.
+    Users,
+    /// During activation, before any other activation step that depends on it.
+    Activation,
+    /// In the initrd, before the root filesystem is mounted, and removed
+    /// before the initrd hands over to it.
+    Initrd,
+}
+
+impl Phase {
+    /// Whether this phase's entries must be root-owned with owner-only
+    /// permission bits.
+    #[must_use]
+    pub const fn root_only(self) -> bool {
+        !matches!(self, Self::Services)
+    }
+}
+
+/// How an installed value reaches its declared path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Delivery {
+    /// The declared path is a symbolic link into the current generation.
+    #[default]
+    Link,
+    /// The declared path is a regular file holding the value, replaced by a
+    /// rename on every installation and removed by the first installation
+    /// whose manifest no longer names it.
+    Copy,
+}
+
 /// The two account databases an owner or a group name is resolved in.
 #[derive(Debug, Clone, Copy)]
 enum Accounts {
@@ -208,9 +260,13 @@ pub struct ManifestSecret {
     pub restart_units: Vec<String>,
     /// Units to reload when this entry is new or has changed.
     pub reload_units: Vec<String>,
-    /// Install in the separate root-only store before users are created.
+    /// The phase the entry is installed in; every phase but services has a
+    /// store of its own and a manifest of its own.
     #[serde(default)]
-    pub needed_for_users: bool,
+    pub needed_for: Phase,
+    /// Whether the declared path is a link into the generation or a copy.
+    #[serde(default)]
+    pub delivery: Delivery,
 }
 
 /// Public template text and the deployment contract of its rendered output.
@@ -237,6 +293,9 @@ pub struct ManifestTemplate {
     pub restart_units: Vec<String>,
     /// Units reloaded after a changed output is published.
     pub reload_units: Vec<String>,
+    /// Whether the declared path is a link into the generation or a copy.
+    #[serde(default)]
+    pub delivery: Delivery,
 }
 
 impl ManifestTemplate {
@@ -255,7 +314,8 @@ impl ManifestTemplate {
             key: String::new(),
             sops_file: PathBuf::new(),
             format: Format::Binary,
-            needed_for_users: false,
+            needed_for: Phase::Services,
+            delivery: self.delivery,
         };
         (output, self.content)
     }
@@ -296,6 +356,10 @@ pub struct Manifest {
     pub age_key_file: Option<String>,
     /// The ssh private keys converted into the assembled identity.
     pub age_ssh_key_paths: Vec<String>,
+    /// A program and its arguments whose standard output is an ssh private
+    /// key, converted into the assembled identity without touching a disk.
+    #[serde(default)]
+    pub age_ssh_key_command: Option<Vec<String>>,
     /// Mount a tmpfs rather than a ramfs.
     pub use_tmpfs: bool,
     /// A user-scope install: no mount or chown, user-manager hooks, and
@@ -460,20 +524,10 @@ pub fn run(manifest_path: &Path, options: &Options, progress: &dyn Progress) -> 
     let symlink_path = PathBuf::from(&manifest.symlink_path);
     refuse_occupied_store(&symlink_path)?;
     mount_store(&manifest, &mount_point, keys_gid, progress)?;
+    let placed = CopyRecord::read(&mount_point)?;
+    refuse_copy_destinations(&manifest, entries(), &mount_point, &placed)?;
     let identity = assemble_identity(&manifest, &mount_point, progress)?;
-    let documents = decrypt_documents(&manifest, Some(&identity))?;
-    let mut values = BTreeMap::new();
-    for entry in &manifest.secrets {
-        let document = documents
-            .get(&(entry.sops_file.clone(), entry.format, entry.key.is_empty()))
-            .ok_or_else(|| missing_key(entry))?;
-        values.insert(entry.name.as_str(), extract_key(document, entry)?);
-    }
-    drop(documents);
-    for (entry, content) in &templates {
-        let value = render_template(content, &values)?;
-        values.insert(entry.name.as_str(), value);
-    }
+    let values = decrypt_values(&manifest, &templates, &identity)?;
 
     let generation = next_generation(&symlink_path)?;
     let directory = mount_point.join(generation.to_string());
@@ -515,7 +569,14 @@ pub fn run(manifest_path: &Path, options: &Options, progress: &dyn Progress) -> 
         return Ok(());
     }
     let (restart, reload) = units_of(&changed, symlink_path.exists());
-    publish_generation(&directory, &symlink_path, entries())?;
+    let copies = record_copies(&manifest, entries(), &mount_point, keys_gid, &placed)?;
+    publish_generation(
+        &directory,
+        &symlink_path,
+        entries().zip(&resolved),
+        &placed,
+        !manifest.user_mode,
+    )?;
     pending.published = true;
     prune(
         &mount_point,
@@ -523,29 +584,92 @@ pub fn run(manifest_path: &Path, options: &Options, progress: &dyn Progress) -> 
         &symlink_path,
         generation,
     )?;
-    propagate(&restart, &reload, manifest.user_mode)
+    let destinations: BTreeSet<&str> = entries().map(|entry| entry.path.as_str()).collect();
+    let retired = retire_copies(&placed, &copies, &destinations);
+    propagate(&restart, &reload, manifest.user_mode)?;
+    retired
+}
+
+/// Every entry's value and every rendered template, by name.
+fn decrypt_values<'a>(
+    manifest: &'a Manifest,
+    templates: &'a [(ManifestSecret, String)],
+    identity: &Path,
+) -> Result<BTreeMap<&'a str, Secret>> {
+    let documents = decrypt_documents(manifest, Some(identity))?;
+    let mut values = BTreeMap::new();
+    for entry in &manifest.secrets {
+        let document = documents
+            .get(&(entry.sops_file.clone(), entry.format, entry.key.is_empty()))
+            .ok_or_else(|| missing_key(entry))?;
+        values.insert(entry.name.as_str(), extract_key(document, entry)?);
+    }
+    drop(documents);
+    for (entry, content) in templates {
+        let value = render_template(content, &values)?;
+        values.insert(entry.name.as_str(), value);
+    }
+    Ok(values)
+}
+
+/// The paths this installation copies to, with their directories made and
+/// the record widened to hold them before any is written, so a run stopped
+/// part way leaves no copy the record does not name.
+fn record_copies<'a>(
+    manifest: &Manifest,
+    entries: impl Iterator<Item = &'a ManifestSecret> + Clone,
+    mount_point: &Path,
+    keys_gid: u32,
+    placed: &CopyRecord,
+) -> Result<BTreeSet<String>> {
+    let copies: BTreeSet<String> = entries
+        .clone()
+        .filter(|entry| entry.delivery == Delivery::Copy)
+        .map(|entry| entry.path.clone())
+        .collect();
+    prepare_copy_directories(
+        mount_point,
+        entries,
+        (!manifest.user_mode).then_some(keys_gid),
+    )?;
+    placed.write(&placed.paths.union(&copies).cloned().collect())?;
+    Ok(copies)
 }
 
 fn publish_generation<'a>(
     directory: &Path,
     symlink_path: &Path,
-    entries: impl Iterator<Item = &'a ManifestSecret>,
+    outputs: impl Iterator<Item = (&'a ManifestSecret, &'a Resolved)>,
+    placed: &CopyRecord,
+    ownership: bool,
 ) -> Result<()> {
     let mut links = Vec::new();
     let mut root_ordinal = 0;
-    for (ordinal, entry) in entries.enumerate() {
+    for (ordinal, (entry, resolved)) in outputs.enumerate() {
         root_ordinal = ordinal
             .checked_add(1)
             .ok_or_else(|| layout_error("too many installation outputs"))?;
         let declared = Path::new(&entry.path);
         let inside = symlink_path.join(&entry.name);
-        if declared != inside
-            && let Some(link) = PreparedLink::prepare(&inside, declared, ordinal)?
-        {
+        let candidate = match entry.delivery {
+            Delivery::Link if declared == inside => continue,
+            Delivery::Link => Candidate::Link(&inside),
+            Delivery::Copy => Candidate::Copy {
+                source: directory.join(&entry.name),
+                resolved: *resolved,
+                ownership,
+            },
+        };
+        if let Some(link) = PreparedLink::prepare(candidate, declared, ordinal, placed)? {
             links.push(link);
         }
     }
-    let mut current = PreparedLink::prepare(directory, symlink_path, root_ordinal)?;
+    let mut current = PreparedLink::prepare(
+        Candidate::Link(directory),
+        symlink_path,
+        root_ordinal,
+        &CopyRecord::default(),
+    )?;
     for link in &mut links {
         link.publish()?;
     }
@@ -559,6 +683,288 @@ fn publish_generation<'a>(
         link.committed = true;
     }
     Ok(())
+}
+
+/// The copies the last installation into one store placed, read from and
+/// written to [`COPY_RECORD`] under its mount point.
+#[derive(Debug, Default)]
+struct CopyRecord {
+    /// The record's own path; empty for the record of no store.
+    path: PathBuf,
+    /// Every copy's declared path.
+    paths: BTreeSet<String>,
+}
+
+impl CopyRecord {
+    /// The record a store holds, or an empty one where it holds none.
+    fn read(mount_point: &Path) -> Result<Self> {
+        let path = mount_point.join(COPY_RECORD);
+        let paths = match std::fs::read(&path) {
+            Ok(bytes) => {
+                serde_json::from_slice(&bytes).map_err(|cause| Error::DocumentOperation {
+                    operation: "read the record of placed copies",
+                    path: path.display().to_string(),
+                    cause: cause.to_string(),
+                })?
+            }
+            Err(cause) if cause.kind() == io::ErrorKind::NotFound => BTreeSet::new(),
+            Err(cause) => {
+                return Err(Error::FileUnreadable {
+                    path: path.display().to_string(),
+                    cause,
+                });
+            }
+        };
+        Ok(Self { path, paths })
+    }
+
+    /// Whether the last installation placed a copy at this path.
+    fn placed(&self, destination: &Path) -> bool {
+        destination
+            .to_str()
+            .is_some_and(|destination| self.paths.contains(destination))
+    }
+
+    /// Replace the record with these paths, by a rename, so a reader finds
+    /// the old record or the new one and never half of either.
+    fn write(&self, paths: &BTreeSet<String>) -> Result<()> {
+        let staged = self.path.with_extension("json.new");
+        let bytes = serde_json::to_vec(paths).map_err(|cause| Error::DocumentOperation {
+            operation: "write the record of placed copies",
+            path: self.path.display().to_string(),
+            cause: cause.to_string(),
+        })?;
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(IDENTITY_MODE)
+            .open(&staged)
+            .map_err(|cause| unwritable(&staged, cause))?;
+        io::Write::write_all(&mut file, &bytes)
+            .and_then(|()| file.sync_all())
+            .map_err(|cause| unwritable(&staged, cause))?;
+        std::fs::rename(&staged, &self.path).map_err(|cause| unwritable(&self.path, cause))
+    }
+}
+
+/// The directories under [`COPY_DIRECTORY`] that copies without a path of
+/// their own land in, made like the generation's own directories.
+fn prepare_copy_directories<'a>(
+    mount_point: &Path,
+    entries: impl Iterator<Item = &'a ManifestSecret>,
+    keys_gid: Option<u32>,
+) -> Result<()> {
+    let root = mount_point.join(COPY_DIRECTORY);
+    for entry in entries.filter(|entry| entry.delivery == Delivery::Copy) {
+        let destination = Path::new(&entry.path);
+        let Ok(relative) = destination.strip_prefix(&root) else {
+            continue;
+        };
+        let mut directory = root.clone();
+        let parents = relative.parent().into_iter().flat_map(Path::components);
+        for part in std::iter::once(None).chain(parents.map(Some)) {
+            if let Some(part) = part {
+                directory.push(part);
+            }
+            make_directory(&directory, DIRECTORY_MODE)?;
+            if let Some(gid) = keys_gid {
+                own(&directory, 0, gid)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Refuse, before anything is decrypted, a copy this installation could not
+/// place without weakening where a value lives or replacing something it did
+/// not put there.
+///
+/// A copy under the store's own mount point is on the store by construction.
+/// Anywhere else its directory must be on a filesystem that keeps a value at
+/// least as well as the store does: see [`copy_filesystem_refusal`].
+fn refuse_copy_destinations<'a>(
+    manifest: &Manifest,
+    entries: impl Iterator<Item = &'a ManifestSecret>,
+    mount_point: &Path,
+    placed: &CopyRecord,
+) -> Result<()> {
+    for entry in entries.filter(|entry| entry.delivery == Delivery::Copy) {
+        let destination = Path::new(&entry.path);
+        if destination.starts_with(mount_point) {
+            continue;
+        }
+        match std::fs::symlink_metadata(destination) {
+            Ok(found) if found.is_symlink() => {}
+            Ok(found) if found.is_file() && placed.placed(destination) => {}
+            Ok(_) => return Err(non_symlink_destination(destination)),
+            Err(cause) if cause.kind() == io::ErrorKind::NotFound => {}
+            Err(cause) => return Err(unwritable(destination, cause)),
+        }
+        let directory = destination
+            .parent()
+            .ok_or_else(|| layout_error("installation path has no parent"))?;
+        let existing = directory
+            .ancestors()
+            .find(|ancestor| ancestor.exists())
+            .ok_or_else(|| layout_error("installation path has no existing ancestor"))?;
+        if let Some(filesystem) =
+            copy_filesystem_refusal(manifest.user_mode, existing, mount_point)?
+        {
+            return Err(Error::InstallCopyDestinationUnsafe {
+                name: entry.name.clone(),
+                path: entry.path.clone(),
+                filesystem,
+            });
+        }
+    }
+    Ok(())
+}
+
+/// What is wrong with the filesystem holding `directory` as a place for a
+/// copy, or `None` where nothing is.
+///
+/// At system scope a copy is held to the store's own bar: ramfs, or tmpfs
+/// with `noswap`, so that no value is written to a disk or to swap whether or
+/// not `useTmpfs` is on. At user scope the store is the session's runtime
+/// directory, a tmpfs without that guarantee, so a copy may be on any tmpfs or
+/// ramfs.
+#[cfg(target_os = "linux")]
+fn copy_filesystem_refusal(
+    user_mode: bool,
+    directory: &Path,
+    _mount_point: &Path,
+) -> Result<Option<String>> {
+    let canonical =
+        std::fs::canonicalize(directory).map_err(|cause| unwritable(directory, cause))?;
+    let mountinfo = read_mountinfo()?;
+    Ok(match mount_entry_containing(&mountinfo, &canonical) {
+        Some(entry) if copy_filesystem_acceptable(user_mode, &entry) => None,
+        Some(entry) if entry.filesystem == "tmpfs" => Some("tmpfs without noswap".to_owned()),
+        Some(entry) => Some(entry.filesystem.to_owned()),
+        None => Some("a filesystem the mount table does not list".to_owned()),
+    })
+}
+
+/// On darwin a system-scope copy must be on a tmpfs that honours ownership,
+/// as the store is; a user-scope store is wherever the platform's per-user
+/// temporary directory is, so a copy must be on the filesystem that holds it.
+#[cfg(target_os = "macos")]
+fn copy_filesystem_refusal(
+    user_mode: bool,
+    directory: &Path,
+    mount_point: &Path,
+) -> Result<Option<String>> {
+    use std::os::unix::fs::MetadataExt as _;
+
+    if user_mode {
+        let device = |path: &Path| {
+            std::fs::metadata(path)
+                .map(|found| found.dev())
+                .map_err(|cause| Error::FileUnreadable {
+                    path: path.display().to_string(),
+                    cause,
+                })
+        };
+        return Ok((device(directory)? != device(mount_point)?)
+            .then(|| "a filesystem other than the store's".to_owned()));
+    }
+    let answer = rustix::fs::statfs(directory).map_err(|cause| Error::FileUnreadable {
+        path: directory.display().to_string(),
+        cause: io::Error::from(cause),
+    })?;
+    let filesystem: Vec<u8> = c_bytes(&answer.f_fstypename).collect();
+    Ok((filesystem.as_slice() != DARWIN_STORE_FILESYSTEM
+        || answer.f_flags & DARWIN_IGNORE_OWNERSHIP != 0)
+        .then(|| String::from_utf8_lossy(&filesystem).into_owned()))
+}
+
+/// The platforms with no store refuse every copy outside one.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn copy_filesystem_refusal(
+    _user_mode: bool,
+    _directory: &Path,
+    _mount_point: &Path,
+) -> Result<Option<String>> {
+    Ok(Some(
+        "a filesystem this platform cannot classify".to_owned(),
+    ))
+}
+
+/// Whether a mount may hold a copy: the store's own test at system scope,
+/// and any memory filesystem at user scope.
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn copy_filesystem_acceptable(user_mode: bool, entry: &MountEntry<'_>) -> bool {
+    store_already_mounted(true, Some(entry)) || (user_mode && entry.filesystem == "tmpfs")
+}
+
+/// The mount a path is on: the deepest mount point that is the path or one
+/// of its ancestors, and of several stacked there, the last made.
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn mount_entry_containing<'table>(
+    mountinfo: &'table str,
+    path: &Path,
+) -> Option<MountEntry<'table>> {
+    use std::os::unix::ffi::OsStrExt as _;
+
+    let mut deepest: Option<(usize, MountEntry<'table>)> = None;
+    for entry in mountinfo.lines().filter_map(parse_mount_entry) {
+        let point: Vec<u8> = unescape_octal(entry.mount_point).collect();
+        let point = Path::new(std::ffi::OsStr::from_bytes(&point));
+        if !path.starts_with(point) {
+            continue;
+        }
+        let depth = point.components().count();
+        if deepest.is_none_or(|(previous, _)| depth >= previous) {
+            deepest = Some((depth, entry));
+        }
+    }
+    deepest.map(|(_, entry)| entry)
+}
+
+/// Remove every copy the last installation placed that this one did not,
+/// after the new generation is published, then record what is left.
+///
+/// A path some entry of this installation now links instead was already
+/// replaced by its link. Anything at a retired path that is no longer a
+/// regular file is not the copy that was placed there, and is left alone. A
+/// copy that cannot be removed stays in the record, so the next installation
+/// tries again, and the refusal names it.
+fn retire_copies(
+    placed: &CopyRecord,
+    copies: &BTreeSet<String>,
+    destinations: &BTreeSet<&str>,
+) -> Result<()> {
+    let mut kept = copies.clone();
+    let mut failed = Vec::new();
+    for retired in placed.paths.difference(copies) {
+        if destinations.contains(retired.as_str()) {
+            continue;
+        }
+        let path = Path::new(retired);
+        match std::fs::symlink_metadata(path) {
+            Ok(found) if found.is_file() => {
+                if let Err(cause) = std::fs::remove_file(path) {
+                    failed.push(format!("{retired} ({cause})"));
+                    kept.insert(retired.clone());
+                }
+            }
+            Ok(_) => {}
+            Err(cause) if cause.kind() == io::ErrorKind::NotFound => {}
+            Err(cause) => {
+                failed.push(format!("{retired} ({cause})"));
+                kept.insert(retired.clone());
+            }
+        }
+    }
+    placed.write(&kept)?;
+    if failed.is_empty() {
+        return Ok(());
+    }
+    Err(layout_error(&format!(
+        "the new values are published, and these copies of entries no longer installed could not be removed: {}",
+        failed.join(", ")
+    )))
 }
 
 fn layout_error(reason: &str) -> Error {
@@ -586,7 +992,14 @@ fn validate_entry_layout(
         ));
     }
     let path = Path::new(&entry.path);
-    if path.starts_with(mount)
+    let copied = entry.delivery == Delivery::Copy;
+    if copied && path.starts_with(root) {
+        return Err(layout_error(
+            "a copied output must be placed outside the current-generation link, which would write it into the generation",
+        ));
+    }
+    let in_copy_directory = copied && path == mount.join(COPY_DIRECTORY).join(&entry.name);
+    if (path.starts_with(mount) && !in_copy_directory)
         || mount.starts_with(path)
         || root.starts_with(path)
         || (path.starts_with(root) && path != root.join(&entry.name))
@@ -612,13 +1025,13 @@ fn validate_entry_layout(
             || entry.group.is_some()
             || entry.uid != 0
             || entry.gid != 0
-            || entry.needed_for_users)
+            || entry.needed_for != Phase::Services)
     {
         return Err(layout_error(
-            "user installations cannot override ownership or request early-user secrets",
+            "user installations cannot override ownership or request a phase before services",
         ));
     }
-    if entry.needed_for_users
+    if entry.needed_for.root_only()
         && (entry.uid != 0
             || entry.gid != 0
             || entry.owner.as_deref().is_some_and(|name| name != "root")
@@ -626,7 +1039,7 @@ fn validate_entry_layout(
             || u32::from_str_radix(&entry.mode, 8).is_ok_and(|mode| mode & 0o7077 != 0))
     {
         return Err(layout_error(
-            "early-user secrets must be root-owned with owner-only permission bits",
+            "secrets installed before services (the users, activation and initrd phases) must be root-owned with owner-only permission bits",
         ));
     }
     if !entry.sops_file.as_os_str().is_empty()
@@ -678,21 +1091,30 @@ fn validate_layout<'a>(
             "the mount point and current-generation link must be disjoint",
         ));
     }
+    if let Some(command) = &manifest.age_ssh_key_command
+        && !command
+            .first()
+            .is_some_and(|program| Path::new(program).is_absolute())
+    {
+        return Err(layout_error(
+            "an ssh key command must name its program by an absolute path",
+        ));
+    }
     let mut names = BTreeSet::new();
     let mut paths = BTreeSet::new();
     let mut formats = BTreeMap::new();
-    let mut early = None;
+    let mut phase = None;
     for entry in entries {
         validate_entry_layout(entry, mount, root, manifest.user_mode)?;
         if !names.insert(Path::new(&entry.name)) || !paths.insert(Path::new(&entry.path)) {
             return Err(layout_error("duplicate output name or installation path"));
         }
-        if early.is_some_and(|previous| previous != entry.needed_for_users) {
+        if phase.is_some_and(|previous| previous != entry.needed_for) {
             return Err(layout_error(
-                "early and normal outputs require separate installation manifests",
+                "outputs of different phases require separate installation manifests",
             ));
         }
-        early = Some(entry.needed_for_users);
+        phase = Some(entry.needed_for);
         if !entry.sops_file.as_os_str().is_empty()
             && formats
                 .insert(&entry.sops_file, entry.format)
@@ -754,10 +1176,10 @@ fn validate_template_references(
                 && !manifest
                     .secrets
                     .iter()
-                    .any(|entry| entry.name == text && !entry.needed_for_users)
+                    .any(|entry| entry.name == text && entry.needed_for == Phase::Services)
             {
                 return Err(layout_error(
-                    "template references an unknown or early-user secret",
+                    "template references an unknown secret or one installed before services",
                 ));
             }
             Ok(())
@@ -1061,6 +1483,95 @@ fn ssh_to_age_binary() -> PathBuf {
     std::env::var_os(SSH_TO_AGE_VARIABLE).map_or_else(|| PathBuf::from("ssh-to-age"), PathBuf::from)
 }
 
+/// Run the declared command, read the ssh private key it prints, and convert
+/// it to its age form.
+///
+/// The key travels from the command's standard output into this process's
+/// memory and from there into the converter's standard input: it is never in
+/// a file and never in an argument vector, and the converted identity goes
+/// where every converted identity goes, the assembled identity file on the
+/// store. Unlike a key file, which is skipped when it does not convert, a
+/// declared command that fails is a refusal: it is the identity the profile
+/// chose, not one of several it offered.
+///
+/// # Errors
+///
+/// [`Error::InstallSshKeyCommandFailed`] when the command cannot be run, exits
+/// non-zero or prints nothing, and when its output does not convert.
+fn convert_commanded_ssh_key(converter: &Path, command: &[String]) -> Result<Secret> {
+    let (program, arguments) = command
+        .split_first()
+        .ok_or_else(|| layout_error("an ssh key command must name a program"))?;
+    let failed = |reason: String| Error::InstallSshKeyCommandFailed {
+        program: program.clone(),
+        reason,
+    };
+    let mut child = Command::new(program)
+        .args(arguments)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .map_err(|cause| failed(format!("it could not be run: {cause}")))?;
+    let key = {
+        let mut stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| failed("its output could not be read".to_owned()))?;
+        Secret::read_from(&mut stdout)?
+    };
+    let status = child
+        .wait()
+        .map_err(|cause| failed(format!("it could not be waited for: {cause}")))?;
+    if !status.success() {
+        return Err(failed(format!("it exited {}", status.code().unwrap_or(1))));
+    }
+    if key.is_empty() {
+        return Err(failed("it printed nothing".to_owned()));
+    }
+
+    let mut converting = Command::new(converter)
+        .arg("-private-key")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|cause| failed(format!("{} could not be run: {cause}", converter.display())))?;
+    {
+        let mut stdin = converting
+            .stdin
+            .take()
+            .ok_or_else(|| failed("the converter's input could not be opened".to_owned()))?;
+        key.write_to(&mut stdin).map_err(|cause| {
+            failed(format!(
+                "its key could not be handed to the converter: {cause}"
+            ))
+        })?;
+    }
+    drop(key);
+    let age_identity = {
+        let mut stdout = converting
+            .stdout
+            .take()
+            .ok_or_else(|| failed("the converter's output could not be read".to_owned()))?;
+        Secret::read_from(&mut stdout)?
+    };
+    let status = converting.wait().map_err(|cause| {
+        failed(format!(
+            "{} could not be waited for: {cause}",
+            converter.display()
+        ))
+    })?;
+    if !status.success() || age_identity.is_empty() {
+        return Err(failed(format!(
+            "what it printed did not convert to an age identity ({} exited {})",
+            converter.display(),
+            status.code().unwrap_or(1)
+        )));
+    }
+    Ok(age_identity)
+}
+
 /// One conversion, through a named binary.
 ///
 /// The binary is a parameter and not a lookup so that the identity assembly
@@ -1193,6 +1704,23 @@ fn assemble_identity_with(
                 }
             }
             Err(refusal) => log(progress, &format!("safix: {refusal}")),
+        }
+    }
+
+    if let Some(command) = &manifest.age_ssh_key_command {
+        let identity = convert_commanded_ssh_key(converter, command)?;
+        identity
+            .write_to(&mut file)
+            .and_then(|()| io::Write::write_all(&mut file, b"\n"))
+            .map_err(|cause| unwritable(&path, cause))?;
+        if manifest.logging.key_import {
+            log(
+                progress,
+                &format!(
+                    "safix: imported the ssh key {} printed",
+                    command.first().map_or("", String::as_str)
+                ),
+            );
         }
     }
 
@@ -2039,6 +2567,21 @@ impl Drop for PendingGeneration<'_> {
     }
 }
 
+/// What a prepared placement puts at its destination.
+enum Candidate<'t> {
+    /// A symbolic link to this target.
+    Link(&'t Path),
+    /// A regular file holding the bytes of this generation file, at the
+    /// entry's own mode and, at system scope, its owner and group.
+    Copy {
+        source: PathBuf,
+        resolved: Resolved,
+        ownership: bool,
+    },
+}
+
+/// One destination outside the store, made ready beside itself in a private
+/// directory so that publishing it is one rename and undoing it is another.
 struct PreparedLink<'a> {
     directory: PathBuf,
     destination: &'a Path,
@@ -2048,16 +2591,38 @@ struct PreparedLink<'a> {
 }
 
 impl<'a> PreparedLink<'a> {
-    fn prepare(target: &Path, destination: &'a Path, ordinal: usize) -> Result<Option<Self>> {
+    /// Prepare `candidate` for `destination`, or `None` where the destination
+    /// already is the link asked for.
+    ///
+    /// The destination may hold nothing, a symbolic link, or a regular file
+    /// the last installation placed as a copy; anything else is refused and
+    /// left as it was found. What it holds is kept in the private directory
+    /// as `previous` — the link re-made, the file hard-linked — until the
+    /// installation commits.
+    fn prepare(
+        candidate: Candidate<'_>,
+        destination: &'a Path,
+        ordinal: usize,
+        placed: &CopyRecord,
+    ) -> Result<Option<Self>> {
+        enum Previous {
+            Link(PathBuf),
+            Copy,
+        }
         let previous = match std::fs::symlink_metadata(destination) {
-            Ok(metadata) if metadata.is_symlink() => Some(
+            Ok(metadata) if metadata.is_symlink() => Some(Previous::Link(
                 std::fs::read_link(destination).map_err(|cause| unwritable(destination, cause))?,
-            ),
+            )),
+            Ok(metadata) if metadata.is_file() && placed.placed(destination) => {
+                Some(Previous::Copy)
+            }
             Ok(_) => return Err(non_symlink_destination(destination)),
             Err(cause) if cause.kind() == io::ErrorKind::NotFound => None,
             Err(cause) => return Err(unwritable(destination, cause)),
         };
-        if previous.as_deref() == Some(target) {
+        if let (Candidate::Link(target), Some(Previous::Link(previous))) = (&candidate, &previous)
+            && previous == target
+        {
             return Ok(None);
         }
         let parent = destination
@@ -2077,12 +2642,39 @@ impl<'a> PreparedLink<'a> {
             published: false,
             committed: false,
         };
-        if let Some(previous) = previous {
-            symlink(previous, prepared.directory.join("previous"))
-                .map_err(|cause| unwritable(destination, cause))?;
+        let kept = prepared.directory.join("previous");
+        match previous {
+            Some(Previous::Link(previous)) => {
+                symlink(previous, &kept).map_err(|cause| unwritable(destination, cause))?;
+            }
+            Some(Previous::Copy) => {
+                std::fs::hard_link(destination, &kept)
+                    .map_err(|cause| unwritable(destination, cause))?;
+            }
+            None => {}
         }
-        symlink(target, prepared.directory.join("candidate"))
-            .map_err(|cause| unwritable(destination, cause))?;
+        let staged = prepared.directory.join("candidate");
+        match candidate {
+            Candidate::Link(target) => {
+                symlink(target, &staged).map_err(|cause| unwritable(destination, cause))?;
+            }
+            Candidate::Copy {
+                source,
+                resolved,
+                ownership,
+            } => {
+                let value = Secret::read_from(&mut File::open(&source).map_err(|cause| {
+                    Error::FileUnreadable {
+                        path: source.display().to_string(),
+                        cause,
+                    }
+                })?)?;
+                write_entry(&staged, &value, resolved.mode)?;
+                if ownership {
+                    own(&staged, resolved.uid, resolved.gid)?;
+                }
+            }
+        }
         Ok(Some(prepared))
     }
 
@@ -2201,7 +2793,7 @@ mod tests {
     /// workspace denies the construction that can. Adding a field the fixture
     /// does not have is deliberate rather than accidental here: several tests
     /// are about exactly that — a manifest carrying `templates`, an entry
-    /// carrying `neededForUsers` — so a missing pointer means the parent
+    /// carrying `neededFor` — so a missing pointer means the parent
     /// object, and only a missing parent is the fixture having drifted.
     fn set(json: &mut serde_json::Value, pointer: &str, value: serde_json::Value) {
         if let Some(slot) = json.pointer_mut(pointer) {
@@ -3335,5 +3927,249 @@ mod tests {
         let _ = std::fs::remove_dir_all(&directory);
         std::fs::create_dir_all(&directory).expect("the fixture directory is made");
         directory
+    }
+
+    /// A mount table line of the documented shape, for the filesystem tests.
+    fn mount_line(id: u32, point: &str, filesystem: &str, options: &str) -> String {
+        format!(
+            "{id} 1 0:{id} / {point} rw,relatime shared:{id} - {filesystem} {filesystem} {options}"
+        )
+    }
+
+    #[test]
+    fn the_mount_holding_a_path_is_the_deepest_and_of_stacked_ones_the_last() {
+        let table = [
+            mount_line(1, "/", "ext4", "rw"),
+            mount_line(2, "/run", "tmpfs", "rw,mode=755"),
+            mount_line(3, "/run/keys", "ramfs", "rw"),
+            mount_line(4, "/run/keys", "tmpfs", "rw,noswap"),
+            mount_line(5, "/run/keyset", "ext4", "rw"),
+        ]
+        .join("\n");
+        let at = |path: &str| {
+            mount_entry_containing(&table, Path::new(path))
+                .map(|entry| (entry.filesystem, entry.super_options))
+        };
+        assert_eq!(at("/run/keys/app/token"), Some(("tmpfs", "rw,noswap")));
+        assert_eq!(at("/run/keyset-not/token"), Some(("tmpfs", "rw,mode=755")));
+        assert_eq!(at("/run/keyset/token"), Some(("ext4", "rw")));
+        assert_eq!(at("/var/lib/token"), Some(("ext4", "rw")));
+    }
+
+    #[test]
+    fn a_copy_outside_the_store_needs_a_filesystem_no_weaker_than_the_store() {
+        let entry = |filesystem, super_options| MountEntry {
+            mount_point: "/run/keys",
+            filesystem,
+            super_options,
+        };
+        for (filesystem, options, system, user) in [
+            ("ramfs", "rw", true, true),
+            ("tmpfs", "rw,noswap", true, true),
+            ("tmpfs", "rw,size=10%", false, true),
+            ("ext4", "rw", false, false),
+            ("btrfs", "rw,noswap", false, false),
+        ] {
+            assert_eq!(
+                copy_filesystem_acceptable(false, &entry(filesystem, options)),
+                system,
+                "system scope, {filesystem} {options}"
+            );
+            assert_eq!(
+                copy_filesystem_acceptable(true, &entry(filesystem, options)),
+                user,
+                "user scope, {filesystem} {options}"
+            );
+        }
+    }
+
+    fn layout_refusal(edit: impl FnOnce(&mut serde_json::Value)) -> String {
+        let mut json = manifest_json();
+        edit(&mut json);
+        let manifest: Manifest = serde_json::from_value(json).expect("it parses");
+        validate_layout(&manifest, manifest.secrets.iter())
+            .expect_err("the layout is refused")
+            .to_string()
+    }
+
+    #[test]
+    fn a_copy_at_its_own_store_path_or_outside_the_link_is_accepted() {
+        for path in ["/run/safix.d/copy/alice-alone", "/run/keys/alice-alone"] {
+            let mut json = manifest_json();
+            set(&mut json, "/secrets/0/delivery", serde_json::json!("copy"));
+            set(&mut json, "/secrets/0/path", serde_json::json!(path));
+            let manifest: Manifest = serde_json::from_value(json).expect("it parses");
+            assert_eq!(
+                validate_layout(&manifest, manifest.secrets.iter())
+                    .err()
+                    .map(|refusal| refusal.to_string()),
+                None,
+                "{path}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_copy_inside_the_generation_link_is_refused() {
+        let refusal = layout_refusal(|json| {
+            set(json, "/secrets/0/delivery", serde_json::json!("copy"));
+        });
+        assert!(
+            refusal.contains("a copied output must be placed outside the current-generation link"),
+            "{refusal}"
+        );
+    }
+
+    #[test]
+    fn a_copy_elsewhere_in_the_store_is_refused() {
+        let refusal = layout_refusal(|json| {
+            set(json, "/secrets/0/delivery", serde_json::json!("copy"));
+            set(
+                json,
+                "/secrets/0/path",
+                serde_json::json!("/run/safix.d/1/alice-alone"),
+            );
+        });
+        assert!(
+            refusal.contains("output path collides with another location inside the secret stores"),
+            "{refusal}"
+        );
+    }
+
+    #[test]
+    fn outputs_of_two_phases_in_one_manifest_are_refused() {
+        let refusal = layout_refusal(|json| {
+            let mut early = secret_json();
+            set(&mut early, "/name", serde_json::json!("early"));
+            set(&mut early, "/path", serde_json::json!("/run/safix/early"));
+            set(&mut early, "/neededFor", serde_json::json!("activation"));
+            json.pointer_mut("/secrets")
+                .and_then(serde_json::Value::as_array_mut)
+                .expect("the fixture has a secrets list")
+                .push(early);
+        });
+        assert!(
+            refusal.contains("outputs of different phases require separate installation manifests"),
+            "{refusal}"
+        );
+    }
+
+    #[test]
+    fn a_phase_before_services_needs_root_ownership_and_owner_only_bits() {
+        for (field, value) in [
+            ("/secrets/0/owner", serde_json::json!("alice")),
+            ("/secrets/0/mode", serde_json::json!("0440")),
+        ] {
+            for phase in ["users", "activation", "initrd"] {
+                let refusal = layout_refusal(|json| {
+                    set(json, "/secrets/0/neededFor", serde_json::json!(phase));
+                    set(json, field, value.clone());
+                });
+                assert!(refusal.contains("root"), "{phase} {field}: {refusal}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_user_installation_refuses_a_phase_before_services() {
+        let refusal = layout_refusal(|json| {
+            set(json, "/userMode", serde_json::json!(true));
+            set(
+                json,
+                "/secrets/0/neededFor",
+                serde_json::json!("activation"),
+            );
+        });
+        assert!(
+            refusal.contains(
+                "user installations cannot override ownership or request a phase before services"
+            ),
+            "{refusal}"
+        );
+    }
+
+    #[test]
+    fn an_ssh_key_command_named_by_a_relative_program_is_refused() {
+        let refusal = layout_refusal(|json| {
+            set(
+                json,
+                "/ageSshKeyCommand",
+                serde_json::json!(["cat", "/etc/ssh/key"]),
+            );
+        });
+        assert!(refusal.contains("absolute path"), "{refusal}");
+    }
+
+    #[test]
+    fn an_ssh_key_command_that_fails_or_prints_nothing_is_a_refusal() {
+        let converter = Path::new("/nonexistent/ssh-to-age");
+        for (command, reason) in [
+            (vec!["/bin/sh", "-c", "exit 3"], "exited 3"),
+            (vec!["/bin/sh", "-c", "true"], "printed nothing"),
+            (vec!["/nonexistent/key-command"], "could not be run"),
+        ] {
+            let command: Vec<String> = command.into_iter().map(str::to_owned).collect();
+            let result = convert_commanded_ssh_key(converter, &command);
+            assert!(
+                result.is_err(),
+                "{command:?}: the command's failure is refused"
+            );
+            let Err(refusal) = result else { return };
+            assert_eq!(
+                refusal.code().as_str(),
+                "safix::install_ssh_key_command_failed"
+            );
+            assert!(refusal.to_string().contains(reason), "{refusal}");
+        }
+    }
+
+    #[test]
+    fn the_copy_record_lists_what_was_placed_and_retires_what_is_gone() {
+        let directory =
+            std::env::temp_dir().join(format!("safix-copy-record-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).expect("the fixture directory is made");
+        let kept = directory.join("kept");
+        let retired = directory.join("retired");
+        let replaced = directory.join("replaced");
+        let foreign = directory.join("foreign");
+        for path in [&kept, &retired, &replaced] {
+            std::fs::write(path, b"value").expect("a copy is placed");
+        }
+        std::os::unix::fs::symlink(&kept, &foreign).expect("a link is made");
+        let as_string = |path: &Path| path.display().to_string();
+
+        let record = CopyRecord::read(&directory).expect("an absent record reads as empty");
+        record
+            .write(
+                &[&kept, &retired, &replaced, &foreign]
+                    .map(|path| as_string(path))
+                    .into(),
+            )
+            .expect("the record is written");
+        let record = CopyRecord::read(&directory).expect("the record reads");
+        assert!(record.placed(&retired));
+
+        let copies = BTreeSet::from([as_string(&kept)]);
+        let replaced_text = as_string(&replaced);
+        let destinations = BTreeSet::from([replaced_text.as_str()]);
+        retire_copies(&record, &copies, &destinations).expect("the stale copy is removed");
+
+        assert!(kept.is_file(), "a copy still installed stays");
+        assert!(!retired.exists(), "a copy no longer installed is removed");
+        assert!(
+            replaced.is_file(),
+            "a path another entry now owns is left to it"
+        );
+        assert!(
+            std::fs::symlink_metadata(&foreign).is_ok_and(|found| found.is_symlink()),
+            "what is no longer a regular file is not the copy, and is left"
+        );
+        let after = CopyRecord::read(&directory).expect("the record reads");
+        assert_eq!(
+            after.paths, copies,
+            "the record lists only what is installed"
+        );
+        std::fs::remove_dir_all(&directory).expect("the fixture is removed");
     }
 }

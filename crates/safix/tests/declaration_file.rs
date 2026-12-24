@@ -826,7 +826,8 @@ fn levels() -> Vec<Level> {
                 ("mode", "mode = \"0400\"".to_owned()),
                 ("owner", "owner = \"root\"".to_owned()),
                 ("group", "group = \"root\"".to_owned()),
-                ("needed_for_users", "needed_for_users = true".to_owned()),
+                ("needed_for", "needed_for = \"users\"".to_owned()),
+                ("delivery", "delivery = \"copy\"".to_owned()),
                 ("restart_units", "restart_units = []".to_owned()),
                 ("reload_units", "reload_units = []".to_owned()),
             ]
@@ -841,6 +842,7 @@ fn levels() -> Vec<Level> {
                 "credentials",
                 "path",
                 "generator",
+                "needed_for_users",
             ]
             .into_iter()
             .map(|field| (field, declaring(&format!("{field} = \"x\""))))

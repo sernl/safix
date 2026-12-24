@@ -57,6 +57,15 @@
     # example loads its modules with import-tree, and evaluating that example
     # as written needs the library it names.
     import-tree.url = "github:vic/import-tree";
+
+    # A check dependency only, and no output references it. The Finix module
+    # is held by booting a Finix virtual machine with finix's own test driver,
+    # which this input supplies; finix's modules are evaluated against this
+    # flake's nixpkgs, as its test library takes them. Pinned to the revision
+    # sops-nix tests against, because later revisions call make-initrd-ng with
+    # an argument this flake's nixpkgs does not have.
+    finix.url = "github:finix-community/finix/5c208948fb84f3576c725ff62ecba4cccc92c6eb";
+    finix.flake = false;
   };
 
   outputs =
@@ -113,6 +122,13 @@
         ];
       };
 
+      finixModule = {
+        imports = [
+          ./modules/consume/finix.nix
+          installerPackageDefaults
+        ];
+      };
+
       homeModules = {
         safix = homeModule;
         default = homeModule;
@@ -152,6 +168,7 @@
         ./modules/flake/checks/generators.nix
         ./modules/flake/checks/installer-vm.nix
         ./modules/flake/checks/installer.nix
+        ./modules/flake/checks/installer-phases-vm.nix
         ./modules/flake/checks/json.nix
         ./modules/flake/checks/keepassxc.nix
         ./modules/flake/checks/materialization.nix
@@ -222,6 +239,13 @@
         darwinModules = {
           safix = darwinModule;
           default = darwinModule;
+        };
+
+        # The system scope on Finix, which installs through activation steps
+        # alone; see `modules/consume/finix.nix`.
+        finixModules = {
+          safix = finixModule;
+          default = finixModule;
         };
       };
     };

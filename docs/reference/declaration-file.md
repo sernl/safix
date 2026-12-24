@@ -91,7 +91,8 @@ Every key of the table is one declaration, written as an inline table or as its 
 | `sops_key` | string | The key inside the encrypted file; empty selects the whole document. |
 | `rotation` | string | A policy of `[rotation]`. |
 | `mode`, `owner`, `group` | string | How the installed file lands on a host. |
-| `needed_for_users` | boolean | Install before user creation. |
+| `needed_for` | string | The phase a system scope installs the value in: `services` (default), `users`, `activation` or `initrd`. |
+| `delivery` | string | `link` (default) for a link into the current generation, or `copy` for a regular file. |
 | `restart_units`, `reload_units` | array | Units to restart or reload when the value changes. |
 
 A declaration that is `composed`, or that reads `from` another, is derived: nothing is stored for it, and it takes no custody or storage field.

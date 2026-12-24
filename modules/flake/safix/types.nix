@@ -489,8 +489,15 @@ let
     };
   };
 
-  entry = lib.types.submodule {
+  entry = lib.types.submodule (_: {
+
     options = {
+      neededForUsers = lib.mkOption {
+        type = lib.types.nullOr lib.types.bool;
+        default = null;
+        visible = false;
+        description = "Replaced by neededFor; setting it fails evaluation naming the replacement.";
+      };
       format = lib.mkOption {
         type = lib.types.enum [
           "yaml"
@@ -503,10 +510,23 @@ let
         default = "yaml";
         description = "Ciphertext format. Raw age is handled by safix, not SOPS. Binary and age always store a whole document.";
       };
-      neededForUsers = lib.mkOption {
-        type = lib.types.bool;
-        default = false;
-        description = "Install before user creation at system scope.";
+      neededFor = lib.mkOption {
+        type = lib.types.enum [
+          "services"
+          "users"
+          "activation"
+          "initrd"
+        ];
+        default = "services";
+        description = "When a system scope installs the value: after users exist, before services start (services); before user creation (users); during activation, for another activation step (activation); or in the initrd (initrd). A home-manager scope installs only at services.";
+      };
+      delivery = lib.mkOption {
+        type = lib.types.enum [
+          "link"
+          "copy"
+        ];
+        default = "link";
+        description = "Whether the installed path is a link into the current generation or a copy, a regular file for a program that refuses links.";
       };
       restartUnits = lib.mkOption {
         type = lib.types.listOf lib.types.str;
@@ -647,7 +667,7 @@ let
         '';
       };
     };
-  };
+  });
 
   override = lib.types.submodule {
     options = {

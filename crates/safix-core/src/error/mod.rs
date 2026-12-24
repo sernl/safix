@@ -2208,6 +2208,34 @@ pub enum Error {
         asked: String,
     },
 
+    /// The command a profile declared as the source of its ssh private key
+    /// did not yield one that converts to an age identity.
+    ///
+    /// The reason never carries what the command printed: that is a private
+    /// key, or the start of one.
+    #[error("the ssh key command {program} did not yield an identity: {reason}")]
+    InstallSshKeyCommandFailed {
+        /// The program the command runs.
+        program: String,
+        /// How it failed.
+        reason: String,
+    },
+
+    /// An entry delivered as a copy names a path on a filesystem that would
+    /// keep its value less well than the store it is copied from.
+    #[error(
+        "'{name}' is delivered as a copy to {path}, which is on {filesystem}; a copy outside the \
+        store must be on a filesystem that keeps it as the store does, so nothing was decrypted"
+    )]
+    InstallCopyDestinationUnsafe {
+        /// The entry.
+        name: String,
+        /// Its declared path.
+        path: String,
+        /// What the path's filesystem is.
+        filesystem: String,
+    },
+
     /// A declaration file is not a TOML document.
     ///
     /// The message is the parser's own description and its position, never the

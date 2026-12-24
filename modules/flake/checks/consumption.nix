@@ -754,18 +754,19 @@ in
               # Safix's own declared defaults, every one of them. The values are
               # unchanged from what a deleted dependency's type used to supply,
               # and their source is not: `format`, `mode`, `owner`, `group`,
-              # `uid`, `gid`, `restartUnits`, `reloadUnits` and `neededForUsers` are now
+              # `uid`, `gid`, `restartUnits`, `reloadUnits`, `neededFor` and `delivery` are now
               # `common.secretEntryType`'s own defaults, so a literal that
               # silently agreed with somebody else's default cannot go
               # unnoticed here.
               entry = {
+                delivery = "link";
                 format = "yaml";
                 gid = 0;
                 group = null;
                 key = "alice_alone";
                 mode = "0440";
                 name = "alice-alone";
-                neededForUsers = false;
+                neededFor = "services";
                 owner = null;
                 path = "/home/alice/.config/safix-fixture/alice-alone";
                 reloadUnits = [ ];

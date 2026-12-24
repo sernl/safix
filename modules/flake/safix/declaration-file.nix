@@ -33,6 +33,16 @@ let
     "binary"
     "age"
   ];
+  phases = [
+    "services"
+    "users"
+    "activation"
+    "initrd"
+  ];
+  deliveries = [
+    "link"
+    "copy"
+  ];
   types = [
     "password"
     "hex"
@@ -74,6 +84,7 @@ let
     noPath = "where a value lands is a host's choice, declared in nix";
     noScript = "a script generator is declared in nix only";
     nixBridge = "the clan bridge reads a clan flake, which only a nix evaluation can open";
+    neededForUsers = "0.7.0 replaced it with needed_for = \"users\"; needed_for_users = false is the default and is removed";
   };
 
   refusedTopLevel = {
@@ -109,6 +120,7 @@ let
     credentials = reasons.noConversion;
     path = reasons.noPath;
     generator = reasons.noScript;
+    needed_for_users = reasons.neededForUsers;
   };
 
   refused =
@@ -633,7 +645,8 @@ let
     "mode"
     "owner"
     "group"
-    "needed_for_users"
+    "needed_for"
+    "delivery"
     "restart_units"
     "reload_units"
   ];
@@ -739,7 +752,23 @@ let
         mode = str "mode";
         owner = str "owner";
         group = str "group";
-        neededForUsers = bool "needed_for_users";
+        neededFor = optional d "needed_for" (
+          v:
+          let
+            p = string file at "needed_for" v;
+          in
+          if builtins.elem p phases then
+            p
+          else
+            invalid file at "`needed_for` is not services, users, activation or initrd"
+        );
+        delivery = optional d "delivery" (
+          v:
+          let
+            m = string file at "delivery" v;
+          in
+          if builtins.elem m deliveries then m else invalid file at "`delivery` is not link or copy"
+        );
         restartUnits = list "restart_units";
         reloadUnits = list "reload_units";
       })
@@ -1086,7 +1115,8 @@ let
     "mode"
     "owner"
     "group"
-    "neededForUsers"
+    "neededFor"
+    "delivery"
     "restartUnits"
     "reloadUnits"
   ];
@@ -1327,7 +1357,8 @@ let
                     owner
                     group
                     ;
-                  neededForUsers = if d.neededForUsers == null then false else d.neededForUsers;
+                  neededFor = if d.neededFor == null then "services" else d.neededFor;
+                  delivery = if d.delivery == null then "link" else d.delivery;
                   restartUnits = if d.restartUnits == null then [ ] else d.restartUnits;
                   reloadUnits = if d.reloadUnits == null then [ ] else d.reloadUnits;
                 };
@@ -1465,7 +1496,8 @@ let
     {
       inherit (storing)
         format
-        neededForUsers
+        neededFor
+        delivery
         restartUnits
         reloadUnits
         ;

@@ -1836,7 +1836,8 @@
             systemPlacement."nginx/token" = {
               format = "yaml";
               mode = "0400";
-              neededForUsers = false;
+              neededFor = "services";
+              delivery = "link";
               reloadUnits = [ ];
               restartUnits = [ ];
               sopsFile = "/secrets/safix/shared/%nginx,alice/secrets.yaml";
@@ -1896,7 +1897,8 @@
             ownerlessResolves."nginx/token" = {
               format = "yaml";
               mode = "0400";
-              neededForUsers = false;
+              neededFor = "services";
+              delivery = "link";
               reloadUnits = [ ];
               restartUnits = [ ];
               sopsFile = "/secrets/safix/shared/%nginx,alice/secrets.yaml";
@@ -1905,7 +1907,8 @@
             ownerlessAtSystemScope."nginx/token" = {
               format = "yaml";
               mode = "0400";
-              neededForUsers = false;
+              neededFor = "services";
+              delivery = "link";
               reloadUnits = [ ];
               restartUnits = [ ];
               sopsFile = "/secrets/safix/shared/%nginx,alice/secrets.yaml";

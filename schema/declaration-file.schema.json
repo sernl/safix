@@ -443,8 +443,19 @@
         "group": {
           "type": "string"
         },
-        "needed_for_users": {
-          "type": "boolean"
+        "needed_for": {
+          "enum": [
+            "services",
+            "users",
+            "activation",
+            "initrd"
+          ]
+        },
+        "delivery": {
+          "enum": [
+            "link",
+            "copy"
+          ]
         },
         "restart_units": {
           "$ref": "#/$defs/strings"
@@ -458,7 +469,8 @@
         "prompt": false,
         "credentials": false,
         "path": false,
-        "generator": false
+        "generator": false,
+        "needed_for_users": false
       }
     },
     "generate": {

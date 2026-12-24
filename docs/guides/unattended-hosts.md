@@ -101,6 +101,55 @@ A GnuPG identity is usable at system scope only when it is unlockable without a 
    Neither form triggers a deploy: the machine's own next rebuild activates what was written.
    See [`upload`](../reference/cli/people-and-identities.md#upload).
 
+## Enrolling a host that minted its own identity
+
+A host with no key yet can mint one at its first activation, so no person handles its private half at all.
+Nothing is encrypted to it until its real recipient is declared: the first deployment carries no grant for the machine, and safix refuses a grant to a machine whose recipient is null rather than encrypting to a placeholder.
+
+1. Declare the machine with no recipient and no grants, and wire the profile with a key file it generates:
+
+   ```nix
+   {
+     safix.machine = "web";
+     safix.identity.deriveHostKeys = false;
+     safix.identity.keyFile = "/var/lib/safix/identity.txt";
+     safix.identity.generateKey = true;
+   }
+   ```
+
+   See [`safix.identity.generateKey`](../reference/profile-options.md#safixidentitygeneratekey).
+
+2. Deploy.
+   The activation mints the identity, prints its recipient, and writes it to `/var/lib/safix/identity.txt.pub`, mode 0444.
+   It does so whether or not `safix.enable` is set, and before any installation step.
+
+3. Read the recipient from the host and declare it:
+
+   ```console
+   $ ssh root@web cat /var/lib/safix/identity.txt.pub
+   age1...
+   ```
+
+   Set `flake.safix.machines.web.recipient` to it, add the grants, run `safix fix` to encrypt to the new audience, and deploy again.
+
+An existing key file is never replaced, and the `.pub` file is rewritten from it at every activation, so the recipient you read is always the one the host decrypts with.
+
+## Reading the host key from a command
+
+Where the host's SSH private key is held by something that prints it on request, such as a TPM tool or a key held in another service, name that command instead of a path:
+
+```nix
+{
+  safix.identity.sshKeyCommand = [ "/run/current-system/sw/bin/host-key-print" "--ed25519" ];
+}
+```
+
+The command runs as an argument vector with no shell, within [`safix.installer.timeout`](../reference/profile-options.md#safixinstallertimeout).
+Its output goes from a pipe into memory and from there to `ssh-to-age` on its standard input, so the key is never in a file or an argument vector; the converted age identity is written to the identity file on the store, as a converted key file's is.
+A command that fails refuses the installation with `safix::install_ssh_key_command_failed`.
+Declare the machine's recipient as the age form of the key's public half, as in step 1.
+See [`safix.identity.sshKeyCommand`](../reference/profile-options.md#safixidentitysshkeycommand).
+
 ## Scope the grant narrowly
 
 A host key is unattended by construction, so it is the key an attacker with the disk gets.

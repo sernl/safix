@@ -49,4 +49,17 @@
     restartUnits = [ "grafana.service" ];
   };
   # --8<-- [end:template]
+
+  # The same values as an ini file kept beside this one, for a program that
+  # refuses to read a symbolic link: the template's text is the file's, and
+  # the rendered output is a regular file, a copy, owned by grafana.
+  # --8<-- [start:copy]
+  safix.templates."grafana-security.ini" = {
+    file = ./grafana-security.ini;
+    delivery = "copy";
+    owner = "grafana";
+    group = "grafana";
+    restartUnits = [ "grafana.service" ];
+  };
+  # --8<-- [end:copy]
 }

@@ -365,14 +365,17 @@ pub struct Placement {
     pub owner: String,
     /// Whether one value in this file serves every carrier.
     pub shared: bool,
-    /// Whether the value is installed before user creation at system scope.
+    /// The phase a system scope installs the value in.
     ///
     /// Deployment metadata rides the placement because the resolver emits one
     /// record per entry and the profile half reads the same record; the
     /// command carries it so a real fleet's projection deserializes, and reads
     /// none of it.
-    #[serde(rename = "neededForUsers", default)]
-    pub needed_for_users: bool,
+    #[serde(rename = "neededFor", default)]
+    pub needed_for: crate::install::Phase,
+    /// Whether the installed path is a link into the generation or a copy.
+    #[serde(default)]
+    pub delivery: crate::install::Delivery,
     /// Units the profile restarts when the installed value changes.
     #[serde(rename = "restartUnits", default)]
     pub restart_units: Vec<String>,
