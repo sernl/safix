@@ -16,15 +16,16 @@
 //! # The two backends
 //!
 //! On linux, bubblewrap: a tmpfs root, the store bound read-only, `/dev` and
-//! `/proc` provided, a tmpfs `/tmp`, the staging root bound read-write, and
-//! every namespace unshared. On darwin, the system `sandbox-exec` running
+//! `/proc` provided, a tmpfs `/tmp`, the staging root bound read-write, every
+//! namespace unshared, and a session of its own with no controlling terminal.
+//! On darwin, the system `sandbox-exec` running
 //! clan's deny-by-default profile, which is itself derived from nix's own
 //! `sandbox-defaults.sb`. Every other platform has no envelope and is refused;
 //! see [`Envelope::probe`].
 //!
 //! # Where the deviations are
 //!
-//! Three, all deliberate:
+//! Four, all deliberate:
 //!
 //! - clan passes `--uid 1000 --gid 1000`; this omits the pair and keeps the
 //!   caller's uid mapped, because the staging root is created mode 0700 and
@@ -39,6 +40,20 @@
 //!   staging root and the store, so a file would be one more thing to create,
 //!   register for the sweep and remove on every exit path, for no property the
 //!   argument does not already have.
+//! - the fragment gets `--new-session` and `--die-with-parent`, which clan's
+//!   vector does not carry. Without the first a fragment stays in the caller's
+//!   session, so `/dev/tty` opens the operator's terminal: it can read what is
+//!   typed, write past the output safix relays, and on a kernel that still
+//!   allows `TIOCSTI` push input into it. The second follows from the first: a
+//!   fragment in a session of its own is outside the terminal's foreground
+//!   process group, so an interrupt reaches bubblewrap and not the fragment, and
+//!   the fragment has to end when bubblewrap does rather than run on unseen.
+//!   The other half of the terminal's absence, that no descriptor a fragment
+//!   holds is a terminal, is the caller's: see `generate.rs`, which gives a
+//!   fragment pipes for its output. Darwin starts no new session, because
+//!   `setsid` is reachable from this crate only through unsafe code or an
+//!   unstable standard-library method; there the profile's default denial is
+//!   what keeps `/dev/tty` shut.
 
 use std::ffi::OsString;
 use std::path::Path;
@@ -423,6 +438,12 @@ fn shared_arguments(stores: &[&Path], network: bool) -> Vec<OsString> {
     if network {
         arguments.push(OsString::from("--share-net"));
     }
+    // A session of its own, so the fragment has no controlling terminal and
+    // `/dev/tty` does not open, and an end tied to bubblewrap's, because outside
+    // the terminal's process group an interrupt no longer reaches the fragment
+    // directly. The module header records both as a deviation from clan.
+    arguments.push(OsString::from("--new-session"));
+    arguments.push(OsString::from("--die-with-parent"));
     push(&mut arguments, ["--tmpfs"], [Path::new("/")]);
     for store in stores {
         push(&mut arguments, ["--ro-bind"], [*store, *store]);
@@ -508,6 +529,8 @@ mod tests {
             arguments,
             [
                 "--unshare-all",
+                "--new-session",
+                "--die-with-parent",
                 "--tmpfs",
                 "/",
                 "--ro-bind",
@@ -530,7 +553,7 @@ mod tests {
                 "/dev/shm/safix-stage-1",
                 "--",
             ],
-            "the envelope is no longer clan's argument vector minus the uid pair"
+            "the envelope is no longer clan's argument vector with the deviations the header records"
         );
     }
 
@@ -646,6 +669,35 @@ mod tests {
             1,
             "/dev/fd is named by a rule other than the read-only one"
         );
+    }
+
+    /// The darwin profile names no terminal device, so `(deny default)` is what
+    /// a fragment's open of `/dev/tty` or `/dev/console` meets. darwin starts no
+    /// session of its own for a fragment, so this denial is the whole of what
+    /// keeps the operator's terminal shut there.
+    #[test]
+    fn the_darwin_profile_grants_no_terminal_device() {
+        for network in [false, true] {
+            let profile = sandbox_exec_profile(
+                Some(Path::new("/private/var/folders/safix-stage-7")),
+                &[Path::new(STORE)],
+                network,
+            );
+            let rules: Vec<&str> = profile
+                .lines()
+                .filter(|line| !line.trim_start().starts_with(';'))
+                .collect();
+            for device in ["/dev/tty", "/dev/console", "/dev/pty", "/dev/ptmx"] {
+                assert!(
+                    !rules.iter().any(|rule| rule.contains(device)),
+                    "the profile names {device}"
+                );
+            }
+            assert!(
+                !rules.iter().any(|rule| rule.contains("(subpath \"/dev\")")),
+                "the profile grants the whole of /dev"
+            );
+        }
     }
 
     #[test]

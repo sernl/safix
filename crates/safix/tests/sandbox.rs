@@ -426,6 +426,105 @@ mod linux {
             "a run refused before its first fragment established a staging root"
         );
     }
+
+    /// A fragment cannot read what the operator types, and cannot draw on the
+    /// operator's terminal except through the output safix relays for it.
+    ///
+    /// The run leads a session whose controlling terminal is a pseudoterminal
+    /// this test allocated, which is the arrangement an operator at a shell has:
+    /// `/dev/tty` names that terminal for the run and for anything left in the
+    /// run's session, and the run's standard error is the terminal itself. Two
+    /// lines are typed at the terminal before the fragment runs, the way an
+    /// operator types ahead of a prompt they expect, and they wait in its input
+    /// queue.
+    ///
+    /// The fragment tries every handle on the terminal it could have been
+    /// given: `/dev/tty`, `/dev/console` (which bubblewrap binds to the host's
+    /// terminal when its standard output is one), and each of its three
+    /// standard descriptors. Whatever it reads it reports on its standard
+    /// output, so a line beginning `snooped-` anywhere is a typed byte that
+    /// crossed the envelope. It also writes a marker to `/dev/tty` and to
+    /// `/dev/console`, which must not reach the screen, and one to each of its
+    /// standard streams, which must: those are the channel safix relays.
+    ///
+    /// The typed lines are echoed by the terminal's line discipline whoever
+    /// reads them, so their presence in what the terminal showed is the proof
+    /// that they were typed, and their absence from the fragment's report is
+    /// the claim.
+    #[test]
+    fn a_fragment_cannot_reach_the_operators_terminal() {
+        if !backend_runs() {
+            unestablished("the terminal's absence");
+            return;
+        }
+        if !crate::harness::envelope_or_skip() {
+            return;
+        }
+
+        let mut fixture = Fixture::new();
+        fixture.make_sops_file(ALICE_FILE, &["api-token"]);
+        // Each read is bounded so that a defect is a red test rather than a
+        // hang; a sound envelope refuses every one of them at once. A device's
+        // open is silenced by a group around it, so its complaint does not
+        // reach the screen; a descriptor's read is not, because a group's
+        // `2>/dev/null` would make descriptor 2 inside it `/dev/null`, and the
+        // read of standard error would read nothing whatever it is. There the
+        // descriptor is duplicated first and standard error silenced after.
+        let script = format!(
+            "for device in /dev/tty /dev/console; do\n\
+               if {{ IFS= read -r -t 10 typed <\"$device\"; }} 2>/dev/null; then\n\
+                 printf 'snooped-%s=%s\\n' \"$device\" \"$typed\"\n\
+               fi\n\
+               {{ printf 'CANARY-drawn-on-%s\\n' \"$device\" >\"$device\"; }} 2>/dev/null || :\n\
+             done\n\
+             for fd in 0 1 2; do\n\
+               if IFS= read -r -t 10 typed <&\"$fd\" 2>/dev/null; then\n\
+                 printf 'snooped-fd%s=%s\\n' \"$fd\" \"$typed\"\n\
+               fi\n\
+             done\n\
+             printf 'CANARY-said-on-stdout\\n'\n\
+             printf 'CANARY-said-on-stderr\\n' >&2\n\
+             printf '{MINTED}' > \"$out/snoop\""
+        );
+        fixture.seed_generator("snoop", ALICE_FILE, &[], &generator(&script, false));
+
+        let run = fixture
+            .run_with_a_controlling_terminal(
+                &["generate", "alice", "snoop"],
+                "CANARY-typed-first\nCANARY-typed-second\n",
+                &[],
+            )
+            .expect_success("a generator probing the operator's terminal");
+
+        assert!(
+            run.stderr.contains("CANARY-typed-first"),
+            "the terminal never echoed the typed line, so it was not typed and the \
+             test establishes nothing\n{}",
+            run.shown()
+        );
+        run.silent_about("snooped-");
+        assert!(
+            !run.output().contains("CANARY-typed"),
+            "a typed line reached the fragment's output\n{}",
+            run.shown()
+        );
+        run.silent_about("CANARY-drawn-on-");
+        assert!(
+            run.output().contains("CANARY-said-on-stdout"),
+            "the fragment's standard output did not reach the run's\n{}",
+            run.shown()
+        );
+        assert!(
+            run.stderr.contains("CANARY-said-on-stderr"),
+            "the fragment's standard error did not reach the terminal\n{}",
+            run.shown()
+        );
+        assert_eq!(
+            fixture.value(ALICE_FILE, "snoop"),
+            MINTED,
+            "the probing generator stored no value, so its run proves nothing"
+        );
+    }
 }
 
 /// What was not observed here, said out loud.
