@@ -14,6 +14,7 @@
         safix-guide-flake-parts-snippets = "docs/guides/flake-parts.md";
         safix-guide-templates-and-services-snippets = "docs/guides/templates-and-services.md";
         safix-guide-onboarding-snippets = "docs/guides/onboarding-an-existing-project.md";
+        safix-guide-migrating-snippets = "docs/guides/migrating-from-sops-nix-and-agenix.md";
       };
     in
     {

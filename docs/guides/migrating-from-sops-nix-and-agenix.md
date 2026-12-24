@@ -20,100 +20,104 @@ Nothing is decrypted until the third step, and nothing is published unless every
 The commands below build a small agenix repository after agenix's own example, `example/secrets.nix`, and migrate it.
 Run them in an empty directory with `safix`, `age`, `ssh-keygen`, `git` and `nix-instantiate` on `PATH`.
 
-1. Make two people's keys and an agenix repository.
-   `-leading-hyphen-filename.age` is agenix's own example of a file name, and it is not a name safix declares, which step 3 deals with:
+Step 1: Make two people's keys:
 
-   ```console
-   $ mkdir keys legacy repo migration
-   $ ssh-keygen -q -t ed25519 -N '' -f keys/user1
-   $ ssh-keygen -q -t ed25519 -N '' -f keys/user2
-   $ user1=$(cut -d' ' -f1,2 keys/user1.pub) user2=$(cut -d' ' -f1,2 keys/user2.pub)
-   $ cat > legacy/secrets.nix <<EOF
-   let
-     user1 = "$user1";
-     user2 = "$user2";
-   in
-   {
-     "secret1.age".publicKeys = [ user1 user2 ];
-     "secret2.age".publicKeys = [ user1 ];
-     "-leading-hyphen-filename.age".publicKeys = [ user1 user2 ];
-     "armored-secret.age" = { publicKeys = [ user1 ]; armor = true; };
-   }
-   EOF
-   $ printf one   | age -r "$user1" -r "$user2" -o legacy/secret1.age
-   $ printf two   | age -r "$user1" -o legacy/secret2.age
-   $ printf three | age -r "$user1" -r "$user2" -o legacy/-leading-hyphen-filename.age
-   $ printf four  | age -a -r "$user1" -o legacy/armored-secret.age
-   ```
+```console title="examples/migrating-from-agenix/walk.sh#keys"
+$ mkdir keys legacy repo migration
+$ ssh-keygen -q -t ed25519 -N '' -f keys/user1
+$ ssh-keygen -q -t ed25519 -N '' -f keys/user2
+$ user1=$(cut -d' ' -f1,2 keys/user1.pub) user2=$(cut -d' ' -f1,2 keys/user2.pub)
+```
 
-2. Say whose each key is.
-   safix does not guess: a key the subjects file does not name is refused, with every secret that uses it:
+Step 2: Save agenix's rules as `legacy/secrets.nix`.
+`-leading-hyphen-filename.age` is agenix's own example of a file name, and it is not a name safix declares, which step 4 deals with:
 
-   ```console
-   $ cat > keys/subjects.toml <<EOF
-   [users.user1]
-   keys = ["$user1"]
+```nix title="examples/migrating-from-agenix/secrets.nix"
+let
+  user1 = "@user1@";
+  user2 = "@user2@";
+in
+{
+  "secret1.age".publicKeys = [
+    user1
+    user2
+  ];
+  "secret2.age".publicKeys = [ user1 ];
+  "-leading-hyphen-filename.age".publicKeys = [
+    user1
+    user2
+  ];
+  "armored-secret.age" = {
+    publicKeys = [ user1 ];
+    armor = true;
+  };
+}
+```
 
-   [users.user2]
-   keys = ["$user2"]
-   EOF
-   ```
+Put the two keys in it and encrypt a value for each file, as `agenix -e` would:
 
-3. Generate the plan:
+```console title="examples/migrating-from-agenix/walk.sh#legacy"
+$ sed -i -e "s|@user1@|$user1|" -e "s|@user2@|$user2|" legacy/secrets.nix
+$ printf one | age -r "$user1" -r "$user2" -o legacy/secret1.age
+$ printf two | age -r "$user1" -o legacy/secret2.age
+$ printf three | age -r "$user1" -r "$user2" -o legacy/-leading-hyphen-filename.age
+$ printf four | age -a -r "$user1" -o legacy/armored-secret.age
+```
 
-   ```console
-   $ safix migrate plan --from agenix --rules legacy/secrets.nix \
-       --subjects keys/subjects.toml --source-identity keys/user1 --out migration
-   safix::migration_refused
+Step 3: Say whose each key is.
+safix does not guess: a key the subjects file does not name is refused, with every secret that uses it:
 
-     × migration refused: -leading-hyphen-filename.age: -leading-hyphen-filename
-     │ is not a name safix declares; pass --rename '-leading-hyphen-
-     │ filename.age=<name>' with lower-case letters, digits, '_' and '-'
-   $ safix migrate plan --from agenix --rules legacy/secrets.nix \
-       --subjects keys/subjects.toml --source-identity keys/user1 --out migration \
-       --rename -leading-hyphen-filename.age=leading-hyphen
-   ```
+```console title="examples/migrating-from-agenix/walk.sh#subjects"
+$ printf '[users.user1]\nkeys = ["%s"]\n\n[users.user2]\nkeys = ["%s"]\n' "$user1" "$user2" >keys/subjects.toml
+```
 
-   The second run prints each subject, each entry with who holds it and who it is shared with, and what is not carried, here agenix's `armor`.
-   `migration/` now holds `plan.json`, `declarations.nix` and, because every audience is people, `declarations.toml`:
+Step 4: Generate the plan.
+Without `--rename`, the run is refused with `-leading-hyphen-filename is not a name safix declares; pass --rename '-leading-hyphen-filename.age=<name>'`, and writes nothing:
 
-   ```toml
-   [users.user1]
-   recipient = "ssh-ed25519 AAAA…"
+```console title="examples/migrating-from-agenix/walk.sh#plan"
+$ safix migrate plan --from agenix --rules legacy/secrets.nix --subjects keys/subjects.toml --source-identity keys/user1 --out migration --rename -leading-hyphen-filename.age=leading-hyphen
+```
 
-   [users.user2]
-   recipient = "ssh-ed25519 AAAA…"
+The run prints each subject, each entry with who holds it and who it is shared with, and what is not carried, here agenix's `armor`.
+`migration/` now holds `plan.json`, `declarations.nix` and, because every audience is people, `declarations.toml`:
 
-   [profiles.default]
-   leading-hyphen = { format = "age", held_by = "user1", shared_with = ["user2"] }
-   # armored-secret: armor = true is not carried: safix writes binary raw age
-   armored-secret = { format = "age", held_by = "user1" }
-   secret1 = { format = "age", held_by = "user1", shared_with = ["user2"] }
-   secret2 = { format = "age", held_by = "user1" }
-   ```
+```toml
+[users.user1]
+recipient = "ssh-ed25519 AAAA…"
 
-4. Put the declarations in a repository and let safix write the policy:
+[users.user2]
+recipient = "ssh-ed25519 AAAA…"
 
-   ```console
-   $ cd repo && git init -q
-   $ cp ../migration/declarations.toml safix.toml
-   $ git add safix.toml && git commit -qm 'declare the migrated secrets'
-   $ safix fix --yes && git add -A && git commit -qm 'safix policy'
-   ```
+[profiles.default]
+leading-hyphen = { format = "age", held_by = "user1", shared_with = ["user2"] }
+# armored-secret: armor = true is not carried: safix writes binary raw age
+armored-secret = { format = "age", held_by = "user1" }
+secret1 = { format = "age", held_by = "user1", shared_with = ["user2"] }
+secret2 = { format = "age", held_by = "user1" }
+```
 
-   In a flake, add `migration/declarations.nix` to the modules your flake hands `safix.lib.mkVault` instead, and run `safix fix` the same way.
+Step 5: Put the declarations in a repository and let safix write the policy:
 
-5. Migrate:
+```console title="examples/migrating-from-agenix/walk.sh#declare"
+$ cd repo && git init -q
+$ cp ../migration/declarations.toml safix.toml
+$ git add safix.toml && git commit -qm 'declare the migrated secrets'
+$ safix fix --yes && git add -A && git commit -qm 'safix policy'
+```
 
-   ```console
-   $ safix migrate ../migration/plan.json
-   Migration complete: 4 entries written into their declared placements, 0 already held; the receipt is …/migration/receipt.json, and every source was retained.
-   ```
+In a flake, add `migration/declarations.nix` to the modules your flake hands `safix.lib.mkVault` instead, and run `safix fix` the same way.
 
-   The run made one commit, `chore(safix): migrate 4 entries from plan.json`.
-   `safix check` reports no drift, `user2` can open `secret1` and not `secret2`, and every file under `legacy/` is byte for byte what it was.
+Step 6: Migrate:
 
-The integration test `an_agenix_rules_file_lands_in_declared_entries_each_audience_opens` in `crates/safix/tests/migrate_plan.rs` runs this walk with keys and values of its own, and checks each of those claims.
+```console title="examples/migrating-from-agenix/walk.sh#migrate"
+$ safix migrate ../migration/plan.json
+Migration complete: 4 entries written into their declared placements, 0 already held; the receipt is …/migration/receipt.json, and every source was retained.
+```
+
+The run made one commit, `chore(safix): migrate 4 entries from plan.json`.
+`safix check` reports no drift, `user2` can open `secret1` and not `secret2`, and every file under `legacy/` is byte for byte what it was.
+
+The check `safix-example-walk-migrating-from-agenix` runs `examples/migrating-from-agenix/walk.sh`, the file these blocks are quoted from, and checks each of those claims after it.
 
 ## Hosts, machines and groups
 

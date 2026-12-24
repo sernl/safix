@@ -1,0 +1,5 @@
+[users.bob]
+keys = ["age12zlz6lvcdk6eqaewfylg35w0syh58sm7gh53q5vvn7hd7c6nngyseftjxl"]
+
+[machines.nosaxa]
+key = "age1rgffpespcyjn0d8jglk7km9kfrfhdyev6camd3rck6pn8y47ze4sug23v3"
