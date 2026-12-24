@@ -4,7 +4,7 @@
 
 The projection SHALL carry `safix.lib.contract`: the project, and per profile and entry the placement, holders, variable, description, effective requiredness, presence groups, default, type, generate, `as_path`, `composed`, `encoding` and `extract`, plus the named scopes.
 A declaration whose value is derived (`composed`, or `extract` with `from`) SHALL have no placement.
-With no declaration file in play, the contract SHALL be what `flake.safix.delivery` declares, read and judged as `[profiles.default]` and `[scopes]` of a declaration file are, with a null project and each stored entry's holders the users who hold its placement; and it SHALL be empty when `flake.safix.delivery` declares nothing.
+Without a declaration file it SHALL be what `flake.safix.delivery` declares.
 
 #### Scenario: Requiredness follows secretspec
 
@@ -25,8 +25,8 @@ With no declaration file in play, the contract SHALL be what `flake.safix.delive
 
 ### Requirement: The nix form declares delivery
 
-`flake.safix.delivery.entries.<name>` SHALL accept `variable`, `description`, `required` (null, a boolean, or `{ atLeastOne; exactlyOne; }`), `asPath`, `redact`, `composed`, `encoding` and `extract` (`{ format; pointer; from; }`), and `flake.safix.delivery.scopes.<name>` SHALL accept `secrets` and `redact`, each with the meaning and the refusals of the same field in a declaration file.
-A stored entry that no user holds a placement of SHALL be refused, an entry named `defaults` SHALL be refused, and any of these declarations beside `flake.safix.declarationFile` SHALL be refused.
+`flake.safix.delivery.entries.<name>` SHALL accept `variable`, `description`, `required` (null, a boolean, or `{ atLeastOne; exactlyOne; }`), `asPath`, `redact`, `composed`, `encoding` and `extract` (`{ format; pointer; from; }`), and `flake.safix.delivery.scopes.<name>` SHALL accept `secrets` and `redact`.
+The nix form SHALL be read and judged as `[profiles.default]` and `[scopes]` of a declaration file are, with a null project and each stored entry's holders the users who hold its placement.
 
 #### Scenario: The two forms project one contract
 
@@ -47,3 +47,12 @@ A stored entry that no user holds a placement of SHALL be refused, an entry name
 
 - **WHEN** the contract declares `mail-password` with `variable = "MAIL_SECRET"` and `redact = true`, and `safix run --only mail-password -- <command>` prints `$MAIL_SECRET`
 - **THEN** the output shows `[REDACTED]`; with `redact = false` a `--redact --scope` run shows the value; and with `redact` unset a run of a scope declared `redact = true` shows `[REDACTED]`
+
+### Requirement: The nix form refuses what has no declaration-file meaning
+
+A stored entry of `flake.safix.delivery` that no user holds a placement of SHALL be refused, an entry named `defaults` SHALL be refused, and any delivery declaration beside `flake.safix.declarationFile` SHALL be refused.
+
+#### Scenario: A stored entry nobody holds
+
+- **WHEN** `flake.safix.delivery.entries.unheld.description` is set and no user holds a placement named `unheld`
+- **THEN** evaluating the contract fails
