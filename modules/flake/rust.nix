@@ -135,6 +135,7 @@
                   pkgs.sops
                   gnupg
                   pkgs.openssh
+                  pkgs.openssl
                   pkgs.ssh-to-age
                   pkgs.gitMinimal
                   pkgs.nix
@@ -146,6 +147,7 @@
               --set-default SAFIX_GPG ${gnupg}/bin/gpg \
               --set-default SAFIX_GPGCONF ${gnupg}/bin/gpgconf \
               --set-default SAFIX_SSH_TO_AGE ${pkgs.ssh-to-age}/bin/ssh-to-age \
+              --set-default SAFIX_OPENSSL ${pkgs.openssl.bin}/bin/openssl \
               ${pkgs.lib.optionalString (plugins != [ ]) "--suffix PATH : ${pkgs.lib.makeBinPath plugins}"}
           '';
 
