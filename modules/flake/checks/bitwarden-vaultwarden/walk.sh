@@ -5,6 +5,9 @@
 set -euo pipefail
 
 server="$1"
+# The authority the server's certificate is from, for `bw` and for register.
+export NODE_EXTRA_CA_CERTS="$2"
+export SSL_CERT_FILE="$2"
 email=alice@example.org
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
@@ -73,8 +76,6 @@ safix fix --yes > /dev/null
 git add -A
 git commit -qm policy
 printf 'vw-token-canary-1' | safix set alice token > /dev/null
-git add -A
-git commit -qm token
 
 # ── a locked client: safix unlocks it on the terminal and locks it again ──
 # The password is typed only once safix has asked for it, because the prompt
@@ -86,7 +87,8 @@ typed_when_asked() {
   done
   cat "$password_file"
 }
-typed_when_asked | script -qefc "safix sync bitwarden" /dev/null > "$work/first.out" 2>&1 \
+# By its path: the shell `script` starts may set a PATH of its own.
+typed_when_asked | script -qefc "$(command -v safix) sync bitwarden" /dev/null > "$work/first.out" 2>&1 \
   || { cat "$work/first.out" >&2; fail "the first sync failed"; }
 cat "$work/first.out"
 if grep -q canary "$work/first.out"; then fail "a value reached the screen"; fi

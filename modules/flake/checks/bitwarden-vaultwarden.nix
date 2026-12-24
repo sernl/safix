@@ -19,9 +19,10 @@
 #     converged run leaves the item's `revisionDate` alone and creates nothing.
 #
 # The account is registered by ./bitwarden-vaultwarden/register.py, because
-# `bw` has no register command; the check states the server it registers
-# against and the client is configured over plain http on the test network,
-# so TLS trust is not exercised. Nothing reaches a network beyond the two VMs.
+# `bw` has no register command. The client refuses a server that is not https,
+# so the server holds a certificate from an authority made for the check, which
+# the client is told of with NODE_EXTRA_CA_CERTS. Nothing reaches a network
+# beyond the two VMs.
 { lib, ... }:
 {
   perSystem =
@@ -31,6 +32,17 @@
         libraries = [ pkgs.python3Packages.cryptography ];
         flakeIgnore = [ "E501" ];
       } (builtins.readFile ./bitwarden-vaultwarden/register.py);
+      tls = pkgs.runCommand "safix-vaultwarden-tls" { nativeBuildInputs = [ pkgs.openssl ]; } ''
+        mkdir -p $out
+        openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 36500 \
+          -subj "/CN=safix vaultwarden check" -keyout ca-key.pem -out $out/ca.pem \
+          -addext "keyUsage=critical,keyCertSign,cRLSign"
+        openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 36500 \
+          -CA $out/ca.pem -CAkey ca-key.pem -subj "/CN=server" \
+          -keyout $out/key.pem -out $out/cert.pem \
+          -addext "basicConstraints=critical,CA:FALSE" -addext "subjectAltName=DNS:server,DNS:localhost"
+        chmod 0444 $out/key.pem
+      '';
       walk = pkgs.writeShellApplication {
         name = "safix-vaultwarden-walk";
         runtimeInputs = [
@@ -56,7 +68,8 @@
               config = {
                 ROCKET_ADDRESS = "0.0.0.0";
                 ROCKET_PORT = 8000;
-                DOMAIN = "http://server:8000";
+                DOMAIN = "https://server:8000";
+                ROCKET_TLS = ''{certs="${tls}/cert.pem",key="${tls}/key.pem"}'';
                 SIGNUPS_ALLOWED = true;
               };
             };
@@ -75,7 +88,7 @@
             server.wait_for_open_port(8000)
             client.start()
             client.wait_for_unit("multi-user.target")
-            print(client.succeed("su - alice -c '${lib.getExe walk} http://server:8000' 2>&1"))
+            print(client.succeed("su - alice -c '${lib.getExe walk} https://server:8000 ${tls}/ca.pem' 2>&1"))
           '';
         };
       };
