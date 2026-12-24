@@ -746,6 +746,7 @@ fn levels() -> Vec<Level> {
                 "credentials",
                 "path",
                 "generator",
+                "needed_for_users",
             ]
             .into_iter()
             .map(|field| (field, declaring(&format!("{field} = \"x\""))))

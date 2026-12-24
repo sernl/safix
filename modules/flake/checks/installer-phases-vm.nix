@@ -91,6 +91,34 @@ in
       checks = lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
         safix-installer-phases-vm = pkgs.testers.runNixOSTest {
           name = "safix-installer-phases-vm";
+          # A host brought up with nothing granted: it mints its identity at
+          # its first activation, and a value encrypted to the recipient it
+          # published installs once a configuration grants it.
+          nodes.fresh =
+            { lib, ... }:
+            {
+              imports = [ flakeConfig.flake.nixosModules.safix ];
+              environment.systemPackages = [ pkgs.sops ];
+              safix = {
+                lib = projection { };
+                user = "alice";
+                hostname = "fresh";
+                identity.keyFile = "/var/lib/safix/identity.txt";
+                identity.generateKey = true;
+                installer.package = self'.packages.safix;
+              };
+              specialisation.granted.configuration.safix = {
+                lib = lib.mkForce (projection {
+                  granted = {
+                    key = "granted";
+                    mode = "0400";
+                    sopsFile = "/var/lib/safix-fixture/granted.yaml";
+                  };
+                });
+                installer.validate = false;
+              };
+            };
+
           nodes.machine =
             { lib, ... }:
             {
@@ -157,6 +185,29 @@ in
               specialisations = "${nodes.machine.system.build.toplevel}/specialisation";
             in
             ''
+              start_all()
+              fresh.wait_for_unit("multi-user.target")
+
+              with subtest("a host with nothing granted mints its identity and publishes its recipient"):
+                  fresh.succeed("test -f /var/lib/safix/identity.txt")
+                  assert fresh.succeed("stat -c %a:%u /var/lib/safix/identity.txt").strip() == "600:0"
+                  assert fresh.succeed("stat -c %a /var/lib/safix/identity.txt.pub").strip() == "444"
+                  recipient = fresh.succeed("cat /var/lib/safix/identity.txt.pub").strip()
+                  derived = fresh.succeed("${pkgs.age}/bin/age-keygen -y /var/lib/safix/identity.txt").strip()
+                  assert recipient == derived and recipient.startswith("age1"), (recipient, derived)
+                  fresh.fail("test -e /run/safix")
+
+              with subtest("a value encrypted to the published recipient installs once granted"):
+                  fresh.succeed(
+                      "mkdir -p /var/lib/safix-fixture && printf 'granted: enrolled-value\\n' > /tmp/granted.yaml"
+                      f" && sops encrypt --age {recipient} --input-type yaml --output-type yaml /tmp/granted.yaml"
+                      " > /var/lib/safix-fixture/granted.yaml && rm /tmp/granted.yaml"
+                  )
+                  fresh.succeed("${nodes.fresh.system.build.toplevel}/specialisation/granted/bin/switch-to-configuration test")
+                  assert fresh.succeed("cat /run/safix/granted") == "enrolled-value"
+                  assert fresh.succeed("cat /var/lib/safix/identity.txt.pub").strip() == recipient, "the identity was not replaced"
+              fresh.shutdown()
+
               machine.wait_for_unit("multi-user.target")
 
               with subtest("the activation phase is installed before the step that reads it"):

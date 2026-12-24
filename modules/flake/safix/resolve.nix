@@ -2454,8 +2454,29 @@ let
         ++ sharedAndGranted
         ++ sharedPrivateEntry
         ++ crossSiloAudience;
+
+      # sops-nix's name for the users phase, and safix's up to 0.6.x, named
+      # with its replacement rather than accepted and dropped.
+      retiredNeededForUsers =
+        let
+          retired =
+            path: entries:
+            map
+              (
+                name:
+                "${path}.${name}.neededForUsers was replaced in safix 0.7.0: write neededFor = \"users\" for an entry installed before user creation, and remove neededForUsers = false, which is the default"
+              )
+              (
+                sortNames (builtins.attrNames (lib.filterAttrs (_: e: (e.neededForUsers or null) != null) entries))
+              );
+        in
+        retired "flake.safix.catalogue" r.catalogue
+        ++ lib.concatMap (user: retired "flake.safix.users.${user}.private" r.users.${user}.private) (
+          sortNames (builtins.attrNames r.users)
+        );
     in
-    baseErrors
+    retiredNeededForUsers
+    ++ baseErrors
     ++ entryErrors
     ++ undefinedRotationPolicy
     ++ recipientErrors

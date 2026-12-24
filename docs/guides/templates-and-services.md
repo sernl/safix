@@ -47,7 +47,20 @@ safix substitutes the values when it installs, in its private store:
 
 The rendered file is installed at `config.safix.templates."grafana.env".path`, here `/run/safix/grafana.env`, with mode `0400`.
 A template takes `path`, `mode`, `owner`, `group` and `delivery` as an entry does.
-Its text can live in a file of its own, `file = ./grafana.env.in;` in place of `content`, which evaluation reads into the store as it would `content`; setting both, or neither, is refused.
+Its text can live in a file of its own, named by `file` in place of `content`, which evaluation reads into the store as it would `content`; setting both, or neither, is refused.
+The file holds the placeholders literally, as `<safix:name>`:
+
+```nix title="examples/services/hosts/web.nix#copy"
+  safix.templates."grafana-security.ini" = {
+    file = ./grafana-security.ini;
+    delivery = "copy";
+    owner = "grafana";
+    group = "grafana";
+    restartUnits = [ "grafana.service" ];
+  };
+```
+
+`delivery = "copy"` makes the rendered output a regular file rather than a link; see [A program that refuses a link](#a-program-that-refuses-a-link).
 `name` sets the rendered file's name where it should differ from the attribute name, for example two hosts' `safix.templates.env` rendered as `web.env` and `db.env`.
 See [`safix.templates`](../reference/profile-options.md#safixtemplates) and [`safix.placeholder`](../reference/profile-options.md#safixplaceholder).
 
@@ -105,6 +118,8 @@ A program that checks for a regular file, such as one that refuses a key unless 
 The copy is written beside its path with the entry's mode, owner and group and moved into place by a rename, so the program sees the old file or the new one and never half of either.
 Its default path is `/run/safix.d/copy/<name>`, on the store; an explicit `path` must be on ramfs or a tmpfs mounted `noswap`, such as `/run/keys`, and an installation refuses any other with `safix::install_copy_destination_unsafe` before it decrypts anything.
 The store records each copy it placed, deletes a copy whose entry is gone after the next generation is published, and never replaces a file it did not place.
+A copy never survives a reboot on linux or at system scope on darwin, because every filesystem it may be placed on there is held in memory.
+Disabling the NixOS or home-manager module runs no installation, so a copy it placed stays readable at its path until reboot, or logout at home scope, as the store does; delete the paths in `/run/safix.d/copies.json` to end that sooner.
 See [`safix.secrets.<name>.delivery`](../reference/profile-options.md#safixsecretsnamedelivery).
 
 ## Values needed before accounts exist

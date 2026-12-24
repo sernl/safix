@@ -83,6 +83,7 @@ let
     noConversion = "safix does not convert between key formats; store the format the consumer reads";
     noPath = "where a value lands is a host's choice, declared in nix";
     noScript = "a script generator is declared in nix only";
+    neededForUsers = "0.7.0 replaced it with needed_for = \"users\"; needed_for_users = false is the default and is removed";
   };
 
   refusedTopLevel = {
@@ -122,6 +123,7 @@ let
     credentials = reasons.noConversion;
     path = reasons.noPath;
     generator = reasons.noScript;
+    needed_for_users = reasons.neededForUsers;
   };
 
   refused =

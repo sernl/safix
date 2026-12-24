@@ -1170,3 +1170,31 @@ fn an_ssh_key_printed_by_a_command_decrypts_without_reaching_a_file_or_the_outpu
         .expect_refusal("a command that fails")
         .says("did not yield an identity: it exited 4");
 }
+
+/// A copy whose directory is on a disk filesystem is refused before anything
+/// is decrypted or written, naming the filesystem.
+///
+/// `/nix/store` is the one disk filesystem every machine that runs this suite
+/// has, in the build sandbox too; the path under it does not exist, so the
+/// filesystem judged is the store's own, and the refusal comes before any
+/// attempt to write there.
+#[test]
+fn a_copy_on_a_disk_filesystem_is_refused_before_decrypting() {
+    let store = Store::new("copy-disk");
+    let target = "/nix/store/safix-test-no-such-directory/token";
+    let mut manifest = store.manifest();
+    manifest["secrets"][1] = copied(store.entry("team-token", "services/nginx/token", target, "0440"));
+    let path = store.write("copy-disk", &manifest);
+    store
+        .install(&["install", path.to_str().unwrap()])
+        .expect_refusal("a copy on a disk filesystem")
+        .says(target);
+    assert!(
+        std::fs::symlink_metadata(store.store_root()).is_err(),
+        "no generation was published"
+    );
+    assert!(
+        !store.runtime.join("safix.d").join("1").exists(),
+        "nothing was decrypted into a generation"
+    );
+}

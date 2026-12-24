@@ -198,6 +198,8 @@ const NO_CONVERSION: &str = "safix does not convert between key formats; store t
     consumer reads";
 const NO_PATH: &str = "where a value lands is a host's choice, declared in nix";
 const NO_SCRIPT: &str = "a script generator is declared in nix only";
+const NEEDED_FOR_USERS: &str =
+    "0.7.0 replaced it with needed_for = \"users\"; needed_for_users = false is the default and is removed";
 
 /// The formats a ciphertext document may take.
 pub(crate) const FORMATS: [&str; 6] = ["yaml", "json", "dotenv", "ini", "binary", "age"];
@@ -819,6 +821,7 @@ impl Reader<'_> {
                 "credentials" => return Err(self.refused(at, key, NO_CONVERSION)),
                 "path" => return Err(self.refused(at, key, NO_PATH)),
                 "generator" => return Err(self.refused(at, key, NO_SCRIPT)),
+                "needed_for_users" => return Err(self.refused(at, key, NEEDED_FOR_USERS)),
                 other => return Err(self.unknown(at, other)),
             }
         }
@@ -1114,8 +1117,13 @@ mod tests {
     }
 
     /// Entry fields a `safix.toml` refuses.
-    fn entry_rows() -> [Row; 7] {
+    fn entry_rows() -> [Row; 8] {
         [
+            (
+                "[profiles.default]\nA = { needed_for_users = true }\n".into(),
+                "needed_for_users",
+                NEEDED_FOR_USERS,
+            ),
             (
                 "[profiles.default]\nA = { prompt = \"value?\" }\n".into(),
                 "prompt",

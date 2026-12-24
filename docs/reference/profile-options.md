@@ -185,7 +185,11 @@ The store records every copy it placed, in `<secretsMountPoint>/copies.json`, wh
 A copy never replaces a file the record does not list, and an installation that finds one refuses before it decrypts anything.
 When an entry stops being a copy, or is removed, its copy is deleted after the new generation is published; a path some entry now links is left to the link.
 A copy that cannot be deleted stays in the record, the installation reports it after publishing, and the next installation deletes it.
-A copy on a memory filesystem is gone at reboot; when the NixOS or home-manager module is disabled, its copies stay until reboot or logout, as the store does, and the nix-darwin module's removal deletes every copy the record lists before it empties the store.
+On linux and at system scope on darwin every filesystem a copy is accepted on is held in memory, so a copy never survives a reboot, wherever its path is: no persistent filesystem meets the rule, and a disk filesystem such as ext4, btrfs, xfs or zfs is refused.
+At home scope on darwin the store is the per-user temporary directory, on the APFS volume, so a copy there is on disk exactly as the store's own files are, and lasts as long as they do.
+When the NixOS or home-manager module is disabled, or the configuration that installed a copy is replaced by one without safix, no installation runs to delete it: the copy stays readable at its path, by its owner and root, until the machine reboots, or at home scope on linux until the runtime directory is removed at the user's last logout.
+The store itself stays for the same time, so this adds no new place a value outlives its declaration, only a second path to it; on such a host, delete the paths listed in `<secretsMountPoint>/copies.json` to end it sooner.
+The nix-darwin module's removal deletes every copy the record lists before it empties the store.
 
 ## Templates
 

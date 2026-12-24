@@ -107,6 +107,19 @@ let
       "${cfg.installer.secretsMountPoint}${phaseSuffix.${neededFor}}/copy/${name}"
     else
       "${cfg.installer.symlinkPath}${phaseSuffix.${neededFor}}/${name}";
+  # sops-nix's name, and safix's up to 0.6.x: declared so that a
+  # configuration still setting it is told the replacement rather than
+  # refused as an unknown option.
+  retiredNeededForUsers = mkOption {
+    type = types.nullOr types.bool;
+    default = null;
+    visible = false;
+    description = "Replaced by neededFor; setting it fails evaluation naming the replacement.";
+  };
+  retiredNeededForUsersMessage =
+    at:
+    "safix: ${at} sets neededForUsers, which safix 0.7.0 replaced: write neededFor = \"users\" for an entry installed before user creation, and remove neededForUsers = false, which is the default.";
+
   secretEntryType =
     { cfg }:
     types.submodule (
@@ -155,8 +168,9 @@ let
               "initrd"
             ];
             default = "services";
-            description = "When the value is installed. services: after users exist, before services start. users: before user creation, for a password file. activation: during activation, for another activation step that names safixInstallActivationSecrets among its deps. initrd: in a systemd initrd, removed before it hands over to the root filesystem. Every phase but services installs into a root-only store of its own, so its entries are root-owned with owner-only permission bits. Every phase but services is refused at home scope; activation and initrd are NixOS-only, and users is refused on nix-darwin.";
+            description = "When the value is installed. services: after users exist, before services start. users: before user creation, for a password file. activation: during activation, for another activation step that names safixInstallActivationSecrets among its deps. initrd: in a systemd initrd, removed before it hands over to the root filesystem. Every phase but services installs into a root-only store of its own, so its entries are root-owned with owner-only permission bits. Every phase but services is refused at home scope and on nix-darwin, and initrd on Finix.";
           };
+          neededForUsers = retiredNeededForUsers;
         };
       }
     );
@@ -280,6 +294,9 @@ let
     ) templates) "safix: secret and template names must not collide."
     ++ earlyReferences
     ++ templateSourceErrors cfg
+    ++ map (e: retiredNeededForUsersMessage "safix.secrets.${e.name}") (
+      lib.filter (e: e.neededForUsers != null) entries
+    )
     ++ map (
       e:
       "safix: '${e.name}' is delivered as a copy to ${e.path}, inside the current-generation link, which would write it into the generation. Leave path at its default, below copy under the mount point, or name a path outside the store."
@@ -869,5 +886,7 @@ in
     phaseSuffix
     keyGeneration
     templateSourceErrors
+    retiredNeededForUsers
+    retiredNeededForUsersMessage
     ;
 }

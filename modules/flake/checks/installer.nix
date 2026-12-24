@@ -706,6 +706,178 @@
           deps = [ ];
         };
 
+      # The activation and initrd phases, the identity generator and the
+      # initrd identity, on a host whose boot loader embeds initrd secrets.
+      # The fixture documents are never decrypted: validation is off and no
+      # check here builds the manifests.
+      phaseDocument = pkgs.writeText "safix-fixture-phases.yaml" "fixture: encrypted\n";
+      phaseFixtureWith =
+        extra:
+        inputs.nixpkgs.lib.nixosSystem {
+          modules = [
+            config.flake.nixosModules.default
+            {
+              nixpkgs.hostPlatform = system;
+              networking.hostName = "server";
+              system.stateVersion = "24.05";
+              fileSystems."/" = {
+                device = "/dev/vda";
+                fsType = "ext4";
+              };
+              boot.loader.systemd-boot.enable = true;
+              safix = {
+                lib = config.flake.safix.lib;
+                user = "bob";
+                identity.keyFile = "/var/lib/safix/identity.txt";
+                identity.generateKey = true;
+                installer = {
+                  package = installerPackage;
+                  validate = false;
+                  afterActivation = [ "safixFixtureIdentity" ];
+                };
+                importedSecrets.fixture-activation = {
+                  sopsFile = phaseDocument;
+                  key = "fixture";
+                  neededFor = "activation";
+                };
+                importedSecrets.fixture-initrd = {
+                  sopsFile = phaseDocument;
+                  key = "fixture";
+                  neededFor = "initrd";
+                };
+                initrd = {
+                  identity.keyFile = "/etc/safix/initrd-identity";
+                  identity.embedFrom = "/var/lib/safix/initrd-identity";
+                  acceptUnencryptedIdentity = true;
+                  afterUnits = [ "safix-fixture-key.service" ];
+                };
+              };
+            }
+            extra
+          ];
+        };
+      phaseFixture = phaseFixtureWith { };
+      safixFailures = fixture: lib.filter (lib.hasPrefix "safix:") (failedMessages fixture);
+      refusedWith = needle: extra: lib.any (lib.hasInfix needle) (safixFailures (phaseFixtureWith extra));
+
+      phaseFacts =
+        let
+          scripts = phaseFixture.config.system.activationScripts;
+          stepOf =
+            name:
+            scripts.${name} or {
+              deps = [ ];
+              text = "";
+            };
+          sorted = deps: lib.sort (a: b: a < b) (lib.unique deps);
+          initrdUnit =
+            phaseFixture.config.boot.initrd.systemd.services.safix-install-initrd-secrets or {
+              after = [ ];
+              before = [ ];
+              wantedBy = [ ];
+              conflicts = [ ];
+              unitConfig = { };
+              serviceConfig = { };
+            };
+          disabled = phaseFixtureWith { safix.enable = lib.mkForce false; };
+        in
+        {
+          actual = {
+            refusesNothing = safixFailures phaseFixture;
+            generator = {
+              deps = sorted (stepOf "safixGenerateIdentity").deps;
+              outsideTheEnableGate = disabled.config.system.activationScripts ? safixGenerateIdentity;
+              noInstallerWhenDisabled = disabled.config.system.activationScripts ? safixInstallActivationSecrets;
+            };
+            activationStep = {
+              deps = sorted (stepOf "safixInstallActivationSecrets").deps;
+              runsTheActivationInstaller = lib.hasInfix "-safix-install-activation-secrets" (
+                builtins.unsafeDiscardStringContext (stepOf "safixInstallActivationSecrets").text
+              );
+            };
+            servicesStepAfterGenerator = builtins.elem "safixGenerateIdentity" (stepOf "safixInstallSecrets")
+            .deps;
+            initrdUnit = {
+              wantedBy = sorted initrdUnit.wantedBy;
+              before = sorted initrdUnit.before;
+              after = sorted initrdUnit.after;
+              conflicts = sorted initrdUnit.conflicts;
+              defaultDependencies = initrdUnit.unitConfig.DefaultDependencies or true;
+              removesOnStop = initrdUnit.serviceConfig ? ExecStop;
+              remainsAfterExit = initrdUnit.serviceConfig.RemainAfterExit or false;
+            };
+            embedsTheIdentity = phaseFixture.config.boot.initrd.secrets."/etc/safix/initrd-identity" or null;
+            refusals = {
+              unacceptedEmbedding = refusedWith "acceptUnencryptedIdentity" {
+                safix.initrd.acceptUnencryptedIdentity = lib.mkForce false;
+              };
+              identityInTheStore = refusedWith "must never be in the Nix store" {
+                safix.initrd.identity.embedFrom = lib.mkForce "/nix/store/0000000000000000000000000000000-key";
+              };
+              identityInContents = refusedWith "boot.initrd.systemd.contents" {
+                boot.initrd.systemd.contents."/etc/safix/initrd-identity".text = "fixture";
+              };
+              noInitrdIdentity = refusedWith "names no identity inside the initrd" {
+                safix.initrd.identity.keyFile = lib.mkForce null;
+                safix.initrd.identity.embedFrom = lib.mkForce null;
+              };
+              copyOutsideTheInitrdStore = refusedWith "outlive it" {
+                safix.importedSecrets.fixture-initrd = {
+                  delivery = "copy";
+                  path = lib.mkForce "/run/elsewhere/fixture-initrd";
+                };
+              };
+              nonRootActivationEntry = refusedWith "must be root-owned" {
+                safix.importedSecrets.fixture-activation.owner = "nobody";
+              };
+              retiredNeededForUsers = refusedWith "neededFor = \"users\"" {
+                safix.importedSecrets.fixture-activation.neededForUsers = true;
+              };
+            };
+          };
+          expected = {
+            refusesNothing = [ ];
+            generator = {
+              deps = [ "specialfs" ];
+              outsideTheEnableGate = true;
+              noInstallerWhenDisabled = false;
+            };
+            activationStep = {
+              deps = [
+                "safixFixtureIdentity"
+                "safixGenerateIdentity"
+                "specialfs"
+              ];
+              runsTheActivationInstaller = true;
+            };
+            servicesStepAfterGenerator = true;
+            initrdUnit = {
+              wantedBy = [ "sysinit.target" ];
+              before = [
+                "cryptsetup-pre.target"
+                "initrd-switch-root.target"
+                "local-fs-pre.target"
+                "sysinit.target"
+              ];
+              after = [ "safix-fixture-key.service" ];
+              conflicts = [ "initrd-switch-root.target" ];
+              defaultDependencies = false;
+              removesOnStop = true;
+              remainsAfterExit = true;
+            };
+            embedsTheIdentity = "/var/lib/safix/initrd-identity";
+            refusals = {
+              unacceptedEmbedding = true;
+              identityInTheStore = true;
+              identityInContents = true;
+              noInitrdIdentity = true;
+              copyOutsideTheInitrdStore = true;
+              nonRootActivationEntry = true;
+              retiredNeededForUsers = true;
+            };
+          };
+        };
+
       orderingFacts =
         let
           # The step and the unit both reach the installer through one script
@@ -1638,8 +1810,12 @@
 
         safix-installer-ordering = mkStructuralCheck {
           name = "safix-installer-ordering";
-          actual = orderingFacts.actual;
-          expected = orderingFacts.expected;
+          actual = orderingFacts.actual // {
+            phases = phaseFacts.actual;
+          };
+          expected = orderingFacts.expected // {
+            phases = phaseFacts.expected;
+          };
         };
 
         safix-installer-sole = mkStructuralCheck {

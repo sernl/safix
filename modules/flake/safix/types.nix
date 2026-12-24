@@ -464,8 +464,15 @@ let
     };
   };
 
-  entry = lib.types.submodule {
+  entry = lib.types.submodule (_: {
+
     options = {
+      neededForUsers = lib.mkOption {
+        type = lib.types.nullOr lib.types.bool;
+        default = null;
+        visible = false;
+        description = "Replaced by neededFor; setting it fails evaluation naming the replacement.";
+      };
       format = lib.mkOption {
         type = lib.types.enum [
           "yaml"
@@ -635,7 +642,7 @@ let
         '';
       };
     };
-  };
+  });
 
   override = lib.types.submodule {
     options = {
