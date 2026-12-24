@@ -346,6 +346,11 @@ pub struct Placement {
     /// Units the profile reloads when the installed value changes.
     #[serde(rename = "reloadUnits", default)]
     pub reload_units: Vec<String>,
+    /// Whether `run` masks the value in its command's output: `Some(true)`
+    /// always, `Some(false)` never, `None` as the flag says. Declared on a
+    /// nix entry; a declaration file's `redact` rides its contract instead.
+    #[serde(default)]
+    pub redact: Option<bool>,
     /// What mints the value, when anything does.
     pub generator: Option<Generator>,
     /// The repository-relative path of the plaintext value, when this entry is
@@ -2781,7 +2786,7 @@ pub struct Contract {
     /// `scope -> the entry names it allows`, in the order written.
     pub scopes: BTreeMap<String, Vec<String>>,
     /// The scopes whose delivery `run` masks in its command's output.
-    #[serde(rename = "redactedScopes")]
+    #[serde(rename = "redactedScopes", default)]
     pub redacted_scopes: BTreeSet<String>,
 }
 

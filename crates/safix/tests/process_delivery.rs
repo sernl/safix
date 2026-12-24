@@ -1060,3 +1060,27 @@ fn set_missing_without_a_terminal_is_refused_before_anything_is_read() {
     .expect_refusal("no terminal");
     assert_eq!(refused.refusal_code(), "missing_needs_terminal");
 }
+
+/// A nix entry's `redact` reaches its placement; `true` masks without the
+/// flag, and `false` keeps the value visible under it.
+// Drill: leaving the uncovered placement's `redact` at `None` in `deliverable_in`
+// turns this test red on the first run.
+#[test]
+fn a_nix_entry_declared_redact_is_masked_and_one_declared_false_is_not() {
+    let mut fixture = Fixture::new();
+    fixture.make_sops_file(harness::ALICE_FILE, &["mail-password"]);
+    fixture
+        .set("alice", "mail-password", "nix-entry-canary-5")
+        .expect_success("set");
+    let script = "printf '%s\\n' \"$MAIL_PASSWORD\"";
+    fixture.declare_redact("alice", "mail-password", true);
+    let masked = fixture
+        .run(&["run", "--only", "mail-password", "--", "sh", "-c", script])
+        .expect_success("a declared entry");
+    assert_eq!(String::from_utf8_lossy(&masked.stdout), "[REDACTED]\n");
+    fixture.declare_redact("alice", "mail-password", false);
+    let shown = fixture
+        .run(&["run", "--redact", "--only", "mail-password", "--", "sh", "-c", script])
+        .expect_success("an entry declared visible");
+    assert_eq!(String::from_utf8_lossy(&shown.stdout), "nix-entry-canary-5\n");
+}

@@ -790,6 +790,13 @@ impl Fixture {
         self.write_fixtures();
     }
 
+    /// Declare `redact` on one user's held name, as a nix entry's `redact`
+    /// reaches its placement.
+    pub fn declare_redact(&mut self, user: &str, name: &str, redact: bool) {
+        self.placements[user][name]["redact"] = json!(redact);
+        self.write_fixtures();
+    }
+
     /// The plaintext a public output holds, read straight off the repository.
     pub fn public_value(&self, path: &str) -> String {
         std::fs::read_to_string(self.repo.join(path))

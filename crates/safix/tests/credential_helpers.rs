@@ -364,3 +364,103 @@ fn terraform_helper_answers_get_and_refuses_store() {
     );
     assert_eq!(String::from_utf8_lossy(&stored.stdout), "");
 }
+
+/// A stand-in for a registry's sparse index and web API on loopback: it
+/// answers `config.json` and an owners listing, and keeps the `Authorization`
+/// header the listing arrived with, until it is sent `/quit`.
+fn registry_stand_in() -> (u16, std::thread::JoinHandle<Option<String>>) {
+    use std::io::Read as _;
+
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let serving = std::thread::spawn(move || {
+        let mut authorization = None;
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let mut request = Vec::new();
+            let mut buffer = [0_u8; 4096];
+            while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+                let read = stream.read(&mut buffer).unwrap();
+                assert_ne!(read, 0, "a request ended before its headers");
+                request.extend_from_slice(buffer.get(..read).unwrap());
+            }
+            let text = String::from_utf8_lossy(&request).into_owned();
+            let path = text.split_whitespace().nth(1).unwrap_or_default().to_owned();
+            let body = if path == "/quit" {
+                break;
+            } else if path == "/config.json" {
+                format!("{{\"dl\":\"http://127.0.0.1:{port}/dl\",\"api\":\"http://127.0.0.1:{port}\"}}")
+            } else if path.ends_with("/owners") {
+                authorization = text
+                    .lines()
+                    .find_map(|line| line.strip_prefix("authorization: ").or_else(|| line.strip_prefix("Authorization: ")))
+                    .map(str::to_owned);
+                "{\"users\":[{\"id\":1,\"login\":\"alice-owner\",\"name\":null}]}".to_owned()
+            } else {
+                String::new()
+            };
+            let status = if body.is_empty() { "404 Not Found" } else { "200 OK" };
+            write!(
+                stream,
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+        }
+        authorization
+    });
+    (port, serving)
+}
+
+// The one test here that runs the tool itself: the `cargo` building this
+// suite, with safix configured as the credential provider of a registry whose
+// index and API are a stand-in on loopback. Cargo asks the provider for the
+// token before it calls the API, so the header the stand-in receives is the
+// token the provider answered.
+#[test]
+fn cargo_itself_gets_a_registry_token_from_safix() {
+    let fixture = declared("CARGO_REGISTRIES_LOCAL_TOKEN = {}");
+    set(&fixture, "cargo_registries_local_token", "cargo-local-token-4");
+    let (port, serving) = registry_stand_in();
+    let cargo_home = fixture.scratch_dir("cargo-home");
+    std::fs::write(
+        cargo_home.join("config.toml"),
+        format!(
+            "[registries.local]\nindex = \"sparse+http://127.0.0.1:{port}/\"\n\
+             credential-provider = [{safix:?}, \"--only\", \"cargo_registries_local_token\", \
+             \"--repository\", {repo:?}]\n",
+            safix = harness::safix(),
+            repo = fixture.repo.display().to_string(),
+        ),
+    )
+    .unwrap();
+    let inner = fixture.command(&[]);
+    let mut command = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
+    for (variable, value) in inner.get_envs() {
+        match value {
+            Some(value) => command.env(variable, value),
+            None => command.env_remove(variable),
+        };
+    }
+    let output = command
+        .args(["owner", "--list", "some-crate", "--registry", "local"])
+        .current_dir(fixture.scratch_dir("elsewhere"))
+        .env("CARGO_HOME", &cargo_home)
+        .env(NO_NIX.0, NO_NIX.1)
+        .env("CARGO_NET_OFFLINE", "false")
+        .env_remove("CARGO_REGISTRIES_LOCAL_TOKEN")
+        .env_remove("CARGO_REGISTRY_TOKEN")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let _ = std::net::TcpStream::connect(("127.0.0.1", port))
+        .and_then(|mut quit| quit.write_all(b"GET /quit HTTP/1.1\r\n\r\n"));
+    let authorization = serving.join().unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    assert!(String::from_utf8_lossy(&output.stdout).contains("alice-owner"), "{stderr}");
+    assert_eq!(authorization.as_deref(), Some("cargo-local-token-4"));
+    let last = records(&fixture).pop().unwrap();
+    assert_eq!(last["command"], "cargo");
+    assert_eq!(last["entries"], json!(["cargo_registries_local_token"]));
+}

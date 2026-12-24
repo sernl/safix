@@ -220,6 +220,14 @@ The units to restart when the installed value changes.
 
 The units to reload when the installed value changes.
 
+#### `flake.safix.catalogue.<name>.redact`
+
+*Type:* null or boolean. *Default:* `null`.
+
+Whether `safix run` masks this value in its command's standard output and standard error: `true` masks it in every run that decrypts it for this holder, `false` never masks it, even under `--redact`, and `null` follows the flag.
+The same option is on a `private` entry.
+See [Mask values in what the command prints](../guides/process-delivery.md#mask-values-in-what-the-command-prints) for what masking covers and what it does not.
+
 #### `flake.safix.catalogue.<name>.shared`
 
 *Type:* boolean. *Default:* `false`.
