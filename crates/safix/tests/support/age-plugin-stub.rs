@@ -32,7 +32,10 @@
     clippy::panic,
     clippy::indexing_slicing,
     clippy::cast_possible_truncation,
-    clippy::string_slice
+    clippy::string_slice,
+    // Bech32 and base64: shifts, sums and indices over values each encoding
+    // bounds to a few bits.
+    clippy::arithmetic_side_effects
 )]
 
 use std::io::{BufRead, Read, Write};
