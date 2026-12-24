@@ -121,6 +121,9 @@ A clan var is a file's bytes, and clan's own command offers no field beside it.
 
 Nothing of its own.
 Every read and every write is clan's own command with the value on a pipe, so clan's credentials and backends apply unchanged.
+safix runs one clan command per mapping, and for a shared mapping one per machine it tries, and clan keeps an unlocked identity for one command only.
+An identity that prompts, such as an age plugin asking for a PIN or a touch, may therefore prompt once for every clan command a run makes.
+A run started from a terminal gives clan that terminal to prompt on; this has not been observed against a real clan.
 
 safix reads, writes, encrypts, decrypts and parses none of clan's stored files, and a consumer without clan's command cannot reach clan's side at all.
 
