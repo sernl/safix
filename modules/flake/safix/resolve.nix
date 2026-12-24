@@ -2759,6 +2759,9 @@ let
       # deadline: the entry type a provisioner receives has no rotation field,
       # and a deadline decides nothing about where a value is written.
       rotation ? { },
+      # Accepted and forwarded for `rotation`'s reason: the registry `bound`
+      # hands over carries the declared plugins the recipient rules read.
+      agePlugins ? { },
       root,
       user ? null,
       machine ? null,
@@ -2777,6 +2780,7 @@ let
           silos
           storage
           rotation
+          agePlugins
           ;
       };
 
