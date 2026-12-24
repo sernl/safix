@@ -14,6 +14,14 @@ mail-password = { held_by = "alice" }
 deploy-key = { held_by = "bob" }
 api-key = { held_by = "bob" }
 db-password = { held_by = "alice", type = "password", generate = true }
+mail-url = { composed = "smtp://alice:${MAIL_PASSWORD}@mail.example.org" }
+
+[profiles.staging]
+defaults = { inherit = false }
+mail-password = { held_by = "alice" }
+
+[scopes.mail]
+secrets = ["mail-password", "mail-url", "deploy-key", "db-password"]
 
 [keepassxc]
 database = "/home/alice/.keys/master.kdbx"
@@ -50,3 +58,9 @@ users = ["alice", "bob"]
 names = ["api-*", "deploy-*"]
 onepassword = { mode = "safix-to-1password", onepassword = { vault = "Private", item = "{user}/{name}" } }
 bitwarden = { mode = "two-way", bitwarden = { folder = "{user}", item = "{name}", fields = { username = "{user}" } } }
+
+[mirrors.scoped]
+users = ["alice"]
+scopes = ["mail"]
+names = ["mail-*", "deploy-*"]
+pass = { mode = "backup", pass = { path = "scoped/{user}/{name}" } }

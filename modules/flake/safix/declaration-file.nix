@@ -912,13 +912,14 @@ let
         known = [
           "users"
           "names"
+          "scopes"
         ]
         ++ builtins.attrNames storeTargets;
       };
     in
     lib.mapAttrs (
       key: v:
-      if key == "users" || key == "names" then
+      if key == "users" || key == "names" || key == "scopes" then
         strings file at key v
       else
         let

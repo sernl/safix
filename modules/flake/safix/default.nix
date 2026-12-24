@@ -60,7 +60,7 @@ let
     if declared && refused != [ ] then
       throw "safix::declaration_invalid: ${declarationFileLib.fileName}: ${builtins.head refused}"
     else
-      mirrorsLib.mappingsOf registry cfg;
+      mirrorsLib.mappingsOf registry config.flake.safix.lib.contract cfg;
 
   # The records the resolver reads, as one value. Named once so that a record
   # added to the namespace reaches every projection below rather than whichever

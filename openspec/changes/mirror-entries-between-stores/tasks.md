@@ -2,7 +2,8 @@
 
 - [x] 1.1 Declare `flake.safix.mirrors` with `users`, `group`, `names` and one leg per store target.
 - [x] 1.2 Expand each mirror into typed mappings at the projection, substituting `{user}` and `{name}`.
-- [x] 1.3 Refuse an undeclared user or group, a mirror covering nobody, a mirror naming no target, a collision with a hand-written id, and an expansion a target's rules refuse.
+- [x] 1.3 Refuse an undeclared user, group or scope, a mirror covering nobody, a mirror naming no target, a collision with a hand-written id, and an expansion a target's rules refuse.
+- [x] 1.4 Narrow a mirror to the entries delivery scopes list, in both declaration forms.
 
 ## 2. Verification
 

@@ -2,7 +2,8 @@
 # into, and every refusal of an expansion, held against literals.
 #
 # The expansion is ordinary mappings, so what this has to pin is the selection
-# (users, a group's people, glob patterns over held names), the substitution of
+# (users, a group's people, glob patterns over held names, delivery scopes in
+# both declaration forms), the substitution of
 # `{user}` and `{name}`, the typing that gives an expanded mapping a
 # hand-written one's defaults, and that an expansion colliding with a
 # hand-written mapping — by id or by address — is refused naming the mirror.
@@ -58,6 +59,35 @@
       groups.oncall.members = [ "bob" ];
       registry = { inherit users groups; };
 
+      stored = holders: name: {
+        inherit holders;
+        placement = name;
+      };
+
+      # The two attributes a mirror reads of `flake.safix.lib.contract`.
+      # `endpoint` is composed, so it is placed nowhere.
+      contract = {
+        scopes = {
+          deploy = [
+            "api-token"
+            "endpoint"
+          ];
+          watch = [
+            "grafana"
+            "api-key"
+          ];
+        };
+        profiles.default = {
+          api-token = stored [ "alice" "bob" ] "api-token";
+          api-key = stored [ "alice" ] "api-key";
+          grafana = stored [ "alice" ] "grafana";
+          endpoint = {
+            holders = [ ];
+            placement = null;
+          };
+        };
+      };
+
       cfgOf =
         {
           mirrored,
@@ -92,7 +122,7 @@
         };
       };
 
-      expanded = mirrors.mappingsOf registry (cfgOf {
+      expanded = mirrors.mappingsOf registry contract (cfgOf {
         mirrored.work = work;
       });
 
@@ -101,7 +131,79 @@
         safix = "${m.safix.user}.${m.safix.name}";
       });
 
-      refusals = definition: mirrors.refusalsOf registry (cfgOf definition);
+      # The ids a mirror of alice's entries expands to, narrowed by `selector`.
+      scopedIds =
+        selector:
+        map (m: m.id)
+          (mirrors.mappingsOf registry contract (cfgOf {
+            mirrored.scoped = {
+              users = [ "alice" ];
+              pass = {
+                mode = "backup";
+                pass.path = "{user}/{name}";
+              };
+            }
+            // selector;
+          })).pass;
+
+      moduleForm =
+        module:
+        (lib.evalModules {
+          modules = [
+            ../safix
+            { _module.args.self = ./declaration-file/fixtures; }
+            module
+          ];
+        }).config.flake.safix.lib;
+
+      # The scopes of `flake.safix.delivery` as the projection reads them:
+      # `foreign` is bob's, and `endpoint` is composed.
+      nixForm = moduleForm {
+        flake.safix = {
+          users = {
+            alice = {
+              recipient = "age1fixtureaaa00000000000000000000000000000000000000000000000";
+              private = {
+                token = { };
+                outside = { };
+              };
+            };
+            bob = {
+              recipient = "age1fixturebbb00000000000000000000000000000000000000000000000";
+              private.foreign = { };
+            };
+          };
+          delivery = {
+            entries = {
+              token = { };
+              foreign = { };
+              endpoint.composed = "https://\${TOKEN}";
+            };
+            scopes.deploy.secrets = [
+              "token"
+              "foreign"
+              "endpoint"
+            ];
+          };
+          mirrors.scoped = {
+            users = [ "alice" ];
+            scopes = [ "deploy" ];
+            pass = {
+              mode = "backup";
+              pass.path = "{user}/{name}";
+            };
+          };
+        };
+      };
+
+      # A declaration file's own scopes, over the fixture both resolvers are
+      # held to one answer on: the scope also lists bob's `deploy-key`, a
+      # composed entry, and one the mirror's globs leave out.
+      fileForm = moduleForm {
+        flake.safix.declarationFile = ./declaration-file/fixtures/stores/safix.toml;
+      };
+
+      refusals = definition: mirrors.refusalsOf registry contract (cfgOf definition);
 
       hand = mode: user: name: path: {
         inherit mode;
@@ -132,6 +234,32 @@
             ];
             question = builtins.match (mirrors.globRegex "a?c") "abc" != null;
             literalDot = builtins.match (mirrors.globRegex "a.c") "abc" != null;
+          };
+
+          scoped = {
+            deploy = scopedIds { scopes = [ "deploy" ]; };
+            both = scopedIds {
+              scopes = [
+                "deploy"
+                "watch"
+              ];
+            };
+            withNames = scopedIds {
+              scopes = [ "watch" ];
+              names = [ "api-*" ];
+            };
+            none = scopedIds { scopes = [ ]; };
+            nixForm = map (m: m.id) nixForm.pass.mappings;
+            fileForm = lib.filter (lib.hasPrefix "scoped.") (map (m: m.id) fileForm.pass.mappings);
+          };
+
+          unknownScope = refusals {
+            mirrored.work = work // {
+              scopes = [
+                "deploy"
+                "nightly"
+              ];
+            };
           };
 
           soundRefusals = refusals { mirrored.work = work; };
@@ -175,7 +303,7 @@
 
           refusedExpansionThrows =
             (builtins.tryEval (
-              builtins.deepSeq (mirrors.mappingsOf registry (cfgOf {
+              builtins.deepSeq (mirrors.mappingsOf registry contract (cfgOf {
                 mirrored.work = work;
                 keepassxc.mappings.mine = hand "safix-to-keepassxc" "alice" "grafana" "alice/api-key";
               })) "resolved"
@@ -242,6 +370,24 @@
             question = true;
             literalDot = false;
           };
+          scoped = {
+            deploy = [ "scoped.alice.api-token" ];
+            both = [
+              "scoped.alice.api-key"
+              "scoped.alice.api-token"
+              "scoped.alice.grafana"
+            ];
+            withNames = [ "scoped.alice.api-key" ];
+            none = [ ];
+            nixForm = [ "scoped.alice.token" ];
+            fileForm = [
+              "scoped.alice.mail-password"
+              "scoped.alice.mail-password--staging"
+            ];
+          };
+          unknownScope = [
+            "flake.safix.mirrors.work.scopes names 'nightly', which neither flake.safix.delivery.scopes nor a declaration file's [scopes] declares"
+          ];
           soundRefusals = [ ];
           handWrittenId = [
             "flake.safix.mirrors.work expands to the keepassxc mapping 'work.alice.api-key', which flake.safix.keepassxc.mappings already declares"

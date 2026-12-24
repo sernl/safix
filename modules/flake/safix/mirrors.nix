@@ -16,8 +16,11 @@
 # address a hand-written mapping names.
 #
 # Selection is by what an entry has: the person holding it (a user, or the
-# people of a declared group) and its name, matched by glob. Entries carry no
-# tags, so there is no tag selection.
+# people of a declared group), its name, matched by glob, and the delivery
+# scopes listing it. Entries carry no tags, so there is no tag selection.
+#
+# `contract` below is `flake.safix.lib.contract`, read only for a mirror that
+# names scopes.
 { lib }:
 let
   resolve = import ./resolve.nix { inherit lib; };
@@ -102,6 +105,19 @@ let
           matching any pattern is mirrored.
         '';
       };
+      scopes = lib.mkOption {
+        type = lib.types.nullOr (lib.types.listOf lib.types.str);
+        default = null;
+        example = [ "deploy" ];
+        description = ''
+          Delivery scopes the mirror is narrowed to, or null for no narrowing: a
+          covered user's entry is mirrored when one of these scopes lists it and
+          its name matches `names`. Scopes are the ones `safix run --scope`
+          reads, from `flake.safix.delivery.scopes` or a declaration file's
+          `[scopes]`. An entry a scope lists that no covered user holds a stored
+          placement of adds no mapping.
+        '';
+      };
     }
     // lib.mapAttrs (
       target: _:
@@ -150,9 +166,33 @@ let
     else
       value;
 
+  # Whether a user's placement is one the mirror's scopes list. The contract
+  # names, for each declaration in each profile, the placement storing it and
+  # who holds that; a composed or extracted declaration is placed nowhere, so a
+  # scope listing one selects nothing for it.
+  inScopesOf =
+    contract: m:
+    let
+      listed = lib.concatMap (scope: contract.scopes.${scope}) m.scopes;
+      held = lib.concatMap (
+        profile:
+        lib.concatMap (
+          entry:
+          lib.optionals (profile ? ${entry} && profile.${entry}.placement != null) (
+            map (user: {
+              inherit user;
+              name = profile.${entry}.placement;
+            }) profile.${entry}.holders
+          )
+        ) listed
+      ) (lib.attrValues contract.profiles);
+      byUser = lib.mapAttrs (_: map (e: e.name)) (lib.groupBy (e: e.user) held);
+    in
+    if m.scopes == null then _: _: true else user: name: lib.elem name (byUser.${user} or [ ]);
+
   # The declaration of each mirror itself, apart from what it expands into.
   declarationViolations =
-    registry: mirrors:
+    registry: contract: mirrors:
     lib.concatLists (
       lib.mapAttrsToList (
         mirrorName: m:
@@ -165,6 +205,10 @@ let
         ++ lib.optional (
           m.group != null && !((registry.groups or { }) ? ${m.group})
         ) "${at}.group names '${m.group}', which flake.safix.groups does not declare"
+        ++ map (
+          s:
+          "${at}.scopes names '${s}', which neither flake.safix.delivery.scopes nor a declaration file's [scopes] declares"
+        ) (lib.filter (s: !(contract.scopes ? ${s})) (if m.scopes == null then [ ] else m.scopes))
         ++ lib.optional (
           m.users == [ ] && m.group == null
         ) "${at} covers no user: declare users, a group, or both"
@@ -176,15 +220,20 @@ let
 
   # target -> id -> { mirror; value; }, the raw expansion before typing.
   expansionOf =
-    registry: mirrors:
+    registry: contract: mirrors:
     let
       placements = resolve.placementsOf registry;
       entriesOf =
         m:
+        let
+          inScopes = inScopesOf contract m;
+        in
         lib.concatMap (
           user:
           map (name: { inherit user name; }) (
-            lib.filter (matches m.names) (lib.attrNames (placements.${user} or { }))
+            lib.filter (name: matches m.names name && inScopes user name) (
+              lib.attrNames (placements.${user} or { })
+            )
           )
         ) (peopleOf registry m);
     in
@@ -263,25 +312,25 @@ let
 
   # Every refusal of the declared mirrors, as messages naming the mirror.
   refusalsOf =
-    registry: cfg:
+    registry: contract: cfg:
     let
-      declared = declarationViolations registry cfg.mirrors;
+      declared = declarationViolations registry contract cfg.mirrors;
     in
     if cfg.mirrors == { } then
       [ ]
     else
       declared
       ++ lib.optionals (declared == [ ]) (
-        expansionViolations registry cfg (expansionOf registry cfg.mirrors)
+        expansionViolations registry cfg (expansionOf registry contract cfg.mirrors)
       );
 
   # target -> list of mappings as `mappingsOf` gives them: the hand-written
   # ones, then every expanded one, or a throw naming each refusal.
   mappingsOf =
-    registry: cfg:
+    registry: contract: cfg:
     let
-      refused = refusalsOf registry cfg;
-      expansion = expansionOf registry cfg.mirrors;
+      refused = refusalsOf registry contract cfg;
+      expansion = expansionOf registry contract cfg.mirrors;
     in
     if cfg.mirrors == { } then
       lib.mapAttrs (target: t: t.library.mappingsOf cfg.${target}) targets

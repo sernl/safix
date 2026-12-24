@@ -124,7 +124,7 @@ The table never changes the exit status, which the findings above it already dec
 
 ## Many entries at once
 
-A mirror writes the mappings for you: it selects entries by who holds them and by name, and names an address template on each store.
+A mirror writes the mappings for you: it selects entries by who holds them, by name and by delivery scope, and names an address template on each store.
 
 ```nix
 {
@@ -148,6 +148,9 @@ Every entry alice or a person in `oncall` holds whose name starts with `api-` ge
 `safix sync keepassxc work.alice.api-token` narrows to one of them like any mapping.
 An expansion that would reuse a hand-written mapping's name or address, or that a target's own rule refuses, fails evaluation naming the mirror.
 
+`scopes = [ "deploy" ]` narrows a mirror to the entries a delivery scope lists, the same scope `safix run --scope deploy` reads.
+Only entries the mirror's own people hold are selected, so a scope that also lists someone else's entry adds no mapping for it.
+
 ## In safix.toml
 
 A project without nix declares the same mappings and mirrors in its `safix.toml`, with the option names in snake case.
@@ -170,7 +173,7 @@ pass = { mode = "safix-to-pass", pass = { path = "mirrored/{user}/{name}" } }
 
 `safix sync pass` then pushes `api_token` to `alice/api` and each selected entry to `mirrored/alice/<name>`, and no `nix` program runs.
 A mapping the target's rules refuse, which nix reports in a flake check, is refused when the file is read, with `safix::declaration_invalid`.
-A mirror in `safix.toml` selects by `users` and `names` alone, because groups are declared in nix.
+A mirror in `safix.toml` selects by `users`, `names` and `scopes`, and has no `group`, because groups are declared in nix.
 
 ## What is never deleted
 

@@ -111,11 +111,11 @@ A field's value is a string or `{ entry = "<name>" }`; see [KeePassXC](declarati
 
 #### `[mirrors.<name>]`
 
-One mirror, as in [Mirrors](declarations.md#mirrors): `users` (array of user names), `names` (array of globs, `["*"]` by default) and one table per target, holding `mode` and the far side with `{user}` and `{name}` in its strings.
+One mirror, as in [Mirrors](declarations.md#mirrors): `users` (array of user names), `names` (array of globs, `["*"]` by default), `scopes` (array of `[scopes]` names narrowing the selection, absent for no narrowing) and one table per target, holding `mode` and the far side with `{user}` and `{name}` in its strings.
 `group` is not read here, because groups are declared in nix.
 
 A mapping or an expanded mirror that a target's rules refuse is refused with `safix::declaration_invalid` when the file is resolved: an undeclared user or a name the user does not hold, a pull or two-way mapping onto a generated entry, two mappings at one address, an address ending in `.safix-sync-state`, an id that is a target keyword, a field the target cannot carry, and a field sourced from another entry on a target that carries it in an argument vector.
-A mirror is refused as well when it names an undeclared user, covers nobody, names no target, or expands to an id a hand-written mapping already has.
+A mirror is refused as well when it names an undeclared user or scope, covers nobody, names no target, or expands to an id a hand-written mapping already has.
 In nix the same rules are flake checks; a declaration file has no flake check under its own resolver, so both resolvers refuse at resolution, and with a declaration file in a flake the nix resolver also refuses a nix-declared mapping those rules report.
 
 ## Extends

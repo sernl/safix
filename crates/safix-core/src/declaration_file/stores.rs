@@ -14,6 +14,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Map, Value, json};
 
+use super::merge::Declarations;
+use super::names;
 use crate::bridge::RESERVED_MAPPING_WORDS;
 use crate::{Error, Result};
 
@@ -136,6 +138,7 @@ pub(crate) fn overlay(base: &mut BTreeMap<String, Value>, own: BTreeMap<String, 
 struct Reader<'a> {
     file: &'a str,
     placements: &'a Map<String, Value>,
+    declarations: &'a Declarations,
 }
 
 impl Reader<'_> {
@@ -287,6 +290,33 @@ impl Reader<'_> {
             .and_then(Value::as_object)
             .map(|held| held.keys().cloned().collect())
             .unwrap_or_default()
+    }
+
+    /// The placements the named scopes list, each as its holder and its name.
+    /// A declaration the store holds nothing for is placed nowhere, so a scope
+    /// listing one adds nothing.
+    fn scoped(&self, scopes: &[String]) -> BTreeSet<(String, String)> {
+        let mut held = BTreeSet::new();
+        for entry in scopes
+            .iter()
+            .filter_map(|scope| self.declarations.scopes.get(scope))
+            .flatten()
+        {
+            for (profile, entries) in &self.declarations.profiles {
+                let Some(storing) = entries.get(entry).and_then(|one| one.storing.as_ref()) else {
+                    continue;
+                };
+                let placement = names::placement_name(entry, profile);
+                held.extend(
+                    storing
+                        .custody
+                        .holders()
+                        .into_iter()
+                        .map(|user| (user, placement.clone())),
+                );
+            }
+        }
+        held
     }
 
     /// The messages a target's rules give for its mappings, the way the
@@ -459,17 +489,18 @@ fn substitute(value: &Value, user: &str, name: &str) -> Value {
 /// # Errors
 ///
 /// `safix::declaration_invalid` for a malformed table, a mapping or expansion
-/// a target's rules refuse, and a mirror naming an undeclared user, covering
-/// nobody, or naming no target.
+/// a target's rules refuse, and a mirror naming an undeclared user or scope,
+/// covering nobody, or naming no target.
 pub(crate) fn project(
-    file: &str,
-    tables: &BTreeMap<String, Value>,
+    declarations: &Declarations,
     placements: &Value,
 ) -> Result<BTreeMap<&'static str, Value>> {
     let empty = Map::new();
+    let tables = &declarations.stores;
     let reader = Reader {
-        file,
+        file: &declarations.file,
         placements: placements.as_object().unwrap_or(&empty),
+        declarations,
     };
     let none = Value::Object(Map::new());
 
@@ -565,7 +596,7 @@ fn expand(
 ) -> Result<BTreeMap<&'static str, Vec<Value>>> {
     let mirrors = reader.object(mirrors, "[mirrors]")?;
     let mut expanded: BTreeMap<&'static str, BTreeMap<String, Value>> = BTreeMap::new();
-    let mut known: Vec<&str> = vec!["users", "names"];
+    let mut known: Vec<&str> = vec!["users", "names", "scopes"];
     known.extend(TARGETS.iter().map(|t| t.table));
     for (mirror, value) in mirrors {
         let at = format!("[mirrors.{mirror}]");
@@ -585,6 +616,20 @@ fn expand(
                 ),
             ));
         }
+        let scopes = match table.get("scopes") {
+            None => None,
+            Some(_) => Some(reader.strings(table, &at, "scopes")?),
+        };
+        if let Some(unknown) = scopes
+            .iter()
+            .flatten()
+            .find(|scope| !reader.declarations.scopes.contains_key(*scope))
+        {
+            return Err(reader.invalid(
+                &at,
+                format!("{where_}.scopes names '{unknown}', which [scopes] does not declare"),
+            ));
+        }
         if users.is_empty() {
             return Err(reader.invalid(&at, format!("{where_} covers no user: declare users")));
         }
@@ -595,6 +640,7 @@ fn expand(
             ));
         }
         let people: BTreeSet<&String> = users.iter().collect();
+        let scoped = scopes.map(|scopes| reader.scoped(&scopes));
         let patterns: Vec<Vec<char>> = names.iter().map(|p| p.chars().collect()).collect();
         for target in &TARGETS {
             let Some(leg) = table.get(target.table) else {
@@ -607,6 +653,11 @@ fn expand(
                 for name in reader.held(user) {
                     let chars: Vec<char> = name.chars().collect();
                     if !patterns.iter().any(|p| glob(p, &chars)) {
+                        continue;
+                    }
+                    if let Some(scoped) = &scoped
+                        && !scoped.contains(&((*user).clone(), name.clone()))
+                    {
                         continue;
                     }
                     let id = format!("{mirror}.{user}.{name}");
@@ -716,6 +767,56 @@ mod tests {
         assert!(matches("a?c", "abc"));
         assert!(!matches("a.c", "abc"));
         assert!(matches("*", ""));
+    }
+
+    fn scoped_mirror(mirror: &str) -> Result<Vec<String>> {
+        let text = format!(
+            "[project]\nname = \"demo\"\nrevision = \"1.0\"\n\
+             [users.alice]\nrecipient = \"age1alice\"\n\
+             [users.bob]\nrecipient = \"age1bob\"\n\
+             [profiles.default]\n\
+             host = {{ held_by = \"alice\" }}\n\
+             token = {{ held_by = \"alice\" }}\n\
+             foreign = {{ held_by = \"bob\" }}\n\
+             outside = {{ held_by = \"alice\" }}\n\
+             url = {{ composed = \"https://${{HOST}}\" }}\n\
+             [scopes.deploy]\nsecrets = [\"host\", \"token\", \"foreign\", \"url\"]\n\
+             [mirrors.m]\nusers = [\"alice\"]\n{mirror}\n\
+             pass = {{ mode = \"backup\", pass = {{ path = \"{{user}}/{{name}}\" }} }}\n"
+        );
+        let file = super::super::parse::parse_named(&text, "safix.toml")?;
+        let declarations = Declarations::from_file(file)?;
+        let projection = super::super::resolve(&declarations)?;
+        let pass = projection.json(crate::nix::Attribute::Pass);
+        Ok(pass
+            .pointer("/mappings")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|m| m.get("id")?.as_str().map(str::to_owned))
+            .collect())
+    }
+
+    /// The scope lists an entry bob holds and one that is composed and stored
+    /// nowhere; neither yields a mapping for alice.
+    #[test]
+    fn a_scoped_mirror_covers_the_stored_entries_its_users_hold() {
+        assert_eq!(
+            scoped_mirror("scopes = [\"deploy\"]").unwrap(),
+            ["m.alice.host", "m.alice.token"]
+        );
+        assert_eq!(
+            scoped_mirror("scopes = [\"deploy\"]\nnames = [\"t*\", \"o*\"]").unwrap(),
+            ["m.alice.token"]
+        );
+        assert_eq!(scoped_mirror("scopes = []").unwrap(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_mirror_naming_an_undeclared_scope_is_refused() {
+        let refused = scoped_mirror("scopes = [\"nightly\"]").unwrap_err();
+        assert!(matches!(refused, Error::DeclarationInvalid { .. }));
+        assert!(refused.to_string().contains("'nightly'"), "{refused}");
     }
 
     #[test]

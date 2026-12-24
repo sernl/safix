@@ -872,7 +872,7 @@
       }
     },
     "mirror": {
-      "description": "Mappings expanded for every entry the named users hold whose name matches one of the globs; `{user}` and `{name}` are substituted in the far side's strings.",
+      "description": "Mappings expanded for every entry the named users hold whose name matches one of the globs and, with `scopes`, that one of those scopes lists; `{user}` and `{name}` are substituted in the far side's strings.",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -890,6 +890,12 @@
           "type": "array",
           "items": {
             "type": "string"
+          }
+        },
+        "scopes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/name"
           }
         },
         "keepassxc": {

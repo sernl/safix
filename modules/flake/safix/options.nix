@@ -1093,11 +1093,12 @@ in
         it names, named `<mirror>.<user>.<name>`.
 
         A mirror selects the entries its users, and the people of its group,
-        hold whose names match one of its glob patterns. Each leg names a mode
+        hold whose names match one of its glob patterns and, when it names
+        delivery scopes, that one of those scopes lists. Each leg names a mode
         and the far side in the target's own shape, with `{user}` and `{name}`
         replaced in every string.
 
-        Evaluation refuses a mirror naming an undeclared user or group, one
+        Evaluation refuses a mirror naming an undeclared user, group or scope, one
         covering nobody or naming no target, an expanded id a hand-written
         mapping already has, and an expanded mapping any rule of its target
         refuses, such as two mappings naming one address.

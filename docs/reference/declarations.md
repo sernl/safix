@@ -1048,7 +1048,7 @@ Evaluation expands it into one ordinary mapping per selected entry on every targ
 
 *Type:* attribute set of mirrors. *Default:* `{ }`.
 
-Evaluation refuses a mirror naming an undeclared user or group, one covering nobody or naming no target, an expanded id a hand-written mapping already has, and an expanded mapping any rule of its target refuses, such as two mappings naming one address or a pull into a generated entry; the message names the mirror.
+Evaluation refuses a mirror naming an undeclared user, group or scope, one covering nobody or naming no target, an expanded id a hand-written mapping already has, and an expanded mapping any rule of its target refuses, such as two mappings naming one address or a pull into a generated entry; the message names the mirror.
 
 #### `flake.safix.mirrors.<name>.users`
 
@@ -1067,6 +1067,13 @@ A declared group whose people the mirror covers as well, nested groups expanded;
 *Type:* list of strings. *Default:* `[ "*" ]`.
 
 Glob patterns over the names a covered user holds, owned or shared: `*` matches any run of characters and `?` one character.
+
+#### `flake.safix.mirrors.<name>.scopes`
+
+*Type:* null or list of strings. *Default:* `null`.
+
+The delivery scopes the mirror is narrowed to, from [`flake.safix.delivery.scopes`](#flakesafixdeliveryscopes) or a declaration file's `[scopes]`; `null` narrows nothing.
+An entry is mirrored when one of the scopes lists it, a covered user holds a stored placement of it, and its name matches `names`; an entry that only someone else holds, or that is composed or extracted from another, gets no mapping.
 
 #### `flake.safix.mirrors.<name>.keepassxc`, `.pass`, `.bitwarden`, `.onepassword`
 

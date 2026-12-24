@@ -154,7 +154,7 @@ pub fn resolve(declarations: &Declarations) -> Result<Projection> {
     let registry = expand::registry(declarations);
     let resolved = resolve::resolve(&declarations.file, &registry)?;
     let placements = resolved.placements();
-    let mut stores = stores::project(&declarations.file, &declarations.stores, &placements)?;
+    let mut stores = stores::project(declarations, &placements)?;
     let mut values = Vec::new();
     for attribute in Attribute::ALL {
         let value = match attribute {
