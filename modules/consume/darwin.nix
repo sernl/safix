@@ -146,11 +146,8 @@ in
               "rsa"
             ]
           );
-          default = [
-            "ed25519"
-            "rsa"
-          ];
-          description = "The host key types a derived identity is taken from, in the order they are tried. An ed25519 key is converted to an age identity; an RSA key is not converted, because age and sops decrypt with it directly, and it decrypts only what is wrapped to its `ssh-rsa` line, which must be 2048 bits or more.";
+          default = [ "ed25519" ];
+          description = "The host key types a derived identity is taken from, in the order they are tried. An ed25519 key is converted to an age identity; an RSA key is not converted, because age and sops decrypt with it directly, and it decrypts only what is wrapped to its `ssh-rsa` line, which must be 2048 bits or more. The default derives from ed25519 host keys only; add `\"rsa\"` where a host's files are wrapped to its RSA host key, as on a host migrated from agenix that never had an ed25519 key.";
         };
         identity.derivedHostKeys = lib.mkOption {
           type = lib.types.listOf lib.types.str;

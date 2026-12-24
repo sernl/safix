@@ -993,10 +993,13 @@
             services.openssh.generateHostKeys = true;
             services.openssh.hostKeys = foreignHostKeys;
           }).config.system.build.safix-manifest;
-        ed25519Only =
+        rsaOptIn =
           (identityFixture {
             services.openssh.hostKeys = foreignHostKeys;
-            safix.identity.deriveHostKeyTypes = [ "ed25519" ];
+            safix.identity.deriveHostKeyTypes = [
+              "ed25519"
+              "rsa"
+            ];
           }).config.system.build.safix-manifest;
         rsaFirst =
           (identityFixture {
@@ -1677,7 +1680,7 @@
               namedOverSafix = identityManifests.namedOverSafix;
               derivationOff = identityManifests.derivationOff;
               generatedOnly = identityManifests.generatedOnly;
-              ed25519Only = identityManifests.ed25519Only;
+              rsaOptIn = identityManifests.rsaOptIn;
               rsaFirst = identityManifests.rsaFirst;
               inherit neitherDerivedHostKeys;
               meta.description = "the system-scope identity derivation, excluding only safix's own store";
@@ -1691,10 +1694,10 @@
                 fi
               }
 
-              assertIdentity "$foreignKeys" '["/run/secrets/per-machine/server/openssh/ssh.id_ed25519","/run/secrets/per-machine/server/openssh/ssh.id_rsa"]' \
-                "a host key another store deployed was not derived, ed25519 first"
-              assertIdentity "$ed25519Only" '["/run/secrets/per-machine/server/openssh/ssh.id_ed25519"]' \
-                "deriveHostKeyTypes did not filter the host key types"
+              assertIdentity "$foreignKeys" '["/run/secrets/per-machine/server/openssh/ssh.id_ed25519"]' \
+                "a host key another store deployed was not derived, or the type filter leaked"
+              assertIdentity "$rsaOptIn" '["/run/secrets/per-machine/server/openssh/ssh.id_ed25519","/run/secrets/per-machine/server/openssh/ssh.id_rsa"]' \
+                "an RSA host key was not derived once deriveHostKeyTypes named it"
               assertIdentity "$rsaFirst" '["/run/secrets/per-machine/server/openssh/ssh.id_rsa","/run/secrets/per-machine/server/openssh/ssh.id_ed25519"]' \
                 "deriveHostKeyTypes did not order the host key types"
               assertIdentity "$safixKeys" '[]' \
@@ -1705,7 +1708,7 @@
                 "a named identity did not survive safix-store host keys"
               assertIdentity "$derivationOff" '[]' \
                 "the derivation contributed with its switch off"
-              assertIdentity "$generatedOnly" '["/run/secrets/per-machine/server/openssh/ssh.id_ed25519","/run/secrets/per-machine/server/openssh/ssh.id_rsa"]' \
+              assertIdentity "$generatedOnly" '["/run/secrets/per-machine/server/openssh/ssh.id_ed25519"]' \
                 "host keys generated without sshd were not derived"
               if ! diff -u <(echo '[]') <(echo "$neitherDerivedHostKeys" | jq -S .); then
                 echo ""
