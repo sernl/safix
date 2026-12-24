@@ -495,6 +495,10 @@ let
       # `default.nix` forwards now carries the declared rotation policies, and
       # no check built here reads a deadline.
       rotation ? { },
+      # Read: the custody and rule checks judge recipients through the same
+      # rules the module does, and a declared plugin's recipient is one those
+      # rules accept.
+      agePlugins ? { },
       # Read, unlike `namingKey`: `safix-no-catch-all`'s tree-shaped probes and
       # every generated `pathRegex` follow the configured roots, so a check
       # built here over a renamed root must probe the renamed tree.
@@ -537,6 +541,7 @@ let
           organizations
           silos
           storage
+          agePlugins
           ;
       };
     in

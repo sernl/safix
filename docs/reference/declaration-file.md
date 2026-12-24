@@ -34,6 +34,20 @@ One person.
 `[users.<name>.recovery_recipients.<anchor>]` adds a recovery identity, with `key` (string, required) and `note` (string).
 A user name and an anchor match `[a-z0-9][a-z0-9_-]*`.
 
+#### `[age_plugins.<name>]`
+
+One age plugin a recipient here may name, by the name its recipients carry (`age1<name>1…`); the same record as [`flake.safix.agePlugins.<name>`](declarations.md#flakesafixageplugins).
+`interactive` (boolean, default `true`) says whether decrypting with its keys needs a person present; an interactive plugin's recipient is never anyone's primary recipient.
+`generate` (array of strings) is the argument vector `safix enroll --plugin <name>` runs `age-plugin-<name>` with to print a new identity.
+A plugin name is lower-case letters, digits, `+`, `.`, `_` and `-`; `yubikey`, the built-in card plugin, and `pq`, `tag` and `tagpq`, which age implements itself, are refused with `safix::declaration_invalid`.
+A recipient of a plugin no table names is refused with `safix::recipient_kind_undeclared`.
+
+```toml
+[age_plugins.tpm]
+interactive = false
+generate = ["--generate", "--tpm-recipient"]
+```
+
 #### `[storage]`
 
 `encrypted`, `plaintext_outputs` and `generator_records` (strings) are the three storage roots, defaulting to `secrets/safix`, `public/safix` and `state/safix/definitions`.

@@ -612,9 +612,9 @@ in
                   keyFile = system.safix.identity.keyFile;
                   named = system.safix.identity.sshKeyPaths;
                   derived = system.safix.identity.derivedHostKeys;
-                  hostKeys = map (key: key.path) (
-                    lib.filter (key: key.type == "ed25519") system.services.openssh.hostKeys
-                  );
+                  hostKeys = lib.concatMap (
+                    type: map (key: key.path) (lib.filter (key: key.type == type) system.services.openssh.hostKeys)
+                  ) system.safix.identity.deriveHostKeyTypes;
                 };
 
               # Every subject-model refusal, on the nixos shape. A refusal that

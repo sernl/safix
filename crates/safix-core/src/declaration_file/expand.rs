@@ -63,6 +63,8 @@ pub(crate) struct Registry {
     pub(crate) catalogue: BTreeMap<String, Entry>,
     pub(crate) storage: Storage,
     pub(crate) rotation: BTreeMap<String, String>,
+    /// `[age_plugins]` and the card plugin.
+    pub(crate) age_plugins: crate::recipient::Plugins,
 }
 
 fn entry_of(storing: &Storing, shared: bool, generator: Option<Generator>) -> Entry {
@@ -167,6 +169,7 @@ pub(crate) fn registry(declarations: &Declarations) -> Registry {
         catalogue,
         storage: declarations.storage.clone(),
         rotation: declarations.rotation.clone(),
+        age_plugins: crate::recipient::Plugins::with_declared(&declarations.age_plugins),
     }
 }
 

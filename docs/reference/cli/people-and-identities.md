@@ -183,6 +183,9 @@ safix enroll [<user>] [--serial <n>] [--slot <n>] [--no-store-pin]
              [--mirror-to-store] [--store-database <path>]
              [--pin-policy <p>] [--touch-policy <p>] [--allow-disk-staging]
              [--trust-declared-recipients]
+safix enroll [<user>] --plugin <name> [--identity <file>]
+             [--recipient <age1...>] [--anchor <name>] [--allow-disk-staging]
+             [--trust-declared-recipients]
 ```
 
 Takes one hardware key from a blank card to a proven recovery identity for the person.
@@ -223,6 +226,15 @@ A run whose declaration commit did not land is not refused: the next run commits
 The stored PIN is encrypted to the recipients the person already holds, so it adds protection only once their software identity is retired or absent.
 `--no-store-pin` refuses a card that would need new access, because a card must never hold a PIN that custody does not.
 `--mirror-to-store` also writes the PIN and PUK to the session's secret service, or with `--store-database` to a KeePassXC database through `keepassxc-cli` with one password prompt.
+
+### Another plugin's key
+
+`--plugin <name>` enrolls the key of an age plugin the declarations name in `flake.safix.agePlugins` or `[age_plugins]`, such as `tpm`, `fido2-hmac` or `se`, instead of a card.
+The plugin's own tool makes the identity, so nothing is provisioned and no terminal of safix's own is needed.
+The identity comes from `--identity <file>`, an identity file the plugin wrote; from `--recipient <age1...>`, for a plugin whose default identity decrypts (`age -d -j <name>`); or from the plugin's declared `generate` arguments, run with your terminal on its standard input and error and its standard output read and printed nowhere.
+Its identity line is appended to the identity file `keygen` appends to, its recipient is added to the person's `recoveryRecipients` under `--anchor` or `<plugin>-<first eight characters of the recipient's data>`, and the re-wrap, commit, clan, hook and proof run as they do for a card; the hook receives the anchor where a card's run gives its serial.
+A tagged recipient is enrolled only for a plugin release that opens `p256tagv2` stanzas; see [Hardware keys](../../guides/hardware-keys.md#other-age-plugins).
+The card flags are refused beside `--plugin`.
 
 ### Options
 
@@ -275,6 +287,9 @@ Then the person's declaration, `.sops.yaml` and every governed file, in one comm
 | `safix::plugin_unavailable`, `safix::plugin_failed`, `safix::plugin_stalled`, `safix::plugin_no_identity` | `age-plugin-yubikey` failed |
 | `safix::store_unavailable`, `safix::store_mirror_failed`, `safix::clan_user_registration_failed`, `safix::enroll_hook_failed` | A later step failed; what was committed stands |
 | `safix::actor_undeclared`, `safix::scaffold_out_of_scope` | A delegation covers the person and you are not one of its managers |
+| `safix::plugin_is_the_card`, `safix::recipient_kind_undeclared` | `--plugin yubikey`, or a plugin the declarations do not name; nothing was touched |
+| `safix::plugin_no_generator`, `safix::plugin_generate_failed`, `safix::plugin_identity_unreadable` | The plugin gave no identity to enroll; nothing was appended, declared or re-wrapped |
+| `safix::plugin_anchor_unusable`, `safix::tag_recipient_plugin_unsupported` | The anchor is unusable, or the key is a tagged recipient the plugin on `PATH` cannot open; nothing was appended, declared or re-wrapped |
 
 See [Hardware keys](../../guides/hardware-keys.md).
 

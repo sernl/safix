@@ -1600,7 +1600,6 @@ fn adduser_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
 /// [`Error::OtpRefused`]. The list is the spellings somebody would plausibly
 /// reach for, and it is a refusal rather than a silent ignore.
 fn enroll_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
-    const FORM: &str = grammar::ENROLL.form;
     const OTP_SPELLINGS: [&str; 5] = [
         grammar::OTP.spelling,
         grammar::OTP_SLOT.spelling,
@@ -1610,6 +1609,8 @@ fn enroll_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     ];
 
     let mut options = enroll::Options::default();
+    let mut plugin = enroll::plugin::Request::default();
+    let mut plugin_flags = false;
     let mut positional: Vec<String> = Vec::new();
     let mut rest = arguments;
 
@@ -1660,6 +1661,12 @@ fn enroll_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
                 options.allow_disk_staging = true;
                 rest = tail;
             }
+            word if PLUGIN_FLAGS.contains(&word) => {
+                let mut held = String::new();
+                rest = valued(&mut held)?;
+                plugin_flag(&mut plugin, word, &held);
+                plugin_flags = true;
+            }
             "--" => {
                 positional.extend(tail.iter().cloned());
                 rest = &[];
@@ -1676,8 +1683,17 @@ fn enroll_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
         }
     }
 
-    // The card's PIN and the database password are asked after the slow work
-    // has started, so echo is held off from here.
+    if plugin_flags {
+        options.plugin = Some(enroll_plugin_form(&options, plugin)?);
+    }
+
+    run_enroll(options, &positional)
+}
+
+/// Run the enrollment an `enroll` invocation parsed to.
+fn run_enroll(mut options: enroll::Options, positional: &[String]) -> Result<ExitCode, Refusal> {
+    // The card's PIN, the database password and whatever a plugin asks come
+    // after the slow work has started, so echo is held off from here.
     let _held = hold_terminal();
     let workspace = workspace()?;
     // `--store-database` names a database independently of
@@ -1689,10 +1705,14 @@ fn enroll_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
         options.mirror.yubikey.clone_from(&mirror.yubikey);
         options.mirror.key_file.clone_from(&mirror.key_file);
     }
-    let user = match positional.as_slice() {
+    let user = match positional {
         [] => workspace.default_user()?,
         [user] => user.clone(),
-        _ => return Err(Refusal::Usage { form: FORM }),
+        _ => {
+            return Err(Refusal::Usage {
+                form: grammar::ENROLL.form,
+            });
+        }
     };
     options.session_leader = card_session_leader();
 
@@ -1711,6 +1731,49 @@ fn enroll_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     } else {
         ExitCode::from(1)
     })
+}
+
+/// The plugin form's request, refused when the card's flags came with it or
+/// `--plugin` did not.
+///
+/// The two forms share nothing but the person and the two acknowledgements.
+fn enroll_plugin_form(
+    options: &enroll::Options,
+    plugin: enroll::plugin::Request,
+) -> Result<enroll::plugin::Request, Refusal> {
+    let defaults = enroll::Options::default();
+    let card_flags = options.serial.is_some()
+        || options.slot.is_some()
+        || options.mirror.database.is_some()
+        || !options.store_pin
+        || options.mirror.mirror
+        || options.pin_policy != defaults.pin_policy
+        || options.touch_policy != defaults.touch_policy;
+    if plugin.plugin.is_empty() || card_flags {
+        return Err(Refusal::Usage {
+            form: grammar::ENROLL.form,
+        });
+    }
+    Ok(plugin)
+}
+
+/// The plugin form's valued flags.
+const PLUGIN_FLAGS: [&str; 4] = [
+    grammar::PLUGIN.spelling,
+    grammar::IDENTITY.spelling,
+    grammar::PLUGIN_RECIPIENT.spelling,
+    grammar::ANCHOR.spelling,
+];
+
+/// Record one of [`PLUGIN_FLAGS`].
+fn plugin_flag(plugin: &mut enroll::plugin::Request, word: &str, value: &str) {
+    let value = value.to_owned();
+    match word {
+        word if word == grammar::PLUGIN.spelling => plugin.plugin = value,
+        word if word == grammar::IDENTITY.spelling => plugin.identity = Some(value.into()),
+        word if word == grammar::PLUGIN_RECIPIENT.spelling => plugin.recipient = Some(value),
+        _ => plugin.anchor = Some(value),
+    }
 }
 
 /// One subject into or out of one group's declared membership.

@@ -90,6 +90,11 @@ let
       # that need it are linux-only for that reason. A picker's controlling
       # terminal comes from the runtime's own session leader and needs none.
       pkgs.util-linux
+      # A real age plugin, driven against its own software TPM
+      # (`_AGE_TPM_SIMULATOR=1`), for `safix enroll --plugin tpm` and the
+      # plugin recipient paths of `adduser` and the writes. linux-only, as
+      # nixpkgs packages it.
+      pkgs.age-plugin-tpm
     ];
 
   backends = backendsWith pkgs.age;
@@ -149,6 +154,7 @@ let
     SAFIX_TEST_SHIM = "${suite}/libexec/safix-test-shim";
     SAFIX_TEST_CLAN_STUB = "${suite}/libexec/safix-clan-stub";
     SAFIX_TEST_CARD_STUB = "${suite}/libexec/safix-card-stub";
+    SAFIX_TEST_AGE_PLUGIN_STUB = "${suite}/libexec/safix-age-plugin-stub";
     SAFIX_TEST_TRANSPORT_STUB = "${suite}/libexec/safix-transport-stub";
     SAFIX_TEST_GIT_SHIM = "${suite}/libexec/safix-git-shim";
     # The one stubbed target that also has a real-binary check beside it:

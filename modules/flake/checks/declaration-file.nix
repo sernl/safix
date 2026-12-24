@@ -71,6 +71,7 @@
         guide-keypairs = "guide-keypairs";
         stores = "stores";
         delivery = "delivery";
+        age-plugins = "age-plugins";
       };
 
       refused = builtins.attrNames (builtins.readDir (fixtures + "/refused"));
@@ -105,6 +106,7 @@
         "vaultCreationRulesText"
         "contract"
         "requireReason"
+        "agePlugins"
       ];
 
       nixSide =

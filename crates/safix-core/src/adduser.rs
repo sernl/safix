@@ -36,19 +36,9 @@ use crate::progress::{Progress, log, note};
 use crate::workspace::Workspace;
 use crate::{git, scratch};
 
-/// The prefix of an age recipient that needs a card, a PIN and a touch.
-const HARDWARE_PREFIX: &str = "age1yubikey1";
-
 /// The alphabet bech32 draws from: everything but `1`, `b`, `i` and `o`.
+#[cfg(test)]
 const BECH32: &str = "023456789acdefghjklmnpqrstuvwxyz";
-
-/// How many bech32 characters follow `age1` in an age X25519 recipient.
-const RECIPIENT_BODY: usize = 58;
-
-/// How many bech32 characters follow `age1pq1` in a hybrid X25519 + ML-KEM-768
-/// recipient: bech32 with human-readable part `age1pq` over a 1216-byte public key
-/// is 1946 data characters and a 6-character checksum.
-const HYBRID_RECIPIENT_BODY: usize = 1952;
 
 /// Where the operator answers the one question this asks.
 ///
@@ -99,13 +89,14 @@ pub fn scaffold_path(name: &str) -> String {
 ///
 /// # Errors
 ///
-/// [`Error::BadUserName`], [`Error::HardwareRecipient`], [`Error::BadRecipient`],
-/// [`Error::AlreadyDeclared`], [`Error::MidOperation`],
-/// [`Error::ConflictEntries`], [`Error::UncommittedChanges`],
-/// [`Error::ScaffoldExists`], [`Error::HostWithoutHook`],
-/// [`Error::ScaffoldDeclined`], [`Error::Unparsable`],
-/// [`Error::PolicyEvalAfterScaffold`] and [`Error::HookFailed`], in that order of
-/// reachability.
+/// [`Error::BadUserName`], [`Error::BadRecipient`],
+/// [`Error::RecipientKindUndeclared`], [`Error::HardwareRecipient`],
+/// [`Error::RsaRecipientTooSmall`], [`Error::AlreadyDeclared`],
+/// [`Error::MidOperation`], [`Error::ConflictEntries`],
+/// [`Error::UncommittedChanges`], [`Error::ScaffoldExists`],
+/// [`Error::HostWithoutHook`], [`Error::ScaffoldDeclined`],
+/// [`Error::Unparsable`], [`Error::PolicyEvalAfterScaffold`] and
+/// [`Error::HookFailed`], in that order of reachability.
 pub fn run(
     workspace: &Workspace,
     progress: &dyn Progress,
@@ -125,7 +116,7 @@ pub fn run(
     let _guard = scratch::Guard;
 
     refuse_bad_name(workspace, &request.name)?;
-    refuse_bad_recipient(&request.recipient)?;
+    refuse_bad_recipient(&request.recipient, workspace.age_plugins()?)?;
     refuse_existing(workspace, &request.name)?;
 
     let relative = scaffold_path(&request.name);
@@ -246,59 +237,16 @@ fn refuse_bad_name(workspace: &Workspace, name: &str) -> Result<()> {
     })
 }
 
-/// The type an `age1<type>1…` recipient names, for a type safix does not enrol:
-/// an age plugin's or a hardware key's, such as `fido2-hmac`, `tpm` or `se`.
-///
-/// An X25519 recipient's bech32 body cannot contain `1`, so a second `1` after
-/// `age1` separates a type name from the key. The hybrid type `pq` is enrolled,
-/// and the card type `yubikey` is refused as a card, before this is asked.
-pub(crate) fn unenrolled_recipient_type(recipient: &str) -> Option<&str> {
-    let (kind, key) = recipient.strip_prefix("age1")?.rsplit_once('1')?;
-    let named = !kind.is_empty()
-        && kind.bytes().all(|byte| {
-            byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"-._".contains(&byte)
-        });
-    let keyed = !key.is_empty() && key.chars().all(|letter| BECH32.contains(letter));
-    (named && keyed && !matches!(kind, "pq" | "yubikey")).then_some(kind)
-}
-
-/// Shape only: a card, then a hybrid recipient (`age1pq1` and 1952 bech32
-/// characters), an SSH public key, an X25519 recipient (`age1` and 58 bech32
-/// characters) or a PGP fingerprint. Nothing here can tell whether anyone holds
-/// the private half, and a recipient no one can decrypt with is the one error this
-/// command cannot catch.
-pub(crate) fn refuse_bad_recipient(recipient: &str) -> Result<()> {
-    if recipient.starts_with(HARDWARE_PREFIX) {
-        return Err(Error::HardwareRecipient {
-            recipient: recipient.to_owned(),
-        });
-    }
-    if let Some(body) = recipient.strip_prefix("age1pq1") {
-        if body.len() == HYBRID_RECIPIENT_BODY && body.chars().all(|letter| BECH32.contains(letter))
-        {
-            return Ok(());
-        }
-        return Err(Error::BadRecipient {
-            recipient: recipient.to_owned(),
-        });
-    }
-    if crate::ciphertext::is_ssh_recipient(recipient) && !recipient.contains(',') {
-        return Ok(());
-    }
-    let well_formed = recipient.strip_prefix("age1").is_some_and(|body| {
-        body.len() == RECIPIENT_BODY && body.chars().all(|letter| BECH32.contains(letter))
-    }) || recipient.strip_prefix("pgp:").is_some_and(|fingerprint| {
-        matches!(fingerprint.len(), 40 | 64)
-            && fingerprint
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || (b'A'..=b'F').contains(&byte))
-    });
-    if well_formed {
-        return Ok(());
-    }
-    Err(Error::BadRecipient {
-        recipient: recipient.to_owned(),
-    })
+/// A person's own recipient: one of a shape safix encrypts to, of a plugin the
+/// declarations name when it is a plugin's, and decryptable with nobody
+/// present. Nothing here can tell whether anyone holds the private half, and a
+/// recipient no one can decrypt with is the one error this command cannot
+/// catch.
+pub(crate) fn refuse_bad_recipient(
+    recipient: &str,
+    plugins: &crate::recipient::Plugins,
+) -> Result<()> {
+    crate::recipient::refuse(recipient, plugins, crate::recipient::Role::Primary).map(|_| ())
 }
 
 /// Editing an existing person is not what this does, and scaffolding over a file
@@ -467,136 +415,164 @@ fn run_hook(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::recipient::{Plugin, Plugins};
 
-    /// Synthetic throughout: 58 bech32 characters, minted by nobody.
-    const WELL_FORMED: &str = "age1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq";
+    /// Synthetic throughout: bech32 over bytes minted by nobody.
+    fn encoded(hrp: &str, length: usize) -> String {
+        crate::bech32::encode(hrp, &vec![7; length]).expect("a lower-case hrp encodes")
+    }
+
+    fn x25519() -> String {
+        encoded("age", 32)
+    }
+
+    fn hybrid() -> String {
+        encoded("age1pq", 1216)
+    }
+
+    fn refused(recipient: &str, plugins: &Plugins) -> &'static str {
+        refuse_bad_recipient(recipient, plugins)
+            .expect_err("refused")
+            .code()
+            .as_str()
+    }
 
     #[test]
     fn a_well_formed_recipient_is_age1_and_fifty_eight_bech32_characters() {
-        assert!(refuse_bad_recipient(WELL_FORMED).is_ok());
+        let recipient = x25519();
+        assert_eq!(recipient.len(), 4 + 58);
+        assert!(refuse_bad_recipient(&recipient, &Plugins::built_in()).is_ok());
     }
 
     #[test]
     fn an_ssh_public_key_accepts_a_comment_but_not_control_or_recipient_delimiters() {
-        assert!(refuse_bad_recipient("ssh-ed25519 AAAA alice@workstation").is_ok());
+        let ed25519 = crate::key_fixtures::ED25519_PUB.trim_end();
+        assert!(
+            refuse_bad_recipient(
+                &format!("{ed25519} alice@workstation"),
+                &Plugins::built_in()
+            )
+            .is_ok()
+        );
         for invalid in [
-            "ssh-ed25519 AAAA\npgp:0123",
-            "ssh-rsa AAAA,age1other",
-            "ssh-rsa",
+            format!("{ed25519}\npgp:0123"),
+            "ssh-rsa AAAA,age1other".to_owned(),
+            "ssh-rsa".to_owned(),
+            "ssh-ed25519 AAAA alice@workstation".to_owned(),
         ] {
-            assert!(matches!(
-                refuse_bad_recipient(invalid),
-                Err(Error::BadRecipient { .. })
-            ));
+            assert_eq!(
+                refused(&invalid, &Plugins::built_in()),
+                "safix::bad_recipient",
+                "{invalid}"
+            );
         }
     }
 
     #[test]
     fn a_card_is_refused_for_this_field_rather_than_for_its_shape() {
-        let card = format!("age1yubikey1{}", "q".repeat(RECIPIENT_BODY));
-        assert!(matches!(
-            refuse_bad_recipient(&card),
-            Err(Error::HardwareRecipient { .. })
-        ));
+        assert_eq!(
+            refused(&encoded("age1yubikey", 33), &Plugins::built_in()),
+            "safix::hardware_recipient"
+        );
     }
 
     #[test]
     fn the_characters_bech32_leaves_out_are_left_out() {
+        let recipient = x25519();
         for excluded in ['1', 'b', 'i', 'o'] {
-            let mut body = "q".repeat(RECIPIENT_BODY.saturating_sub(1));
+            let mut body: String = recipient.chars().take(recipient.len() - 1).collect();
             body.push(excluded);
-            assert!(matches!(
-                refuse_bad_recipient(&format!("age1{body}")),
-                Err(Error::BadRecipient { .. })
-            ));
+            assert_eq!(refused(&body, &Plugins::built_in()), "safix::bad_recipient");
+            assert!(!BECH32.contains(excluded));
         }
+    }
+
+    /// The recipient with its last character, which is checksum, changed to
+    /// another bech32 character.
+    fn corrupt_checksum(recipient: &str) -> String {
+        let mut characters: Vec<char> = recipient.chars().collect();
+        if let Some(last) = characters.last_mut() {
+            *last = if *last == 'q' { 'p' } else { 'q' };
+        }
+        characters.into_iter().collect()
     }
 
     #[test]
-    fn a_recipient_of_the_wrong_length_or_the_wrong_prefix_is_refused() {
+    fn a_recipient_of_the_wrong_length_the_wrong_checksum_or_the_wrong_prefix_is_refused() {
+        let recipient = x25519();
         for wrong in [
-            "age1",
-            "age2qqqq",
-            &WELL_FORMED[..40],
-            &format!("{WELL_FORMED}q"),
+            "age1".to_owned(),
+            "age2qqqq".to_owned(),
+            recipient[..40].to_owned(),
+            format!("{recipient}q"),
+            encoded("age", 31),
+            corrupt_checksum(&recipient),
         ] {
-            assert!(matches!(
-                refuse_bad_recipient(wrong),
-                Err(Error::BadRecipient { .. })
-            ));
+            assert_eq!(
+                refused(&wrong, &Plugins::built_in()),
+                "safix::bad_recipient",
+                "{wrong}"
+            );
         }
-    }
-
-    fn hybrid(body: usize) -> String {
-        format!("age1pq1{}", "q".repeat(body))
     }
 
     #[test]
     fn a_well_formed_hybrid_recipient_is_age1pq1_and_1952_bech32_characters() {
-        assert!(refuse_bad_recipient(&hybrid(HYBRID_RECIPIENT_BODY)).is_ok());
+        let recipient = hybrid();
+        assert_eq!(recipient.len(), 7 + 1952);
+        assert!(refuse_bad_recipient(&recipient, &Plugins::built_in()).is_ok());
     }
 
     #[test]
-    fn a_hybrid_recipient_of_the_wrong_length_or_alphabet_is_refused() {
-        let mut lettered = "q".repeat(HYBRID_RECIPIENT_BODY.saturating_sub(1));
-        lettered.push('b');
-        for wrong in [
-            hybrid(HYBRID_RECIPIENT_BODY.saturating_sub(1)),
-            hybrid(HYBRID_RECIPIENT_BODY.saturating_add(1)),
-            format!("age1pq1{lettered}"),
-            "age1pq1".to_owned(),
-        ] {
-            assert!(matches!(
-                refuse_bad_recipient(&wrong),
-                Err(Error::BadRecipient { .. })
-            ));
-        }
-    }
-
-    #[test]
-    fn a_card_is_still_a_card_beside_the_hybrid_branch() {
-        let card = format!("age1yubikey1{}", "q".repeat(HYBRID_RECIPIENT_BODY));
-        assert!(matches!(
-            refuse_bad_recipient(&card),
-            Err(Error::HardwareRecipient { .. })
-        ));
-    }
-
-    #[test]
-    fn a_plugin_recipient_is_refused_as_a_type_safix_does_not_enrol() {
-        for (kind, recipient) in [
-            ("fido2-hmac", "age1fido2-hmac1qvzm4sqqqqqqqqqqqqqqq"),
-            (
-                "tpm",
-                "age1tpm1qg86fn5esp30u9h6jy6zvu9gcsvnac09vn8jzjxt8s3qtlcv5h2x287wm36",
-            ),
-            (
-                "se",
-                "age1se1qgg72x2qfk9wg3wh0qg9u0v7l5dkq4jx69fv80p6wdus3ftg6flwg5dz2dp",
-            ),
-        ] {
-            let refusal = refuse_bad_recipient(recipient);
-            assert!(
-                matches!(&refusal, Err(Error::BadRecipient { .. })),
-                "{recipient}"
-            );
-            let message = refusal
-                .err()
-                .map(|error| error.to_string())
-                .unwrap_or_default();
-            assert!(
-                message.contains(&format!(
-                    "is an age recipient of type {kind}, which safix does not enrol"
-                )),
-                "{message}"
-            );
-        }
-        for kind_safix_names_otherwise in [WELL_FORMED, "age1pq1qqqq", "age1qqqq1"] {
+    fn a_hybrid_recipient_of_the_wrong_length_is_refused() {
+        for wrong in [encoded("age1pq", 1215), "age1pq1".to_owned()] {
             assert_eq!(
-                unenrolled_recipient_type(kind_safix_names_otherwise),
-                None,
-                "{kind_safix_names_otherwise}"
+                refused(&wrong, &Plugins::built_in()),
+                "safix::bad_recipient"
             );
         }
+    }
+
+    #[test]
+    fn a_plugin_recipient_is_refused_until_its_plugin_is_declared() {
+        let mut plugins = Plugins::built_in();
+        for name in ["fido2-hmac", "tpm", "se"] {
+            let recipient = encoded(&format!("age1{name}"), 33);
+            let refusal = refuse_bad_recipient(&recipient, &plugins).expect_err("undeclared");
+            assert_eq!(refusal.code().as_str(), "safix::recipient_kind_undeclared");
+            assert!(
+                refusal
+                    .to_string()
+                    .contains(&format!("flake.safix.agePlugins.{name}.interactive")),
+                "{refusal}"
+            );
+        }
+        plugins.0.insert(
+            "tpm".to_owned(),
+            Plugin {
+                interactive: false,
+                generate: None,
+            },
+        );
+        plugins.0.insert(
+            "fido2-hmac".to_owned(),
+            Plugin {
+                interactive: true,
+                generate: None,
+            },
+        );
+        assert!(refuse_bad_recipient(&encoded("age1tpm", 33), &plugins).is_ok());
+        assert_eq!(
+            refused(&encoded("age1fido2-hmac", 33), &plugins),
+            "safix::hardware_recipient"
+        );
+    }
+
+    #[test]
+    fn a_tagged_recipient_is_a_hardware_key_and_not_a_primary_one() {
+        assert_eq!(
+            refused(&encoded("age1tag", 33), &Plugins::built_in()),
+            "safix::hardware_recipient"
+        );
     }
 }

@@ -180,49 +180,37 @@ pub(super) fn hardware_recipient(recipient: &str) -> String {
         primary one.\n\
         \n\
         Decrypting to {shown}...\n\
-        requires the card present, a PIN and a touch, once per file. Activation\n\
-        decrypts non-interactively, with the identity sops.age.sshKeyPaths\n\
-        names, so a profile whose only recipient is a hardware key cannot\n\
-        activate at all — and the failure lands at switch time on their\n\
-        machine, not here.\n\
+        needs a person present: a card's PIN and touch, a FIDO2 key's touch, a\n\
+        Secure Enclave's fingerprint, or whatever the declared plugin asks for,\n\
+        once per file. Activation decrypts non-interactively, so a profile or a\n\
+        machine whose own recipient is such a key cannot activate at all — and\n\
+        the failure lands at switch time on that machine, not here. A tagged\n\
+        recipient (age1tag1, age1tagpq1) is a hardware-held key and counts as one;\n\
+        a plugin counts as one unless its declaration says interactive = false.\n\
         \n\
-        A card belongs in the same person's recoveryRecipients, which is\n\
+        Such a key belongs in the same person's recoveryRecipients, which is\n\
         additive: every file their audience names is encrypted to it as well as\n\
-        to recipient, so the card opens their files after the activation key is\n\
+        to recipient, so the key opens their files after the activation key is\n\
         lost and is needed at no other time.\n\
         \n\
-        Pass their software recipient here, then add the card by hand."
+        Pass their software recipient here, then enroll the key with\n\
+        safix enroll (a YubiKey) or safix enroll --plugin <name>."
     )
 }
 
-/// A recipient that is not shaped like an age X25519 or hybrid key, or that
-/// names an age plugin or hardware-key type safix does not enrol.
+/// A recipient of no shape safix encrypts to.
 pub(super) fn bad_recipient(recipient: &str) -> String {
-    if let Some(kind) = crate::adduser::unenrolled_recipient_type(recipient) {
-        let shown: String = recipient.chars().take(24).collect();
-        return format!(
-            "{shown}... is an age recipient of type {kind}, which safix does not enrol.\n\
-            \n\
-            An age1{kind}1 recipient belongs to an age plugin or a hardware key, such\n\
-            as a FIDO2 key, a TPM or a Secure Enclave. safix enrols, as a person's\n\
-            recipient, an X25519 recipient (age1 and 58 bech32 characters), a hybrid\n\
-            post-quantum recipient (age1pq1 and 1952), an ssh-ed25519 or ssh-rsa\n\
-            public key, or a PGP fingerprint (pgp: and 40 or 64 hex digits); and a\n\
-            YubiKey (age1yubikey1) as a recovery recipient, through safix enroll.\n\
-            \n\
-            They mint a recipient with safix keygen on their own machine, or convert\n\
-            an ed25519 ssh key they already hold:\n\
-            \n\
-            \x20   ssh-to-age -i ~/.ssh/id_ed25519.pub"
-        );
-    }
     format!(
-        "{recipient} is not a well-formed age recipient.\n\
+        "{recipient} is not a well-formed recipient.\n\
         \n\
-        An age X25519 recipient is age1 followed by 58 bech32 characters, and a\n\
-        hybrid post-quantum recipient is age1pq1 followed by 1952 bech32 characters\n\
-        (no 1, b, i or o). This checks the shape and nothing else: whether anyone\n\
-        holds the private half is not knowable from here.\n\
+        safix encrypts to an age X25519 recipient (age1 and 58 bech32\n\
+        characters), a hybrid post-quantum one (age1pq1 and 1952), a tagged\n\
+        hardware one (age1tag1 or age1tagpq1), a declared age plugin's\n\
+        (age1<plugin>1), an ssh-ed25519 or ssh-rsa public key, or a PGP\n\
+        fingerprint (pgp: and 40 or 64 uppercase hex digits). Every age form is\n\
+        bech32, checksum included (no 1, b, i or o after the type), so a\n\
+        mistyped character is caught here. This checks the shape and nothing\n\
+        else: whether anyone holds the private half is not knowable from here.\n\
         \n\
         They mint one with safix keygen on their own machine, or convert an\n\
         ed25519 ssh key they already hold:\n\
@@ -1749,5 +1737,150 @@ pub(super) fn sync_group_pull_refused(mapping: &str, pulled_by: &str) -> String 
         mapping '{pulled_by}' pulled into safix, and safix's own write path refused that\n\
         value, as the report says under '{pulled_by}'. A store is never given a value\n\
         safix did not take."
+    )
+}
+
+/// A plugin recipient whose plugin is not declared.
+pub(super) fn recipient_kind_undeclared(
+    recipient: &str,
+    plugin: &str,
+    declared: &[String],
+) -> String {
+    let shown: String = recipient.chars().take(28).collect();
+    format!(
+        "{shown}... is a recipient of the age plugin {plugin}, which the declarations do\n\
+        not name. Declared plugins: {}.\n\
+        \n\
+        Encrypting to it runs age-plugin-{plugin} from PATH with your identity, on\n\
+        every write to every audience that names it, so the plugins a repository\n\
+        encrypts to are declared rather than found. Declare it, saying whether\n\
+        decrypting with it needs a person present:\n\
+        \n\
+        \x20   flake.safix.agePlugins.{plugin}.interactive = true;\n\
+        \n\
+        or, in safix.toml:\n\
+        \n\
+        \x20   [age_plugins.{plugin}]\n\
+        \x20   interactive = true",
+        declared.join(", ")
+    )
+}
+
+/// An RSA recipient under the floor.
+pub(super) fn rsa_recipient_too_small(recipient: &str, bits: usize) -> String {
+    let shown: String = recipient.chars().take(28).collect();
+    format!(
+        "{shown}... is a {bits}-bit RSA key; age and sops encrypt only to RSA keys of {} bits\n\
+        or more, and refuse this one when the file is written.\n\
+        \n\
+        Generate a larger host key (ssh-keygen -t rsa -b 4096), or use the host's\n\
+        ed25519 key instead.",
+        crate::recipient::RSA_MINIMUM_BITS
+    )
+}
+
+/// A tagged recipient under an age that writes the linking stanza form.
+pub(super) fn tag_recipient_needs_age(path: &str, found: &str) -> String {
+    let found = if found.is_empty() {
+        "a version it did not report".to_owned()
+    } else {
+        found.to_owned()
+    };
+    format!(
+        "{path} would be written to a tagged recipient (age1tag1, age1tagpq1) by age\n\
+        {found}, and safix writes those only with age {} or later; nothing was written.\n\
+        \n\
+        age before 1.4.0 writes a tagged recipient as a p256tag stanza, whose tag is\n\
+        derived from the recipient, so anyone holding the files can tell which of them\n\
+        were written to the same key. 1.4.0 writes p256tagv2, which does not link\n\
+        them. The plugin that decrypts must read the second form too\n\
+        (age-plugin-se 0.3.0 or later; age-plugin-tpm 1.0.1 does not).\n\
+        \n\
+        Point SAFIX_AGE at an age of 1.4.0 or later.",
+        crate::recipient::format_version(crate::recipient::TAGGED_AGE_RELEASE)
+    )
+}
+
+/// A tagged recipient under a sops that does not parse it itself.
+pub(super) fn tag_recipient_needs_sops(path: &str, found: &str) -> String {
+    let found = if found.is_empty() {
+        "a version it did not report".to_owned()
+    } else {
+        found.to_owned()
+    };
+    format!(
+        "{path} would be written to a tagged recipient (age1tag1, age1tagpq1) by sops\n\
+        {found}, which needs a sops release after {}; nothing was written.\n\
+        \n\
+        sops parses tagged recipients itself from getsops/sops#2266, which landed after\n\
+        {}. An earlier sops reaches one only through an age-plugin-tag it happens to\n\
+        find on PATH, and writes whichever stanza form that plugin's age release\n\
+        writes: before age 1.4.0, a p256tag stanza that links every file written to\n\
+        the same key. This refusal lifts by itself when SAFIX_SOPS reports a later\n\
+        release. Until then, keep tagged recipients to raw age files (format = \"age\"),\n\
+        which safix writes with age 1.4.0 or later.",
+        crate::recipient::format_version(crate::recipient::LAST_SOPS_WITHOUT_TAGS),
+        crate::recipient::format_version(crate::recipient::LAST_SOPS_WITHOUT_TAGS),
+    )
+}
+
+/// `--plugin yubikey`.
+pub(super) const PLUGIN_IS_THE_CARD: &str = "\
+yubikey is the card plugin, which safix enroll enrolls through its own ceremony:
+it provisions the card's PIN and PUK into custody first, which a plugin's own
+generator knows nothing of.
+
+Run safix enroll without --plugin.";
+
+/// A plugin with nothing to enroll from.
+pub(super) fn plugin_no_generator(plugin: &str) -> String {
+    format!(
+        "the declared plugin {plugin} has no generator, and no identity was given.\n\
+        \n\
+        Pass the identity file age-plugin-{plugin} wrote with --identity <file>, or,\n\
+        for a plugin whose default identity decrypts (age -j {plugin}), its recipient\n\
+        with --recipient <age1...>. Or declare how the plugin generates one on\n\
+        standard output:\n\
+        \n\
+        \x20   flake.safix.agePlugins.{plugin}.generate = [ \"--generate\" ];"
+    )
+}
+
+/// Nothing usable came out of a plugin's generator or identity file.
+pub(super) fn plugin_identity_unreadable(plugin: &str, source: &str) -> String {
+    format!(
+        "{source} holds no recipient age-plugin-{plugin} decrypts for: no age1{plugin}1,\n\
+        age1tag1, age1tagpq1, X25519 or hybrid recipient on a comment line, or more\n\
+        than one identity line for the plugin. Nothing was appended, declared or\n\
+        re-wrapped."
+    )
+}
+
+/// A tagged recipient for a plugin release that cannot open `p256tagv2`.
+pub(super) fn tag_recipient_plugin_unsupported(
+    plugin: &str,
+    found: &str,
+    needed: Option<&str>,
+) -> String {
+    let found = if found.is_empty() {
+        "reports no version".to_owned()
+    } else {
+        format!("is {found}")
+    };
+    let needed = needed.map_or_else(
+        || format!("No release of age-plugin-{plugin} is known to read it yet."),
+        |needed| format!("age-plugin-{plugin} reads it from {needed}; install that release."),
+    );
+    format!(
+        "age-plugin-{plugin} on PATH {found}, and it cannot open the files this tagged\n\
+        recipient would be wrapped into. Nothing was appended, declared or re-wrapped.\n\
+        \n\
+        safix writes a tagged recipient only in the p256tagv2 stanza form (age 1.4.0 or\n\
+        later, or a sops that parses tagged recipients itself), because the earlier\n\
+        p256tag form lets anyone holding the files tell which were written to the same\n\
+        key. {needed}\n\
+        \n\
+        Enroll the plugin's own recipient type instead, when it has one (age-plugin-tpm\n\
+        --generate --tpm-recipient gives age1tpm1)."
     )
 }

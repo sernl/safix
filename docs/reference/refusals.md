@@ -98,6 +98,8 @@ No message quotes a `default`: a refusal names the file, the table and the key.
 | `safix::no_creation_rule` | The committed policy has no creation rule for that file | Regenerate the policy, review the diff, then re-run; there is deliberately no catch-all rule to fall back on |
 | `safix::rewrap_unschedulable` | A governed file's re-wrap could not be run | It names the cause |
 | `safix::sops_create_failed` | The tool could not create the file | It names the file and carries the tool's own output |
+| `safix::tag_recipient_needs_age` | A raw age file would be written to a tagged recipient (`age1tag1`, `age1tagpq1`) by an age before 1.4.0, which writes the `p256tag` stanza that lets anyone holding the files tell which were written to the same key; nothing was written | Point `SAFIX_AGE` at age 1.4.0 or later |
+| `safix::tag_recipient_needs_sops` | A SOPS file would be written to a tagged recipient by a sops that does not parse tagged recipients itself (3.13.3 and earlier), which reaches one only through whichever `age-plugin-tag` is on `PATH`; nothing was written | It lifts when `SAFIX_SOPS` reports a later release; until then keep tagged recipients to raw age files (`format = "age"`) |
 
 ## Generators
 
@@ -186,8 +188,10 @@ No message quotes a `default`: a refusal names the file, the table and the key.
 | Code | What it means | Remedy |
 | --- | --- | --- |
 | `safix::bad_user_name` | The name is outside the alphabet a path and a rule pattern are built from | It prints the anchored pattern: lowercase letters and digits, then any of those plus underscore and hyphen |
-| `safix::bad_recipient` | The recipient is not a well-formed age recipient: an X25519 one is `age1` followed by 58 bech32 characters, and a hybrid post-quantum one is `age1pq1` followed by 1952; or it is an `age1<type>1…` recipient of an age plugin or hardware key safix does not enrol, such as `age1fido2-hmac1`, `age1tpm1` or `age1se1`, which the message names by type | They mint one with `safix keygen` (or `safix keygen --kind age --hybrid`), or convert an ed25519 ssh key with `ssh-to-age` |
-| `safix::hardware_recipient` | A recipient needing a physical interaction cannot be the primary one | Pass their software recipient, then add the card to their `recoveryRecipients`, which is additive |
+| `safix::bad_recipient` | The recipient is not well-formed: safix encrypts to an X25519 recipient (`age1` and 58 bech32 characters), a hybrid one (`age1pq1` and 1952), a tagged one (`age1tag1`, `age1tagpq1`), a declared plugin's (`age1<plugin>1…`), an `ssh-ed25519` or `ssh-rsa` key, or a PGP fingerprint; every age form is checked down to its bech32 checksum | They mint one with `safix keygen` (or `safix keygen --kind age --hybrid`), or convert an ed25519 ssh key with `ssh-to-age` |
+| `safix::hardware_recipient` | A recipient needing a person present cannot be the primary one: the card, a tagged recipient, or a declared plugin whose declaration does not say `interactive = false` | Pass their software recipient, then enroll the key into their `recoveryRecipients` with `safix enroll` or `safix enroll --plugin <name>`, which is additive |
+| `safix::recipient_kind_undeclared` | The recipient is an `age1<plugin>1…` one whose plugin is not declared, and encrypting to it would run `age-plugin-<plugin>` from `PATH` on every write | It names the plugin and the declared ones; declare it under `flake.safix.agePlugins.<plugin>` or `[age_plugins.<plugin>]`, saying whether it is `interactive` |
+| `safix::rsa_recipient_too_small` | An `ssh-rsa` recipient smaller than 2048 bits, which age and sops refuse to encrypt to | Generate a larger key (`ssh-keygen -t rsa -b 4096`), or use the host's ed25519 key |
 | `safix::already_declared` | The declarations already name that person | `safix list <user>` shows what they hold; changing their recipient is an edit to their declaration followed by `safix fix` |
 | `safix::scaffold_exists` | The file exists and declares no person | Resolve that by hand before scaffolding over it |
 | `safix::host_without_hook` | `--host` was given and no onboarding hook is set | Set the hook, which receives the name, the recipient and every `--host`; or drop `--host` |
@@ -231,6 +235,12 @@ No message quotes a `default`: a refusal names the file, the table and the key.
 | `safix::store_mirror_failed` | The mirror transport exited non-zero, so the credentials are not there | The card is enrolled and everything else is committed: this is a copy that was not made, not a step that failed halfway |
 | `safix::clan_user_registration_failed` | clan would not register the card as that person's key | The safix side is committed; clan owns its own store, so the registration is clan's to accept |
 | `safix::enroll_hook_failed` | The enrollment hook exited non-zero | The identity, the recipient and the policy are committed; whatever the hook left behind is yours to review |
+| `safix::plugin_is_the_card` | `--plugin yubikey` names the card, which the card ceremony enrolls; nothing was touched | Run `safix enroll` without `--plugin` |
+| `safix::plugin_no_generator` | The declared plugin has no generator, and neither `--identity` nor `--recipient` was given; nothing was touched | Pass the identity file the plugin wrote with `--identity <file>`, its recipient with `--recipient <age1...>` for a plugin whose default identity decrypts, or declare `generate` for it |
+| `safix::plugin_generate_failed` | The plugin's declared generator exited non-zero or could not be run; nothing was appended, declared or re-wrapped | It names the command and its status; the plugin's own messages are on your terminal |
+| `safix::plugin_identity_unreadable` | The identity file or the generator's output holds no recipient the plugin decrypts for, or more than one identity line for it; nothing was appended, declared or re-wrapped | It names where it read; pass the file the plugin wrote for this one key |
+| `safix::plugin_anchor_unusable` | The recovery anchor is not a name, or the person's declaration already gives it another recipient; nothing was appended, declared or re-wrapped | Name another with `--anchor <name>` |
+| `safix::tag_recipient_plugin_unsupported` | The key is a tagged recipient and the plugin on `PATH` is a release that cannot open the `p256tagv2` stanzas safix writes tagged recipients in, so the key would be enrolled to open nothing; nothing was appended, declared or re-wrapped | It names the release that reads them where one exists (`age-plugin-se` 0.3.0); otherwise enroll the plugin's own recipient type, such as `age1tpm1` from `age-plugin-tpm --generate --tpm-recipient` |
 
 ## The clan bridge
 

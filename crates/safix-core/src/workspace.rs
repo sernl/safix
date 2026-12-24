@@ -49,6 +49,7 @@ pub struct Workspace {
     bitwarden: OnceLock<Bitwarden>,
     onepassword: OnceLock<OnePassword>,
     subjects: OnceLock<Subjects>,
+    age_plugins: OnceLock<crate::recipient::Plugins>,
     rotation: OnceLock<RotationPolicies>,
     vault_creation_rules_text: OnceLock<Option<String>>,
     source: DeclarationSource,
@@ -351,6 +352,7 @@ impl Workspace {
             bitwarden: OnceLock::new(),
             onepassword: OnceLock::new(),
             subjects: OnceLock::new(),
+            age_plugins: OnceLock::new(),
             rotation: OnceLock::new(),
             vault_creation_rules_text: OnceLock::new(),
             profile: None,
@@ -588,6 +590,19 @@ impl Workspace {
     pub fn enroll_hook(&self) -> Result<String> {
         let hook: Option<String> = self.eval(Attribute::EnrollHook)?;
         Ok(hook.unwrap_or_default())
+    }
+
+    /// The age plugins these declarations may encrypt to, the card plugin
+    /// included; the card plugin alone when the flake publishes none.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::NixEvalFailed`] or [`Error::NixSchemaMismatch`].
+    pub fn age_plugins(&self) -> Result<&crate::recipient::Plugins> {
+        cached(&self.age_plugins, || {
+            let declared: Option<crate::recipient::Plugins> = self.eval(Attribute::AgePlugins)?;
+            Ok(declared.unwrap_or_default())
+        })
     }
 
     /// The recipient policy the declarations imply, as text.

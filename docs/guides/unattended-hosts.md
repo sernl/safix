@@ -62,7 +62,7 @@ A GnuPG identity is usable at system scope only when it is unlockable without a 
    Grant to the machine itself only for a value no single service owns, with [`flake.safix.users.<name>.sharedWith`](../reference/declarations.md#flakesafixusersnamesharedwith) naming `web` in place of `grafana`.
 
 4. Wire the profile.
-   The system scope derives its identity from the host's own ssh keys by default:
+   The system scope derives its identity from the host's own ed25519 ssh host key by default:
 
    ```nix
    {
@@ -74,6 +74,7 @@ A GnuPG identity is usable at system scope only when it is unlockable without a 
    ```
 
    See [`safix.identity.deriveHostKeys`](../reference/profile-options.md#safixidentityderivehostkeys) for what that derivation picks, and [`safix.identity.derivedHostKeys`](../reference/profile-options.md#safixidentityderivedhostkeys) for reading back what it chose.
+   A host whose files are wrapped to its RSA host key, such as one migrated from agenix with no ed25519 key, adds `safix.identity.deriveHostKeyTypes = [ "ed25519" "rsa" ];`; see [RSA host keys](migrating-from-sops-nix-and-agenix.md#rsa-host-keys).
    [`examples/nixos/web.nix`](../../examples/nixos/web.nix) is a complete host wired this way.
 
 5. Use a dedicated age key file instead where the host's ssh keys are unsuitable, or where you want the secrets identity to be rotatable apart from the ssh one:

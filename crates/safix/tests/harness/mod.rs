@@ -855,6 +855,14 @@ impl Fixture {
         self.write_fixtures();
     }
 
+    /// The same, for a raw age file: the audience says `format = "age"`, as the
+    /// module writes it for a placement of that format.
+    pub fn set_raw_age_audience(&mut self, file: &str, audience: &[&str], keys: &[&str]) {
+        self.set_audience(file, audience, keys);
+        self.audiences[file]["format"] = json!("age");
+        self.write_fixtures();
+    }
+
     /// Stop declaring anything in `file`: drop its audience and every
     /// placement naming it, leaving the ciphertext where it is.
     ///
@@ -1181,6 +1189,15 @@ impl Fixture {
     pub fn set_enroll_hook(&self, script: Option<&str>) {
         let hook = script.map_or(Value::Null, |text| json!(text));
         std::fs::write(self.work.join("enroll-hook.json"), hook.to_string()).unwrap();
+    }
+
+    /// Declare age plugins, as `flake.safix.lib.agePlugins` publishes them:
+    /// the declared set with the card plugin beside it. Never called, the
+    /// attribute is absent and the card plugin alone is declared.
+    pub fn set_age_plugins(&self, plugins: &Value) {
+        let mut published = plugins.clone();
+        published["yubikey"] = json!({ "interactive": true, "generate": null });
+        write_json(&self.work.join("age-plugins.json"), &published);
     }
 
     /// Name the flake the mappings' clan side lives in.
@@ -3118,6 +3135,10 @@ impl Fixture {
             .env(
                 "SAFIX_FIXTURE_ENROLL_HOOK",
                 self.work.join("enroll-hook.json"),
+            )
+            .env(
+                "SAFIX_FIXTURE_AGE_PLUGINS",
+                self.work.join("age-plugins.json"),
             )
             .env(
                 "SAFIX_FIXTURE_SUBJECTS",

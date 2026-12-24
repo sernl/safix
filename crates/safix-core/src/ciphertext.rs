@@ -782,10 +782,68 @@ pub(crate) fn is_ssh_recipient(recipient: &str) -> bool {
         && !recipient.chars().any(char::is_control)
 }
 
-/// Hybrid X25519 + ML-KEM-768 recipients are `age1pq1` and bech32; age refuses
-/// to encrypt one file to such a recipient beside a classic one.
+/// Hybrid X25519 + ML-KEM-768 recipients are `age1pq1` and bech32, and a
+/// post-quantum tagged recipient is `age1tagpq1`; age refuses to encrypt one
+/// file to such a recipient beside a classic one.
 pub(crate) fn is_hybrid_recipient(recipient: &str) -> bool {
-    recipient.starts_with("age1pq1")
+    recipient.starts_with("age1pq1") || recipient.starts_with("age1tagpq1")
+}
+
+/// A tagged recipient, `age1tag1…` or `age1tagpq1…`.
+pub(crate) fn is_tagged_recipient(recipient: &str) -> bool {
+    recipient.starts_with("age1tag1") || recipient.starts_with("age1tagpq1")
+}
+
+/// What a tool prints for its version, or nothing when it cannot be run.
+fn version_report(program: OsString, arguments: &[&str]) -> String {
+    Command::new(program)
+        .args(arguments)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
+        .unwrap_or_default()
+}
+
+/// Refuse writing a tagged recipient with a tool that would write it in the
+/// stanza form linking every file to its recipient, by the version the tool
+/// reports. Nothing is asked of either tool when no recipient is tagged.
+///
+/// # Errors
+///
+/// [`crate::Error::TagRecipientNeedsAge`] for a raw age file and
+/// [`crate::Error::TagRecipientNeedsSops`] for a SOPS one.
+pub(crate) fn refuse_unsupported_tags<R: AsRef<str>>(
+    format: Format,
+    path: &Path,
+    recipients: &[R],
+) -> crate::Result<()> {
+    if !recipients
+        .iter()
+        .any(|recipient| is_tagged_recipient(recipient.as_ref()))
+    {
+        return Ok(());
+    }
+    let path = path.display().to_string();
+    if format == Format::Age {
+        let report = version_report(executable("SAFIX_AGE", "age"), &["--version"]);
+        return match crate::recipient::age_tag_support(&report) {
+            crate::recipient::TagSupport::Native => Ok(()),
+            crate::recipient::TagSupport::Missing { found } => {
+                Err(crate::Error::TagRecipientNeedsAge { path, found })
+            }
+        };
+    }
+    let report = version_report(
+        executable("SAFIX_SOPS", "sops"),
+        &["--version", "--disable-version-check"],
+    );
+    match crate::recipient::sops_tag_support(&report) {
+        crate::recipient::TagSupport::Native => Ok(()),
+        crate::recipient::TagSupport::Missing { found } => {
+            Err(crate::Error::TagRecipientNeedsSops { path, found })
+        }
+    }
 }
 
 fn recipient_sets<'a>(
@@ -819,9 +877,9 @@ fn recipient_sets<'a>(
         } else {
             let native = recipient.starts_with("age1")
                 && recipient.len() > 4
-                && recipient
-                    .bytes()
-                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit());
+                && recipient.bytes().all(|byte| {
+                    byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"+._-".contains(&byte)
+                });
             let ssh = is_ssh_recipient(recipient)
                 && (destination.format == Format::Age || !recipient.contains(','));
             if !native && !ssh {
@@ -830,6 +888,15 @@ fn recipient_sets<'a>(
                     &destination.path,
                     "invalid age recipient",
                 ));
+            }
+            if let Some(crate::recipient::Kind::Ssh(crate::recipient::SshKey::Rsa { bits })) =
+                ssh.then(|| crate::recipient::classify(recipient)).flatten()
+                && bits < crate::recipient::RSA_MINIMUM_BITS
+            {
+                return Err(crate::Error::RsaRecipientTooSmall {
+                    recipient: recipient.clone(),
+                    bits,
+                });
             }
             age.push(recipient.as_str());
         }
@@ -851,6 +918,7 @@ fn recipient_sets<'a>(
             "at least one explicit recipient is required",
         ));
     }
+    refuse_unsupported_tags(destination.format, &destination.path, &age)?;
     Ok((age, pgp))
 }
 

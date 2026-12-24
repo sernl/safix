@@ -160,10 +160,10 @@ fn adduser_refusals_leave_the_tree_as_they_found_it() {
 
     // A hardware recipient, refused for what it cannot do rather than for its
     // shape: it is a well-formed recipient and activation still cannot use it.
-    // Synthetic, and only the `age1yubikey1` prefix matters — the
-    // refusal fires on that and never reaches the bech32 check, so no
-    // plausible-looking suffix is needed and none is used.
-    let card = "age1yubikey1fixture000000000000000000000000000000000000000000000000000";
+    // Synthetic, and well-formed down to its bech32 checksum, because every
+    // age form is checked as bech32 before its kind is judged: a malformed
+    // `age1yubikey1` string is refused as `bad_recipient` instead.
+    let card = "age1yubikey1qgqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0jqxwspvz";
     let refused = fixture
         .run(&["adduser", "carol", card, "--yes"])
         .expect_refusal("a recipient requiring a physical interaction");
@@ -234,7 +234,7 @@ fn adduser_declares_a_hybrid_recipient_minted_by_the_pinned_age_keygen() {
     fixture
         .run(&["adduser", "carol", truncated, "--yes"])
         .expect_refusal("a hybrid recipient one character short")
-        .says("age1pq1 followed by 1952");
+        .says("a hybrid post-quantum one (age1pq1 and 1952)");
     assert_untouched(&fixture, &head, "a truncated hybrid recipient");
 
     fixture

@@ -305,6 +305,16 @@ refusal_codes! {
     CredentialVariableMissing => "safix::credential_variable_missing",
     CredentialToTerminal => "safix::credential_to_terminal",
     CredentialWriteRefused => "safix::credential_write_refused",
+    RecipientKindUndeclared => "safix::recipient_kind_undeclared",
+    RsaRecipientTooSmall => "safix::rsa_recipient_too_small",
+    TagRecipientNeedsAge => "safix::tag_recipient_needs_age",
+    TagRecipientNeedsSops => "safix::tag_recipient_needs_sops",
+    PluginIsTheCard => "safix::plugin_is_the_card",
+    PluginNoGenerator => "safix::plugin_no_generator",
+    PluginGenerateFailed => "safix::plugin_generate_failed",
+    PluginIdentityUnreadable => "safix::plugin_identity_unreadable",
+    PluginAnchorUnusable => "safix::plugin_anchor_unusable",
+    TagRecipientPluginUnsupported => "safix::tag_recipient_plugin_unsupported",
 }
 
 /// The namespace shared by every refusal code.

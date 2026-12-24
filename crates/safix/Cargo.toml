@@ -51,6 +51,14 @@ path = "tests/support/clan-stub.rs"
 name = "safix-card-stub"
 path = "tests/support/card-stubs.rs"
 
+# The age plugin the FIDO2 path is driven against: the C2SP plugin protocol
+# with no device behind it, put on `PATH` under a declared plugin's name. Real
+# age and real sops speak to it, which is what holds it to the protocol; what a
+# device adds is the part no check here observes.
+[[bin]]
+name = "safix-age-plugin-stub"
+path = "tests/support/age-plugin-stub.rs"
+
 # The ssh-adjacent tools `safix upload` shells out to — ssh-keygen, ssh-to-age,
 # ssh-keyscan and ssh — in one binary with a role chosen by the shape of its own
 # argument vector, for the reason the clan and card stubs are: the claims are

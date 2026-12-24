@@ -993,6 +993,22 @@
             services.openssh.generateHostKeys = true;
             services.openssh.hostKeys = foreignHostKeys;
           }).config.system.build.safix-manifest;
+        rsaOptIn =
+          (identityFixture {
+            services.openssh.hostKeys = foreignHostKeys;
+            safix.identity.deriveHostKeyTypes = [
+              "ed25519"
+              "rsa"
+            ];
+          }).config.system.build.safix-manifest;
+        rsaFirst =
+          (identityFixture {
+            services.openssh.hostKeys = foreignHostKeys;
+            safix.identity.deriveHostKeyTypes = [
+              "rsa"
+              "ed25519"
+            ];
+          }).config.system.build.safix-manifest;
       };
 
       neitherDerivedHostKeys =
@@ -1664,6 +1680,8 @@
               namedOverSafix = identityManifests.namedOverSafix;
               derivationOff = identityManifests.derivationOff;
               generatedOnly = identityManifests.generatedOnly;
+              rsaOptIn = identityManifests.rsaOptIn;
+              rsaFirst = identityManifests.rsaFirst;
               inherit neitherDerivedHostKeys;
               meta.description = "the system-scope identity derivation, excluding only safix's own store";
             }
@@ -1678,6 +1696,10 @@
 
               assertIdentity "$foreignKeys" '["/run/secrets/per-machine/server/openssh/ssh.id_ed25519"]' \
                 "a host key another store deployed was not derived, or the type filter leaked"
+              assertIdentity "$rsaOptIn" '["/run/secrets/per-machine/server/openssh/ssh.id_ed25519","/run/secrets/per-machine/server/openssh/ssh.id_rsa"]' \
+                "an RSA host key was not derived once deriveHostKeyTypes named it"
+              assertIdentity "$rsaFirst" '["/run/secrets/per-machine/server/openssh/ssh.id_rsa","/run/secrets/per-machine/server/openssh/ssh.id_ed25519"]' \
+                "deriveHostKeyTypes did not order the host key types"
               assertIdentity "$safixKeys" '[]' \
                 "a host key inside safix's own store was derived"
               assertIdentity "$namedOverForeign" '["/etc/ssh/safix-fixture-named"]' \

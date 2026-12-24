@@ -149,6 +149,26 @@
               ${pkgs.lib.optionalString (plugins != [ ]) "--suffix PATH : ${pkgs.lib.makeBinPath plugins}"}
           '';
 
+          # The command with further age plugins on its `PATH`, for a
+          # repository whose `flake.safix.agePlugins` names plugins nixpkgs
+          # packages: `packages.safix.withAgePlugins [ pkgs.age-plugin-tpm ]`.
+          # A recipient of a plugin is decrypted and encrypted to by running
+          # `age-plugin-<name>` from `PATH`, so this is where the declared set
+          # meets the binaries; the set itself stays in the declarations.
+          passthru.withAgePlugins =
+            extra:
+            pkgs.symlinkJoin {
+              name = "safix-with-age-plugins";
+              paths = [ config.packages.safix ];
+              nativeBuildInputs = [ pkgs.makeWrapper ];
+              postBuild = ''
+                rm "$out/bin/safix"
+                makeWrapper ${config.packages.safix}/bin/safix "$out/bin/safix" \
+                  --suffix PATH : ${pkgs.lib.makeBinPath extra}
+              '';
+              meta.mainProgram = "safix";
+            };
+
           meta.description = "Declaration-driven secrets, protected identity custody and verified encrypted migration";
           meta.mainProgram = "safix";
         }
@@ -250,7 +270,7 @@
                     install -Dm555 "$executable" "$out/libexec/$target"
                   done
 
-              for required in safix safix-nix-stub safix-test-shim safix-clan-stub safix-card-stub safix-pass-stub safix-op-stub safix-projection-dump; do
+              for required in safix safix-nix-stub safix-test-shim safix-clan-stub safix-card-stub safix-age-plugin-stub safix-pass-stub safix-op-stub safix-projection-dump; do
                 [ -x "$out/libexec/$required" ] \
                   || { echo "the suite did not build $required" >&2; exit 1; }
               done

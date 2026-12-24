@@ -55,6 +55,7 @@ pub mod card;
 pub mod custody;
 pub mod identity;
 pub mod note;
+pub mod plugin;
 pub mod proof;
 pub mod pty;
 
@@ -94,6 +95,9 @@ pub struct Options {
     /// terminal is the wrapper's. `None` refuses every drive of a card tool,
     /// rather than spawning one into the operator's session.
     pub session_leader: Option<pty::SessionLeader>,
+    /// `--plugin` and what came with it: a declared plugin's key rather than
+    /// a card.
+    pub plugin: Option<plugin::Request>,
 }
 
 impl Default for Options {
@@ -109,6 +113,7 @@ impl Default for Options {
             trust_declared_recipients: false,
             idle_limit: pty::DEFAULT_IDLE_LIMIT,
             session_leader: None,
+            plugin: None,
         }
     }
 }
@@ -176,6 +181,9 @@ pub fn run(
     user: &str,
     options: &Options,
 ) -> Result<Run> {
+    if let Some(request) = &options.plugin {
+        return plugin::run(workspace, progress, user, request, options);
+    }
     workspace.require_nix(
         "enroll",
         "it writes the enrolled key into nix declarations, and these are a declaration file",

@@ -94,6 +94,10 @@ let
     # policies have to reach `placementsIn` through the registry rather than
     # being read anywhere else.
     inherit (cfg) rotation;
+
+    # The declared age plugins, threaded the same way: the recipient rules
+    # read them, and nothing else does.
+    inherit (cfg) agePlugins;
   };
 
   # The registry the policy is rendered from, which also says whether a
@@ -156,6 +160,7 @@ in
           mappings = fromFile "onepassword" "mappings";
         };
         mirrors = lib.mkIf declared (declarationFile.stores.mirrors or { });
+        agePlugins = lib.mkIf declared declarationFile.agePlugins;
       };
     }
   ];
@@ -250,6 +255,57 @@ in
 
         Unset is a supported configuration: `enroll` succeeds without it,
         having done less, and says so.
+      '';
+    };
+
+    agePlugins = lib.mkOption {
+      type = lib.types.attrsOf (
+        lib.types.submodule {
+          options = {
+            interactive = lib.mkOption {
+              type = lib.types.bool;
+              default = true;
+              description = ''
+                Whether decrypting with this plugin's keys needs a person
+                present: a touch, a PIN, a fingerprint. An interactive
+                plugin's recipient is refused as a person's or a machine's own
+                recipient, because activation decrypts with that one unattended,
+                and belongs among recovery recipients.
+              '';
+            };
+            generate = lib.mkOption {
+              type = lib.types.nullOr (lib.types.listOf lib.types.str);
+              default = null;
+              example = [
+                "--generate"
+                "--tpm-recipient"
+              ];
+              description = ''
+                The arguments `age-plugin-<name>` is run with to make a new
+                identity, which it prints on standard output; what
+                `safix enroll --plugin <name>` runs when it is given neither
+                `--identity` nor `--recipient`. `null` when the plugin makes
+                identities some other way.
+              '';
+            };
+          };
+        }
+      );
+      default = { };
+      example = lib.literalExpression ''
+        {
+          tpm = { interactive = false; generate = [ "--generate" "--tpm-recipient" ]; };
+          fido2-hmac = { generate = [ "-g" ]; };
+        }
+      '';
+      description = ''
+        The age plugins a recipient here may name, by the name its recipients
+        carry: `age1<name>1…`, decrypted by `age-plugin-<name>` from `PATH`.
+        A plugin is code that runs with your identity on every write to every
+        audience naming it, so the set is declared here rather than found, and
+        a recipient of a plugin not named here is refused. The card plugin,
+        `yubikey`, is built in and cannot be redeclared; nor can `pq`, `tag`
+        and `tagpq`, which age implements itself.
       '';
     };
 
@@ -574,6 +630,10 @@ in
     # How strictly the repository asks for a reason before a value is
     # revealed; the runtime takes the stricter of this and the user's own.
     inherit (cfg) requireReason;
+
+    # The age plugins recipients may name, with the card plugin beside the
+    # declared ones; the runtime reads this to judge a recipient it is given.
+    agePlugins = resolve.agePluginsOf registry;
 
     # A disposable rendering of the same `policyPlan` for the two sops
     # invocations that need creation rules to reach a vault-rooted document

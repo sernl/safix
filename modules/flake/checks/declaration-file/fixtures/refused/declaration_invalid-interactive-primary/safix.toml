@@ -1,0 +1,11 @@
+[project]
+name = "fixture"
+revision = "1.0"
+
+[age_plugins.fido2-hmac]
+
+[users.alice]
+recipient = "age1fido2-hmac1qqpszqgyqcszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqhx9ar"
+
+[profiles.default]
+X = {}

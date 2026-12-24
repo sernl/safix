@@ -2790,6 +2790,112 @@ pub enum Error {
         /// `store` or `forget`.
         operation: &'static str,
     },
+
+    /// An age plugin recipient whose plugin the declarations do not name.
+    #[error("{}", prose::recipient_kind_undeclared(recipient, plugin, declared))]
+    RecipientKindUndeclared {
+        /// The recipient that was given.
+        recipient: String,
+        /// The plugin its type names, `age-plugin-<plugin>`.
+        plugin: String,
+        /// Every plugin the declarations do name.
+        declared: Vec<String>,
+    },
+
+    /// An `ssh-rsa` recipient smaller than age and sops encrypt to.
+    #[error("{}", prose::rsa_recipient_too_small(recipient, *bits))]
+    RsaRecipientTooSmall {
+        /// The recipient that was given.
+        recipient: String,
+        /// Its modulus size in bits.
+        bits: usize,
+    },
+
+    /// A tagged recipient in a raw age file, under an age that writes the
+    /// stanza form linking files to their recipient.
+    #[error("{}", prose::tag_recipient_needs_age(path, found))]
+    TagRecipientNeedsAge {
+        /// The file being written.
+        path: String,
+        /// The version the age that would write it reported.
+        found: String,
+    },
+
+    /// A tagged recipient in a SOPS file, under a sops that does not parse
+    /// tagged recipients itself.
+    #[error("{}", prose::tag_recipient_needs_sops(path, found))]
+    TagRecipientNeedsSops {
+        /// The file being written.
+        path: String,
+        /// The version the sops that would write it reported.
+        found: String,
+    },
+
+    /// `safix enroll --plugin` named the card plugin, which the card ceremony
+    /// enrolls.
+    #[error("{}", prose::PLUGIN_IS_THE_CARD)]
+    PluginIsTheCard,
+
+    /// `safix enroll --plugin` has no identity to enroll: the plugin declares
+    /// no generator, and no identity file or recipient was given.
+    #[error("{}", prose::plugin_no_generator(plugin))]
+    PluginNoGenerator {
+        /// The declared plugin.
+        plugin: String,
+    },
+
+    /// A declared plugin's generator exited non-zero or could not be run.
+    #[error(
+        "age-plugin-{plugin} {arguments} exited {status}; nothing was appended, declared or \
+        re-wrapped"
+    )]
+    PluginGenerateFailed {
+        /// The declared plugin.
+        plugin: String,
+        /// Its declared generator arguments, as one line.
+        arguments: String,
+        /// Its exit status, 127 when it could not be run.
+        status: i32,
+    },
+
+    /// What a plugin's generator printed, or an identity file, holds no
+    /// recipient this plugin can decrypt.
+    #[error("{}", prose::plugin_identity_unreadable(plugin, origin))]
+    PluginIdentityUnreadable {
+        /// The declared plugin.
+        plugin: String,
+        /// Where the identity was read from: a path, or the generator.
+        origin: String,
+    },
+
+    /// `safix enroll --plugin` would declare the key under an anchor that is
+    /// not a name, or that the person's declaration already gives another
+    /// recipient.
+    #[error(
+        "the recovery anchor {anchor} {reason} in {file}; nothing was appended, declared or \
+        re-wrapped. Name another with --anchor <name>."
+    )]
+    PluginAnchorUnusable {
+        /// The anchor.
+        anchor: String,
+        /// The person's declaration.
+        file: String,
+        /// What is wrong with it.
+        reason: &'static str,
+    },
+
+    /// `safix enroll --plugin` was given a tagged recipient for a plugin
+    /// release that cannot open the `p256tagv2` stanzas a tagged write
+    /// produces.
+    #[error("{}", prose::tag_recipient_plugin_unsupported(plugin, found, needed.as_deref()))]
+    TagRecipientPluginUnsupported {
+        /// The declared plugin.
+        plugin: String,
+        /// The version it reported, empty when it reported none.
+        found: String,
+        /// The first release known to decrypt `p256tagv2`, if any is.
+        needed: Option<String>,
+    },
 }
 
 /// The result type this crate returns.

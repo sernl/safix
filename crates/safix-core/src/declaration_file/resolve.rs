@@ -458,6 +458,34 @@ fn recipient_violations(refuse: &Refuse<'_>, registry: &Registry) -> Result<()> 
             ));
         }
     }
+    // recipientKindErrors
+    for (user, person) in &registry.users {
+        let recipients = person.recipient.iter().map(|key| (key, true)).chain(
+            person
+                .recovery
+                .values()
+                .map(|recovery| (&recovery.key, false)),
+        );
+        for (key, primary) in recipients {
+            match crate::recipient::declaration_rule(key, &registry.age_plugins, primary) {
+                Some(crate::recipient::DeclarationRule::Undeclared(plugin)) => {
+                    return Err(refuse.at(
+                        format!("[users.{user}]"),
+                        format!(
+                            "names a recipient of the age plugin '{plugin}', which [age_plugins] does not declare"
+                        ),
+                    ));
+                }
+                Some(crate::recipient::DeclarationRule::InteractivePrimary) => {
+                    return Err(refuse.at(
+                        format!("[users.{user}]"),
+                        "declares as its own recipient one that needs a person present to decrypt; it belongs among its recovery recipients",
+                    ));
+                }
+                None => {}
+            }
+        }
+    }
     Ok(())
 }
 
@@ -1231,6 +1259,7 @@ mod tests {
                 Attribute::Rotation => read::<RotationPolicies>(value, attribute),
                 Attribute::Contract => read::<Contract>(value, attribute),
                 Attribute::RequireReason => read::<crate::access::Level>(value, attribute),
+                Attribute::AgePlugins => read::<crate::recipient::Plugins>(value, attribute),
                 Attribute::VaultDeclared => read::<bool>(value, attribute),
                 Attribute::PolicyText | Attribute::NameRegex => read::<String>(value, attribute),
                 Attribute::OnboardingHook
