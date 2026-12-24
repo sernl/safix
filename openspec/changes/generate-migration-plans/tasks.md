@@ -10,10 +10,14 @@
 
 ## 2. Verification
 
-- [x] 2.1 Verify `cargo test -j 2 -p safix --locked --test migrate_plan`, including the rules-file restriction, the unnamed key, the host configuration, agenix-rekey, sops-nix, the committed declarations and the `--flake` path with a store of the test's own.
+- [x] 2.1 Verify `cargo test -j 2 -p safix --locked --test migrate_plan`, including the rules-file restriction, the unnamed key, the host configuration, agenix-rekey, sops-nix, the committed declarations and the `--flake` path with a store of the test's own, and `cargo test -p safix-core --locked --lib -- migrate`.
+  Done: `migrate_plan` 12 passed and `migrate` 25 passed; the unit tests of `migrate` passed.
 - [x] 2.2 Verify `nix build .#checks.x86_64-linux.safix-migrate-plan-declarations`.
   Done: passed; with one grant removed from the committed agenix declarations the check failed with a diff, and passed again once restored.
 - [x] 2.3 Verify `nix build .#checks.x86_64-linux.safix-guide-migrating-snippets`, and run `examples/migrating-from-agenix/walk.sh` through `walk-harness.sh` against the built command.
   Done: the snippets check passed and the walk exited 0.
-  Recorded, not observed: `checks.safix-example-walk-migrating-from-agenix` itself was not built, because it builds the release package.
-- [x] 2.4 Verify `openspec validate generate-migration-plans --strict`.
+- [x] 2.4 Verify `nix build .#checks.x86_64-linux.safix-example-walk-migrating-from-agenix`, which runs the walk against the release package.
+  Done: passed.
+- [x] 2.5 Verify `cargo clippy -p safix -p safix-core --all-targets -- --deny warnings`.
+  Done: no warnings.
+- [x] 2.6 Verify `openspec validate generate-migration-plans --strict`.
