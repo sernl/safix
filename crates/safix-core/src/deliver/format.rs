@@ -348,6 +348,7 @@ mod tests {
             withheld: Vec::new(),
             files: Files::Refused,
             components: Vec::new(),
+            masked: Vec::new(),
         }
     }
 

@@ -96,6 +96,13 @@ impl Child {
         child
     }
 
+    /// Pipe the child's standard output and standard error, for
+    /// [`super::redact::wait`] to carry through masking. Standard input stays
+    /// inherited.
+    pub fn pipe_output(&mut self) {
+        self.command.stdout(Stdio::piped()).stderr(Stdio::piped());
+    }
+
     /// Set one variable in the child's environment.
     pub(crate) fn set_environment(&mut self, variable: &str, value: &OsStr) {
         self.command.env(variable, value);

@@ -8,7 +8,7 @@ use super::names;
 
 /// The contract of no declaration file.
 pub(crate) fn empty() -> Value {
-    json!({ "project": null, "profiles": {}, "scopes": {} })
+    json!({ "project": null, "profiles": {}, "scopes": {}, "redactedScopes": [] })
 }
 
 fn declaration(profile: &str, entry: &str, one: &Effective) -> Value {
@@ -44,6 +44,7 @@ fn declaration(profile: &str, entry: &str, one: &Effective) -> Value {
         "type": one.kind,
         "generate": generate,
         "asPath": one.as_path,
+        "redact": one.redact,
         "composed": one.composed,
         "encoding": one.encoding,
         "extract": extract,
@@ -70,6 +71,7 @@ pub(crate) fn of(declarations: &Declarations) -> Value {
         },
         "profiles": profiles,
         "scopes": declarations.scopes,
+        "redactedScopes": declarations.redacted_scopes,
     })
 }
 

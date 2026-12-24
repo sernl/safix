@@ -15,9 +15,11 @@
 
 mod child;
 mod compose;
+pub mod credential;
 mod encoding;
 mod extract;
 pub mod format;
+pub mod redact;
 pub mod variable;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -60,6 +62,7 @@ pub struct Deliverable {
     pub generated: bool,
     default: Option<String>,
     as_path: bool,
+    redact: Option<bool>,
     composed: Option<String>,
     encoding: Option<String>,
     extract: Option<ContractExtract>,
@@ -135,6 +138,7 @@ pub fn deliverable_in(
                     generated,
                     default: entry.default.clone(),
                     as_path: entry.as_path,
+                    redact: entry.redact,
                     composed: entry.composed.clone(),
                     encoding: entry.encoding.clone(),
                     extract: entry.extract.clone(),
@@ -156,6 +160,7 @@ pub fn deliverable_in(
                 generated: placement.generator.is_some(),
                 default: None,
                 as_path: matches!(placement.format, Format::Binary | Format::Age),
+                redact: None,
                 composed: None,
                 encoding: None,
                 extract: None,
@@ -175,6 +180,22 @@ pub struct Plan<'w> {
     specs: BTreeMap<String, Deliverable>,
     selected: Vec<String>,
     held: BTreeSet<String>,
+    /// Whether the selection is a scope declared `redact = true`.
+    scope_redacts: bool,
+    /// The entries whose values [`Plan::decrypt`] keeps for masking.
+    masked: BTreeSet<String>,
+}
+
+/// What the operator asked of masking a run's output.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Masking {
+    /// As the declarations say: entries declared `redact = true`, and every
+    /// entry of a scope declared `redact = true`.
+    Declared,
+    /// Every delivered entry not declared `redact = false`.
+    Every,
+    /// Nothing.
+    Off,
 }
 
 /// Where file-shaped values go.
@@ -279,6 +300,10 @@ pub struct Delivery {
     /// reads from. An output that masks what it carries masks these too,
     /// because a later reader can print a component alone.
     pub components: Vec<Secret>,
+    /// The value of every entry [`Plan::mask`] chose, by entry: what a run
+    /// masks in its command's output. A file-delivered entry's is the file's
+    /// contents.
+    pub masked: Vec<(String, Secret)>,
 }
 
 impl std::fmt::Debug for Delivery {
@@ -298,6 +323,72 @@ impl std::fmt::Debug for Delivery {
     }
 }
 
+/// The entries a selection names, in name order, refusing an unknown scope or
+/// an entry the person cannot be delivered.
+fn resolve(
+    workspace: &Workspace,
+    user: &str,
+    selection: &Selection,
+    specs: &BTreeMap<String, Deliverable>,
+    contract: &crate::model::Contract,
+) -> Result<Vec<String>> {
+    let held_names = || specs.keys().cloned().collect::<Vec<_>>();
+    let unknown = |name: &str| Error::UnknownName {
+        user: user.to_owned(),
+        name: name.to_owned(),
+        held: held_names(),
+        declarations: workspace.declared(),
+    };
+    let named: &[String] = match selection {
+        Selection::All => return Ok(specs.keys().cloned().collect()),
+        Selection::Only(names) => names,
+        Selection::Scope(scope) => {
+            contract
+                .scopes
+                .get(scope)
+                .ok_or_else(|| Error::UnknownScope {
+                    scope: scope.clone(),
+                    declared: contract.scopes.keys().cloned().collect(),
+                })?
+        }
+    };
+    let mut chosen: Vec<String> = Vec::new();
+    for name in named {
+        if !specs.contains_key(name) {
+            return Err(unknown(name));
+        }
+        if !chosen.contains(name) {
+            chosen.push(name.clone());
+        }
+    }
+    chosen.sort();
+    Ok(chosen)
+}
+
+/// The entries a selection names and the variable each is delivered under,
+/// judging nothing about their values and decrypting nothing: what a
+/// credential command reads to find the one entry its tool asked for.
+///
+/// # Errors
+///
+/// [`Error::UnknownUser`], [`Error::UnknownScope`], [`Error::UnknownName`], or
+/// whatever reading the declarations refuses.
+pub fn selected_variables(
+    workspace: &Workspace,
+    user: &str,
+    selection: &Selection,
+) -> Result<Vec<(String, String)>> {
+    let specs = deliverable(workspace, user)?;
+    let contract = workspace.contract()?;
+    Ok(resolve(workspace, user, selection, &specs, contract)?
+        .into_iter()
+        .filter_map(|name| {
+            let variable = specs.get(&name)?.variable.clone();
+            Some((name, variable))
+        })
+        .collect())
+}
+
 /// Resolve a selection for `user` under the workspace's profile, decrypting
 /// nothing.
 ///
@@ -310,50 +401,7 @@ impl std::fmt::Debug for Delivery {
 pub fn plan<'w>(workspace: &'w Workspace, user: &str, selection: &Selection) -> Result<Plan<'w>> {
     let specs = deliverable(workspace, user)?;
     let contract = workspace.contract()?;
-
-    let held_names = || specs.keys().cloned().collect::<Vec<_>>();
-    let unknown = |name: &str| Error::UnknownName {
-        user: user.to_owned(),
-        name: name.to_owned(),
-        held: held_names(),
-        declarations: workspace.declared(),
-    };
-    let selected: Vec<String> = match selection {
-        Selection::All => specs.keys().cloned().collect(),
-        Selection::Only(names) => {
-            let mut chosen: Vec<String> = Vec::new();
-            for name in names {
-                if !specs.contains_key(name) {
-                    return Err(unknown(name));
-                }
-                if !chosen.contains(name) {
-                    chosen.push(name.clone());
-                }
-            }
-            chosen.sort();
-            chosen
-        }
-        Selection::Scope(scope) => {
-            let listed = contract
-                .scopes
-                .get(scope)
-                .ok_or_else(|| Error::UnknownScope {
-                    scope: scope.clone(),
-                    declared: contract.scopes.keys().cloned().collect(),
-                })?;
-            let mut chosen: Vec<String> = Vec::new();
-            for name in listed {
-                if !specs.contains_key(name) {
-                    return Err(unknown(name));
-                }
-                if !chosen.contains(name) {
-                    chosen.push(name.clone());
-                }
-            }
-            chosen.sort();
-            chosen
-        }
-    };
+    let selected = resolve(workspace, user, selection, &specs, contract)?;
 
     variable::check(selected.iter().filter_map(|name| {
         specs
@@ -361,12 +409,16 @@ pub fn plan<'w>(workspace: &'w Workspace, user: &str, selection: &Selection) -> 
             .map(|spec| (name.as_str(), spec.variable.as_str()))
     }))?;
 
+    let scope_redacts =
+        matches!(selection, Selection::Scope(scope) if contract.redacted_scopes.contains(scope));
     let mut plan = Plan {
         workspace,
         user: user.to_owned(),
         specs,
         selected,
         held: BTreeSet::new(),
+        scope_redacts,
+        masked: BTreeSet::new(),
     };
     plan.judge()?;
     Ok(plan)
@@ -396,6 +448,74 @@ impl Plan<'_> {
             .filter(|name| self.specs.get(*name).is_some_and(|spec| spec.as_path))
             .map(String::as_str)
             .collect()
+    }
+
+    /// Choose the entries whose values [`Plan::decrypt`] keeps in
+    /// [`Delivery::masked`].
+    ///
+    /// A delivered entry is masked when it is declared `redact = true`, or is
+    /// not declared `redact = false` and the run asks for [`Masking::Every`]
+    /// or selects a scope declared `redact = true`; so is every value it is
+    /// composed or extracted from, since a later reader can print one alone.
+    /// Any value the run decrypts whose own entry is declared `redact = true`
+    /// is masked too, and no entry declared `redact = false` is. Under
+    /// [`Masking::Off`] nothing is.
+    pub fn mask(&mut self, asked: Masking) {
+        self.masked.clear();
+        if asked == Masking::Off {
+            return;
+        }
+        let declared = |name: &str| self.specs.get(name).and_then(|spec| spec.redact);
+        let on: Vec<String> = self
+            .selected
+            .iter()
+            .filter(|name| match declared(name) {
+                Some(redact) => redact,
+                None => asked == Masking::Every || self.scope_redacts,
+            })
+            .cloned()
+            .collect();
+        let mut masked = BTreeSet::new();
+        self.reach(on, &mut masked);
+        let mut decrypted = BTreeSet::new();
+        self.reach(self.selected.clone(), &mut decrypted);
+        masked.extend(
+            decrypted
+                .into_iter()
+                .filter(|name| declared(name) == Some(true)),
+        );
+        masked.retain(|name| declared(name) != Some(false));
+        self.masked = masked;
+    }
+
+    /// Every entry in `from` and every entry its values are composed or
+    /// extracted from, into `into`.
+    fn reach(&self, mut from: Vec<String>, into: &mut BTreeSet<String>) {
+        while let Some(name) = from.pop() {
+            if !into.insert(name.clone()) {
+                continue;
+            }
+            let Some(spec) = self.specs.get(&name) else {
+                continue;
+            };
+            if let Some(template) = &spec.composed
+                && let Ok(segments) = composed::parse(template)
+            {
+                from.extend(
+                    composed::references(&segments)
+                        .into_iter()
+                        .filter_map(|reference| self.by_variable(reference))
+                        .map(str::to_owned),
+                );
+            }
+            if let Some(source) = spec
+                .extract
+                .as_ref()
+                .and_then(|extract| extract.from.clone())
+            {
+                from.push(source);
+            }
+        }
     }
 
     /// Whether a stored entry holds a value, judged from the ciphertext file's
@@ -587,6 +707,14 @@ impl Plan<'_> {
         withheld.retain(|variable| !delivered.iter().any(|one| one.variable == *variable));
         withheld.sort();
         withheld.dedup();
+        let masked = self
+            .masked
+            .iter()
+            .filter_map(|name| match values.get(name) {
+                Some(Some(value)) => Some((name.clone(), value.duplicate())),
+                _ => None,
+            })
+            .collect();
         let components = values
             .into_iter()
             .filter(|(name, _)| !delivered.iter().any(|one| one.entry == *name))
@@ -597,6 +725,7 @@ impl Plan<'_> {
             withheld,
             files,
             components,
+            masked,
         })
     }
 

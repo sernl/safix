@@ -790,6 +790,12 @@ impl Fixture {
         self.write_fixtures();
     }
 
+    /// Declare the contract the flake's `flake.safix.lib.contract` evaluates
+    /// to, as `flake.safix.delivery` projects it.
+    pub fn declare_contract(&mut self, contract: &Value) {
+        write_json(&self.work.join("contract.json"), contract);
+    }
+
     /// The plaintext a public output holds, read straight off the repository.
     pub fn public_value(&self, path: &str) -> String {
         std::fs::read_to_string(self.repo.join(path))
@@ -3071,6 +3077,10 @@ impl Fixture {
     }
 
     fn environment(&self, command: &mut Command, reporter: Reporter) {
+        let contract = self.work.join("contract.json");
+        if contract.exists() {
+            command.env("SAFIX_FIXTURE_CONTRACT", contract);
+        }
         command
             .current_dir(&self.repo)
             .env("HOME", &self.work)

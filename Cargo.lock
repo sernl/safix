@@ -433,6 +433,7 @@ dependencies = [
  "serde_json",
  "signal-hook",
  "thiserror",
+ "zeroize",
 ]
 
 [[package]]

@@ -111,6 +111,82 @@ A `safix` output that leaves it out is read as `null`; one that declares it and 
 
 The resolution helpers, maps and generated policy this module derives from the declared records; every value in it is a projection of what a consumer declared.
 
+## Delivery to a process
+
+What an entry promises the process it is delivered to, declared once per entry rather than per holder.
+These options mean what `[profiles.default]` and `[scopes]` of a [declaration file](declaration-file.md) mean, are judged by the same rules and refused with the same refusals, and are projected into `flake.safix.lib.contract` in the same shape; a flake check holds the two forms to one contract.
+An entry is keyed by its entry name or by its variable, as a declaration file's key is.
+
+Declaring none of them leaves the contract empty, as it was before these options existed: every entry is required, has no description and no scope, and takes the variable its name yields.
+They are refused beside `flake.safix.declarationFile`, whose file declares its delivery itself.
+A default value, a type and a generator are declared only in a declaration file.
+
+#### `flake.safix.delivery.entries`
+
+*Type:* attribute set of delivery declarations. *Default:* `{ }`.
+
+An entry stored here names a placement some user holds under `users` or `catalogue`, and one no user holds is refused.
+A `composed` entry, or one that extracts `from` another, is derived and names no placement.
+
+#### `flake.safix.delivery.entries.<name>.variable`
+
+*Type:* null or string. *Default:* `null`.
+
+The environment variable the value is delivered as, `[A-Za-z_][A-Za-z0-9_]*`; `null` takes the one the entry name yields.
+
+#### `flake.safix.delivery.entries.<name>.description`
+
+*Type:* null or string. *Default:* `null`.
+
+What the value is, shown by `safix list` and `safix check`.
+
+#### `flake.safix.delivery.entries.<name>.required`
+
+*Type:* null, boolean, or `{ atLeastOne; exactlyOne; }` lists of presence groups. *Default:* `null`.
+
+Whether a delivery selecting the entry is refused when it holds no value; `null` is required.
+Presence groups make the entry optional on its own and refuse a group with no member present, or with more than one under `exactlyOne`; a group needs two members and one mode.
+
+#### `flake.safix.delivery.entries.<name>.asPath`
+
+*Type:* null or boolean. *Default:* `null`.
+
+Whether the value is delivered as the path of a file holding it rather than as itself; `null` is `false`.
+
+#### `flake.safix.delivery.entries.<name>.redact`
+
+*Type:* null or boolean. *Default:* `null`.
+
+Whether `safix run` masks the value in its command's standard output and standard error: `true` masks it in every run that delivers it, `false` never masks it, even under `--redact` or a scope's `redact`, and `null` follows the scope and the flag.
+See [Mask values in what the command prints](../guides/process-delivery.md#mask-values-in-what-the-command-prints) for what masking covers and what it does not.
+
+#### `flake.safix.delivery.entries.<name>.composed`
+
+*Type:* null or string. *Default:* `null`.
+
+A template of `${VARIABLE}` references to other entries of the profile, with `$$` for a literal `$`.
+A composed entry sets no `encoding` or `extract`, and a reference to no entry, a malformed template or a cycle is refused.
+
+#### `flake.safix.delivery.entries.<name>.encoding`
+
+*Type:* null or one of `"base64"`, `"base64url"`, `"hex"`. *Default:* `null`.
+
+How the stored value is decoded before delivery.
+
+#### `flake.safix.delivery.entries.<name>.extract`
+
+*Type:* null or `{ format; pointer; from; }`. *Default:* `null`.
+
+The field of a structured value delivered instead of the whole value: `format` is `"json"` with a JSON pointer, or `"ini"` with `/section/key`.
+`from` names the entry whose value is read, which makes this entry derived; `null` reads the entry's own value.
+An entry `from` names that the profile does not declare, or a cycle through `from` and `composed`, is refused.
+
+#### `flake.safix.delivery.scopes`
+
+*Type:* attribute set of `{ secrets; redact; }`. *Default:* `{ }`.
+
+Named selections for `safix run --scope` and `safix env --scope`: `secrets` lists entries of `delivery.entries`, each once and at least one, and `redact = true` masks the scope's values in every `safix run --scope` of it.
+
 ## Storage roots
 
 Evaluation refuses a root that is empty, absolute, ends in `/` or carries a `..` component, and refuses any two of the three that are equal or nested.

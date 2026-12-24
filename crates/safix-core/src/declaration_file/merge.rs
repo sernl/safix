@@ -87,6 +87,7 @@ pub(crate) struct Effective {
     pub(crate) default: Option<String>,
     pub(crate) kind: Option<String>,
     pub(crate) as_path: bool,
+    pub(crate) redact: Option<bool>,
     pub(crate) composed: Option<String>,
     pub(crate) encoding: Option<String>,
     pub(crate) extract: Option<Extract>,
@@ -112,6 +113,8 @@ pub struct Declarations {
     pub(crate) profiles: BTreeMap<String, BTreeMap<String, Effective>>,
     pub(crate) scopes: BTreeMap<String, Vec<String>>,
     pub(crate) stores: BTreeMap<String, serde_json::Value>,
+    /// The scopes declared `redact = true`.
+    pub(crate) redacted_scopes: BTreeSet<String>,
 }
 
 impl Declarations {
@@ -245,6 +248,7 @@ fn merge(files: Vec<DeclarationFile>) -> Result<Declarations> {
     let mut profiles: BTreeMap<String, Profile> = BTreeMap::new();
     let mut scopes = BTreeMap::new();
     let mut stores = BTreeMap::new();
+    let mut redacted_scopes: BTreeSet<String> = BTreeSet::new();
     let mut last = None;
     for file in files {
         users.extend(file.users);
@@ -257,6 +261,10 @@ fn merge(files: Vec<DeclarationFile>) -> Result<Declarations> {
             merged.defaults = overlay_defaults(profile.defaults, &merged.defaults);
             merged.declarations.extend(profile.declarations);
         }
+        // A child's scope replaces the parent's of the same name, its
+        // `redact` included.
+        redacted_scopes.retain(|scope| !file.scopes.contains_key(scope));
+        redacted_scopes.extend(file.redacted_scopes);
         scopes.extend(file.scopes);
         super::stores::overlay(&mut stores, file.stores);
         last = Some((file.file, file.project));
@@ -312,6 +320,7 @@ fn merge(files: Vec<DeclarationFile>) -> Result<Declarations> {
         profiles: effective,
         scopes,
         stores,
+        redacted_scopes,
     })
 }
 
@@ -341,6 +350,7 @@ fn overlay(own: &Declaration, base: &Declaration) -> Declaration {
         kind: own.kind.clone().or_else(|| base.kind.clone()),
         generate: own.generate.clone().or_else(|| base.generate.clone()),
         as_path: own.as_path.or(base.as_path),
+        redact: own.redact.or(base.redact),
         composed: own.composed.clone().or_else(|| base.composed.clone()),
         encoding: own.encoding.clone().or_else(|| base.encoding.clone()),
         extract: own.extract.clone().or_else(|| base.extract.clone()),
@@ -517,6 +527,7 @@ impl Judge<'_> {
             default,
             kind: written.kind,
             as_path: written.as_path.unwrap_or(false),
+            redact: written.redact,
             composed: written.composed,
             encoding: written.encoding,
             extract: written.extract,

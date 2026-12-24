@@ -221,6 +221,9 @@
           "items": {
             "$ref": "#/$defs/declarationKey"
           }
+        },
+        "redact": {
+          "type": "boolean"
         }
       }
     },
@@ -344,6 +347,9 @@
             "base64url",
             "hex"
           ]
+        },
+        "redact": {
+          "type": "boolean"
         },
         "extract": {
           "type": "object",

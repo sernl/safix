@@ -259,6 +259,15 @@ pub(crate) const ONLY: Flag = Flag::repeated("--only", Kind::Entry);
 pub(crate) const ALL_ENTRIES: Flag = Flag::switch("--all");
 /// `--inherit-identity`.
 pub(crate) const INHERIT_IDENTITY: Flag = Flag::switch("--inherit-identity");
+/// `--redact`: mask every delivered value in the command's output.
+pub(crate) const REDACT: Flag = Flag::switch("--redact");
+/// `--no-redact`: mask nothing in the command's output.
+pub(crate) const NO_REDACT: Flag = Flag::switch("--no-redact");
+/// `--repository <dir>`: the directory a credential command finds its
+/// repository from.
+pub(crate) const REPOSITORY: Flag = Flag::valued("--repository", Kind::Path);
+/// `--set-missing`: `run` asks for the selected entries that hold no value.
+pub(crate) const SET_MISSING: Flag = Flag::switch("--set-missing");
 /// `--format <shell|dotenv|json|gha>`.
 pub(crate) const FORMAT: Flag = Flag::valued(
     "--format",
@@ -371,12 +380,60 @@ pub(crate) const VIEW: Grammar = Grammar {
 pub(crate) const RUN: Grammar = Grammar {
     name: "run",
     form: "run --scope <scope> | --only <name>... | --all [--inherit-identity] \
-           [--allow-disk-staging] [--reason <text>] [<user>] -- <command> [<argument>...]",
+           [--allow-disk-staging] [--redact | --no-redact] [--set-missing] [--reason <text>] \
+           [<user>] -- <command> [<argument>...]",
     summary: "start a command with entries in its environment",
+    // `--redact` and `--no-redact` exclude each other, so each selection has
+    // one form with either.
     forms: &[
-        run_form(&[SCOPE, INHERIT_IDENTITY, ALLOW_DISK_STAGING, REASON]),
-        run_form(&[ONLY, INHERIT_IDENTITY, ALLOW_DISK_STAGING, REASON]),
-        run_form(&[ALL_ENTRIES, INHERIT_IDENTITY, ALLOW_DISK_STAGING, REASON]),
+        run_form(&[
+            SCOPE,
+            INHERIT_IDENTITY,
+            ALLOW_DISK_STAGING,
+            REDACT,
+            SET_MISSING,
+            REASON,
+        ]),
+        run_form(&[
+            SCOPE,
+            INHERIT_IDENTITY,
+            ALLOW_DISK_STAGING,
+            NO_REDACT,
+            SET_MISSING,
+            REASON,
+        ]),
+        run_form(&[
+            ONLY,
+            INHERIT_IDENTITY,
+            ALLOW_DISK_STAGING,
+            REDACT,
+            SET_MISSING,
+            REASON,
+        ]),
+        run_form(&[
+            ONLY,
+            INHERIT_IDENTITY,
+            ALLOW_DISK_STAGING,
+            NO_REDACT,
+            SET_MISSING,
+            REASON,
+        ]),
+        run_form(&[
+            ALL_ENTRIES,
+            INHERIT_IDENTITY,
+            ALLOW_DISK_STAGING,
+            REDACT,
+            SET_MISSING,
+            REASON,
+        ]),
+        run_form(&[
+            ALL_ENTRIES,
+            INHERIT_IDENTITY,
+            ALLOW_DISK_STAGING,
+            NO_REDACT,
+            SET_MISSING,
+            REASON,
+        ]),
     ],
 };
 
@@ -389,6 +446,34 @@ const fn run_form(flags: &'static [Flag]) -> Form {
         flags_first: true,
     }
 }
+
+/// `safix credential`, one form per protocol shape and way of selecting.
+pub(crate) const CREDENTIAL: Grammar = Grammar {
+    name: "credential",
+    form: "credential aws|cargo --scope <scope> | --only <name>... | --all \
+           [--repository <dir>] [--reason <text>] [<user>] | credential terraform \
+           --scope <scope> | --only <name>... | --all [--repository <dir>] \
+           [--reason <text>] get|store|forget <host>",
+    summary: "answer a tool's credential helper protocol",
+    forms: &[
+        form(&[SCOPE, REPOSITORY, REASON], CREDENTIAL_TOOL),
+        form(&[ONLY, REPOSITORY, REASON], CREDENTIAL_TOOL),
+        form(&[ALL_ENTRIES, REPOSITORY, REASON], CREDENTIAL_TOOL),
+        form(&[SCOPE, REPOSITORY, REASON], CREDENTIAL_HOST),
+        form(&[ONLY, REPOSITORY, REASON], CREDENTIAL_HOST),
+        form(&[ALL_ENTRIES, REPOSITORY, REASON], CREDENTIAL_HOST),
+    ],
+};
+
+/// `aws|cargo [<user>]`.
+const CREDENTIAL_TOOL: &[Kind] = &[Kind::Words(&["aws", "cargo"]), Kind::User];
+
+/// `terraform get|store|forget <host>`.
+const CREDENTIAL_HOST: &[Kind] = &[
+    Kind::Words(&["terraform"]),
+    Kind::Words(&["get", "store", "forget"]),
+    Kind::Free,
+];
 
 /// `safix env`, one form per way of selecting.
 pub(crate) const ENV: Grammar = Grammar {
@@ -427,6 +512,7 @@ pub(crate) const LOG_VERB: Flag = Flag::valued(
         "env",
         "provider",
         "identity-backup",
+        "credential",
     ]),
 );
 /// `-n <count>`: `log`'s newest records only.
@@ -680,6 +766,7 @@ pub(crate) const ALL: &[&Grammar] = &[
     &VIEW,
     &RUN,
     &ENV,
+    &CREDENTIAL,
     &LIST,
     &LOG,
     &GENERATE,

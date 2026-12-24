@@ -785,7 +785,8 @@ pub const RUN: &str = "\
 safix run --scope <scope> [<user>] -- <command> [<argument>...]
 safix run --only <name>... [<user>] -- <command> [<argument>...]
 safix run --all [<user>] -- <command> [<argument>...]
-  [--inherit-identity] [--allow-disk-staging] [--reason <text>]
+  [--inherit-identity] [--allow-disk-staging] [--redact | --no-redact]
+  [--set-missing] [--reason <text>]
 
 Start <command> with the selected entries in its environment and exit with its
 status. Exactly one of --scope, --only or --all is given: a scope the
@@ -804,6 +805,10 @@ Refused before anything is decrypted: a variable the loader or the shell reads
 entries under one variable, a required entry that holds no value, and an
 unsatisfied presence group.
 
+--set-missing asks, at a terminal, for each selected required entry that holds
+no value and has no generator, as set --missing does, committing each value,
+and then starts the command; an entry left empty is still refused.
+
 The command inherits the environment safix was started with, less the
 variables of held entries the selection leaves out and, unless
 --inherit-identity, the variables naming the identity safix decrypted with
@@ -814,6 +819,15 @@ exits 128 + n.
 
 --reason states why the values are being revealed; the access is recorded with
 it, before anything is decrypted, wherever the access log is enabled.
+
+--redact replaces every delivered value, and every value one is built from, with
+[REDACTED] where the command writes it to standard output or standard error;
+entries declared redact = true, and every entry of a scope declared redact =
+true, are masked without it, and --no-redact masks nothing. A masked run pipes
+both streams, so the command no longer sees a terminal there. Exact bytes and
+their base64, percent-encoded and JSON-escaped forms are masked; a value
+shorter than 6 bytes is not. Masking does not stop the command from sending a
+value anywhere else.
 
 The values are in the command's environment for its lifetime, readable by the
 same user through /proc/<pid>/environ and by every process it starts. safix
@@ -839,6 +853,40 @@ nothing would remove the file. A value a format cannot spell is refused naming
 the entry and before anything is printed: dotenv takes no quote, line break or
 byte that is not UTF-8, json and gha no byte that is not UTF-8. --reason is
 run's.
+";
+
+/// `safix credential -h`.
+pub const CREDENTIAL: &str = "\
+safix credential aws|cargo --scope <scope> | --only <name>... | --all [<user>]
+safix credential terraform --scope <scope> | --only <name>... | --all
+  get|store|forget <host>
+  [--repository <dir>] [--reason <text>]
+
+Answer a tool's credential helper protocol from the selected entries, each
+found by the environment variable the tool itself reads, so the declaration
+that serves safix run -- <tool> serves the helper too. Only the entry the tool
+asked for is decrypted, after the access is recorded, and nothing is stored or
+removed.
+
+aws prints the JSON credential_process reads, from AWS_ACCESS_KEY_ID,
+AWS_SECRET_ACCESS_KEY and, when one is delivered, AWS_SESSION_TOKEN.
+
+cargo serves Cargo's credential provider protocol on standard input and output:
+a get answers CARGO_REGISTRY_TOKEN for crates.io and CARGO_REGISTRIES_<NAME>_TOKEN
+for the registry configured as <name>, or not-found; login and logout are
+answered as not supported. Cargo starts a provider as <program> --cargo-plugin
+with the configured words in the request, and safix --cargo-plugin is this
+command with its words taken from there.
+
+terraform is Terraform's credentials helper, which Terraform runs as
+terraform-credentials-safix: a link of that name to safix runs this command.
+get <host> answers the token delivered as TF_TOKEN_<host>, each . in the host
+written _ and each - written __, or {} when there is none; store and forget are
+refused.
+
+--repository finds the repository from <dir> rather than the working
+directory, for a tool that starts its helper elsewhere. --reason is run's.
+A standard output that is a terminal is refused.
 ";
 
 /// `safix list -h`.
@@ -1647,6 +1695,8 @@ safix \u{2014} secrets by declaration name, with explicit migration and key cust
                                                     start a command with entries in its environment
   safix env      --scope <s>|--only <n>...|--all --format <f> [<user>]
                                                     print entries for another program to read
+  safix credential aws|cargo|terraform --scope <s>|--only <n>...|--all
+                                                    answer a tool's credential helper protocol
   safix list     [<user>]                           every name a user holds
   safix log      [--name <n>] [--verb <v>] [-n <c>] what was revealed, when and why
   safix generate [--regenerate] [--yes] [<user>] [<name>]

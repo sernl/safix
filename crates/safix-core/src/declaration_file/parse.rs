@@ -6,7 +6,7 @@
 //! value somebody chose to commit, which is not the same as one they chose to
 //! see printed in a terminal or a CI log.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use toml_edit::{Document, Item, TableLike};
 
@@ -119,6 +119,9 @@ pub(crate) struct Declaration {
     pub(crate) kind: Option<String>,
     pub(crate) generate: Option<Generate>,
     pub(crate) as_path: Option<bool>,
+    /// Whether `run` masks the value in its command's output: always, never,
+    /// or as the run and its scope ask.
+    pub(crate) redact: Option<bool>,
     pub(crate) composed: Option<String>,
     pub(crate) encoding: Option<String>,
     pub(crate) extract: Option<Extract>,
@@ -169,6 +172,8 @@ pub struct DeclarationFile {
     /// The sync tables, as written; `stores` judges them against the
     /// placements the declarations resolve to.
     pub(crate) stores: BTreeMap<String, serde_json::Value>,
+    /// The scopes declared `redact = true`.
+    pub(crate) redacted_scopes: BTreeSet<String>,
 }
 
 impl DeclarationFile {
@@ -254,6 +259,9 @@ fn position(text: &str, offset: usize) -> (usize, usize) {
     (line, column)
 }
 
+/// The scopes a file declares, and those of them declared `redact = true`.
+type Scopes = (BTreeMap<String, Vec<String>>, BTreeSet<String>);
+
 struct Reader<'a> {
     file: &'a str,
 }
@@ -335,6 +343,7 @@ impl Reader<'_> {
         let mut profiles = BTreeMap::new();
         let mut scopes = BTreeMap::new();
         let mut stores = BTreeMap::new();
+        let mut redacted_scopes = BTreeSet::new();
         for (key, item) in root {
             match key {
                 "project" => project = Some(self.project(item)?),
@@ -342,7 +351,7 @@ impl Reader<'_> {
                 "storage" => storage = self.storage(item)?,
                 "rotation" => rotation = self.rotation(item)?,
                 "profiles" => profiles = self.profiles(item)?,
-                "scopes" => scopes = self.scopes(item)?,
+                "scopes" => (scopes, redacted_scopes) = self.scopes(item)?,
                 table if super::stores::TABLES.contains(&table) => {
                     stores.insert(table.to_owned(), self.json(item, &format!("[{table}]"))?);
                 }
@@ -369,6 +378,7 @@ impl Reader<'_> {
             profiles,
             scopes,
             stores,
+            redacted_scopes,
         })
     }
 
@@ -564,9 +574,10 @@ impl Reader<'_> {
         Ok(rotation)
     }
 
-    fn scopes(&self, item: &Item) -> Result<BTreeMap<String, Vec<String>>> {
+    fn scopes(&self, item: &Item) -> Result<Scopes> {
         let table = self.table(item, "[scopes]")?;
         let mut scopes = BTreeMap::new();
+        let mut redacted = BTreeSet::new();
         for (scope, item) in table.iter() {
             self.name(scope, "[scopes]", "the scope name")?;
             let at = format!("[scopes.{scope}]");
@@ -575,6 +586,11 @@ impl Reader<'_> {
             for (key, item) in fields.iter() {
                 match key {
                     "secrets" => secrets = Some(self.strings(item, &at, key)?),
+                    "redact" => {
+                        if self.flag(item, &at, key)? {
+                            redacted.insert(scope.to_owned());
+                        }
+                    }
                     other => return Err(self.unknown(&at, other)),
                 }
             }
@@ -599,7 +615,7 @@ impl Reader<'_> {
             }
             scopes.insert(scope.to_owned(), entries);
         }
-        Ok(scopes)
+        Ok((scopes, redacted))
     }
 
     fn profiles(&self, item: &Item) -> Result<BTreeMap<String, Profile>> {
@@ -818,6 +834,7 @@ impl Reader<'_> {
                 }
                 "generate" => declaration.generate = self.generate(item, at)?,
                 "as_path" => declaration.as_path = Some(self.flag(item, at, key)?),
+                "redact" => declaration.redact = Some(self.flag(item, at, key)?),
                 "composed" => declaration.composed = Some(self.string(item, at, key)?),
                 "encoding" => {
                     let encoding = self.string(item, at, key)?;

@@ -301,6 +301,10 @@ refusal_codes! {
     StoragePathUnwalkable => "safix::storage_path_unwalkable",
     SyncGroupIncomplete => "safix::sync_group_incomplete",
     SyncGroupPullRefused => "safix::sync_group_pull_refused",
+    RedactionTooLarge => "safix::redaction_too_large",
+    CredentialVariableMissing => "safix::credential_variable_missing",
+    CredentialToTerminal => "safix::credential_to_terminal",
+    CredentialWriteRefused => "safix::credential_write_refused",
 }
 
 /// The namespace shared by every refusal code.

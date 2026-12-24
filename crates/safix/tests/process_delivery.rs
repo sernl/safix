@@ -639,19 +639,16 @@ fn an_interrupt_without_a_terminal_is_forwarded() {
     assert_eq!(std::fs::read_to_string(&counted).unwrap(), "INT\n");
 }
 
-// A forwarded second interrupt is not observable here: it arrives while the
-// terminal's is still pending and the kernel merges the two, so the drill for
-// `abort::forward` is `a_foreground_interrupt_is_not_forwarded` in the binary.
-#[test]
+/// `safix run <words...> -- sh -c <script>` as the leader of a session whose
+/// controlling terminal is a fresh pty, with the pty's master end.
 #[cfg(target_os = "linux")]
-fn a_foreground_interrupt_reaches_the_child_once() {
-    use std::io::{Read as _, Write as _};
-
+fn at_a_terminal(
+    fixture: &Fixture,
+    words: &[&str],
+    script: &str,
+) -> (std::process::Child, std::fs::File) {
     use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
 
-    let fixture = canaried();
-    let counted = fixture.scratch("interrupts");
-    let script = counting("INT", &counted);
     let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap();
     grantpt(&master).unwrap();
     unlockpt(&master).unwrap();
@@ -663,7 +660,10 @@ fn a_foreground_interrupt_reaches_the_child_once() {
             .open(std::ffi::OsStr::new(name.to_str().unwrap()))
             .unwrap()
     };
-    let inner = fixture.command(&["run", "--only", "api_token", "--", "sh", "-c", &script]);
+    let mut arguments = vec!["run"];
+    arguments.extend_from_slice(words);
+    arguments.extend_from_slice(&["--", "sh", "-c", script]);
+    let inner = fixture.command(&arguments);
     let mut command = std::process::Command::new("setsid");
     command
         .args(["-w", "-c"])
@@ -681,18 +681,39 @@ fn a_foreground_interrupt_reaches_the_child_once() {
         .stdin(Stdio::from(slave()))
         .stdout(Stdio::from(slave()))
         .stderr(Stdio::from(slave()));
-    let mut safix = command.spawn().unwrap();
-    let mut terminal = std::fs::File::from(master);
+    (command.spawn().unwrap(), std::fs::File::from(master))
+}
+
+/// What the terminal shows until `needle` appears in it.
+#[cfg(target_os = "linux")]
+fn read_until(terminal: &mut std::fs::File, needle: &str) -> String {
+    use std::io::Read as _;
+
     let mut seen = Vec::new();
     let mut byte = [0_u8; 1];
-    while !String::from_utf8_lossy(&seen).contains("ready") {
+    while !String::from_utf8_lossy(&seen).contains(needle) {
         assert_eq!(
             terminal.read(&mut byte).unwrap(),
             1,
-            "the terminal closed early"
+            "the terminal closed before showing {needle:?}: {:?}",
+            String::from_utf8_lossy(&seen)
         );
         seen.push(byte[0]);
     }
+    String::from_utf8(seen).unwrap()
+}
+
+/// A run at a terminal whose child counts interrupts, interrupted once from
+/// the keyboard.
+#[cfg(target_os = "linux")]
+fn interrupted_at_a_terminal(words: &[&str]) {
+    use std::io::Write as _;
+
+    let fixture = canaried();
+    let counted = fixture.scratch("interrupts");
+    let script = counting("INT", &counted);
+    let (mut safix, mut terminal) = at_a_terminal(&fixture, words, &script);
+    read_until(&mut terminal, "ready");
     std::thread::sleep(std::time::Duration::from_millis(300));
     terminal.write_all(b"\x03").unwrap();
     let status = safix.wait().unwrap();
@@ -702,6 +723,23 @@ fn a_foreground_interrupt_reaches_the_child_once() {
         "run did not exit with the child's status"
     );
     assert_eq!(std::fs::read_to_string(&counted).unwrap(), "INT\n");
+}
+
+// A forwarded second interrupt is not observable here: it arrives while the
+// terminal's is still pending and the kernel merges the two, so the drill for
+// `abort::forward` is `a_foreground_interrupt_is_not_forwarded` in the binary.
+#[test]
+#[cfg(target_os = "linux")]
+fn a_foreground_interrupt_reaches_the_child_once() {
+    interrupted_at_a_terminal(&["--only", "api_token"]);
+}
+
+/// Masking pipes the child's output and leaves its process group alone, so
+/// the terminal's interrupt still reaches it once, directly.
+#[test]
+#[cfg(target_os = "linux")]
+fn a_foreground_interrupt_reaches_a_masked_child_once() {
+    interrupted_at_a_terminal(&["--redact", "--only", "api_token"]);
 }
 
 /// What was not observed here, said out loud: the linux-only tests above are
@@ -714,4 +752,372 @@ fn the_process_table_and_session_claims_were_not_observed_on_this_platform() {
          forwarding tests start a session through the setsid program; this platform \
          has neither, so no canary scan and no forwarded interrupt was observed here."
     );
+}
+
+/// A repository holding the canary as `api_token`, `db_password` with
+/// `redact = false`, and a scope over both declared `redact = true`.
+fn masked() -> Fixture {
+    let fixture = declared(
+        "API_TOKEN = { held_by = \"alice\" }\n\
+         DB_PASSWORD = { held_by = \"alice\", redact = false }\n\
+         DATABASE_URL = { composed = \"postgres://app:${API_TOKEN}@db/app\" }\n\
+         \n\
+         [scopes.masked]\n\
+         secrets = [\"API_TOKEN\", \"DB_PASSWORD\"]\n\
+         redact = true",
+    );
+    run(&fixture, &["set", "alice", "api_token"], Some(CANARY)).expect_success("set");
+    run(
+        &fixture,
+        &["set", "alice", "db_password"],
+        Some("password-canary-2"),
+    )
+    .expect_success("set");
+    fixture
+}
+
+/// Each delivered value written to both streams.
+const BOTH_STREAMS: &str = "printf 'out:%s|%s\\n' \"$API_TOKEN\" \"${DB_PASSWORD-none}\"; \
+     printf 'err:%s\\n' \"$API_TOKEN\" >&2";
+
+// Drill: building the redactor from nothing (an empty `masked`) turns this
+// test red on the first assertion.
+#[test]
+fn redact_masks_a_value_on_both_streams_and_leaves_the_rest() {
+    let fixture = three();
+    let masked = shell(
+        &fixture,
+        &["--redact", "--only", "api_token"],
+        "printf 'out:%s|tail\\n' \"$API_TOKEN\"; printf 'err:%s\\n' \"$API_TOKEN\" >&2",
+        &[],
+    )
+    .expect_success("run --redact");
+    assert_eq!(stdout(&masked), "out:[REDACTED]|tail\n");
+    assert!(
+        masked.stderr.contains("err:[REDACTED]\n"),
+        "{}",
+        masked.stderr
+    );
+    masked.silent_about("token-canary-1");
+}
+
+#[test]
+fn a_value_across_the_readers_buffer_boundary_is_masked() {
+    let fixture = canaried();
+    let masked = shell(
+        &fixture,
+        &["--redact", "--only", "api_token"],
+        "head -c 8190 /dev/zero | tr '\\0' .; printf '%s!' \"$API_TOKEN\"",
+        &[],
+    )
+    .expect_success("run --redact");
+    let mut expected = ".".repeat(8190);
+    expected.push_str("[REDACTED]!");
+    assert_eq!(stdout(&masked), expected);
+}
+
+#[test]
+fn encoded_forms_of_a_value_are_masked() {
+    let fixture = canaried();
+    let masked = shell(
+        &fixture,
+        &["--redact", "--only", "api_token"],
+        "printf 'b64:'; printf '%s' \"$API_TOKEN\" | base64 -w0; echo; \
+         printf 'auth:'; printf 'user:%s' \"$API_TOKEN\" | base64 -w0; echo",
+        &[],
+    )
+    .expect_success("run --redact");
+    let shown = stdout(&masked);
+    for line in shown.lines() {
+        assert!(
+            line.contains("[REDACTED]"),
+            "{line} was not masked in {shown}"
+        );
+    }
+    assert_eq!(shown.lines().count(), 2, "{shown}");
+}
+
+#[test]
+fn a_scope_declared_redact_masks_without_the_flag_and_honours_redact_false() {
+    let fixture = masked();
+    let declared = shell(&fixture, &["--scope", "masked"], BOTH_STREAMS, &[])
+        .expect_success("run --scope masked");
+    assert_eq!(stdout(&declared), "out:[REDACTED]|password-canary-2\n");
+    assert!(
+        declared.stderr.contains("err:[REDACTED]\n"),
+        "{}",
+        declared.stderr
+    );
+
+    let forced = shell(
+        &fixture,
+        &["--redact", "--only", "db_password"],
+        BOTH_STREAMS,
+        &[],
+    )
+    .expect_success("redact = false outlives --redact");
+    assert_eq!(stdout(&forced), "out:|password-canary-2\n");
+
+    let off = shell(
+        &fixture,
+        &["--no-redact", "--scope", "masked"],
+        BOTH_STREAMS,
+        &[],
+    )
+    .expect_success("run --no-redact");
+    assert_eq!(stdout(&off), format!("out:{CANARY}|password-canary-2\n"));
+
+    let unmasked = shell(&fixture, &["--only", "api_token"], BOTH_STREAMS, &[])
+        .expect_success("an undeclared run masks nothing");
+    assert_eq!(stdout(&unmasked), format!("out:{CANARY}|none\n"));
+}
+
+#[test]
+fn a_value_a_delivered_one_is_composed_from_is_masked_on_its_own() {
+    let fixture = masked();
+    let masked = shell(
+        &fixture,
+        &["--redact", "--only", "database_url"],
+        "printf '%s\\n' \"$DATABASE_URL\"; u=\"${DATABASE_URL#postgres://app:}\"; \
+         printf 'alone:%s\\n' \"${u%@db/app}\"",
+        &[],
+    )
+    .expect_success("run --redact over a composed value");
+    assert_eq!(stdout(&masked), "[REDACTED]\nalone:[REDACTED]\n");
+}
+
+#[test]
+fn redact_and_no_redact_together_are_a_usage_error() {
+    let fixture = three();
+    let refused = refused(
+        &fixture,
+        &[
+            "run",
+            "--redact",
+            "--no-redact",
+            "--only",
+            "api_token",
+            "--",
+            "true",
+        ],
+    );
+    assert_eq!(refused.refusal_code(), "usage", "{}", refused.stderr);
+}
+
+#[test]
+fn a_masked_child_keeps_its_status() {
+    let fixture = canaried();
+    let exited = shell(
+        &fixture,
+        &["--redact", "--only", "api_token"],
+        "exit 7",
+        &[],
+    );
+    assert_eq!(exited.code, Some(7));
+    let killed = shell(
+        &fixture,
+        &["--redact", "--only", "api_token"],
+        "kill -KILL $$",
+        &[],
+    );
+    assert_eq!(killed.code, Some(137));
+}
+
+#[test]
+fn a_termination_reaches_a_masked_child_once() {
+    let fixture = canaried();
+    let counted = fixture.scratch("terminations");
+    let script = format!(
+        "trap 'echo TERM >> {out}; exit 3' TERM; echo ready; while :; do sleep 0.1; done",
+        out = counted.display()
+    );
+    let mut safix = started(&fixture, &["--redact", "--only", "api_token"], &script);
+    signal(safix.id(), "TERM");
+    let status = safix.wait().unwrap();
+    assert_eq!(
+        status.code(),
+        Some(3),
+        "run did not exit with the child's status"
+    );
+    assert_eq!(std::fs::read_to_string(&counted).unwrap(), "TERM\n");
+}
+
+// Drill: draining each stream to its end of file instead of to what it held at
+// the child's exit turns this test red with thirty ticks.
+#[test]
+fn a_descendant_holding_the_output_open_does_not_hold_the_run() {
+    let fixture = canaried();
+    let finished = shell(
+        &fixture,
+        &["--redact", "--only", "api_token"],
+        "(i=0; while [ $i -lt 30 ]; do sleep 2; echo tick || exit; i=$((i+1)); done) & \
+         echo done",
+        &[],
+    )
+    .expect_success("run --redact with a background descendant");
+    assert_eq!(stdout(&finished), "done\n");
+}
+
+// Drill: raising `LIMIT` to 2 MiB turns this test red on the
+// started marker.
+#[test]
+fn values_too_large_to_mask_are_refused_before_the_command_starts() {
+    let fixture = declared("BLOB = { held_by = \"alice\" }");
+    // Eighty kilobytes whose percent-encodings triple it and whose two base64
+    // alphabets differ: about 1.2 MiB of forms.
+    let blob = "?>".repeat(40_000);
+    run(&fixture, &["set", "alice", "blob"], Some(&blob)).expect_success("set");
+    let marker = fixture.scratch("started");
+    let refused = refused(
+        &fixture,
+        &[
+            "run",
+            "--redact",
+            "--only",
+            "blob",
+            "--",
+            "touch",
+            marker.to_str().unwrap(),
+        ],
+    )
+    .expect_refusal("too much to mask");
+    assert_eq!(refused.refusal_code(), "redaction_too_large");
+    assert!(refused.stderr.contains("blob"), "{}", refused.stderr);
+    assert!(!marker.exists(), "the command started");
+}
+
+/// The claim the documentation makes about interactive commands, observed: a
+/// masked command's standard output is a pipe even when safix's is a terminal,
+/// and its standard input stays the terminal.
+#[test]
+#[cfg(target_os = "linux")]
+fn a_masked_child_sees_a_pipe_where_safix_has_a_terminal() {
+    let fixture = canaried();
+    let script = "if [ -t 1 ]; then o=tty; else o=pipe; fi; \
+                  if [ -t 0 ]; then i=tty; else i=pipe; fi; echo \"stdout=$o stdin=$i\"";
+    for (words, expected) in [
+        (&["--only", "api_token"][..], "stdout=tty stdin=tty"),
+        (
+            &["--redact", "--only", "api_token"][..],
+            "stdout=pipe stdin=tty",
+        ),
+    ] {
+        let (mut safix, mut terminal) = at_a_terminal(&fixture, words, script);
+        read_until(&mut terminal, expected);
+        assert!(safix.wait().unwrap().success());
+    }
+}
+
+// Drill: prompting through `set --missing`'s whole flow, unfiltered, turns this
+// test red on `other_key`'s prompt.
+#[test]
+#[cfg(target_os = "linux")]
+fn set_missing_asks_for_the_selected_entries_without_a_value_then_starts() {
+    use std::io::Write as _;
+
+    let fixture = declared(
+        "API_TOKEN = { held_by = \"alice\" }\n\
+         DB_PASSWORD = { held_by = \"alice\" }\n\
+         OTHER_KEY = { held_by = \"alice\" }",
+    );
+    run(
+        &fixture,
+        &["set", "alice", "db_password"],
+        Some("password-canary-2"),
+    )
+    .expect_success("set");
+    let (mut safix, mut terminal) = at_a_terminal(
+        &fixture,
+        &[
+            "--set-missing",
+            "--only",
+            "api_token",
+            "--only",
+            "db_password",
+        ],
+        "printf 'got %s %s\\n' \"$API_TOKEN\" \"$DB_PASSWORD\"",
+    );
+    let asked = read_until(&mut terminal, "value: ");
+    assert!(asked.contains("api_token"), "{asked}");
+    assert!(!asked.contains("other_key"), "{asked}");
+    terminal.write_all(b"typed-token-9\n").unwrap();
+    read_until(&mut terminal, "again: ");
+    terminal.write_all(b"typed-token-9\n").unwrap();
+    let shown = read_until(&mut terminal, "got typed-token-9 password-canary-2");
+    assert!(!shown.contains("other_key"), "{shown}");
+    assert!(safix.wait().unwrap().success());
+    let log = fixture.git(&["log", "-1", "--format=%s"]);
+    assert_eq!(log.trim(), "chore(safix): set api_token for alice");
+}
+
+#[test]
+fn set_missing_without_a_terminal_is_refused_before_anything_is_read() {
+    let fixture = three();
+    let refused = refused(
+        &fixture,
+        &["run", "--set-missing", "--only", "api_token", "--", "true"],
+    )
+    .expect_refusal("no terminal");
+    assert_eq!(refused.refusal_code(), "missing_needs_terminal");
+}
+
+/// The contract `flake.safix.delivery` projects for one stored entry of
+/// alice's, with no project, as a flake without a declaration file has.
+fn flake_delivery_contract(redact: Option<bool>, redacted_scope: bool) -> serde_json::Value {
+    serde_json::json!({
+        "project": null,
+        "profiles": { "default": { "mail-password": {
+            "placement": "mail-password",
+            "holders": ["alice"],
+            "variable": "MAIL_SECRET",
+            "description": "Mail account password",
+            "required": true,
+            "presence": { "atLeastOne": [], "exactlyOne": [] },
+            "default": null,
+            "type": null,
+            "generate": null,
+            "asPath": false,
+            "redact": redact,
+            "composed": null,
+            "encoding": null,
+            "extract": null,
+        } } },
+        "scopes": { "mail": ["mail-password"] },
+        "redactedScopes": if redacted_scope { vec!["mail"] } else { Vec::new() },
+    })
+}
+
+/// A flake's delivery declarations reach `run`: the declared variable, an
+/// entry's `redact` either way, and a scope declared `redact`.
+// Drill: reading the flake's contract as empty (the stub's default) turns
+// this test red on the first run, where `MAIL_SECRET` is unset.
+#[test]
+fn a_flakes_delivery_declarations_reach_run() {
+    let mut fixture = Fixture::new();
+    fixture.make_sops_file(harness::ALICE_FILE, &["mail-password"]);
+    fixture
+        .set("alice", "mail-password", "nix-entry-canary-5")
+        .expect_success("set");
+    let script = "printf '%s\\n' \"$MAIL_SECRET\"";
+    let stdout = |output: &Run| String::from_utf8_lossy(&output.stdout).into_owned();
+
+    fixture.declare_contract(&flake_delivery_contract(Some(true), false));
+    let masked = fixture
+        .run(&["run", "--only", "mail-password", "--", "sh", "-c", script])
+        .expect_success("an entry declared redact");
+    assert_eq!(stdout(&masked), "[REDACTED]\n");
+
+    fixture.declare_contract(&flake_delivery_contract(Some(false), true));
+    let shown = fixture
+        .run(&[
+            "run", "--redact", "--scope", "mail", "--", "sh", "-c", script,
+        ])
+        .expect_success("an entry declared visible");
+    assert_eq!(stdout(&shown), "nix-entry-canary-5\n");
+
+    fixture.declare_contract(&flake_delivery_contract(None, true));
+    let scoped = fixture
+        .run(&["run", "--scope", "mail", "--", "sh", "-c", script])
+        .expect_success("a scope declared redact");
+    assert_eq!(stdout(&scoped), "[REDACTED]\n");
 }

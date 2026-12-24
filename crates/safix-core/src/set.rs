@@ -310,8 +310,28 @@ pub fn run_missing(
     prompt: &mut dyn Prompt,
     user: &str,
 ) -> Result<i32> {
+    run_missing_among(workspace, progress, prompt, user, None)
+}
+
+/// [`run_missing`] for the entries `among` names alone, or for every missing
+/// entry when it is `None`; an entry `among` names that holds a value or has
+/// a generator is not asked for.
+///
+/// # Errors
+///
+/// Every refusal of [`run`].
+pub fn run_missing_among(
+    workspace: &Workspace,
+    progress: &dyn Progress,
+    prompt: &mut dyn Prompt,
+    user: &str,
+    among: Option<&[String]>,
+) -> Result<i32> {
     workspace.refuse_unwalkable_storage()?;
-    let wanted = missing_entries(workspace, user)?;
+    let mut wanted = missing_entries(workspace, user)?;
+    if let Some(among) = among {
+        wanted.retain(|(entry, _)| among.contains(entry));
+    }
     let mut files = Vec::new();
     for (_, placement) in &wanted {
         files.push(workspace.resolve(user, placement)?.file.clone());

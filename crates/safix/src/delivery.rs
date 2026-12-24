@@ -11,16 +11,19 @@ use std::process::ExitCode;
 
 use safix_core::Error;
 use safix_core::access::{self, Access, Mode, Supplied};
-use safix_core::deliver::{self, Child, Files, Selection, format::Format};
+use safix_core::deliver::redact::{self, Redactor};
+use safix_core::deliver::{self, Child, Files, Masking, Selection, format::Format};
 use safix_core::scratch;
+use safix_core::set;
 
 use crate::grammar;
 use crate::reporter::{self, Refusal};
+use crate::stream;
 
 /// What the selection flags and the user slot said.
-struct Chosen {
-    selection: Option<Selection>,
-    user: Option<String>,
+pub(crate) struct Chosen {
+    pub(crate) selection: Option<Selection>,
+    pub(crate) user: Option<String>,
 }
 
 impl Chosen {
@@ -35,7 +38,7 @@ impl Chosen {
     }
 
     /// The selection, refused when none was given.
-    fn selection(&mut self, verb: &'static str) -> Result<Selection, Refusal> {
+    pub(crate) fn selection(&mut self, verb: &'static str) -> Result<Selection, Refusal> {
         self.selection
             .take()
             .ok_or_else(|| Error::SelectionRequired { verb }.into())
@@ -43,14 +46,17 @@ impl Chosen {
 }
 
 /// The value after a valued flag.
-fn value_of<'a>(rest: &mut &'a [String], form: &'static str) -> Result<&'a String, Refusal> {
+pub(crate) fn value_of<'a>(
+    rest: &mut &'a [String],
+    form: &'static str,
+) -> Result<&'a String, Refusal> {
     let (value, tail) = rest.split_first().ok_or(Refusal::Usage { form })?;
     *rest = tail;
     Ok(value)
 }
 
 /// Read one selection flag at the head of `rest`, if one is there.
-fn selection_flag(
+pub(crate) fn selection_flag(
     word: &str,
     rest: &mut &[String],
     chosen: &mut Chosen,
@@ -71,7 +77,7 @@ fn selection_flag(
 }
 
 /// Settle the reason and record the access, before anything is decrypted.
-fn record(
+pub(crate) fn record(
     workspace: &safix_core::Workspace,
     verb: access::Verb,
     reason: Option<String>,
@@ -103,6 +109,8 @@ pub(crate) fn run_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     let mut reason: Option<String> = None;
     let mut inherit_identity = false;
     let mut allow_disk_staging = false;
+    let mut masking: Option<Masking> = None;
+    let mut set_missing = false;
     let mut rest = arguments;
     let command = loop {
         let Some((first, tail)) = rest.split_first() else {
@@ -117,6 +125,9 @@ pub(crate) fn run_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
             word if selection_flag(word, &mut rest, &mut chosen, FORM)? => {}
             word if word == grammar::INHERIT_IDENTITY.spelling => inherit_identity = true,
             word if word == grammar::ALLOW_DISK_STAGING.spelling => allow_disk_staging = true,
+            word if word == grammar::SET_MISSING.spelling => set_missing = true,
+            word if word == grammar::REDACT.spelling => ask(&mut masking, Masking::Every)?,
+            word if word == grammar::NO_REDACT.spelling => ask(&mut masking, Masking::Off)?,
             flag if flag.starts_with('-') => return Err(Refusal::Usage { form: FORM }),
             user if chosen.user.is_none() => chosen.user = Some(user.to_owned()),
             _ => return Err(Refusal::Usage { form: FORM }),
@@ -126,13 +137,24 @@ pub(crate) fn run_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
         return Err(Refusal::Usage { form: FORM });
     };
     let selection = chosen.selection("run")?;
+    if set_missing && !stream::stdin_is_a_terminal() {
+        return Err(Error::MissingNeedsTerminal.into());
+    }
+    // As `set --missing` does: what is typed before a prompt appears is not
+    // echoed. Released before the command starts, which keeps the terminal.
+    let held = set_missing.then(crate::hold_terminal).flatten();
 
     let workspace = crate::workspace()?;
     let user = match chosen.user {
         Some(user) => user,
         None => workspace.default_user()?,
     };
-    let plan = deliver::plan(&workspace, &user, &selection)?;
+    let mut plan = match planned(&workspace, &user, &selection, set_missing)? {
+        Ok(plan) => plan,
+        Err(status) => return Ok(crate::abort::exit_code(status)),
+    };
+    drop(held);
+    plan.mask(masking.unwrap_or(Masking::Declared));
     record(
         &workspace,
         access::Verb::Run,
@@ -141,14 +163,18 @@ pub(crate) fn run_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
         &plan,
         Some(program),
     )?;
-    let delivery = plan.decrypt(Files::staged(allow_disk_staging))?;
+    let mut delivery = plan.decrypt(Files::staged(allow_disk_staging))?;
+    let redactor = matcher(&mut delivery)?;
     let program_arguments: Vec<OsString> = program_arguments.iter().map(OsString::from).collect();
-    let child = Child::new(
+    let mut child = Child::new(
         OsString::from(program).as_os_str(),
         &program_arguments,
         &delivery,
         inherit_identity,
     );
+    if redactor.is_some() {
+        child.pipe_output();
+    }
     // Announced before the spawn, because the child runs before the spawn
     // returns it, and a signal caught in between is the child's.
     let starting = scratch::delivering();
@@ -157,7 +183,7 @@ pub(crate) fn run_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
         Ok(spawned) => starting.started(spawned.id()),
         Err(_) => drop(starting),
     }
-    let mut spawned = match spawned {
+    let spawned = match spawned {
         Ok(spawned) => spawned,
         Err(error @ Error::CommandUnavailable { status, .. }) => {
             reporter::report(&error.into());
@@ -165,14 +191,83 @@ pub(crate) fn run_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
         }
         Err(error) => return Err(error.into()),
     };
-    let waited = spawned.wait();
-    scratch::delivery_done();
+    let waited = waited(redactor.as_ref(), spawned);
+    drop(redactor);
     drop(delivery);
     let status = waited.map_err(|cause| Error::FileUnreadable {
         path: program.clone(),
         cause,
     })?;
     Ok(crate::abort::exit_code(deliver::exit_status(status)))
+}
+
+/// Take `asked` as the run's masking; `--redact` with `--no-redact` is a
+/// usage error.
+fn ask(masking: &mut Option<Masking>, asked: Masking) -> Result<(), Refusal> {
+    if masking.is_some_and(|already| already != asked) {
+        return Err(Refusal::Usage {
+            form: grammar::RUN.form,
+        });
+    }
+    *masking = Some(asked);
+    Ok(())
+}
+
+/// The matcher over the values `delivery` masks, which it then drops, or
+/// `None` when there is nothing to mask.
+fn matcher(delivery: &mut deliver::Delivery) -> Result<Option<Redactor>, Refusal> {
+    let redactor = Redactor::new(
+        delivery
+            .masked
+            .iter()
+            .map(|(entry, value)| (entry.as_str(), value)),
+    )?;
+    delivery.masked.clear();
+    Ok((!redactor.is_empty()).then_some(redactor))
+}
+
+/// Wait for the started command, copying its output through `redactor` when
+/// there is one, and announce the end of the delivery.
+fn waited(
+    redactor: Option<&Redactor>,
+    mut spawned: std::process::Child,
+) -> std::io::Result<std::process::ExitStatus> {
+    if let Some(redactor) = redactor {
+        redact::wait(redactor, spawned)
+    } else {
+        let waited = spawned.wait();
+        scratch::delivery_done();
+        waited
+    }
+}
+
+/// `run`'s plan, after asking for the selected values it is missing when
+/// `set_missing` says to; `Err` holds the status of a set that failed.
+fn planned<'w>(
+    workspace: &'w safix_core::Workspace,
+    user: &str,
+    selection: &Selection,
+    set_missing: bool,
+) -> Result<Result<deliver::Plan<'w>, i32>, Refusal> {
+    match deliver::plan(workspace, user, selection) {
+        Err(Error::ValueMissing {
+            to_set,
+            to_generate,
+        }) if set_missing && to_generate.is_empty() => {
+            let status = set::run_missing_among(
+                workspace,
+                &crate::Terminal,
+                &mut crate::prompt::Prompted,
+                user,
+                Some(&to_set),
+            )?;
+            if status != 0 {
+                return Ok(Err(status));
+            }
+            Ok(Ok(deliver::plan(workspace, user, selection)?))
+        }
+        planned => Ok(Ok(planned?)),
+    }
 }
 
 /// Print the selected entries in one format.

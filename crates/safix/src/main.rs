@@ -45,6 +45,7 @@
 mod abort;
 mod access_log;
 mod complete;
+mod credential;
 mod delivery;
 mod grammar;
 mod json;
@@ -96,7 +97,13 @@ fn main() -> ExitCode {
         return ExitCode::from(status);
     }
     abort::catch_signals();
-    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    let mut arguments: Vec<String> = std::env::args().skip(1).collect();
+    if arguments == [credential::CARGO_PLUGIN] {
+        return credential::cargo_plugin();
+    }
+    if invoked_as(credential::TERRAFORM_HELPER) {
+        arguments.splice(0..0, ["credential".to_owned(), "terraform".to_owned()]);
+    }
     match run(&arguments) {
         Ok(code) => code,
         Err(refusal) => {
@@ -117,6 +124,14 @@ fn main() -> ExitCode {
             ExitCode::from(1)
         }
     }
+}
+
+/// Whether this executable was started under `name`, as a link of that name.
+fn invoked_as(name: &str) -> bool {
+    std::env::args_os()
+        .next()
+        .map(std::path::PathBuf::from)
+        .is_some_and(|invoked| invoked.file_name() == Some(std::ffi::OsStr::new(name)))
 }
 
 /// The internal `__card-session` entry point, before anything else runs.
@@ -208,6 +223,11 @@ const VERBS: &[Verb] = &[
         grammar: &grammar::ENV,
         help: usage::ENV,
         run: delivery::env_command,
+    },
+    Verb {
+        grammar: &grammar::CREDENTIAL,
+        help: usage::CREDENTIAL,
+        run: credential::command,
     },
     Verb {
         grammar: &grammar::LIST,
@@ -455,6 +475,16 @@ fn parse_globals(arguments: &[String]) -> Result<(Nix, Option<String>, &[String]
             _ => return Ok((nix, profile, rest)),
         }
     }
+}
+
+/// Read the leading global options of `arguments` as [`run`] does, for a
+/// command line that arrives other than in the argument vector, and return the
+/// words after them.
+fn apply_globals(arguments: &[String]) -> Result<&[String], Refusal> {
+    let (nix, profile, rest) = parse_globals(arguments)?;
+    let _ = NIX.set(nix);
+    let _ = PROFILE.set(profile);
+    Ok(rest)
 }
 
 /// The nix driver [`parse_globals`] built in [`run`], read by every

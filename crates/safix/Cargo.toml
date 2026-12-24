@@ -121,6 +121,9 @@ path = "tests/support/projection-dump.rs"
 [dependencies]
 safix-core.workspace = true
 thiserror.workspace = true
+# The buffers a credential command assembles a protocol answer in, which hold
+# the credential. Already in the locked graph through `safix-core`.
+zeroize.workspace = true
 # `fancy` is the graphical renderer. It is the reason this dependency is
 # confined to the command: the library's refusals are data, and an embedder
 # takes none of this.

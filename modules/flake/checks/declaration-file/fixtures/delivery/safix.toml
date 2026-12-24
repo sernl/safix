@@ -1,0 +1,28 @@
+[project]
+name = "web"
+revision = "1.0"
+
+[users.alice]
+recipient = "age1fixturedeclaaa0000000000000000000000000000000000000000000000"
+
+[users.bob]
+recipient = "age1fixturedeclbbb0000000000000000000000000000000000000000000000"
+
+[profiles.default]
+db-password = { held_by = "alice", description = "Database password", as_path = true, redact = true }
+db-host = { held_by = "alice", description = "Database host", required = false }
+database-url = { description = "Connection string", composed = "postgres://app:${DB_PASSWORD}@${DB_HOST}/app" }
+github-token = { held_by = "alice", required = { at_least_one = "forge" } }
+gitlab-token = { held_by = "alice", shared_with = ["bob"], required = { at_least_one = "forge" } }
+signing-key = { carried_by = ["alice", "bob"], encoding = "base64" }
+service-config = { held_by = "bob", description = "Service configuration" }
+port = { from = "service-config", extract = { format = "json", pointer = "/server/port" }, redact = false }
+own-field = { held_by = "alice", extract = { format = "ini", pointer = "/section/key" } }
+api-key = { held_by = "bob", variable = "SERVICE_API_KEY" }
+
+[scopes.database]
+secrets = ["db-password", "db-host", "database-url"]
+redact = true
+
+[scopes.forge]
+secrets = ["github-token", "gitlab-token"]

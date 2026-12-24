@@ -2735,6 +2735,61 @@ pub enum Error {
         /// The mapping whose pull safix refused.
         pulled_by: String,
     },
+
+    /// The values `run` was asked to mask, with their encoded forms, are more
+    /// than the masking automaton holds.
+    #[error(
+        "the values to mask in the command's output, with their encoded forms, hold more \
+        than {limit} bytes together; nothing was started.\n\n\
+        Largest:{}\n\n\
+        Declare these redact = false, leave them out of the selection, or run without \
+        --redact.",
+        prose::bulleted(.entries)
+    )]
+    RedactionTooLarge {
+        /// The entries whose forms are largest, until what remains fits.
+        entries: Vec<String>,
+        /// The limit, in bytes.
+        limit: usize,
+    },
+
+    /// A credential command's selection delivers none of the variables its
+    /// protocol requires.
+    #[error(
+        "safix credential {protocol} answers with the entries the selection delivers as{}\n\n\
+        and the selection delivers none of them. Declare the entry under that variable, \
+        with `variable = \"…\"` if its key spells another, and select it.",
+        prose::bulleted(.variables)
+    )]
+    CredentialVariableMissing {
+        /// `aws`, `cargo` or `terraform`.
+        protocol: &'static str,
+        /// The variables it reads.
+        variables: Vec<String>,
+    },
+
+    /// A credential command's standard output is a terminal.
+    #[error(
+        "safix credential {protocol} answers its tool on standard output, and standard \
+        output is a terminal; nothing was decrypted.\n\n\
+        Configure the tool to run it, or use safix get or safix view to read a value."
+    )]
+    CredentialToTerminal {
+        /// `aws`, `cargo` or `terraform`.
+        protocol: &'static str,
+    },
+
+    /// A tool asked a credential command to store or remove a credential.
+    #[error(
+        "{protocol} asked safix to {operation} a credential, and safix stores a value only \
+        through safix set and removes none on a tool's request; nothing was written."
+    )]
+    CredentialWriteRefused {
+        /// `terraform`.
+        protocol: &'static str,
+        /// `store` or `forget`.
+        operation: &'static str,
+    },
 }
 
 /// The result type this crate returns.
