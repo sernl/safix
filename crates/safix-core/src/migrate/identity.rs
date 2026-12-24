@@ -45,8 +45,9 @@ impl Readers {
     /// cannot open the file: no terminal to ask on, or a wrong passphrase.
     pub(super) fn unlock(source: &Identities, target: &Identities) -> Result<Self> {
         let mut staging = None;
-        let source = unlocked(source, &mut staging, "source")?;
-        let target = unlocked(target, &mut staging, "target")?;
+        let mut opened = Vec::new();
+        let source = unlocked(source, &mut staging, &mut opened, "source")?;
+        let target = unlocked(target, &mut staging, &mut opened, "target")?;
         Ok(Self {
             source,
             target,
@@ -63,15 +64,22 @@ pub(crate) fn passphrase_protected(path: &Path) -> Result<bool> {
         .is_ok_and(|stanzas| stanzas.iter().any(|stanza| stanza.kind == "scrypt")))
 }
 
+/// `opened` pairs each file already unlocked in this run with its staged copy,
+/// so that a file both sides name is asked for once.
 fn unlocked(
     identities: &Identities,
     staging: &mut Option<Staging>,
+    opened: &mut Vec<(PathBuf, PathBuf)>,
     side: &'static str,
 ) -> Result<Identities> {
     let mut identities = identities.clone();
     let Some(path) = identities.age_key_file.clone() else {
         return Ok(identities);
     };
+    if let Some((_, staged)) = opened.iter().find(|(original, _)| *original == path) {
+        identities.age_key_file = Some(staged.clone());
+        return Ok(identities);
+    }
     if !passphrase_protected(&path)? {
         return Ok(identities);
     }
@@ -81,6 +89,7 @@ fn unlocked(
     };
     let plain = decrypt_identity(&path)?;
     let staged = staging.write(Path::new(&format!("{side}-identity.txt")), &plain)?;
+    opened.push((path, staged.clone()));
     identities.age_key_file = Some(staged);
     Ok(identities)
 }
