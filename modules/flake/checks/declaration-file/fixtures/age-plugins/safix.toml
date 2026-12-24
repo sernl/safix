@@ -1,0 +1,30 @@
+[project]
+name = "fixture"
+revision = "1.0"
+
+[age_plugins.tpm]
+interactive = false
+generate = ["--generate", "--tpm-recipient"]
+
+[age_plugins.fido2-hmac]
+generate = ["-g"]
+
+[age_plugins.se]
+
+[users.alice]
+recipient = "age1tpm1qfwezc79w9y7mjthlupt36mq9spa0f6rpg7ec46p2mjw4dj23v4wv2q9q83"
+
+[users.alice.recovery_recipients.fido2-hmac-qqpszqgy]
+key = "age1fido2-hmac1qqpszqgyqcszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqhx9ar"
+
+[users.alice.recovery_recipients.tagged]
+key = "age1tag1qwe0kafsjrar4txm6heqnhpfuggzr0gvznz7fvygxrlq90u5mq2pysxtw6h"
+
+[users.bob]
+recipient = "age1fixturedeclbbb0000000000000000000000000000000000000000000000"
+
+[users.bob.recovery_recipients.card]
+key = "age1yubikey1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq"
+
+[profiles.default]
+SHARED = { held_by = "alice", shared_with = ["bob"] }

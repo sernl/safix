@@ -1,0 +1,12 @@
+[project]
+name = "fixture"
+revision = "1.0"
+
+[age_plugins.yubikey]
+interactive = false
+
+[users.alice]
+recipient = "age1fixturedeclaaa0000000000000000000000000000000000000000000000"
+
+[profiles.default]
+X = {}

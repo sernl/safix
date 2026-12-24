@@ -871,7 +871,7 @@ fn trimmed(complaint: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Program, destination_is_safe, offered_key};
+    use super::{Declared, Error, HostKeyType, Program, destination_is_safe, offered_key};
 
     /// The positive enumeration: every external tool this module may
     /// spawn, and a live check that [`Program::command`] is the only place

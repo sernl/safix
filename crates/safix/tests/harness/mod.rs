@@ -1177,6 +1177,15 @@ impl Fixture {
         std::fs::write(self.work.join("enroll-hook.json"), hook.to_string()).unwrap();
     }
 
+    /// Declare age plugins, as `flake.safix.lib.agePlugins` publishes them:
+    /// the declared set with the card plugin beside it. Never called, the
+    /// attribute is absent and the card plugin alone is declared.
+    pub fn set_age_plugins(&self, plugins: &Value) {
+        let mut published = plugins.clone();
+        published["yubikey"] = json!({ "interactive": true, "generate": null });
+        write_json(&self.work.join("age-plugins.json"), &published);
+    }
+
     /// Name the flake the mappings' clan side lives in.
     ///
     /// Every mapping declares one `clanFlake`, and a stubbed clan does not read
@@ -3108,6 +3117,10 @@ impl Fixture {
             .env(
                 "SAFIX_FIXTURE_ENROLL_HOOK",
                 self.work.join("enroll-hook.json"),
+            )
+            .env(
+                "SAFIX_FIXTURE_AGE_PLUGINS",
+                self.work.join("age-plugins.json"),
             )
             .env(
                 "SAFIX_FIXTURE_SUBJECTS",

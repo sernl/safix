@@ -108,17 +108,7 @@ pub(super) fn run(
     scope.announce(progress);
     let before = recipients_before(workspace, options.trust_declared_recipients)?;
 
-    let obtained = obtain(name, &plugin, request)?;
-    match recipient::refuse(&obtained.recipient, &plugins, Role::Recovery)? {
-        Kind::Plugin(found) if found == name => {}
-        Kind::Tagged { .. } | Kind::X25519 | Kind::Hybrid => {}
-        _ => {
-            return Err(Error::PluginIdentityUnreadable {
-                plugin: name.to_owned(),
-                origin: origin(name, &plugin, request),
-            });
-        }
-    }
+    let obtained = checked_identity(name, &plugin, &plugins, request)?;
     let anchor = match &request.anchor {
         Some(anchor) => anchor.clone(),
         None => default_anchor(name, &obtained.recipient),
@@ -160,41 +150,117 @@ pub(super) fn run(
     }
     let staging = staging::Staging::establish(options.allow_disk_staging)?;
 
+    append_block(progress, name, user, &anchor, &obtained)?;
+    wire(&mut ceremony, name, &relative, &anchor, &obtained.recipient)?;
+    ceremony.workspace = reload(&ceremony.workspace);
+    ceremony.register_with_clan(&obtained.recipient)?;
+    ceremony.run_hook(&obtained.recipient)?;
+    prove(&ceremony, &staging, name, &anchor, &obtained)
+}
+
+/// The identity the request names, refused unless this plugin decrypts for its
+/// recipient as safix will write files to it.
+fn checked_identity(
+    name: &str,
+    plugin: &Plugin,
+    plugins: &recipient::Plugins,
+    request: &Request,
+) -> Result<Obtained> {
+    let obtained = obtain(name, plugin, request)?;
+    match recipient::refuse(&obtained.recipient, plugins, Role::Recovery)? {
+        Kind::Plugin(found) if found == name => {}
+        Kind::X25519 | Kind::Hybrid => {}
+        Kind::Tagged { .. } => refuse_tag_without_v2(name)?,
+        _ => {
+            return Err(Error::PluginIdentityUnreadable {
+                plugin: name.to_owned(),
+                origin: origin(name, plugin, request),
+            });
+        }
+    }
+    Ok(obtained)
+}
+
+/// Refuse enrolling a tagged recipient for a plugin that cannot open the
+/// `p256tagv2` stanzas every tagged write safix permits produces.
+///
+/// safix writes a tagged recipient only with an age of 1.4.0 or later, or a
+/// sops that parses tagged recipients itself, and both write `p256tagv2`. A
+/// plugin release that reads only the earlier `p256tag` form would be enrolled
+/// as a recovery key that opens nothing, which its proof would find only after
+/// the declaration, the re-wrap and the commit.
+fn refuse_tag_without_v2(name: &str) -> Result<()> {
+    let needed = recipient::tag_v2_plugin_release(name);
+    let report = Command::new(format!("age-plugin-{name}"))
+        .arg("--version")
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
+        .unwrap_or_default();
+    let found = recipient::reported_version(&report);
+    match (needed, found) {
+        (Some(needed), Some(found)) if found >= needed => Ok(()),
+        _ => Err(Error::TagRecipientPluginUnsupported {
+            plugin: name.to_owned(),
+            found: found.map(recipient::format_version).unwrap_or_default(),
+            needed: needed.map(recipient::format_version),
+        }),
+    }
+}
+
+/// The identity block onto the end of the identity file, once.
+fn append_block(
+    progress: &dyn Progress,
+    name: &str,
+    user: &str,
+    anchor: &str,
+    obtained: &Obtained,
+) -> Result<()> {
+    if read_identity_file()?
+        .lines()
+        .any(|line| line.trim() == obtained.stub)
+    {
+        note(
+            progress,
+            "the key's identity line is already in your identity file; nothing was appended.",
+        );
+        return Ok(());
+    }
     let block = format!(
         "# safix: age-plugin-{name} identity for {user}, recovery anchor {anchor}\n\
         # Recipient: {}\n\
         {}\n",
         obtained.recipient, obtained.stub
     );
-    if read_identity_file()?.lines().any(|line| line.trim() == obtained.stub) {
-        note(
-            progress,
-            "the key's identity line is already in your identity file; nothing was appended.",
-        );
-    } else {
-        let keyfile = keygen::identity_file();
-        keygen::prepare_identity_file(&keyfile, progress)?;
-        keygen::append_to_identity_file(&keyfile, &block)?;
-        log(
-            progress,
-            &format!(
-                "safix: appended the age-plugin-{name} identity to {}. It holds no private key: \
-                the key stays in the device.",
-                keyfile.display()
-            ),
-        );
-    }
+    let keyfile = keygen::identity_file();
+    keygen::prepare_identity_file(&keyfile, progress)?;
+    keygen::append_to_identity_file(&keyfile, &block)?;
+    log(
+        progress,
+        &format!(
+            "safix: appended the age-plugin-{name} identity to {}. It holds no private key: \
+            the key stays in the device.",
+            keyfile.display()
+        ),
+    );
+    Ok(())
+}
 
-    wire(&mut ceremony, name, &relative, &anchor, &obtained.recipient)?;
-    ceremony.workspace = reload(&ceremony.workspace);
-    ceremony.register_with_clan(&obtained.recipient)?;
-    ceremony.run_hook(&obtained.recipient)?;
-
-    let file = proof::file_to_prove_with(&ceremony.workspace, user)?;
+/// Open a file the person's audience governs with the key's identity line
+/// alone, and report.
+fn prove(
+    ceremony: &Ceremony<'_>,
+    staging: &staging::Staging,
+    name: &str,
+    anchor: &str,
+    obtained: &Obtained,
+) -> Result<Run> {
+    let file = proof::file_to_prove_with(&ceremony.workspace, ceremony.user)?;
     let directory = staging.directory(Path::new("proof"))?;
     let source = proof::write_isolated_source(&directory, &obtained.stub)?;
     log(
-        progress,
+        ceremony.progress,
         &format!(
             "safix: proving the key opens {file} with no other identity reachable. Answer \
             the plugin if it asks."
@@ -205,10 +271,10 @@ pub(super) fn run(
         .workspace
         .vault_absolute(&file)
         .map_or_else(|_| file.clone(), |path| path.display().to_string());
-    progress.write(&epilogue(
-        user,
+    ceremony.progress.write(&epilogue(
+        ceremony.user,
         name,
-        &anchor,
+        anchor,
         &obtained.recipient,
         &outcome,
         &obtained.stub,
@@ -370,7 +436,10 @@ fn recipient_line(name: &str, text: &str) -> Option<String> {
             let lower = line.to_ascii_lowercase();
             lower.contains("public key") || lower.contains("recipient")
         })
-        .filter_map(|line| line.split_whitespace().find(|word| word.starts_with("age1")))
+        .filter_map(|line| {
+            line.split_whitespace()
+                .find(|word| word.starts_with("age1"))
+        })
         .collect();
     named
         .iter()

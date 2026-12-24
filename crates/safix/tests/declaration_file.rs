@@ -570,6 +570,7 @@ fn levels() -> Vec<Level> {
     let users = format!("{PROJECT}[users.alice]\n");
     let recovery = format!("{PROJECT}[users.alice.recovery_recipients.paper]\nkey = \"k\"\n");
     let storage = format!("{PROJECT}[storage]\n");
+    let plugin = format!("{PROJECT}[age_plugins.tpm]\n");
     let rotation = format!("{PROJECT}[rotation.weekly]\nevery = \"1w\"\n");
     let scope = format!("{PROJECT}[scopes.db]\nsecrets = [\"TOKEN\"]\n");
     let defaults = format!("{PROJECT}[profiles.default.defaults]\n");
@@ -581,6 +582,7 @@ fn levels() -> Vec<Level> {
             read: vec![
                 ("project", PROJECT.to_owned()),
                 ("users", users.clone()),
+                ("age_plugins", plugin.clone()),
                 ("storage", storage.clone()),
                 ("rotation", rotation.clone()),
                 ("profiles", format!("{PROJECT}[profiles.default]\n")),
@@ -683,6 +685,19 @@ fn levels() -> Vec<Level> {
             read: vec![("every", rotation.clone())],
             refused: Vec::new(),
             unknown: format!("{rotation}nonesuch = \"x\"\n"),
+        },
+        Level {
+            name: "age-plugin",
+            properties: "/$defs/agePlugin/properties",
+            read: each(
+                &plugin,
+                &[
+                    ("interactive", "interactive = false"),
+                    ("generate", "generate = [\"--generate\"]"),
+                ],
+            ),
+            refused: Vec::new(),
+            unknown: format!("{plugin}nonesuch = \"x\"\n"),
         },
         Level {
             name: "scope",

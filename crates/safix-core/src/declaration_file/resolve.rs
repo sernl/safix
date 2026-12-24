@@ -460,11 +460,12 @@ fn recipient_violations(refuse: &Refuse<'_>, registry: &Registry) -> Result<()> 
     }
     // recipientKindErrors
     for (user, person) in &registry.users {
-        let recipients = person
-            .recipient
-            .iter()
-            .map(|key| (key, true))
-            .chain(person.recovery.values().map(|recovery| (&recovery.key, false)));
+        let recipients = person.recipient.iter().map(|key| (key, true)).chain(
+            person
+                .recovery
+                .values()
+                .map(|recovery| (&recovery.key, false)),
+        );
         for (key, primary) in recipients {
             match crate::recipient::declaration_rule(key, &registry.age_plugins, primary) {
                 Some(crate::recipient::DeclarationRule::Undeclared(plugin)) => {

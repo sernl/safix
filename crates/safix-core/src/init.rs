@@ -100,7 +100,10 @@ pub fn run(progress: &dyn Progress, confirm: &mut dyn Confirm, request: &Request
 
     let existing = match &request.recipient {
         Some(recipient) => {
-            crate::adduser::refuse_bad_recipient(recipient, &crate::recipient::Plugins::built_in())?;
+            crate::adduser::refuse_bad_recipient(
+                recipient,
+                &crate::recipient::Plugins::built_in(),
+            )?;
             Some(recipient.clone())
         }
         None => crate::keygen::existing_recipient(),

@@ -1710,7 +1710,11 @@ pub(super) fn storage_path_unwalkable(
 }
 
 /// A plugin recipient whose plugin is not declared.
-pub(super) fn recipient_kind_undeclared(recipient: &str, plugin: &str, declared: &[String]) -> String {
+pub(super) fn recipient_kind_undeclared(
+    recipient: &str,
+    plugin: &str,
+    declared: &[String],
+) -> String {
     let shown: String = recipient.chars().take(28).collect();
     format!(
         "{shown}... is a recipient of the age plugin {plugin}, which the declarations do\n\
@@ -1818,5 +1822,34 @@ pub(super) fn plugin_identity_unreadable(plugin: &str, source: &str) -> String {
         age1tag1, age1tagpq1, X25519 or hybrid recipient on a comment line, or more\n\
         than one identity line for the plugin. Nothing was appended, declared or\n\
         re-wrapped."
+    )
+}
+
+/// A tagged recipient for a plugin release that cannot open `p256tagv2`.
+pub(super) fn tag_recipient_plugin_unsupported(
+    plugin: &str,
+    found: &str,
+    needed: Option<&str>,
+) -> String {
+    let found = if found.is_empty() {
+        "reports no version".to_owned()
+    } else {
+        format!("is {found}")
+    };
+    let needed = needed.map_or_else(
+        || format!("No release of age-plugin-{plugin} is known to read it yet."),
+        |needed| format!("age-plugin-{plugin} reads it from {needed}; install that release."),
+    );
+    format!(
+        "age-plugin-{plugin} on PATH {found}, and it cannot open the files this tagged\n\
+        recipient would be wrapped into. Nothing was appended, declared or re-wrapped.\n\
+        \n\
+        safix writes a tagged recipient only in the p256tagv2 stanza form (age 1.4.0 or\n\
+        later, or a sops that parses tagged recipients itself), because the earlier\n\
+        p256tag form lets anyone holding the files tell which were written to the same\n\
+        key. {needed}\n\
+        \n\
+        Enroll the plugin's own recipient type instead, when it has one (age-plugin-tpm\n\
+        --generate --tpm-recipient gives age1tpm1)."
     )
 }

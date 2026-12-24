@@ -446,8 +446,11 @@ mod tests {
     fn an_ssh_public_key_accepts_a_comment_but_not_control_or_recipient_delimiters() {
         let ed25519 = crate::key_fixtures::ED25519_PUB.trim_end();
         assert!(
-            refuse_bad_recipient(&format!("{ed25519} alice@workstation"), &Plugins::built_in())
-                .is_ok()
+            refuse_bad_recipient(
+                &format!("{ed25519} alice@workstation"),
+                &Plugins::built_in()
+            )
+            .is_ok()
         );
         for invalid in [
             format!("{ed25519}\npgp:0123"),
@@ -482,6 +485,16 @@ mod tests {
         }
     }
 
+    /// The recipient with its last character, which is checksum, changed to
+    /// another bech32 character.
+    fn corrupt_checksum(recipient: &str) -> String {
+        let mut characters: Vec<char> = recipient.chars().collect();
+        if let Some(last) = characters.last_mut() {
+            *last = if *last == 'q' { 'p' } else { 'q' };
+        }
+        characters.into_iter().collect()
+    }
+
     #[test]
     fn a_recipient_of_the_wrong_length_the_wrong_checksum_or_the_wrong_prefix_is_refused() {
         let recipient = x25519();
@@ -491,7 +504,7 @@ mod tests {
             recipient[..40].to_owned(),
             format!("{recipient}q"),
             encoded("age", 31),
-            recipient.replacen('8', "9", 1),
+            corrupt_checksum(&recipient),
         ] {
             assert_eq!(
                 refused(&wrong, &Plugins::built_in()),
@@ -511,7 +524,10 @@ mod tests {
     #[test]
     fn a_hybrid_recipient_of_the_wrong_length_is_refused() {
         for wrong in [encoded("age1pq", 1215), "age1pq1".to_owned()] {
-            assert_eq!(refused(&wrong, &Plugins::built_in()), "safix::bad_recipient");
+            assert_eq!(
+                refused(&wrong, &Plugins::built_in()),
+                "safix::bad_recipient"
+            );
         }
     }
 
@@ -521,10 +537,7 @@ mod tests {
         for name in ["fido2-hmac", "tpm", "se"] {
             let recipient = encoded(&format!("age1{name}"), 33);
             let refusal = refuse_bad_recipient(&recipient, &plugins).expect_err("undeclared");
-            assert_eq!(
-                refusal.code().as_str(),
-                "safix::recipient_kind_undeclared"
-            );
+            assert_eq!(refusal.code().as_str(), "safix::recipient_kind_undeclared");
             assert!(
                 refusal
                     .to_string()

@@ -69,6 +69,7 @@
         typed-profile = "typed-profile";
         guide-password = "guide-password";
         guide-keypairs = "guide-keypairs";
+        age-plugins = "age-plugins";
       };
 
       refused = builtins.attrNames (builtins.readDir (fixtures + "/refused"));
@@ -103,6 +104,7 @@
         "vaultCreationRulesText"
         "contract"
         "requireReason"
+        "agePlugins"
       ];
 
       nixSide =

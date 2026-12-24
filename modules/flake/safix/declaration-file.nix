@@ -343,6 +343,27 @@ let
     in
     lib.mapAttrs (field: string file at field) s;
 
+  # `[age_plugins.<name>]`. The name is judged by the resolver's
+  # `agePluginNameErrors`, as a flake's own declaration is.
+  readAgePlugin =
+    file: name: value:
+    let
+      at = "[age_plugins.${name}]";
+      p = readFields {
+        inherit file;
+        table = at;
+        attrs = table file at value;
+        known = [
+          "interactive"
+          "generate"
+        ];
+      };
+    in
+    {
+      interactive = if p ? interactive then flag file at "interactive" p.interactive else true;
+      generate = if p ? generate then strings file at "generate" p.generate else null;
+    };
+
   readRotation =
     file: policy: value:
     let
@@ -773,6 +794,7 @@ let
           "users"
           "storage"
           "rotation"
+          "age_plugins"
           "profiles"
           "scopes"
         ];
@@ -792,6 +814,9 @@ let
       storage = if top ? storage then readStorage label top.storage else { };
       rotation = lib.mapAttrs (readRotation label) (
         if top ? rotation then table label "[rotation]" top.rotation else { }
+      );
+      agePlugins = lib.mapAttrs (readAgePlugin label) (
+        if top ? age_plugins then table label "[age_plugins]" top.age_plugins else { }
       );
       profiles = lib.mapAttrs (readProfile label) (
         if top ? profiles then table label "[profiles]" top.profiles else { }
@@ -909,6 +934,7 @@ let
       users = lib.foldl' (acc: f: acc // f.users) { } files;
       storage = lib.foldl' (acc: f: acc // f.storage) { } files;
       rotation = lib.foldl' (acc: f: acc // f.rotation) { } files;
+      agePlugins = lib.foldl' (acc: f: acc // f.agePlugins) { } files;
       scopes = lib.foldl' (acc: f: acc // f.scopes) { } files;
       profiles = lib.foldl' (
         acc: f:
@@ -935,6 +961,7 @@ let
         users
         storage
         rotation
+        agePlugins
         scopes
         profiles
         ;
@@ -1331,6 +1358,7 @@ let
       rotation = lib.mapAttrs (_: every: { inherit every; }) judged.rotation;
       contract = contractOf judged;
       inherit (judged.project) requireReason;
+      inherit (judged) agePlugins;
     };
 
   holdersOf =

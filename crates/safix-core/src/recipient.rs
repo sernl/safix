@@ -3,7 +3,7 @@
 //!
 //! A recipient is a public string, and nothing about it says whether anyone can
 //! decrypt with it. What its shape does say is which program does the
-//! decrypting: age itself for an X25519, hybrid or SSH recipient, GnuPG for a
+//! decrypting: age itself for an X25519, hybrid or SSH recipient, `GnuPG` for a
 //! PGP fingerprint, and an age plugin for every `age1<name>1…` recipient, which
 //! age runs by the bare name `age-plugin-<name>` from `PATH`. A plugin is code
 //! that runs with the operator's identity on every write to an audience naming
@@ -54,6 +54,24 @@ pub const TAGGED_AGE_RELEASE: (u64, u64, u64) = (1, 4, 0);
 /// form is whatever that plugin's age release writes.
 pub const LAST_SOPS_WITHOUT_TAGS: (u64, u64, u64) = (3, 13, 3);
 
+/// The first release of each plugin known to decrypt the `p256tagv2` stanza
+/// age 1.4.0 writes for a tagged recipient.
+///
+/// age-plugin-se gained it in 0.3.0, by its release notes; 0.2.1 reads
+/// `p256tag` alone. age-plugin-tpm 1.0.1, the latest release, reads `p256tag`
+/// and `tpm-ecc` alone, so it has no entry: no release of it decrypts what a
+/// tagged write produces today.
+pub const TAG_V2_PLUGIN_RELEASES: &[(&str, (u64, u64, u64))] = &[("se", (0, 3, 0))];
+
+/// The first release of `plugin` known to decrypt `p256tagv2`, if any is.
+#[must_use]
+pub fn tag_v2_plugin_release(plugin: &str) -> Option<(u64, u64, u64)> {
+    TAG_V2_PLUGIN_RELEASES
+        .iter()
+        .find(|(name, _)| *name == plugin)
+        .map(|(_, release)| *release)
+}
+
 /// An SSH public key's algorithm, as far as age distinguishes them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SshKey {
@@ -100,8 +118,7 @@ impl Kind {
 /// The type is everything between `age1` and the last `1`, because a bech32
 /// body never holds a `1`; an X25519 recipient has none, so `None` for it.
 fn typed(recipient: &str) -> Option<(&str, &str)> {
-    let (kind, _) = recipient.strip_prefix("age1")?.rsplit_once('1')?;
-    let body = recipient.get(4 + kind.len() + 1..)?;
+    let (kind, body) = recipient.strip_prefix("age1")?.rsplit_once('1')?;
     Some((kind, body))
 }
 
@@ -168,9 +185,11 @@ fn ssh_kind(recipient: &str) -> Option<SshKey> {
 
 /// The size of an unsigned big-endian modulus with no leading zero byte.
 fn modulus_bits(n: &[u8]) -> usize {
-    n.first().map_or(0, |top| {
-        (n.len() - 1) * 8 + (8 - usize::try_from(top.leading_zeros()).unwrap_or(8))
-    })
+    let Some((top, rest)) = n.split_first() else {
+        return 0;
+    };
+    let top = usize::try_from(u8::BITS.saturating_sub(top.leading_zeros())).unwrap_or(0);
+    rest.len().saturating_mul(8).saturating_add(top)
 }
 
 /// One declared age plugin.
@@ -277,7 +296,11 @@ pub enum DeclarationRule {
 /// a plugin not in `plugins`, or a recipient that needs a person present
 /// declared as a person's or machine's own.
 #[must_use]
-pub fn declaration_rule(recipient: &str, plugins: &Plugins, primary: bool) -> Option<DeclarationRule> {
+pub fn declaration_rule(
+    recipient: &str,
+    plugins: &Plugins,
+    primary: bool,
+) -> Option<DeclarationRule> {
     let interactive = match declared_type(recipient)? {
         "pq" => false,
         "tag" | "tagpq" => true,
@@ -519,7 +542,10 @@ mod tests {
     #[test]
     fn the_default_identity_carries_the_plugin_name_and_no_data() {
         let identity = default_identity("fido2-hmac").expect("a valid name encodes");
-        assert!(identity.starts_with("AGE-PLUGIN-FIDO2-HMAC-1"), "{identity}");
+        assert!(
+            identity.starts_with("AGE-PLUGIN-FIDO2-HMAC-1"),
+            "{identity}"
+        );
         assert_eq!(
             crate::bech32::decode(&identity),
             Some((String::from("age-plugin-fido2-hmac-"), Vec::new()))
@@ -539,7 +565,9 @@ mod tests {
         );
         assert_eq!(
             age_tag_support("(devel)"),
-            TagSupport::Missing { found: "".into() }
+            TagSupport::Missing {
+                found: String::new()
+            }
         );
     }
 

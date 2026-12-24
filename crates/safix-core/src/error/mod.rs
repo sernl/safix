@@ -2807,6 +2807,19 @@ pub enum Error {
         /// What is wrong with it.
         reason: &'static str,
     },
+
+    /// `safix enroll --plugin` was given a tagged recipient for a plugin
+    /// release that cannot open the `p256tagv2` stanzas a tagged write
+    /// produces.
+    #[error("{}", prose::tag_recipient_plugin_unsupported(plugin, found, needed.as_deref()))]
+    TagRecipientPluginUnsupported {
+        /// The declared plugin.
+        plugin: String,
+        /// The version it reported, empty when it reported none.
+        found: String,
+        /// The first release known to decrypt `p256tagv2`, if any is.
+        needed: Option<String>,
+    },
 }
 
 /// The result type this crate returns.

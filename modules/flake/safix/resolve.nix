@@ -136,6 +136,9 @@ let
       # an entry naming none carries no deadline, so every existing caller
       # resolves exactly today's placements.
       rotation ? { },
+      # The declared age plugins, defaulted the same way: a registry that
+      # declares none may name the card plugin's recipients and no other's.
+      agePlugins ? { },
     }:
     {
       inherit
@@ -149,6 +152,7 @@ let
         namingKey
         storage
         rotation
+        agePlugins
         ;
     };
 
@@ -679,6 +683,49 @@ let
   ];
 
   isPgp = key: lib.hasPrefix "pgp:" key;
+  # The type an `age1<type>1…` recipient names, by its shape alone: everything
+  # between `age1` and the last `1`, followed by bech32 characters and nothing
+  # else. `recipient::declared_type` reads it the same way; a pattern cannot
+  # check a checksum, so neither side does here.
+  declaredRecipientType =
+    key:
+    let
+      found = builtins.match "age1(.+)1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+" key;
+    in
+    if found == null then null else builtins.head found;
+
+  # The age plugins a registry may encrypt to: the declared ones and the card
+  # plugin, which no declaration redefines.
+  agePluginsOf =
+    r:
+    (r.agePlugins or { })
+    // {
+      yubikey = {
+        interactive = true;
+        generate = null;
+      };
+    };
+
+  # What a declared recipient breaks: `null`, `"interactive"` for one that
+  # needs a person present declared as its holder's own, or the name of an
+  # undeclared plugin it belongs to.
+  recipientKindRule =
+    r: primary: key:
+    let
+      type = declaredRecipientType key;
+      plugins = agePluginsOf r;
+      interactive =
+        if type == "tag" || type == "tagpq" then true else plugins.${type}.interactive or false;
+    in
+    if type == null || type == "pq" then
+      null
+    else if type != "tag" && type != "tagpq" && !(plugins ? ${type}) then
+      type
+    else if primary && interactive then
+      "interactive"
+    else
+      null;
+
   validRecipient =
     key:
     if isPgp key then
@@ -1861,6 +1908,72 @@ let
             "machines"
             "organizations"
           ];
+      # recipientKindErrors: a plugin recipient whose plugin is not declared,
+      # and a recipient that needs a person present as a person's or a
+      # machine's own. `recipient::declaration_rule` is the Rust half.
+      recipientKindErrors =
+        let
+          judged =
+            where: primary: key:
+            let
+              rule = recipientKindRule r primary key;
+            in
+            if rule == null then
+              [ ]
+            else if rule == "interactive" then
+              [
+                "${where} declares as its own recipient one that needs a person present to decrypt; it belongs among its recovery recipients"
+              ]
+            else
+              [
+                "${where} names a recipient of the age plugin '${rule}', which flake.safix.agePlugins does not declare"
+              ];
+        in
+        lib.concatMap (
+          user:
+          let
+            userRec = r.users.${user};
+            where = "flake.safix.users.${user}";
+          in
+          lib.concatMap (judged where true) (lib.optional (userRec.recipient != null) userRec.recipient)
+          ++ lib.concatMap (judged where false) (
+            map (recovery: recovery.key) (lib.attrValues userRec.recoveryRecipients)
+          )
+        ) (builtins.attrNames r.users)
+        ++ lib.concatMap (
+          machine:
+          lib.concatMap (judged "flake.safix.machines.${machine}" true) (
+            lib.optional (r.machines.${machine}.recipient != null) r.machines.${machine}.recipient
+          )
+        ) (builtins.attrNames r.machines)
+        ++ lib.concatMap (
+          organization:
+          lib.concatMap (judged "flake.safix.organizations.${organization}" false) (
+            custodyOf r.organizations.${organization}
+          )
+        ) (builtins.attrNames r.organizations);
+      # agePluginNameErrors: `recipient::undeclarable_plugin` is the Rust half.
+      agePluginNameErrors = lib.concatMap (
+        name:
+        if builtins.match "[a-z0-9+._-]+" name == null then
+          [
+            "flake.safix.agePlugins.${name} is not a plugin name age runs: lower-case letters, digits, +, ., _ and -"
+          ]
+        else if
+          builtins.elem name [
+            "pq"
+            "tag"
+            "tagpq"
+          ]
+        then
+          [ "flake.safix.agePlugins.${name} is a recipient type age implements itself, not a plugin" ]
+        else if name == "yubikey" then
+          [
+            "flake.safix.agePlugins.yubikey is the card plugin, which is built in and cannot be redeclared"
+          ]
+        else
+          [ ]
+      ) (builtins.attrNames (r.agePlugins or { }));
       formatAudienceErrors =
         if baseErrors != [ ] || entryErrors != [ ] then
           [ ]
@@ -2458,6 +2571,8 @@ let
     ++ entryErrors
     ++ undefinedRotationPolicy
     ++ recipientErrors
+    ++ agePluginNameErrors
+    ++ recipientKindErrors
     ++ formatAudienceErrors
     ++ fileCollisions;
 
@@ -2975,6 +3090,7 @@ in
 {
   inherit
     nameRegex
+    agePluginsOf
     audienceFileOf
     audienceMarkers
     audienceSeparator

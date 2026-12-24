@@ -308,6 +308,7 @@ refusal_codes! {
     PluginGenerateFailed => "safix::plugin_generate_failed",
     PluginIdentityUnreadable => "safix::plugin_identity_unreadable",
     PluginAnchorUnusable => "safix::plugin_anchor_unusable",
+    TagRecipientPluginUnsupported => "safix::tag_recipient_plugin_unsupported",
 }
 
 /// The namespace shared by every refusal code.
