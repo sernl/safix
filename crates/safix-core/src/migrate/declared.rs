@@ -396,6 +396,11 @@ fn publish_receipt(path: &Path, bytes: &[u8]) -> Result<()> {
 }
 
 /// Execute a plan into declared entries.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one straight-line transaction — read, write candidates, rename, record, \
+              commit — whose order is what makes a failure leave nothing behind"
+)]
 pub(super) fn run(
     mut read: ReadPlan,
     progress: &dyn Progress,

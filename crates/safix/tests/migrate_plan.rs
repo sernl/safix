@@ -329,7 +329,7 @@ fn an_agenix_rules_file_lands_in_declared_entries_each_audience_opens() {
         "1",
         "the whole migration is one commit"
     );
-    assert!(fixture.git(&["status", "--porcelain"]).trim().is_empty());
+    assert_eq!(fixture.git(&["status", "--porcelain"]).trim(), "");
     declared(&fixture, &["check"]).expect_success("the migrated tree has no drift");
 
     let receipt_path = legacy.out.join("receipt.json");
@@ -535,11 +535,11 @@ fn a_declaration_wider_than_the_plan_is_refused_at_migrate_time() {
         head,
         "nothing is committed"
     );
-    assert!(
+    assert_eq!(
         fixture
             .git(&["status", "--porcelain", "--untracked-files=all"])
-            .trim()
-            .is_empty()
+            .trim(),
+        ""
     );
 }
 
@@ -680,7 +680,7 @@ fn an_agenix_host_configuration_names_places_and_grants_its_entries() {
 /// agenix-rekey's documented example (oddlama/agenix-rekey 11b98ab,
 /// `examples/simple/flake.nix`: host1, `storageMode = "local"`, a
 /// `localStorageDir` per host, `root-pw-hash.rekeyFile`), with the master
-/// identity an age identity file in place of the example's YubiKey, which this
+/// identity an age identity file in place of the example's `YubiKey`, which this
 /// suite cannot hold, and with a generated secret and an intermediary one
 /// added. Every secret carries the values `modules/agenix-rekey.nix` lines
 /// 355-440 default to.
@@ -1172,9 +1172,9 @@ fn a_passphrase_protected_source_identity_is_asked_for_once_and_left_nowhere() {
     declared(&fixture, &["fix", "--yes"]).expect_success("fix writes the policy");
     commit(&fixture, "policy");
 
-    let plan = out.join("plan.json");
+    let plan_path = out.join("plan.json");
     let without_terminal = fixture.run_leading_a_session(
-        &["migrate", plan.to_str().unwrap()],
+        &["migrate", plan_path.to_str().unwrap()],
         "",
         &[NO_NIX, DUMMY_STORE],
     );
@@ -1193,7 +1193,7 @@ fn a_passphrase_protected_source_identity_is_asked_for_once_and_left_nowhere() {
     // types it, and `timeout` ends a run still waiting after the deadline, so a
     // run that asks again or never reads fails here rather than hanging.
     let picked = fixture.pick(&harness::Pick {
-        arguments: &["migrate", plan.to_str().unwrap()],
+        arguments: &["migrate", plan_path.to_str().unwrap()],
         keystrokes: &[&["correct horse battery\n"]],
         drawn_before: &[Some("Enter passphrase")],
         prompts_on_terminal: true,

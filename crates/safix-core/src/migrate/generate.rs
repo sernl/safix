@@ -313,12 +313,15 @@ struct Claim {
     origin: Origin,
 }
 
+/// Each group of the subjects file and its members.
+type Groups = BTreeMap<String, Vec<String>>;
+
 #[derive(Default)]
 struct Subjects {
     list: Vec<Subject>,
     /// Comparable key to the subject it belongs to.
     by_key: BTreeMap<String, usize>,
-    groups: BTreeMap<String, Vec<String>>,
+    groups: Groups,
 }
 
 /// A key as the mapping compares it: an SSH key by type and key alone, a PGP
@@ -354,25 +357,32 @@ fn hardware(key: &str) -> bool {
     key.starts_with("age1yubikey1") || crate::adduser::unenrolled_recipient_type(key).is_some()
 }
 
+/// The claim a set of joined claims is known by.
+fn root(parent: &[usize], mut index: usize) -> usize {
+    while let Some(&above) = parent.get(index) {
+        if above == index {
+            break;
+        }
+        index = above;
+    }
+    index
+}
+
 impl Subjects {
     /// Make one subject of every set of claims that share a key.
-    fn from_claims(claims: Vec<Claim>) -> Result<Self> {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "joining the claims, naming each subject and judging it are one sequence over \
+                  the same indices"
+    )]
+    fn from_claims(claims: &[Claim]) -> Result<Self> {
         let mut parent: Vec<usize> = (0..claims.len()).collect();
-        fn root(parent: &mut [usize], mut index: usize) -> usize {
-            while let Some(&above) = parent.get(index) {
-                if above == index {
-                    break;
-                }
-                index = above;
-            }
-            index
-        }
         let mut first_claim: BTreeMap<String, usize> = BTreeMap::new();
         for (index, claim) in claims.iter().enumerate() {
             for key in &claim.keys {
                 match first_claim.get(&comparable(key)) {
                     Some(&other) => {
-                        let (a, b) = (root(&mut parent, other), root(&mut parent, index));
+                        let (a, b) = (root(&parent, other), root(&parent, index));
                         if a != b {
                             let (low, high) = (a.min(b), a.max(b));
                             if let Some(slot) = parent.get_mut(high) {
@@ -389,7 +399,7 @@ impl Subjects {
         let mut subjects = Self::default();
         let mut subject_of_root: BTreeMap<usize, usize> = BTreeMap::new();
         for index in 0..claims.len() {
-            let top = root(&mut parent, index);
+            let top = root(&parent, index);
             let Some(claim) = claims.get(index) else {
                 continue;
             };
@@ -483,7 +493,7 @@ impl Subjects {
 
 /// Read the subjects file: `[users.<name>] keys = [...]`,
 /// `[machines.<name>] key = "..."` and `[groups.<name>] members = [...]`.
-fn read_subjects(path: &Path) -> Result<(Vec<Claim>, BTreeMap<String, Vec<String>>)> {
+fn read_subjects(path: &Path) -> Result<(Vec<Claim>, Groups)> {
     let text = fs::read_to_string(path)
         .map_err(|_| refused(format!("cannot read the subjects file {}", path.display())))?;
     let document: toml_edit::DocumentMut = text
@@ -717,8 +727,7 @@ fn local_file(evaluated: &str, hosts: Option<&Hosts>) -> PathBuf {
     for base in [root.as_path(), directory.as_path()] {
         let candidate = base.join(&rest);
         if fs::read(&candidate)
-            .ok()
-            .is_some_and(|local| fs::read(&path).ok() == Some(local))
+            .is_ok_and(|local| fs::read(&path).is_ok_and(|stored| stored == local))
         {
             return candidate;
         }
@@ -734,9 +743,8 @@ fn within_store_object(path: &Path) -> Option<PathBuf> {
     let mut components = path.components();
     for component in components.by_ref() {
         let name = component.as_os_str().as_encoded_bytes();
-        if name.len() > 33
-            && name[32] == b'-'
-            && name[..32].iter().all(|byte| NIX_BASE32.contains(byte))
+        if let Some((hash, [b'-', _, ..])) = name.split_first_chunk::<32>()
+            && hash.iter().all(|byte| NIX_BASE32.contains(byte))
         {
             let rest = components.as_path();
             return (!rest.as_os_str().is_empty()).then(|| rest.to_owned());
@@ -970,6 +978,11 @@ fn age_placement(secret: &AgeSecretView, default_dir: Option<&str>) -> Placement
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the secrets hosts declare and the rules no host uses fill one list from \
+              one table, in that order"
+)]
 fn gather_agenix(request: &Request, hosts: &BTreeMap<String, HostView>) -> Result<Gathered> {
     let rules_path = request
         .rules
@@ -1086,6 +1099,11 @@ fn gather_agenix(request: &Request, hosts: &BTreeMap<String, HostView>) -> Resul
     })
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "each host adds to the same masters, extra keys and items, and an entry \
+              is complete only after the last of them"
+)]
 fn gather_rekey(request: &Request, hosts: &BTreeMap<String, HostView>) -> Result<Gathered> {
     let mut items: BTreeMap<PathBuf, Item> = BTreeMap::new();
     let mut claims = Vec::new();
@@ -1331,6 +1349,11 @@ fn sops_format(format: &str, label: &str) -> Result<Format> {
     })
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one secret's file, metadata, placement and agreement with other hosts \
+              are judged in the order their refusals are reported"
+)]
 fn gather_sops(request: &Request, hosts: &BTreeMap<String, HostView>) -> Result<Gathered> {
     let mut items: BTreeMap<String, Item> = BTreeMap::new();
     let mut notes = Vec::new();
@@ -1474,6 +1497,11 @@ struct Entry {
     recipients: Vec<String>,
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one entry's audience becomes its holder, then its grants, then its \
+              groups, each taking from what the one before left"
+)]
 fn resolve_entries(
     items: Vec<Item>,
     subjects: &Subjects,
@@ -1651,15 +1679,12 @@ fn resolve_entries(
 /// sources reaching one name.
 fn name_items(items: &mut [Item], renames: &[(String, String)]) -> Result<()> {
     for (label, name) in renames {
-        let matched =
-            items
-                .iter_mut()
-                .filter(|item| &item.label == label)
-                .fold(0, |count, item| {
-                    item.name.clone_from(name);
-                    count + 1
-                });
-        if matched == 0 {
+        let mut matched = false;
+        for item in items.iter_mut().filter(|item| &item.label == label) {
+            item.name.clone_from(name);
+            matched = true;
+        }
+        if !matched {
             return Err(refused(format!("--rename {label}={name} names no source")));
         }
     }
@@ -1755,6 +1780,63 @@ fn subjects_in_use<'s>(entries: &[Entry], subjects: &'s Subjects) -> Vec<&'s Sub
         .collect()
 }
 
+/// One entry's `private.<name>` declaration, its notes above it.
+fn nix_entry(text: &mut String, item: &Item) {
+    for note in &item.notes {
+        let _ = writeln!(text, "    # {}: {note}", item.name);
+    }
+    let _ = writeln!(text, "    private.{} = {{", nix_attribute(&item.name));
+    let _ = writeln!(text, "      format = {};", nix_quote(item.format.as_str()));
+    let placement = &item.placement;
+    if let Some(path) = &placement.path {
+        let _ = writeln!(text, "      path = _: {};", nix_quote(path));
+    }
+    for (field, value) in [
+        ("mode", &placement.mode),
+        ("owner", &placement.owner),
+        ("group", &placement.group),
+    ] {
+        if let Some(value) = value {
+            let _ = writeln!(text, "      {field} = {};", nix_quote(value));
+        }
+    }
+    for (field, units) in [
+        ("restartUnits", &placement.restart_units),
+        ("reloadUnits", &placement.reload_units),
+    ] {
+        if !units.is_empty() {
+            let listed: Vec<String> = units.iter().map(|unit| nix_quote(unit)).collect();
+            let _ = writeln!(text, "      {field} = [ {} ];", listed.join(" "));
+        }
+    }
+    if placement.needed_for_users {
+        let _ = writeln!(text, "      neededForUsers = true;");
+    }
+    if placement.copy {
+        let _ = writeln!(text, "      {}", copy_delivery(true));
+    }
+    if let Some(generator) = &item.generator {
+        let _ = writeln!(text, "      generator = {{");
+        let _ = writeln!(text, "        type = {};", nix_quote(generator.kind));
+        for (option, value) in &generator.options {
+            let _ = writeln!(text, "        options.{option} = {};", nix_value(value));
+        }
+        if !generator.runtime_inputs.is_empty() {
+            let listed: Vec<String> = generator
+                .runtime_inputs
+                .iter()
+                .map(|input| nix_quote(input))
+                .collect();
+            let _ = writeln!(text, "        runtimeInputs = [ {} ];", listed.join(" "));
+        }
+        if let Some(tags) = generator_tags(&generator.tags, nix_quote, true) {
+            let _ = writeln!(text, "        {tags}");
+        }
+        let _ = writeln!(text, "      }};");
+    }
+    let _ = writeln!(text, "    }};");
+}
+
 fn nix_declarations(tool: Tool, entries: &[Entry], subjects: &Subjects) -> String {
     let mut text = format!(
         "# Generated by `safix migrate plan --from {}`. Review it, then add it to the\n# modules your flake hands safix.lib.mkVault.\n{{\n",
@@ -1774,7 +1856,7 @@ fn nix_declarations(tool: Tool, entries: &[Entry], subjects: &Subjects) -> Strin
                     let _ = writeln!(
                         text,
                         "    recoveryRecipients.{}.key = {};",
-                        nix_attribute(&anchor(&subject.name, position + 2)),
+                        nix_attribute(&anchor(&subject.name, position.saturating_add(2))),
                         nix_quote(key)
                     );
                 }
@@ -1784,66 +1866,7 @@ fn nix_declarations(tool: Tool, entries: &[Entry], subjects: &Subjects) -> Strin
                     .filter(|entry| Some(entry.holder) == holder_index)
                     .collect();
                 for entry in &held {
-                    for note in &entry.item.notes {
-                        let _ = writeln!(text, "    # {}: {note}", entry.item.name);
-                    }
-                    let _ = writeln!(text, "    private.{} = {{", nix_attribute(&entry.item.name));
-                    let _ = writeln!(
-                        text,
-                        "      format = {};",
-                        nix_quote(entry.item.format.as_str())
-                    );
-                    let placement = &entry.item.placement;
-                    if let Some(path) = &placement.path {
-                        let _ = writeln!(text, "      path = _: {};", nix_quote(path));
-                    }
-                    for (field, value) in [
-                        ("mode", &placement.mode),
-                        ("owner", &placement.owner),
-                        ("group", &placement.group),
-                    ] {
-                        if let Some(value) = value {
-                            let _ = writeln!(text, "      {field} = {};", nix_quote(value));
-                        }
-                    }
-                    for (field, units) in [
-                        ("restartUnits", &placement.restart_units),
-                        ("reloadUnits", &placement.reload_units),
-                    ] {
-                        if !units.is_empty() {
-                            let listed: Vec<String> =
-                                units.iter().map(|unit| nix_quote(unit)).collect();
-                            let _ = writeln!(text, "      {field} = [ {} ];", listed.join(" "));
-                        }
-                    }
-                    if placement.needed_for_users {
-                        let _ = writeln!(text, "      neededForUsers = true;");
-                    }
-                    if placement.copy {
-                        let _ = writeln!(text, "      {}", copy_delivery(true));
-                    }
-                    if let Some(generator) = &entry.item.generator {
-                        let _ = writeln!(text, "      generator = {{");
-                        let _ = writeln!(text, "        type = {};", nix_quote(generator.kind));
-                        for (option, value) in &generator.options {
-                            let _ =
-                                writeln!(text, "        options.{option} = {};", nix_value(value));
-                        }
-                        if !generator.runtime_inputs.is_empty() {
-                            let listed: Vec<String> = generator
-                                .runtime_inputs
-                                .iter()
-                                .map(|input| nix_quote(input))
-                                .collect();
-                            let _ =
-                                writeln!(text, "        runtimeInputs = [ {} ];", listed.join(" "));
-                        }
-                        if let Some(tags) = generator_tags(&generator.tags, nix_quote, true) {
-                            let _ = writeln!(text, "        {tags}");
-                        }
-                        let _ = writeln!(text, "      }};");
-                    }
-                    let _ = writeln!(text, "    }};");
+                    nix_entry(&mut text, &entry.item);
                 }
                 let mut grants: BTreeMap<String, Vec<&str>> = BTreeMap::new();
                 for entry in &held {
@@ -1913,6 +1936,10 @@ fn toml_value(value: &Value) -> String {
 }
 
 /// The same declarations as a `safix.toml`, or why they cannot be one.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the text of one file, written from top to bottom"
+)]
 fn toml_declarations(
     tool: Tool,
     entries: &[Entry],
@@ -1963,7 +1990,7 @@ fn toml_declarations(
                 text,
                 "\n[users.{}.recovery_recipients.{}]\nkey = {}\n",
                 subject.name,
-                anchor(&subject.name, position + 2),
+                anchor(&subject.name, position.saturating_add(2)),
                 toml_quote(key)
             );
         }
@@ -2100,6 +2127,56 @@ fn write_new(path: &Path, bytes: &[u8]) -> Result<()> {
         .map_err(|_| refused(format!("cannot write {}", path.display())))
 }
 
+/// What was read, whose keys it names and who holds each entry.
+fn summary(tool: Tool, entries: &[Entry], subjects: &Subjects) -> String {
+    let mut text = format!(
+        "safix: {} secret(s) read from the {} configuration.\n\nSubjects:\n",
+        entries.len(),
+        tool.as_str()
+    );
+    for subject in subjects_in_use(entries, subjects) {
+        let _ = write!(
+            text,
+            "  {} {}: {} (named by {}",
+            subject.kind.describe(),
+            subject.name,
+            subject.keys.join(", "),
+            subject.origin.describe()
+        );
+        if !subject.aliases.is_empty() {
+            let _ = write!(text, "; also named {}", subject.aliases.join(", "));
+        }
+        text.push_str(")\n");
+    }
+    text.push_str("\nEntries:\n");
+    for entry in entries {
+        let holder = subjects
+            .list
+            .get(entry.holder)
+            .map_or("", |s| s.name.as_str());
+        let mut granted: Vec<&str> = entry
+            .grants
+            .iter()
+            .filter_map(|index| subjects.list.get(*index))
+            .map(|subject| subject.name.as_str())
+            .collect();
+        granted.extend(entry.groups.iter().map(String::as_str));
+        let _ = write!(
+            text,
+            "  {} <- {}: held by {holder}",
+            entry.item.name, entry.item.label
+        );
+        if !granted.is_empty() {
+            let _ = write!(text, ", shared with {}", granted.join(", "));
+        }
+        text.push('\n');
+        for note in &entry.item.notes {
+            let _ = writeln!(text, "    not carried or changed: {note}");
+        }
+    }
+    text
+}
+
 /// Read the source tool's configuration and write `plan.json`,
 /// `declarations.nix` and, when every audience is people alone,
 /// `declarations.toml` into the request's directory.
@@ -2110,6 +2187,11 @@ fn write_new(path: &Path, bytes: &[u8]) -> Result<()> {
 /// an evaluation that fails, a key no subject names, a secret no person can
 /// open, a name safix cannot declare, two sources reaching one name, hosts
 /// that place one secret differently, an output that already exists.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one straight-line sequence in which nothing is written until every \
+              refusal has had its chance"
+)]
 pub fn run(request: &Request, nix: &Nix, progress: &dyn Progress) -> Result<i32> {
     let out = fs::canonicalize(&request.out).map_err(|_| {
         refused(format!(
@@ -2188,7 +2270,7 @@ pub fn run(request: &Request, nix: &Nix, progress: &dyn Progress) -> Result<i32>
             });
         }
     }
-    let mut subjects = Subjects::from_claims(claims)?;
+    let mut subjects = Subjects::from_claims(&claims)?;
     subjects.groups = groups;
     for (group, members) in &subjects.groups {
         for member in members {
@@ -2271,51 +2353,7 @@ pub fn run(request: &Request, nix: &Nix, progress: &dyn Progress) -> Result<i32>
         write_new(toml_path, toml_text.as_bytes())?;
     }
 
-    let mut text = format!(
-        "safix: {} secret(s) read from the {} configuration.\n\nSubjects:\n",
-        entries.len(),
-        request.tool.as_str()
-    );
-    for subject in subjects_in_use(&entries, &subjects) {
-        let _ = write!(
-            text,
-            "  {} {}: {} (named by {}",
-            subject.kind.describe(),
-            subject.name,
-            subject.keys.join(", "),
-            subject.origin.describe()
-        );
-        if !subject.aliases.is_empty() {
-            let _ = write!(text, "; also named {}", subject.aliases.join(", "));
-        }
-        text.push_str(")\n");
-    }
-    text.push_str("\nEntries:\n");
-    for entry in &entries {
-        let holder = subjects
-            .list
-            .get(entry.holder)
-            .map_or("", |s| s.name.as_str());
-        let mut granted: Vec<&str> = entry
-            .grants
-            .iter()
-            .filter_map(|index| subjects.list.get(*index))
-            .map(|subject| subject.name.as_str())
-            .collect();
-        granted.extend(entry.groups.iter().map(String::as_str));
-        let _ = write!(
-            text,
-            "  {} <- {}: held by {holder}",
-            entry.item.name, entry.item.label
-        );
-        if !granted.is_empty() {
-            let _ = write!(text, ", shared with {}", granted.join(", "));
-        }
-        text.push('\n');
-        for note in &entry.item.notes {
-            let _ = writeln!(text, "    not carried or changed: {note}");
-        }
-    }
+    let mut text = summary(request.tool, &entries, &subjects);
     let notes: Vec<&String> = report
         .iter()
         .chain(&gathered.notes)
@@ -2365,7 +2403,7 @@ mod tests {
 
     #[test]
     fn a_key_under_two_names_is_one_subject_named_by_the_first() {
-        let subjects = Subjects::from_claims(vec![
+        let subjects = Subjects::from_claims(&[
             claim(Kind::Machine, "web", &["ssh-ed25519 AAAAweb web@host"]),
             claim(
                 Kind::Machine,
@@ -2387,23 +2425,24 @@ mod tests {
 
     #[test]
     fn a_key_claimed_by_a_person_and_a_machine_is_refused() {
-        let refusal = Subjects::from_claims(vec![
+        let refusal = Subjects::from_claims(&[
             claim(Kind::User, "alice", &["age1alice"]),
             claim(Kind::Machine, "web", &["age1alice"]),
         ]);
         assert!(
             matches!(&refusal, Err(crate::Error::MigrationRefused { reason }) if reason.contains("both a person and a machine")),
-            "{refusal:?}"
+            "{:?}",
+            refusal.as_ref().err()
         );
     }
 
     #[test]
     fn a_person_named_only_by_a_card_is_refused() {
-        let refusal =
-            Subjects::from_claims(vec![claim(Kind::User, "alice", &["age1yubikey1qwerty"])]);
+        let refusal = Subjects::from_claims(&[claim(Kind::User, "alice", &["age1yubikey1qwerty"])]);
         assert!(
             matches!(&refusal, Err(crate::Error::MigrationRefused { reason }) if reason.contains("software key")),
-            "{refusal:?}"
+            "{:?}",
+            refusal.as_ref().err()
         );
     }
 }
