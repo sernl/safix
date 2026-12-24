@@ -185,7 +185,9 @@ in
               specialisations = "${nodes.machine.system.build.toplevel}/specialisation";
             in
             ''
-              start_all()
+              # One machine at a time, so a loaded build host boots each
+              # within the driver's bound on the guest shell.
+              fresh.start()
               fresh.wait_for_unit("multi-user.target")
 
               with subtest("a host with nothing granted mints its identity and publishes its recipient"):
@@ -208,6 +210,7 @@ in
                   assert fresh.succeed("cat /var/lib/safix/identity.txt.pub").strip() == recipient, "the identity was not replaced"
               fresh.shutdown()
 
+              machine.start()
               machine.wait_for_unit("multi-user.target")
 
               with subtest("the activation phase is installed before the step that reads it"):
