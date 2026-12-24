@@ -300,6 +300,9 @@ refusal_codes! {
     ProviderClaimConflict => "safix::provider_claim_conflict",
     StoragePathUnwalkable => "safix::storage_path_unwalkable",
     RedactionTooLarge => "safix::redaction_too_large",
+    CredentialVariableMissing => "safix::credential_variable_missing",
+    CredentialToTerminal => "safix::credential_to_terminal",
+    CredentialWriteRefused => "safix::credential_write_refused",
 }
 
 /// The namespace shared by every refusal code.

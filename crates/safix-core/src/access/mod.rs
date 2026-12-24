@@ -42,6 +42,8 @@ pub enum Verb {
     Provider,
     /// `identity backup`: the private identity written to a package.
     IdentityBackup,
+    /// `credential`: a credential answered to a tool's helper protocol.
+    Credential,
 }
 
 impl Verb {
@@ -56,6 +58,7 @@ impl Verb {
             Self::Env => "env",
             Self::Provider => "provider",
             Self::IdentityBackup => "identity-backup",
+            Self::Credential => "credential",
         }
     }
 
@@ -70,7 +73,7 @@ impl Verb {
 
     /// Whether one record names several entries.
     const fn delivers_several(self) -> bool {
-        matches!(self, Self::Run | Self::Env)
+        matches!(self, Self::Run | Self::Env | Self::Credential)
     }
 }
 

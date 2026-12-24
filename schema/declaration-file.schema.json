@@ -135,7 +135,8 @@
           "minItems": 1,
           "uniqueItems": true,
           "items": { "$ref": "#/$defs/declarationKey" }
-        }
+        },
+        "redact": { "type": "boolean" }
       }
     },
     "profile": {
@@ -206,6 +207,7 @@
           "anyOf": [{ "type": "boolean" }, { "$ref": "#/$defs/generate" }]
         },
         "as_path": { "type": "boolean" },
+        "redact": { "type": "boolean" },
         "composed": { "type": "string" },
         "encoding": { "enum": ["base64", "base64url", "hex"] },
         "extract": {

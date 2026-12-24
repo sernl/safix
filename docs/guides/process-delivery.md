@@ -67,6 +67,39 @@ $ safix run --only stripe_key -- sh -c 'curl -u "$STRIPE_KEY:" https://api.strip
 
 Written as `safix run --only stripe_key -- curl -u "$STRIPE_KEY:" ...`, your own shell would expand `$STRIPE_KEY` before safix starts, to whatever it held then.
 
+## Mask values in what the command prints
+
+A command that logs its configuration, or a test that prints a failed request, can put a value it was given into its output, and from there into your terminal's scrollback or a CI log.
+`--redact` replaces each delivered value in the command's standard output and standard error with `[REDACTED]`:
+
+```console
+$ safix run --redact --scope server -- sh -c 'echo "connecting to $DATABASE_URL"'
+connecting to [REDACTED]
+```
+
+The values masked are the delivered ones, each value a delivered one is composed or extracted from, such as `DB_PASSWORD` above, and the contents of each file `as_path` delivers.
+Each is also masked in its standard and URL-safe base64 spellings, padded or not, in its percent-encoded spelling with upper or lower hex, as a JSON string escapes it, and without one trailing newline.
+A value split across two of the command's writes is still masked.
+
+To mask without the flag, declare it: `redact = true` on a scope masks every run of that scope, and `redact = true` on an entry masks that entry whenever it is decrypted for a run.
+`redact = false` on an entry keeps it visible even when its scope or `--redact` asks for masking, and `--no-redact` turns masking off for one run.
+
+```toml
+[scopes.server]
+secrets = ["DATABASE_URL", "STRIPE_KEY"]
+redact = true
+```
+
+Masking is not containment, and these are the limits:
+
+- The command still holds every value; it can write one to a file, a socket, another process or its own children's argument vectors, and nothing there is masked.
+- A value shorter than 6 bytes is not masked, because masking a short string replaces every unrelated occurrence of it and tells a reader where the value appears; nothing says a value was skipped, since saying so would tell a reader the value is short.
+- Only the spellings above are masked: a value compressed, hashed, reversed, hex-encoded, split by terminal styling, or re-encoded in any other way passes through.
+- The command sees pipes on standard output and standard error rather than your terminal, so a program that colours or pages its output only at a terminal behaves as it does in a pipe; standard input is still your terminal, and signals, the process group and the exit status are what they are without masking.
+- Output that could be the start of a value is held back at most 100 ms, then printed; only the part already printed of a value written that slowly is shown, and the rest is still masked.
+- When the command exits, what it has written is printed and the pipes are closed, so a background process it left behind can no longer print through safix.
+- Values whose spellings hold more than 1 MiB together are refused with `safix::redaction_too_large` before the command starts.
+
 ## Print entries for a tool that reads its own format
 
 `safix env` prints the same selection in one format and starts nothing.
@@ -102,6 +135,57 @@ In a step, `--format gha` prints an `::add-mask::` command for every line of eve
 With `GITHUB_ENV` unset, the run refuses with `safix::github_env_unset` before anything is decrypted.
 The step needs an identity that opens the files, as every decrypting verb does; [Using safix in CI](ci.md) covers giving a runner one.
 
+## Answer a tool's credential helper
+
+Some tools start a helper program to ask for a credential rather than reading their environment.
+`safix credential` is that helper for AWS, Cargo and Terraform, and finds each credential by the variable the tool itself would read, so the entries that serve `safix run -- <tool>` serve the helper too.
+It decrypts only the entry the tool asked for, after recording the access with the verb `credential`, and stores nothing the tool hands it.
+
+```toml
+[profiles.default]
+AWS_ACCESS_KEY_ID = {}
+AWS_SECRET_ACCESS_KEY = {}
+CARGO_REGISTRY_TOKEN = {}
+terraform-cloud = { variable = "TF_TOKEN_app_terraform_io" }
+
+[scopes.tools]
+secrets = ["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "CARGO_REGISTRY_TOKEN", "terraform-cloud"]
+```
+
+For AWS, name the command in `~/.aws/config`; it prints the JSON `credential_process` reads, with `AWS_SESSION_TOKEN` when one is delivered:
+
+```ini
+[profile shop]
+credential_process = safix credential aws --scope tools --repository /home/alice/src/shop
+```
+
+For Cargo, name safix as a credential provider in `~/.cargo/config.toml`; Cargo starts it as `safix --cargo-plugin` and passes the words after it in each request:
+
+```toml
+[registry]
+global-credential-providers = ["safix --scope tools --repository /home/alice/src/shop"]
+```
+
+A `get` for crates.io answers `CARGO_REGISTRY_TOKEN`, and for a registry configured as `[registries.<name>]` answers `CARGO_REGISTRIES_<NAME>_TOKEN`; a registry with no such entry is answered not-found, so Cargo asks its next provider, and `cargo login` and `cargo logout` are answered as not supported.
+
+For Terraform, put a link named `terraform-credentials-safix` to safix in the plugin directory and name the helper in `~/.terraformrc`:
+
+```console
+$ ln -s "$(command -v safix)" ~/.terraform.d/plugins/terraform-credentials-safix
+```
+
+```hcl
+credentials_helper "safix" {
+  args = ["--scope", "tools", "--repository", "/home/alice/src/shop"]
+}
+```
+
+A `get` for `app.terraform.io` answers `TF_TOKEN_app_terraform_io`, each `.` of the host written `_` and each `-` written `__`; a host with no such entry is answered `{}`, and `terraform login` and `terraform logout` are refused with `safix::credential_write_refused`, since safix writes values with `safix set` alone.
+
+`--repository` matters because each tool starts its helper in whatever directory it runs in.
+Each helper refuses with `safix::credential_to_terminal` when its standard output is a terminal.
+These protocols are implemented from the tools' documentation and source and tested by playing each tool's side; the tools themselves are not run in safix's tests.
+
 ## What each way of delivering exposes
 
 | Channel | What is exposed | Who can read it | For how long |
@@ -110,10 +194,11 @@ The step needs an identity that opens the files, as every decrypting verb does; 
 | `run`, a file | The value in a file of mode `0400` in a staging root of mode `0700`, on tmpfs or ramfs on Linux and on disk on macOS under `--allow-disk-staging` | The same user and root | The command's lifetime; after safix is killed with `SIGKILL`, until the next run on the same mount, logout or reboot; on a disk, also in free blocks afterwards |
 | `env --format shell`, `dotenv`, `json` | Every selected value, on standard output | Whatever reads standard output: the next program in a pipe, a file you redirect into, your shell after `eval` | As long as that reader keeps it |
 | `env --format gha` | Every selected value, in mask commands and in the `GITHUB_ENV` file | The runner, and every later step of the job, including third-party actions | The job's lifetime on the runner |
+| `credential` | The credential the tool asked for, on standard output | The tool that started the helper | As long as the tool keeps it; Cargo keeps a token for its session |
 | Nowhere | Argument vectors, safix's own standard error, refusals, the access log, the repository | Nobody | — |
 
 A command handed a value can put it anywhere, including in its own children's argument vectors; that is the command's to get right.
-safix does not filter what the command prints.
+Under `--redact`, safix masks the values in what the command prints on its standard output and standard error, and nowhere else.
 
 ## Where to go next
 

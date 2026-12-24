@@ -262,6 +262,9 @@ fn position(text: &str, offset: usize) -> (usize, usize) {
     (line, column)
 }
 
+/// The scopes a file declares, and those of them declared `redact = true`.
+type Scopes = (BTreeMap<String, Vec<String>>, BTreeSet<String>);
+
 struct Reader<'a> {
     file: &'a str,
 }
@@ -522,7 +525,7 @@ impl Reader<'_> {
         Ok(rotation)
     }
 
-    fn scopes(&self, item: &Item) -> Result<(BTreeMap<String, Vec<String>>, BTreeSet<String>)> {
+    fn scopes(&self, item: &Item) -> Result<Scopes> {
         let table = self.table(item, "[scopes]")?;
         let mut scopes = BTreeMap::new();
         let mut redacted = BTreeSet::new();

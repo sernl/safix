@@ -121,12 +121,20 @@ impl Redactor {
         let mut sizes: Vec<(usize, &str)> = Vec::new();
         for (entry, value) in values {
             let own = forms_of(value.expose());
-            sizes.push((own.iter().map(|form| form.len()).fold(0, usize::saturating_add), entry));
+            sizes.push((
+                own.iter()
+                    .map(|form| form.len())
+                    .fold(0, usize::saturating_add),
+                entry,
+            ));
             forms.extend(own);
         }
         forms.sort_unstable_by(|left, right| left.as_slice().cmp(right.as_slice()));
         forms.dedup_by(|left, right| left == right);
-        let total = forms.iter().map(|form| form.len()).fold(0, usize::saturating_add);
+        let total = forms
+            .iter()
+            .map(|form| form.len())
+            .fold(0, usize::saturating_add);
         if total > LIMIT {
             sizes.sort_by(|left, right| right.0.cmp(&left.0).then(left.1.cmp(right.1)));
             let excess = total.saturating_sub(LIMIT);
@@ -165,12 +173,7 @@ impl Redactor {
     /// Fresh state for one output stream.
     #[must_use]
     pub fn stream(&self) -> Stream<'_> {
-        let longest = self
-            .nodes
-            .iter()
-            .map(|node| node.depth)
-            .max()
-            .unwrap_or(0);
+        let longest = self.nodes.iter().map(|node| node.depth).max().unwrap_or(0);
         let longest = usize::try_from(longest).unwrap_or(0);
         Stream {
             redactor: self,
@@ -236,26 +239,25 @@ impl Redactor {
         };
         let mut state = 0_u32;
         for &byte in form {
-            state = match self.edge(state, byte) {
-                Some(next) => next,
-                None => {
-                    let index = u32::try_from(self.nodes.len()).map_err(|_| overflow())?;
-                    let parent = self.node(state);
-                    self.nodes.push(Node {
-                        byte,
-                        sibling: if state == 0 { 0 } else { parent.child },
-                        depth: parent.depth.checked_add(1).ok_or_else(overflow)?,
-                        ..Node::default()
-                    });
-                    if state == 0 {
-                        if let Some(slot) = self.root.get_mut(usize::from(byte)) {
-                            *slot = index;
-                        }
-                    } else if let Some(parent) = self.node_mut(state) {
-                        parent.child = index;
+            state = if let Some(next) = self.edge(state, byte) {
+                next
+            } else {
+                let index = u32::try_from(self.nodes.len()).map_err(|_| overflow())?;
+                let parent = self.node(state);
+                self.nodes.push(Node {
+                    byte,
+                    sibling: if state == 0 { 0 } else { parent.child },
+                    depth: parent.depth.checked_add(1).ok_or_else(overflow)?,
+                    ..Node::default()
+                });
+                if state == 0 {
+                    if let Some(slot) = self.root.get_mut(usize::from(byte)) {
+                        *slot = index;
                     }
-                    index
+                } else if let Some(parent) = self.node_mut(state) {
+                    parent.child = index;
                 }
+                index
             };
         }
         let length = u32::try_from(form.len()).map_err(|_| overflow())?;
@@ -435,7 +437,7 @@ fn forms_of(value: &[u8]) -> Vec<Zeroizing<Vec<u8>>> {
         forms.push(percent(base, b"0123456789ABCDEF"));
         forms.push(percent(base, b"0123456789abcdef"));
         if std::str::from_utf8(base).is_ok() {
-            forms.push(json(base));
+            forms.push(json_escaped(base));
         }
     }
     forms.retain(|form| form.len() >= MINIMUM);
@@ -509,7 +511,12 @@ fn percent(bytes: &[u8], digits: &[u8; 16]) -> Zeroizing<Vec<u8>> {
         } else {
             encoded.push(b'%');
             encoded.push(digits.get(usize::from(byte >> 4)).copied().unwrap_or(b'0'));
-            encoded.push(digits.get(usize::from(byte & 0x0F)).copied().unwrap_or(b'0'));
+            encoded.push(
+                digits
+                    .get(usize::from(byte & 0x0F))
+                    .copied()
+                    .unwrap_or(b'0'),
+            );
         }
     }
     encoded
@@ -518,7 +525,7 @@ fn percent(bytes: &[u8], digits: &[u8; 16]) -> Zeroizing<Vec<u8>> {
 /// The JSON string escaping of text in its minimal form: `"` and `\` escaped,
 /// the five control characters with short escapes written so, every other
 /// control character as `\u00xx`, and nothing else changed.
-fn json(text: &[u8]) -> Zeroizing<Vec<u8>> {
+pub(super) fn json_escaped(text: &[u8]) -> Zeroizing<Vec<u8>> {
     let short = |byte: u8| match byte {
         b'"' => Some(b'"'),
         b'\\' => Some(b'\\'),
@@ -545,7 +552,12 @@ fn json(text: &[u8]) -> Zeroizing<Vec<u8>> {
         } else if byte < 0x20 {
             escaped.extend_from_slice(b"\\u00");
             escaped.push(digits.get(usize::from(byte >> 4)).copied().unwrap_or(b'0'));
-            escaped.push(digits.get(usize::from(byte & 0x0F)).copied().unwrap_or(b'0'));
+            escaped.push(
+                digits
+                    .get(usize::from(byte & 0x0F))
+                    .copied()
+                    .unwrap_or(b'0'),
+            );
         } else {
             escaped.push(byte);
         }
@@ -607,7 +619,9 @@ impl<W: Write> Lane<'_, W> {
             return;
         };
         let wanted = match self.left {
-            Some(left) => usize::try_from(left).unwrap_or(usize::MAX).min(buffer.len()),
+            Some(left) => usize::try_from(left)
+                .unwrap_or(usize::MAX)
+                .min(buffer.len()),
             None => buffer.len(),
         };
         if wanted == 0 {
@@ -720,8 +734,7 @@ pub fn pump<O: Write, E: Write>(
         let due = [lanes.0.due(), lanes.1.due()].into_iter().flatten().min();
         let timeout = match due {
             Some(due) => Some(
-                Timespec::try_from(due.saturating_duration_since(now))
-                    .map_err(io::Error::other)?,
+                Timespec::try_from(due.saturating_duration_since(now)).map_err(io::Error::other)?,
             ),
             None => None,
         };
@@ -809,11 +822,11 @@ pub fn wait(redactor: &Redactor, mut child: std::process::Child) -> io::Result<E
             io::stdout(),
             io::stderr(),
         );
-        let waited = waiter
+        let status = waiter
             .join()
             .map_err(|_| io::Error::other("the wait on the command did not return"))?;
         pumped?;
-        waited
+        status
     })
 }
 
@@ -868,7 +881,7 @@ mod tests {
         for form in &forms {
             for (start, window) in input.windows(form.len()).enumerate() {
                 if window == form.as_slice() {
-                    intervals.push((start, start + form.len()));
+                    intervals.push((start, start.checked_add(form.len()).unwrap()));
                 }
             }
         }
@@ -883,11 +896,11 @@ mod tests {
         let mut result = Vec::new();
         let mut cursor = 0;
         for (start, end) in merged {
-            result.extend_from_slice(&input[cursor..start]);
+            result.extend_from_slice(input.get(cursor..start).unwrap());
             result.extend_from_slice(MASK);
             cursor = end;
         }
-        result.extend_from_slice(&input[cursor..]);
+        result.extend_from_slice(input.get(cursor..).unwrap());
         result
     }
 
@@ -912,10 +925,9 @@ mod tests {
         assert_ne!(expected, input.to_vec());
         for first in 0..=input.len() {
             for second in first..=input.len() {
-                let output = streamed(
-                    &redactor,
-                    &[&input[..first], &input[first..second], &input[second..]],
-                );
+                let (head, rest) = input.split_at(first);
+                let (middle, tail) = rest.split_at(second.checked_sub(first).unwrap());
+                let output = streamed(&redactor, &[head, middle, tail]);
                 assert_eq!(output, expected, "cut at {first} and {second}");
             }
         }
@@ -966,7 +978,9 @@ mod tests {
                 );
                 let core = base64_core(value, alphabet, prefix.len() % 3).unwrap();
                 assert!(
-                    !output.windows(core.len()).any(|window| window == core.as_slice()),
+                    !output
+                        .windows(core.len())
+                        .any(|window| window == core.as_slice()),
                     "the value's characters survived at offset {}",
                     prefix.len()
                 );
@@ -995,13 +1009,14 @@ mod tests {
         let small = b"small-but-long-enough".to_vec();
         let secrets = [secret(&big), secret(&small)];
         let refused = Redactor::new([("big", &secrets[0]), ("small", &secrets[1])]).unwrap_err();
-        match refused {
-            Error::RedactionTooLarge { entries, limit } => {
-                assert_eq!(entries, ["big"]);
-                assert_eq!(limit, LIMIT);
-            }
-            other => panic!("unexpected refusal {}", other.code()),
-        }
+        assert!(
+            matches!(
+                &refused,
+                Error::RedactionTooLarge { entries, limit } if entries == &["big"] && *limit == LIMIT
+            ),
+            "unexpected refusal {}",
+            refused.code()
+        );
     }
 
     proptest::proptest! {
@@ -1023,16 +1038,6 @@ mod tests {
     /// being read rather than never.
     #[test]
     fn the_pump_masks_across_reads_and_releases_a_held_prefix() {
-        let redactor = redactor(&[b"0123456789abcdef"]);
-        let (out_reader, out_writer) = rustix::pipe::pipe().unwrap();
-        let (err_reader, err_writer) = rustix::pipe::pipe().unwrap();
-        let (exit_reader, exit_writer) = rustix::pipe::pipe().unwrap();
-        let mut filler = vec![b'.'; CHUNK - 5];
-        filler.extend_from_slice(b"0123456789abcdef|");
-        rustix::io::write(&out_writer, &filler).unwrap();
-        rustix::io::write(&err_writer, b"waiting 0123").unwrap();
-
-        let (sent, received) = std::sync::mpsc::channel::<Vec<u8>>();
         struct Sink(std::sync::mpsc::Sender<Vec<u8>>);
         impl Write for Sink {
             fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
@@ -1043,6 +1048,16 @@ mod tests {
                 Ok(())
             }
         }
+        let redactor = redactor(&[b"0123456789abcdef"]);
+        let (out_reader, out_writer) = rustix::pipe::pipe().unwrap();
+        let (err_reader, err_writer) = rustix::pipe::pipe().unwrap();
+        let (exit_reader, exit_writer) = rustix::pipe::pipe().unwrap();
+        let mut filler = vec![b'.'; CHUNK - 5];
+        filler.extend_from_slice(b"0123456789abcdef|");
+        rustix::io::write(&out_writer, &filler).unwrap();
+        rustix::io::write(&err_writer, b"waiting 0123").unwrap();
+
+        let (sent, received) = std::sync::mpsc::channel::<Vec<u8>>();
         let mut out = Vec::new();
         std::thread::scope(|scope| {
             let pumping = scope.spawn(|| {
@@ -1059,7 +1074,11 @@ mod tests {
             let bound = Instant::now() + Duration::from_secs(30);
             while !err.ends_with(b"0123") {
                 let left = bound.saturating_duration_since(Instant::now());
-                err.extend(received.recv_timeout(left).expect("the held prefix was never shown"));
+                err.extend(
+                    received
+                        .recv_timeout(left)
+                        .expect("the held prefix was never shown"),
+                );
             }
             assert_eq!(err, b"waiting 0123");
             drop(out_writer);

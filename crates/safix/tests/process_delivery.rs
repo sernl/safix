@@ -767,8 +767,12 @@ fn masked() -> Fixture {
          redact = true",
     );
     run(&fixture, &["set", "alice", "api_token"], Some(CANARY)).expect_success("set");
-    run(&fixture, &["set", "alice", "db_password"], Some("password-canary-2"))
-        .expect_success("set");
+    run(
+        &fixture,
+        &["set", "alice", "db_password"],
+        Some("password-canary-2"),
+    )
+    .expect_success("set");
     fixture
 }
 
@@ -789,7 +793,11 @@ fn redact_masks_a_value_on_both_streams_and_leaves_the_rest() {
     )
     .expect_success("run --redact");
     assert_eq!(stdout(&masked), "out:[REDACTED]|tail\n");
-    assert!(masked.stderr.contains("err:[REDACTED]\n"), "{}", masked.stderr);
+    assert!(
+        masked.stderr.contains("err:[REDACTED]\n"),
+        "{}",
+        masked.stderr
+    );
     masked.silent_about("token-canary-1");
 }
 
@@ -821,7 +829,10 @@ fn encoded_forms_of_a_value_are_masked() {
     .expect_success("run --redact");
     let shown = stdout(&masked);
     for line in shown.lines() {
-        assert!(line.contains("[REDACTED]"), "{line} was not masked in {shown}");
+        assert!(
+            line.contains("[REDACTED]"),
+            "{line} was not masked in {shown}"
+        );
     }
     assert_eq!(shown.lines().count(), 2, "{shown}");
 }
@@ -832,14 +843,28 @@ fn a_scope_declared_redact_masks_without_the_flag_and_honours_redact_false() {
     let declared = shell(&fixture, &["--scope", "masked"], BOTH_STREAMS, &[])
         .expect_success("run --scope masked");
     assert_eq!(stdout(&declared), "out:[REDACTED]|password-canary-2\n");
-    assert!(declared.stderr.contains("err:[REDACTED]\n"), "{}", declared.stderr);
+    assert!(
+        declared.stderr.contains("err:[REDACTED]\n"),
+        "{}",
+        declared.stderr
+    );
 
-    let forced = shell(&fixture, &["--redact", "--only", "db_password"], BOTH_STREAMS, &[])
-        .expect_success("redact = false outlives --redact");
+    let forced = shell(
+        &fixture,
+        &["--redact", "--only", "db_password"],
+        BOTH_STREAMS,
+        &[],
+    )
+    .expect_success("redact = false outlives --redact");
     assert_eq!(stdout(&forced), "out:|password-canary-2\n");
 
-    let off = shell(&fixture, &["--no-redact", "--scope", "masked"], BOTH_STREAMS, &[])
-        .expect_success("run --no-redact");
+    let off = shell(
+        &fixture,
+        &["--no-redact", "--scope", "masked"],
+        BOTH_STREAMS,
+        &[],
+    )
+    .expect_success("run --no-redact");
     assert_eq!(stdout(&off), format!("out:{CANARY}|password-canary-2\n"));
 
     let unmasked = shell(&fixture, &["--only", "api_token"], BOTH_STREAMS, &[])
@@ -866,7 +891,15 @@ fn redact_and_no_redact_together_are_a_usage_error() {
     let fixture = three();
     let refused = refused(
         &fixture,
-        &["run", "--redact", "--no-redact", "--only", "api_token", "--", "true"],
+        &[
+            "run",
+            "--redact",
+            "--no-redact",
+            "--only",
+            "api_token",
+            "--",
+            "true",
+        ],
     );
     assert_eq!(refused.refusal_code(), "usage", "{}", refused.stderr);
 }
@@ -874,7 +907,12 @@ fn redact_and_no_redact_together_are_a_usage_error() {
 #[test]
 fn a_masked_child_keeps_its_status() {
     let fixture = canaried();
-    let exited = shell(&fixture, &["--redact", "--only", "api_token"], "exit 7", &[]);
+    let exited = shell(
+        &fixture,
+        &["--redact", "--only", "api_token"],
+        "exit 7",
+        &[],
+    );
     assert_eq!(exited.code, Some(7));
     let killed = shell(
         &fixture,
@@ -896,7 +934,11 @@ fn a_termination_reaches_a_masked_child_once() {
     let mut safix = started(&fixture, &["--redact", "--only", "api_token"], &script);
     signal(safix.id(), "TERM");
     let status = safix.wait().unwrap();
-    assert_eq!(status.code(), Some(3), "run did not exit with the child's status");
+    assert_eq!(
+        status.code(),
+        Some(3),
+        "run did not exit with the child's status"
+    );
     assert_eq!(std::fs::read_to_string(&counted).unwrap(), "TERM\n");
 }
 
@@ -955,10 +997,66 @@ fn a_masked_child_sees_a_pipe_where_safix_has_a_terminal() {
                   if [ -t 0 ]; then i=tty; else i=pipe; fi; echo \"stdout=$o stdin=$i\"";
     for (words, expected) in [
         (&["--only", "api_token"][..], "stdout=tty stdin=tty"),
-        (&["--redact", "--only", "api_token"][..], "stdout=pipe stdin=tty"),
+        (
+            &["--redact", "--only", "api_token"][..],
+            "stdout=pipe stdin=tty",
+        ),
     ] {
         let (mut safix, mut terminal) = at_a_terminal(&fixture, words, script);
         read_until(&mut terminal, expected);
         assert!(safix.wait().unwrap().success());
     }
+}
+
+// Drill: prompting through `set --missing`'s whole flow, unfiltered, turns this
+// test red on `other_key`'s prompt.
+#[test]
+#[cfg(target_os = "linux")]
+fn set_missing_asks_for_the_selected_entries_without_a_value_then_starts() {
+    use std::io::Write as _;
+
+    let fixture = declared(
+        "API_TOKEN = { held_by = \"alice\" }\n\
+         DB_PASSWORD = { held_by = \"alice\" }\n\
+         OTHER_KEY = { held_by = \"alice\" }",
+    );
+    run(
+        &fixture,
+        &["set", "alice", "db_password"],
+        Some("password-canary-2"),
+    )
+    .expect_success("set");
+    let (mut safix, mut terminal) = at_a_terminal(
+        &fixture,
+        &[
+            "--set-missing",
+            "--only",
+            "api_token",
+            "--only",
+            "db_password",
+        ],
+        "printf 'got %s %s\\n' \"$API_TOKEN\" \"$DB_PASSWORD\"",
+    );
+    let asked = read_until(&mut terminal, "value: ");
+    assert!(asked.contains("api_token"), "{asked}");
+    assert!(!asked.contains("other_key"), "{asked}");
+    terminal.write_all(b"typed-token-9\n").unwrap();
+    read_until(&mut terminal, "again: ");
+    terminal.write_all(b"typed-token-9\n").unwrap();
+    let shown = read_until(&mut terminal, "got typed-token-9 password-canary-2");
+    assert!(!shown.contains("other_key"), "{shown}");
+    assert!(safix.wait().unwrap().success());
+    let log = fixture.git(&["log", "-1", "--format=%s"]);
+    assert_eq!(log.trim(), "chore(safix): set api_token for alice");
+}
+
+#[test]
+fn set_missing_without_a_terminal_is_refused_before_anything_is_read() {
+    let fixture = three();
+    let refused = refused(
+        &fixture,
+        &["run", "--set-missing", "--only", "api_token", "--", "true"],
+    )
+    .expect_refusal("no terminal");
+    assert_eq!(refused.refusal_code(), "missing_needs_terminal");
 }

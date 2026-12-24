@@ -687,7 +687,10 @@ fn levels() -> Vec<Level> {
         Level {
             name: "scope",
             properties: "/$defs/scope/properties",
-            read: vec![("secrets", scope.clone())],
+            read: vec![
+                ("secrets", scope.clone()),
+                ("redact", format!("{scope}redact = true\n")),
+            ],
             refused: Vec::new(),
             unknown: format!("{scope}nonesuch = \"x\"\n"),
         },
@@ -715,6 +718,7 @@ fn levels() -> Vec<Level> {
                 ("type", "type = \"password\"".to_owned()),
                 ("generate", "generate = true".to_owned()),
                 ("as_path", "as_path = true".to_owned()),
+                ("redact", "redact = true".to_owned()),
                 ("composed", "composed = \"x\"".to_owned()),
                 ("encoding", "encoding = \"hex\"".to_owned()),
                 ("extract", format!("{extract} }}")),

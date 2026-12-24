@@ -113,6 +113,17 @@ The command, every process it starts, every process of the same user through `/p
 The command inherits safix's own environment less the variables naming the identity safix decrypted with, unless `--inherit-identity` is given, and less the variables of held entries the selection leaves out; a value composed into another is not delivered on its own.
 safix writes no value to its own output, its argument vector or its refusals; what the command does with a value is the command's.
 
+Under masking (`--redact`, or a scope or entry declared `redact = true`), safix reads the command's standard output and standard error through pipes and replaces each masked value, and its base64, percent-encoded and JSON-escaped spellings, with `[REDACTED]` before copying them on.
+The masked values sit in safix's memory for the command's lifetime, in buffers wiped when the run ends, beside the decrypted values `run` already held.
+Masking is a filter over two streams, not containment: the command still holds every value and can write it to a file, a socket or another process, a spelling not listed is in the clear, a value shorter than 6 bytes is never masked, and a part of a value the command writes more slowly than 100 ms is printed before the rest is matched.
+
+## Credential helpers
+
+`safix credential aws`, `cargo` and `terraform` print one credential on standard output for the tool that started them, and refuse a terminal there.
+The tool keeps the credential as it keeps any other credential from a helper: AWS's SDKs in their credential cache, Cargo for its session, Terraform for one command.
+A helper decrypts only the entry delivered under the variable the tool asked for, writes an access record first, and stores nothing the tool sends it; `terraform login` and `terraform logout` are refused, and `cargo login` and `cargo logout` are answered as not supported.
+A Cargo request's `args` are words from Cargo's own configuration, read as a command line; a configuration you did not write can select any entry you hold, as a command line can.
+
 ## Values printed by `safix env`, `get` and `view`
 
 `env` prints every selected value on standard output, for whatever reads it: the next program in a pipe, a file you redirect into, a shell that evaluates it.
@@ -127,8 +138,8 @@ Masking is GitHub's best-effort filter over the job's log, not containment: a va
 
 ## The access log
 
-Every `get`, `view`, `edit`, `run`, `env`, provider read and `identity backup` writes a record before anything is decrypted, to `$XDG_STATE_HOME/safix/access.jsonl`, mode `0600` in a `0700` directory.
-A record holds the time, the verb, the holder, the entry names, the outcome, the reason, the uid and login name, the coding agent detected, the parent process id, the repository path, and for `run` the first word of the command.
+Every `get`, `view`, `edit`, `run`, `env`, `credential`, provider read and `identity backup` writes a record before anything is decrypted, to `$XDG_STATE_HOME/safix/access.jsonl`, mode `0600` in a `0700` directory.
+A record holds the time, the verb, the holder, the entry names, the outcome, the reason, the uid and login name, the coding agent detected, the parent process id, the repository path, and for `run` the first word of the command, for `credential` the protocol.
 It never holds a value, nor a digest or encoding of one.
 Entry names, reasons and repository paths are themselves sensitive, and anyone who can read your files can read them.
 

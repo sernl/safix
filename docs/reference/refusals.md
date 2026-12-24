@@ -147,6 +147,9 @@ No message quotes a `default`: a refusal names the file, the table and the key.
 | `safix::path_not_deliverable` | `env` was asked for an entry delivered as a file | Use `safix run`, which removes the file when the command exits |
 | `safix::env_to_terminal` | `env`'s standard output is a terminal | Redirect it, or pass `--allow-terminal` to print the values on screen |
 | `safix::redaction_too_large` | `run` was to mask values whose forms, with their encoded spellings, hold more than 1 MiB together; nothing was started | It names the largest entries; declare them `redact = false`, leave them out of the selection, or run without `--redact` |
+| `safix::credential_variable_missing` | `credential aws` found neither `AWS_ACCESS_KEY_ID` nor `AWS_SECRET_ACCESS_KEY`, or only one of them, among the selected entries | Declare both, by those names or with `variable = "..."`, and select them |
+| `safix::credential_to_terminal` | A `credential` command's standard output is a terminal; nothing was decrypted | Run it as the tool's helper, or redirect its output |
+| `safix::credential_write_refused` | Terraform asked its helper to `store` or `forget` a token | safix writes values with `safix set`; declare the token as `TF_TOKEN_<host>` and set it there |
 | `safix::github_env_unset` | `--format gha` ran without `GITHUB_ENV` | Run it in a GitHub Actions step, where the runner sets it |
 | `safix::command_unavailable` | `run`'s command was not found or could not be executed | The run exits 127 or 126, as a shell does |
 

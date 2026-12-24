@@ -7,7 +7,7 @@ This page lets you read what the access log records, where it lives, when a run 
 ## What it records
 
 safix records every time it begins to reveal a value to a caller, in a file you own.
-The verbs that reveal one are `get`, `view`, `edit`, `run`, `env`, the provider endpoint and `identity backup`.
+The verbs that reveal one are `get`, `view`, `edit`, `run`, `env`, `credential`, the provider endpoint and `identity backup`.
 `install`, `sync`, `audit`, `generate`, `rotate` and the check `import --delete-source` makes before deleting its source decrypt for a host, a bridge or a verification rather than for a person asking, and write no record.
 
 ```console
@@ -22,6 +22,7 @@ TIME                  VERB  MODE   HOLDER  ENTRY                    OUTCOME  AGE
 One JSON line per access, written and flushed before the value is decrypted, carrying `"schema": "access-log-record/1"`.
 It holds the time, the verb, how the value was reached (`named`, `preview` or `chosen`), the holder, the entry or entries, the outcome and any refusal code, the reason and where it came from, the uid, `USER`, the coding agent detected, the parent process id and the repository path.
 A `run` record also holds the first word of the command started, and nothing after it.
+A `credential` record holds the protocol answered, `aws`, `cargo` or `terraform`, in the same field.
 No value, and no digest or encoding of one, is ever recorded.
 Entry names, holder names, repository paths and reasons are themselves metadata a reader learns something from, so treat the file as sensitive.
 `schema/access-log-record.schema.json` is the record's published shape; `safix log --json` prints the stored lines byte for byte.

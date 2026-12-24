@@ -35,6 +35,7 @@ The table follows the order `safix -h` lists them in.
 | [`view`](cli/reading-values.md#view) | Shows one value, or offers a list to choose from | Only to offer the list |
 | [`run`](cli/reading-values.md#run) | Starts a command with selected values in its environment | No |
 | [`env`](cli/reading-values.md#env) | Prints selected values for another program to read | Refuses one on standard output unless `--allow-terminal` |
+| [`credential`](cli/reading-values.md#credential) | Answers the credential helper protocol of AWS, Cargo or Terraform | Refuses one on standard output |
 | [`list`](cli/reading-values.md#list) | Prints every name a person holds | No |
 | [`log`](cli/reading-values.md#log) | Prints the access log | No |
 | [`generate`](cli/generating-and-rotating.md#generate) | Mints values from declared generators | Only for prompts and the cascade confirmation |

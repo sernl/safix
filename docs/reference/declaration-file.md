@@ -51,6 +51,7 @@ Every key of the table is one declaration, written as an inline table or as its 
 #### `[scopes.<scope>]`
 
 `secrets` (a non-empty array of keys, none twice) names the declarations a scope selects; `safix run --scope` and `safix env --scope` deliver those alone.
+`redact` (boolean) set to `true` masks the scope's values in the output of every `safix run --scope` of it, as `--redact` does; a scope of an extending file replaces the setting of the scope it extends.
 
 ## A declaration
 
@@ -62,6 +63,7 @@ Every key of the table is one declaration, written as an inline table or as its 
 | `type` | string | One of the fourteen secret types in [Typed generators](declarations.md#typed-generators). With `generate` it is what is minted; without it, nothing is minted. A conversion type is refused, and any other string is refused with `safix::declaration_invalid`. |
 | `generate` | boolean or table | `false`, the default, mints nothing. `true` mints the `type` with its default options. A table holds the type's options beside `files`, `runtime_inputs` and `network`; see [In `safix.toml`](declarations.md#in-safixtoml). `generate` without `type` is refused. |
 | `as_path` | boolean | Deliver a path to a file holding the value rather than the value. |
+| `redact` | boolean | `true` masks the value in the output of a `safix run` that decrypts it; `false` never masks it, even under `--redact` or a scope's `redact = true`. Unset follows the scope and the flag. |
 | `composed` | string | A value built from others: `${NAME}` is the value of the declaration whose variable is `NAME`, and `$$` is a literal `$`. |
 | `encoding` | string | `base64`, `base64url` or `hex`: how the stored value is decoded before delivery. |
 | `extract` | table | `{ format = "json" \| "ini", pointer = … }`: one field of a structured value, read from this declaration's own stored value or, with `from`, from another declaration's. |

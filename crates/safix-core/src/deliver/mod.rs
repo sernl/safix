@@ -15,6 +15,7 @@
 
 mod child;
 mod compose;
+pub mod credential;
 mod encoding;
 mod extract;
 pub mod format;
@@ -322,6 +323,72 @@ impl std::fmt::Debug for Delivery {
     }
 }
 
+/// The entries a selection names, in name order, refusing an unknown scope or
+/// an entry the person cannot be delivered.
+fn resolve(
+    workspace: &Workspace,
+    user: &str,
+    selection: &Selection,
+    specs: &BTreeMap<String, Deliverable>,
+    contract: &crate::model::Contract,
+) -> Result<Vec<String>> {
+    let held_names = || specs.keys().cloned().collect::<Vec<_>>();
+    let unknown = |name: &str| Error::UnknownName {
+        user: user.to_owned(),
+        name: name.to_owned(),
+        held: held_names(),
+        declarations: workspace.declared(),
+    };
+    let named: &[String] = match selection {
+        Selection::All => return Ok(specs.keys().cloned().collect()),
+        Selection::Only(names) => names,
+        Selection::Scope(scope) => {
+            contract
+                .scopes
+                .get(scope)
+                .ok_or_else(|| Error::UnknownScope {
+                    scope: scope.clone(),
+                    declared: contract.scopes.keys().cloned().collect(),
+                })?
+        }
+    };
+    let mut chosen: Vec<String> = Vec::new();
+    for name in named {
+        if !specs.contains_key(name) {
+            return Err(unknown(name));
+        }
+        if !chosen.contains(name) {
+            chosen.push(name.clone());
+        }
+    }
+    chosen.sort();
+    Ok(chosen)
+}
+
+/// The entries a selection names and the variable each is delivered under,
+/// judging nothing about their values and decrypting nothing: what a
+/// credential command reads to find the one entry its tool asked for.
+///
+/// # Errors
+///
+/// [`Error::UnknownUser`], [`Error::UnknownScope`], [`Error::UnknownName`], or
+/// whatever reading the declarations refuses.
+pub fn selected_variables(
+    workspace: &Workspace,
+    user: &str,
+    selection: &Selection,
+) -> Result<Vec<(String, String)>> {
+    let specs = deliverable(workspace, user)?;
+    let contract = workspace.contract()?;
+    Ok(resolve(workspace, user, selection, &specs, contract)?
+        .into_iter()
+        .filter_map(|name| {
+            let variable = specs.get(&name)?.variable.clone();
+            Some((name, variable))
+        })
+        .collect())
+}
+
 /// Resolve a selection for `user` under the workspace's profile, decrypting
 /// nothing.
 ///
@@ -334,50 +401,7 @@ impl std::fmt::Debug for Delivery {
 pub fn plan<'w>(workspace: &'w Workspace, user: &str, selection: &Selection) -> Result<Plan<'w>> {
     let specs = deliverable(workspace, user)?;
     let contract = workspace.contract()?;
-
-    let held_names = || specs.keys().cloned().collect::<Vec<_>>();
-    let unknown = |name: &str| Error::UnknownName {
-        user: user.to_owned(),
-        name: name.to_owned(),
-        held: held_names(),
-        declarations: workspace.declared(),
-    };
-    let selected: Vec<String> = match selection {
-        Selection::All => specs.keys().cloned().collect(),
-        Selection::Only(names) => {
-            let mut chosen: Vec<String> = Vec::new();
-            for name in names {
-                if !specs.contains_key(name) {
-                    return Err(unknown(name));
-                }
-                if !chosen.contains(name) {
-                    chosen.push(name.clone());
-                }
-            }
-            chosen.sort();
-            chosen
-        }
-        Selection::Scope(scope) => {
-            let listed = contract
-                .scopes
-                .get(scope)
-                .ok_or_else(|| Error::UnknownScope {
-                    scope: scope.clone(),
-                    declared: contract.scopes.keys().cloned().collect(),
-                })?;
-            let mut chosen: Vec<String> = Vec::new();
-            for name in listed {
-                if !specs.contains_key(name) {
-                    return Err(unknown(name));
-                }
-                if !chosen.contains(name) {
-                    chosen.push(name.clone());
-                }
-            }
-            chosen.sort();
-            chosen
-        }
-    };
+    let selected = resolve(workspace, user, selection, &specs, contract)?;
 
     variable::check(selected.iter().filter_map(|name| {
         specs
@@ -484,7 +508,11 @@ impl Plan<'_> {
                         .map(str::to_owned),
                 );
             }
-            if let Some(source) = spec.extract.as_ref().and_then(|extract| extract.from.clone()) {
+            if let Some(source) = spec
+                .extract
+                .as_ref()
+                .and_then(|extract| extract.from.clone())
+            {
                 from.push(source);
             }
         }
