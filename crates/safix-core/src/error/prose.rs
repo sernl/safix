@@ -1740,6 +1740,18 @@ pub(super) fn sync_group_pull_refused(mapping: &str, pulled_by: &str) -> String 
     )
 }
 
+/// A two-way mapping's recorded agreement is damaged or from another release.
+pub(super) fn sync_memory_unreadable(mapping: &str, address: &str, reason: &str) -> String {
+    format!(
+        "the two sides of {mapping} differ, and the record of what they last agreed on, \
+        kept in the store for {address}, cannot be read: {reason}. Nothing was written for it.\n\
+        \n\
+        If a newer safix wrote the record, run that release. Otherwise delete the record, \
+        the item or field named safix-sync-state, and settle the two sides with one of the \
+        one-way modes; the next two-way run that writes records a new agreement."
+    )
+}
+
 /// A plugin recipient whose plugin is not declared.
 pub(super) fn recipient_kind_undeclared(
     recipient: &str,

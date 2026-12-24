@@ -74,8 +74,8 @@
 //! # The memory is a concealed field of the mapped item
 //!
 //! A `two-way` mapping's last agreement is [`STATE_FIELD`], a `CONCEALED` custom
-//! field on the item itself, carrying the shared `safix-sync-v1 <fingerprint>`
-//! line [`crate::sync::FORMAT`] names. So this target reserves no item name and
+//! field on the item itself, carrying the shared agreement record, the
+//! line [`crate::agreement`] describes. So this target reserves no item name and
 //! has no reserved-name refusal: keepassxc's companion entry exists only because
 //! `keepassxc-cli` cannot write a custom attribute on any verb, and `op` can.
 

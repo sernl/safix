@@ -300,7 +300,7 @@ fn a_two_way_mappings_memory_is_not_lingering() {
         .pass_holds("alice/both.safix-sync-state")
         .expect("a two-way mapping recorded no agreement");
     assert!(
-        companion.starts_with("safix-sync-v1 "),
+        companion.starts_with("safix-sync-v2 "),
         "the recorded agreement carries no format tag: {companion}"
     );
 

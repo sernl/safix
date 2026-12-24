@@ -67,7 +67,7 @@ Every run SHALL open with one `secret-tool` question naming no item and SHALL re
 
 ### Requirement: The two-way memory is a companion item holding no value
 
-A `two-way` mapping SHALL record its last agreement in a companion item whose only attribute is `safix-sync-state`, valued the mapping's address, holding a digest and never the value.
+A `two-way` mapping SHALL record its last agreement in a companion item whose only attribute is `safix-sync-state`, valued the mapping's address, holding the agreement record and never the value.
 A declaration naming the attribute `safix-sync-state` SHALL be refused at evaluation.
 No mode SHALL delete an item.
 

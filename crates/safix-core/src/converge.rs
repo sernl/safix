@@ -35,13 +35,14 @@
 //! # No value appears anywhere
 //!
 //! An outcome names mappings and field names, never a value; the memory is a
-//! digest of the agreed value under [`crate::sync::FORMAT`] and lands only in
-//! the store it is about.
+//! salted, slow hash of the agreed value, described in [`crate::agreement`], and
+//! lands only in the store it is about.
 
 use std::collections::BTreeMap;
 
 use zeroize::Zeroizing;
 
+use crate::agreement::{self, Agreement};
 use crate::bridge;
 use crate::endpoint::{self, Endpoint, Existing, Record, ResolvedFields, Verdict};
 use crate::error::{Error, Result};
@@ -49,7 +50,7 @@ use crate::model::{Fields, SafixSide};
 use crate::progress::{Progress, log};
 use crate::secret::Secret;
 use crate::set::{self, ValueSource};
-use crate::sync::{self, Outcome};
+use crate::sync::Outcome;
 use crate::workspace::Workspace;
 
 /// Which way one mapping converges, whatever its store calls the mode.
@@ -533,8 +534,20 @@ fn decide(
             } else {
                 None
             };
-            let agreement = |remembered: &Secret, value: &Secret| agrees(remembered, value);
-            match endpoint::judge(ours.as_ref(), theirs, remembered.as_ref(), &agreement) {
+            // A record that does not read is not taken for an absent one: which
+            // side moved is what it says, and it cannot be asked.
+            let remembered = match remembered.as_ref().map(Agreement::parse).transpose() {
+                Ok(remembered) => remembered,
+                Err(reason) => {
+                    return Decision::Settled(Outcome::NotJudged(Error::SyncMemoryUnreadable {
+                        mapping: link.id.to_owned(),
+                        address: link.address.clone(),
+                        reason,
+                    }));
+                }
+            };
+            let matches = |remembered: &Agreement, value: &Secret| remembered.matches(value);
+            match endpoint::judge(ours.as_ref(), theirs, remembered.as_ref(), &matches) {
                 // A field has one author, so a two-way mapping's fields converge
                 // toward the declaration — and no agreement is recorded for one,
                 // because there is nothing for a memory to arbitrate.
@@ -794,22 +807,6 @@ fn duplicate(value: &Secret) -> Result<Secret> {
     Secret::read_from(&mut bytes.as_slice())
 }
 
-/// Whether the remembered agreement is the one this value would have recorded.
-///
-/// Compared as bytes against the line a converging write would record, which
-/// is what makes a memory written under a tag this version does not know
-/// behave as no memory: it matches neither side, and the judge reports a
-/// conflict rather than guessing.
-fn agrees(remembered: &Secret, value: &Secret) -> bool {
-    memory_of(value).is_ok_and(|written| written.equals(remembered))
-}
-
-/// The agreement a converging two-way write records, as a value.
-fn memory_of(value: &Secret) -> Result<Secret> {
-    let line = sync::memory_of(value);
-    Secret::read_from(&mut line.as_bytes())
-}
-
 /// safix holds nothing for this mapping, and its mode makes safix the source.
 fn empty_source(workspace: &Workspace, link: &Link<'_>) -> Error {
     let (file, generated) = workspace
@@ -846,7 +843,7 @@ fn push(
         ),
     );
     let memory = if remember {
-        match memory_of(&value) {
+        match agreement::record(&value) {
             Ok(memory) => Some(memory),
             Err(reason) => return Outcome::Refused(reason),
         }
@@ -891,7 +888,7 @@ fn pull(
         return Outcome::Refused(Error::NoValueRead);
     };
     // Derived before the write path consumes the value.
-    let memory = match memory_of(&value) {
+    let memory = match remember.then(|| agreement::record(&value)).transpose() {
         Ok(memory) => memory,
         Err(reason) => return Outcome::Refused(reason),
     };
@@ -914,7 +911,7 @@ fn pull(
         }
         Ok(_) => {}
     }
-    if remember
+    if let Some(memory) = memory
         && let Err(reason) = endpoint.remember(
             &link.address,
             &memory,
@@ -932,7 +929,7 @@ fn record_only(endpoint: &mut dyn Endpoint, link: &Link<'_>, leg: &mut Leg) -> O
     if link.flow == Flow::TwoWay
         && let Some(theirs) = leg.theirs.as_ref()
     {
-        let memory = match memory_of(theirs) {
+        let memory = match agreement::record(theirs) {
             Ok(memory) => memory,
             Err(reason) => return Outcome::Refused(reason),
         };

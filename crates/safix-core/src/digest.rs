@@ -8,7 +8,7 @@
 //! alone. Nothing about a value is in it, which is what lets that record be
 //! committed in the clear.
 //!
-//! [`crate::sync`] hands over a value, through
+//! [`crate::bridge`] hands over a value, through
 //! [`Secret::fingerprint`](crate::Secret) — the record of the last agreement
 //! between a safix entry and a database entry. That result is a
 //! guess-confirmation oracle for anyone who holds it, so the one place it may

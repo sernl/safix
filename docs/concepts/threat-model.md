@@ -209,7 +209,10 @@ The claim `safix provider register` writes names the executable and the variable
 Removing a person from a safix audience does not remove them from a store they can read, and a new value written in safix reaches a store only on the next `sync`.
 On the way, a value travels on the store command's standard input or a pipe, never in an argument vector, and is held in memory by safix and by that command while it runs; the Bitwarden client's session key is in the environment of its child processes, where the same user can read it.
 One run judges every KeePassXC, `pass`, Bitwarden and 1Password mapping of one entry together, so a value moved in one of those stores reaches the others mapped to the same entry in that run; with safix as the hub, each store mapped to an entry can read what any other store mapped to it last changed.
-On those four targets the memory of a two-way agreement is a format tag and a SHA-256 digest of the agreed value, held in the store beside the value it is about and never in the repository; anyone who can read that store can read the value itself.
+A two-way mapping keeps the memory of its last agreement in the store, beside the value it is about, and never in the repository: a line naming its format, the cost of the hash, a random salt of its own, and an Argon2id hash of the agreed value.
+Someone who can read that record and not the value, as where a store shares the companion entry and not the entry it is about, or keeps an old copy of the record after the value changed, can test guesses of the value against it.
+Each guess costs a hash over 19 MiB of memory, for that one record, so a random password is out of reach and a weak one is only slower to find.
+A release before 0.7.0 wrote an unsalted SHA-256 digest there, which costs almost nothing to test guesses against; such a record is replaced the next time its mapping writes an agreement, and deleting it removes it sooner.
 
 ## Shell completion
 

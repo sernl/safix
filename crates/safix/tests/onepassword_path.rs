@@ -222,7 +222,7 @@ fn each_mode_converges_exactly_as_its_name_says() {
     let memory = stored_field(&fixture, VAULT, "both", "safix-sync-state")
         .expect("a two-way mapping recorded no agreement");
     assert!(
-        memory.starts_with("safix-sync-v1 "),
+        memory.starts_with("safix-sync-v2 "),
         "the recorded agreement carries no format tag: {memory}"
     );
     assert_eq!(
@@ -1097,7 +1097,7 @@ fn assert_no_oracle(fixture: &Fixture, values: &[&str]) {
         );
     }
     assert!(
-        fixture.holds_anywhere("safix-sync-v1").is_none(),
+        fixture.holds_anywhere("safix-sync-v").is_none(),
         "the recorded agreement's own tag reached the tree, so the memory is in the \
          repository rather than in the item"
     );

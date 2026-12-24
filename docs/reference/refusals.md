@@ -354,6 +354,7 @@ These targets share one set of codes; each refusal names the store, and a remedy
 | --- | --- | --- |
 | `safix::sync_group_incomplete` | Another store moved the value of a safix entry, and a mapping of the same entry could not be read, so this mapping was not written | It names the mappings that could not be read; make them readable and run sync again, or run sync naming only the mappings you mean to converge |
 | `safix::sync_group_pull_refused` | This mapping would have carried the value another mapping of the same entry pulled into safix, and safix's write path refused that value | It names the pulling mapping, whose own refusal says why; a store is never given a value safix did not take |
+| `safix::sync_memory_unreadable` | The two sides of a two-way mapping differ, and the record of their last agreement is damaged, or in a format a newer safix wrote | Run the newer release if there is one; otherwise delete the companion or the `safix-sync-state` field and settle the two sides with a one-way mode |
 
 ## Mapped fields
 

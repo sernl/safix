@@ -77,8 +77,8 @@
 //!
 //! A two-way mapping's agreement is the password of `<address>.safix-sync-state`
 //! beside the mapped account, because a site account carries no field safix can
-//! write. What it holds is the line `safix-sync-v1 <sha256 of the agreed
-//! value>`: no value, but a digest that confirms a guess at the value to anyone
+//! write. What it holds is the record [`crate::agreement`] describes: no
+//! value, but a salted, slow hash that confirms a guess at the value to anyone
 //! who can read the companion. `lpass share limit` can show a member of a shared
 //! folder the companion and not the account, which `docs/guides/lastpass.md`
 //! states with what to do about it. The account's `last_modified_gmt`, which would

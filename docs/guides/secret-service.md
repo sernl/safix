@@ -65,7 +65,7 @@ The last command prints the value safix wrote, which shows that any program usin
 | `backup` | safix's value is written where the keyring holds no item, and an item that differs is reported, never overwritten |
 
 A two-way mapping remembers its last agreement in a second keyring item whose only attribute is `safix-sync-state`, valued the address it is about.
-It holds a digest of the agreed value, not the value, and only an unlocked keyring reveals it.
+It holds a salted, slow hash of the agreed value, not the value, and only an unlocked keyring reveals it.
 A declaration naming the attribute `safix-sync-state` is refused at evaluation.
 
 ## What crosses where

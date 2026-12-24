@@ -161,7 +161,7 @@ fn each_mode_converges_exactly_as_its_name_says() {
     let memory = password(&fixture, "safix/both.safix-sync-state")
         .expect("a two-way mapping recorded no agreement");
     assert!(
-        memory.starts_with("safix-sync-v1 "),
+        memory.starts_with("safix-sync-v2 "),
         "untagged memory: {memory}"
     );
     assert!(

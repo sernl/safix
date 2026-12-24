@@ -28,8 +28,8 @@
 //!
 //! Three-way convergence needs the last agreed state, and a committed digest of
 //! a secret value is an oracle: anyone holding the tree could confirm a guess
-//! offline. So the memory is a digest of the agreed value held in the store the
-//! mapping names — a companion entry, or a hidden field on the item — and the
+//! offline. So the memory is a salted, slow hash of the agreed value
+//! ([`crate::agreement`]) held in the store the mapping names — a companion entry, or a hidden field on the item — and the
 //! repository carries no value-derived state at all.
 //!
 //! The memory is written only as part of a converging write, never on its own.
@@ -59,15 +59,6 @@ use crate::target_report::{
 };
 use crate::workspace::Workspace;
 use crate::{enroll, scratch};
-
-/// The tag the recorded agreement carries, and the whole of how a change to what
-/// it covers is told apart from universal drift.
-///
-/// The reasoning [`crate::definition::FORMAT`] gives, applied to a second
-/// record: a memory whose tag this version does not write is read as no memory
-/// at all, which takes the mapping to bootstrap semantics rather than to a
-/// conflict on every entry.
-pub const FORMAT: &str = "safix-sync-v1";
 
 /// What happened to one mapping.
 ///
@@ -897,14 +888,6 @@ pub(crate) fn selected<'a>(mirror: &'a Keepassxc, only: &[String]) -> Result<Vec
     Ok(mappings)
 }
 
-/// The line a converging two-way write records the agreement as.
-///
-/// `pub(crate)` rather than public: it is a derivative of a value, and the one
-/// place it may land is the store it is about.
-pub(crate) fn memory_of(value: &Secret) -> String {
-    format!("{FORMAT} {}", value.fingerprint())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -925,20 +908,6 @@ mod tests {
             }}"#
         );
         serde_json::from_str(&document).expect("a fixture mirror")
-    }
-
-    #[test]
-    fn the_memory_carries_a_format_tag_and_a_digest_of_the_value() {
-        let value = Secret::read_from(&mut b"fixture".as_slice()).expect("a fixture value");
-        let line = memory_of(&value);
-        assert!(line.starts_with("safix-sync-v1 "));
-        // The digest of the seven bytes `fixture`, taken with `sha256sum` rather
-        // than with this crate's own function: a literal re-derived through the
-        // code under test would assert only that the code agrees with itself.
-        assert_eq!(
-            line,
-            "safix-sync-v1 f16d05ec6b29248d2c61adb1e9263f78e4f7bace1b955014a2d17872cfe4064d"
-        );
     }
 
     #[test]

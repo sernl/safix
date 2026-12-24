@@ -712,7 +712,7 @@ pub mod bridge_sync {
 
     /// The tag the recorded agreement carries.
     ///
-    /// Distinct from [`crate::sync::FORMAT`] so the two mechanisms' memories
+    /// Distinct from [`crate::agreement::FORMAT`] so the two mechanisms' memories
     /// are never mistaken for one another if a consumer somehow points both
     /// at overlapping entries, and so a future change to one format tag does
     /// not silently reinterpret the other's records.
@@ -856,7 +856,7 @@ pub mod bridge_sync {
     /// The decision itself is [`crate::endpoint::judge`]'s, and what happens
     /// here is the mapping of its verdict onto this target's own five words.
     /// `agrees` is passed in rather than derived because this target's format
-    /// tag is deliberately not [`crate::sync::FORMAT`]'s.
+    /// tag is deliberately not [`crate::agreement::FORMAT`]'s.
     fn decide(workspace: &Workspace, addressing: &Addressing<'_>, mapping: &Mapping) -> Decision {
         let clan_value = match addressing.read(mapping) {
             Ok(Reading::Present(value)) => Some(value),
@@ -924,10 +924,9 @@ pub mod bridge_sync {
 
     /// Whether the remembered agreement is the one this value would have
     /// recorded, compared as bytes against the line a converging write would
-    /// have written \u{2014} the same discipline [`crate::sync`]'s own `agrees`
-    /// has, for the same reason: a memory written under a tag this version
-    /// does not know matches neither side, so every path that consults it
-    /// reports a conflict rather than guessing.
+    /// have written: a memory written under a tag this version does not know
+    /// matches neither side, so every path that consults it reports a
+    /// conflict rather than guessing.
     fn agrees(remembered: &Secret, value: &Secret) -> bool {
         let line = memory_of(value);
         Secret::read_from(&mut line.as_bytes()).is_ok_and(|written| written.equals(remembered))
@@ -1282,7 +1281,7 @@ pub mod bridge_sync {
         fn a_memory_written_under_syncs_own_tag_is_read_as_no_memory() {
             let alpha = secret("alpha");
             let beta = secret("beta");
-            let foreign = secret(&crate::sync::memory_of(&alpha));
+            let foreign = crate::agreement::record(&alpha).unwrap();
             assert!(matches!(
                 verdict(Some(&beta), Some(&alpha), Some(&foreign)),
                 Verdict::Conflict
@@ -1334,7 +1333,7 @@ pub mod bridge_sync {
             let value = secret("fixture");
             let line = memory_of(&value);
             assert!(line.starts_with("safix-bridge-sync-v1 "));
-            assert_ne!(FORMAT, crate::sync::FORMAT);
+            assert_ne!(FORMAT, crate::agreement::FORMAT);
         }
 
         #[test]

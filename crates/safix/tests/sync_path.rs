@@ -161,7 +161,7 @@ fn each_mode_converges_exactly_as_its_name_says() {
         .store_holds("safix/alice/both.safix-sync-state")
         .expect("a two-way mapping recorded no agreement");
     assert!(
-        companion.starts_with("safix-sync-v1 "),
+        companion.starts_with("safix-sync-v2 "),
         "the recorded agreement carries no format tag: {companion}"
     );
     assert_no_oracle(&fixture, &["safix-both-ways", "kdbx-pulled"]);
@@ -970,7 +970,7 @@ fn assert_no_oracle(fixture: &Fixture, values: &[&str]) {
         );
     }
     assert!(
-        fixture.holds_anywhere("safix-sync-v1").is_none(),
+        fixture.holds_anywhere("safix-sync-v").is_none(),
         "the recorded agreement's own tag reached the tree, so the memory is in the \
          repository rather than in the database"
     );

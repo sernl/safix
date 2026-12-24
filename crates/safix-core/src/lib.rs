@@ -67,6 +67,7 @@ pub mod access;
 pub mod adduser;
 mod age_audience;
 pub mod age_header;
+mod agreement;
 pub mod audit;
 mod base64;
 mod bech32;

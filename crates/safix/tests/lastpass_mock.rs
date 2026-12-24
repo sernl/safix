@@ -374,7 +374,7 @@ fn safix_writes_and_reads_back_through_the_real_client() {
     assert!(
         memory["password"]
             .as_str()
-            .is_some_and(|line| line.starts_with("safix-sync-v1 ")),
+            .is_some_and(|line| line.starts_with("safix-sync-v2 ")),
         "the companion holds no agreement"
     );
 }

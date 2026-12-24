@@ -310,24 +310,20 @@ pub enum Verdict {
 
 /// The three-way decision, against the agreement a companion entry remembers.
 ///
-/// A memory that is absent, unreadable or written under a tag this version does
-/// not know takes bootstrap semantics: write where one side is empty, report
-/// everything else. Never a guess — the one thing that cannot happen here is
+/// A memory that is absent takes bootstrap semantics: write where one side is
+/// empty, report everything else. Never a guess — the one thing that cannot happen here is
 /// picking a winner from a clock.
 ///
-/// `agrees` is a parameter rather than a derivation because the two targets
-/// record their agreement under deliberately distinct format tags —
-/// `crate::sync::FORMAT` is `safix-sync-v1` and
-/// `crate::bridge::bridge_sync::FORMAT` is `safix-bridge-sync-v1`, so that
-/// neither mechanism can read the other's memory. A judge that built the memory
-/// line itself would have to know which target it was judging for, which is the
-/// coupling it exists to remove.
+/// The memory is whatever the caller remembers with, and `agrees` is how it
+/// checks a value against one: a store target reads a `crate::agreement` record,
+/// and the clan bridge a line under its own tag, so that neither mechanism can
+/// read the other's memory.
 #[must_use]
-pub fn judge(
+pub fn judge<M>(
     ours: Option<&Secret>,
     theirs: Option<&Secret>,
-    remembered: Option<&Secret>,
-    agrees: &dyn Fn(&Secret, &Secret) -> bool,
+    remembered: Option<&M>,
+    agrees: &dyn Fn(&M, &Secret) -> bool,
 ) -> Verdict {
     match (ours, theirs) {
         (None, None) => Verdict::Unchanged,

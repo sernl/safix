@@ -144,14 +144,6 @@ pub fn pass_cli() -> PathBuf {
     named(PASS_OVERRIDE, "pass")
 }
 
-/// The tag the recorded agreement carries.
-///
-/// The same `crate::sync::FORMAT` both existing store mechanisms record under:
-/// a memory whose tag this version does not write is read as no memory at all,
-/// which takes the mapping to bootstrap semantics rather than to a conflict on
-/// every entry.
-pub const FORMAT: &str = crate::sync::FORMAT;
-
 /// The suffix safix reserves for the entry a two-way mapping records its last
 /// agreement in.
 ///

@@ -1011,7 +1011,7 @@ fn two_way_records_the_agreement_in_a_hidden_field_of_the_item() {
     assert!(
         memory["value"]
             .as_str()
-            .is_some_and(|line| line.starts_with("safix-sync-v1 ")),
+            .is_some_and(|line| line.starts_with("safix-sync-v2 ")),
         "the memory does not carry the shared format tag: {memory}"
     );
     assert_eq!(
@@ -1035,7 +1035,7 @@ fn two_way_records_the_agreement_in_a_hidden_field_of_the_item() {
     for path in files_under(&fixture.repo) {
         let held = String::from_utf8_lossy(&std::fs::read(&path).unwrap_or_default()).into_owned();
         assert!(
-            !held.contains("safix-sync-v1 "),
+            !held.contains("safix-sync-v"),
             "the agreement reached {}",
             path.display()
         );

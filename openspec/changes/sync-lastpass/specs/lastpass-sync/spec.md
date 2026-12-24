@@ -59,7 +59,7 @@ safix SHALL NOT run `lpass login`.
 
 ### Requirement: A two-way agreement is kept in a companion account
 
-A two-way mapping SHALL record its last agreement as the password of the account `<address>.safix-sync-state`, holding a format tag and a digest and never the value.
+A two-way mapping SHALL record its last agreement as the password of the account `<address>.safix-sync-state`, holding the agreement record and never the value.
 The companion SHALL NOT be read as a mapping's value, and a missing companion with differing sides SHALL be a conflict that writes nothing.
 
 #### Scenario: The companion is removed

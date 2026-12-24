@@ -380,7 +380,7 @@ written and the finding names the two one-way modes that each resolve it \u{2014
 is never resolved by a heuristic, because last-writer-wins over secrets rewards
 whichever clock lied best.
 
-That memory is a digest of the agreed value, and it lives in a companion entry
+That memory is a salted hash of the agreed value, and it lives in a companion entry
 beside the mapped one, inside the encrypted database. It is never in the
 repository, and that is a security decision rather than a filing one: a committed
 digest of a secret is an oracle for confirming a guessed value offline. The
@@ -666,7 +666,7 @@ the notes each cross on the standard input of their own `lpass edit
 every call sets LPASS_ASKPASS=false so a client that lost its key fails rather
 than reading the value as a master password. A name that matches several
 accounts, or one account under another full name, is refused. A two-way
-mapping keeps its last agreement, a digest and never the value, as the password
+mapping keeps its last agreement, a hash and never the value, as the password
 of the account <name>.safix-sync-state beside it. No mode deletes, moves or
 renames an account. SAFIX_LPASS points safix at the command to run.
 

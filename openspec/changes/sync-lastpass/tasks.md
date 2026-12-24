@@ -9,8 +9,8 @@
 - [x] 1.3 Hold the stand-in to the real client: `crates/safix/tests/lastpass_mock.rs` drives `lpass-test`, the client built with its own mock server, and runs one two-way `safix sync lastpass` through it.
   Verify `cargo test -j 3 -p safix --locked --test lastpass_mock` with `SAFIX_TEST_LPASS_MOCK` set.
   Done: 7 passed; 0 failed.
-- [x] 1.4 Settle where the agreement lives: the account's modification time is tried against the real client, and the guide states whom the digest helps.
-  Done: a changed account keeps no modification time across a local save, so the digest stays in the companion.
+- [x] 1.4 Settle where the agreement lives: the account's modification time is tried against the real client, and the guide states whom the record helps.
+  Done: a changed account keeps no modification time across a local save, so the record stays in the companion.
 - [x] 1.5 Drive every mode, the refusals, the channels and that nothing is deleted through safix against the stand-in.
   Verify `cargo test -j 3 -p safix --locked --test lastpass_cli`.
   Done: 8 passed; 0 failed.

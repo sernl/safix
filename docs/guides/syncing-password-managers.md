@@ -56,8 +56,9 @@ Every run reads both sides before it writes either, so a mapping whose sides agr
 
 ## How a conflict is judged
 
-The last agreement is remembered beside the mapped entry, as one line holding a format tag and a fingerprint of the agreed value.
-The fingerprint never reaches safix's own plaintext trees.
+The last agreement is remembered beside the mapped entry, as one line holding a format tag, the cost of a hash, a random salt, and a slow hash of the agreed value.
+A run whose two sides agree does not rewrite it, and it never reaches safix's own plaintext trees.
+Where the two sides differ and the line is damaged, or a newer safix wrote it, the mapping is refused as [`safix::sync_memory_unreadable`](../reference/refusals.md) and nothing is written for it.
 
 Where the target can hold a hidden field on the item itself, that memory lives there.
 Where it cannot, it is a companion entry named for the mapped one plus a reserved suffix.

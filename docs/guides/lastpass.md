@@ -73,10 +73,12 @@ A two-way mapping remembers its last agreement as the password of a companion ac
 LastPass refuses custom fields on site accounts, so there is nowhere on the account itself to keep it.
 
 You will see the companion in your vault.
-It holds the line `safix-sync-v1 ` followed by a SHA-256 digest of the value both sides last agreed on, and never the value itself.
+It holds one line beginning `safix-sync-v2`: the cost of a hash, a random salt, and an Argon2id hash of the value both sides last agreed on, and never the value itself.
+A companion an earlier safix wrote begins `safix-sync-v1` and holds an unsalted SHA-256 digest; it still works, and the next run that records an agreement replaces it.
 
-A digest is not nothing.
-Anyone who can read the companion can hash a guess and compare, offline and as fast as their hardware allows, and a match confirms the value.
+A hash is not nothing.
+Anyone who can read the companion can hash a guess and compare, offline, and a match confirms the value.
+The hash is slow on purpose, tens of milliseconds and 19 MiB of memory for each guess, and the salt means a guess is tested against one companion at a time.
 Someone who can also read the mapped account gains nothing by that, because the account holds the value itself.
 It helps someone who can read the companion and not the account, or the companion as it was before you changed the value.
 LastPass can produce the first: by its manual, `lpass share limit` gives one member of a shared folder a list of the sites in it they may see, and that list can include the companion and leave out the account.
@@ -84,7 +86,7 @@ How much it helps depends on the value: a random 20-character password cannot be
 
 So share a folder that holds a two-way mapping whole, or limit the companion wherever you limit the account.
 Where you cannot, or where a person chose the value, use a one-way mode, which writes no companion.
-The digest carries no key: a key would have to be one more entry, shared with everyone who syncs the mapping, and safix does not keep one.
+The hash carries no key: a key would have to be one more entry, shared with everyone who syncs the mapping, and safix does not keep one.
 It is not replaced by the account's modification time either: `lpass` does not keep that time across a local change, printing `skipped` instead, so it cannot say which side moved.
 
 If you delete the companion, the next two-way run cannot tell which side moved: where the two sides differ it reports a conflict and writes nothing, and where one side is empty it writes the other.

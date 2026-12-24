@@ -83,7 +83,10 @@ No mode deletes an entry, an item, a field or a folder on either side.
 A conflict is never resolved by a heuristic: the finding names the two one-way runs that each resolve it.
 
 A two-way mapping remembers the last agreed state: in a companion safix entry named `<entry>-safix-bridge-sync-state` on the clan target, in a companion database entry named `<path>.safix-sync-state` on the KeePassXC and `pass` targets, and in a hidden or concealed custom field named `safix-sync-state` of the mapped item on the Bitwarden and 1Password targets.
-On the KeePassXC target that memory is a digest of the agreed value, kept inside the encrypted database and never in the repository.
+On every store target that memory is one line, `safix-sync-v2 m=19456,t=2,p=1 <salt> <hash>`: an Argon2id hash of the agreed value under a salt of its own, kept in the store and never in the repository.
+It is written only by a run that writes a side of the mapping, and a `safix-sync-v1 <sha256>` line from a release before 0.7.0 is read as it is until such a run replaces it.
+A line that does not read is refused with `safix::sync_memory_unreadable` where the two sides differ.
+The clan target keeps its own line in the companion entry, encrypted to the same audience as the entry it is about.
 Deleting a companion is safe and returns the mapping to bootstrap: only an empty side is written until the two agree again.
 
 The KeePassXC, `pass`, Bitwarden and 1Password targets converge in one engine, and a run judges every selected mapping of one safix entry together, whichever of those targets it is declared on.
@@ -134,7 +137,7 @@ An address is the mapping's attributes, written `name=value`, sorted and space-s
 
 The run opens with one `secret-tool search` naming no item and refuses with `safix::secret_service_unreachable` if no Secret Service answers within 10 seconds.
 Each mapping is then read with `secret-tool search --all` and `secret-tool lookup`, and written with `secret-tool store`, the value on standard input.
-A two-way mapping remembers its last agreement in a companion item whose only attribute is `safix-sync-state`, valued the address; it holds a digest, never the value.
+A two-way mapping remembers its last agreement in a companion item whose only attribute is `safix-sync-state`, valued the address; it holds a salted hash, never the value.
 No field is carried and nothing is deleted.
 The refusals are under [Secret Service](../refusals.md#secret-service); the guide is [Syncing with the desktop keyring](../../guides/secret-service.md).
 
@@ -149,7 +152,7 @@ A mapping under `flake.safix.lastpass.mappings` names a site account by its full
 Before any side is read, `lpass sync` must find the key without asking and `lpass ls --sync=now` must refresh the local copy; safix never runs `lpass login`.
 Each written account is changed in the local copy with `edit --sync=no` and sent with `lpass sync`.
 The value, the username, the url and the notes each cross on the standard input of their own `lpass edit --non-interactive` call with one trailing newline, which `lpass` drops; every call sets `LPASS_ASKPASS=false`.
-A two-way mapping keeps its last agreement, a format tag and a digest of the agreed value, as the password of the account `<name>.safix-sync-state` beside the mapped account.
+A two-way mapping keeps its last agreement, the line described above, as the password of the account `<name>.safix-sync-state` beside the mapped account.
 Lingering accounts are listed from the folders the declared addresses live in, and a companion whose mapping is gone is reported as safix's own record.
 `SAFIX_LPASS` names the `lpass` to run.
 

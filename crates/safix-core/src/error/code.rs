@@ -303,6 +303,7 @@ refusal_codes! {
     StoragePathUnwalkable => "safix::storage_path_unwalkable",
     SyncGroupIncomplete => "safix::sync_group_incomplete",
     SyncGroupPullRefused => "safix::sync_group_pull_refused",
+    SyncMemoryUnreadable => "safix::sync_memory_unreadable",
     RedactionTooLarge => "safix::redaction_too_large",
     CredentialVariableMissing => "safix::credential_variable_missing",
     CredentialToTerminal => "safix::credential_to_terminal",

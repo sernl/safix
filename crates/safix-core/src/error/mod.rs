@@ -2764,6 +2764,18 @@ pub enum Error {
         pulled_by: String,
     },
 
+    /// A two-way mapping's two sides differ, and the record of what they last
+    /// agreed on cannot be read, so which side moved is unknown.
+    #[error("{}", prose::sync_memory_unreadable(mapping, address, reason))]
+    SyncMemoryUnreadable {
+        /// The mapping that was not judged.
+        mapping: String,
+        /// Its address in the store.
+        address: String,
+        /// What is wrong with the record.
+        reason: &'static str,
+    },
+
     /// The values `run` was asked to mask, with their encoded forms, are more
     /// than the masking automaton holds.
     #[error(

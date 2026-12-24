@@ -12,7 +12,7 @@ safix could not keep an entry and a keyring item from drifting apart, so a value
 - The value crosses to libsecret's `secret-tool store` on standard input and back from `secret-tool lookup` on standard output, never in an argument vector or the environment.
 - No field is carried, because every attribute of an item is readable without unlocking; a declared field is refused at evaluation and at run time.
 - Refused with their own codes: a locked collection, naming `secret-tool search --unlock ...`; attributes matching more than one item; a write over an item carrying more attributes than declared, which `secret-tool store` would answer by adding a second item; no Secret Service on the session bus, bounded at 10 seconds in case `secret-tool` does not exit there; an absent or empty item under a pulling mapping.
-- A two-way mapping remembers its last agreement in a companion item whose only attribute is `safix-sync-state`, valued the address, holding a digest and never the value; a declaration naming that attribute is refused at evaluation.
+- A two-way mapping remembers its last agreement in a companion item whose only attribute is `safix-sync-state`, valued the address, holding the agreement record and never the value; a declaration naming that attribute is refused at evaluation.
 - Nothing is deleted and nothing is unlocked: `secret-tool clear` and `lock` are never run.
 - `secret-service` becomes a reserved mapping word.
 

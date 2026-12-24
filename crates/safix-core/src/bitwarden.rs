@@ -1299,15 +1299,6 @@ pub(crate) fn selected<'a>(
     Ok(mappings)
 }
 
-/// The line a converging two-way write records the agreement as.
-///
-/// `crate::sync::FORMAT` rather than a tag of this target's own: one reader
-/// understands both targets' memories.
-#[must_use]
-pub fn memory_of(value: &Secret) -> String {
-    crate::sync::memory_of(value)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1465,16 +1456,10 @@ mod tests {
         );
     }
 
-    /// The memory is a hidden custom field of the item itself, in the format
-    /// the keepassxc target's own memory uses — asserted against the literal,
-    /// because the other side of that agreement is `crate::sync::FORMAT` and a
-    /// drift between them would make one reader of two memories impossible.
+    /// The memory is a hidden custom field of the item itself.
     #[test]
-    fn the_memory_is_a_hidden_field_in_the_shared_format() {
-        let line = memory_of(&secret("the-value"));
-        assert!(line.starts_with("safix-sync-v1 "));
-        assert_eq!(line, crate::sync::memory_of(&secret("the-value")));
-
+    fn the_memory_is_a_hidden_field_of_the_item() {
+        let line = "safix-sync-v2 the-record".to_owned();
         let payload = payload_of(
             None,
             "grafana",
