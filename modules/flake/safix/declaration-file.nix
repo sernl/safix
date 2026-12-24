@@ -823,44 +823,69 @@ let
   # and `default.nix` refuses what those rules report for a declaration file.
   storeTables = builtins.attrNames storeTargets ++ [ "mirrors" ];
 
-  # Per target: the attribute a mapping's far side is declared under, that
-  # side's address fields, and the settings beside `mappings`, by the key the
-  # file spells each with. `default.nix` defines the target's options from the
-  # same entry, and `TARGETS` in
+  # An option's name as a file spells it: `keyFile` is `key_file`.
+  snake = lib.stringAsChars (c: if lib.toLower c == c then c else "_${lib.toLower c}");
+  spelled = names: lib.listToAttrs (map (name: lib.nameValuePair (snake name) name) names);
+
+  # Per target, by the table a file declares it in: the option it is under in
+  # `flake.safix`, the attribute a mapping's far side is declared under there
+  # and in the file, and that side's address fields and the settings beside
+  # `mappings`, each from the key the file spells it with to the option's name.
+  # `default.nix` defines the target's options from the same entry, and
   # `crates/safix-core/src/declaration_file/stores.rs` is the runtime's half.
   storeTargets = {
     keepassxc = {
+      option = "keepassxc";
       side = "kdbx";
-      address = [ "path" ];
-      scalars = {
-        database = "database";
-        group = "group";
-        key_file = "keyFile";
-        yubikey = "yubikey";
-      };
+      optionSide = "kdbx";
+      address = spelled [ "path" ];
+      scalars = spelled [
+        "database"
+        "group"
+        "keyFile"
+        "yubikey"
+      ];
     };
     pass = {
+      option = "pass";
       side = "pass";
-      address = [ "path" ];
-      scalars.store = "store";
+      optionSide = "pass";
+      address = spelled [ "path" ];
+      scalars = spelled [ "store" ];
     };
     bitwarden = {
+      option = "bitwarden";
       side = "bitwarden";
-      address = [
+      optionSide = "bitwarden";
+      address = spelled [
         "folder"
         "item"
       ];
-      scalars.server = "server";
+      scalars = spelled [ "server" ];
     };
     onepassword = {
+      option = "onepassword";
       side = "onepassword";
-      address = [
+      optionSide = "onepassword";
+      address = spelled [
         "vault"
         "item"
       ];
-      scalars.account = "account";
+      scalars = spelled [ "account" ];
     };
-  };
+  }
+  # Every target ./store-targets.nix registers, under its word, which is what
+  # the command line and its modes name it by.
+  // lib.mapAttrs' (
+    key: target:
+    lib.nameValuePair target.word {
+      option = key;
+      side = target.word;
+      optionSide = key;
+      address = spelled target.sideNames;
+      scalars = spelled target.settingNames;
+    }
+  ) (import ./store-targets.nix { inherit lib; });
 
   readSide =
     file: at: target: value:
@@ -870,29 +895,32 @@ let
         inherit file;
         table = at;
         attrs = table file at value;
-        known = t.address ++ [ "fields" ];
+        known = builtins.attrNames t.address ++ [ "fields" ];
       };
     in
-    side
-    // lib.optionalAttrs (side ? fields) {
-      fields = readFields {
-        inherit file;
-        table = "${at}.fields";
-        attrs = table file "${at}.fields" side.fields;
-        known = [
-          "username"
-          "url"
-          "notes"
-          "tags"
-        ];
-      };
-    };
+    lib.mapAttrs' (
+      key: v:
+      if key == "fields" then
+        lib.nameValuePair key (readFields {
+          inherit file;
+          table = "${at}.fields";
+          attrs = table file "${at}.fields" v;
+          known = [
+            "username"
+            "url"
+            "notes"
+            "tags"
+          ];
+        })
+      else
+        lib.nameValuePair t.address.${key} v
+    ) side;
 
   readMapping =
     file: target: id: value:
     let
       at = "[${target}.mappings.${id}]";
-      side = storeTargets.${target}.side;
+      inherit (storeTargets.${target}) side optionSide;
       m = readFields {
         inherit file;
         table = at;
@@ -904,7 +932,7 @@ let
         ];
       };
     in
-    m
+    removeAttrs m [ side ]
     // lib.optionalAttrs (m ? safix) {
       safix = readFields {
         inherit file;
@@ -916,7 +944,9 @@ let
         ];
       };
     }
-    // lib.optionalAttrs (m ? ${side}) { ${side} = readSide file "${at}.${side}" target m.${side}; };
+    // lib.optionalAttrs (m ? ${side}) {
+      ${optionSide} = readSide file "${at}.${side}" target m.${side};
+    };
 
   readTarget =
     file: target: value:
@@ -966,14 +996,14 @@ let
         ++ builtins.attrNames storeTargets;
       };
     in
-    lib.mapAttrs (
+    lib.mapAttrs' (
       key: v:
       if key == "users" || key == "names" || key == "scopes" then
-        strings file at key v
+        lib.nameValuePair key (strings file at key v)
       else
         let
           legAt = "[mirrors.${name}.${key}]";
-          side = storeTargets.${key}.side;
+          inherit (storeTargets.${key}) option side optionSide;
           leg = readFields {
             inherit file;
             table = legAt;
@@ -984,8 +1014,12 @@ let
             ];
           };
         in
-        leg
-        // lib.optionalAttrs (leg ? ${side}) { ${side} = readSide file "${legAt}.${side}" key leg.${side}; }
+        lib.nameValuePair option (
+          removeAttrs leg [ side ]
+          // lib.optionalAttrs (leg ? ${side}) {
+            ${optionSide} = readSide file "${legAt}.${side}" key leg.${side};
+          }
+        )
     ) m;
 
   readStores =

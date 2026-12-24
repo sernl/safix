@@ -599,6 +599,95 @@ fn a_mapping_and_a_mirror_in_the_file_are_converged_without_nix() {
     assert_eq!(fixture.pass_holds("mirrored/alice/mail_password"), None);
 }
 
+/// One entry mapped to a registered target and to pass, and a mirror with a leg
+/// on each, written in `safix.toml`: one `safix sync` converges all of them,
+/// and no `nix` program runs.
+#[test]
+fn one_run_converges_an_entry_with_the_keyring_and_pass_without_nix() {
+    let fixture = Fixture::new();
+    let declarations = format!(
+        "[project]\n\
+         name = \"demo\"\n\
+         revision = \"1.0\"\n\
+         \n\
+         [users.alice]\n\
+         recipient = \"{alice}\"\n\
+         \n\
+         [profiles.default]\n\
+         API_TOKEN = {{ held_by = \"alice\" }}\n\
+         DEPLOY_KEY = {{ held_by = \"alice\" }}\n\
+         \n\
+         [pass]\n\
+         store = \"{store}\"\n\
+         \n\
+         [pass.mappings.api]\n\
+         mode = \"two-way\"\n\
+         safix = {{ user = \"alice\", name = \"api_token\" }}\n\
+         pass = {{ path = \"alice/api\" }}\n\
+         \n\
+         [secret-service.mappings.api-keyring]\n\
+         mode = \"two-way\"\n\
+         safix = {{ user = \"alice\", name = \"api_token\" }}\n\
+         secret-service = {{ attributes = {{ service = \"api\", account = \"alice\" }} }}\n\
+         \n\
+         [mirrors.deploys]\n\
+         users = [\"alice\"]\n\
+         names = [\"deploy*\"]\n\
+         pass = {{ mode = \"safix-to-pass\", pass = {{ path = \"mirrored/{{name}}\" }} }}\n\
+         secret-service = {{ mode = \"safix-to-secret-service\", secret-service = {{ attributes = {{ service = \"{{name}}\", account = \"{{user}}\" }} }} }}\n",
+        alice = fixture.alice,
+        store = fixture.pass_store().display(),
+    );
+    std::fs::write(fixture.repo.join("safix.toml"), declarations).unwrap();
+    commit(&fixture, "declare in safix.toml");
+    run(&fixture, &["fix", "--yes"], None).expect_success("fix writes the policy");
+    commit(&fixture, "policy");
+    for (name, value) in [
+        ("api_token", "toml-api-canary"),
+        ("deploy_key", "toml-deploy-canary"),
+    ] {
+        run(&fixture, &["set", "alice", name], Some(value)).expect_success("seeding");
+    }
+    fixture.pass_store_exists();
+
+    let mut extra = fixture.pass_env();
+    extra.extend(fixture.secret_service_env());
+    extra.push((NO_NIX.0.to_owned(), NO_NIX.1.to_owned()));
+    let extra: Vec<(&str, &str)> = extra
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .collect();
+    let synced = fixture
+        .run_sync(&["sync"], "", &extra)
+        .expect_success("one run over both stores");
+    synced.says("api  alice.api_token -> alice/api  two-way  updated");
+    synced.says("api-keyring  alice.api_token -> account=alice service=api  two-way  updated");
+    synced.says(
+        "deploys.alice.deploy_key  alice.deploy_key -> account=alice service=deploy_key  safix-to-secret-service  updated",
+    );
+
+    assert_eq!(
+        fixture.pass_holds("alice/api").as_deref(),
+        Some("toml-api-canary")
+    );
+    assert_eq!(
+        fixture.pass_holds("mirrored/deploy_key").as_deref(),
+        Some("toml-deploy-canary")
+    );
+    let keyring =
+        std::fs::read_to_string(fixture.secret_service_spool().join("keyring.json")).unwrap();
+    // The stand-in keeps each value as hexadecimal.
+    for value in ["toml-api-canary", "toml-deploy-canary"] {
+        let held: String = value.bytes().map(|byte| format!("{byte:02x}")).collect();
+        assert!(keyring.contains(&held), "{value} did not reach the keyring");
+    }
+
+    let again = fixture
+        .run_sync(&["sync"], "", &extra)
+        .expect_success("a second run");
+    again.says("api-keyring  alice.api_token <-> account=alice service=api  two-way  unchanged");
+}
+
 // ── the editor schema and the parser ───────────────────────────────────────
 //
 // `schema/declaration-file.schema.json` is written by hand, so these tests hold
@@ -665,6 +754,7 @@ fn levels() -> Vec<Level> {
                 ("scopes", scope.clone()),
                 ("keepassxc", format!("{PROJECT}[keepassxc]\n")),
                 ("pass", format!("{PROJECT}[pass]\n")),
+                ("secret-service", format!("{PROJECT}[secret-service]\n")),
                 ("bitwarden", format!("{PROJECT}[bitwarden]\n")),
                 ("onepassword", format!("{PROJECT}[onepassword]\n")),
                 ("mirrors", format!("{PROJECT}[mirrors]\n")),

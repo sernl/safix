@@ -100,6 +100,7 @@
         "pass"
         "bitwarden"
         "onepassword"
+        "stores"
         "subjects"
         "rotation"
         "vaultDeclared"
@@ -160,6 +161,7 @@
               projection.pass
               projection.bitwarden
               projection.onepassword
+              projection.stores
             ] (projection.violations == [ ])
           );
         in

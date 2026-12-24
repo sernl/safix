@@ -145,8 +145,11 @@ in
       # per table: each is an option set, and a condition over a whole set
       # would be pushed down through the set's content, forcing the file before
       # knowing it exists.
-      // lib.mapAttrs (
-        table: target: lib.genAttrs (builtins.attrValues target.scalars ++ [ "mappings" ]) (fromFile table)
+      // lib.mapAttrs' (
+        table: target:
+        lib.nameValuePair target.option (
+          lib.genAttrs (builtins.attrValues target.scalars ++ [ "mappings" ]) (fromFile table)
+        )
       ) declarationFileLib.storeTargets;
     }
   ];

@@ -69,6 +69,9 @@
     "onepassword": {
       "$ref": "#/$defs/onepassword"
     },
+    "secret-service": {
+      "$ref": "#/$defs/secret-service"
+    },
     "mirrors": {
       "type": "object",
       "additionalProperties": {
@@ -109,7 +112,14 @@
       "description": "An age plugin, by the name its recipients carry (`age1<name>1…`) and its binary (`age-plugin-<name>`). `yubikey`, the card plugin, is built in; `pq`, `tag` and `tagpq` are recipient types age implements itself.",
       "type": "string",
       "pattern": "^[a-z0-9+._-]+$",
-      "not": { "enum": ["yubikey", "pq", "tag", "tagpq"] }
+      "not": {
+        "enum": [
+          "yubikey",
+          "pq",
+          "tag",
+          "tagpq"
+        ]
+      }
     },
     "agePlugin": {
       "type": "object",
@@ -912,6 +922,85 @@
         }
       }
     },
+    "secret-serviceSide": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "attributes"
+      ],
+      "properties": {
+        "attributes": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "label": {
+          "type": "string"
+        },
+        "fields": {
+          "$ref": "#/$defs/storeFields"
+        }
+      }
+    },
+    "secret-serviceMapping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "safix",
+        "secret-service"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "safix-to-secret-service",
+            "secret-service-to-safix",
+            "two-way",
+            "backup"
+          ]
+        },
+        "safix": {
+          "$ref": "#/$defs/storeSafixSide"
+        },
+        "secret-service": {
+          "$ref": "#/$defs/secret-serviceSide"
+        }
+      }
+    },
+    "secret-serviceMirrorLeg": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "secret-service"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "safix-to-secret-service",
+            "secret-service-to-safix",
+            "two-way",
+            "backup"
+          ]
+        },
+        "secret-service": {
+          "$ref": "#/$defs/secret-serviceSide"
+        }
+      }
+    },
+    "secret-service": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mappings": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/secret-serviceMapping"
+          }
+        }
+      }
+    },
     "mirror": {
       "description": "Mappings expanded for every entry the named users hold whose name matches one of the globs and, with `scopes`, that one of those scopes lists; `{user}` and `{name}` are substituted in the far side's strings.",
       "type": "object",
@@ -950,6 +1039,9 @@
         },
         "onepassword": {
           "$ref": "#/$defs/onepasswordMirrorLeg"
+        },
+        "secret-service": {
+          "$ref": "#/$defs/secret-serviceMirrorLeg"
         }
       }
     }

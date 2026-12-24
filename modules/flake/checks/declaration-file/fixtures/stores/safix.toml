@@ -53,6 +53,17 @@ bitwarden = { item = "deploy key" }
 [onepassword]
 account = "example.1password.com"
 
+[secret-service.mappings.mail]
+mode = "two-way"
+safix = { user = "alice", name = "mail-password" }
+secret-service = { attributes = { service = "mail", account = "alice" }, label = "Mail (alice)" }
+
+[mirrors.keyring]
+users = ["alice", "bob"]
+names = ["deploy-*", "mail-*"]
+scopes = ["mail"]
+secret-service = { mode = "backup", secret-service = { attributes = { application = "safix", entry = "{user}/{name}" } } }
+
 [mirrors.everyone]
 users = ["alice", "bob"]
 names = ["api-*", "deploy-*"]

@@ -174,7 +174,8 @@ pub fn resolve(declarations: &Declarations) -> Result<Projection> {
             Attribute::Keepassxc
             | Attribute::Pass
             | Attribute::Bitwarden
-            | Attribute::OnePassword => stores.remove(short_name(attribute)).unwrap_or(Value::Null),
+            | Attribute::OnePassword
+            | Attribute::Stores => stores.remove(short_name(attribute)).unwrap_or(Value::Null),
             other => resolve::fixed(short_name(other)).unwrap_or(Value::Null),
         };
         values.push((attribute, value));

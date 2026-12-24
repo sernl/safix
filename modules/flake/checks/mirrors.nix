@@ -103,7 +103,9 @@
           pass = record "pass" { store = str "~/.password-store"; } pass;
           bitwarden = record "bitwarden" { server = str null; } { };
           onepassword = record "onepassword" { account = str null; } { };
-        };
+        }
+        # Every target registered since, declaring nothing.
+        // lib.mapAttrs (_: _: { mappings = { }; }) (import ../safix/store-targets.nix { inherit lib; });
 
       work = {
         users = [ "alice" ];
@@ -251,6 +253,11 @@
             none = scopedIds { scopes = [ ]; };
             nixForm = map (m: m.id) nixForm.pass.mappings;
             fileForm = lib.filter (lib.hasPrefix "scoped.") (map (m: m.id) fileForm.pass.mappings);
+            # A registered target's leg, from a file's `[mirrors]`.
+            registered = map (m: {
+              inherit (m) id;
+              inherit (m.store) attributes;
+            }) fileForm.stores.secret-service.mappings;
           };
 
           unknownScope = refusals {
@@ -384,6 +391,36 @@
               "scoped.alice.mail-password"
               "scoped.alice.mail-password--staging"
             ];
+            registered = [
+              {
+                id = "mail";
+                attributes = {
+                  account = "alice";
+                  service = "mail";
+                };
+              }
+              {
+                id = "keyring.alice.mail-password";
+                attributes = {
+                  application = "safix";
+                  entry = "alice/mail-password";
+                };
+              }
+              {
+                id = "keyring.alice.mail-password--staging";
+                attributes = {
+                  application = "safix";
+                  entry = "alice/mail-password--staging";
+                };
+              }
+              {
+                id = "keyring.bob.deploy-key";
+                attributes = {
+                  application = "safix";
+                  entry = "bob/deploy-key";
+                };
+              }
+            ];
           };
           unknownScope = [
             "flake.safix.mirrors.work.scopes names 'nightly', which neither flake.safix.delivery.scopes nor a declaration file's [scopes] declares"
@@ -402,7 +439,7 @@
             "flake.safix.mirrors.nobody covers no user: declare users, a group, or both"
             "flake.safix.mirrors.strangers.users names 'carol', which flake.safix.users does not declare"
             "flake.safix.mirrors.strangers.group names 'night', which flake.safix.groups does not declare"
-            "flake.safix.mirrors.strangers names no target: declare at least one of bitwarden, keepassxc, onepassword, pass"
+            "flake.safix.mirrors.strangers names no target: declare at least one of ${lib.concatStringsSep ", " (builtins.attrNames mirrors.targets)}"
           ];
           refusedExpansionThrows = false;
         };

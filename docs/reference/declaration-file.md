@@ -122,6 +122,7 @@ A field is taken from the declaration itself, then from the declaration it inher
 The store targets `safix sync` and `safix audit` converge against, with the fields of `flake.safix.<target>` in snake case: `[keepassxc]` takes `database`, `group`, `key_file` and `yubikey = { slot = …, serial = … }`, `[pass]` takes `store`, `[bitwarden]` takes `server`, and `[onepassword]` takes `account`.
 `[<target>.mappings.<id>]` declares one mapping, with `mode`, `safix = { user = …, name = … }` and the far side under the same key as in nix: `kdbx`, `pass`, `bitwarden` or `onepassword`, each with its address fields and an optional `fields = { username, url, notes, tags }`.
 A field's value is a string or `{ entry = "<name>" }`; see [KeePassXC](declarations.md#keepassxc) and the sections after it.
+A store target added since those four has a table under its word, the one `safix sync` names it by, with the settings of its option in snake case, and a mapping's far side under the same word: `[secret-service.mappings.<id>]` takes `secret-service = { attributes = { … }, label = … }`, as [Secret Service](../guides/secret-service.md) describes.
 `name` is the entry name a user holds, which for a declaration in a profile other than `default` carries the profile's suffix.
 
 #### `[mirrors.<name>]`

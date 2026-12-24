@@ -166,8 +166,9 @@ let
           reservedName = lib.optionals (reservedSide != null) (
             lib.concatMap (
               m:
-              lib.optional (reservedSide.test m.${key})
-                "${option}.mappings.${m.id} names ${addressOf m.${key}}, and ${reservedSide.why}"
+              lib.optional (reservedSide.test
+                m.${key}
+              ) "${option}.mappings.${m.id} names ${addressOf m.${key}}, and ${reservedSide.why}"
             ) declared
           );
 
@@ -181,14 +182,15 @@ let
             let
               problem = sideProblem m.${key};
             in
-            lib.optional (problem != null) "${option}.mappings.${m.id} names '${addressOf m.${key}}', which ${problem}"
+            lib.optional (
+              problem != null
+            ) "${option}.mappings.${m.id} names '${addressOf m.${key}}', which ${problem}"
           ) declared;
 
           modeRefused = lib.concatMap (
             m:
-            lib.optional (
-              refusedModes ? ${m.mode}
-            ) "${option}.mappings.${m.id} is ${m.mode}, which ${title} cannot honour, because ${refusedModes.${m.mode}}"
+            lib.optional (refusedModes ? ${m.mode})
+              "${option}.mappings.${m.id} is ${m.mode}, which ${title} cannot honour, because ${refusedModes.${m.mode}}"
           ) declared;
 
           fieldUnsupported = lib.concatMap (
@@ -267,6 +269,11 @@ let
         declaration
         projectionOf
         ;
+
+      # The names of the settings and of the store half's options, which
+      # ./declaration-file.nix gives a `safix.toml` table of the target's word.
+      settingNames = builtins.attrNames settingsOptions;
+      sideNames = builtins.attrNames sideOptions;
     };
 in
 {
