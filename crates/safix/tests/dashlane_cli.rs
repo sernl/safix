@@ -50,7 +50,10 @@ fn credentials(fixture: &Fixture, held: &Value) {
 fn only_read(fixture: &Fixture) {
     for line in fixture.dashlane_recorded("argv").lines() {
         let verb = line.split_whitespace().next().unwrap_or("");
-        assert!(["status", "sync", "password"].contains(&verb), "safix ran `dcli {line}`");
+        assert!(
+            ["status", "sync", "password"].contains(&verb),
+            "safix ran `dcli {line}`"
+        );
     }
     assert!(!fixture.dashlane_recorded("exit").contains("forbidden"));
 }
@@ -86,7 +89,10 @@ fn a_credential_is_pulled_by_its_exact_title_and_a_longer_title_is_not_it() {
         .expect_success("a pull of one credential");
     run.says("pull  grafana -> alice.pull-me  dashlane-to-safix  pulled");
     run.silent_about("vault-value");
-    assert_eq!(fixture.value(ALICE_FILE, "pull-me"), "vault-value\nsecond line");
+    assert_eq!(
+        fixture.value(ALICE_FILE, "pull-me"),
+        "vault-value\nsecond line"
+    );
     assert!(
         !fixture.dashlane_recorded("argv").contains("vault-value"),
         "a value reached an argument vector"
@@ -102,7 +108,14 @@ fn a_credential_is_pulled_by_its_exact_title_and_a_longer_title_is_not_it() {
 fn two_credentials_with_the_title_are_refused() {
     let mut fixture = Fixture::new();
     fixture.seed_output("pull-me", ALICE_FILE);
-    map(&mut fixture, "pull", "dashlane-to-safix", "pull-me", "grafana", json!({}));
+    map(
+        &mut fixture,
+        "pull",
+        "dashlane-to-safix",
+        "pull-me",
+        "grafana",
+        json!({}),
+    );
     fixture
         .run_with(&["set", "alice", "pull-me"], "safix-value")
         .expect_success("seeding the safix side");
@@ -126,12 +139,22 @@ fn two_credentials_with_the_title_are_refused() {
 fn a_signed_out_or_locked_vault_and_a_writing_mode_are_refused_before_any_side_is_read() {
     let mut fixture = Fixture::new();
     fixture.seed_output("pull-me", ALICE_FILE);
-    map(&mut fixture, "pull", "dashlane-to-safix", "pull-me", "grafana", json!({}));
+    map(
+        &mut fixture,
+        "pull",
+        "dashlane-to-safix",
+        "pull-me",
+        "grafana",
+        json!({}),
+    );
     credentials(&fixture, &json!([]));
 
     for (switch, remedy) in [
         ("SAFIX_DCLI_STUB_SIGNED_OUT", "dcli sync"),
-        ("SAFIX_DCLI_STUB_LOCKED", "dcli configure save-master-password true"),
+        (
+            "SAFIX_DCLI_STUB_LOCKED",
+            "dcli configure save-master-password true",
+        ),
     ] {
         let mut extra = fixture.dashlane_env();
         extra.push((switch.to_owned(), "1".to_owned()));
@@ -176,11 +199,21 @@ fn a_signed_out_or_locked_vault_and_a_writing_mode_are_refused_before_any_side_i
 fn audit_compares_without_writing_safix() {
     let mut fixture = Fixture::new();
     fixture.seed_output("pull-me", ALICE_FILE);
-    map(&mut fixture, "pull", "dashlane-to-safix", "pull-me", "grafana", json!({}));
+    map(
+        &mut fixture,
+        "pull",
+        "dashlane-to-safix",
+        "pull-me",
+        "grafana",
+        json!({}),
+    );
     fixture
         .run_with(&["set", "alice", "pull-me"], "safix-value")
         .expect_success("seeding the safix side");
-    credentials(&fixture, &json!([{ "id": "1", "title": "grafana", "password": "vault-value" }]));
+    credentials(
+        &fixture,
+        &json!([{ "id": "1", "title": "grafana", "password": "vault-value" }]),
+    );
     let extra = fixture.dashlane_env();
     let extra = borrowed(&extra);
     let head = fixture.head();

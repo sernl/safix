@@ -227,7 +227,11 @@ impl<'p> ProtonPass<'p> {
         ]);
         let finished = self.invoke(&arguments, None)?;
         if !finished.status.success() {
-            return Err(failed(vault, &arguments, manager::trimmed(&finished.stderr)));
+            return Err(failed(
+                vault,
+                &arguments,
+                manager::trimmed(&finished.stderr),
+            ));
         }
         let listing: Listing = serde_json::from_slice(&finished.stdout).map_err(|cause| {
             failed(
@@ -238,7 +242,8 @@ impl<'p> ProtonPass<'p> {
         })?;
         let mut counted = BTreeMap::new();
         for item in listing.items {
-            *counted.entry(item.title).or_insert(0) += 1;
+            let seen: &mut usize = counted.entry(item.title).or_default();
+            *seen = seen.saturating_add(1);
         }
         self.titles
             .borrow_mut()
@@ -276,7 +281,10 @@ impl<'p> ProtonPass<'p> {
     }
 
     fn invoke(&self, arguments: &[String], payload: Option<&[u8]>) -> Result<std::process::Output> {
-        log(self.progress, &format!("safix: pass-cli {}", arguments.join(" ")));
+        log(
+            self.progress,
+            &format!("safix: pass-cli {}", arguments.join(" ")),
+        );
         let reason: OsString = std::env::var_os(AGENT_REASON)
             .unwrap_or_else(|| OsString::from(format!("safix sync {TARGET}")));
         manager::run(
@@ -383,7 +391,8 @@ impl Endpoint for ProtonPass<'_> {
             return Err(failed(id, &arguments, manager::trimmed(&finished.stderr)));
         }
         if let Some(counted) = self.titles.borrow_mut().get_mut(vault) {
-            *counted.entry(title.to_owned()).or_insert(0) += 1;
+            let seen = counted.entry(title.to_owned()).or_default();
+            *seen = seen.saturating_add(1);
         }
         Ok(())
     }
@@ -448,7 +457,9 @@ fn template_of<W: std::io::Write>(
     let string = |sink: &mut W, field: Option<&Field>| -> std::io::Result<()> {
         match field {
             None => sink.write_all(b"null"),
-            Some(Field::Literal(text)) => serde_json::to_writer(&mut *sink, text).map_err(std::io::Error::other),
+            Some(Field::Literal(text)) => {
+                serde_json::to_writer(&mut *sink, text).map_err(std::io::Error::other)
+            }
             Some(Field::Resolved(secret)) => secret.write_json_to(sink),
         }
     };
@@ -494,10 +505,13 @@ mod tests {
         let mut out = Vec::new();
         template_of(&mut out, "grafana", &value, &fields).unwrap();
         let parsed: serde_json::Value = serde_json::from_slice(&out).unwrap();
-        assert_eq!(parsed["title"], "grafana");
-        assert_eq!(parsed["password"], "s3cr\"et\nline");
-        assert_eq!(parsed["username"], "alice");
-        assert_eq!(parsed["urls"][0], "https://grafana.example.invalid");
+        assert_eq!(parsed.get("title"), Some(&"grafana".into()));
+        assert_eq!(parsed.get("password"), Some(&"s3cr\"et\nline".into()));
+        assert_eq!(parsed.get("username"), Some(&"alice".into()));
+        assert_eq!(
+            parsed.pointer("/urls/0"),
+            Some(&"https://grafana.example.invalid".into())
+        );
     }
 
     #[test]

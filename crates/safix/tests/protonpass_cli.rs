@@ -78,9 +78,30 @@ fn the_one_way_modes_create_and_pull_and_never_change_an_existing_item() {
         "pushed",
         json!({ "username": "alice@example.com", "url": "https://grafana.example.invalid" }),
     );
-    map(&mut fixture, "pull", "protonpass-to-safix", "pull-me", "pulled", json!({}));
-    map(&mut fixture, "copy", "backup", "back-me-up", "copied", json!({}));
-    map(&mut fixture, "over", "safix-to-protonpass", "differs", "existing", json!({}));
+    map(
+        &mut fixture,
+        "pull",
+        "protonpass-to-safix",
+        "pull-me",
+        "pulled",
+        json!({}),
+    );
+    map(
+        &mut fixture,
+        "copy",
+        "backup",
+        "back-me-up",
+        "copied",
+        json!({}),
+    );
+    map(
+        &mut fixture,
+        "over",
+        "safix-to-protonpass",
+        "differs",
+        "existing",
+        json!({}),
+    );
     for name in ["push-me", "back-me-up", "differs"] {
         fixture
             .run_with(&["set", "alice", name], &format!("safix-{name}"))
@@ -107,7 +128,10 @@ fn the_one_way_modes_create_and_pull_and_never_change_an_existing_item() {
     assert_eq!(pushed["password"], json!("safix-push-me"));
     assert_eq!(pushed["username"], json!("alice@example.com"));
     assert_eq!(pushed["urls"], json!(["https://grafana.example.invalid"]));
-    assert_eq!(held(&fixture, "copied").unwrap()["password"], json!("safix-back-me-up"));
+    assert_eq!(
+        held(&fixture, "copied").unwrap()["password"],
+        json!("safix-back-me-up")
+    );
     assert_eq!(fixture.value(ALICE_FILE, "pull-me"), "vault-pulled");
     assert_eq!(
         held(&fixture, "existing").unwrap()["password"],
@@ -117,7 +141,10 @@ fn the_one_way_modes_create_and_pull_and_never_change_an_existing_item() {
     let mutations = fixture.protonpass_recorded("mutations");
     assert_eq!(
         mutations.lines().collect::<Vec<_>>(),
-        ["create Infrastructure/pushed", "create Infrastructure/copied"]
+        [
+            "create Infrastructure/pushed",
+            "create Infrastructure/copied"
+        ]
     );
     nothing_changed_or_deleted(&fixture);
 }
@@ -142,7 +169,12 @@ fn no_value_and_no_field_ever_travels_an_argument_vector_or_the_environment() {
         .run_with(&["set", "alice", "push-me"], "SECRET-VALUE\nSECOND-LINE")
         .expect_success("seeding a multi-line safix side");
     fixture.protonpass_holds(&json!({ "Infrastructure": [] }));
-    let carried = ["SECRET-VALUE", "SECOND-LINE", "SOURCED-USERNAME", "SAFIX-URL"];
+    let carried = [
+        "SECRET-VALUE",
+        "SECOND-LINE",
+        "SOURCED-USERNAME",
+        "SAFIX-URL",
+    ];
     let mut extra = fixture.protonpass_env();
     extra.push((
         "SAFIX_PROTON_PASS_STUB_FORBIDDEN".to_owned(),
@@ -154,19 +186,32 @@ fn no_value_and_no_field_ever_travels_an_argument_vector_or_the_environment() {
         .expect_success("a push declaring a sourced field");
 
     let exits = fixture.protonpass_recorded("exit");
-    assert!(!exits.contains("value-in-"), "a value left standard input:\n{exits}");
+    assert!(
+        !exits.contains("value-in-"),
+        "a value left standard input:\n{exits}"
+    );
     assert_eq!(
         held(&fixture, "pushed").unwrap()["password"],
         json!("SECRET-VALUE\nSECOND-LINE")
     );
-    assert_eq!(held(&fixture, "pushed").unwrap()["username"], json!("SOURCED-USERNAME"));
+    assert_eq!(
+        held(&fixture, "pushed").unwrap()["username"],
+        json!("SOURCED-USERNAME")
+    );
 }
 
 #[test]
 fn a_title_held_by_several_active_items_is_refused() {
     let mut fixture = Fixture::new();
     fixture.seed_output("pull-me", ALICE_FILE);
-    map(&mut fixture, "pull", "protonpass-to-safix", "pull-me", "grafana", json!({}));
+    map(
+        &mut fixture,
+        "pull",
+        "protonpass-to-safix",
+        "pull-me",
+        "grafana",
+        json!({}),
+    );
     fixture
         .run_with(&["set", "alice", "pull-me"], "safix-value")
         .expect_success("seeding the safix side");
@@ -190,14 +235,24 @@ fn a_title_held_by_several_active_items_is_refused() {
 fn a_signed_out_client_and_a_two_way_mapping_are_refused_before_any_side_is_read() {
     let mut fixture = Fixture::new();
     fixture.seed_output("push-me", ALICE_FILE);
-    map(&mut fixture, "push", "safix-to-protonpass", "push-me", "pushed", json!({}));
+    map(
+        &mut fixture,
+        "push",
+        "safix-to-protonpass",
+        "push-me",
+        "pushed",
+        json!({}),
+    );
     fixture
         .run_with(&["set", "alice", "push-me"], "safix-value")
         .expect_success("seeding the safix side");
     fixture.protonpass_holds(&json!({ "Infrastructure": [] }));
 
     let mut extra = fixture.protonpass_env();
-    extra.push(("SAFIX_PROTON_PASS_STUB_SIGNED_OUT".to_owned(), "1".to_owned()));
+    extra.push((
+        "SAFIX_PROTON_PASS_STUB_SIGNED_OUT".to_owned(),
+        "1".to_owned(),
+    ));
     let signed_out = borrowed(&extra);
     let refused = fixture
         .run_graphical_env(&["sync", "protonpass"], &signed_out)
@@ -209,7 +264,14 @@ fn a_signed_out_client_and_a_two_way_mapping_are_refused_before_any_side_is_read
     // A two-way mapping reaching the runtime, which evaluation refuses first.
     let mut fixture = Fixture::new();
     fixture.seed_output("both-ways", ALICE_FILE);
-    map(&mut fixture, "both", "two-way", "both-ways", "both", json!({}));
+    map(
+        &mut fixture,
+        "both",
+        "two-way",
+        "both-ways",
+        "both",
+        json!({}),
+    );
     let extra = fixture.protonpass_env();
     let extra = borrowed(&extra);
     let refused = fixture
@@ -226,7 +288,14 @@ fn a_signed_out_client_and_a_two_way_mapping_are_refused_before_any_side_is_read
 fn audit_compares_without_writing_and_reports_what_no_mapping_declares() {
     let mut fixture = Fixture::new();
     fixture.seed_output("push-me", ALICE_FILE);
-    map(&mut fixture, "push", "safix-to-protonpass", "push-me", "pushed", json!({}));
+    map(
+        &mut fixture,
+        "push",
+        "safix-to-protonpass",
+        "push-me",
+        "pushed",
+        json!({}),
+    );
     fixture
         .run_with(&["set", "alice", "push-me"], "safix-value")
         .expect_success("seeding the safix side");
@@ -241,6 +310,6 @@ fn audit_compares_without_writing_and_reports_what_no_mapping_declares() {
     run.says("diverged");
     run.says("Infrastructure/by-hand is in the store and no mapping declares it.");
     run.silent_about("vault-value");
-    assert!(fixture.protonpass_recorded("mutations").is_empty());
+    assert_eq!(fixture.protonpass_recorded("mutations"), "");
     nothing_changed_or_deleted(&fixture);
 }

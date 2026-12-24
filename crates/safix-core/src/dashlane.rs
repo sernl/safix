@@ -30,9 +30,7 @@ use std::path::PathBuf;
 use serde::Deserialize;
 use zeroize::Zeroizing;
 
-use crate::endpoint::{
-    Capabilities, Channel, Endpoint, Existing, Reading, Record, ResolvedFields,
-};
+use crate::endpoint::{Capabilities, Channel, Endpoint, Existing, Reading, Record, ResolvedFields};
 use crate::enroll::custody::named;
 use crate::error::{Error, Result};
 use crate::manager::{self, Concealed};
@@ -191,7 +189,10 @@ impl<'p> Dashlane<'p> {
     }
 
     fn invoke(&self, arguments: &[&str]) -> Result<std::process::Output> {
-        log(self.progress, &format!("safix: dcli {}", arguments.join(" ")));
+        log(
+            self.progress,
+            &format!("safix: dcli {}", arguments.join(" ")),
+        );
         manager::run(&self.program, arguments, &[], None).map_err(|cause| {
             Error::ManagerUnavailable {
                 store: STORE,
@@ -251,7 +252,10 @@ impl Endpoint for Dashlane<'_> {
             return Err(Error::ManagerItemAmbiguous {
                 store: STORE,
                 address: id.to_owned(),
-                why: format!("the vault holds {} credentials with that title", exact.len()),
+                why: format!(
+                    "the vault holds {} credentials with that title",
+                    exact.len()
+                ),
             });
         }
         let Some(credential) = exact.pop() else {
@@ -262,7 +266,10 @@ impl Endpoint for Dashlane<'_> {
         };
         Ok(Some(Reading {
             record: Record {
-                value: credential.password.map(|held| held.0).filter(|value| !value.is_empty()),
+                value: credential
+                    .password
+                    .map(|held| held.0)
+                    .filter(|value| !value.is_empty()),
                 fields: ResolvedFields {
                     username: keep(declared.username.is_some(), credential.login),
                     url: keep(declared.url.is_some(), credential.url),
@@ -354,7 +361,13 @@ mod tests {
     fn a_credential_parses_with_its_value_concealed() {
         let printed = br#"[{"title":"grafana","login":"alice","password":"p\nq","url":"","note":"n","id":"x"}]"#;
         let found: Vec<Credential> = serde_json::from_slice(printed).unwrap();
-        let value = found[0].password.as_ref().unwrap();
-        assert!(value.0.equals(&Secret::read_from(&mut "p\nq".as_bytes()).unwrap()));
+        assert_eq!(found.len(), 1);
+        let only = found.first().unwrap();
+        let value = only.password.as_ref().unwrap();
+        assert!(
+            value
+                .0
+                .equals(&Secret::read_from(&mut "p\nq".as_bytes()).unwrap())
+        );
     }
 }

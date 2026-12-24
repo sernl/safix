@@ -55,18 +55,23 @@ fn main() -> ! {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     record("argv", &arguments.join(" "));
     let environment: Vec<String> = std::env::vars()
-        .map(|(name, value)| format!("{name}={value}"))
+        .filter(|(name, _)| name != FORBIDDEN)
+        .map(|(name, value)| format!("{name}={value}").replace('\n', " "))
         .collect();
     record("env", &environment.join(" "));
 
     for word in listed(FORBIDDEN) {
         if arguments.iter().any(|argument| argument.contains(&word)) {
             record("exit", "value-in-argv");
-            refuse(&format!("the argument vector carries the fixture value '{word}'"));
+            refuse(&format!(
+                "the argument vector carries the fixture value '{word}'"
+            ));
         }
         if environment.iter().any(|variable| variable.contains(&word)) {
             record("exit", "value-in-environment");
-            refuse(&format!("the environment carries the fixture value '{word}'"));
+            refuse(&format!(
+                "the environment carries the fixture value '{word}'"
+            ));
         }
     }
 
@@ -75,8 +80,11 @@ fn main() -> ! {
         record("exit", &format!("forbidden-{verb}"));
         refuse(&format!("safix never runs `pass-cli {verb}`"));
     }
-    if let ["item", verb @ ("update" | "delete" | "trash" | "move" | "share" | "untrash"), ..] =
-        words.as_slice()
+    if let [
+        "item",
+        verb @ ("update" | "delete" | "trash" | "move" | "share" | "untrash"),
+        ..,
+    ] = words.as_slice()
     {
         record("exit", &format!("forbidden-item-{verb}"));
         refuse(&format!("safix never runs `pass-cli item {verb}`"));
@@ -116,12 +124,12 @@ fn list(vault: &str, rest: &[&str]) -> ! {
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|item| item["state"].as_str().unwrap_or("active") == "active")
+        .filter(|item| at(item, "state").as_str().unwrap_or("active") == "active")
         .map(|item| {
             json!({
-                "id": item["id"],
+                "id": at(item, "id"),
                 "share_id": vault,
-                "title": item["title"],
+                "title": at(item, "title"),
                 "item_type": "login",
             })
         })
@@ -133,7 +141,15 @@ fn list(vault: &str, rest: &[&str]) -> ! {
 
 /// `item view --vault-name <v> --item-title <t> --field <f>`.
 fn view(rest: &[&str]) -> ! {
-    let ["--vault-name", vault, "--item-title", title, "--field", field] = rest else {
+    let [
+        "--vault-name",
+        vault,
+        "--item-title",
+        title,
+        "--field",
+        field,
+    ] = rest
+    else {
         record("exit", "view-flags");
         refuse("item view was not asked for one field of a titled item in a named vault");
     };
@@ -144,15 +160,15 @@ fn view(rest: &[&str]) -> ! {
         .and_then(|items| {
             items
                 .iter()
-                .find(|item| item["title"].as_str() == Some(*title))
+                .find(|item| at(item, "title").as_str() == Some(*title))
         });
     let Some(item) = item else {
         record("exit", "no-item");
         refuse("Error: No item found");
     };
     let held = match *field {
-        "password" | "username" | "email" | "note" => item[*field].as_str().map(str::to_owned),
-        "url" => item["urls"]
+        "password" | "username" | "email" | "note" => at(item, field).as_str().map(str::to_owned),
+        "url" => at(item, "urls")
             .as_array()
             .and_then(|urls| urls.first())
             .and_then(Value::as_str)
@@ -187,14 +203,17 @@ fn create(rest: &[&str]) -> ! {
         record("exit", "no-vault");
         refuse("Error: Vault not found");
     };
-    let id = format!("item-{}", items.len() + 1);
-    let title = template["title"].as_str().unwrap_or_default().to_owned();
+    let id = format!("item-{}", items.len().saturating_add(1));
+    let title = at(&template, "title")
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
     items.push(json!({
         "id": id,
         "title": title,
-        "username": template["username"],
-        "password": template["password"],
-        "urls": template["urls"],
+        "username": at(&template, "username"),
+        "password": at(&template, "password"),
+        "urls": at(&template, "urls"),
         "state": "active",
     }));
     save(&vaults);
@@ -235,7 +254,12 @@ fn listed(variable: &str) -> Vec<String> {
 }
 
 fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    use std::fmt::Write as _;
+    let mut text = String::new();
+    for byte in bytes {
+        let _ = write!(text, "{byte:02x}");
+    }
+    text
 }
 
 fn record(file: &str, line: &str) {
@@ -254,4 +278,9 @@ fn record(file: &str, line: &str) {
 fn refuse(message: &str) -> ! {
     eprintln!("{message}");
     std::process::exit(1);
+}
+
+/// A member of an object, or null where it has none.
+fn at<'a>(object: &'a Value, member: &str) -> &'a Value {
+    object.get(member).unwrap_or(&Value::Null)
 }

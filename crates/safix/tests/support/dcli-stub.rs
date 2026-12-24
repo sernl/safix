@@ -47,18 +47,23 @@ fn main() -> ! {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     record("argv", &arguments.join(" "));
     let environment: Vec<String> = std::env::vars()
-        .map(|(name, value)| format!("{name}={value}"))
+        .filter(|(name, _)| name != FORBIDDEN)
+        .map(|(name, value)| format!("{name}={value}").replace('\n', " "))
         .collect();
     record("env", &environment.join(" "));
 
     for word in listed(FORBIDDEN) {
         if arguments.iter().any(|argument| argument.contains(&word)) {
             record("exit", "value-in-argv");
-            refuse(&format!("the argument vector carries the fixture value '{word}'"));
+            refuse(&format!(
+                "the argument vector carries the fixture value '{word}'"
+            ));
         }
         if environment.iter().any(|variable| variable.contains(&word)) {
             record("exit", "value-in-environment");
-            refuse(&format!("the environment carries the fixture value '{word}'"));
+            refuse(&format!(
+                "the environment carries the fixture value '{word}'"
+            ));
         }
     }
 
@@ -81,7 +86,11 @@ fn status() -> ! {
     } else {
         println!("Logged in: Yes");
         println!("Login: operator@example.invalid");
-        let locked = if std::env::var_os(LOCKED).is_some() { "Yes" } else { "No" };
+        let locked = if std::env::var_os(LOCKED).is_some() {
+            "Yes"
+        } else {
+            "No"
+        };
         println!("Locked: {locked}");
     }
     std::process::exit(0);
@@ -102,13 +111,13 @@ fn password(filters: &[&str]) -> ! {
     let vault = load();
     let wanted = match filters {
         [] => None,
-        [filter] => match filter.split_once('=') {
-            Some(("title", value)) => Some(value.to_lowercase()),
-            _ => {
+        [filter] => {
+            let Some(("title", value)) = filter.split_once('=') else {
                 record("exit", "filter");
                 refuse("safix filters by title only");
-            }
-        },
+            };
+            Some(value.to_lowercase())
+        }
         _ => {
             record("exit", "filter");
             refuse("safix passes at most one filter");
@@ -118,7 +127,7 @@ fn password(filters: &[&str]) -> ! {
         .iter()
         .filter(|credential| match &wanted {
             None => true,
-            Some(value) => credential["title"]
+            Some(value) => at(credential, "title")
                 .as_str()
                 .is_some_and(|title| title.to_lowercase().contains(value)),
         })
@@ -164,4 +173,9 @@ fn record(file: &str, line: &str) {
 fn refuse(message: &str) -> ! {
     eprintln!("{message}");
     std::process::exit(1);
+}
+
+/// A member of an object, or null where it has none.
+fn at<'a>(object: &'a Value, member: &str) -> &'a Value {
+    object.get(member).unwrap_or(&Value::Null)
 }
