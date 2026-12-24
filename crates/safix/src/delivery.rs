@@ -11,7 +11,8 @@ use std::process::ExitCode;
 
 use safix_core::Error;
 use safix_core::access::{self, Access, Mode, Supplied};
-use safix_core::deliver::{self, Child, Files, Selection, format::Format};
+use safix_core::deliver::redact::{self, Redactor};
+use safix_core::deliver::{self, Child, Files, Masking, Selection, format::Format};
 use safix_core::scratch;
 
 use crate::grammar;
@@ -103,6 +104,7 @@ pub(crate) fn run_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     let mut reason: Option<String> = None;
     let mut inherit_identity = false;
     let mut allow_disk_staging = false;
+    let mut masking: Option<Masking> = None;
     let mut rest = arguments;
     let command = loop {
         let Some((first, tail)) = rest.split_first() else {
@@ -117,6 +119,17 @@ pub(crate) fn run_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
             word if selection_flag(word, &mut rest, &mut chosen, FORM)? => {}
             word if word == grammar::INHERIT_IDENTITY.spelling => inherit_identity = true,
             word if word == grammar::ALLOW_DISK_STAGING.spelling => allow_disk_staging = true,
+            word if word == grammar::REDACT.spelling || word == grammar::NO_REDACT.spelling => {
+                let asked = if word == grammar::REDACT.spelling {
+                    Masking::Every
+                } else {
+                    Masking::Off
+                };
+                if masking.is_some_and(|already| already != asked) {
+                    return Err(Refusal::Usage { form: FORM });
+                }
+                masking = Some(asked);
+            }
             flag if flag.starts_with('-') => return Err(Refusal::Usage { form: FORM }),
             user if chosen.user.is_none() => chosen.user = Some(user.to_owned()),
             _ => return Err(Refusal::Usage { form: FORM }),
@@ -132,7 +145,8 @@ pub(crate) fn run_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
         Some(user) => user,
         None => workspace.default_user()?,
     };
-    let plan = deliver::plan(&workspace, &user, &selection)?;
+    let mut plan = deliver::plan(&workspace, &user, &selection)?;
+    plan.mask(masking.unwrap_or(Masking::Declared));
     record(
         &workspace,
         access::Verb::Run,
@@ -141,14 +155,25 @@ pub(crate) fn run_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
         &plan,
         Some(program),
     )?;
-    let delivery = plan.decrypt(Files::staged(allow_disk_staging))?;
+    let mut delivery = plan.decrypt(Files::staged(allow_disk_staging))?;
+    let redactor = Redactor::new(
+        delivery
+            .masked
+            .iter()
+            .map(|(entry, value)| (entry.as_str(), value)),
+    )?;
+    delivery.masked.clear();
+    let redactor = (!redactor.is_empty()).then_some(redactor);
     let program_arguments: Vec<OsString> = program_arguments.iter().map(OsString::from).collect();
-    let child = Child::new(
+    let mut child = Child::new(
         OsString::from(program).as_os_str(),
         &program_arguments,
         &delivery,
         inherit_identity,
     );
+    if redactor.is_some() {
+        child.pipe_output();
+    }
     // Announced before the spawn, because the child runs before the spawn
     // returns it, and a signal caught in between is the child's.
     let starting = scratch::delivering();
@@ -165,8 +190,15 @@ pub(crate) fn run_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
         }
         Err(error) => return Err(error.into()),
     };
-    let waited = spawned.wait();
-    scratch::delivery_done();
+    let waited = match &redactor {
+        Some(redactor) => redact::wait(redactor, spawned),
+        None => {
+            let waited = spawned.wait();
+            scratch::delivery_done();
+            waited
+        }
+    };
+    drop(redactor);
     drop(delivery);
     let status = waited.map_err(|cause| Error::FileUnreadable {
         path: program.clone(),

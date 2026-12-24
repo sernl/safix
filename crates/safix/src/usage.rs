@@ -785,7 +785,8 @@ pub const RUN: &str = "\
 safix run --scope <scope> [<user>] -- <command> [<argument>...]
 safix run --only <name>... [<user>] -- <command> [<argument>...]
 safix run --all [<user>] -- <command> [<argument>...]
-  [--inherit-identity] [--allow-disk-staging] [--reason <text>]
+  [--inherit-identity] [--allow-disk-staging] [--redact | --no-redact]
+  [--reason <text>]
 
 Start <command> with the selected entries in its environment and exit with its
 status. Exactly one of --scope, --only or --all is given: a scope the
@@ -814,6 +815,15 @@ exits 128 + n.
 
 --reason states why the values are being revealed; the access is recorded with
 it, before anything is decrypted, wherever the access log is enabled.
+
+--redact replaces every delivered value, and every value one is built from, with
+[REDACTED] where the command writes it to standard output or standard error;
+entries declared redact = true, and every entry of a scope declared redact =
+true, are masked without it, and --no-redact masks nothing. A masked run pipes
+both streams, so the command no longer sees a terminal there. Exact bytes and
+their base64, percent-encoded and JSON-escaped forms are masked; a value
+shorter than 6 bytes is not. Masking does not stop the command from sending a
+value anywhere else.
 
 The values are in the command's environment for its lifetime, readable by the
 same user through /proc/<pid>/environ and by every process it starts. safix

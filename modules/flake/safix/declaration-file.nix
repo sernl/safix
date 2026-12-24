@@ -369,7 +369,10 @@ let
         inherit file;
         table = at;
         attrs = table file at value;
-        known = [ "secrets" ];
+        known = [
+          "secrets"
+          "redact"
+        ];
       };
       written =
         if s ? secrets then strings file at "secrets" s.secrets else invalid file at "`secrets` is missing";
@@ -389,7 +392,10 @@ let
     else if builtins.length (lib.unique entries) != builtins.length entries then
       invalid file at "`secrets` names one secret twice"
     else
-      entries;
+      {
+        secrets = entries;
+        redact = optional s "redact" (flag file at "redact") == true;
+      };
 
   readDefaults =
     file: at: value:
@@ -594,6 +600,7 @@ let
     "type"
     "generate"
     "as_path"
+    "redact"
     "composed"
     "encoding"
     "extract"
@@ -693,6 +700,7 @@ let
         required = optional d "required" (readRequired file at);
         default = str "default";
         asPath = bool "as_path";
+        redact = bool "redact";
         encoding = optional d "encoding" (
           v:
           let
@@ -1070,6 +1078,7 @@ let
               extract
               description
               generate
+              redact
               ;
             variable = if d.variable != null then d.variable else d.derivedVariable;
             required = required.value;
@@ -1208,17 +1217,18 @@ let
       profiles = lib.mapAttrs profileOf merged.profiles;
 
       scopes = lib.mapAttrs (
-        scope: entries:
+        scope: s:
         map (
           entry:
           if lib.any (p: p ? ${entry}) (builtins.attrValues profiles) then
             entry
           else
             invalid file "[scopes.${scope}]" "`secrets` names '${entry}', which no profile declares"
-        ) entries
+        ) s.secrets
       ) merged.scopes;
+      redactedScopes = builtins.attrNames (lib.filterAttrs (_: s: s.redact) merged.scopes);
     in
-    merged // { inherit profiles scopes; };
+    merged // { inherit profiles scopes redactedScopes; };
 
   # ── into the records ──
 
@@ -1355,6 +1365,7 @@ let
             required
             default
             asPath
+            redact
             composed
             encoding
             extract
@@ -1373,7 +1384,7 @@ let
         }
       )
     ) judged.profiles;
-    inherit (judged) scopes;
+    inherit (judged) scopes redactedScopes;
   };
 in
 {
@@ -1384,6 +1395,7 @@ in
     project = null;
     profiles = { };
     scopes = { };
+    redactedScopes = [ ];
   };
 
   # The records one declaration file declares, judged. `root` bounds every

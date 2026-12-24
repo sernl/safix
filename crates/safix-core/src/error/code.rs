@@ -299,6 +299,7 @@ refusal_codes! {
     ProviderRootsUnsafe => "safix::provider_roots_unsafe",
     ProviderClaimConflict => "safix::provider_claim_conflict",
     StoragePathUnwalkable => "safix::storage_path_unwalkable",
+    RedactionTooLarge => "safix::redaction_too_large",
 }
 
 /// The namespace shared by every refusal code.

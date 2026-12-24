@@ -218,6 +218,13 @@ impl Secret {
         self.0.expose_secret().contains(&0)
     }
 
+    /// The bytes, for the masking automaton, which compiles them into memory
+    /// it zeroes itself. Crate-internal: no embedder reaches the bytes.
+    #[must_use]
+    pub(crate) fn expose(&self) -> &[u8] {
+        self.0.expose_secret()
+    }
+
     /// A second value holding the same bytes, zeroed independently.
     #[must_use]
     pub(crate) fn duplicate(&self) -> Self {

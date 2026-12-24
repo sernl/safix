@@ -2714,6 +2714,23 @@ pub enum Error {
         /// through a symbolic link; nothing otherwise.
         resolved: Option<String>,
     },
+
+    /// The values `run` was asked to mask, with their encoded forms, are more
+    /// than the masking automaton holds.
+    #[error(
+        "the values to mask in the command's output, with their encoded forms, hold more \
+        than {limit} bytes together; nothing was started.\n\n\
+        Largest:{}\n\n\
+        Declare these redact = false, leave them out of the selection, or run without \
+        --redact.",
+        prose::bulleted(.entries)
+    )]
+    RedactionTooLarge {
+        /// The entries whose forms are largest, until what remains fits.
+        entries: Vec<String>,
+        /// The limit, in bytes.
+        limit: usize,
+    },
 }
 
 /// The result type this crate returns.

@@ -259,6 +259,10 @@ pub(crate) const ONLY: Flag = Flag::repeated("--only", Kind::Entry);
 pub(crate) const ALL_ENTRIES: Flag = Flag::switch("--all");
 /// `--inherit-identity`.
 pub(crate) const INHERIT_IDENTITY: Flag = Flag::switch("--inherit-identity");
+/// `--redact`: mask every delivered value in the command's output.
+pub(crate) const REDACT: Flag = Flag::switch("--redact");
+/// `--no-redact`: mask nothing in the command's output.
+pub(crate) const NO_REDACT: Flag = Flag::switch("--no-redact");
 /// `--format <shell|dotenv|json|gha>`.
 pub(crate) const FORMAT: Flag = Flag::valued(
     "--format",
@@ -371,12 +375,34 @@ pub(crate) const VIEW: Grammar = Grammar {
 pub(crate) const RUN: Grammar = Grammar {
     name: "run",
     form: "run --scope <scope> | --only <name>... | --all [--inherit-identity] \
-           [--allow-disk-staging] [--reason <text>] [<user>] -- <command> [<argument>...]",
+           [--allow-disk-staging] [--redact | --no-redact] [--reason <text>] [<user>] \
+           -- <command> [<argument>...]",
     summary: "start a command with entries in its environment",
     forms: &[
-        run_form(&[SCOPE, INHERIT_IDENTITY, ALLOW_DISK_STAGING, REASON]),
-        run_form(&[ONLY, INHERIT_IDENTITY, ALLOW_DISK_STAGING, REASON]),
-        run_form(&[ALL_ENTRIES, INHERIT_IDENTITY, ALLOW_DISK_STAGING, REASON]),
+        run_form(&[
+            SCOPE,
+            INHERIT_IDENTITY,
+            ALLOW_DISK_STAGING,
+            REDACT,
+            NO_REDACT,
+            REASON,
+        ]),
+        run_form(&[
+            ONLY,
+            INHERIT_IDENTITY,
+            ALLOW_DISK_STAGING,
+            REDACT,
+            NO_REDACT,
+            REASON,
+        ]),
+        run_form(&[
+            ALL_ENTRIES,
+            INHERIT_IDENTITY,
+            ALLOW_DISK_STAGING,
+            REDACT,
+            NO_REDACT,
+            REASON,
+        ]),
     ],
 };
 

@@ -146,6 +146,7 @@ No message quotes a `default`: a refusal names the file, the table and the key.
 | `safix::value_not_representable` | `env` was asked for a format that cannot spell the value | It names the entry, the format and why; `shell` spells every byte but NUL |
 | `safix::path_not_deliverable` | `env` was asked for an entry delivered as a file | Use `safix run`, which removes the file when the command exits |
 | `safix::env_to_terminal` | `env`'s standard output is a terminal | Redirect it, or pass `--allow-terminal` to print the values on screen |
+| `safix::redaction_too_large` | `run` was to mask values whose forms, with their encoded spellings, hold more than 1 MiB together; nothing was started | It names the largest entries; declare them `redact = false`, leave them out of the selection, or run without `--redact` |
 | `safix::github_env_unset` | `--format gha` ran without `GITHUB_ENV` | Run it in a GitHub Actions step, where the runner sets it |
 | `safix::command_unavailable` | `run`'s command was not found or could not be executed | The run exits 127 or 126, as a shell does |
 

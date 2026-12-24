@@ -2780,6 +2780,9 @@ pub struct Contract {
     pub profiles: BTreeMap<String, BTreeMap<String, ContractEntry>>,
     /// `scope -> the entry names it allows`, in the order written.
     pub scopes: BTreeMap<String, Vec<String>>,
+    /// The scopes whose delivery `run` masks in its command's output.
+    #[serde(rename = "redactedScopes")]
+    pub redacted_scopes: BTreeSet<String>,
 }
 
 impl Contract {
@@ -2831,6 +2834,9 @@ pub struct ContractEntry {
     pub generate: Option<serde_json::Value>,
     /// Whether the value is delivered as a path to a file holding it.
     pub as_path: bool,
+    /// Whether `run` masks the value in its command's output: always, never,
+    /// or, unset, as the run and its scope ask.
+    pub redact: Option<bool>,
     /// The template a derived value is composed from.
     pub composed: Option<String>,
     /// How the stored value is decoded before delivery.
