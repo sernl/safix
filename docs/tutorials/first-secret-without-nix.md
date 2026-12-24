@@ -52,8 +52,8 @@ Next, bring the values into custody and remove the plaintext, then run with them
 The project is named for the repository's directory unless `--project` names another.
 This machine held no identity yet, so `init` minted one and appended it to the identity file, which it never truncates.
 
-`init` mints a classic X25519 identity whichever age is installed, because it asks `age-keygen` for that kind by name.
-`safix init --hybrid` mints a post-quantum hybrid identity instead, whose recipient begins `age1pq1` and runs to about 2,000 characters; anyone who reads a file encrypted to it needs age 1.3.0 or sops 3.12.0 or later.
+`init` mints a post-quantum hybrid identity whichever age is installed, because it asks `age-keygen` for that kind by name; its recipient begins `age1pq1` and runs to about 2,000 characters, and anyone who reads a file encrypted to it needs age 1.3.0 or sops 3.12.0 or later.
+`safix init --classic` mints a classic X25519 identity instead, which a raw age file shared with a machine needs.
 
 ## Step 2: bring the values in
 

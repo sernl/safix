@@ -87,7 +87,7 @@ The NixOS installer never uses this rule: it offers the keys its manifest names 
 The kinds are offered in the order `SAFIX_IDENTITY_ORDER` names, by default the identity file's software identities (`file`), then the identities in it a plugin answers for, such as a hardware key (`plugin`), then each SSH key (`ssh`), then the GnuPG keyring (`pgp`).
 Each kind is a separate sops or age child, and the first that opens the file ends the search, so a hardware key is not touched when a file identity opens the file, and a kind left out of the order is never offered.
 A write that no offered identity can open is refused naming what was offered; a read reports the sops or age failure as it did.
-`safix fix` re-wraps every file with one sops child that is offered every kind in the order at once, and only the first SSH key, because sops's `updatekeys` and `rotate` take the identities once for many files.
+`safix fix` does not follow the order yet: it re-wraps each file with one `sops updatekeys` child, and replaces a narrowed file's data key with one `sops rotate` child, each offered every kind in the order at once and only the first SSH key, so a hardware key may be asked to decrypt during `fix` although a file identity would have opened the file.
 A mixed identity file, holding both software identities and plugin identities, reaches a sops child as text through `SOPS_AGE_KEY` rather than as a path, so that each kind can be offered alone.
 
 The GnuPG keyring is `GNUPGHOME`, then `SAFIX_GNUPGHOME`, then `$XDG_DATA_HOME/safix/gnupg`, with `$HOME/.local/share` where `XDG_DATA_HOME` is unset.
@@ -127,7 +127,7 @@ Set and empty, it offers none.
 #### `SOPS_AGE_SSH_PRIVATE_KEY_FILE`
 
 The SSH private key offered where `SAFIX_AGE_SSH_KEY_PATHS` is unset, for raw age files as well as SOPS files.
-`SOPS_AGE_SSH_PRIVATE_KEY_CMD` is not read and is removed from every sops child.
+`SOPS_AGE_SSH_PRIVATE_KEY_CMD` is not read for this rule, and is removed from the environment of every sops child safix starts to read or write a file, so sops cannot run a command for a key safix did not choose; it says nothing about how the NixOS installer obtains a host key.
 
 #### `SAFIX_IDENTITY_ORDER`
 
