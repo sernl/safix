@@ -56,6 +56,7 @@ use crate::model::{
     BitwardenMode, ClanPlacement, Direction, Mapping, Mode, OnePasswordMode, PassMode,
 };
 use crate::progress::Silent;
+use crate::target_report::Found;
 use crate::sync::{self, Opened, Selection};
 use crate::workspace::Workspace;
 
@@ -448,6 +449,9 @@ pub struct Report {
     /// Present when the run compared the 1password target: bare, or
     /// `1password` named.
     pub onepassword: Option<OnePasswordReport>,
+    /// One section per store target added since the first four that the run
+    /// compared, in `StoreTarget::ALL` order.
+    pub stores: Vec<crate::target_report::Audit>,
     /// Every safix entry more than one compared store mapping names, one row
     /// each, in entry order.
     ///
@@ -529,6 +533,7 @@ impl Report {
                 .onepassword
                 .as_ref()
                 .is_none_or(OnePasswordReport::is_clean)
+            && self.stores.iter().all(crate::target_report::Audit::is_clean)
     }
 }
 
@@ -572,6 +577,7 @@ pub fn run(
         pass: stores.pass,
         bitwarden: stores.bitwarden,
         onepassword: stores.onepassword,
+        stores: stores.stores,
         linked: stores.linked,
     })
 }
@@ -686,6 +692,7 @@ struct Stores {
     pass: Option<PassReport>,
     bitwarden: Option<BitwardenReport>,
     onepassword: Option<OnePasswordReport>,
+    stores: Vec<crate::target_report::Audit>,
     linked: Vec<Linked>,
 }
 
@@ -712,6 +719,7 @@ fn run_stores(
             pass: None,
             bitwarden: None,
             onepassword: None,
+            stores: Vec::new(),
             linked: Vec::new(),
         });
     }
@@ -820,11 +828,36 @@ fn findings(selection: &Selection<'_>, opened: &Opened<'_>, compared: Vec<Compar
             server: survey.bitwarden.0.clone(),
             lingering: survey.bitwarden.1.clone(),
         });
+    let stores = selection
+        .stores
+        .iter()
+        .zip(&opened.stores)
+        .zip(&survey.stores)
+        .map(
+            |(((store, _, chosen), slot), (location, lingering))| crate::target_report::Audit {
+                target: store.word(),
+                location: location.clone(),
+                compared: sync::lines(slot.is_some(), chosen, &mut next, |mapping, found| {
+                    crate::target_report::Finding {
+                        mapping: mapping.id.clone(),
+                        mode: store.mode(&mapping.mode),
+                        safix: mapping.safix_endpoint(),
+                        address: slot
+                            .as_deref()
+                            .map_or_else(String::new, |opened| opened.address_of(mapping)),
+                        found: found.into(),
+                    }
+                }),
+                lingering: lingering.clone(),
+            },
+        )
+        .collect();
     Stores {
         keepassxc,
         pass,
         bitwarden,
         onepassword,
+        stores,
         linked: Vec::new(),
     }
 }
@@ -848,7 +881,8 @@ judged_as!(
     KeepassxcOutcome,
     PassOutcome,
     BitwardenOutcome,
-    OnePasswordOutcome
+    OnePasswordOutcome,
+    Found
 );
 
 /// One cell of the cross-store table per compared link, keyed by its entry.
@@ -1020,6 +1054,7 @@ mod tests {
                 pass: None,
                 bitwarden: None,
                 onepassword: None,
+                stores: Vec::new(),
                 linked: Vec::new(),
             }
             .is_clean(),
@@ -1032,6 +1067,7 @@ mod tests {
                 pass: None,
                 bitwarden: None,
                 onepassword: None,
+                stores: Vec::new(),
                 linked: Vec::new(),
             }
             .is_clean()
@@ -1043,6 +1079,7 @@ mod tests {
                 pass: None,
                 bitwarden: None,
                 onepassword: None,
+                stores: Vec::new(),
                 linked: Vec::new(),
             }
             .is_clean()

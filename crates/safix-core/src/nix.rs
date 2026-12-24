@@ -82,11 +82,14 @@ pub enum Attribute {
     /// How strictly the repository requires a reason before a value is
     /// revealed: `never`, `agents` or `always`.
     RequireReason,
+    /// Every store target added since the first four, by word: each one's
+    /// settings and mappings, as `crate::target_report` reads them.
+    Stores,
 }
 
 impl Attribute {
     /// Every attribute, in declaration order.
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 22] = [
         Self::Placements,
         Self::Audiences,
         Self::GovernedFiles,
@@ -108,6 +111,7 @@ impl Attribute {
         Self::VaultCreationRulesText,
         Self::Contract,
         Self::RequireReason,
+        Self::Stores,
     ];
 
     /// The attribute path under the flake, as `nix eval` takes it.
@@ -135,6 +139,7 @@ impl Attribute {
             Self::VaultCreationRulesText => "safix.lib.vaultCreationRulesText",
             Self::Contract => "safix.lib.contract",
             Self::RequireReason => "safix.lib.requireReason",
+            Self::Stores => "safix.lib.stores",
         }
     }
 
@@ -163,6 +168,7 @@ impl Attribute {
             Self::VaultCreationRulesText => "flake.safix.lib.vaultCreationRulesText",
             Self::Contract => "flake.safix.lib.contract",
             Self::RequireReason => "flake.safix.requireReason",
+            Self::Stores => "flake.safix.lib.stores",
         }
     }
 

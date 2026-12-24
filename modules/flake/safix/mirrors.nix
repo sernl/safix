@@ -43,7 +43,13 @@ let
       library = import ./onepassword.nix { inherit lib; };
       side = "onepassword";
     };
-  };
+  }
+  # Every store target added since the first four: its module is its library,
+  # and its store half is declared under its own key.
+  // lib.mapAttrs (key: library: {
+    inherit library;
+    side = key;
+  }) (import ./store-targets.nix { inherit lib; });
 
   leg =
     target:

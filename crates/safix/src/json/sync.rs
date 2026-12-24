@@ -225,6 +225,40 @@ impl Document {
         );
     }
 
+    /// A store target added since the first four, under its own word.
+    pub fn store_target(&mut self, report: &safix_core::target_report::Report) {
+        self.targets.insert(
+            report.target,
+            Target {
+                location: report.location.clone(),
+                mappings: Some(
+                    report
+                        .converged
+                        .iter()
+                        .map(|entry| {
+                            line(
+                                &entry.mapping,
+                                Some(entry.mode),
+                                None,
+                                &entry.safix,
+                                &entry.address,
+                                converged(&entry.outcome),
+                            )
+                        })
+                        .collect(),
+                ),
+                lingering: Some(
+                    report
+                        .lingering
+                        .iter()
+                        .map(|entry| entry.address.clone())
+                        .collect(),
+                ),
+                ..Target::default()
+            },
+        );
+    }
+
     /// The document, finished with the run's verdict.
     #[must_use]
     pub fn finish(self, ok: bool) -> Finished {
