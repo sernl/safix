@@ -412,6 +412,7 @@ impl<'p> Opened<'p> {
         };
         let service = match &selection.onepassword {
             Some((declared, chosen)) if !chosen.is_empty() => {
+                onepassword::admit_under_connect(chosen.iter().copied())?;
                 let mut service = Service::new(declared, progress);
                 service.preflight()?;
                 Some(service)

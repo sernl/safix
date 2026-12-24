@@ -130,6 +130,54 @@ pub const CAPABILITIES: Capabilities = Capabilities {
     multiline: true,
 };
 
+/// The two variables whose presence makes `op` talk to a Connect server.
+///
+/// 1Password's reference (<https://www.1password.dev/connect/cli/>, fetched
+/// 2026-12-24) says their presence tells the command to use the Connect server,
+/// and that they take precedence over `OP_SERVICE_ACCOUNT_TOKEN`. safix never
+/// reads either value; it asks only whether both are set, and `op` inherits them
+/// from the operator's environment.
+pub const CONNECT_VARIABLES: [&str; 2] = ["OP_CONNECT_HOST", "OP_CONNECT_TOKEN"];
+
+/// Why a mode that writes 1Password is refused under a Connect server.
+pub const CONNECT_READ_ONLY: &str = "OP_CONNECT_HOST and OP_CONNECT_TOKEN are set, so op talks \
+     to a Connect server, and 1Password documents op run, op inject, op read and op item get \
+     --format json as the commands that work there: none of them creates or edits an item";
+
+/// Whether the operator's environment points `op` at a Connect server.
+#[must_use]
+pub fn under_connect() -> bool {
+    CONNECT_VARIABLES
+        .iter()
+        .all(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty()))
+}
+
+/// Refuse every chosen mapping whose mode writes 1Password when `op` talks to a
+/// Connect server, before anything is read.
+///
+/// # Errors
+///
+/// [`Error::ManagerModeRefused`] naming the first such mapping.
+pub fn admit_under_connect<'m>(
+    chosen: impl IntoIterator<Item = &'m OnePasswordMapping>,
+) -> Result<()> {
+    if !under_connect() {
+        return Ok(());
+    }
+    match chosen
+        .into_iter()
+        .find(|mapping| mapping.mode != OnePasswordMode::OnePasswordToSafix)
+    {
+        Some(mapping) => Err(Error::ManagerModeRefused {
+            store: "1Password",
+            mapping: mapping.id.clone(),
+            mode: mapping.mode.as_str().to_owned(),
+            why: CONNECT_READ_ONLY,
+        }),
+        None => Ok(()),
+    }
+}
+
 /// The wordings `op` refuses an unreachable vault with.
 ///
 /// Classified rather than guessed at from an exit status, because every refusal
@@ -447,6 +495,15 @@ impl OnePassword<'_> {
     /// [`Error::OnePasswordUnavailable`] when the command cannot be run, and
     /// [`Error::OnePasswordSignedOut`] when the session does not answer.
     pub fn preflight(&mut self) -> Result<()> {
+        // `op whoami` is not among the commands 1Password documents for a
+        // Connect server, so there the first read is the session's test.
+        if under_connect() {
+            log(
+                self.progress,
+                "safix: op talks to a Connect server; whoami is skipped",
+            );
+            return Ok(());
+        }
         let arguments = whoami_arguments(self.account.as_deref());
         log(self.progress, &format!("safix: op {}", arguments.join(" ")));
         let finished = self.run(&arguments, None)?;
@@ -512,8 +569,12 @@ impl Endpoint for OnePassword<'_> {
         self.write_address(id, &carried, Existing::Present, Some(memory))
     }
 
-    /// Every item the declared vaults hold, as `<vault>/<title>`, sorted.
+    /// Every item the declared vaults hold, as `<vault>/<title>`, sorted; none
+    /// under a Connect server, where `op item list` is not documented to work.
     fn list(&self) -> Result<Vec<String>> {
+        if under_connect() {
+            return Ok(Vec::new());
+        }
         let mut found = Vec::new();
         for vault in &self.vaults {
             found.extend(self.items_under(vault)?);
