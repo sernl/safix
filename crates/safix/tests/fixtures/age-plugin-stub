@@ -1,0 +1,111 @@
+#!/usr/bin/env python3
+# An age plugin named `stub`, speaking the plugin protocol of
+# https://github.com/C2SP/C2SP/blob/main/age-plugin.md (the recipient-v1 and
+# identity-v1 state machines, stanzas framed and base64-encoded as the age
+# format specifies) with no cryptography: its stanza body is the file key
+# itself. It stands in for a hardware plugin such as age-plugin-yubikey, which
+# age runs the same way, so that the path a plugin identity takes through
+# `age` and `sops` is exercised without the hardware. `--generate` prints an
+# identity file and the recipient it opens.
+import base64
+import sys
+
+CHARSET = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
+
+
+def polymod(values):
+    generator = [0x3B6A57B2, 0x26508E6D, 0x1EA119FA, 0x3D4233DD, 0x2A1462B3]
+    check = 1
+    for value in values:
+        top = check >> 25
+        check = (check & 0x1FFFFFF) << 5 ^ value
+        for i in range(5):
+            check ^= generator[i] if (top >> i) & 1 else 0
+    return check
+
+
+def bech32(hrp, data):
+    bits, acc, words = 0, 0, []
+    for byte in data:
+        acc = (acc << 8) | byte
+        bits += 8
+        while bits >= 5:
+            bits -= 5
+            words.append((acc >> bits) & 31)
+    if bits:
+        words.append((acc << (5 - bits)) & 31)
+    expanded = [ord(c) >> 5 for c in hrp] + [0] + [ord(c) & 31 for c in hrp]
+    mod = polymod(expanded + words + [0] * 6) ^ 1
+    checksum = [(mod >> 5 * (5 - i)) & 31 for i in range(6)]
+    return hrp + "1" + "".join(CHARSET[w] for w in words + checksum)
+
+
+def b64(data):
+    return base64.b64encode(data).decode().rstrip("=")
+
+
+def unb64(text):
+    return base64.b64decode(text + "=" * (-len(text) % 4))
+
+
+def read_stanza():
+    header = sys.stdin.readline()
+    if not header:
+        sys.exit("age closed the connection")
+    words = header.split()
+    assert words[0] == "->", header
+    body = ""
+    while True:
+        line = sys.stdin.readline().rstrip("\n")
+        body += line
+        if len(line) < 64:
+            return words[1:], body
+
+
+def write_stanza(words, body=""):
+    sys.stdout.write("-> " + " ".join(words) + "\n" + body + "\n")
+    sys.stdout.flush()
+
+
+def expect_ok():
+    words, _ = read_stanza()
+    assert words == ["ok"], words
+
+
+def recipient_v1():
+    keys = []
+    while True:
+        words, body = read_stanza()
+        if words[0] == "wrap-file-key":
+            keys.append(unb64(body))
+        elif words[0] == "done":
+            break
+    for index, key in enumerate(keys):
+        write_stanza(["recipient-stanza", str(index), "stub"], b64(key))
+        expect_ok()
+    write_stanza(["done"])
+
+
+def identity_v1():
+    found = {}
+    while True:
+        words, body = read_stanza()
+        if words[0] == "recipient-stanza" and words[2] == "stub":
+            found.setdefault(words[1], unb64(body))
+        elif words[0] == "done":
+            break
+    for index, key in found.items():
+        write_stanza(["file-key", index], b64(key))
+        expect_ok()
+    write_stanza(["done"])
+
+
+if sys.argv[1:] == ["--generate"]:
+    print("# public key: " + bech32("age1stub", b"\x01"))
+    print(bech32("age-plugin-stub-", b"\x01").upper())
+elif sys.argv[1:] == ["--age-plugin=recipient-v1"]:
+    recipient_v1()
+elif sys.argv[1:] == ["--age-plugin=identity-v1"]:
+    identity_v1()
+else:
+    sys.exit("usage: age-plugin-stub --generate")

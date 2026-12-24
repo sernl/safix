@@ -58,3 +58,30 @@ Each evaluation SHALL print a projection of names, files, placements and public 
 
 - **WHEN** a rules file reads an absolute path outside its repository
 - **THEN** generation is refused with nix's restricted-mode diagnosis
+
+#### Scenario: A flake's store copies are traced back to the flake
+
+- **WHEN** a plan is generated with `--flake` from a flake whose `nixosConfigurations` are the hosts file of another run
+- **THEN** `declarations.nix` is the same as that run's
+- **AND** every source in the plan is a file in the flake, not its copy in the store
+
+### Requirement: Generated declarations evaluate as safix declarations
+
+The `declarations.nix` the generator writes SHALL evaluate through `mkVault`, giving each entry the recipients the source tool encrypts it to, together with every further key the subjects file names for the same person.
+
+#### Scenario: Each tool's documented example evaluates
+
+- **WHEN** the declarations generated from agenix's, agenix-rekey's and sops-nix's documented examples are evaluated through `mkVault`
+- **THEN** each entry's recipients are the keys the source tool's configuration gives it
+
+### Requirement: Placement and generator options carry over where safix declares them
+
+An agenix secret with `symlink = false` SHALL be declared with `delivery = "copy"`.
+An agenix-rekey generator's `tags` SHALL be declared as the safix generator's `tags`.
+Generator `dependencies` SHALL be reported and not declared, because agenix-rekey's built-in generators read none and a typed safix generator takes none.
+
+#### Scenario: A copied secret and a tagged generator
+
+- **WHEN** a plan is generated from an agenix host with `symlink = false` on a secret and from an agenix-rekey host whose `alnum` generator has the tag `wifi`
+- **THEN** the first entry is declared with `delivery = "copy"`
+- **AND** the second entry's generator is declared with `tags = [ "wifi" ]`

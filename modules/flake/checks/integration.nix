@@ -79,6 +79,9 @@ let
       # tool's cryptography has to accept. The runtime's own ssh lookups stay
       # stubbed; nothing here puts a real one on the path for them.
       pkgs.openssh
+      # The interpreter of `crates/safix/tests/fixtures/age-plugin-stub`, the
+      # age plugin `migrate_plan.rs` reads a plugin identity through.
+      pkgs.python3
     ]
     ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [
       pkgs.bubblewrap

@@ -18,3 +18,12 @@ The receipt SHALL record the identity path the plan named.
 
 - **WHEN** the same plan runs with no controlling terminal
 - **THEN** the run is refused saying the identity is protected by a passphrase
+
+### Requirement: A plugin identity is read through its plugin
+
+A plan identity file holding an age plugin identity SHALL be passed to `age` and `sops` as it is, and each SHALL run the plugin from `PATH` to read the source and to verify the candidate.
+
+#### Scenario: A plugin source identity
+
+- **WHEN** a declared plan whose source and target identity is a plugin identity runs with the plugin on `PATH`
+- **THEN** the value lands, and opens for the plugin identity and for the person's software key

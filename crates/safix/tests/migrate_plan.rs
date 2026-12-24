@@ -404,8 +404,69 @@ fn a_key_no_subject_names_is_refused_with_the_secrets_naming_it() {
     let refused = refused.expect_refusal("an unnamed key is refused");
     let text = refused.combined();
     assert!(text.contains("does not guess whose a key is"), "{text}");
-    assert!(text.contains("used by secret1.age"), "{text}");
+    let unknown_line = text
+        .lines()
+        .find(|line| line.contains("(used by"))
+        .unwrap_or_else(|| panic!("each unknown key is listed with its secrets: {text}"));
+    assert!(unknown_line.contains("secret1.age"), "{text}");
     assert_eq!(std::fs::read_dir(&legacy.out).unwrap().count(), 0);
+}
+
+#[test]
+fn a_rules_file_reading_outside_its_repository_is_refused() {
+    let fixture = Fixture::new();
+    let legacy = agenix(&fixture);
+    let outside = fixture.scratch_dir("outside-the-rules").join("keys.nix");
+    std::fs::write(&outside, "{ }\n").unwrap();
+    // A repository of its own, so the rules may read under it and no further.
+    let status = Command::new("git")
+        .args(["init", "-q"])
+        .arg(&legacy.legacy)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let rules = legacy.legacy.join("secrets.nix");
+    let text = std::fs::read_to_string(&rules).unwrap();
+    std::fs::write(
+        &rules,
+        format!("let outside = import {}; in {text}", outside.display()),
+    )
+    .unwrap();
+    let refused = legacy.generate(&fixture, &["--rename", "-leading-hyphen-filename.age=leading-hyphen"]);
+    let refused = refused.expect_refusal("a rules file reading outside its repository is refused");
+    let text = refused.combined();
+    assert!(text.contains("forbidden in restricted mode"), "nix's own diagnosis is shown: {text}");
+    assert!(text.contains("nix could not evaluate the rules file"), "{text}");
+    assert_eq!(std::fs::read_dir(&legacy.out).unwrap().count(), 0);
+}
+
+#[test]
+fn a_declaration_wider_than_the_plan_is_refused_at_migrate_time() {
+    let fixture = Fixture::new();
+    let legacy = agenix(&fixture);
+    legacy
+        .generate(&fixture, &["--rename", "-leading-hyphen-filename.age=leading-hyphen"])
+        .expect_success("the rules file generates a plan");
+    let declarations = std::fs::read_to_string(legacy.out.join("declarations.toml")).unwrap();
+    let widened = declarations.replace(
+        "secret2 = { format = \"age\", held_by = \"user1\" }",
+        "secret2 = { format = \"age\", held_by = \"user1\", shared_with = [\"user2\"] }",
+    );
+    assert_ne!(widened, declarations, "the declaration of secret2 is the one the generator wrote");
+    std::fs::write(fixture.repo.join("safix.toml"), widened).unwrap();
+    commit(&fixture, "declare secret2 wider than agenix encrypted it");
+    declared(&fixture, &["fix", "--yes"]).expect_success("fix writes the policy");
+    commit(&fixture, "policy");
+    let head = fixture.git(&["rev-parse", "HEAD"]);
+    let user2 = std::fs::read_to_string(legacy.user2.with_extension("pub")).unwrap();
+    let user2: String = user2.split_whitespace().take(2).collect::<Vec<_>>().join(" ");
+    let refused = declared(&fixture, &["migrate", legacy.out.join("plan.json").to_str().unwrap()]);
+    let refused = refused.expect_refusal("a declared audience the plan does not state is refused");
+    let text = refused.combined();
+    assert!(text.contains("secret2"), "{text}");
+    assert!(text.contains(&user2), "the refusal names the key the declarations add: {text}");
+    assert_eq!(fixture.git(&["rev-parse", "HEAD"]), head, "nothing is committed");
+    assert!(fixture.git(&["status", "--porcelain", "--untracked-files=all"]).trim().is_empty());
 }
 
 /// One agenix secret as `modules/age.nix` (agenix 60b6a60, lines 177-232)
@@ -442,7 +503,7 @@ fn an_agenix_host_configuration_names_places_and_grants_its_entries() {
         format!(
             "let {AGE_SECRET} in {{\n  system1.config.age = {{\n    secretsDir = \"/run/agenix\";\n    secrets = {{\n      \
              disabled = {{ name = \"disabled\"; enable = false; }};\n      \
-             passwordfile-user1 = secret \"passwordfile-user1\" {{ file = ./passwordfile-user1.age; }};\n      \
+             passwordfile-user1 = secret \"passwordfile-user1\" {{ file = ./passwordfile-user1.age; symlink = false; }};\n      \
              named-owner = secret \"named-owner\" {{ file = ./secret1.age; owner = \"getpsyched\"; group = \"users\"; }};\n    \
              }};\n  }};\n}}\n"
         ),
@@ -487,6 +548,7 @@ fn an_agenix_host_configuration_names_places_and_grants_its_entries() {
         "owner = \"getpsyched\";",
         "group = \"users\";",
         "private.passwordfile-user1 = {",
+        "delivery = \"copy\";",
         "sharedWith.system1 = {",
         &format!("flake.safix.machines.system1.recipient = \"{system1}\";"),
     ] {
@@ -575,7 +637,6 @@ fn agenix_rekey_sources_land_for_the_holder_and_the_host() {
     for expected in [
         "storageMode = \"local\"",
         "are not migrated, and are not deleted",
-        "generator tags (wifi) are not carried",
         "intermediary on host1",
     ] {
         assert!(report.contains(expected), "the report says {expected}: {report}");
@@ -586,6 +647,7 @@ fn agenix_rekey_sources_land_for_the_holder_and_the_host() {
         "type = \"password\";",
         "options.length = 48;",
         "options.charset = \"alphanumeric\";",
+        "tags = [ \"wifi\" ];",
         "mode = \"0440\";",
         "group = \"wpa\";",
         "sharedWith.host1 = {",
@@ -958,17 +1020,30 @@ fn a_passphrase_protected_source_identity_is_asked_for_once_and_left_nowhere() {
     );
 
     let staged_before = walk(&fixture.staging_dir());
-    let run = fixture.run_with_a_controlling_terminal(
-        &["migrate", plan.to_str().unwrap()],
-        "correct horse battery\n",
-        &[NO_NIX, DUMMY_STORE],
+    // The passphrase is typed once age's prompt is on the terminal, as a person
+    // types it, and `timeout` ends a run still waiting after the deadline, so a
+    // run that asks again or never reads fails here rather than hanging.
+    let picked = fixture.pick(&harness::Pick {
+        arguments: &["migrate", plan.to_str().unwrap()],
+        keystrokes: &[&["correct horse battery\n"]],
+        drawn_before: &[Some("Enter passphrase")],
+        prompts_on_terminal: true,
+        interrupt: Some(("120", "TERM")),
+        extra: &[NO_NIX, DUMMY_STORE],
+        ..harness::Pick::default()
+    });
+    let run = picked.run;
+    assert!(
+        run.succeeded(),
+        "the migration ran once the passphrase was given: {}\n{}",
+        run.combined(),
+        picked.drawn
     );
-    assert!(run.succeeded(), "the migration ran once the passphrase was given: {}", run.combined());
     assert_eq!(
-        run.combined().matches("Enter passphrase").count(),
+        picked.drawn.matches("Enter passphrase").count(),
         1,
         "the passphrase is asked for once: {}",
-        run.combined()
+        picked.drawn
     );
     let receipt: Value =
         serde_json::from_slice(&std::fs::read(out.join("receipt.json")).unwrap()).unwrap();
@@ -1017,4 +1092,230 @@ fn walk(root: &Path) -> Vec<PathBuf> {
     }
     files.sort();
     files
+}
+
+/// The fixtures under `modules/flake/checks/migrate-plan/`, which
+/// `checks.safix-migrate-plan-declarations` evaluates through `mkVault`.
+fn golden(tool: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../modules/flake/checks/migrate-plan")
+        .join(tool)
+}
+
+#[test]
+fn the_committed_declarations_are_what_the_generator_writes() {
+    let fixture = Fixture::new();
+    // Each tool's own flags: the flag, its value, and whether the value names
+    // a file in the fixture.
+    for (tool, extra) in [
+        ("agenix", vec![("--rules", "secrets.nix", true)]),
+        ("agenix-rekey", vec![("--holder", "alice", false)]),
+        (
+            "sops-nix",
+            vec![
+                ("--sops-config", ".sops.yaml", true),
+                ("--rename", "example.json#myservice/my_subdir/my_secret=my-secret", false),
+            ],
+        ),
+    ] {
+        let directory = golden(tool).canonicalize().unwrap();
+        let out = fixture.scratch_dir(&format!("golden-{tool}"));
+        let at = |file: &str| directory.join(file).to_str().unwrap().to_owned();
+        let mut words: Vec<String> = vec![
+            "migrate".into(),
+            "plan".into(),
+            "--from".into(),
+            tool.into(),
+            "--hosts".into(),
+            at("hosts.nix"),
+            "--subjects".into(),
+            at("subjects.toml"),
+            "--source-identity".into(),
+            at("identity.txt"),
+            "--out".into(),
+            out.to_str().unwrap().into(),
+        ];
+        for (flag, value, is_file) in extra {
+            words.push(flag.to_owned());
+            words.push(if is_file { at(value) } else { value.to_owned() });
+        }
+        let words: Vec<&str> = words.iter().map(String::as_str).collect();
+        declared(&fixture, &words).expect_success(&format!("the {tool} fixture generates a plan"));
+        assert_eq!(
+            std::fs::read_to_string(out.join("declarations.nix")).unwrap(),
+            std::fs::read_to_string(directory.join("declarations.nix")).unwrap(),
+            "{tool}: the committed declarations.nix is the generator's output; regenerate it with the command above"
+        );
+    }
+}
+
+/// The program named `name` on the test's own `PATH`.
+fn on_path(name: &str) -> PathBuf {
+    std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|directory| directory.join(name))
+        .find(|candidate| candidate.is_file())
+        .unwrap_or_else(|| panic!("{name} is on PATH"))
+}
+
+/// `fixtures/age-plugin-stub`, on a `PATH` of its own ahead of the test's,
+/// run by the `python3` the test's `PATH` holds, as a build sandbox has no
+/// `/usr/bin/env`.
+fn with_stub_plugin(fixture: &Fixture) -> (PathBuf, String) {
+    let bin = fixture.scratch_dir("plugin-bin");
+    let plugin = bin.join("age-plugin-stub");
+    let python = on_path("python3");
+    let script = include_str!("fixtures/age-plugin-stub");
+    let (_, body) = script.split_once('\n').unwrap();
+    std::fs::write(&plugin, format!("#!{}\n{body}", python.display())).unwrap();
+    let mut permissions = std::fs::metadata(&plugin).unwrap().permissions();
+    std::os::unix::fs::PermissionsExt::set_mode(&mut permissions, 0o755);
+    std::fs::set_permissions(&plugin, permissions).unwrap();
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+    (plugin, path)
+}
+
+#[test]
+fn a_plugin_source_identity_is_read_through_its_plugin() {
+    let fixture = Fixture::new();
+    let (plugin, path) = with_stub_plugin(&fixture);
+    let legacy = fixture.scratch_dir("legacy-plugin");
+    let keys = fixture.scratch_dir("plugin-keys");
+    let identity = keys.join("identity.txt");
+    let generated = Command::new(&plugin).arg("--generate").output().unwrap();
+    assert!(generated.status.success());
+    std::fs::write(&identity, &generated.stdout).unwrap();
+    let card = String::from_utf8(generated.stdout)
+        .unwrap()
+        .lines()
+        .find_map(|line| line.strip_prefix("# public key: ").map(str::to_owned))
+        .unwrap();
+    let software = keys.join("software.txt");
+    mint_identity(&software);
+    let software_recipient = recipient_of(&software);
+    std::fs::write(
+        legacy.join("secrets.nix"),
+        format!("{{ \"token.age\".publicKeys = [ \"{card}\" ]; }}\n"),
+    )
+    .unwrap();
+    std::fs::write(keys.join("value-in"), "plugin-held-token").unwrap();
+    let encrypted = Command::new("age")
+        .env("PATH", &path)
+        .args(["--encrypt", "--recipient", &card, "--output"])
+        .arg(legacy.join("token.age"))
+        .arg(keys.join("value-in"))
+        .status()
+        .unwrap();
+    assert!(encrypted.success());
+    std::fs::remove_file(keys.join("value-in")).unwrap();
+    let subjects = keys.join("subjects.toml");
+    std::fs::write(
+        &subjects,
+        format!("[users.alice]\nkeys = [\"{software_recipient}\", \"{card}\"]\n"),
+    )
+    .unwrap();
+    let out = fixture.scratch_dir("plugin-plan");
+    let with_plugin = [NO_NIX, DUMMY_STORE, ("PATH", path.as_str())];
+    fixture
+        .run_env(
+            &[
+                "migrate",
+                "plan",
+                "--from",
+                "agenix",
+                "--rules",
+                legacy.join("secrets.nix").to_str().unwrap(),
+                "--subjects",
+                subjects.to_str().unwrap(),
+                "--source-identity",
+                identity.to_str().unwrap(),
+                "--out",
+                out.to_str().unwrap(),
+            ],
+            None,
+            &with_plugin,
+        )
+        .expect_success("a plugin key beside a software key generates a plan");
+    let declarations = std::fs::read_to_string(out.join("declarations.toml")).unwrap();
+    assert!(declarations.contains(&format!("key = \"{card}\"")), "{declarations}");
+    std::fs::write(fixture.repo.join("safix.toml"), declarations).unwrap();
+    commit(&fixture, "declare the plugin-held secret");
+    declared(&fixture, &["fix", "--yes"]).expect_success("fix writes the policy");
+    commit(&fixture, "policy");
+    fixture
+        .run_env(&["migrate", out.join("plan.json").to_str().unwrap()], None, &with_plugin)
+        .expect_success("the source is read, and the candidate verified, through the plugin");
+    let receipt: Value = serde_json::from_slice(&std::fs::read(out.join("receipt.json")).unwrap()).unwrap();
+    let file = fixture.repo.join(receipt["entries"][0]["destination"]["file"].as_str().unwrap());
+    for opener in [&identity, &software] {
+        let opened = Command::new("age")
+            .env("PATH", &path)
+            .arg("--decrypt")
+            .arg("--identity")
+            .arg(opener)
+            .arg(&file)
+            .output()
+            .unwrap();
+        assert!(opened.status.success(), "{}", String::from_utf8_lossy(&opened.stderr));
+        assert_eq!(opened.stdout, b"plugin-held-token", "{} opens the migrated value", opener.display());
+    }
+}
+
+#[test]
+fn a_flakes_host_configurations_name_the_same_entries_a_hosts_file_does() {
+    let fixture = Fixture::new();
+    let flake = fixture.scratch_dir("legacy-flake");
+    for file in std::fs::read_dir(golden("agenix")).unwrap() {
+        let file = file.unwrap().path();
+        if file.file_name().unwrap() != "declarations.nix" {
+            std::fs::copy(&file, flake.join(file.file_name().unwrap())).unwrap();
+        }
+    }
+    std::fs::write(
+        flake.join("flake.nix"),
+        "{\n  outputs = _: { nixosConfigurations = import ./hosts.nix; };\n}\n",
+    )
+    .unwrap();
+    // A store of the test's own, at a store directory of its own, so the flake
+    // is copied and evaluated with no daemon and no network: no input is
+    // fetched and the registry is never read.
+    let store = fixture.scratch_dir("flake-store");
+    let config = format!(
+        "store = local?store={0}/nix/store&state={0}/state&log={0}/log\n\
+         experimental-features = nix-command flakes\nflake-registry = \n",
+        store.display()
+    );
+    let nix = on_path("nix");
+    let out = fixture.scratch_dir("flake-plan");
+    let at = |file: &str| flake.join(file).to_str().unwrap().to_owned();
+    let run = fixture.run_env(
+        &[
+            "migrate",
+            "plan",
+            "--from",
+            "agenix",
+            "--rules",
+            &at("secrets.nix"),
+            "--flake",
+            flake.to_str().unwrap(),
+            "--subjects",
+            &at("subjects.toml"),
+            "--source-identity",
+            &at("identity.txt"),
+            "--out",
+            out.to_str().unwrap(),
+        ],
+        None,
+        &[("NIX_CONFIG", config.as_str()), ("SAFIX_NIX", nix.to_str().unwrap())],
+    );
+    run.expect_success("a flake's nixosConfigurations generate a plan");
+    assert_eq!(
+        std::fs::read_to_string(out.join("declarations.nix")).unwrap(),
+        std::fs::read_to_string(golden("agenix").join("declarations.nix")).unwrap(),
+        "the store copies of the flake's files are traced back to the flake"
+    );
+    let plan: Value = serde_json::from_slice(&std::fs::read(out.join("plan.json")).unwrap()).unwrap();
+    for entry in plan["entries"].as_array().unwrap() {
+        let source = entry["source"]["path"].as_str().unwrap();
+        assert!(source.starts_with(flake.to_str().unwrap()), "{source} is the flake's file, not its store copy");
+    }
 }

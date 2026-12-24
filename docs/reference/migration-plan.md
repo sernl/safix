@@ -54,7 +54,8 @@ The receipt records the path the plan named, never the unlocked copy.
 An `ageKeyFile` may hold plugin identities (`AGE-PLUGIN-…`), such as `age-plugin-yubikey` or `age-plugin-fido2-hmac` write.
 Both age and sops 3.13.3 run the plugin named by the identity, `age-plugin-<name>`, from `PATH`, and the plugin asks for a PIN or a touch itself.
 safix adds nothing to that path: a plugin identity is read exactly as an X25519 one is.
-The YubiKey and FIDO2 plugins have not been observed in a migration here, because no card is reachable from the test suite.
+The test suite drives that path with a stub plugin, `crates/safix/tests/fixtures/age-plugin-stub`, which speaks the age plugin protocol with no cryptography of its own; a raw age migration reads and verifies through it with the real `age`.
+The YubiKey and FIDO2 plugins themselves have not been observed in a migration here, because no card is reachable from the test suite.
 
 ```json
 {
@@ -310,12 +311,14 @@ A person whose further keys the subjects file names is encrypted to all of them,
 A name has to fit safix's alphabet (lower-case letters, digits, `_` and `-`, starting with a letter or digit); one that does not, and two sources reaching one name, are refused with the `--rename` that fixes them.
 Two hosts that place one secret differently are refused.
 
+agenix's `symlink = false` is declared as `delivery = "copy"`, and an agenix-rekey generator's `tags` as the safix generator's `tags`.
+
 What is not carried is reported, and written as a comment beside the entry:
 
-- agenix's `armor` (safix writes binary raw age) and `symlink = false`;
+- agenix's `armor` (safix writes binary raw age);
 - a `path`, `mode`, `owner` or `group` equal to the tool's default, and a `uid` or `gid`, which have to be named as an account and a group;
 - agenix-rekey's derived files: with `storageMode = "local"` the rekeyed files under `localStorageDir`, and with `"derivation"` the cache, are neither migrated nor deleted;
-- agenix-rekey generator `dependencies` and `tags`, a generator script, and a generator that is none of the built-ins;
+- agenix-rekey generator `dependencies`, which its built-in generators do not read and a typed safix generator does not take, a generator script, and a generator that is none of the built-ins;
 - sops-nix `templates`.
 
 agenix-rekey's built-in generators map to typed ones:
