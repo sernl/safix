@@ -852,7 +852,7 @@ fn wait_into<O: Write, E: Write>(
     let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
         return Err(io::Error::other("the command's output was not piped"));
     };
-    let (exit_reader, exit_writer) = rustix::pipe::pipe()?;
+    let (exit_reader, exit_writer) = pipe()?;
     std::thread::scope(|scope| {
         let waiter = scope.spawn(move || {
             let waited = child.wait();
@@ -874,6 +874,22 @@ fn wait_into<O: Write, E: Write>(
         pumped?;
         status
     })
+}
+
+/// A pipe neither end of which a process started meanwhile inherits: a
+/// copy of the write end held by another process would keep its reader
+/// from ever seeing the end of the stream.
+fn pipe() -> io::Result<(OwnedFd, OwnedFd)> {
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    let ends = rustix::pipe::pipe_with(rustix::pipe::PipeFlags::CLOEXEC)?;
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    let ends = {
+        let ends = rustix::pipe::pipe()?;
+        rustix::io::fcntl_setfd(&ends.0, rustix::io::FdFlags::CLOEXEC)?;
+        rustix::io::fcntl_setfd(&ends.1, rustix::io::FdFlags::CLOEXEC)?;
+        ends
+    };
+    Ok(ends)
 }
 
 /// The draining half of a lane, over either sink type.
@@ -1066,7 +1082,10 @@ mod tests {
     /// Whether `output` shows `MASK` exactly once and no four consecutive
     /// bytes of `spelling`.
     fn masked_once_without_a_run_of(output: &[u8], spelling: &[u8]) -> bool {
-        let masks = output.windows(MASK.len()).filter(|window| *window == MASK).count();
+        let masks = output
+            .windows(MASK.len())
+            .filter(|window| *window == MASK)
+            .count();
         let leaked = spelling
             .windows(SHOWN.checked_add(1).unwrap())
             .any(|run| output.windows(run.len()).any(|window| window == run));
@@ -1082,7 +1101,10 @@ mod tests {
     fn a_value_stalled_before_its_last_byte_is_masked_once() {
         let redactor = redactor(&[VALUE]);
         let (head, last) = VALUE.split_at(VALUE.len().checked_sub(1).unwrap());
-        let output = stalled(&redactor, &[&[&b"pw "[..], head].concat(), &[last, b"!"].concat()]);
+        let output = stalled(
+            &redactor,
+            &[&[&b"pw "[..], head].concat(), &[last, b"!"].concat()],
+        );
         assert_eq!(output, b"pw [REDACTED]!");
         assert!(masked_once_without_a_run_of(&output, VALUE));
     }
@@ -1200,9 +1222,9 @@ mod tests {
     #[test]
     fn the_pump_masks_across_reads_and_releases_a_held_prefix() {
         let redactor = redactor(&[b"0123456789abcdef"]);
-        let (out_reader, out_writer) = rustix::pipe::pipe().unwrap();
-        let (err_reader, err_writer) = rustix::pipe::pipe().unwrap();
-        let (exit_reader, exit_writer) = rustix::pipe::pipe().unwrap();
+        let (out_reader, out_writer) = pipe().unwrap();
+        let (err_reader, err_writer) = pipe().unwrap();
+        let (exit_reader, exit_writer) = pipe().unwrap();
         let mut filler = vec![b'.'; CHUNK - 5];
         filler.extend_from_slice(b"0123456789abcdef|");
         rustix::io::write(&out_writer, &filler).unwrap();
@@ -1247,9 +1269,9 @@ mod tests {
     #[test]
     fn a_stream_left_open_by_a_descendant_does_not_hold_the_pump() {
         let redactor = redactor(&[b"0123456789abcdef"]);
-        let (out_reader, out_writer) = rustix::pipe::pipe().unwrap();
-        let (err_reader, _err_writer) = rustix::pipe::pipe().unwrap();
-        let (exit_reader, exit_writer) = rustix::pipe::pipe().unwrap();
+        let (out_reader, out_writer) = pipe().unwrap();
+        let (err_reader, _err_writer) = pipe().unwrap();
+        let (exit_reader, exit_writer) = pipe().unwrap();
         rustix::io::write(&out_writer, b"last words 0123456789abcdef\n").unwrap();
         drop(exit_writer);
         let mut out = Vec::new();
