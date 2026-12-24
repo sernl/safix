@@ -381,6 +381,8 @@
             "mode"
             "name"
             "neededFor"
+            # Declared only to refuse it by name; see `safix-installer-ordering`.
+            "neededForUsers"
             "owner"
             "path"
             "reloadUnits"
