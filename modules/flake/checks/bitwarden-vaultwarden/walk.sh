@@ -77,7 +77,16 @@ git add -A
 git commit -qm token
 
 # ── a locked client: safix unlocks it on the terminal and locks it again ──
-script -qec "safix sync bitwarden" /dev/null < "$password_file" > "$work/first.out" 2>&1 \
+# The password is typed only once safix has asked for it, because the prompt
+# discards what was typed before it appeared.
+typed_when_asked() {
+  for _ in $(seq 600); do
+    if grep -q 'password:' "$work/first.out" 2> /dev/null; then break; fi
+    sleep 0.2
+  done
+  cat "$password_file"
+}
+typed_when_asked | script -qefc "safix sync bitwarden" /dev/null > "$work/first.out" 2>&1 \
   || { cat "$work/first.out" >&2; fail "the first sync failed"; }
 cat "$work/first.out"
 if grep -q canary "$work/first.out"; then fail "a value reached the screen"; fi
