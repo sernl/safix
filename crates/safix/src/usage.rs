@@ -112,6 +112,26 @@ committed to git is still in its history and in every clone: the run says so,
 and each of its values is to be replaced at its issuer and set again.
 ";
 
+/// `safix prune -h`.
+pub const PRUNE: &str = "\
+safix prune [--yes]
+
+Remove every generated file no declaration names: a public output, a
+definition record, a .stamps record or an .audience record under the
+public-output root or the generator-records root, left behind when a
+declaration was removed or renamed. `safix check` reports each one.
+
+The files are listed first and the removal is asked once; --yes answers in
+advance. Without a terminal the answer is read from standard input, and
+anything but yes, including end of input, declines and removes nothing. The
+removal is one commit. A file git does not track is removed and named, with
+nothing to commit for it.
+
+None of these files holds a secret. A ciphertext document is never removed
+here: a stranded one may hold the only copy of a value, so it stays check's
+report and your `git rm`.
+";
+
 /// `safix fix -h`.
 pub const FIX: &str = "\
 safix fix [--yes] [--vault-rollback]
@@ -1665,6 +1685,7 @@ safix \u{2014} secrets by declaration name, with explicit migration and key cust
                                                     mint values from generators
   safix check    [<user>]                           report drift, change nothing
   safix fix      [--yes]                            converge policy and ciphertext
+  safix prune    [--yes]                            remove generated files no declaration names
   safix audit    [<target>] [<mapping>...]          report bridge or mirror drift
   safix sync     [<target>] [<mapping>...]          converge declared relationships
                  <target> is clan, keepassxc, pass, bitwarden or 1password

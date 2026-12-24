@@ -904,6 +904,10 @@ pub enum Error {
     #[error("declined; nothing was written. Pass --yes to answer this in advance.")]
     CascadeDeclined,
 
+    /// The operator declined `safix prune`'s removal.
+    #[error("declined; nothing was removed. Pass --yes to answer this in advance.")]
+    PruneDeclined,
+
     /// Neither editor variable is set, so there is no editor to open.
     ///
     /// No fallback to a named program, and that absence is the decision rather

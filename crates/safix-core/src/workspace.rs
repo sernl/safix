@@ -1046,7 +1046,11 @@ pub(crate) fn storage_paths(
     governed: &GovernedFiles,
     placements: &Placements,
 ) -> Vec<(String, bool)> {
-    let mut directories = vec![(governed.encrypted_root.clone(), in_vault)];
+    let mut directories = vec![
+        (governed.encrypted_root.clone(), in_vault),
+        (governed.public_root.clone(), in_vault),
+        (governed.records_root.clone(), in_vault),
+    ];
     if let Some(readable) = &governed.readable_root {
         directories.push((readable.clone(), false));
     }

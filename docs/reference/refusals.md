@@ -120,6 +120,7 @@ No message quotes a `default`: a refusal names the file, the table and the key.
 | `safix::typed_generator_mismatch` | A typed generator's public half did not belong to its private half | It names the generator and the role; nothing was written |
 | `safix::validation_rejected` | The generator's validation rejected the candidate value | Fix the script or the validation; nothing was written |
 | `safix::cascade_declined` | The regeneration cascade was declined | Pass `--yes` to answer that confirmation in advance |
+| `safix::prune_declined` | `safix prune`'s removal of generated files no declaration names was declined | Nothing was removed; pass `--yes` to answer that confirmation in advance |
 
 ## Staging plaintext
 

@@ -236,6 +236,11 @@ const VERBS: &[Verb] = &[
         run: fix_command,
     },
     Verb {
+        grammar: &grammar::PRUNE,
+        help: usage::PRUNE,
+        run: prune_command,
+    },
+    Verb {
         grammar: &grammar::AUDIT,
         help: usage::AUDIT,
         run: audit_command,
@@ -981,6 +986,24 @@ fn fix_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     let workspace = workspace()?;
     let status = fix::run(&workspace, &Terminal, assume_yes, rollback)?;
     Ok(abort::exit_code(status))
+}
+
+/// Remove the generated files no declaration names, asked once.
+fn prune_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
+    let mut assume_yes = false;
+    for argument in arguments {
+        match argument.as_str() {
+            word if word == grammar::YES.spelling => assume_yes = true,
+            _ => {
+                return Err(Refusal::Usage {
+                    form: grammar::PRUNE.form,
+                });
+            }
+        }
+    }
+    let workspace = workspace()?;
+    safix_core::prune::run(&workspace, &Terminal, &mut prompt::Prompted, assume_yes)?;
+    Ok(ExitCode::SUCCESS)
 }
 
 /// The drift report.

@@ -112,6 +112,7 @@ pub mod pass;
 mod probe;
 pub mod progress;
 pub mod provider;
+pub mod prune;
 pub mod public;
 mod random;
 mod relocation;

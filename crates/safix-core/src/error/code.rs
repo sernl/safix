@@ -136,6 +136,7 @@ refusal_codes! {
     TypedGeneratorMismatch => "safix::typed_generator_mismatch",
     ValidationRejected => "safix::validation_rejected",
     CascadeDeclined => "safix::cascade_declined",
+    PruneDeclined => "safix::prune_declined",
     NoEditor => "safix::no_editor",
     PublicNotEditable => "safix::public_not_editable",
     EditorFailed => "safix::editor_failed",

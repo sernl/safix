@@ -473,6 +473,14 @@ pub(crate) const FIX: Grammar = Grammar {
     forms: &[form(&[YES, VAULT_ROLLBACK], &[])],
 };
 
+/// `safix prune`.
+pub(crate) const PRUNE: Grammar = Grammar {
+    name: "prune",
+    form: "prune [--yes]",
+    summary: "remove generated files no declaration names",
+    forms: &[form(&[YES], &[])],
+};
+
 /// The dispatch grammar `audit` and `sync` share.
 const DISPATCH: &[Form] = &[Form {
     flags: &[DIRECTION, JSON],
@@ -691,6 +699,7 @@ pub(crate) const ALL: &[&Grammar] = &[
     &GENERATE,
     &CHECK,
     &FIX,
+    &PRUNE,
     &AUDIT,
     &SYNC,
     &KEYGEN,
