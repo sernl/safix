@@ -52,8 +52,12 @@ impl std::fmt::Display for Origin {
 }
 
 /// How a generator's prompt reads the operator's input.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
+///
+/// Every spelling is in [`PromptKind::TABLE`] and nowhere else: the
+/// declaration's word, the digest's word and the word a refusal lists are
+/// read off it, so a new kind is its variant, its row, and the arm in the
+/// command that reads the input that way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PromptKind {
     /// One line, not echoed.
     Hidden,
@@ -61,6 +65,49 @@ pub enum PromptKind {
     Line,
     /// Every line until end of input.
     Multiline,
+}
+
+impl PromptKind {
+    /// Each kind and the word `generator.prompts.<name>.type` spells it with,
+    /// which is also clan's word for it.
+    pub const TABLE: &'static [(Self, &'static str)] = &[
+        (Self::Hidden, "hidden"),
+        (Self::Line, "line"),
+        (Self::Multiline, "multiline"),
+    ];
+
+    /// The words of [`PromptKind::TABLE`], in its order, for a refusal that
+    /// lists what is accepted.
+    const WORDS: &'static [&'static str] = &{
+        let mut words = [""; Self::TABLE.len()];
+        let mut rest = Self::TABLE;
+        let mut slots: &mut [&str] = &mut words;
+        while let ([(_, word), tail @ ..], [slot, more @ ..]) = (rest, slots) {
+            *slot = word;
+            rest = tail;
+            slots = more;
+        }
+        words
+    };
+
+    /// The word this kind is declared as.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        Self::TABLE
+            .iter()
+            .find_map(|(kind, word)| (*kind == self).then_some(*word))
+            .unwrap_or_default()
+    }
+}
+
+impl<'de> Deserialize<'de> for PromptKind {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let word = String::deserialize(deserializer)?;
+        Self::TABLE
+            .iter()
+            .find_map(|(kind, spelled)| (*spelled == word).then_some(*kind))
+            .ok_or_else(|| serde::de::Error::unknown_variant(&word, Self::WORDS))
+    }
 }
 
 /// One value a generator asks the operator for.
@@ -895,6 +942,18 @@ pub struct GovernedFiles {
     pub readable_root: Option<String>,
     /// What the audiences the declarations imply require.
     pub required: Vec<String>,
+    /// The directory every public output sits under, relative to the same
+    /// root as [`GovernedFiles::encrypted_root`]:
+    /// `flake.safix.storage.plaintextOutputs` with no vault declared, and the
+    /// vault's own `public` bucket with one.
+    #[serde(rename = "publicRoot")]
+    pub public_root: String,
+    /// The directory every generator record sits under — a definition
+    /// digest, a `.stamps` record, an `.audience` record:
+    /// `flake.safix.storage.generatorRecords` with no vault declared, and the
+    /// vault's own `state` bucket with one.
+    #[serde(rename = "recordsRoot")]
+    pub records_root: String,
 }
 
 /// `subject -> every age key that subject holds of its own`.
@@ -1978,12 +2037,129 @@ mod tests {
         assert_eq!(placements.holders().collect::<Vec<_>>(), ["alice"]);
     }
 
+    /// alice's `api-token` with its public half, granted to bob, and two
+    /// generators of bob's: `hash` reads the granted secret by its bare name
+    /// and `fp` reads alice's public half as `alice/api-token-pub`.
+    fn across_people() -> Placements {
+        let mut tree: serde_json::Value = serde_json::from_str(PLACEMENT).unwrap();
+        let token = tree["alice"]["api-token"].clone();
+        let mut public = token.clone();
+        public["generator"] = serde_json::Value::Null;
+        public["key"] = serde_json::json!("api-token-pub");
+        public["public"] = serde_json::json!("public/safix/users/alice/api-token-pub/value");
+        tree["alice"]["api-token-pub"] = public;
+        let mut granted = token.clone();
+        granted["origin"] = serde_json::json!("shared");
+        let own = |name: &str, dependency: &str| {
+            let mut entry = token.clone();
+            entry["owner"] = serde_json::json!("bob");
+            entry["key"] = serde_json::json!(name);
+            entry["generator"]["files"] = serde_json::json!({});
+            entry["generator"]["dependencies"] = serde_json::json!([dependency]);
+            entry
+        };
+        tree["bob"] = serde_json::json!({
+            "api-token": granted,
+            "hash": own("hash", "api-token"),
+            "fp": own("fp", "alice/api-token-pub"),
+        });
+        serde_json::from_value(tree).unwrap()
+    }
+
+    /// A grantee does not produce what it was granted: the generator riding on
+    /// a granted placement is its owner's. Drill: dropping the origin filter
+    /// from [`Placements::producer_of`] answers `api-token` for bob, which is
+    /// the reading that made `safix generate bob` mint alice's value.
+    #[test]
+    fn a_grantee_produces_nothing_it_was_granted() {
+        let placements = across_people();
+        assert!(placements.producer_of("bob", "api-token").is_none());
+        assert_eq!(
+            placements
+                .producer_of("alice", "api-token")
+                .map(|(entry, _)| entry),
+            Some("api-token")
+        );
+        assert_eq!(
+            placements
+                .producer_of("bob", "hash")
+                .map(|(entry, _)| entry),
+            Some("hash")
+        );
+    }
+
+    #[test]
+    fn a_dependency_resolves_to_its_owner_and_is_staged_under_them() {
+        let placements = across_people();
+        let granted = placements.dependency("bob", "api-token").unwrap();
+        assert_eq!((granted.owner, granted.name), ("alice", "api-token"));
+        assert_eq!(
+            placements.staged_under("bob", "api-token").unwrap(),
+            ["api-token"]
+        );
+
+        let public = placements.dependency("bob", "alice/api-token-pub").unwrap();
+        assert_eq!((public.owner, public.name), ("alice", "api-token-pub"));
+        assert!(public.placement.public.is_some());
+        assert_eq!(
+            placements
+                .staged_under("bob", "alice/api-token-pub")
+                .unwrap(),
+            ["alice", "api-token"]
+        );
+
+        assert!(placements.dependency("bob", "carol/api-token").is_none());
+        assert!(placements.dependency("bob", "alice/nothing").is_none());
+    }
+
+    #[test]
+    fn dependents_elsewhere_names_each_reader_of_a_replaced_output() {
+        let placements = across_people();
+        let names = |outputs: &[&str]| {
+            let outputs: Vec<String> = outputs.iter().map(|o| (*o).to_owned()).collect();
+            placements.dependents_elsewhere("alice", &outputs)
+        };
+        assert_eq!(
+            names(&["api-token"]),
+            [("bob".to_owned(), "hash".to_owned())]
+        );
+        assert_eq!(
+            names(&["api-token-pub"]),
+            [("bob".to_owned(), "fp".to_owned())]
+        );
+        assert!(names(&["unread"]).is_empty());
+        // bob's own outputs have no dependents in alice's set.
+        assert!(
+            placements
+                .dependents_elsewhere("bob", &["hash".to_owned()])
+                .is_empty()
+        );
+    }
+
     #[test]
     fn an_unknown_field_is_refused_rather_than_dropped() {
         let with_extra =
             PLACEMENT.replace(r#""shared": false"#, r#""shared": false, "mode": "0400""#);
         let refused = serde_json::from_str::<Placements>(&with_extra);
         assert!(refused.is_err());
+    }
+
+    /// Each row of the prompt table is read back as its own kind, and a word
+    /// outside the table is refused with the table's words listed.
+    #[test]
+    fn every_prompt_word_reads_back_as_its_kind() {
+        for (kind, word) in PromptKind::TABLE {
+            let read: PromptKind = serde_json::from_value(serde_json::json!(word)).unwrap();
+            assert_eq!(read, *kind);
+            assert_eq!(kind.as_str(), *word);
+        }
+        let refused = serde_json::from_value::<PromptKind>(serde_json::json!("whisper"))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            refused.contains("expected one of `hidden`, `line`, `multiline`"),
+            "{refused}"
+        );
     }
 
     #[test]
