@@ -346,10 +346,10 @@ fn write_file(
             data_key,
             target,
         )
-        .map_err(|_| {
-            about(&entry.name)(refused(
-                "writing its candidate failed; nothing was published, and the source is retained",
-            ))
+        .map_err(|cause| {
+            about(&entry.name)(refused(format!(
+                "writing its candidate failed ({cause}); nothing was published, and the source is retained"
+            )))
         })?;
     }
     if !matches!(first.placement.format, Format::Age) {

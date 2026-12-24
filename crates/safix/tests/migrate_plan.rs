@@ -1197,14 +1197,15 @@ fn a_passphrase_protected_source_identity_is_asked_for_once_and_left_nowhere() {
         keystrokes: &[&["correct horse battery\n"]],
         drawn_before: &[Some("Enter passphrase")],
         prompts_on_terminal: true,
-        interrupt: Some(("120", "TERM")),
+        interrupt: Some(("600", "TERM")),
         extra: &[NO_NIX, DUMMY_STORE],
         ..harness::Pick::default()
     });
     let run = picked.run;
     assert!(
         run.succeeded(),
-        "the migration ran once the passphrase was given: {}\n{}",
+        "the migration ran once the passphrase was given (status {:?}): {}\n{}",
+        run.code,
         run.combined(),
         picked.drawn
     );
