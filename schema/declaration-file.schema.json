@@ -13,6 +13,11 @@
       "propertyNames": { "$ref": "#/$defs/name" },
       "additionalProperties": { "$ref": "#/$defs/user" }
     },
+    "age_plugins": {
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/pluginName" },
+      "additionalProperties": { "$ref": "#/$defs/agePlugin" }
+    },
     "storage": { "$ref": "#/$defs/storage" },
     "rotation": {
       "type": "object",
@@ -59,6 +64,26 @@
     "strings": {
       "type": "array",
       "items": { "type": "string" }
+    },
+    "pluginName": {
+      "description": "An age plugin, by the name its recipients carry (`age1<name>1…`) and its binary (`age-plugin-<name>`). `yubikey`, the card plugin, is built in; `pq`, `tag` and `tagpq` are recipient types age implements itself.",
+      "type": "string",
+      "pattern": "^[a-z0-9+._-]+$",
+      "not": { "enum": ["yubikey", "pq", "tag", "tagpq"] }
+    },
+    "agePlugin": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "interactive": {
+          "description": "Whether decrypting with this plugin's keys needs a person present. Defaults to true; an interactive plugin's recipient is never anyone's primary recipient.",
+          "type": "boolean"
+        },
+        "generate": {
+          "description": "The arguments `age-plugin-<name>` prints a new identity for on standard output, run by `safix enroll --plugin <name>`.",
+          "$ref": "#/$defs/strings"
+        }
+      }
     },
     "project": {
       "type": "object",
