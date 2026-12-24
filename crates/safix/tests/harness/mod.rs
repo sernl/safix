@@ -2974,7 +2974,7 @@ impl Fixture {
                     .arg("--preserve-status")
                     .arg("-s")
                     .arg("TERM")
-                    .arg(PICKER_DEADLINE);
+                    .arg(pick.deadline.unwrap_or(PICKER_DEADLINE));
             }
         }
         command.arg(safix());
@@ -4489,6 +4489,10 @@ pub struct Pick<'a> {
     /// Whether standard error is the terminal too, so a prompt the run writes
     /// there is drawn where `drawn_before` can wait for it.
     pub prompts_on_terminal: bool,
+    /// How long the run is given before it is ended for hanging, in seconds,
+    /// for a run that does work no keystroke waits on, such as an scrypt
+    /// decryption on a loaded machine; `None` is the picker's own deadline.
+    pub deadline: Option<&'a str>,
 }
 
 /// Keys typed at a run that is held at a known point before it is ready, which
