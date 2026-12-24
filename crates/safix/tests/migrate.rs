@@ -1122,7 +1122,9 @@ fn a_raw_age_destination_is_written_to_hybrid_recipients_and_refused_a_mix() {
     }
 
     let mixed = Migration::new(&fixture, "hybrid-mix", &[("api-token", "CANARY-api-token")]);
-    let classic = mixed.target_recipient.clone();
+    // Classic whatever the fixture identities are, which the migration's own
+    // target recipient is not under a hybrid run.
+    let classic = fixture.new_classic_recipient();
     retarget(&mixed, &[&first_recipient, &second_recipient, &classic]);
     fixture
         .run(&["migrate", &mixed.argument()])

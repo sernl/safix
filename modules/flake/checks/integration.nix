@@ -265,8 +265,15 @@ let
   # pin. `cargo test` runs each test target from its package directory, and
   # the one target that reads the source tree, the dotenv corpus, is given it
   # through its own variable.
-  runSuiteWithAge =
-    age: suite: name:
+  #
+  # `identityKind` is the kind of identity the harness mints for every person,
+  # through the harness-only `SAFIX_TEST_IDENTITY_KIND`: `hybrid` reruns the
+  # same compiled suite with every fixture identity post-quantum, which is the
+  # evidence that every path works for the identity `safix keygen` mints by
+  # default.
+  runSuiteWith =
+    { age, identityKind }:
+    suite: name:
     pkgs.runCommand name
       {
         nativeBuildInputs = backendsWith age;
@@ -275,6 +282,7 @@ let
           // suiteEnv
           // {
             SAFIX_DOTENV_CORPUS = "${../../../crates/safix-core/tests/corpus/dotenv}";
+            SAFIX_TEST_IDENTITY_KIND = identityKind;
           };
       }
       ''
@@ -296,17 +304,24 @@ let
         sed 's/^skipped for want of the envelope: /  /' "$SAFIX_TEST_SKIP_LOG"
 
         if [ "''${#failed[@]}" != 0 ]; then
-          echo "against age ${age.version}, these targets failed: ''${failed[*]}" >&2
+          echo "against age ${age.version} with ${identityKind} identities, these targets failed: ''${failed[*]}" >&2
           exit 1
         fi
         touch "$out"
       '';
+  runSuiteWithAge =
+    age:
+    runSuiteWith {
+      inherit age;
+      identityKind = "classic";
+    };
 in
 {
   inherit
     age_1_4_0
     backends
     runOneWith
+    runSuiteWith
     runSuiteWithAge
     suiteEnv
     ;

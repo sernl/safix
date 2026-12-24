@@ -113,8 +113,8 @@ $ safix keygen
 It appends a new age identity to `~/.config/sops/age/keys.txt`, then prints the public recipient and the line to paste it into; the private half is not printed.
 Run by anyone whose login is not `alice`, it refuses with `safix::keygen_for_someone_else`, because minting her identity in your key file would put her private key in your hands.
 
-The identity is classic X25519 whichever age is installed, because `keygen` asks `age-keygen` for that kind by name.
-`safix keygen --kind age --hybrid` mints a post-quantum hybrid identity instead, whose recipient begins `age1pq1` and runs to about 2,000 characters; every reader of a file encrypted to it needs age 1.3.0 or sops 3.12.0 or later.
+The identity is post-quantum hybrid whichever age is installed, because `keygen` asks `age-keygen` for that kind by name; its recipient begins `age1pq1` and runs to about 2,000 characters, and every reader of a file encrypted to it needs age 1.3.0 or sops 3.12.0 or later.
+`safix keygen --kind age --classic` mints a classic X25519 identity instead, which a raw age file shared with a machine needs.
 
 Paste the recipient into `flake.safix.users.alice.recipient`.
 

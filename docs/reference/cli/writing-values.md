@@ -9,7 +9,7 @@ What every subcommand shares, including the global options and the common refusa
 
 ```text
 safix init [--from <dotenv>] [--user <name>] [--recipient <public-key>]
-           [--project <name>] [--hybrid] [--yes]
+           [--project <name>] [--hybrid|--classic] [--yes]
 ```
 
 Writes `safix.toml` and `.sops.yaml` at the repository root and commits them, for a project that declares nothing yet.
@@ -17,7 +17,7 @@ The file names the project, one person with their recipient, and, with `--from`,
 Only names are written: the dotenv file's values are read only to find where each assignment ends, and they reach neither the file, the output nor a commit.
 
 The recipient is `--recipient` when given; otherwise that of the age identity this machine already holds; otherwise a new identity is minted with `age-keygen` and appended to the identity file, which is never replaced or truncated.
-The new identity is minted as `keygen` mints one: classic X25519, or a post-quantum hybrid with `--hybrid`, asked of `age-keygen` by name whichever age it belongs to, and refused with nothing appended when the kind minted is not the kind asked for; see [`keygen`](people-and-identities.md#keygen).
+The new identity is minted as `keygen` mints one: a post-quantum hybrid, or classic X25519 with `--classic`, asked of `age-keygen` by name whichever age it belongs to, and refused with nothing appended when the kind minted is not the kind asked for; see [`keygen`](people-and-identities.md#keygen).
 The plan is printed and confirmed on standard input before anything is written.
 
 `init` edits no nix file.
@@ -31,7 +31,8 @@ The path from a dotenv file to a running process is `safix init --from .env`, th
 --user <name>             the person to declare; default the login name
 --recipient <public-key>  their recipient; default this machine's identity
 --project <name>          the project name; default the root directory's name
---hybrid                  mint a hybrid post-quantum identity if one is minted
+--hybrid                  mint a hybrid post-quantum identity if one is minted, the default
+--classic                 mint a classic X25519 identity instead
 --yes                     answer the confirmation in advance
 ```
 

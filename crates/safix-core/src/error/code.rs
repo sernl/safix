@@ -333,6 +333,12 @@ refusal_codes! {
     ManagerChangeRefused => "safix::manager_change_refused",
     ManagerCommandFailed => "safix::manager_command_failed",
     ManagerModeRefused => "safix::manager_mode_refused",
+    IdentityOrderInvalid => "safix::identity_order_invalid",
+    IdentityPassphraseNeedsTerminal => "safix::identity_passphrase_needs_terminal",
+    IdentityPassphraseRejected => "safix::identity_passphrase_rejected",
+    IdentityPassphraseUnsupported => "safix::identity_passphrase_unsupported",
+    IdentityFileEncrypted => "safix::identity_file_encrypted",
+    RawAgeRecipientsMixed => "safix::raw_age_recipients_mixed",
 }
 
 /// The namespace shared by every refusal code.

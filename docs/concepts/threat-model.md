@@ -109,8 +109,7 @@ Whatever the command reads the key from is the command's.
 
 ## Staging while a run is in progress
 
-`edit`, script generators, the key-pair typed generators that call `ssh-keygen` or `gpg`, `enroll`'s proof, `upload`, `run` for an entry delivered as a file, and `migrate` for a passphrase-protected `ageKeyFile`, whose unlocked identities it holds for the run, write plaintext into a staging root of mode `0700`, with files of mode `0600`, or `0400` for a file `run` delivers.
-`migrate` takes no `--allow-disk-staging`, so where no memory-backed mount exists a passphrase-protected identity is refused rather than unlocked onto a disk.
+`edit`, script generators, the key-pair typed generators that call `ssh-keygen` or `gpg`, `enroll`'s proof, `upload` and `run` for an entry delivered as a file write plaintext into a staging root of mode `0700`, with files of mode `0600`, or `0400` for a file `run` delivers.
 safix asks the kernel whether the mount is tmpfs or ramfs and refuses any other unless `--allow-disk-staging` is given; it never falls back to `/tmp`.
 The root is overwritten and removed on return, on error and on interrupt.
 

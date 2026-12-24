@@ -1470,7 +1470,7 @@ fn gather_sops(request: &Request, hosts: &BTreeMap<String, HostView>) -> Result<
     };
     let mut source_identities = request.source_identities.clone();
     if source_identities.is_empty() {
-        let configured = ciphertext::Identities::from_environment();
+        let configured = ciphertext::Identities::from_environment()?;
         source_identities.extend(configured.age_key_file);
     }
     Ok(Gathered {

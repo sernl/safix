@@ -1835,6 +1835,7 @@ pub fn decrypt_documents(
             .map(PathBuf::from)
             .collect(),
         gnupg_home: manifest.gnupg_home.clone(),
+        order: crate::offer::IdentityKind::default_order(),
         inherit_environment: false,
     };
     let distinct: BTreeSet<_> = manifest

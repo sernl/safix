@@ -700,7 +700,11 @@ impl Reader<'_> {
         };
         let mut sound = Vec::new();
         for m in mappings {
-            let (id, user, name) = (text(m, "/id"), text(m, "/safix/user"), text(m, "/safix/name"));
+            let (id, user, name) = (
+                text(m, "/id"),
+                text(m, "/safix/user"),
+                text(m, "/safix/name"),
+            );
             match self.placements.get(&user).and_then(Value::as_object) {
                 None => messages.push(format!(
                     "{} names the user '{user}', which flake.safix.users does not declare",

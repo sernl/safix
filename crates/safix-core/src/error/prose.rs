@@ -2143,3 +2143,77 @@ pub(super) fn manager_mode_refused(store: &str, mapping: &str, mode: &str, why: 
         No mapping was read and nothing was written. Declare a mode {store} can carry."
     )
 }
+
+/// `SAFIX_IDENTITY_ORDER` is not an order of identity kinds.
+pub(super) fn identity_order_invalid(value: &str, reason: &str) -> String {
+    format!(
+        "SAFIX_IDENTITY_ORDER is '{value}', which is not an order of identity kinds: \
+        {reason}.\n\
+        \n\
+        Name the kinds to offer, separated by commas and each at most once, from file, \
+        plugin, ssh and pgp, as in SAFIX_IDENTITY_ORDER=file,plugin. A kind left out is \
+        not offered, so SAFIX_IDENTITY_ORDER=plugin offers the hardware key alone."
+    )
+}
+
+/// The identity file is passphrase-encrypted and no terminal can be asked.
+pub(super) fn identity_passphrase_needs_terminal(file: &str) -> String {
+    format!(
+        "{file} is encrypted with a passphrase, and there is no terminal to ask for it \
+        on, so nothing was decrypted.\n\
+        \n\
+        safix reads the passphrase only from a terminal, without echo, and keeps it and \
+        the identities it unlocks in memory for one run. Run this at a terminal, or point \
+        SAFIX_AGE_KEY_FILE at an identity file that is not encrypted for a run with no \
+        terminal."
+    )
+}
+
+/// age did not decrypt the encrypted identity file with the passphrase.
+pub(super) fn identity_passphrase_rejected(file: &str) -> String {
+    format!(
+        "{file} did not decrypt to an age identity with the passphrase typed, so nothing \
+        was decrypted.\n\
+        \n\
+        Either the passphrase was wrong, or the file is encrypted to a recipient rather \
+        than with a passphrase, as `age -p` encrypts one. Run again and type the \
+        passphrase the file was encrypted with."
+    )
+}
+
+/// No `age-plugin-batchpass` was found.
+pub(super) fn identity_passphrase_unsupported(program: &str) -> String {
+    format!(
+        "the identity file is encrypted with a passphrase, and no age-plugin-batchpass \
+        was found beside {program} or on PATH to decrypt it with.\n\
+        \n\
+        safix hands the passphrase to that plugin, which age ships from release 1.3.1 \
+        on, rather than to age's own prompt. Point SAFIX_AGE at the age of a release \
+        that ships it."
+    )
+}
+
+/// An identity was about to be appended to a passphrase-encrypted file.
+pub(super) fn identity_file_encrypted(file: &str) -> String {
+    format!(
+        "{file} is encrypted with a passphrase, and safix appends identities to an \
+        identity file in the clear, so nothing was appended.\n\
+        \n\
+        Point SAFIX_AGE_KEY_FILE at a plain identity file for the identity being added, \
+        or decrypt the file, add the identity and encrypt it again with age -p yourself."
+    )
+}
+
+/// A raw age audience mixes hybrid and classic recipients.
+pub(super) fn raw_age_recipients_mixed(file: &str) -> String {
+    format!(
+        "{file} is a raw age file, and its audience holds both hybrid post-quantum (age1pq1…) \
+        and classic recipients, which age cannot encrypt one file to, so nothing was written.\n\
+        \n\
+        A machine's recipient, an SSH key and a hardware key are always classic, so a person \
+        with a hybrid identity cannot share a raw age file with them. Either give that person \
+        a classic identity: safix keygen --kind age --classic, and declare its recipient for \
+        them; or keep the value in a SOPS format, which wraps the data key to each recipient \
+        separately and may mix the two."
+    )
+}

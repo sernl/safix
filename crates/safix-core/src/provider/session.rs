@@ -794,7 +794,8 @@ impl Loaded {
                 .or_default()
                 .push(entry);
         }
-        let identities = ciphertext::Identities::from_environment();
+        let identities =
+            ciphertext::Identities::from_environment().map_err(|error| refusal(&error))?;
         let mut values = BTreeMap::new();
         for (path, entries) in documents {
             let in_document: Vec<&str> = entries.iter().map(|entry| entry.name.as_str()).collect();
@@ -804,13 +805,12 @@ impl Loaded {
             let format = Format::from_path(path).map_err(|error| refusal(&error))?;
             let once = entries.len() > 1
                 && keyed_json(format)
-                && identities.age_ssh_key_paths.is_empty()
                 && entries.iter().all(|entry| !entry.key.is_empty());
             if once {
                 let decrypted = self
                     .workspace
                     .sops()
-                    .decrypt_document_json(path, None)
+                    .decrypt_document_json(path, &identities)
                     .map_err(|error| refusal(&error))?;
                 if decrypted.status != 0 {
                     return Err(response::sops_status(decrypted.status));

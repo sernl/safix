@@ -55,11 +55,20 @@ Such a key belongs among their recovery identities, where it is additive — see
 
 A native age recipient is either X25519 (`age1…`) or hybrid post-quantum, X25519 combined with ML-KEM-768 (`age1pq1…`).
 A hybrid identity is an `AGE-SECRET-KEY-PQ-1…` line, and it lives in the same identity file as X25519 identities; `identity backup age` and `identity restore` carry both.
-`safix keygen --kind age --hybrid` mints one; see [`keygen`](../reference/cli/people-and-identities.md#keygen) for its size and the sops and age versions a reader needs.
+
+A person's identity is hybrid by default: `safix keygen`, `safix keygen --kind age`, `safix init` and the home-manager option `safix.identity.generateKey` mint one unless asked for `--classic` or `generateKeyKind = "classic"`; see [`keygen`](../reference/cli/people-and-identities.md#keygen) for its size and the sops and age versions a reader needs.
+An identity minted before this default is untouched and keeps working; [Moving to a hybrid identity](../guides/identity-backup.md#moving-to-a-hybrid-identity) replaces one.
+
+Three kinds of recipient stay classic, because nothing hybrid exists to derive them from.
+A machine declared by its SSH host key has a recipient derived from that key; one that mints its own with `safix.identity.generateKey` has the kind `generateKeyKind` names, hybrid by default.
+An SSH recipient is an SSH public key, which age wraps to with X25519 or RSA.
+A hardware key's recipient, such as `age1yubikey1…`, is what the key's own plugin implements.
 
 A sops file may name hybrid and classic recipients together, because sops wraps the data key to each recipient separately.
-Such a file is only as resistant to a quantum adversary as its classic recipients.
+Such a file is only as resistant to a quantum adversary as its classic recipients, so a file shared between a hybrid person and a machine is protected against a quantum adversary only as far as the machine's classic recipient is.
 A native-age file (`format = "age"`) may not mix them, because age encrypts one file to every recipient at once and refuses the mix; safix refuses it before age runs.
+So a person with a hybrid identity cannot share a native-age file with a machine or with their own hardware recovery key; such a person mints a classic identity with `--classic`, or keeps those values in a SOPS format.
+With `AGE_PQC_REQUIRED` set to `YES` or `ALLOW_ONLY_DECRYPT`, age refuses to encrypt to any classic recipient; see [`AGE_PQC_REQUIRED`](../reference/environment.md#age_pqc_required).
 
 ## Recovery recipients
 

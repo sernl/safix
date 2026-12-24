@@ -48,6 +48,7 @@
         "safix-example-walk-nixos-dendritic"
         "safix-generate-envelope"
         "safix-installer-coexistence"
+        "safix-installer-generate-key-kind"
         "safix-installer-identity"
         "safix-installer-ordering"
         "safix-installer-overrides"

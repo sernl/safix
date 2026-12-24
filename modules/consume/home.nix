@@ -34,6 +34,24 @@ let
     generateKey = cfg.identity.generateKey;
   };
   keyGeneration = common.keyGeneration { inherit cfg pkgs; };
+  # What `safix.identity.exportToSession` and `safix.identity.order` put in the
+  # login session, so the `safix` command a person runs offers the identities
+  # this profile declares rather than whatever it would find.
+  sessionIdentity =
+    lib.optionalAttrs cfg.identity.exportToSession (
+      {
+        SAFIX_AGE_SSH_KEY_PATHS = lib.concatStringsSep ":" cfg.identity.sshKeyPaths;
+      }
+      // lib.optionalAttrs (cfg.identity.keyFile != null) {
+        SAFIX_AGE_KEY_FILE = toString cfg.identity.keyFile;
+      }
+      // lib.optionalAttrs (cfg.identity.gnupgHome != null) {
+        SAFIX_GNUPGHOME = toString cfg.identity.gnupgHome;
+      }
+    )
+    // lib.optionalAttrs (cfg.identity.order != null) {
+      SAFIX_IDENTITY_ORDER = lib.concatStringsSep "," cfg.identity.order;
+    };
   installScript = pkgs.writeShellScript "safix-install-secrets-user" ''
     set -euo pipefail
     ${common.exportEnvironment (common.toolEnvironment { inherit cfg pkgs; })}
@@ -79,6 +97,46 @@ in
             Off by default, and independent of `safix.enable`. secretspec still
             reads only repositories whose root is on the provider-roots list
             (`safix provider allow <directory>`).
+          '';
+        };
+        identity.order = lib.mkOption {
+          type = lib.types.nullOr (
+            lib.types.listOf (
+              lib.types.enum [
+                "file"
+                "plugin"
+                "ssh"
+                "pgp"
+              ]
+            )
+          );
+          default = null;
+          example = [
+            "file"
+            "ssh"
+          ];
+          description = ''
+            Which kinds of identity the `safix` command offers when it
+            decrypts, one after another in this order, exported to the login
+            session as `SAFIX_IDENTITY_ORDER`: `file` for the age identities
+            in the identity file, `plugin` for the identities a plugin answers
+            for, such as a hardware key, `ssh` for SSH private keys and `pgp`
+            for the GnuPG keyring. A kind left out is not offered. Null
+            exports nothing, and the command offers every kind in that order.
+          '';
+        };
+        identity.exportToSession = lib.mkOption {
+          type = lib.types.bool;
+          default = false;
+          description = ''
+            Export this profile's identity options to the login session, so
+            the `safix` command offers the identities declared here rather
+            than the ones it would find: `keyFile` as `SAFIX_AGE_KEY_FILE`,
+            `sshKeyPaths` as `SAFIX_AGE_SSH_KEY_PATHS`, where an empty list
+            offers no SSH key, and `gnupgHome` as `SAFIX_GNUPGHOME`.
+
+            `SOPS_AGE_KEY_FILE` and `GNUPGHOME`, where a session sets them,
+            still come first, as they do for every run.
           '';
         };
         rotation = {
@@ -163,6 +221,15 @@ in
       };
 
   config = lib.mkMerge [
+    {
+      home.sessionVariables = sessionIdentity;
+      assertions = [
+        {
+          assertion = cfg.identity.order != [ ];
+          message = "safix.identity.order is an empty list, which offers no identity; name at least one kind, or leave it null to offer every kind.";
+        }
+      ];
+    }
     {
       safix.secrets =
         let

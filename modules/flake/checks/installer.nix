@@ -262,11 +262,18 @@
       # relying on it.
       generatedKeyFile = "/build/safix-fixture-minted-key.txt";
 
-      # A user-scope profile that asks for a key file at activation. Its
+      # A user-scope profile that asks for a key file at activation, of the
+      # kind `kind` names, or of the option's default where `kind` is null. Its
       # install script is the only place in the tree `age-keygen` is reached
       # from outside the operator-facing `keygen` verb, which needs a declaring
-      # repository a sandbox has none of.
-      keyGenerationProfile =
+      # repository a sandbox has none of. `readable` gives the module
+      # `readableScriptPkgs`, forced because home-manager otherwise hands its
+      # modules a package set it imports again.
+      keyGenerationProfileFor =
+        {
+          kind,
+          readable ? false,
+        }:
         (inputs.home-manager.lib.homeManagerConfiguration {
           inherit pkgs;
           modules = [
@@ -284,19 +291,71 @@
                 identity = {
                   generateKey = true;
                   keyFile = generatedKeyFile;
-                };
+                }
+                // lib.optionalAttrs (kind != null) { generateKeyKind = kind; };
                 installer = {
                   package = installerPackage;
                   validate = false;
                 };
               };
             }
-          ];
+          ]
+          ++ lib.optional readable { _module.args.pkgs = lib.mkForce readableScriptPkgs; };
         }).config;
 
-      userInstallScript = lib.head (
-        lib.toList keyGenerationProfile.systemd.user.services.safix.Service.ExecStart
-      );
+      installScriptOf =
+        profile: lib.head (lib.toList profile.systemd.user.services.safix.Service.ExecStart);
+
+      # Classic by declaration, so this check keeps holding the request by name
+      # against an age-keygen whose default is hybrid.
+      userInstallScript = installScriptOf (keyGenerationProfileFor {
+        kind = "classic";
+      });
+
+      # The option at its default, which mints a hybrid identity.
+      defaultInstallScript = installScriptOf (keyGenerationProfileFor {
+        kind = null;
+      });
+
+      # The package set with one change: the user install script is written
+      # at evaluation rather than built, so its text can be read here without
+      # building anything. Its store references are dropped from that copy,
+      # which is read and never run.
+      readableScriptPkgs = pkgs // {
+        writeShellScript =
+          name: text:
+          if name == "safix-install-secrets-user" then
+            builtins.toFile name (builtins.unsafeDiscardStringContext text)
+          else
+            pkgs.writeShellScript name text;
+      };
+
+      # The `-pq` flag the install script asks age-keygen for, and the kind it
+      # requires the minted recipient to be before it links the key into place.
+      mintRequestOf =
+        kind:
+        let
+          text = builtins.readFile (
+            installScriptOf (keyGenerationProfileFor {
+              inherit kind;
+              readable = true;
+            })
+          );
+          lines = lib.splitString "\n" text;
+          pick =
+            pattern:
+            lib.concatMap (
+              line:
+              let
+                found = builtins.match pattern line;
+              in
+              if found == null then [ ] else found
+            ) lines;
+        in
+        {
+          asks = pick ".*kind=[(](-pq=[a-z]+)[)].*";
+          requires = pick ".*if [[] \"[$]minted\" != ([a-z]+) []].*";
+        };
 
       resolve = import ../safix/resolve.nix { inherit lib; };
       fleetTypes = import ../safix/types.nix { inherit lib; };
@@ -1830,6 +1889,29 @@
               touch $out
             '';
 
+        # The mint command the user install script holds, read from the
+        # evaluated profile at the option's default and at "classic": the
+        # default asks age-keygen for a hybrid identity by name and installs
+        # only a hybrid one. Dropping the default back to "classic" turns the
+        # `default` half red.
+        safix-installer-generate-key-kind = mkStructuralCheck {
+          name = "safix-installer-generate-key-kind";
+          actual = {
+            default = mintRequestOf null;
+            classic = mintRequestOf "classic";
+          };
+          expected = {
+            default = {
+              asks = [ "-pq=true" ];
+              requires = [ "hybrid" ];
+            };
+            classic = {
+              asks = [ "-pq=false" ];
+              requires = [ "classic" ];
+            };
+          };
+        };
+
         safix-installer-ordering = mkStructuralCheck {
           name = "safix-installer-ordering";
           actual = orderingFacts.actual // {
@@ -1928,6 +2010,7 @@
               hybridDefaultKeygenStub = hybridDefaultKeygenStub;
               hybridOnlyKeygenStub = hybridOnlyKeygenStub;
               installScript = userInstallScript;
+              defaultInstallScript = defaultInstallScript;
               keyFile = generatedKeyFile;
               meta.description = "SAFIX_AGE_KEYGEN and SAFIX_SSH_TO_AGE are read rather than declared";
             }
@@ -2071,6 +2154,24 @@
                   exit 1
                 }
               done
+
+              # ── the default kind ──
+              # A second profile leaves `generateKeyKind` at its default: its
+              # activation asks age-keygen for a hybrid identity by name and
+              # installs a hybrid one.
+              rm -f "$keyFile"
+              : > "$SAFIX_OVERRIDE_MARKERS"
+              SAFIX_AGE_KEYGEN="$keygenStub" "$defaultInstallScript" > default-kind.log 2>&1 || true
+              grep -q "keygen-was-called -pq=true -o" "$SAFIX_OVERRIDE_MARKERS" || {
+                cat default-kind.log "$SAFIX_OVERRIDE_MARKERS"
+                echo "safix-installer-overrides: the default activation did not ask age-keygen for a hybrid identity by name"
+                exit 1
+              }
+              grep -q "^AGE-SECRET-KEY-PQ-1" "$keyFile" || {
+                cat default-kind.log
+                echo "safix-installer-overrides: the default activation did not mint a hybrid post-quantum identity"
+                exit 1
+              }
 
               touch $out
             '';

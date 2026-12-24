@@ -28,7 +28,7 @@ It never writes a value: the reader reads each value only to find where it ends.
 
 `init` prints that plan and asks before writing anything; `--yes` answers, and without a terminal and without `--yes` it declines and writes nothing.
 Your recipient is `--recipient` when you give one, else that of the identity this machine already holds.
-When there is none, `init` mints one with `age-keygen` and appends it to your identity file, naming the file; `--hybrid` asks for a hybrid post-quantum identity.
+When there is none, `init` mints one with `age-keygen` and appends it to your identity file, naming the file; the identity is hybrid post-quantum, and `--classic` asks for a classic X25519 one.
 It writes `.sops.yaml` from the new declarations and commits both files, so the next command needs no `safix fix`.
 
 For a `.env` holding `DB_PASSWORD`, `STRIPE_KEY` and `NodeEnv`, the file it writes looks like this, with your own recipient:

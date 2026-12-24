@@ -426,7 +426,30 @@ let
         generateKey = mkOption {
           type = types.bool;
           default = false;
-          description = "Generate the configured age keyFile at activation where it is absent, as a classic X25519 identity asked of age-keygen by name whichever version it is; an age-keygen that mints another kind fails the step, naming itself and the kind, and installs nothing. Its public recipient is printed and written beside it as keyFile.pub, and must be declared before anything can be encrypted to it. Existing private identities are not overwritten. At system scope it runs whether or not any secret is installed, so a host can be brought up with no secrets and enrolled afterwards.";
+          description = "Generate the configured age keyFile at activation where it is absent, of the kind `safix.identity.generateKeyKind` names, asked of age-keygen by name whichever version it is; an age-keygen that mints another kind fails the step, naming itself and the kind, and installs nothing. Its public recipient is printed and written beside it as keyFile.pub, and must be declared before anything can be encrypted to it. Existing private identities are not overwritten. At system scope it runs whether or not any secret is installed, so a host can be brought up with no secrets and enrolled afterwards.";
+        };
+
+        generateKeyKind = mkOption {
+          type = types.enum [
+            "hybrid"
+            "classic"
+          ];
+          default = "hybrid";
+          description = ''
+            The kind of identity `safix.identity.generateKey` mints, at user and
+            at system scope: `hybrid`, X25519 combined with ML-KEM-768, whose
+            recipient begins `age1pq1`, or `classic`, X25519 alone, whose
+            recipient begins `age1`.
+
+            A machine that generates its key is declared with that recipient, so
+            its kind is this one; a machine declared by its SSH host key has a
+            classic recipient whatever this says.
+
+            A raw age file (`format = "age"`) cannot be encrypted to both kinds
+            at once, and safix refuses to write one whose audience mixes them.
+            Whoever shares such a file with a machine declared by its SSH host
+            key, or holds a hardware recovery key, needs `classic`.
+          '';
         };
       };
     };
@@ -498,17 +521,21 @@ let
     }
   ];
 
-  # The identity is classic X25519, asked of age-keygen by name wherever its
-  # help names `-pq` (age 1.3.0 and later), because the unflagged default
-  # differs between versions: age 1.4 mints a hybrid one. It is minted into a
-  # private directory beside the key file, its recipient read back, and linked
-  # into place only when that recipient is classic, so an age-keygen that
-  # cannot honour the request fails the step and installs nothing. The link
-  # fails rather than replaces when a key file has appeared meanwhile. The
+  # The identity is the kind `safix.identity.generateKeyKind` names, asked of
+  # age-keygen by name wherever its help names `-pq` (age 1.3.0 and later),
+  # because the unflagged default differs between versions: age 1.3 mints a
+  # classic one and age 1.4 a hybrid one. It is minted into a private directory
+  # beside the key file, its recipient read back, and linked into place only
+  # when that recipient is of the kind asked for, so an age-keygen that cannot
+  # honour the request fails the step and installs nothing. The link fails
+  # rather than replaces when a key file has appeared meanwhile. The
   # recipient of whatever the key file holds is then written beside it as
   # `<keyFile>.pub`, by a rename, so the operator can read it without the key.
   keyGeneration =
     { cfg, pkgs }:
+    let
+      hybrid = cfg.identity.generateKeyKind == "hybrid";
+    in
     lib.optionalString (cfg.identity.generateKey && cfg.identity.keyFile != null) ''
       export SAFIX_AGE_KEYGEN="''${SAFIX_AGE_KEYGEN:-${pkgs.age}/bin/age-keygen}"
       key_file=${lib.escapeShellArg (toString cfg.identity.keyFile)}
@@ -526,21 +553,26 @@ let
           help="$("$SAFIX_AGE_KEYGEN" --help 2>&1 || true)"
           kind=()
           case "$help" in
-            *-pq*) kind=(-pq=false) ;;
+            *-pq*) kind=(${if hybrid then "-pq=true" else "-pq=false"}) ;;
           esac
           "$SAFIX_AGE_KEYGEN" "''${kind[@]}" -o "$minting/key" 2>/dev/null
           recipient="$("$SAFIX_AGE_KEYGEN" -y "$minting/key")"
           case "$recipient" in
-            age1pq1*)
-              echo "safix: $SAFIX_AGE_KEYGEN minted a hybrid post-quantum identity where a classic X25519 one was asked for; nothing was installed at $key_file" >&2
-              exit 1
-              ;;
-            age1*) ;;
+            age1pq1*) minted=hybrid ;;
+            age1*) minted=classic ;;
             *)
               echo "safix: $SAFIX_AGE_KEYGEN minted an identity whose recipient is not a native age one; nothing was installed at $key_file" >&2
               exit 1
               ;;
           esac
+          if [ "$minted" != ${cfg.identity.generateKeyKind} ]; then
+            echo "safix: $SAFIX_AGE_KEYGEN minted a ${
+              if hybrid then "classic X25519" else "hybrid post-quantum"
+            } identity where a ${
+              if hybrid then "hybrid post-quantum" else "classic X25519"
+            } one was asked for; nothing was installed at $key_file" >&2
+            exit 1
+          fi
           ${pkgs.coreutils}/bin/ln "$minting/key" "$key_file"
           echo "safix: minted an identity at $key_file; declare its recipient $recipient to enrol it" >&2
         )

@@ -21,7 +21,7 @@ At the end you hold a recovery package that was decrypted and checked before it 
    The age form appends to the managed key file and never truncates it.
    The encryption tool tries every identity in that file, so a second identity beside a first is a working state, and overwriting is how somebody loses the key to everything they hold.
 
-   `safix keygen --kind age --hybrid` appends a hybrid post-quantum identity (`AGE-SECRET-KEY-PQ-1…`) to the same file instead; the backup and restore below carry it with the others.
+   The identity `keygen` appends is hybrid post-quantum (`AGE-SECRET-KEY-PQ-1…`), and `--classic` appends a classic X25519 one instead; the backup and restore below carry both kinds.
    See [`keygen`](../reference/cli/people-and-identities.md#keygen) for its size and the sops and age versions a reader needs.
 
 2. Use the GnuPG profile instead where you want a certificate with an expiry:
@@ -93,6 +93,31 @@ Migration, installation and recovery verification use their explicitly configure
 An ambient key cannot rescue an incorrect target credential.
 
 Output from these verbs contains public recipients and custody instructions, never private key bytes.
+
+## Moving to a hybrid identity
+
+An identity minted before 0.7.0 is classic X25519 and keeps working; nothing replaces it for you.
+To move to a hybrid one:
+
+1. Mint it beside the old one:
+
+   ```sh
+   safix keygen --kind age
+   ```
+
+   It is appended to the same identity file, and the printed `age1pq1…` recipient is the new public half.
+   Keep the old identity in the file: earlier commits are encrypted to it.
+2. Replace your recipient in your declaration with the printed one, where `safix adduser` or `safix init` wrote it, and commit the declaration.
+3. Re-wrap every file to the new audience:
+
+   ```sh
+   safix fix --yes
+   ```
+
+   Every SOPS file is re-wrapped to the hybrid recipient, and because your classic recipient leaves its audience, each one is re-encrypted under a new data key in the same run, so nothing written afterwards opens with the old key.
+   A raw age file whose audience also holds a machine, an SSH key or a hardware key is refused as `safix::raw_age_recipients_mixed` before anything is written, because age cannot encrypt one file to both kinds; keep such a value in a SOPS format, or stay classic.
+4. Review and commit the re-wrapped files, then back the new identity up as above with an independent recovery recipient.
+5. Where the old identity may have been exposed, re-mint the values it could open with `safix rotate`; re-wrapping changes who can open a file from now on, not what an old commit holds.
 
 ## What can go wrong
 

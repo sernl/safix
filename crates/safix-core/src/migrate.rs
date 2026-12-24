@@ -441,6 +441,7 @@ fn prepare_identities(
         age_key_file,
         age_ssh_key_paths,
         gnupg_home,
+        order: crate::offer::IdentityKind::default_order(),
         inherit_environment: false,
     })
 }
@@ -1806,7 +1807,6 @@ fn verify_entry(
     transaction: &mut Transaction,
     entry: &PreparedEntry,
     plan: &PreparedPlan,
-    readers: &identity::Readers,
 ) -> Result<()> {
     let index = transaction.stage(&entry.destination.path, OutputKind::Ciphertext)?;
     let candidate = Source {
@@ -1814,7 +1814,7 @@ fn verify_entry(
         format: entry.destination.format,
         key: entry.destination.key.clone(),
     };
-    let source_value = ciphertext::read(&entry.source, &readers.source)
+    let source_value = ciphertext::read(&entry.source, &plan.source_identities)
         .map_err(|_| refused("migration source decryption failed; no outputs were published"))?;
     if matches!(plan.deployment_target, FileTarget::SopsNix)
         && !candidate.key.is_empty()
@@ -1828,11 +1828,11 @@ fn verify_entry(
         &candidate,
         &source_value,
         &entry.recipients,
-        &readers.target,
+        &plan.target_identities,
     )
     .map_err(|_| refused("migration candidate encryption failed; no outputs were published"))?;
     transaction.seal(index)?;
-    let target_value = ciphertext::read(&candidate, &readers.target)
+    let target_value = ciphertext::read(&candidate, &plan.target_identities)
         .map_err(|_| refused("independent target decryption failed; no outputs were published"))?;
     if !source_value.equals(&target_value) {
         return Err(refused(
@@ -1887,15 +1887,16 @@ fn inspect_recorded(record: &JournalOutput) -> Result<Recorded> {
 
 /// Re-read a kept ciphertext output through the target identities and hold it
 /// against its source, exactly as a fresh candidate is held.
-fn reverify_published(entry: &PreparedEntry, readers: &identity::Readers) -> Result<()> {
-    let source_value = ciphertext::read(&entry.source, &readers.source)
+fn reverify_published(entry: &PreparedEntry, plan: &PreparedPlan) -> Result<()> {
+    let source_value = ciphertext::read(&entry.source, &plan.source_identities)
         .map_err(|_| refused("migration source decryption failed; no outputs were published"))?;
-    let target_value = ciphertext::read(&entry.destination, &readers.target).map_err(|_| {
-        refused(format!(
-            "independent target decryption of the kept output {} failed; nothing was published",
-            entry.destination.path.display()
-        ))
-    })?;
+    let target_value =
+        ciphertext::read(&entry.destination, &plan.target_identities).map_err(|_| {
+            refused(format!(
+                "independent target decryption of the kept output {} failed; nothing was published",
+                entry.destination.path.display()
+            ))
+        })?;
     if !source_value.equals(&target_value) {
         return Err(refused(format!(
             "the kept migration output {} does not hold its source's bytes; nothing was published",
@@ -1931,7 +1932,6 @@ fn require_recomputed(record: &JournalOutput, expected: &Path, bytes: &[u8]) -> 
 /// and is published afresh.
 fn verify_resumed(
     plan: &PreparedPlan,
-    readers: &identity::Readers,
     module_bytes: &[u8],
     receipt_bytes: &[u8],
 ) -> Result<HashSet<PathBuf>> {
@@ -1962,7 +1962,7 @@ fn verify_resumed(
                             record.path.display()
                         ))
                     })?;
-                reverify_published(entry, readers).map_err(about(&entry.name))?;
+                reverify_published(entry, plan).map_err(about(&entry.name))?;
             }
             OutputKind::Declarations => {
                 require_recomputed(record, &plan.deployment_output, module_bytes)?;
@@ -2049,7 +2049,7 @@ pub fn run(
         return declared::run(read, progress, &workspace()?);
     };
     let mut plan = prepare_plan(read, target, Intent::Run)?;
-    let readers = identity::Readers::unlock(&plan.source_identities, &plan.target_identities)?;
+    identity::unlock(&plan.source_identities, &plan.target_identities)?;
     let module_bytes = declarations(plan.deployment_target, &plan.entries, &plan.templates)?;
     let receipt = Receipt {
         version: 1,
@@ -2076,7 +2076,7 @@ pub fn run(
     let mut receipt_bytes = serde_json::to_vec_pretty(&receipt)
         .map_err(|_| refused("cannot serialize migration receipt metadata"))?;
     receipt_bytes.push(b'\n');
-    let kept = verify_resumed(&plan, &readers, &module_bytes, &receipt_bytes)?;
+    let kept = verify_resumed(&plan, &module_bytes, &receipt_bytes)?;
     if plan.journal.is_some() {
         progress.write(&format!(
             "Resuming an interrupted migration: {} output(s) it published were re-verified and kept.\n",
@@ -2102,7 +2102,7 @@ pub fn run(
         if let Some(status) = scratch::interrupted() {
             return Ok(status);
         }
-        verify_entry(&mut transaction, entry, &plan, &readers).map_err(about(&entry.name))?;
+        verify_entry(&mut transaction, entry, &plan).map_err(about(&entry.name))?;
     }
     if let Some(status) = scratch::interrupted() {
         return Ok(status);

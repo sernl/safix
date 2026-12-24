@@ -37,6 +37,7 @@ pub const IDENTITY_VARIABLES: &[&str] = &[
     "SAFIX_AGE_KEY_FILE",
     "SAFIX_AGE_SSH_KEY_PATHS",
     "SAFIX_GNUPGHOME",
+    "SOPS_AGE_SSH_PRIVATE_KEY_CMD",
 ];
 
 /// The process a delivery starts, before it is started.

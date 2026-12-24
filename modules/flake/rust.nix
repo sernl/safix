@@ -286,6 +286,19 @@
           integration.runSuiteWithAge integration.age_1_4_0 config.checks.safix-integration
             "safix-integration-age-1-4-0";
 
+        # The same compiled suite again, with every person the harness mints
+        # holding a hybrid post-quantum identity, the kind `safix keygen`
+        # mints by default, against each age.
+        safix-integration-hybrid = integration.runSuiteWith {
+          age = pkgs.age;
+          identityKind = "hybrid";
+        } config.checks.safix-integration "safix-integration-hybrid";
+
+        safix-integration-hybrid-age-1-4-0 = integration.runSuiteWith {
+          age = integration.age_1_4_0;
+          identityKind = "hybrid";
+        } config.checks.safix-integration "safix-integration-hybrid-age-1-4-0";
+
         safix-rs-clippy = craneLib.cargoClippy (
           withArtifacts
           // {

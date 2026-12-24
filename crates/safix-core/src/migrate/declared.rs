@@ -449,7 +449,7 @@ pub(super) fn run(
     set::refuse_bad_repository_state(workspace, &touches)?;
     let author = workspace.git().author_identity(workspace.root())?;
 
-    let readers = identity::Readers::unlock(&source_identities, &target_identities)?;
+    identity::unlock(&source_identities, &target_identities)?;
     progress.write("Reading every source; the sources will be retained.\n");
     let mut values = Vec::with_capacity(entries.len());
     let mut outcomes = Vec::with_capacity(entries.len());
@@ -457,13 +457,13 @@ pub(super) fn run(
         if let Some(status) = scratch::interrupted() {
             return Ok(status);
         }
-        let value = ciphertext::read(&entry.source, &readers.source).map_err(|_| {
+        let value = ciphertext::read(&entry.source, &source_identities).map_err(|_| {
             about(&entry.name)(refused(
                 "migration source decryption failed; nothing was published",
             ))
         })?;
         let outcome = if set::holds_value(workspace, &entry.placement.file, &entry.placement.key)? {
-            let held = read_as(workspace, entry.placement, &readers.target).map_err(|_| {
+            let held = read_as(workspace, entry.placement, &target_identities).map_err(|_| {
                 about(&entry.name)(refused(
                     "the entry already holds a value the target identities cannot open; nothing was published",
                 ))
@@ -500,7 +500,7 @@ pub(super) fn run(
         }
         candidates.push((
             file,
-            write_file(workspace, file, &written, &readers.target)?,
+            write_file(workspace, file, &written, &target_identities)?,
         ));
     }
 

@@ -1174,19 +1174,19 @@ fn a_passphrase_protected_source_identity_is_asked_for_once_and_left_nowhere() {
     assert!(
         without_terminal
             .combined()
-            .contains("is protected by a passphrase"),
+            .contains("is encrypted with a passphrase, and there is no terminal"),
         "{}",
         without_terminal.combined()
     );
 
     let staged_before = walk(&fixture.staging_dir());
-    // The passphrase is typed once age's prompt is on the terminal, as a person
+    // The passphrase is typed once safix's prompt is on the terminal, as a person
     // types it, and `timeout` ends a run still waiting after the deadline, so a
     // run that asks again or never reads fails here rather than hanging.
     let picked = fixture.pick(&harness::Pick {
         arguments: &["migrate", plan_path.to_str().unwrap()],
         keystrokes: &[&["correct horse battery\n"]],
-        drawn_before: &[Some("Enter passphrase")],
+        drawn_before: &[Some("  passphrase: ")],
         prompts_on_terminal: true,
         interrupt: Some(("600", "TERM")),
         extra: &[NO_NIX, DUMMY_STORE],
@@ -1201,7 +1201,7 @@ fn a_passphrase_protected_source_identity_is_asked_for_once_and_left_nowhere() {
         picked.drawn
     );
     assert_eq!(
-        picked.drawn.matches("Enter passphrase").count(),
+        picked.drawn.matches("safix: unlocking").count(),
         1,
         "the passphrase is asked for once: {}",
         picked.drawn

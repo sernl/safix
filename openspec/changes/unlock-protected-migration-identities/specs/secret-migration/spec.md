@@ -2,8 +2,8 @@
 
 ### Requirement: A passphrase-protected identity is asked for once and left nowhere
 
-A plan identity whose `ageKeyFile` is protected by a passphrase SHALL be unlocked once per run, by `age`, on the controlling terminal, before any source is read.
-The unlocked identities SHALL be held only in memory-backed staging for the run and SHALL be removed when the run ends.
+A plan identity whose `ageKeyFile` is protected by a passphrase SHALL be unlocked once per run, by a passphrase safix reads from the terminal, before any source is read, and once when the plan names the file as both source and target.
+The unlocked identities SHALL be held only in safix's memory for the run and SHALL be written to no file.
 A run with no controlling terminal SHALL be refused naming the identity, before any source is read.
 The receipt SHALL record the identity path the plan named.
 
@@ -17,7 +17,7 @@ The receipt SHALL record the identity path the plan named.
 #### Scenario: A protected identity with no terminal
 
 - **WHEN** the same plan runs with no controlling terminal
-- **THEN** the run is refused saying the identity is protected by a passphrase
+- **THEN** the run is refused saying the identity is encrypted with a passphrase and there is no terminal
 
 ### Requirement: A plugin identity is read through its plugin
 

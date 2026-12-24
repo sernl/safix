@@ -97,6 +97,7 @@ fn main() -> ExitCode {
         return ExitCode::from(status);
     }
     abort::catch_signals();
+    safix_core::passphrase::install(Box::new(prompt::IdentityPassphrase));
     let mut arguments: Vec<String> = std::env::args().skip(1).collect();
     if arguments == [credential::CARGO_PLUGIN] {
         return credential::cargo_plugin();
@@ -1370,6 +1371,17 @@ fn sync_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     })
 }
 
+/// Whether the words after a kind ask for a hybrid identity: nothing and
+/// `--hybrid` do, `--classic` does not, and anything else is not a request.
+fn hybrid_requested(words: &[String]) -> Option<bool> {
+    match words {
+        [] => Some(true),
+        [only] if only == grammar::HYBRID.spelling => Some(true),
+        [only] if only == grammar::CLASSIC.spelling => Some(false),
+        _ => None,
+    }
+}
+
 /// An age identity for a person who has none, or their own public recipient
 /// with `--show`.
 fn keygen_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
@@ -1378,11 +1390,9 @@ fn keygen_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
         && kind_flag == grammar::KIND_AGE.spelling
     {
         match kind.as_str() {
-            "age"
-                if rest.is_empty()
-                    || matches!(rest, [only] if only == grammar::HYBRID.spelling) =>
-            {
-                let recipient = safix_core::identity::generate_age(!rest.is_empty())?;
+            "age" => {
+                let hybrid = hybrid_requested(rest).ok_or(Refusal::Usage { form: FORM })?;
+                let recipient = safix_core::identity::generate_age(hybrid)?;
                 Terminal.write(&format!("Public recipient: {recipient}\nPrivate identity: {}\nDeclare the public recipient for your safix user; keep an independently verified encrypted backup.\n", keygen::identity_file().display()));
                 if let Some(notice) = keygen::standalone_sops_notice(
                     cfg!(target_os = "macos"),
@@ -1433,26 +1443,35 @@ fn keygen_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
         return Ok(ExitCode::SUCCESS);
     }
 
-    if arguments
-        .iter()
-        .any(|argument| argument == grammar::HYBRID.spelling)
-    {
-        return Err(Refusal::Usage { form: FORM });
+    let mut for_someone_else = false;
+    let mut hybrid = None;
+    let mut rest = arguments;
+    while let Some((first, tail)) = rest.split_first() {
+        if first == grammar::FOR_SOMEONE_ELSE.spelling && !for_someone_else {
+            for_someone_else = true;
+        } else if hybrid.is_none()
+            && let Some(kind) = hybrid_requested(std::slice::from_ref(first))
+        {
+            hybrid = Some(kind);
+        } else {
+            break;
+        }
+        rest = tail;
     }
+    let hybrid = hybrid.unwrap_or(true);
 
-    let (for_someone_else, rest) = match arguments.split_first() {
-        Some((first, tail)) if first == grammar::FOR_SOMEONE_ELSE.spelling => (true, tail),
-        _ => (false, arguments),
-    };
-
-    let workspace = workspace()?;
-    let user = match rest {
-        [] => workspace.default_user()?,
-        [user] => user.clone(),
+    let named = match rest {
+        [] => None,
+        [user] if !user.starts_with('-') => Some(user.clone()),
         _ => return Err(Refusal::Usage { form: FORM }),
     };
+    let workspace = workspace()?;
+    let user = match named {
+        Some(user) => user,
+        None => workspace.default_user()?,
+    };
 
-    keygen::run(&workspace, &Terminal, &user, for_someone_else)?;
+    keygen::run(&workspace, &Terminal, &user, for_someone_else, hybrid)?;
     Ok(ExitCode::SUCCESS)
 }
 

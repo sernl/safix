@@ -661,15 +661,17 @@ impl Fixture {
             .unwrap();
         }
 
-        // Every identity the harness mints is classic X25519, asked for by
-        // name: age 1.4 mints a post-quantum hybrid by default and age 1.3
-        // does not, and age refuses to encrypt one file to both kinds, so an
-        // unpinned mint would make a fixture's recipients depend on which age
-        // is on PATH.
+        // Every identity the harness mints is of one kind, asked for by name:
+        // age 1.4 mints a post-quantum hybrid by default and age 1.3 does not,
+        // and age refuses to encrypt one file to both kinds, so an unpinned
+        // mint would make a fixture's recipients depend on which age is on
+        // PATH. Classic X25519 unless `SAFIX_TEST_IDENTITY_KIND=hybrid`, which
+        // runs a suite with every person holding a hybrid identity.
+        let kind = identity_kind();
         let key_file = work.join("age-key.txt");
         run_to_success(
             Command::new("age-keygen")
-                .arg("-pq=false")
+                .arg(kind)
                 .arg("-o")
                 .arg(&key_file),
             "minting alice's identity",
@@ -681,10 +683,7 @@ impl Fixture {
         // claim a file encrypted to the writer alone would fail.
         let bob_key = work.join("bob-key.txt");
         run_to_success(
-            Command::new("age-keygen")
-                .arg("-pq=false")
-                .arg("-o")
-                .arg(&bob_key),
+            Command::new("age-keygen").arg(kind).arg("-o").arg(&bob_key),
             "minting bob's identity",
         );
         let bob = capture(Command::new("age-keygen").arg("-y").arg(&bob_key));
@@ -3335,7 +3334,7 @@ impl Fixture {
                     .arg("--preserve-status")
                     .arg("-s")
                     .arg("TERM")
-                    .arg(PICKER_DEADLINE);
+                    .arg(pick.deadline.unwrap_or(PICKER_DEADLINE));
             }
         }
         command.arg(safix());
@@ -3901,12 +3900,20 @@ impl Fixture {
 
     /// A recipient minted here, for a person the fixture does not declare.
     pub fn new_recipient(&self) -> String {
+        self.recipient_minted_with(identity_kind())
+    }
+
+    /// A classic X25519 recipient minted here, whatever kind the run's fixture
+    /// identities are: for a claim about a classic stanza, which a hybrid
+    /// fixture recipient cannot stand in for.
+    pub fn new_classic_recipient(&self) -> String {
+        self.recipient_minted_with("-pq=false")
+    }
+
+    fn recipient_minted_with(&self, kind: &str) -> String {
         let path = self.work.join("stranger-key.txt");
         run_to_success(
-            Command::new("age-keygen")
-                .arg("-pq=false")
-                .arg("-o")
-                .arg(&path),
+            Command::new("age-keygen").arg(kind).arg("-o").arg(&path),
             "minting a stranger's identity",
         );
         let recipient = capture(Command::new("age-keygen").arg("-y").arg(&path));
@@ -3926,7 +3933,7 @@ impl Fixture {
             .join(format!("{name}-key.txt"));
         run_to_success(
             Command::new("age-keygen")
-                .arg("-pq=false")
+                .arg(identity_kind())
                 .arg("-o")
                 .arg(&path),
             "minting a kept identity",
@@ -4738,11 +4745,22 @@ fn write_lines(path: &Path, lines: &[String]) {
 pub fn mint_identity(path: &Path) {
     run_to_success(
         Command::new("age-keygen")
-            .arg("-pq=false")
+            .arg(identity_kind())
             .arg("-o")
             .arg(path),
         "minting a stand-in identity",
     );
+}
+
+/// The `age-keygen` flag naming the kind of identity every person in a fixture
+/// holds: classic X25519, or hybrid post-quantum under
+/// `SAFIX_TEST_IDENTITY_KIND=hybrid`. Read here and nowhere in the product.
+pub fn identity_kind() -> &'static str {
+    match std::env::var("SAFIX_TEST_IDENTITY_KIND").as_deref() {
+        Ok("hybrid") => "-pq=true",
+        Ok("classic") | Err(_) => "-pq=false",
+        Ok(other) => panic!("SAFIX_TEST_IDENTITY_KIND is {other}, not hybrid or classic"),
+    }
 }
 
 /// The recipient of an identity file.
@@ -4986,6 +5004,10 @@ pub struct Pick<'a> {
     /// Whether standard error is the terminal too, so a prompt the run writes
     /// there is drawn where `drawn_before` can wait for it.
     pub prompts_on_terminal: bool,
+    /// How long the run is given before it is ended for hanging, in seconds,
+    /// for a run that does work no keystroke waits on, such as an scrypt
+    /// decryption on a loaded machine; `None` is the picker's own deadline.
+    pub deadline: Option<&'a str>,
 }
 
 /// Keys typed at a run that is held at a known point before it is ready, which

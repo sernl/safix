@@ -345,9 +345,28 @@ Generate the configured age `keyFile` at activation where it is absent, and publ
 The activation prints the recipient when it mints one.
 At system scope the step runs whether or not `safix.enable` is set, so a host with nothing to install yet mints the identity it will be enrolled with, and it runs before every installation step; see [Unattended hosts](../guides/unattended-hosts.md#enrolling-a-host-that-minted-its-own-identity).
 Requires `keyFile`.
-The identity is classic X25519, asked of the `age-keygen` that `SAFIX_AGE_KEYGEN` names (by default the one this module was built with) as `-pq=false` wherever its help names `-pq`, because age 1.4 mints a hybrid identity unless asked otherwise.
+The identity is the kind [`safix.identity.generateKeyKind`](#safixidentitygeneratekeykind) names, hybrid by default, asked of the `age-keygen` that `SAFIX_AGE_KEYGEN` names (by default the one this module was built with) as `-pq=true` or `-pq=false` wherever its help names `-pq`, because the unflagged default differs between age versions.
 Its recipient is read back before the file is installed, and an `age-keygen` that mints any other kind fails the step, naming itself and the kind it minted, and leaves no key file.
-There is no hybrid choice here; `safix keygen --kind age --hybrid` mints one into the same identity file.
+
+#### `safix.identity.generateKeyKind`
+
+*Type:* `"hybrid"` or `"classic"`. *Default:* `"hybrid"`. **Home only.**
+
+The kind of identity `safix.identity.generateKey` mints: `hybrid`, X25519 combined with ML-KEM-768, whose recipient begins `age1pq1`, or `classic`, X25519 alone.
+A raw age file cannot be encrypted to both kinds, so a person who shares one with a machine or holds a hardware recovery key needs `classic`; see `safix::raw_age_recipients_mixed` in [Refusal codes](refusals.md).
+
+#### `safix.identity.order`
+
+*Type:* null or list of `"file"`, `"plugin"`, `"ssh"`, `"pgp"`. *Default:* `null`. **Home only.**
+
+Exported to the login session as `SAFIX_IDENTITY_ORDER`: the kinds of identity the `safix` command offers when it decrypts, in this order; see [Environment](environment.md#safix_identity_order).
+An empty list fails evaluation.
+
+#### `safix.identity.exportToSession`
+
+*Type:* boolean. *Default:* `false`. **Home only.**
+
+Export `keyFile` as `SAFIX_AGE_KEY_FILE`, `sshKeyPaths` as `SAFIX_AGE_SSH_KEY_PATHS` (an empty list offers no SSH key) and `gnupgHome` as `SAFIX_GNUPGHOME` to the login session, so the `safix` command offers the identities this profile declares.
 
 #### `safix.identityPreflight`
 

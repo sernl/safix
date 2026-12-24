@@ -51,7 +51,7 @@ are safix import -.
 /// `safix init -h`.
 pub const INIT: &str = "\
 safix init [--from <dotenv>] [--user <name>] [--recipient <public-key>]
-           [--project <name>] [--hybrid] [--yes]
+           [--project <name>] [--hybrid|--classic] [--yes]
 
 Write safix.toml and .sops.yaml at the repository root and commit them, for a
 project that declares nothing yet. The file names the project (--project, else
@@ -63,10 +63,10 @@ file, the output or a commit.
 
 The recipient is --recipient when given; else that of the identity this machine
 already holds; else an identity is minted and appended to the identity file,
-which is never replaced or truncated. The identity is classic X25519, or with
---hybrid a post-quantum hybrid, asked of age-keygen by name whatever its own
-default; an age-keygen that mints the other kind is refused before anything is
-appended.
+which is never replaced or truncated. The identity is a post-quantum hybrid, or
+with --classic a classic X25519 one, asked of age-keygen by name whatever its
+own default; an age-keygen that mints the other kind is refused before anything
+is appended.
 
 It refuses when safix.toml or .sops.yaml already exists, or when --entry names
 a nix file. It edits no nix file: beside a flake.nix it prints the line that
@@ -1143,9 +1143,9 @@ neither is a value.
 ";
 
 pub const KEYGEN: &str = "\
-safix keygen [--for-someone-else] [<user>]
+safix keygen [--for-someone-else] [--hybrid|--classic] [<user>]
 safix keygen --show
-safix keygen --kind age [--hybrid]
+safix keygen --kind age [--hybrid|--classic]
 safix keygen --kind pgp --uid <identity> [--expires <2y>]
 
 Mint an age identity and append it to ${XDG_CONFIG_HOME:-$HOME/.config}/sops/age/keys.txt,
@@ -1164,11 +1164,12 @@ An existing ssh key works instead: `ssh-to-age < ~/.ssh/id_ed25519.pub` prints
 the age recipient for it, and safix.identity.sshKeyPaths names the private half.
 
 The standalone --kind forms need no repository. Native age is the default key
-profile, and an age identity is classic X25519 unless --hybrid is given. The
-kind is asked of age-keygen by name, -pq=false or -pq=true, because its own
-default differs between versions (age 1.4 mints hybrid), and the recipient it
-mints is read back: an identity of the other kind is refused, naming both
-kinds, and nothing is appended. The GnuPG profile uses an expiring Ed25519 certification primary and
+profile, and an age identity is a hybrid post-quantum one unless --classic is
+given. The kind is asked of age-keygen by name, -pq=true or -pq=false, because
+its own default differs between versions (age 1.3 mints classic), and the
+recipient it mints is read back: an identity of the other kind is refused,
+naming both kinds, and nothing is appended. An identity file encrypted with a
+passphrase is refused, and nothing is minted. The GnuPG profile uses an expiring Ed25519 certification primary and
 cv25519 encryption subkey; pinentry handles the passphrase. Its protected
 keyring is SAFIX_GNUPGHOME or $XDG_DATA_HOME/safix/gnupg (defaulting to
 $HOME/.local/share/safix/gnupg). Existing compatible keys are not weakened or
@@ -1185,11 +1186,19 @@ write of any kind. Refused, naming plain keygen as the remedy, when no
 identity has been minted here yet.
 
 \u{2500}\u{2500} --hybrid \u{2500}\u{2500}
-Only after --kind age. Mints a hybrid X25519 + ML-KEM-768 identity with
-age-keygen -pq=true and appends it to the same file. Its recipient is age1pq1 and
-1952 more characters, about 2,000 in all, and each hybrid recipient adds about
-4.8 KB of metadata to every sops file wrapped to it, against about 0.57 KB for
-an X25519 one. Every reader needs sops 3.12.0 or later, or age 1.3.0 or later.
+The default for an age identity. Mints a hybrid X25519 + ML-KEM-768 identity
+with age-keygen -pq=true and appends it to the same file. Its recipient is
+age1pq1 and 1952 more characters, about 2,000 in all, and each hybrid recipient
+adds about 4.8 KB of metadata to every sops file wrapped to it, against about
+0.57 KB for an X25519 one. Every reader needs sops 3.12.0 or later, or age
+1.3.0 or later.
+
+\u{2500}\u{2500} --classic \u{2500}\u{2500}
+Mints a classic X25519 identity with age-keygen -pq=false instead. A raw age
+file cannot be encrypted to hybrid and classic recipients at once, and a
+machine's recipient and a hardware key's are always classic, so a person who
+shares raw age files with machines, or holds a hardware recovery key, needs a
+classic identity for those files.
 ";
 
 /// `safix migrate -h`.
@@ -1817,7 +1826,7 @@ safix \u{2014} secrets by declaration name, with explicit migration and key cust
                  <target> is clan, keepassxc, pass, bitwarden, 1password,
                  lastpass, protonpass, dashlane, bws, passbolt or
                  keeper
-  safix keygen   [--kind age [--hybrid]|pgp] [...]  create a protected local identity
+  safix keygen   [--kind age [--classic]|pgp] [...] create a protected local identity
   safix migrate [--abandon] <plan.json>            convert and verify before publishing
   safix migrate plan --from <tool> --out <dir> [...]
                                                     write a plan from another tool

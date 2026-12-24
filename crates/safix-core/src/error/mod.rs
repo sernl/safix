@@ -3116,6 +3116,60 @@ pub enum Error {
         /// Why the store cannot carry it.
         why: &'static str,
     },
+
+    /// `SAFIX_IDENTITY_ORDER` is not a comma-separated list of identity kinds,
+    /// each named once.
+    ///
+    /// Raised when the run's identities are read, before any child is offered
+    /// one.
+    #[error("{}", prose::identity_order_invalid(value, reason))]
+    IdentityOrderInvalid {
+        /// The value as it was set.
+        value: String,
+        /// What is wrong with it.
+        reason: String,
+    },
+
+    /// The identity file is passphrase-encrypted and there is no terminal to
+    /// read its passphrase from.
+    #[error("{}", prose::identity_passphrase_needs_terminal(file))]
+    IdentityPassphraseNeedsTerminal {
+        /// The encrypted identity file.
+        file: String,
+    },
+
+    /// age did not decrypt the passphrase-encrypted identity file with the
+    /// passphrase typed, or what it decrypted holds no identity.
+    #[error("{}", prose::identity_passphrase_rejected(file))]
+    IdentityPassphraseRejected {
+        /// The encrypted identity file.
+        file: String,
+    },
+
+    /// No `age-plugin-batchpass` was found to decrypt a passphrase-encrypted
+    /// identity file with.
+    #[error("{}", prose::identity_passphrase_unsupported(program))]
+    IdentityPassphraseUnsupported {
+        /// The `age` beside which, or on whose `PATH`, the plugin was looked
+        /// for.
+        program: String,
+    },
+
+    /// safix was about to append an identity to an identity file that is
+    /// passphrase-encrypted, which would corrupt it.
+    #[error("{}", prose::identity_file_encrypted(file))]
+    IdentityFileEncrypted {
+        /// The encrypted identity file.
+        file: String,
+    },
+
+    /// A raw age file's audience holds both hybrid post-quantum and classic
+    /// recipients, which age cannot encrypt one file to; nothing was written.
+    #[error("{}", prose::raw_age_recipients_mixed(file))]
+    RawAgeRecipientsMixed {
+        /// The raw age file.
+        file: String,
+    },
 }
 
 /// The result type this crate returns.

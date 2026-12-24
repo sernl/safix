@@ -154,7 +154,7 @@ A secret marked `intermediary` is not granted to its host, as agenix-rekey does 
 A host still on agenix-rekey's placeholder key is refused.
 The built-in generators become typed safix generators, listed in [the reference](../reference/migration-plan.md#generating-a-plan); a generator script runs outside any sandbox and is reported rather than carried.
 
-A master identity protected by a passphrase is opened once: `safix migrate` runs `age --decrypt` on it, age asks for the passphrase on the terminal, and the unlocked identity is held in safix's memory-backed staging for the run and removed when it ends.
+A master identity protected by a passphrase is opened once: `safix migrate` asks for the passphrase on the terminal, and the unlocked identity stays in its memory for the run and is written to no file.
 A YubiKey or FIDO2 master identity is read by `age` and `sops` through its plugin, `age-plugin-yubikey` or `age-plugin-fido2-hmac`, which has to be on `PATH` and asks for its own PIN or touch; neither has been observed in a migration here.
 
 ## Coming from sops-nix

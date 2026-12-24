@@ -55,6 +55,9 @@ const PUBLIC_KEY_COMMENT_PREFIX: &str = "# public key: ";
 
 /// Mint an identity for this user and append it to their identity file.
 ///
+/// `hybrid` asks for an X25519 + ML-KEM-768 identity, and its absence for a
+/// classic X25519 one; see [`crate::identity::generate_age`].
+///
 /// # Errors
 ///
 /// [`Error::UnknownUser`] for a user no declaration names,
@@ -67,6 +70,7 @@ pub fn run(
     progress: &dyn Progress,
     user: &str,
     for_someone_else: bool,
+    hybrid: bool,
 ) -> Result<()> {
     workspace.require_user(user)?;
 
@@ -86,7 +90,7 @@ pub fn run(
     }
 
     let keyfile = identity_file();
-    let public = crate::identity::generate_age(false)?;
+    let public = crate::identity::generate_age(hybrid)?;
 
     progress.write(&epilogue(user, &keyfile.display().to_string(), &public));
     if let Some(notice) = standalone_sops_notice(

@@ -46,7 +46,7 @@ Identities are explicit: ambient keys in the environment cannot satisfy target v
 | `gnupgHome` | string | no | A GnuPG keyring directory; it must be a directory |
 
 An `ageKeyFile` may be protected by a passphrase, as `age -p` writes one and as agenix-rekey's master identities often are.
-safix runs `age --decrypt` on it once, before any source is read; age asks for the passphrase on the controlling terminal, and the unlocked identities are held for the rest of the run in a file under safix's memory-backed staging directory, mode `0600`, which is overwritten and removed when the run ends, on success, on refusal and on an interruption alike.
+safix asks for the passphrase on the terminal once, before any source is read, and only once when the plan names the file as both source and target; it is unlocked the way [every passphrase-encrypted identity file](environment.md#passphrase-encrypted-identity-files) is, and the unlocked identities stay in safix's memory for the run and are written to no file.
 Both `age` and `sops` read the sources and the candidates through that file.
 A run with no controlling terminal is refused with the identity named, before anything is read.
 The receipt records the path the plan named, never the unlocked copy.
