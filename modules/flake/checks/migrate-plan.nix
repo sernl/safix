@@ -52,7 +52,8 @@ let
 
   # sops-nix: the recipients the SOPS file's own metadata names.
   sopsRecipients = sorted (
-    map (stanza: stanza.recipient) (lib.importJSON (fixtures + "/sops-nix/secrets/example.json")).sops.age
+    map (stanza: stanza.recipient)
+      (lib.importJSON (fixtures + "/sops-nix/secrets/example.json")).sops.age
   );
   sopsExpected = {
     example-key = sopsRecipients;
@@ -93,7 +94,12 @@ in
             ];
             walk = ../../../examples/migrating-from-agenix;
             harness = ./walk-harness.sh;
-            env.WALK_PYTHON = "${pkgs.python3}/bin/python3";
+            env = {
+              WALK_PYTHON = "${pkgs.python3}/bin/python3";
+              # The rules file is evaluated, and nothing is built or copied, so
+              # the build needs no store of its own.
+              NIX_CONFIG = "store = dummy://";
+            };
             meta.description = "the commands of examples/migrating-from-agenix/walk.sh, run against the built command";
           }
           ''
