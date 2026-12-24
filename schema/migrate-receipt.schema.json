@@ -2,20 +2,29 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://safix.invalid/schema/migrate-receipt.schema.json",
   "title": "safix migration receipt",
-  "description": "The receipt `safix migrate` publishes at the plan's `receipt` path once every candidate has verified. It keeps `version` as its version field, as every receipt already published does. Paths are the resolved absolute ones. It records no plaintext and no digest of plaintext.",
+  "description": "The receipt `safix migrate` publishes at the plan's `receipt` path once every candidate has verified. It keeps `version` as its version field, as every receipt already published does. Paths are the resolved absolute ones. It records no plaintext and no digest of plaintext. A migration into declared entries records, per entry, the user, file and key it landed in and whether it was written or already held the value; it has no deploymentOutput and no templates.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["version", "verification", "sourceRetained", "deploymentTarget", "deploymentOutput", "sourceIdentities", "targetIdentities", "entries", "templates"],
+  "required": ["version", "verification", "sourceRetained", "deploymentTarget", "sourceIdentities", "targetIdentities", "entries"],
   "properties": {
     "version": { "const": 1 },
     "verification": { "const": "independent-target-decryption-byte-equal" },
     "sourceRetained": { "const": true },
-    "deploymentTarget": { "enum": ["safix", "sops-nix", "agenix"] },
+    "deploymentTarget": { "enum": ["declared", "safix", "sops-nix", "agenix"] },
     "deploymentOutput": { "type": "string" },
     "sourceIdentities": { "$ref": "#/$defs/identities" },
     "targetIdentities": { "$ref": "#/$defs/identities" },
-    "entries": { "type": "array", "items": { "$ref": "#/$defs/entry" } },
+    "entries": { "type": "array" },
     "templates": { "type": "array", "items": { "$ref": "#/$defs/template" } }
+  },
+  "if": { "properties": { "deploymentTarget": { "const": "declared" } } },
+  "then": {
+    "properties": { "entries": { "items": { "$ref": "#/$defs/declaredEntry" } } },
+    "not": { "anyOf": [{ "required": ["deploymentOutput"] }, { "required": ["templates"] }] }
+  },
+  "else": {
+    "required": ["deploymentOutput", "templates"],
+    "properties": { "entries": { "items": { "$ref": "#/$defs/entry" } } }
   },
   "$defs": {
     "identities": {
@@ -63,6 +72,29 @@
         "destination": { "$ref": "#/$defs/document" },
         "recipients": { "type": "array", "items": { "type": "string" } },
         "deployment": { "$ref": "#/$defs/deployment" },
+        "verification": { "type": "string" }
+      }
+    },
+    "declaredEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "source", "destination", "recipients", "outcome", "verification"],
+      "properties": {
+        "name": { "type": "string" },
+        "source": { "$ref": "#/$defs/document" },
+        "destination": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["user", "file", "key", "format"],
+          "properties": {
+            "user": { "type": "string" },
+            "file": { "type": "string" },
+            "key": { "type": "string" },
+            "format": { "enum": ["yaml", "json", "dotenv", "ini", "binary", "age"] }
+          }
+        },
+        "recipients": { "type": "array", "items": { "type": "string" } },
+        "outcome": { "enum": ["migrated", "already-held"] },
         "verification": { "type": "string" }
       }
     },

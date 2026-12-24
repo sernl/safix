@@ -1,0 +1,20 @@
+## ADDED Requirements
+
+### Requirement: A passphrase-protected identity is asked for once and left nowhere
+
+A plan identity whose `ageKeyFile` is protected by a passphrase SHALL be unlocked once per run, by `age`, on the controlling terminal, before any source is read.
+The unlocked identities SHALL be held only in memory-backed staging for the run and SHALL be removed when the run ends.
+A run with no controlling terminal SHALL be refused naming the identity, before any source is read.
+The receipt SHALL record the identity path the plan named.
+
+#### Scenario: A protected identity on a terminal
+
+- **WHEN** a declared plan whose source and target identity is a passphrase-protected age file runs on a terminal and the passphrase is typed once
+- **THEN** the passphrase is asked for once
+- **AND** the value opens for the identity behind the passphrase
+- **AND** nothing in staging, in the repository or beside the plan holds an unlocked identity afterwards
+
+#### Scenario: A protected identity with no terminal
+
+- **WHEN** the same plan runs with no controlling terminal
+- **THEN** the run is refused saying the identity is protected by a passphrase

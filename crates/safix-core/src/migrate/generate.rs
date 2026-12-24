@@ -1271,11 +1271,15 @@ fn gather_sops(
             } else {
                 secret.key.clone()
             };
+            let file_name = canonical
+                .file_name()
+                .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
             let label = if key.is_empty() {
-                canonical.display().to_string()
+                file_name
             } else {
-                format!("{}#{key}", canonical.display())
+                format!("{file_name}#{key}")
             };
+            let identity = format!("{}#{key}", canonical.display());
             let text = fs::read_to_string(&canonical).map_err(|_| {
                 refused(format!("cannot read {}", canonical.display()))
             })?;
@@ -1307,7 +1311,7 @@ fn gather_sops(
                 reload_units: secret.reload_units.clone(),
                 needed_for_users: secret.needed_for_users,
             };
-            let entry = items.entry(label.clone()).or_insert_with(|| Item {
+            let entry = items.entry(identity).or_insert_with(|| Item {
                 label: label.clone(),
                 name: attribute.clone(),
                 source: canonical.clone(),
@@ -1850,19 +1854,24 @@ fn toml_declarations(
 }
 
 /// A plan's identity object from identity files: an OpenSSH private key goes
-/// to `ageSshKeyPaths`, anything else is the one `ageKeyFile`.
-fn identity_object(files: &[PathBuf], report: &mut Vec<String>, side: &str) -> Value {
-    let mut age_key_file: Option<&PathBuf> = None;
-    let mut ssh: Vec<&PathBuf> = Vec::new();
+/// to `ageSshKeyPaths`, anything else is the one `ageKeyFile`. Each is written
+/// absolute, because a plan's relative paths resolve against the plan's own
+/// directory and not the directory the plan was generated from.
+fn identity_object(files: &[PathBuf], report: &mut Vec<String>, side: &str) -> Result<Value> {
+    use std::io::Read as _;
+    const OPENSSH: &[u8] = b"-----BEGIN OPENSSH PRIVATE KEY-----";
+    let mut age_key_file: Option<PathBuf> = None;
+    let mut ssh: Vec<PathBuf> = Vec::new();
     for file in files {
-        let head = fs::read(file).ok().map(|bytes| {
-            bytes
-                .iter()
-                .take(64)
-                .copied()
-                .collect::<Vec<u8>>()
-        });
-        if head.is_some_and(|head| head.starts_with(b"-----BEGIN OPENSSH PRIVATE KEY-----")) {
+        let file = fs::canonicalize(file).map_err(|_| {
+            refused(format!("the {side} identity {} does not exist", file.display()))
+        })?;
+        let mut head = [0_u8; OPENSSH.len()];
+        let openssh = fs::File::open(&file)
+            .and_then(|mut opened| opened.read_exact(&mut head))
+            .is_ok()
+            && head == *OPENSSH;
+        if openssh {
             ssh.push(file);
         } else if age_key_file.is_none() {
             age_key_file = Some(file);
@@ -1880,7 +1889,7 @@ fn identity_object(files: &[PathBuf], report: &mut Vec<String>, side: &str) -> V
     if !ssh.is_empty() {
         object.insert("ageSshKeyPaths".into(), json!(ssh));
     }
-    Value::Object(object)
+    Ok(Value::Object(object))
 }
 
 fn write_new(path: &Path, bytes: &[u8]) -> Result<()> {
@@ -2004,11 +2013,16 @@ pub fn run(request: &Request, nix: &Nix, progress: &dyn Progress) -> Result<i32>
     )?;
 
     let mut identities_report = Vec::new();
-    let source = identity_object(&gathered.source_identities, &mut identities_report, "source");
+    if gathered.source_identities.is_empty() {
+        return Err(refused(
+            "no identity to decrypt the sources with: the tool's default is absent here, so name one with --source-identity",
+        ));
+    }
+    let source = identity_object(&gathered.source_identities, &mut identities_report, "source")?;
     let target = if request.target_identities.is_empty() {
         source.clone()
     } else {
-        identity_object(&request.target_identities, &mut identities_report, "target")
+        identity_object(&request.target_identities, &mut identities_report, "target")?
     };
     let plan = json!({
         "version": 1,
