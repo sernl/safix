@@ -239,7 +239,8 @@
         "prompt": false,
         "credentials": false,
         "path": false,
-        "generator": false
+        "generator": false,
+        "needed_for_users": false
       }
     },
     "generate": {
