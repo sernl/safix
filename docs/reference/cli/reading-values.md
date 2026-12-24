@@ -145,7 +145,7 @@ safix writes no value to its own output.
 Under masking, every value the run masks is replaced with `[REDACTED]` in the command's standard output and standard error, which safix then reads through pipes and copies to its own.
 Masking applies with `--redact`, for a scope declared `redact = true`, and for an entry declared `redact = true`; it covers the delivered values, the values they are composed or extracted from, and each file-delivered value's contents, but no entry declared `redact = false`, and `--no-redact` turns it off.
 Each value is matched as its bytes, without one trailing line break, in standard and URL-safe base64 with and without padding, percent-encoded with either case of hex, and JSON-escaped, wherever it falls across the command's writes; a spelling shorter than 6 bytes is not matched.
-Output that may begin a value is held back at most 100 ms.
+Output that may begin a value is held back at most 100 ms; then a run of four or more bytes that begins a value is copied as `[REDACTED]`, with the rest of that value masked as it arrives, and a shorter run is copied as it is, so up to three leading bytes of a value can appear where the command's write splits there and stalls. A run of four or more bytes that begins a value at the end of the output is masked, whether or not it was one.
 The command sees pipes rather than a terminal on standard output and standard error, keeps its standard input, its process group and its signals, and its exit status is the run's.
 Once it exits, what it has written is copied and the pipes are closed.
 Masking is not containment: what the command writes anywhere else is not masked.

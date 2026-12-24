@@ -6,6 +6,9 @@
   Verify `cargo test -j 2 -p safix-core --locked --lib deliver`.
   Done: 39 passed on the final code; the 9 of `deliver::redact` cover including every split boundary, a base64 spelling at every offset of a longer text, and a property test against a reference replacement.
 
+- [x] 1.2 Release a held run of four or more bytes that begins a value as the mask, swallow the bytes that continue that value, show a byte that leaves it, and apply the rule at the end of the stream.
+  Verify `cargo test -j 2 -p safix-core --locked --lib deliver::redact`.
+
 ## 2. The run
 
 - [x] 2.1 Pipe the command's two output streams under masking, keep standard input, the process group, signal forwarding and the exit status, and close the pipes once the command exits.

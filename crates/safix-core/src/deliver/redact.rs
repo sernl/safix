@@ -19,11 +19,14 @@
 //! value by where it is masked.
 //!
 //! A stream holds back only the trailing bytes that could still begin a
-//! match, and [`pump`] releases them once they have waited [`HOLD`]: a prompt
-//! whose last bytes begin a value is shown after that delay rather than never.
-//! The automaton's state survives the release, so the rest of a value whose
-//! first bytes were released is still masked; only the released bytes are
-//! shown.
+//! match, and [`pump`] releases them once they have waited [`HOLD`], so no
+//! output waits longer than that. A held run that begins a value and is
+//! [`SHOWN`] bytes or longer is released as the mask, never as itself, and the
+//! bytes that continue that same value afterwards join the mask; a byte that
+//! leaves it is shown. A shorter run is released as itself, which is how up to
+//! three leading bytes of a value can be shown, and the automaton's state
+//! survives that release, so the rest of the value is still masked. The end of
+//! a stream releases by the same rule.
 //!
 //! The automaton's bytes are the values', so they are zeroed when the
 //! [`Redactor`] is dropped, and the node array is allocated once at its final
@@ -55,6 +58,10 @@ pub const LIMIT: usize = 1 << 20;
 /// The longest a stream holds bytes that could begin a value before they are
 /// shown.
 pub const HOLD: Duration = Duration::from_millis(100);
+
+/// The longest run of a value's leading bytes a release may show: a held run
+/// that begins a value and is longer than this is released as the mask.
+pub const SHOWN: usize = 3;
 
 /// The most bytes read from a stream at once.
 const CHUNK: usize = 8192;
@@ -182,6 +189,7 @@ impl Redactor {
             pending: Zeroizing::new(Vec::with_capacity(longest.saturating_add(CHUNK))),
             intervals: VecDeque::new(),
             in_mask: false,
+            swallowing: false,
         }
     }
 
@@ -322,6 +330,9 @@ pub struct Stream<'r> {
     intervals: VecDeque<(u64, u64)>,
     /// Whether the last byte emitted was masked.
     in_mask: bool,
+    /// Whether a release masked a run that began a value, so the bytes that
+    /// continue it are masked as they arrive.
+    swallowing: bool,
 }
 
 impl std::fmt::Debug for Stream<'_> {
@@ -339,13 +350,16 @@ impl Stream<'_> {
         }
     }
 
-    /// Append the held bytes to `output`, keeping the matching state, so that
-    /// the rest of a value they begin is still masked.
+    /// Append the held bytes to `output`, keeping the matching state: as the
+    /// mask when they begin a value and are more than [`SHOWN`] bytes long,
+    /// so that they and the rest of that value are masked, and as themselves
+    /// otherwise, when the rest of a value they begin is still masked.
     pub fn release(&mut self, output: &mut Vec<u8>) {
         self.step(&[], true, output);
     }
 
-    /// Append everything held, at the end of the stream.
+    /// Append everything held, at the end of the stream, by the rule of
+    /// [`Stream::release`].
     pub fn finish(mut self, output: &mut Vec<u8>) {
         self.step(&[], true, output);
     }
@@ -356,31 +370,53 @@ impl Stream<'_> {
         !self.pending.is_empty()
     }
 
+    /// Mask the `length` positions ending at the current one, merged with the
+    /// masked ranges they meet.
+    fn cover(&mut self, length: u64) {
+        let mut start = self.position.saturating_sub(length);
+        while let Some(&(previous, end)) = self.intervals.back() {
+            if end < start {
+                break;
+            }
+            start = start.min(previous);
+            self.intervals.pop_back();
+        }
+        self.intervals.push_back((start, self.position));
+    }
+
     fn step(&mut self, input: &[u8], release: bool, output: &mut Vec<u8>) {
         self.pending.extend_from_slice(input);
         for &byte in input {
-            self.state = self.redactor.next(self.state, byte);
+            let continued = self
+                .swallowing
+                .then(|| self.redactor.edge(self.state, byte))
+                .flatten();
+            self.state = continued.unwrap_or_else(|| self.redactor.next(self.state, byte));
             self.position = self.position.saturating_add(1);
+            self.swallowing = continued.is_some();
+            if self.swallowing {
+                self.cover(1);
+            }
             let length = u64::from(self.redactor.node(self.state).longest);
             if length != 0 {
-                let mut start = self.position.saturating_sub(length);
-                while let Some(&(previous, end)) = self.intervals.back() {
-                    if end < start {
-                        break;
-                    }
-                    start = start.min(previous);
-                    self.intervals.pop_back();
-                }
-                self.intervals.push_back((start, self.position));
+                self.cover(length);
             }
         }
-        let retained = if release {
-            0
-        } else {
-            usize::try_from(self.redactor.node(self.state).retain)
-                .unwrap_or(0)
-                .min(self.pending.len())
-        };
+        let held = usize::try_from(self.redactor.node(self.state).retain)
+            .unwrap_or(0)
+            .min(self.pending.len());
+        let leading = usize::try_from(self.redactor.node(self.state).retain).unwrap_or(0);
+        if release && leading > SHOWN && held > 0 {
+            self.cover(u64::try_from(held).unwrap_or(u64::MAX));
+            // The run a value's later bytes continue is the held one, which a
+            // completed form's state reaches through its failure links.
+            let depth = u32::try_from(leading).unwrap_or(u32::MAX);
+            while self.state != 0 && self.redactor.node(self.state).depth > depth {
+                self.state = self.redactor.node(self.state).failure;
+            }
+            self.swallowing = true;
+        }
+        let retained = if release { 0 } else { held };
         let emit = self.pending.len().saturating_sub(retained);
         let first = self
             .position
@@ -886,6 +922,19 @@ mod tests {
             }
         }
         intervals.sort_unstable();
+        // The end of the stream masks a trailing run longer than `SHOWN`
+        // that begins some form without completing it.
+        let trailing = forms
+            .iter()
+            .flat_map(|form| {
+                (SHOWN.checked_add(1).unwrap()..form.len())
+                    .filter(|&length| input.ends_with(form.get(..length).unwrap()))
+            })
+            .max();
+        if let Some(length) = trailing {
+            intervals.push((input.len().checked_sub(length).unwrap(), input.len()));
+        }
+        intervals.sort_unstable();
         let mut merged: Vec<(usize, usize)> = Vec::new();
         for (start, end) in intervals {
             match merged.last_mut() {
@@ -988,19 +1037,105 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_held_prefix_released_early_keeps_the_rest_masked() {
-        let redactor = redactor(&[b"demo-token"]);
+    /// What a stream shows of `parts`, each part after the first arriving
+    /// once the hold on the bytes before it has expired, which is what
+    /// [`Stream::release`] stands for; the stream then ends.
+    fn stalled(redactor: &Redactor, parts: &[&[u8]]) -> Vec<u8> {
         let mut stream = redactor.stream();
         let mut output = Vec::new();
-        stream.push(b"Prompt: dem", &mut output);
-        assert_eq!(output, b"Prompt: ");
-        assert!(stream.holding());
-        stream.release(&mut output);
-        assert_eq!(output, b"Prompt: dem");
-        stream.push(b"o-token!", &mut output);
+        for (index, part) in parts.iter().enumerate() {
+            if index > 0 {
+                stream.release(&mut output);
+            }
+            stream.push(part, &mut output);
+        }
         stream.finish(&mut output);
-        assert_eq!(output, b"Prompt: dem[REDACTED]!");
+        output
+    }
+
+    /// Whether `output` shows `MASK` exactly once and no four consecutive
+    /// bytes of `spelling`.
+    fn masked_once_without_a_run_of(output: &[u8], spelling: &[u8]) -> bool {
+        let masks = output.windows(MASK.len()).filter(|window| *window == MASK).count();
+        let leaked = spelling
+            .windows(SHOWN.checked_add(1).unwrap())
+            .any(|run| output.windows(run.len()).any(|window| window == run));
+        masks == 1 && !leaked
+    }
+
+    const VALUE: &[u8] = b"correct-horse-7";
+
+    // Drill: releasing every held run as itself, as the hold did before,
+    // turns this test red: the output shows `correct-horse-` and then the
+    // mask over nothing, since the last byte completes no match on its own.
+    #[test]
+    fn a_value_stalled_before_its_last_byte_is_masked_once() {
+        let redactor = redactor(&[VALUE]);
+        let (head, last) = VALUE.split_at(VALUE.len().checked_sub(1).unwrap());
+        let output = stalled(&redactor, &[&[&b"pw "[..], head].concat(), &[last, b"!"].concat()]);
+        assert_eq!(output, b"pw [REDACTED]!");
+        assert!(masked_once_without_a_run_of(&output, VALUE));
+    }
+
+    // Drill: flushing the held bytes at the end of the stream turns this test
+    // red: the output ends `correct-horse-`.
+    #[test]
+    fn a_value_whose_last_byte_never_arrives_is_masked_at_the_end() {
+        let redactor = redactor(&[VALUE]);
+        let head = VALUE.get(..VALUE.len().checked_sub(1).unwrap()).unwrap();
+        let output = stalled(&redactor, &[&[&b"pw "[..], head].concat()]);
+        assert_eq!(output, b"pw [REDACTED]");
+    }
+
+    /// The documented residue: a write that splits a value after its third
+    /// byte and stalls shows those three bytes, and masks the rest.
+    #[test]
+    fn three_leading_bytes_stalled_are_shown_and_the_rest_is_masked() {
+        let redactor = redactor(&[VALUE]);
+        let output = stalled(&redactor, &[b"pw cor", b"rect-horse-7!"]);
+        assert_eq!(output, b"pw cor[REDACTED]!");
+    }
+
+    // Drill: keeping on masking after the continuation leaves the value
+    // turns this test red on the bytes after the divergence; masking
+    // nothing of the continuation turns it red on `rs`.
+    #[test]
+    fn output_that_leaves_a_masked_stall_is_shown() {
+        let redactor = redactor(&[VALUE]);
+        assert_eq!(
+            stalled(&redactor, &[b"Prompt: correct-ho", b"use!"]),
+            b"Prompt: [REDACTED]use!"
+        );
+        assert_eq!(
+            stalled(&redactor, &[b"Prompt: correct-ho", b"rsX done"]),
+            b"Prompt: [REDACTED]X done"
+        );
+    }
+
+    // Drill: releasing every held run as itself turns this test red on
+    // every spelling.
+    #[test]
+    fn encoded_spellings_stalled_before_their_last_byte_are_masked_once() {
+        let value = b"user:p@ss w/rd\"";
+        let redactor = redactor(&[value]);
+        for spelling in [
+            base64(value, STANDARD, true),
+            base64(value, URL_SAFE, false),
+            percent(value, b"0123456789ABCDEF"),
+            json_escaped(value),
+        ] {
+            let (head, last) = spelling.split_at(spelling.len().checked_sub(1).unwrap());
+            let tail = [last, b" end"].concat();
+            for parts in [&[head, tail.as_slice()][..], &[head][..]] {
+                let output = stalled(&redactor, parts);
+                assert!(
+                    masked_once_without_a_run_of(&output, &spelling),
+                    "{:?} became {:?}",
+                    String::from_utf8_lossy(&spelling),
+                    String::from_utf8_lossy(&output)
+                );
+            }
+        }
     }
 
     #[test]
@@ -1034,8 +1169,11 @@ mod tests {
     }
 
     /// A value written into a pipe across the reader's buffer boundary is
-    /// masked, and a held prefix nobody completes is shown within [`HOLD`] of
-    /// being read rather than never.
+    /// masked, and a held run of four bytes that begins a value and that
+    /// nobody completes is released as the mask within [`HOLD`] of being
+    /// read, rather than held for ever or shown.
+    // Drill: releasing every held run as itself, as the hold did before,
+    // turns this test red: standard error shows `waiting 0123`.
     #[test]
     fn the_pump_masks_across_reads_and_releases_a_held_prefix() {
         struct Sink(std::sync::mpsc::Sender<Vec<u8>>);
@@ -1072,7 +1210,7 @@ mod tests {
             });
             let mut err = Vec::new();
             let bound = Instant::now() + Duration::from_secs(30);
-            while !err.ends_with(b"0123") {
+            while !err.ends_with(MASK) {
                 let left = bound.saturating_duration_since(Instant::now());
                 err.extend(
                     received
@@ -1080,7 +1218,7 @@ mod tests {
                         .expect("the held prefix was never shown"),
                 );
             }
-            assert_eq!(err, b"waiting 0123");
+            assert_eq!(err, b"waiting [REDACTED]");
             drop(out_writer);
             drop(err_writer);
             drop(exit_writer);

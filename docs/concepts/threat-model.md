@@ -115,7 +115,7 @@ safix writes no value to its own output, its argument vector or its refusals; wh
 
 Under masking (`--redact`, or a scope or entry declared `redact = true`), safix reads the command's standard output and standard error through pipes and replaces each masked value, and its base64, percent-encoded and JSON-escaped spellings, with `[REDACTED]` before copying them on.
 The masked values sit in safix's memory for the command's lifetime, in buffers wiped when the run ends, beside the decrypted values `run` already held.
-Masking is a filter over two streams, not containment: the command still holds every value and can write it to a file, a socket or another process, a spelling not listed is in the clear, a value shorter than 6 bytes is never masked, and a part of a value the command writes more slowly than 100 ms is printed before the rest is matched.
+Masking is a filter over two streams, not containment: the command still holds every value and can write it to a file, a socket or another process, a spelling not listed is in the clear, a value shorter than 6 bytes is never masked, and when the command's write stops after the first three bytes or fewer of a value for 100 ms, those bytes are printed before the rest is matched and masked; a longer start of a value is printed as the mask.
 
 ## Credential helpers
 

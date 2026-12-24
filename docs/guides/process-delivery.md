@@ -97,7 +97,8 @@ Masking is not containment, and these are the limits:
 - A value shorter than 6 bytes is not masked, because masking a short string replaces every unrelated occurrence of it and tells a reader where the value appears; nothing says a value was skipped, since saying so would tell a reader the value is short.
 - Only the spellings above are masked: a value compressed, hashed, reversed, hex-encoded, split by terminal styling, or re-encoded in any other way passes through.
 - The command sees pipes on standard output and standard error rather than your terminal, so a program that colours or pages its output only at a terminal behaves as it does in a pipe; standard input is still your terminal, and signals, the process group and the exit status are what they are without masking.
-- Output that could be the start of a value is held back at most 100 ms, then printed; only the part already printed of a value written that slowly is shown, and the rest is still masked.
+- Output that could be the start of a value is held back at most 100 ms. Then four or more bytes that begin a value are printed as `[REDACTED]`, and the rest of that value is masked when it arrives; up to three leading bytes of a value are printed as they are, so a value whose writer stalls after its third byte shows those three bytes, and the rest is masked.
+- Ordinary output that happens to begin like a value and then stalls for 100 ms is printed as `[REDACTED]` too, and so is such a run at the end of the output.
 - When the command exits, what it has written is printed and the pipes are closed, so a background process it left behind can no longer print through safix.
 - Values whose spellings hold more than 1 MiB together are refused with `safix::redaction_too_large` before the command starts.
 

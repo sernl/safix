@@ -25,6 +25,16 @@ The masked values SHALL be the delivered values, every value one is composed or 
 Each masked value SHALL be matched as its bytes, without one trailing line break, in standard and URL-safe base64 with and without padding, percent-encoded, and JSON-escaped, at any split across the command's writes.
 A spelling shorter than 6 bytes SHALL NOT be matched, and output that may begin a value SHALL be held back at most 100 ms.
 
+#### Scenario: A value stalled before its last byte is masked once
+
+- **WHEN** the command writes all of a value but its last byte, pauses longer than the hold, and then writes the last byte or exits
+- **THEN** the output shows `[REDACTED]` once and no run of four or more bytes of the value
+
+#### Scenario: Three leading bytes are the residue
+
+- **WHEN** the command writes the first three bytes of a value, pauses longer than the hold, and writes the rest
+- **THEN** the output shows those three bytes followed by `[REDACTED]`
+
 #### Scenario: A value split across reads is masked
 
 - **WHEN** the command writes a value whose bytes straddle the boundary of safix's read buffer
