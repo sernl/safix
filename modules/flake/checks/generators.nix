@@ -46,6 +46,15 @@
 #   - `cycleMessages` covers the length-two case and must not move under that
 #     drill: it is what says refusing self-dependency by name has not also
 #     stopped the graph-level refusal from seeing a cycle an operator did write.
+#
+# Persisted prompts: dropping `persistShape` from `structural` empties
+# `persistedNowhereMessages` and `persistedIntoPublicMessages` and turns both
+# Fires fields false; dropping `allPersisted` from `scriptShape` puts the
+# neither-script-nor-type refusal into `persistedMessages` and
+# `guidePromptedMessages` and turns both Plans fields false. The prompted
+# section of `docs/guides/generators.md` is held here as its nix block, which
+# is `./generators/guide-prompted.nix` byte for byte and resolves with no
+# violation; one changed character in either moves `guidePromptedBlock`.
 {
   perSystem =
     {
@@ -129,6 +138,7 @@
       # `generatorPlanOf` is the surface `guardGenerators` wraps, so this is the
       # throw an operator running `safix generate` would meet.
       planFires = private: fires (resolve.generatorPlanOf { users = fleetOf private; });
+      placementsOf = private: (resolve.placementsOf { users = fleetOf private; }).alice;
 
       # The runtime-tool claim, restated over a fleet written here rather than
       # over whatever a consumer declares. The declaration is well-formed in
@@ -212,6 +222,57 @@
 
         unsafePromptName.a = gen { prompts."Pass Phrase" = { }; };
 
+        # ── persisted prompts ──
+        # Every output a persisted prompt, with no script at all, which is
+        # clan's `persist` and the shape the evaluation must accept; and one
+        # with a public file persisted from a visible prompt beside a script
+        # that still writes the rest.
+        persisted = {
+          token = {
+            generator = {
+              script = "";
+              prompts.token.persist = true;
+            };
+          };
+          host = gen {
+            script = ''printf x > "$out/host"'';
+            prompts.host-name = {
+              type = "line";
+              persist = true;
+            };
+            files.host-name.secret = false;
+          };
+          host-name = plain;
+        };
+
+        # A persisted prompt whose name is no output of its generator.
+        persistedNowhere.a = gen { prompts.seed.persist = true; };
+
+        # A hidden answer persisted into the plaintext tree.
+        persistedIntoPublic = {
+          a = gen {
+            prompts.a-pub = {
+              type = "multiline-hidden";
+              persist = true;
+            };
+            files.a-pub.secret = false;
+          };
+          a-pub = plain;
+        };
+
+        # A script generator with no script whose outputs are not all
+        # persisted still mints nothing for the rest.
+        persistedPartly = {
+          a = {
+            generator = {
+              script = "";
+              prompts.a.persist = true;
+              files = encrypted [ "a-two" ];
+            };
+          };
+          a-two = plain;
+        };
+
         # ── the 0.2 contract ──
         # `share` is derived, so authoring it is refused by name rather than
         # accepted and then contradicted by the entries.
@@ -257,6 +318,23 @@
           b = gen { dependencies = [ "a" ]; };
         };
       };
+
+      # The prompted-secrets section of the generators guide, as its one nix
+      # block, which is `./generators/guide-prompted.nix` byte for byte.
+      guidePromptedBlock =
+        let
+          after = lib.last (
+            lib.splitString "\n## Prompted secrets\n" (builtins.readFile ../../../docs/guides/generators.md)
+          );
+          section = lib.head (lib.splitString "\n## Answering prompts without a terminal\n" after);
+          fenced = lib.elemAt (lib.splitString "```" section) 1;
+          lines = lib.splitString "\n" fenced;
+        in
+        {
+          language = lib.head lines;
+          body = lib.concatStringsSep "\n" (lib.tail lines);
+        };
+      guidePrompted = (import ./generators/guide-prompted.nix).flake.safix.users.alice.private;
 
       # A tree holding one generated public value, and one holding none, so the
       # accessor's two throws and its one read are each reached over a root this
@@ -410,6 +488,21 @@
           unsafePromptNameMessages = violationsOf fixtures.unsafePromptName;
           unsafePromptNameFires = planFires fixtures.unsafePromptName;
 
+          inherit guidePromptedBlock;
+          guidePromptedMessages = violationsOf guidePrompted;
+          guidePromptedPlans = !(planFires guidePrompted);
+          guidePromptedFragment = (placementsOf guidePrompted).tls-key.generator.script;
+
+          persistedMessages = violationsOf fixtures.persisted;
+          persistedPlans = !(planFires fixtures.persisted);
+          persistedRecord = (placementsOf fixtures.persisted).token.generator.prompts;
+          persistedNowhereMessages = violationsOf fixtures.persistedNowhere;
+          persistedNowhereFires = planFires fixtures.persistedNowhere;
+          persistedIntoPublicMessages = violationsOf fixtures.persistedIntoPublic;
+          persistedIntoPublicFires = planFires fixtures.persistedIntoPublic;
+          persistedPartlyMessages = violationsOf fixtures.persistedPartly;
+          persistedPartlyFires = planFires fixtures.persistedPartly;
+
           # ── the network grant, read where an operator reads it ──
           # A declaration is well-formed with or without the grant, and the grant
           # itself is readable per generator out of the same record the runtime
@@ -526,6 +619,34 @@
             "flake.safix.users.alice's generator on 'a' declares a prompt named 'Pass Phrase', which is not [a-z0-9][a-z0-9_-]* and so cannot be addressed from the script"
           ];
           unsafePromptNameFires = true;
+
+          guidePromptedBlock = {
+            language = "nix";
+            body = builtins.readFile ./generators/guide-prompted.nix;
+          };
+          guidePromptedMessages = [ ];
+          guidePromptedPlans = true;
+          guidePromptedFragment = "";
+
+          persistedMessages = [ ];
+          persistedPlans = true;
+          persistedRecord.token = {
+            type = "hidden";
+            description = "token";
+            persist = true;
+          };
+          persistedNowhereMessages = [
+            "flake.safix.users.alice's generator on 'a' persists the prompt 'seed', which names no output of this generator; a persisted prompt is stored as the output of the same name, so name it after the entry or one of its files"
+          ];
+          persistedNowhereFires = true;
+          persistedIntoPublicMessages = [
+            "flake.safix.users.alice's generator on 'a' persists the multiline-hidden prompt 'a-pub' into 'a-pub', whose secret is false; an answer read without echo is not published in the plaintext tree"
+          ];
+          persistedIntoPublicFires = true;
+          persistedPartlyMessages = [
+            "flake.safix.users.alice's generator on 'a' declares neither a script nor a type, so it would mint nothing"
+          ];
+          persistedPartlyFires = true;
 
           networkGrantMessages = [ ];
           networkGrants = {

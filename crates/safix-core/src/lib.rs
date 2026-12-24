@@ -125,6 +125,7 @@ pub mod staging;
 pub mod stamps;
 pub mod store;
 pub mod sync;
+pub mod terminal;
 mod typed;
 pub mod upload;
 mod workspace;

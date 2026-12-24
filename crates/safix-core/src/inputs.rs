@@ -146,6 +146,24 @@ impl Tree {
         Ok(())
     }
 
+    /// One persisted prompt's answer, at `$out/<key>`, where the script would
+    /// have written the output of that name.
+    ///
+    /// clan's `cat "$prompts/<name>" > "$out/<name>"`, done here rather than in
+    /// the script so it needs no tool on the script's `PATH` and no script at
+    /// all: the bytes are the answer's, with nothing added and nothing removed.
+    /// Written before the script runs, so a script that has one can read it
+    /// and derive the rest from it.
+    ///
+    /// # Errors
+    ///
+    /// As [`Tree::add_prompt`].
+    pub fn persist_prompt(&self, key: &str, value: &Secret) -> Result<()> {
+        refuse_traversal(key)?;
+        self.staging.write(&Path::new(OUTPUT).join(key), value)?;
+        Ok(())
+    }
+
     /// One dependency's plaintext, at `$in/<producer>/<name>`.
     ///
     /// The producing `sops` writes to a pipe this reads into a value that zeroes

@@ -43,6 +43,7 @@ pub struct Assignment {
 
 /// How a source is read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Format {
     /// `KEY=value` lines, read by [`dotenv::parse`].
     Dotenv,

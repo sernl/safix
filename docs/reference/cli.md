@@ -108,6 +108,25 @@ With `--json`, a refusal also prints a `refusal/1` document on standard output.
 `safix run` forwards them to its command instead; see [`run`](cli/reading-values.md#run).
 A refusal that follows one of those signals, such as sops failing because the same Ctrl-C reached it, is not reported: the run exits with the signal's status instead.
 
+## What a run does to the terminal
+
+`set`, `set --missing`, `generate`, `rotate`, `enroll`, and `sync` and `audit` over every target or over the keepassxc or bitwarden target, may ask for a value without echoing it.
+Each of them turns the terminal's echo off as its first act when standard input is a terminal, and keeps it off until the run ends, so nothing typed while the run evaluates its declarations, decrypts or runs a generator is shown.
+Line editing and the signal keys stay as they were, so Ctrl-C still interrupts.
+
+A visible question gets the echo back for as long as it reads: a yes/no confirmation, a `line` prompt and a `multiline` prompt.
+Every question and every first prompt of a value discards what was typed before it appeared, so a stray Enter, or a `y` typed ahead, answers nothing; only what is typed after the question is read.
+The second entry of a value is typed after the first was seen, and is not discarded.
+`adduser`, `init` and `import --delete` ask only yes/no questions: they leave echo alone, and discard what was typed before the question in the same way.
+
+A child the run starts with the terminal as its standard input, which is the `enrollHook`, runs with echo as you had it, and the run turns it off again once the child exits.
+`sops`, the age plugins it starts, a `pinentry`, and `ykman` or `age-plugin-yubikey` on the pseudo-terminal `enroll` gives them, each set the modes they need for their own reads and put back what they found, so they run under the held terminal.
+They read what is pending when they ask: a key typed during the run, before one of them prompts, can reach that prompt, because the discard is safix's and they are not.
+
+However a run ends, by finishing, by a refusal, by a panic, by Ctrl-C or `SIGTERM`, `SIGHUP` or `SIGQUIT`, or by its output closing, the terminal's attributes are put back as they were when it started.
+A `SIGKILL` cannot be caught; `stty sane` restores a terminal one left without echo.
+A key typed before the command started was echoed by the terminal under your shell, and nothing safix does can take that back.
+
 ## Refusals every subcommand can raise
 
 | Code | When |

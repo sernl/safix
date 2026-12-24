@@ -223,6 +223,58 @@ Bytes are stored exactly as written.
 
    Naming either half of a multi-output generator runs the generator that mints both.
 
+## Prompted secrets
+
+A prompt whose answer is the value itself needs no script: `persist` stores the answer as the generator's output of the same name, byte for byte, before any script runs.
+`multiline-hidden` reads a value of several lines, such as a PEM key, without showing it.
+
+```nix
+{
+  flake.safix.users.alice.private.tls-key.generator.prompts.tls-key = {
+    type = "multiline-hidden";
+    description = "the PEM private key the CA issued";
+    persist = true;
+  };
+}
+```
+
+```console
+$ safix generate alice tls-key
+  tls-key (the PEM private key the CA issued): several lines, not echoed, entered twice; end each entry with Ctrl-D:
+  tls-key again, to confirm; end it with Ctrl-D:
+```
+
+Paste the key, press Enter, then Ctrl-D, and do it again to confirm.
+The value is the lines joined by newlines: the Ctrl-D on a line of its own does not add the newline before it, so an empty line before the Ctrl-D is how a value that must end in a newline is entered.
+Ctrl-D after part of a line ends the entry too, with that part as its last line.
+Two entries that differ are refused with `safix::entries_differ`, and nothing is written.
+Each line is edited as the terminal edits a line, so Backspace does not reach back into a line already ended with Enter.
+
+The prompt's name has to name an output of its generator, which is the entry it is declared on or one of its `files`, and evaluation refuses it otherwise.
+A generator with a script as well runs it after the persisted outputs are in place, so the script can read `$out/<name>` and derive the rest.
+A hidden answer persisted into an output with `secret = false` is refused, because it would put a value read without echo in the clear.
+A `safix.toml` declares no prompts; there, `safix set` stores a value you type.
+
+## Answering prompts without a terminal
+
+A run reads every prompt's answer, and the cascade confirmation's, from the terminal it was started from whenever it has one, even when its standard input is redirected.
+Standard input is read only when the run has no controlling terminal: in CI, under a service manager, or started with `setsid -w`.
+There every answer of the run comes from one stream, in the order the run asks:
+
+1. Generators run in the dependency order the declarations compute, and within a generator its prompts are asked in the byte order of their names.
+2. A `hidden` or `line` answer is one line, without its newline.
+3. A `multiline` answer is every line up to one reading `EOF`, each line with its newline.
+4. A `multiline-hidden` answer is every line up to one reading `EOF`, joined by newlines, so the newline of its last line is not part of it; it is asked once, as `set` asks once on a pipe.
+5. The cascade confirmation is one line, and `y`, `Y`, `yes` or `YES` is yes.
+
+```console
+$ printf '%s\n' 'line one' 'line two' EOF | setsid -w safix generate alice tls-key
+```
+
+A stream that ends before an answer does is refused with `safix::no_value_for_prompt`, and an empty answer with `safix::prompt_unanswered`; nothing is written either way.
+This is how safix's own checks answer prompts.
+safix has no option that answers prompts for you, as clan's `--fake-prompts` would: an invented answer would be stored as a value nobody chose.
+
 ## Rotation cascades
 
 `--regenerate` re-runs every generator that reads what the named one writes, transitively, in dependency order.

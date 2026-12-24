@@ -113,11 +113,8 @@ pub fn run(progress: &dyn Progress, confirm: &mut dyn Confirm, request: &Request
         }
     }
     progress.write(&plan(&user, existing.as_deref(), &declared, request.hybrid));
-    if !request.assume_yes {
-        progress.write("  write these? [y/N] ");
-        if !confirm.scaffold()? {
-            return Err(Error::ScaffoldDeclined);
-        }
+    if !request.assume_yes && !confirm.scaffold("  write these? [y/N] ")? {
+        return Err(Error::ScaffoldDeclined);
     }
 
     let recipient = if let Some(recipient) = existing {

@@ -31,6 +31,7 @@ use super::{Delivery, Value};
 
 /// A format `safix env` prints in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Format {
     /// `export NAME='value'`.
     Shell,

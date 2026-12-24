@@ -24,16 +24,20 @@
 //!
 //! # What was typed before the prompt
 //!
-//! A hidden value is read only from what is typed after its prompt is shown.
-//! The terminal's pending input is discarded as the first prompt of a value
-//! appears, so keys meant for the shell, a stray return, or a value typed
-//! while the run was still evaluating can never be stored as a value nobody
-//! saw asked for. The confirmation is not discarded: it is typed after the
-//! first prompt was seen, so it was entered knowingly. A run that knows from
-//! its arguments that it will prompt, `set`, takes echo off before it does
-//! anything slow (see [`tty::hush`](crate::tty::hush)), so what is typed early
-//! is not echoed either; echo the terminal performed before this process
-//! started is beyond its reach.
+//! Every answer read from a terminal is read only from what is typed after its
+//! prompt is shown. The terminal's pending input is discarded as the first
+//! prompt of a value appears, and as every visible question appears — a yes/no
+//! confirmation, a visible line, a visible multi-line value — so keys meant for
+//! the shell, a stray return, or an answer typed while the run was still
+//! working can never be stored as a value, or taken as the answer to a
+//! question, nobody saw asked. The second entry of a value is not discarded:
+//! it is typed after the first prompt was seen, so it was entered knowingly.
+//!
+//! A run that may ask for a hidden value holds echo off from its start (see
+//! [`tty::Hold`](crate::tty::Hold)), so what is typed early is not echoed
+//! either; a visible prompt has the operator's echo back for exactly as long
+//! as it reads (see [`tty::show`](crate::tty::show)). Echo the terminal
+//! performed before this process started is beyond its reach.
 
 use std::fs::File;
 use std::io::{self, Write as _};
@@ -49,7 +53,8 @@ use safix_core::model::PromptKind;
 use safix_core::set::ValueSource;
 use safix_core::{Error, Result, Secret};
 
-/// The line that ends a multi-line prompt.
+/// The line that ends a multi-line prompt, and a `multiline-hidden` answer on
+/// a stream.
 const END_OF_INPUT: &str = "EOF";
 
 /// The terminal this process can reach, or the absence of one.
@@ -92,40 +97,41 @@ impl Interaction for Prompted {
         let mut source = open_source(&format!(
             "safix: no terminal; reading '{name}' from stdin (it will not be echoed anyway)."
         ));
-        let asked = format!("  {name} ({description}): ");
-        match kind {
-            PromptKind::Hidden => {
+        let unanswered = || Error::NoValueForPrompt {
+            name: name.to_owned(),
+        };
+        // By the kind's two properties rather than its variants: the kinds are
+        // open to more, and these two are what decide how a terminal is read.
+        match (kind.multiline(), kind.echoes()) {
+            (false, false) => {
+                let asked = format!("  {name} ({description}): ");
                 let value =
-                    unechoed_line(&mut source, &asked, Fresh::Discard)?.ok_or_else(|| {
-                        Error::NoValueForPrompt {
-                            name: name.to_owned(),
-                        }
-                    })?;
+                    unechoed_line(&mut source, &asked, Fresh::Discard)?.ok_or_else(unanswered)?;
                 crate::output::errln!();
                 Ok(value)
             }
-            PromptKind::Line => {
-                echoed_line(&mut source, &asked)?.ok_or_else(|| Error::NoValueForPrompt {
-                    name: name.to_owned(),
-                })
-            }
-            PromptKind::Multiline => {
+            (false, true) => echoed_line(&mut source, &format!("  {name} ({description}): "))?
+                .ok_or_else(unanswered),
+            (true, true) => {
                 // Written with `printf` rather than as a `read` prompt, so it
                 // appears whether or not the input is a terminal: it is the only
                 // place the operator is told how to end the value.
-                crate::output::errln!(
-                    "  {name} ({description}), ending with a line reading {END_OF_INPUT}:"
-                );
+                let asked =
+                    format!("  {name} ({description}), ending with a line reading {END_OF_INPUT}:");
                 match &mut source {
                     Source::Terminal(terminal) => {
+                        let _shown = crate::tty::show(terminal);
+                        crate::output::errln!("{asked}");
                         let mut handle: &File = terminal;
                         Secret::read_until_marker(&mut handle, END_OF_INPUT)
                     }
                     Source::Stdin => {
+                        crate::output::errln!("{asked}");
                         Secret::read_until_marker(&mut io::stdin().lock(), END_OF_INPUT)
                     }
                 }
             }
+            (true, false) => hidden_lines(&mut source, name, description),
         }
     }
 
@@ -135,11 +141,71 @@ impl Interaction for Prompted {
     }
 }
 
+/// A `multiline-hidden` answer: several lines, unechoed, entered twice on a
+/// terminal and once on a stream.
+///
+/// On a terminal each entry ends with `^D`, which is clan's spelling, and the
+/// value is the lines joined by newlines: a `^D` on a line of its own does not
+/// add the newline before it, so an empty line before the `^D` is how a value
+/// ending in a newline is entered. Echo is off and the pending input is
+/// discarded before the first entry is asked, as for a hidden line; the second
+/// entry, typed after the first was seen, is not discarded.
+///
+/// On a stream there is no `^D` and no second entry to type, as `set` asks
+/// once on a pipe: the answer is every line up to one reading
+/// [`END_OF_INPUT`], with the newline ending the last of them left out, so the
+/// lines piped are the value typed — and a later prompt can still be answered
+/// from the same stream.
+fn hidden_lines(source: &mut Source, name: &str, description: &str) -> Result<Secret> {
+    match source {
+        Source::Terminal(terminal) => {
+            let terminal: &File = terminal;
+            let first = {
+                let _silenced = Silenced::over(terminal);
+                let _ = tcflush(terminal, QueueSelector::IFlush);
+                crate::output::errln!(
+                    "  {name} ({description}): several lines, not echoed, entered twice; \
+                     end each entry with Ctrl-D:"
+                );
+                let mut handle = terminal;
+                Secret::read_until_end_of_input(&mut handle)?
+            };
+            let again = {
+                let _silenced = Silenced::over(terminal);
+                crate::output::errln!("  {name} again, to confirm; end it with Ctrl-D:");
+                let mut handle = terminal;
+                Secret::read_until_end_of_input(&mut handle)?
+            };
+            if !first.equals(&again) {
+                return Err(Error::EntriesDiffer);
+            }
+            Ok(first)
+        }
+        Source::Stdin => {
+            crate::output::errln!(
+                "  {name} ({description}), not echoed, ending with a line reading {END_OF_INPUT}:"
+            );
+            Secret::read_joined_until_marker(&mut io::stdin().lock(), END_OF_INPUT)
+        }
+    }
+}
+
 impl Confirm for Prompted {
-    /// Standard input rather than a terminal, and the prompt is the caller's:
-    /// the shell runtime writes it with `printf` and reads the answer with a
-    /// bare `read`, so it appears on a pipe as well as on a terminal.
-    fn scaffold(&mut self) -> Result<bool> {
+    /// Standard input rather than a terminal, and the question is written
+    /// whatever standard input is: the shell runtime writes it with `printf`
+    /// and reads the answer with a bare `read`, so it appears on a pipe as well
+    /// as on a terminal.
+    ///
+    /// A standard input that is a terminal is flushed before the question is
+    /// written, so a return or a `y` typed while the run was working answers
+    /// nothing. A pipe has nothing to discard: what it carries was written to
+    /// answer exactly this question.
+    fn scaffold(&mut self, question: &str) -> Result<bool> {
+        if crate::stream::stdin_is_a_terminal() {
+            let _ = tcflush(io::stdin(), QueueSelector::IFlush);
+        }
+        crate::output::err!("{question}");
+        let _ = io::stderr().flush();
         let mut source = Source::Stdin;
         Ok(affirmative(plain_line(&mut source, "").as_deref()))
     }
@@ -258,9 +324,13 @@ fn open_source(announcement: &str) -> Source {
 
 /// One line with the terminal echoing it, which is what a prompt whose answer is
 /// not itself a secret is read with.
+///
+/// Shown with [`tty::show`](crate::tty::show): echo as the operator had it, and
+/// nothing typed before the prompt appeared taken as the answer.
 fn echoed_line(source: &mut Source, prompt: &str) -> Result<Option<Secret>> {
     match source {
         Source::Terminal(terminal) => {
+            let _shown = crate::tty::show(terminal);
             crate::output::err!("{prompt}");
             let _ = io::stderr().flush();
             let mut handle: &File = terminal;
@@ -306,11 +376,19 @@ fn unechoed_line(source: &mut Source, prompt: &str, fresh: Fresh) -> Result<Opti
 /// A confirmation is an answer to a question this program asked, not a value it
 /// is about to store, and reading it as a [`Secret`] would put it through a type
 /// whose whole point is that it cannot be compared against a literal.
+///
+/// On the terminal, what was typed before the question appeared is discarded
+/// through [`tty::show`](crate::tty::show) before the question is written, so a
+/// return pressed while the run was working, or a `y` typed ahead, answers
+/// nothing. On standard input the prompt is not written, which is `read -p`'s
+/// rule, and a caller that writes its own question discards first.
 fn plain_line(source: &mut Source, prompt: &str) -> Option<String> {
     let mut line = Vec::new();
     let mut byte = [0_u8; 1];
+    let mut _shown = None;
     let read: &mut dyn io::Read = match source {
         Source::Terminal(terminal) => {
+            _shown = Some(crate::tty::show(terminal));
             crate::output::err!("{prompt}");
             let _ = io::stderr().flush();
             terminal

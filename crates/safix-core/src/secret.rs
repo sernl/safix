@@ -186,6 +186,58 @@ impl Secret {
         Ok(Self::from_slice(exact))
     }
 
+    /// Read lines typed at a terminal until the operator ends the input with
+    /// the terminal's end-of-file character, `^D`.
+    ///
+    /// How a `multiline-hidden` prompt is answered on a terminal, with clan's
+    /// rule for what the value is: the lines as typed, joined by newlines. A
+    /// `^D` at the start of a line ends the input, and the newline before it is
+    /// not part of the value; a `^D` after some characters of a line ends the
+    /// input too, and those characters are the value's last line. An empty
+    /// line typed before the `^D` is how a value ending in a newline is
+    /// entered.
+    ///
+    /// For a terminal in canonical mode only, which is what tells the two `^D`
+    /// cases apart: there a read returns at most one line, so a read that ends
+    /// without a newline was ended by `^D` and a read of nothing is a `^D` at the
+    /// start of a line. A pipe returns whatever is buffered, line or not; its
+    /// reader is [`Secret::read_joined_until_marker`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::SecretRead`] if the stream fails.
+    pub fn read_until_end_of_input<R: Read>(source: &mut R) -> Result<Self> {
+        let (buffer, filled) =
+            read_terminal_lines_zeroizing(source).map_err(|cause| Error::SecretRead { cause })?;
+        Self::joined(&buffer, filled)
+    }
+
+    /// Read every complete line up to one holding `marker` alone, as
+    /// [`Secret::read_until_marker`] does, with the newline that ended the last
+    /// line left out.
+    ///
+    /// The value is the lines joined by newlines, which is what
+    /// [`Secret::read_until_end_of_input`] reads at a terminal: the same lines
+    /// piped with the marker after them, or typed with `^D` after them, are the
+    /// same value.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::SecretRead`] if the stream fails.
+    pub fn read_joined_until_marker<R: Read>(source: &mut R, marker: &str) -> Result<Self> {
+        let (buffer, filled) = read_until_marker_zeroizing(source, marker.as_bytes())
+            .map_err(|cause| Error::SecretRead { cause })?;
+        Self::joined(&buffer, filled)
+    }
+
+    /// The first `filled` bytes of `buffer` without one final newline.
+    fn joined(buffer: &[u8], filled: usize) -> Result<Self> {
+        let exact = buffer.get(..filled).ok_or_else(|| Error::SecretRead {
+            cause: io::Error::other("read more bytes than the buffer holds"),
+        })?;
+        Ok(Self::from_slice(exact.strip_suffix(b"\n").unwrap_or(exact)))
+    }
+
     /// A value from bytes already in hand.
     ///
     /// Private, and it stays private: the type's whole discipline is that a
@@ -571,6 +623,61 @@ pub(crate) fn read_zeroizing<R: Read>(source: &mut R) -> io::Result<(Zeroizing<V
     Ok((buffer, filled))
 }
 
+/// The most a canonical-mode terminal returns from one read: linux's line
+/// buffer is 4096 bytes, darwin's smaller, so a read this long always holds a
+/// whole line and a read that ends without a newline was ended by `^D`.
+const TERMINAL_READ: usize = 8192;
+
+/// Read canonical-mode lines until `^D`, into a buffer that is zeroed on every
+/// path out.
+///
+/// Returns the buffer and how much of it is the input, the final newline
+/// included when the input ended with one.
+fn read_terminal_lines_zeroizing<R: Read>(
+    source: &mut R,
+) -> io::Result<(Zeroizing<Vec<u8>>, usize)> {
+    let mut buffer = Zeroizing::new(vec![0_u8; TERMINAL_READ]);
+    let mut filled: usize = 0;
+
+    loop {
+        let wanted = filled
+            .checked_add(TERMINAL_READ)
+            .ok_or_else(|| io::Error::other("value too large to buffer"))?;
+        if buffer.len() < wanted {
+            let grown = buffer
+                .len()
+                .checked_mul(2)
+                .ok_or_else(|| io::Error::other("value too large to buffer"))?
+                .max(wanted);
+            let mut bigger = Zeroizing::new(vec![0_u8; grown]);
+            let head = bigger
+                .get_mut(..filled)
+                .ok_or_else(|| io::Error::other("grown buffer is shorter than the old one"))?;
+            head.copy_from_slice(buffer.get(..filled).unwrap_or_default());
+            buffer = bigger;
+        }
+
+        let window = buffer
+            .get_mut(filled..wanted)
+            .ok_or_else(|| io::Error::other("read past the end of the buffer"))?;
+
+        match source.read(window) {
+            Ok(0) => return Ok((buffer, filled)),
+            Ok(read) => {
+                let ended_line = window.get(read.saturating_sub(1)) == Some(&b'\n');
+                filled = filled
+                    .checked_add(read)
+                    .ok_or_else(|| io::Error::other("value too large to buffer"))?;
+                if !ended_line {
+                    return Ok((buffer, filled));
+                }
+            }
+            Err(cause) if cause.kind() == io::ErrorKind::Interrupted => {}
+            Err(cause) => return Err(cause),
+        }
+    }
+}
+
 /// Read up to and including one newline, a byte at a time, into a buffer that is
 /// zeroed on every path out.
 ///
@@ -901,6 +1008,79 @@ mod tests {
             .write_to(&mut sink)
             .expect("writing a vec cannot fail");
         sink
+    }
+
+    /// A canonical-mode terminal as a reader: one read returns one of these
+    /// chunks, as the line discipline returns one line, a line cut short by
+    /// `^D`, or nothing for a `^D` at the start of a line.
+    struct Typed(std::collections::VecDeque<&'static [u8]>);
+
+    impl Read for Typed {
+        fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+            let Some(chunk) = self.0.pop_front() else {
+                return Ok(0);
+            };
+            let count = chunk.len().min(buffer.len());
+            match (buffer.get_mut(..count), chunk.get(..count)) {
+                (Some(into), Some(from)) => into.copy_from_slice(from),
+                _ => return Err(io::Error::other("a read past either end")),
+            }
+            Ok(count)
+        }
+    }
+
+    fn typed(reads: &[&'static [u8]]) -> Vec<u8> {
+        let mut terminal = Typed(reads.iter().copied().collect());
+        let secret = Secret::read_until_end_of_input(&mut terminal).expect("a fake can be read");
+        let mut sink = Vec::new();
+        secret
+            .write_to(&mut sink)
+            .expect("writing a vec cannot fail");
+        sink
+    }
+
+    /// clan's rule: the lines joined by newlines. A `^D` on a line of its own
+    /// adds nothing, one after part of a line keeps that part and ends the
+    /// input, and an empty line before the `^D` is a trailing newline.
+    ///
+    /// The chunk after a `^D` is never read: the second case carries one, and
+    /// a reader that went on past the short read would append it.
+    #[test]
+    fn typed_lines_end_at_eof_and_join_with_newlines() {
+        assert_eq!(typed(&[b"one\n", b"two\n", b""]), b"one\ntwo");
+        assert_eq!(typed(&[b"one\n", b"two", b"never read\n"]), b"one\ntwo");
+        assert_eq!(typed(&[b"one\n", b"\n", b""]), b"one\n");
+        assert_eq!(typed(&[b""]), b"");
+        assert_eq!(typed(&[b"\n", b""]), b"");
+    }
+
+    fn joined_until_eof(input: &[u8]) -> Vec<u8> {
+        let secret = Secret::read_joined_until_marker(&mut Cursor::new(input.to_vec()), "EOF")
+            .expect("a cursor can be read");
+        let mut sink = Vec::new();
+        secret
+            .write_to(&mut sink)
+            .expect("writing a vec cannot fail");
+        sink
+    }
+
+    /// The lines piped before the marker are the value the same lines typed
+    /// before `^D` are, and what follows the marker is left for the next read.
+    #[test]
+    fn piped_lines_before_the_marker_join_as_typed_lines_do() {
+        let mut stream = Cursor::new(b"one\ntwo\nEOF\nrest\n".to_vec());
+        let secret =
+            Secret::read_joined_until_marker(&mut stream, "EOF").expect("a cursor can be read");
+        let mut sink = Vec::new();
+        secret
+            .write_to(&mut sink)
+            .expect("writing a vec cannot fail");
+        assert_eq!(sink, b"one\ntwo");
+        let mut rest = Vec::new();
+        stream.read_to_end(&mut rest).expect("a cursor can be read");
+        assert_eq!(rest, b"rest\n");
+        assert_eq!(joined_until_eof(b"one\n\nEOF\n"), b"one\n");
+        assert_eq!(joined_until_eof(b"EOF\n"), b"");
     }
 
     #[test]

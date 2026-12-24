@@ -66,6 +66,7 @@ safix set --missing [<user>]
 Prompts twice for a value without echoing it, writes it into the file the declarations place `<name>` in, and commits.
 Echo is off from the moment the command starts, so a value typed while the declarations are evaluated is not shown; it is also not used, because what was typed before the first prompt appears is discarded, and only what you type after it is stored.
 A key typed before the command started was echoed by the terminal under your shell, and nothing safix does can take that back.
+[What a run does to the terminal](../cli.md#what-a-run-does-to-the-terminal) holds for every subcommand that asks.
 
 A value is stored exactly as typed, on one line, with no trailing newline added.
 When standard input is not a terminal, the value is read from it whole and stored exactly as sent: `printf '%s' "$TOKEN" | safix set alice grafana-token` stores no newline, and `echo` would store one.

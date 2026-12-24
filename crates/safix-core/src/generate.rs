@@ -671,7 +671,6 @@ fn mint(
         .kind
         .map(|kind| typed::fragment(kind, record))
         .transpose()?;
-    let envelope = confined(envelope)?;
 
     let plan = workspace.generator_plan()?;
     let declared = plan
@@ -701,6 +700,9 @@ fn mint(
                     });
                 }
                 tree.add_prompt(&input.name, &answer)?;
+                if asked.persist {
+                    tree.persist_prompt(&input.name, &answer)?;
+                }
             }
             crate::model::InputKind::Dependency => {
                 // The directory is named for the entry the value's producer is
@@ -733,6 +735,13 @@ fn mint(
             }
         }
     }
+
+    // A script generator with no script: every output is a persisted prompt,
+    // already under `$out`, and there is nothing to run.
+    if fragment.is_none() && record.script.is_empty() {
+        return Ok(Step::Done(tree.collect(generator, outputs)?));
+    }
+    let envelope = confined(envelope)?;
 
     // Standard input is `/dev/null`, and that is part of the interface rather
     // than tidiness. A generator's inputs are files under its staging root; this

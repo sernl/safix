@@ -193,6 +193,13 @@ fn canonical(record: &Generator) -> String {
         field(&mut out, "prompt", name);
         field(&mut out, "promptKind", kind_of(prompt.kind));
         field(&mut out, "promptDescription", &prompt.description);
+        // Written only for a persisted prompt, so the bytes of every prompt
+        // declared before `persist` existed, and every digest recorded for
+        // one, are what they were. The label says which line this is, so a
+        // prompt with it and one without cannot encode alike.
+        if prompt.persist {
+            field(&mut out, "promptPersist", "1");
+        }
     }
 
     count(&mut out, "files", record.files.len());
@@ -259,6 +266,7 @@ const fn kind_of(kind: crate::model::PromptKind) -> &'static str {
         crate::model::PromptKind::Hidden => "hidden",
         crate::model::PromptKind::Line => "line",
         crate::model::PromptKind::Multiline => "multiline",
+        crate::model::PromptKind::MultilineHidden => "multiline-hidden",
     }
 }
 
@@ -342,6 +350,20 @@ mod tests {
                 json!({ "salt": { "type": "hidden", "description": "the seed" } })
             )
         );
+        assert_ne!(
+            base,
+            with(
+                "prompts",
+                json!({ "seed": { "type": "multiline-hidden", "description": "the seed" } })
+            )
+        );
+        assert_ne!(
+            base,
+            with(
+                "prompts",
+                json!({ "seed": { "type": "hidden", "description": "the seed", "persist": true } })
+            )
+        );
         assert_ne!(base, with("files", json!({})));
         assert_ne!(
             base,
@@ -365,6 +387,27 @@ mod tests {
         assert_eq!(base, with("description", json!("a different label")));
         assert_eq!(base, with("description", json!(null)));
         assert_eq!(base, with("share", json!(true)));
+    }
+
+    /// A prompt that does not persist digests as it did before `persist`
+    /// existed, so a release that adds the field asks for no regeneration of
+    /// anything declared without it.
+    ///
+    /// Pinned to the digest of the canonical form written out by hand without a
+    /// `promptPersist` line, so a form that wrote the field for every prompt
+    /// turns this red.
+    #[test]
+    fn a_prompt_that_does_not_persist_digests_as_before() {
+        let explicit = with(
+            "prompts",
+            json!({ "seed": { "type": "hidden", "description": "the seed", "persist": false } }),
+        );
+        assert_eq!(digest(&generator()), explicit);
+        let text = canonical(&generator());
+        assert!(!text.contains("promptPersist"));
+        assert!(text.contains(
+            "prompts 1\nprompt 4 seed\npromptKind 6 hidden\npromptDescription 8 the seed\nfiles 1\n"
+        ));
     }
 
     /// Two reads of one declaration agree, which is what makes a mismatch mean
