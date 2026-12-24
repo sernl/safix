@@ -235,9 +235,7 @@ impl Secret {
         let exact = buffer.get(..filled).ok_or_else(|| Error::SecretRead {
             cause: io::Error::other("read more bytes than the buffer holds"),
         })?;
-        Ok(Self::from_slice(
-            exact.strip_suffix(b"\n").unwrap_or(exact),
-        ))
+        Ok(Self::from_slice(exact.strip_suffix(b"\n").unwrap_or(exact)))
     }
 
     /// A value from bytes already in hand.
@@ -1023,7 +1021,10 @@ mod tests {
                 return Ok(0);
             };
             let count = chunk.len().min(buffer.len());
-            buffer[..count].copy_from_slice(&chunk[..count]);
+            match (buffer.get_mut(..count), chunk.get(..count)) {
+                (Some(into), Some(from)) => into.copy_from_slice(from),
+                _ => return Err(io::Error::other("a read past either end")),
+            }
             Ok(count)
         }
     }
@@ -1071,7 +1072,9 @@ mod tests {
         let secret =
             Secret::read_joined_until_marker(&mut stream, "EOF").expect("a cursor can be read");
         let mut sink = Vec::new();
-        secret.write_to(&mut sink).expect("writing a vec cannot fail");
+        secret
+            .write_to(&mut sink)
+            .expect("writing a vec cannot fail");
         assert_eq!(sink, b"one\ntwo");
         let mut rest = Vec::new();
         stream.read_to_end(&mut rest).expect("a cursor can be read");

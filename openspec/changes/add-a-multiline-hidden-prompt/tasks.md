@@ -10,8 +10,10 @@
 
 - [x] 2.1 Unit-test both readers against a canonical-mode terminal stand-in and a stream, and the digest for the new kind.
   Verify `cargo test -j 2 -p safix-core --locked --lib -- secret:: definition::`.
+  Done: 42 passed.
 - [x] 2.2 Drive the prompt on a pseudo-terminal: twice, unechoed, joined; a trailing newline entered as an empty line; a mismatch refused; an interrupt restoring echo; and the stream form beside a later prompt.
   Verify `cargo test -j 2 -p safix --locked --test held_terminal`.
+  Done: passed. Drill: keeping the final newline in `Secret::joined` turned the three joining tests red. Removing the prompt's own silencing alone stays green, because the run's hold also keeps echo off on these runs; recorded rather than observed for a run without the hold.
 
 ## 3. Documentation
 

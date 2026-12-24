@@ -209,9 +209,10 @@ fn multiline_hidden_generator(fixture: &mut Fixture) {
 /// by `^D`, and stored as the lines joined by newlines: the `^D` on a line of
 /// its own adds no newline, and a `^D` after part of a line keeps that part.
 ///
-/// Drill: keeping the final newline in `Secret::read_until_end_of_input` turns
-/// the stored-value assertion red; reading the entry once makes the second
-/// entry the next prompt's and the run is refused.
+/// Drill: keeping the final newline in `Secret::joined` turns the
+/// stored-value assertion red. Echo is held off by the run as well as by the
+/// prompt here, so removing the prompt's own silencing alone leaves this
+/// green; the run's hold is drilled by the `generate` test above.
 #[test]
 fn a_multiline_hidden_answer_is_read_twice_unechoed_and_joined() {
     if !harness::envelope_or_skip() {
@@ -474,10 +475,7 @@ fn keepassxc() -> (Fixture, Vec<(String, String)>) {
         .run_with(&["set", "alice", "push-me"], "CANARY-value")
         .expect_success("seeding the safix side");
     let mut extra = fixture.store_env();
-    extra.push((
-        "SAFIX_CARD_STUB_DB_PASSWORD".to_owned(),
-        UNLOCK.to_owned(),
-    ));
+    extra.push(("SAFIX_CARD_STUB_DB_PASSWORD".to_owned(), UNLOCK.to_owned()));
     (fixture, extra)
 }
 
@@ -552,7 +550,10 @@ fn an_interrupt_at_each_stage_of_sync_restores_echo() {
         ..Pick::default()
     });
     assert_eq!(picked.run.code, Some(130), "{}", picked.drawn);
-    assert!(picked.restored, "an interrupt while evaluating left echo off");
+    assert!(
+        picked.restored,
+        "an interrupt while evaluating left echo off"
+    );
 
     environment.pop();
     let picked = fixture.pick(&Pick {

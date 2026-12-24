@@ -144,10 +144,8 @@ pub fn run(
 
     let absolute = workspace.absolute(&relative)?;
     progress.write(&plan(&relative, request));
-    if !request.assume_yes {
-        if !confirm.scaffold("  scaffold this? [y/N] ")? {
-            return Err(Error::ScaffoldDeclined);
-        }
+    if !request.assume_yes && !confirm.scaffold("  scaffold this? [y/N] ")? {
+        return Err(Error::ScaffoldDeclined);
     }
 
     if let Some(directory) = absolute.parent()

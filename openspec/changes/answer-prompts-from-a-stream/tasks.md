@@ -10,4 +10,5 @@
 
 - [x] 2.1 Answer two prompts of different types from one stream.
   Verify `cargo test -j 2 -p safix --locked --test held_terminal -- stream`.
+  Done: passed.
 - [x] 2.2 Verify `openspec validate answer-prompts-from-a-stream --strict`.

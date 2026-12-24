@@ -10,9 +10,12 @@
 
 - [x] 2.1 Hold the evaluation rules and the guide's sample in `checks.safix-generators`.
   Verify `nix build .#checks.x86_64-linux.safix-generators`.
+  Done: built.
 - [x] 2.2 Mint through a persisted prompt with no script, and with a script deriving from it.
   Verify `cargo test -j 2 -p safix --locked --test held_terminal -- persist`.
+  Done: 2 passed. Drill: dropping the copy in `mint` turned both red.
 - [x] 2.3 Pin the digest of a prompt that does not persist to its form before the field existed.
+  Done: `a_prompt_that_does_not_persist_digests_as_before` passed.
 
 ## 3. Documentation
 

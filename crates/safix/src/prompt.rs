@@ -110,10 +110,8 @@ impl Interaction for Prompted {
                 crate::output::errln!();
                 Ok(value)
             }
-            (false, true) => {
-                echoed_line(&mut source, &format!("  {name} ({description}): "))?
-                    .ok_or_else(unanswered)
-            }
+            (false, true) => echoed_line(&mut source, &format!("  {name} ({description}): "))?
+                .ok_or_else(unanswered),
             (true, true) => {
                 // Written with `printf` rather than as a `read` prompt, so it
                 // appears whether or not the input is a terminal: it is the only
