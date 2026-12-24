@@ -60,6 +60,7 @@
         "safix-installer-vm"
         "safix-memory-backing"
         "safix-pass-cli"
+        "safix-secret-service-cli"
         "safix-portability-system"
         # Declared linux-only in the release module: static linkage is a
         # property of the musl builds; the darwin archive has its own check.

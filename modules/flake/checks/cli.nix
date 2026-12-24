@@ -2200,6 +2200,20 @@
       )
       (lib.mkIf pkgs.stdenv.hostPlatform.isLinux {
         checks.safix-pass-cli = withPass "safix-pass-cli" "pass_cli" "";
+
+        # libsecret's real `secret-tool` against a real gnome-keyring that
+        # D-Bus starts on demand on a bus inside the test's scratch directory.
+        # Linux only: the Secret Service is a freedesktop.org session service.
+        checks.safix-secret-service-cli = integration.runOneWith [
+          pkgs.libsecret
+          pkgs.gnome-keyring
+          pkgs.dbus
+        ] config.checks.safix-integration "safix-secret-service-cli" "secret_service_cli" "";
       })
+      {
+        # Every secret-service mapping behaviour against the stub
+        # `crates/safix/tests/support/secret-tool-stub.rs`.
+        checks.safix-secret-service = mode "safix-secret-service" "secret_service" "";
+      }
     ];
 }

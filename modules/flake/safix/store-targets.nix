@@ -9,4 +9,5 @@
 # `crates/safix-core/src/target_report.rs`, keyed by each target's word.
 { lib }:
 {
+  secretService = import ./secret-service.nix { inherit lib; };
 }

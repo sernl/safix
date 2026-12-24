@@ -121,3 +121,19 @@ A refused mapping does not stop the others.
 
 The refusals of `audit` apply, and `safix::source_has_no_value`, `safix::sync_source_empty` and `safix::generator_definition_drifted` refuse a mapping whose safix side holds no value or whose clan generator is outdated; `safix::sync_group_incomplete` and `safix::sync_group_pull_refused` are reported for a mapping another mapping of its entry withheld.
 Each target's own refusals are in [Refusal codes](../refusals.md#the-clan-bridge).
+
+## The secret-service target
+
+```text
+safix audit secret-service [<mapping>...] [--json]
+safix sync secret-service [<mapping>...] [--json]
+```
+
+Compares or converges `flake.safix.secretService.mappings` with items in the Secret Service on the session bus, through libsecret's `secret-tool`.
+An address is the mapping's attributes, written `name=value`, sorted and space-separated, such as `account=alice service=grafana`.
+
+The run opens with one `secret-tool search` naming no item and refuses with `safix::secret_service_unreachable` if no Secret Service answers within 10 seconds.
+Each mapping is then read with `secret-tool search --all` and `secret-tool lookup`, and written with `secret-tool store`, the value on standard input.
+A two-way mapping remembers its last agreement in a companion item whose only attribute is `safix-sync-state`, valued the address; it holds a digest, never the value.
+No field is carried and nothing is deleted.
+The refusals are under [Secret Service](../refusals.md#secret-service); the guide is [Syncing with the desktop keyring](../../guides/secret-service.md).

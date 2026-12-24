@@ -2748,6 +2748,76 @@ pub enum Error {
         /// What the deserializer objected to.
         cause: String,
     },
+
+    /// `secret-tool` could not be run.
+    #[error("{}", prose::secret_service_unavailable(program))]
+    SecretServiceUnavailable {
+        /// The program that was reached for.
+        program: String,
+        /// The underlying failure.
+        #[source]
+        cause: io::Error,
+    },
+
+    /// `secret-tool` ran and reached no Secret Service.
+    #[error("{}", prose::secret_service_unreachable(output))]
+    SecretServiceUnreachable {
+        /// What `secret-tool` said, verbatim.
+        output: String,
+    },
+
+    /// The collection holding a mapped item is locked.
+    #[error("{}", prose::secret_service_locked(address, unlock, output))]
+    SecretServiceLocked {
+        /// The address, as `name=value` pairs.
+        address: String,
+        /// The command that asks the operator's keyring to unlock.
+        unlock: String,
+        /// What `secret-tool` said, verbatim.
+        output: String,
+    },
+
+    /// A mapping's attributes match more than one item.
+    #[error("{}", prose::secret_service_ambiguous(address, *items))]
+    SecretServiceAmbiguous {
+        /// The address, as `name=value` pairs.
+        address: String,
+        /// How many items it matched.
+        items: usize,
+    },
+
+    /// A write would add a second item beside one carrying more attributes.
+    #[error("{}", prose::secret_service_not_exact(address, extra))]
+    SecretServiceNotExact {
+        /// The address, as `name=value` pairs.
+        address: String,
+        /// The attributes the item carries that the mapping does not declare.
+        extra: Vec<String>,
+    },
+
+    /// `secret-tool` refused over one address.
+    #[error("{}", prose::secret_service_command_failed(address, arguments, output))]
+    SecretServiceCommandFailed {
+        /// The address it refused over.
+        address: String,
+        /// The argument vector it was run with, which carries no value.
+        arguments: String,
+        /// What it said, verbatim.
+        output: String,
+    },
+
+    /// A mapping that pulls met no item, or an empty one.
+    #[error("{}", prose::secret_service_item_absent(mapping, address, mode, *empty))]
+    SecretServiceItemAbsent {
+        /// The mapping's identifier.
+        mapping: String,
+        /// The address, as `name=value` pairs.
+        address: String,
+        /// The mapping's mode.
+        mode: &'static str,
+        /// Whether an item was there and held an empty value.
+        empty: bool,
+    },
 }
 
 /// The result type this crate returns.

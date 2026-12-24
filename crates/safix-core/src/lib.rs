@@ -119,6 +119,7 @@ mod relocation;
 pub mod rotate;
 pub mod sandbox;
 pub mod scratch;
+pub mod secret_service;
 mod secret;
 pub mod set;
 pub mod sops;

@@ -151,6 +151,15 @@ let
       notes = "unsupported";
       tags = "unsupported";
     };
+
+    # An item is a label, attributes and a secret, and the attributes are
+    # readable by every client on the session bus without unlocking.
+    secret-service = {
+      username = "unsupported";
+      url = "unsupported";
+      notes = "unsupported";
+      tags = "unsupported";
+    };
   };
 in
 {

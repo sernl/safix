@@ -39,30 +39,39 @@ use crate::sync::{Outcome, Tally};
 /// [`open`]; the order of the variants is the order a bare run opens, converges
 /// and reports them in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum StoreTarget {}
+pub enum StoreTarget {
+    /// The freedesktop.org Secret Service, through libsecret's `secret-tool`.
+    SecretService,
+}
 
 impl StoreTarget {
     /// Every target, in the order a bare run reaches them.
-    pub const ALL: &'static [Self] = &[];
+    pub const ALL: &'static [Self] = &[Self::SecretService];
 
     /// The word the command line, the modes and the reports name this target
     /// by, and the key `flake.safix.lib.stores` projects it under.
     #[must_use]
     pub const fn word(self) -> &'static str {
-        match self {}
+        match self {
+            Self::SecretService => "secret-service",
+        }
     }
 
     /// The option a consumer declares this target's mappings under, for a
     /// refusal that has to name it.
     #[must_use]
     pub const fn option(self) -> &'static str {
-        match self {}
+        match self {
+            Self::SecretService => "flake.safix.secretService",
+        }
     }
 
     /// How a refusal about the whole target names it.
     #[must_use]
     pub const fn phrase(self) -> &'static str {
-        match self {}
+        match self {
+            Self::SecretService => "the Secret Service",
+        }
     }
 
     /// The two modes spelled with this target's word, `safix-to-<word>` and
@@ -70,7 +79,9 @@ impl StoreTarget {
     /// run.
     #[must_use]
     pub const fn directed(self) -> [&'static str; 2] {
-        match self {}
+        match self {
+            Self::SecretService => ["safix-to-secret-service", "secret-service-to-safix"],
+        }
     }
 
     /// A declared mode as the literal this target spells it with.
@@ -96,7 +107,10 @@ impl StoreTarget {
     /// The target a word names, or none where it names no target here.
     #[must_use]
     pub fn of(word: &str) -> Option<Self> {
-        Self::ALL.iter().copied().find(|target| target.word() == word)
+        Self::ALL
+            .iter()
+            .copied()
+            .find(|target| target.word() == word)
     }
 }
 
@@ -172,7 +186,10 @@ impl StoreDeclared {
     /// Every declared mapping's name, for a refusal that has to list them.
     #[must_use]
     pub fn declared(&self) -> Vec<String> {
-        self.mappings.iter().map(|mapping| mapping.id.clone()).collect()
+        self.mappings
+            .iter()
+            .map(|mapping| mapping.id.clone())
+            .collect()
     }
 }
 
@@ -210,8 +227,12 @@ pub(crate) fn open<'p>(
     declared: &StoreDeclared,
     progress: &'p dyn Progress,
 ) -> Result<Box<dyn StoreEndpoint + 'p>> {
-    let _ = (declared, progress);
-    match target {}
+    let _ = progress;
+    match target {
+        StoreTarget::SecretService => Ok(Box::new(crate::secret_service::SecretService::open(
+            declared,
+        )?)),
+    }
 }
 
 /// The mappings one run acts on, refusing before any of them is touched.

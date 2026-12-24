@@ -301,6 +301,18 @@ No message quotes a `default`: a refusal names the file, the table and the key.
 | `safix::onepassword_item_empty` | A pulling mapping's item exists and holds no value | Give the item its value, and the next run converges safix onto it; or declare the mapping the other way round |
 | `safix::onepassword_vault_absent` | This session cannot see a vault by the declared name | Grant the session that vault or name one it already has; a service account cannot reach a built-in vault at all |
 
+## Secret Service
+
+| Code | What it means | Remedy |
+| --- | --- | --- |
+| `safix::secret_service_unavailable` | `secret-tool` could not be run | Install libsecret, or point safix at the `secret-tool` you have with `SAFIX_SECRET_TOOL` |
+| `safix::secret_service_unreachable` | `secret-tool` reached no Secret Service: no session bus, or none answered within 10 seconds | Run from a session whose keyring is running; the bus is the one `DBUS_SESSION_BUS_ADDRESS` names |
+| `safix::secret_service_locked` | The collection holding a mapped item is locked | Unlock it from the desktop's keyring window, or run the `secret-tool search --unlock ...` command the refusal names; safix never unlocks a keyring |
+| `safix::secret_service_ambiguous` | A mapping's attributes match more than one item | Declare the attribute that tells the item apart; `secret-tool search --all` lists every match with its attributes |
+| `safix::secret_service_not_exact` | The item at the address carries attributes the mapping does not declare, so a write would add a second item | Declare the item's full attribute set |
+| `safix::secret_service_command_failed` | `secret-tool` refused over one address | It prints the arguments it ran, which carry no value, and the command's own output |
+| `safix::secret_service_item_absent` | A pulling mapping's address holds no item, or an empty one | Store the value in the keyring, and the next run converges safix onto it; or declare the mapping the other way round |
+
 ## One entry across stores
 
 | Code | What it means | Remedy |

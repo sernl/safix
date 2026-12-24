@@ -302,6 +302,13 @@ refusal_codes! {
     SyncGroupIncomplete => "safix::sync_group_incomplete",
     SyncGroupPullRefused => "safix::sync_group_pull_refused",
     StoreDeclarationUnreadable => "safix::store_declaration_unreadable",
+    SecretServiceUnavailable => "safix::secret_service_unavailable",
+    SecretServiceUnreachable => "safix::secret_service_unreachable",
+    SecretServiceLocked => "safix::secret_service_locked",
+    SecretServiceAmbiguous => "safix::secret_service_ambiguous",
+    SecretServiceNotExact => "safix::secret_service_not_exact",
+    SecretServiceCommandFailed => "safix::secret_service_command_failed",
+    SecretServiceItemAbsent => "safix::secret_service_item_absent",
 }
 
 /// The namespace shared by every refusal code.
