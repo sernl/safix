@@ -132,7 +132,8 @@ pub(crate) struct Declaration {
     pub(crate) mode: Option<String>,
     pub(crate) owner: Option<String>,
     pub(crate) group: Option<String>,
-    pub(crate) needed_for_users: Option<bool>,
+    pub(crate) needed_for: Option<String>,
+    pub(crate) delivery: Option<String>,
     pub(crate) restart_units: Option<Vec<String>>,
     pub(crate) reload_units: Option<Vec<String>>,
 }
@@ -200,6 +201,12 @@ const NO_SCRIPT: &str = "a script generator is declared in nix only";
 
 /// The formats a ciphertext document may take.
 pub(crate) const FORMATS: [&str; 6] = ["yaml", "json", "dotenv", "ini", "binary", "age"];
+
+/// The phases an entry may be installed in, as `needed_for` names them.
+pub(crate) const PHASES: [&str; 4] = ["services", "users", "activation", "initrd"];
+
+/// The two ways an installed value reaches its path, as `delivery` names them.
+pub(crate) const DELIVERIES: [&str; 2] = ["link", "copy"];
 
 const CONVERSION_TYPES: [&str; 5] = [
     "pkcs12",
@@ -729,7 +736,23 @@ impl Reader<'_> {
             "mode" => declaration.mode = Some(self.string(item, at, key)?),
             "owner" => declaration.owner = Some(self.string(item, at, key)?),
             "group" => declaration.group = Some(self.string(item, at, key)?),
-            "needed_for_users" => declaration.needed_for_users = Some(self.flag(item, at, key)?),
+            "needed_for" => {
+                let phase = self.string(item, at, key)?;
+                if !PHASES.contains(&phase.as_str()) {
+                    return Err(self.invalid(
+                        at,
+                        "`needed_for` is not services, users, activation or initrd",
+                    ));
+                }
+                declaration.needed_for = Some(phase);
+            }
+            "delivery" => {
+                let delivery = self.string(item, at, key)?;
+                if !DELIVERIES.contains(&delivery.as_str()) {
+                    return Err(self.invalid(at, "`delivery` is not link or copy"));
+                }
+                declaration.delivery = Some(delivery);
+            }
             "restart_units" => declaration.restart_units = Some(self.strings(item, at, key)?),
             "reload_units" => declaration.reload_units = Some(self.strings(item, at, key)?),
             _ => return Ok(false),

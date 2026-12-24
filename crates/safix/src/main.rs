@@ -2040,7 +2040,8 @@ mod tests {
             audience_record: None,
             logical_audience: None,
             rotation: None,
-            needed_for_users: false,
+            needed_for: safix_core::install::Phase::Services,
+            delivery: safix_core::install::Delivery::Link,
             restart_units: Vec::new(),
             reload_units: Vec::new(),
         };

@@ -57,6 +57,13 @@
     # example loads its modules with import-tree, and evaluating that example
     # as written needs the library it names.
     import-tree.url = "github:vic/import-tree";
+
+    # A check dependency only, and no output references it. The Finix module
+    # is held by booting a Finix virtual machine with finix's own test driver,
+    # which this input supplies; finix's modules are evaluated against this
+    # flake's nixpkgs, as its test library takes them.
+    finix.url = "github:finix-community/finix";
+    finix.flake = false;
   };
 
   outputs =
@@ -109,6 +116,13 @@
       nixosModule = {
         imports = [
           ./modules/consume/nixos.nix
+          installerPackageDefaults
+        ];
+      };
+
+      finixModule = {
+        imports = [
+          ./modules/consume/finix.nix
           installerPackageDefaults
         ];
       };
@@ -220,6 +234,13 @@
         darwinModules = {
           safix = darwinModule;
           default = darwinModule;
+        };
+
+        # The system scope on Finix, which installs through activation steps
+        # alone; see `modules/consume/finix.nix`.
+        finixModules = {
+          safix = finixModule;
+          default = finixModule;
         };
       };
     };

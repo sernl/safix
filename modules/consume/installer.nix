@@ -13,9 +13,15 @@ let
   };
   cfg = config.safix;
   entries = builtins.attrValues cfg.secrets;
-  earlyEntries = lib.filter (e: e.neededForUsers) entries;
-  normalEntries = lib.filter (e: !e.neededForUsers) entries;
+  inPhase = phase: lib.filter (e: e.neededFor == phase) entries;
+  earlyEntries = inPhase "users";
+  normalEntries = inPhase "services";
+  activationEntries = inPhase "activation";
+  initrdEntries = inPhase "initrd";
   hasEarly = earlyEntries != [ ];
+  hasActivation = activationEntries != [ ];
+  hasInitrd = initrdEntries != [ ];
+  generateKey = cfg.identity.generateKey;
   identitySshKeyPaths =
     if cfg.identity.sshKeyPaths != [ ] then cfg.identity.sshKeyPaths else cfg.identity.derivedHostKeys;
   manifest = common.makeManifest {
@@ -25,34 +31,144 @@ let
     templates = common.templateManifests cfg;
     sshKeyPaths = identitySshKeyPaths;
   };
-  usersManifest = common.makeManifest {
-    inherit cfg pkgs;
-    name = "safix-users-manifest.json";
-    entries = earlyEntries;
-    templates = [ ];
-    sshKeyPaths = identitySshKeyPaths;
-    early = true;
-  };
+  phaseManifest =
+    phase: phaseEntries:
+    common.makeManifest {
+      inherit cfg pkgs phase;
+      name = "safix-${phase}-manifest.json";
+      entries = phaseEntries;
+      templates = [ ];
+      sshKeyPaths = identitySshKeyPaths;
+    };
+  usersManifest = phaseManifest "users" earlyEntries;
+  activationManifest = phaseManifest "activation" activationEntries;
   environment = common.toolEnvironment { inherit cfg pkgs; };
   makeScript =
-    early:
-    pkgs.writeShellScript (if early then "safix-install-users-secrets" else "safix-install-secrets") ''
+    phase:
+    let
+      phaseEntries = inPhase phase;
+      selected =
+        {
+          services = manifest;
+          users = usersManifest;
+          activation = activationManifest;
+        }
+        .${phase};
+    in
+    pkgs.writeShellScript "safix-install-${lib.optionalString (phase != "services") "${phase}-"}secrets" ''
       set -euo pipefail
       ${common.exportEnvironment environment}
-      ${lib.optionalString ((if early then earlyEntries else normalEntries) != [ ]) (
+      ${lib.optionalString (phaseEntries != [ ]) (
         common.identityPreflight {
           inherit cfg;
           sshKeyPaths = identitySshKeyPaths;
         }
       )}
       ${common.boundedInstall { inherit cfg pkgs; }
-        "${cfg.installer.package}/bin/safix install ${lib.optionalString early "--ignore-passwd "}${
-          if early then usersManifest else manifest
-        }"
+        "${cfg.installer.package}/bin/safix install ${
+          lib.optionalString (phase != "services") "--ignore-passwd "
+        }${selected}"
       }
     '';
-  installerScript = makeScript false;
-  usersInstallerScript = makeScript true;
+  installerScript = makeScript "services";
+  usersInstallerScript = makeScript "users";
+  activationInstallerScript = makeScript "activation";
+
+  # A script of its own, so that a refusal inside it ends it and not the
+  # activation that calls it.
+  identityGenerator = pkgs.writeShellScript "safix-generate-identity" ''
+    set -euo pipefail
+    ${common.exportEnvironment environment}
+    ${common.keyGeneration { inherit cfg pkgs; }}
+  '';
+
+  # ── the initrd ──
+  # The binary alone, without the wrapper whose closure carries nix, git and
+  # gnupg into an initrd that needs none of them.
+  initrdPackage = pkgs.runCommand "safix-initrd" { } ''
+    mkdir -p "$out/bin"
+    if [ -e ${cfg.installer.package}/bin/.safix-wrapped ]; then
+      cp ${cfg.installer.package}/bin/.safix-wrapped "$out/bin/safix"
+    else
+      cp ${cfg.installer.package}/bin/safix "$out/bin/safix"
+    fi
+  '';
+  initrdIdentity = {
+    inherit (cfg.initrd.identity) keyFile;
+    sshKeyCommand = null;
+    gnupgHome = null;
+  };
+  initrdMount = "${cfg.installer.secretsMountPoint}${common.phaseSuffix.initrd}";
+  initrdLink = "${cfg.installer.symlinkPath}${common.phaseSuffix.initrd}";
+  initrdManifest = common.makeManifest {
+    inherit cfg pkgs;
+    phase = "initrd";
+    name = "safix-initrd-manifest.json";
+    entries = initrdEntries;
+    templates = [ ];
+    sshKeyPaths = [ ];
+    identity = initrdIdentity;
+  };
+  initrdScript = pkgs.writeShellScript "safix-install-initrd-secrets" ''
+    set -euo pipefail
+    ${common.exportEnvironment (
+      {
+        HOME = "/var/empty";
+        PATH = lib.makeBinPath (
+          cfg.installer.agePlugins
+          ++ [
+            pkgs.age
+            pkgs.sops
+            pkgs.coreutils
+          ]
+        );
+        SAFIX_SOPS = "${pkgs.sops}/bin/sops";
+        SAFIX_AGE = "${pkgs.age}/bin/age";
+      }
+      // cfg.installer.environment
+    )}
+    ${common.identityPreflight {
+      inherit cfg;
+      sshKeyPaths = [ ];
+      identity = initrdIdentity;
+      remedy = initrdOrderingRemedy;
+    }}
+    ${common.boundedInstall {
+      inherit cfg pkgs;
+    } "${initrdPackage}/bin/safix install --ignore-passwd ${initrdManifest}"}
+  '';
+  initrdOrderingRemedy = ''
+
+    The initrd identity is read at ${toString cfg.initrd.identity.keyFile}. Either the
+    bootloader installation embedded it through safix.initrd.identity.embedFrom,
+    or a unit placed it before this one, named in safix.initrd.afterUnits.
+  '';
+  # Run when the unit stops, which the switch to the root filesystem does:
+  # every value is deleted, then the store unmounted, so nothing of it is
+  # carried into the system's /run.
+  initrdRemoval = pkgs.writeShellScript "safix-remove-initrd-secrets" ''
+    ${pkgs.coreutils}/bin/rm -f ${lib.escapeShellArg initrdLink}
+    if [ -d ${lib.escapeShellArg initrdMount} ]; then
+      ${pkgs.findutils}/bin/find ${lib.escapeShellArg initrdMount} -mindepth 1 -delete
+      ${pkgs.util-linux}/bin/umount ${lib.escapeShellArg initrdMount} \
+        || ${pkgs.util-linux}/bin/umount -l ${lib.escapeShellArg initrdMount}
+      ${pkgs.coreutils}/bin/rmdir ${lib.escapeShellArg initrdMount}
+    fi
+  '';
+  # nixpkgs 26.11 removed the scripted initrd, and with it the option that
+  # chose between the two, which now throws when read; an older nixpkgs still
+  # has the choice.
+  systemdInitrd =
+    let
+      chosen = builtins.tryEval config.boot.initrd.systemd.enable;
+    in
+    !chosen.success || chosen.value;
+  initrdEmbedded =
+    cfg.initrd.identity.embedFrom != null
+    || (
+      cfg.initrd.identity.keyFile != null
+      && config.boot.initrd.secrets ? ${toString cfg.initrd.identity.keyFile}
+    );
   identityMounts =
     identitySshKeyPaths
     ++ lib.optional (cfg.identity.keyFile != null) (toString cfg.identity.keyFile)
@@ -120,12 +236,37 @@ in
     afterActivation = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       default = [ ];
-      description = "Additional legacy activation steps the normal installer waits for. Early identities must be available before user creation.";
+      description = "Additional legacy activation steps the normal installer waits for, and the activation-phase installer waits for whichever activation mechanism installs the rest. Early identities must be available before user creation.";
     };
     afterUnits = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       default = [ ];
       description = "Additional units the normal installer waits for. These are not added to the pre-user unit, to avoid a user-creation ordering cycle. The installer runs before sysinit.target, so each named unit must itself run before sysinit.target, which for a service means default dependencies off. Evaluation refuses a named service defined through systemd.services with default dependencies on; units defined elsewhere are not checked.";
+    };
+  };
+
+  options.safix.initrd = {
+    identity.keyFile = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      example = "/etc/safix/initrd-identity";
+      description = "The age identity the initrd installer decrypts with, by its path inside the initrd. Its recipient should be one that is granted only the values the initrd needs, because whoever reads the initrd reads this identity.";
+    };
+    identity.embedFrom = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      example = "/var/lib/safix/initrd-identity";
+      description = "A path on the host, outside the Nix store, whose file the bootloader installation copies into the initrd at identity.keyFile through boot.initrd.secrets. On most machines the initrd lies unencrypted on the boot partition, so this needs acceptUnencryptedIdentity.";
+    };
+    acceptUnencryptedIdentity = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = "Declare that the initrd identity may be embedded in an initrd that is not encrypted, which on most machines it is not: whoever can read the boot partition, or the disk while the machine is off, reads the identity and every value encrypted to it. Without it, evaluation refuses an embedded identity.";
+    };
+    afterUnits = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [ ];
+      description = "initrd units the initrd installer waits for, such as one that places the identity from a TPM or a device unlocked before it.";
     };
   };
 
@@ -144,6 +285,7 @@ in
         && cfg.identity.keyFile == null
         && cfg.identity.gnupgHome == null
         && cfg.identity.sshKeyPaths == [ ]
+        && cfg.identity.sshKeyCommand == null
         && (
           config.services.openssh.enable
           || (options.services.openssh ? generateHostKeys && config.services.openssh.generateHostKeys)
@@ -165,126 +307,223 @@ in
     description = "Derived host identity paths shared by the manifest, preflight and mount ordering.";
   };
 
-  config = lib.mkIf cfg.enable {
-    assertions =
-      map (message: {
-        assertion = false;
-        inherit message;
-      }) (common.deploymentErrors cfg)
-      ++ [
-        {
-          assertion = lib.all common.privatePath identitySshKeyPaths;
-          message = "safix: derived private identity paths must be absolute and outside the Nix store.";
-        }
-      ]
-      ++ map (unit: {
-        assertion = false;
-        message = "safix: safix.installer.afterUnits names ${unit}, which has default dependencies and so runs after sysinit.target; safix-install-secrets runs before sysinit.target, so the ordering is a cycle. Set DefaultDependencies=no on ${unit} or remove it from afterUnits.";
-      }) lateAfterUnits;
-
-    system.build.safix-manifest = manifest;
-    system.build.safix-users-manifest = usersManifest;
-    system.build.safix-installer = installerScript;
-
-    # The dependency belongs to users, not just to the normal installer:
-    # passwordFile consumers must see early secrets before user creation.
-    system.activationScripts.users = lib.mkIf (!cfg.installer.useSystemdActivation && hasEarly) {
-      deps = [ "safixInstallUsersSecrets" ];
-    };
-    system.activationScripts.safixInstallUsersSecrets =
-      lib.mkIf (!cfg.installer.useSystemdActivation && hasEarly)
-        (
-          lib.stringAfter [ "specialfs" ] ''
-            ${usersInstallerScript}
-          ''
-        );
-    system.activationScripts.safixInstallSecrets = lib.mkIf (!cfg.installer.useSystemdActivation) (
-      lib.stringAfter
-        (
-          [
-            "specialfs"
-            "users"
-            "groups"
-          ]
-          ++ lib.optional hasEarly "safixInstallUsersSecrets"
-          ++ cfg.installer.afterActivation
-        )
-        ''
-          [ -e /run/current-system ] || echo installing safix secrets...
-          ${installerScript}
-        ''
-      // lib.optionalAttrs (config.system ? dryActivationScript) {
-        supportsDryActivation = true;
-      }
-    );
-
-    systemd.services.safix-install-users-secrets =
-      lib.mkIf (cfg.installer.useSystemdActivation && hasEarly)
-        (
-          unitBase {
-            script = usersInstallerScript;
-            before = [
-              "systemd-sysusers.service"
-              "userborn.service"
-              "sysinit-reactivation.target"
-            ];
+  config = lib.mkMerge [
+    # Outside the enable gate: a host brought up with no secrets mints the
+    # identity it will be enrolled with.
+    (lib.mkIf generateKey {
+      system.activationScripts.safixGenerateIdentity = lib.stringAfter [ "specialfs" ] ''
+        ${identityGenerator}
+      '';
+    })
+    (lib.mkIf cfg.enable {
+      assertions =
+        map (message: {
+          assertion = false;
+          inherit message;
+        }) (common.deploymentErrors cfg)
+        ++ [
+          {
+            assertion = lib.all common.privatePath identitySshKeyPaths;
+            message = "safix: derived private identity paths must be absolute and outside the Nix store.";
           }
-          // {
-            description = "Install root-only safix secrets before user creation";
-            wantedBy = [
-              "sysinit.target"
-              "sysinit-reactivation.target"
-            ];
-            requiredBy = [
-              "systemd-sysusers.service"
-              "userborn.service"
-              "sysinit-reactivation.target"
-            ];
-            # No local-fs.target edge and no shutdown edges. This unit is
-            # ordered after its key mount, and userborn, systemd-tmpfiles-setup-dev
-            # and local-fs-pre.target lie between it and that mount, so both close
-            # a cycle: local-fs.target at boot, and a stop job at shutdown.
+          {
+            assertion = !hasInitrd || systemdInitrd;
+            message = "safix: ${toString (builtins.length initrdEntries)} secrets are installed in the initrd phase, which needs a systemd initrd. Set boot.initrd.systemd.enable.";
           }
-        );
-    # userborn restarts on a switch only when its own unit changes, and its
-    # configuration names a hashedPasswordFile by path, so a new early value
-    # would be read at the next boot. The users manifest changes with each
-    # early entry's ciphertext, which it references by store path.
-    systemd.services.userborn =
-      lib.mkIf
-        (
-          cfg.installer.useSystemdActivation
-          && hasEarly
-          && options.services ? userborn
-          && config.services.userborn.enable
-          && !(config.services.userborn.static or false)
-        )
-        {
-          restartTriggers = [ usersManifest ];
-        };
-    systemd.services.safix-install-secrets = lib.mkIf cfg.installer.useSystemdActivation (
-      unitBase {
-        script = installerScript;
-        before = [
-          "shutdown.target"
-          "sysinit-reactivation.target"
-        ];
-      }
-      // {
-        # With default dependencies off nothing else stops this unit at shutdown.
-        conflicts = [ "shutdown.target" ];
-        description = "Install safix secrets and render public templates";
-        wantedBy = [ "sysinit.target" ];
-        requiredBy = [ "sysinit-reactivation.target" ];
-        requires = lib.optional hasEarly "safix-install-users-secrets.service";
-        after = [
-          "local-fs.target"
-          "systemd-sysusers.service"
-          "userborn.service"
+          {
+            assertion = !hasInitrd || cfg.initrd.identity.keyFile != null;
+            message = "safix: secrets are installed in the initrd phase but safix.initrd.identity.keyFile names no identity inside the initrd to decrypt them with.";
+          }
+          {
+            assertion = cfg.initrd.identity.embedFrom == null || cfg.initrd.identity.keyFile != null;
+            message = "safix: safix.initrd.identity.embedFrom is set, but safix.initrd.identity.keyFile names no path inside the initrd to embed it at.";
+          }
+          {
+            assertion = lib.all common.privatePath (
+              lib.filter (p: p != null) [
+                cfg.initrd.identity.keyFile
+                cfg.initrd.identity.embedFrom
+              ]
+            );
+            message = "safix: the initrd identity's paths must be absolute and must never be in the Nix store.";
+          }
+          {
+            assertion =
+              cfg.initrd.identity.keyFile == null
+              || !(config.boot.initrd.systemd.contents or { } ? ${toString cfg.initrd.identity.keyFile});
+            message = "safix: boot.initrd.systemd.contents places a file at the initrd identity's path, ${toString cfg.initrd.identity.keyFile}, and everything there is built from the Nix store, where every user can read it. Embed the identity with safix.initrd.identity.embedFrom instead.";
+          }
+          {
+            assertion = !initrdEmbedded || cfg.initrd.acceptUnencryptedIdentity;
+            message = "safix: the initrd identity ${toString cfg.initrd.identity.keyFile} is embedded in the initrd, which on most machines lies unencrypted on the boot partition: whoever can read it reads the identity and every value encrypted to it. Grant that identity only what the initrd needs, then set safix.initrd.acceptUnencryptedIdentity to declare that you accept the exposure.";
+          }
         ]
-        ++ lib.optional hasEarly "safix-install-users-secrets.service"
-        ++ cfg.installer.afterUnits;
-      }
-    );
-  };
+        ++ map (e: {
+          assertion = false;
+          message = "safix: '${e.name}' is installed in the initrd phase and delivered as a copy to ${e.path}, outside the initrd store. Only the store is removed before the initrd hands over to the root filesystem, so a copy there would outlive it. Leave its path at the default.";
+        }) (lib.filter (e: e.delivery == "copy" && !(lib.hasPrefix "${initrdMount}/" e.path)) initrdEntries)
+        ++ map (unit: {
+          assertion = false;
+          message = "safix: safix.installer.afterUnits names ${unit}, which has default dependencies and so runs after sysinit.target; safix-install-secrets runs before sysinit.target, so the ordering is a cycle. Set DefaultDependencies=no on ${unit} or remove it from afterUnits.";
+        }) lateAfterUnits;
+
+      system.build.safix-manifest = manifest;
+      system.build.safix-users-manifest = usersManifest;
+      system.build.safix-activation-manifest = activationManifest;
+      system.build.safix-initrd-manifest = initrdManifest;
+      system.build.safix-installer = installerScript;
+
+      # Installed by an activation step under either mechanism, because only an
+      # activation step is ordered before other activation steps: another step
+      # that reads one of these values names this one among its deps.
+      system.activationScripts.safixInstallActivationSecrets = lib.mkIf hasActivation (
+        lib.stringAfter
+          (
+            [ "specialfs" ] ++ lib.optional generateKey "safixGenerateIdentity" ++ cfg.installer.afterActivation
+          )
+          ''
+            ${activationInstallerScript}
+          ''
+        // lib.optionalAttrs (config.system ? dryActivationScript) {
+          supportsDryActivation = true;
+        }
+      );
+
+      boot.initrd = lib.mkIf hasInitrd {
+        secrets = lib.mkIf (cfg.initrd.identity.embedFrom != null) {
+          ${toString cfg.initrd.identity.keyFile} = cfg.initrd.identity.embedFrom;
+        };
+        systemd = {
+          storePaths = [
+            initrdScript
+            initrdRemoval
+          ];
+          # Before sysinit.target, so before anything in the initrd that opens
+          # a device or mounts a filesystem with one of these values; stopped,
+          # and so removed, before the switch to the root filesystem starts.
+          services.safix-install-initrd-secrets = {
+            description = "Install safix secrets for the initrd";
+            wantedBy = [ "sysinit.target" ];
+            before = [
+              "sysinit.target"
+              "cryptsetup-pre.target"
+              "local-fs-pre.target"
+              "initrd-switch-root.target"
+            ];
+            after = cfg.initrd.afterUnits;
+            conflicts = [ "initrd-switch-root.target" ];
+            unitConfig.DefaultDependencies = false;
+            serviceConfig = {
+              Type = "oneshot";
+              RemainAfterExit = true;
+              ExecStart = "${initrdScript}";
+              ExecStop = "${initrdRemoval}";
+            };
+          };
+        };
+      };
+
+      # The dependency belongs to users, not just to the normal installer:
+      # passwordFile consumers must see early secrets before user creation.
+      system.activationScripts.users = lib.mkIf (!cfg.installer.useSystemdActivation && hasEarly) {
+        deps = [ "safixInstallUsersSecrets" ];
+      };
+      system.activationScripts.safixInstallUsersSecrets =
+        lib.mkIf (!cfg.installer.useSystemdActivation && hasEarly)
+          (
+            lib.stringAfter ([ "specialfs" ] ++ lib.optional generateKey "safixGenerateIdentity") ''
+              ${usersInstallerScript}
+            ''
+          );
+      system.activationScripts.safixInstallSecrets = lib.mkIf (!cfg.installer.useSystemdActivation) (
+        lib.stringAfter
+          (
+            [
+              "specialfs"
+              "users"
+              "groups"
+            ]
+            ++ lib.optional hasEarly "safixInstallUsersSecrets"
+            ++ lib.optional generateKey "safixGenerateIdentity"
+            ++ cfg.installer.afterActivation
+          )
+          ''
+            [ -e /run/current-system ] || echo installing safix secrets...
+            ${installerScript}
+          ''
+        // lib.optionalAttrs (config.system ? dryActivationScript) {
+          supportsDryActivation = true;
+        }
+      );
+
+      systemd.services.safix-install-users-secrets =
+        lib.mkIf (cfg.installer.useSystemdActivation && hasEarly)
+          (
+            unitBase {
+              script = usersInstallerScript;
+              before = [
+                "systemd-sysusers.service"
+                "userborn.service"
+                "sysinit-reactivation.target"
+              ];
+            }
+            // {
+              description = "Install root-only safix secrets before user creation";
+              wantedBy = [
+                "sysinit.target"
+                "sysinit-reactivation.target"
+              ];
+              requiredBy = [
+                "systemd-sysusers.service"
+                "userborn.service"
+                "sysinit-reactivation.target"
+              ];
+              # No local-fs.target edge and no shutdown edges. This unit is
+              # ordered after its key mount, and userborn, systemd-tmpfiles-setup-dev
+              # and local-fs-pre.target lie between it and that mount, so both close
+              # a cycle: local-fs.target at boot, and a stop job at shutdown.
+            }
+          );
+      # userborn restarts on a switch only when its own unit changes, and its
+      # configuration names a hashedPasswordFile by path, so a new early value
+      # would be read at the next boot. The users manifest changes with each
+      # early entry's ciphertext, which it references by store path.
+      systemd.services.userborn =
+        lib.mkIf
+          (
+            cfg.installer.useSystemdActivation
+            && hasEarly
+            && options.services ? userborn
+            && config.services.userborn.enable
+            && !(config.services.userborn.static or false)
+          )
+          {
+            restartTriggers = [ usersManifest ];
+          };
+      systemd.services.safix-install-secrets = lib.mkIf cfg.installer.useSystemdActivation (
+        unitBase {
+          script = installerScript;
+          before = [
+            "shutdown.target"
+            "sysinit-reactivation.target"
+          ];
+        }
+        // {
+          # With default dependencies off nothing else stops this unit at shutdown.
+          conflicts = [ "shutdown.target" ];
+          description = "Install safix secrets and render public templates";
+          wantedBy = [ "sysinit.target" ];
+          requiredBy = [ "sysinit-reactivation.target" ];
+          requires = lib.optional hasEarly "safix-install-users-secrets.service";
+          after = [
+            "local-fs.target"
+            "systemd-sysusers.service"
+            "userborn.service"
+          ]
+          ++ lib.optional hasEarly "safix-install-users-secrets.service"
+          ++ cfg.installer.afterUnits;
+        }
+      );
+    })
+  ];
 }
