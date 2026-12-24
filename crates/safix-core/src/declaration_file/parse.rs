@@ -198,8 +198,7 @@ const NO_CONVERSION: &str = "safix does not convert between key formats; store t
     consumer reads";
 const NO_PATH: &str = "where a value lands is a host's choice, declared in nix";
 const NO_SCRIPT: &str = "a script generator is declared in nix only";
-const NEEDED_FOR_USERS: &str =
-    "0.7.0 replaced it with needed_for = \"users\"; needed_for_users = false is the default and is removed";
+const NEEDED_FOR_USERS: &str = "0.7.0 replaced it with needed_for = \"users\"; needed_for_users = false is the default and is removed";
 
 /// The formats a ciphertext document may take.
 pub(crate) const FORMATS: [&str; 6] = ["yaml", "json", "dotenv", "ini", "binary", "age"];

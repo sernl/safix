@@ -527,19 +527,7 @@ pub fn run(manifest_path: &Path, options: &Options, progress: &dyn Progress) -> 
     let placed = CopyRecord::read(&mount_point)?;
     refuse_copy_destinations(&manifest, entries(), &mount_point, &placed)?;
     let identity = assemble_identity(&manifest, &mount_point, progress)?;
-    let documents = decrypt_documents(&manifest, Some(&identity))?;
-    let mut values = BTreeMap::new();
-    for entry in &manifest.secrets {
-        let document = documents
-            .get(&(entry.sops_file.clone(), entry.format, entry.key.is_empty()))
-            .ok_or_else(|| missing_key(entry))?;
-        values.insert(entry.name.as_str(), extract_key(document, entry)?);
-    }
-    drop(documents);
-    for (entry, content) in &templates {
-        let value = render_template(content, &values)?;
-        values.insert(entry.name.as_str(), value);
-    }
+    let values = decrypt_values(&manifest, &templates, &identity)?;
 
     let generation = next_generation(&symlink_path)?;
     let directory = mount_point.join(generation.to_string());
@@ -581,16 +569,7 @@ pub fn run(manifest_path: &Path, options: &Options, progress: &dyn Progress) -> 
         return Ok(());
     }
     let (restart, reload) = units_of(&changed, symlink_path.exists());
-    let copies: BTreeSet<String> = entries()
-        .filter(|entry| entry.delivery == Delivery::Copy)
-        .map(|entry| entry.path.clone())
-        .collect();
-    prepare_copy_directories(
-        &mount_point,
-        entries(),
-        (!manifest.user_mode).then_some(keys_gid),
-    )?;
-    placed.write(&placed.paths.union(&copies).cloned().collect())?;
+    let copies = record_copies(&manifest, entries(), &mount_point, keys_gid, &placed)?;
     publish_generation(
         &directory,
         &symlink_path,
@@ -609,6 +588,52 @@ pub fn run(manifest_path: &Path, options: &Options, progress: &dyn Progress) -> 
     let retired = retire_copies(&placed, &copies, &destinations);
     propagate(&restart, &reload, manifest.user_mode)?;
     retired
+}
+
+/// Every entry's value and every rendered template, by name.
+fn decrypt_values<'a>(
+    manifest: &'a Manifest,
+    templates: &'a [(ManifestSecret, String)],
+    identity: &Path,
+) -> Result<BTreeMap<&'a str, Secret>> {
+    let documents = decrypt_documents(manifest, Some(identity))?;
+    let mut values = BTreeMap::new();
+    for entry in &manifest.secrets {
+        let document = documents
+            .get(&(entry.sops_file.clone(), entry.format, entry.key.is_empty()))
+            .ok_or_else(|| missing_key(entry))?;
+        values.insert(entry.name.as_str(), extract_key(document, entry)?);
+    }
+    drop(documents);
+    for (entry, content) in templates {
+        let value = render_template(content, &values)?;
+        values.insert(entry.name.as_str(), value);
+    }
+    Ok(values)
+}
+
+/// The paths this installation copies to, with their directories made and
+/// the record widened to hold them before any is written, so a run stopped
+/// part way leaves no copy the record does not name.
+fn record_copies<'a>(
+    manifest: &Manifest,
+    entries: impl Iterator<Item = &'a ManifestSecret> + Clone,
+    mount_point: &Path,
+    keys_gid: u32,
+    placed: &CopyRecord,
+) -> Result<BTreeSet<String>> {
+    let copies: BTreeSet<String> = entries
+        .clone()
+        .filter(|entry| entry.delivery == Delivery::Copy)
+        .map(|entry| entry.path.clone())
+        .collect();
+    prepare_copy_directories(
+        mount_point,
+        entries,
+        (!manifest.user_mode).then_some(keys_gid),
+    )?;
+    placed.write(&placed.paths.union(&copies).cloned().collect())?;
+    Ok(copies)
 }
 
 fn publish_generation<'a>(
@@ -1524,7 +1549,7 @@ fn convert_commanded_ssh_key(converter: &Path, command: &[String]) -> Result<Sec
         })?;
     }
     drop(key);
-    let converted = {
+    let age_identity = {
         let mut stdout = converting
             .stdout
             .take()
@@ -1537,14 +1562,14 @@ fn convert_commanded_ssh_key(converter: &Path, command: &[String]) -> Result<Sec
             converter.display()
         ))
     })?;
-    if !status.success() || converted.is_empty() {
+    if !status.success() || age_identity.is_empty() {
         return Err(failed(format!(
             "what it printed did not convert to an age identity ({} exited {})",
             converter.display(),
             status.code().unwrap_or(1)
         )));
     }
-    Ok(converted)
+    Ok(age_identity)
 }
 
 /// One conversion, through a named binary.
@@ -3959,8 +3984,13 @@ mod tests {
             set(&mut json, "/secrets/0/delivery", serde_json::json!("copy"));
             set(&mut json, "/secrets/0/path", serde_json::json!(path));
             let manifest: Manifest = serde_json::from_value(json).expect("it parses");
-            validate_layout(&manifest, manifest.secrets.iter())
-                .unwrap_or_else(|refusal| panic!("{path}: {refusal}"));
+            assert_eq!(
+                validate_layout(&manifest, manifest.secrets.iter())
+                    .err()
+                    .map(|refusal| refusal.to_string()),
+                None,
+                "{path}"
+            );
         }
     }
 
@@ -4064,9 +4094,12 @@ mod tests {
             (vec!["/nonexistent/key-command"], "could not be run"),
         ] {
             let command: Vec<String> = command.into_iter().map(str::to_owned).collect();
-            let Err(refusal) = convert_commanded_ssh_key(converter, &command) else {
-                panic!("{command:?}: the command's failure is refused");
-            };
+            let result = convert_commanded_ssh_key(converter, &command);
+            assert!(
+                result.is_err(),
+                "{command:?}: the command's failure is refused"
+            );
+            let Err(refusal) = result else { return };
             assert_eq!(
                 refusal.code().as_str(),
                 "safix::install_ssh_key_command_failed"

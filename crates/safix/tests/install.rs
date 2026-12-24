@@ -1183,7 +1183,8 @@ fn a_copy_on_a_disk_filesystem_is_refused_before_decrypting() {
     let store = Store::new("copy-disk");
     let target = "/nix/store/safix-test-no-such-directory/token";
     let mut manifest = store.manifest();
-    manifest["secrets"][1] = copied(store.entry("team-token", "services/nginx/token", target, "0440"));
+    manifest["secrets"][1] =
+        copied(store.entry("team-token", "services/nginx/token", target, "0440"));
     let path = store.write("copy-disk", &manifest);
     store
         .install(&["install", path.to_str().unwrap()])
