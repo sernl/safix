@@ -6,7 +6,8 @@
   Verify `cargo test -j 2 -p safix --locked --test keygen --test onboarding`.
   Done: 5 and 1 passed; the onboarding run mints `AGE-SECRET-KEY-PQ-1…` and imports and runs over it.
 - [x] 1.2 Mint the kind `safix.identity.generateKeyKind` names at home-manager activation, hybrid by default.
-  Recorded, not observed: the activation script was not evaluated or run; `safix-installer-overrides` now declares `generateKeyKind = "classic"` to keep holding the by-name request, and no check yet covers the hybrid default at activation.
+  Verify `nix build .#checks.x86_64-linux.safix-installer-generate-key-kind .#checks.x86_64-linux.safix-installer-overrides`.
+  Done: both built. The structural check reads the evaluated install script and finds `-pq=true` and a required `hybrid` recipient at the option's default, `-pq=false` and `classic` at "classic"; the overrides check runs the activation of a second profile left at the default and finds an `AGE-SECRET-KEY-PQ-1` identity minted, beside the classic profile's existing assertions.
 
 ## 2. Evidence over every path
 
@@ -22,4 +23,5 @@
 ## 4. The raw age cost
 
 - [x] 4.1 Refuse a raw age audience mixing hybrid and classic recipients as `safix::raw_age_recipients_mixed` before `fix` writes anything and at every write, naming both remedies; `adduser` only declares, and the refusal comes at the `fix` it tells the operator to run.
-  Recorded, not observed: `fix_refuses_a_raw_age_audience_mixing_hybrid_and_classic_before_writing` in `identity_offer.rs` was written and clippy-clean but not yet run when this change was written.
+  Verify `cargo test -j 3 -p safix --locked --test identity_offer -- fix_refuses_a_raw_age`.
+  Done: `fix --yes` refused with the code and both remedies, and left the raw age file, `.sops.yaml` and `HEAD` as they were. The remedies are read from the plain reporter, since the graphical one wraps `safix keygen --kind age --classic` across two lines.

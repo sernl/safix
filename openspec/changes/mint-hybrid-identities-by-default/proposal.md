@@ -17,6 +17,6 @@ safix 0.6.1 minted classic X25519 identities unless asked for `--hybrid`, so eve
 ## Impact
 
 - `crates/safix-core/src/keygen.rs`, `init.rs`, `identity.rs`; `crates/safix/src/main.rs`, `onboarding.rs`, `grammar.rs`, `usage.rs`.
-- `modules/consume/home.nix`; `modules/flake/checks/integration.nix`, `modules/flake/rust.nix`.
+- `modules/consume/home.nix`; `modules/flake/checks/integration.nix`, `installer.nix`, `gate-guard.nix`, `modules/flake/rust.nix`.
 - `docs/concepts/custody.md`, `docs/reference/cli/people-and-identities.md`, `docs/reference/environment.md`.
 - `crates/safix/tests/keygen.rs`, `onboarding.rs`, `harness/mod.rs`.
