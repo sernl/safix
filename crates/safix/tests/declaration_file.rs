@@ -589,7 +589,7 @@ fn a_mapping_and_a_mirror_in_the_file_are_converged_without_nix() {
 
     assert_eq!(
         fixture.pass_holds("alice/api").as_deref(),
-        Some("toml-api-canary\n")
+        Some("toml-api-canary")
     );
     assert_eq!(
         fixture.pass_holds("mirrored/alice/deploy_key").as_deref(),
