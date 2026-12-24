@@ -9,6 +9,7 @@ What every subcommand shares is in [Command reference](../cli.md); declaring a g
 
 ```text
 safix generate [--regenerate] [--yes] [--allow-disk-staging] [<user>] [<name>]
+safix generate --tag <tag>... [--regenerate] [--yes] [--allow-disk-staging] [<user>]
 ```
 
 Runs the person's generators, in the dependency order the declarations compute, for every declared value that has none yet.
@@ -16,16 +17,20 @@ Runs the person's generators, in the dependency order the declarations compute, 
 With no `<name>`, every generator with something to mint runs.
 Naming a value runs the one generator that writes it; naming either output of a multi-output generator runs that generator, and both outputs land in one commit.
 A single argument naming a declared person selects that person.
+`--tag <tag>` runs every generator of the person carrying the tag, in the same order; given more than once it selects those carrying any of them.
+A tag none of the person's generators carries is refused with `safix::unknown_tag`, and a tag with a `<name>` is a usage error.
 
 `--regenerate` re-runs over values that already exist.
 Over a named generator it also re-runs, transitively, every generator that reads what it writes, because a value derived from a replaced value is otherwise left behind.
 The set is listed and confirmed before anything runs, because each re-run commits as it goes and declining afterwards takes nothing back out of history; `--yes` answers in advance.
+With `--tag`, the set is every tagged generator and everything derived from one, confirmed once.
+A generator of another person that reads a replaced value, through a grant or as `<owner>/<name>`, is listed after the run with `safix generate --regenerate <person> <entry>` and is not run, because its writes are its owner's.
 
-A typed generator mints in the `safix` process or through the tool its type names (`age-keygen`, `ssh-keygen`, `gpg`), except `command` and `x509_identity`.
+A typed generator mints in the `safix` process or through the tool its type names (`age-keygen`, `ssh-keygen`, `gpg`, `openssl`), except `command` and `x509_identity`.
 A script generator, a validation, and a `command` or `x509_identity` generator run inside a sandbox: bubblewrap on Linux and `sandbox-exec` on macOS, with the staging directory the only writable path, the nix store read-only, and no network unless the generator declares `network = true`.
 There is no option that runs one outside the sandbox.
 
-A sandboxed script writes each declared output to `$out/<name>`, reads answered prompts at `$prompts/<name>` and a declared dependency's plaintext at `$in/<generator>/<name>`, and has `runtimeInputs` alone on its `PATH`.
+A sandboxed script writes each declared output to `$out/<name>`, reads answered prompts at `$prompts/<name>`, a declared dependency's plaintext at `$in/<generator>/<name>` and another person's public output at `$in/<owner>/<generator>/<name>`, and has `runtimeInputs` alone on its `PATH`.
 Every declared output must exist when the script exits; otherwise nothing is written.
 Bytes are stored exactly as written.
 
@@ -39,6 +44,7 @@ Where no memory-backed filesystem exists the run refuses, and `--allow-disk-stag
 --regenerate          re-run over values that already exist, and their dependents
 --yes                 answer the cascade confirmation in advance
 --allow-disk-staging  accept a disk-backed staging filesystem
+--tag <tag>           run the generators carrying the tag; repeatable
 ```
 
 ### What it writes
@@ -56,7 +62,8 @@ Each existing SOPS file a generator writes into gets a new data key with its fir
 
 | Code | When |
 | --- | --- |
-| `safix::no_generator` | The named entry has no generator |
+| `safix::no_generator` | The named entry has no generator, including an entry another person granted, whose generator is theirs |
+| `safix::unknown_tag` | `--tag` named a tag none of the person's generators carries |
 | `safix::generator_cycle` | The run order holds a cycle |
 | `safix::dependency_has_no_value` | A declared dependency holds no value yet |
 | `safix::cascade_declined` | The cascade confirmation was declined |

@@ -79,6 +79,8 @@ Three findings have `fails` false: `safix::check::recipient_roster_tag_matched`,
 
 `safix::check::storage_root_unwalkable` names a storage root that was not searched because `at`, one of its components, is a symbolic link or a `.git` directory; `root` and `at` are relative to the vault root when `inVault` is true.
 
+`safix::check::generated_orphan` names one generated file no placement names, as `file`, relative to the vault root when `inVault` is true.
+
 ## What `present` means
 
 The `entries` of a `check/1` document, like the lines `check --explain` prints, say whether each entry's value is `present` or `valueless`.
