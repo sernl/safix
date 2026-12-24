@@ -47,23 +47,16 @@
 
 use std::collections::{BTreeSet, HashSet};
 
-use crate::bitwarden::{self, Bitwarden as BitwardenClient};
 use crate::bridge::{self, Addressing, Target};
 use crate::clan::{Clan, Reading};
-use crate::endpoint::{self, Endpoint as _, ResolvedFields};
-use crate::enroll;
+use crate::converge::{self, Compared};
 use crate::enroll::custody::DatabasePassword;
 use crate::error::{Error, Result};
 use crate::model::{
-    BitwardenMapping, BitwardenMode, ClanPlacement, Direction, Mapping, Mode, OnePasswordMapping,
-    OnePasswordMode, PassMapping, PassMode, SyncMapping,
+    BitwardenMode, ClanPlacement, Direction, Mapping, Mode, OnePasswordMode, PassMode,
 };
-use crate::onepassword::{self, OnePassword as OnePasswordService};
-use crate::pass::{self, Store as PassStore};
 use crate::progress::Silent;
-use crate::secret::Secret;
-use crate::store::Database;
-use crate::sync;
+use crate::sync::{self, Opened, Selection};
 use crate::workspace::Workspace;
 
 /// The side of a mapping that holds a value the other side does not.
@@ -455,6 +448,63 @@ pub struct Report {
     /// Present when the run compared the 1password target: bare, or
     /// `1password` named.
     pub onepassword: Option<OnePasswordReport>,
+    /// Every safix entry more than one compared store mapping names, one row
+    /// each, in entry order.
+    ///
+    /// A view of the findings above across stores rather than a finding of its
+    /// own: it never moves the exit status, which the per-target findings
+    /// already decide.
+    pub linked: Vec<Linked>,
+}
+
+/// What one store holds for an entry, against safix.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Holds {
+    /// The same value safix holds, with the declared fields matching; or
+    /// neither side holding one.
+    Agrees,
+    /// The same value, and a declared field that differs.
+    FieldsDiffer,
+    /// A different value, or a value where safix holds none.
+    Differs,
+    /// Nothing, where safix holds a value.
+    Nothing,
+    /// The store or safix's side could not be read.
+    Unreadable,
+}
+
+impl Holds {
+    /// The word a report prints for this cell.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Agrees => "agrees",
+            Self::FieldsDiffer => "fields differ",
+            Self::Differs => "differs",
+            Self::Nothing => "holds nothing",
+            Self::Unreadable => "unreadable",
+        }
+    }
+}
+
+/// One store mapping's cell in a [`Linked`] row.
+pub struct Cell {
+    /// The store target's word.
+    pub target: &'static str,
+    /// The mapping's declared name.
+    pub mapping: String,
+    /// The store side, as the target addresses it.
+    pub address: String,
+    /// What the store holds, against safix.
+    pub holds: Holds,
+}
+
+/// One safix entry mapped to more than one store, and what each holds.
+pub struct Linked {
+    /// The safix entry, as `<user>.<name>`.
+    pub safix: String,
+    /// One cell per mapping, in the order the targets were compared.
+    pub cells: Vec<Cell>,
 }
 
 impl Report {
@@ -515,337 +565,15 @@ pub fn run(
     } else {
         None
     };
-    let keepassxc = if matches!(target, None | Some(Target::Keepassxc)) {
-        Some(run_keepassxc(workspace, password, only)?)
-    } else {
-        None
-    };
-    let pass = if matches!(target, None | Some(Target::Pass)) {
-        Some(run_pass(workspace, only)?)
-    } else {
-        None
-    };
-    let bitwarden = if matches!(target, None | Some(Target::Bitwarden)) {
-        Some(run_bitwarden(workspace, password, only)?)
-    } else {
-        None
-    };
-    let onepassword = if matches!(target, None | Some(Target::OnePassword)) {
-        Some(run_onepassword(workspace, only)?)
-    } else {
-        None
-    };
+    let stores = run_stores(workspace, password, target, only)?;
     Ok(Report {
         clan,
-        keepassxc,
-        pass,
-        bitwarden,
-        onepassword,
+        keepassxc: stores.keepassxc,
+        pass: stores.pass,
+        bitwarden: stores.bitwarden,
+        onepassword: stores.onepassword,
+        linked: stores.linked,
     })
-}
-
-/// The pass target's own comparison.
-///
-/// The store check runs here too, and before the first mapping is compared,
-/// for the reason `sync`'s does: a comparison that treated an absent store as
-/// an empty one would report every mapping as one-sided, and one that
-/// discovered it partway through would already have decrypted safix's side of
-/// every mapping it had reached. A consumer declaring no mapping of this
-/// target reaches the store not at all.
-///
-/// Nothing is written on either side, which is what makes
-/// [`crate::pass::Store::read_record`] and [`crate::pass::lingering`] the only
-/// two things this function asks of the store.
-fn run_pass(workspace: &Workspace, only: &[String]) -> Result<PassReport> {
-    let declared = workspace.pass()?;
-    let mappings = pass::selected(declared, only)?;
-    if mappings.is_empty() {
-        return Ok(PassReport {
-            store: declared.store.clone(),
-            compared: Vec::new(),
-            lingering: Vec::new(),
-        });
-    }
-
-    let mut store = PassStore::new(&declared.store, declared.mappings.len())?;
-    store.unlock()?;
-
-    let mut compared = Vec::with_capacity(mappings.len());
-    for mapping in &mappings {
-        let entry = declared.entry_of(mapping);
-        let outcome = compare_pass(workspace, &store, mapping, &entry);
-        compared.push(PassFinding {
-            mapping: mapping.id.clone(),
-            mode: mapping.mode,
-            safix: format!("{}.{}", mapping.safix.user, mapping.safix.name),
-            entry,
-            outcome,
-        });
-    }
-
-    Ok(PassReport {
-        store: store.root().display().to_string(),
-        lingering: pass::lingering(&store, declared),
-        compared,
-    })
-}
-
-/// One pass mapping's two sides, read and compared.
-///
-/// Judged on agreement alone rather than per mode, the way
-/// [`compare_keepassxc`] is and for its reason: `sync`'s own mode decides which
-/// side a divergence would resolve toward, and this reports that a divergence
-/// exists without pre-empting that decision.
-///
-/// One read rather than two, where the keepassxc comparison takes a second
-/// invocation for the fields: this store returns the whole record body on one
-/// pipe, so there is no second question to decide about.
-fn compare_pass(
-    workspace: &Workspace,
-    store: &PassStore,
-    mapping: &PassMapping,
-    entry: &str,
-) -> PassOutcome {
-    let declared = match endpoint::resolve_fields(
-        workspace,
-        "pass",
-        &mapping.safix.user,
-        &mapping.pass.fields,
-        &store.capabilities(),
-    ) {
-        Ok(declared) => declared,
-        Err(reason) => return PassOutcome::Unjudgeable(reason),
-    };
-    let reading = match store.read_record(entry) {
-        Ok(reading) => reading,
-        Err(reason) => return PassOutcome::Unjudgeable(reason),
-    };
-    let ours = match bridge::held_by_safix(
-        workspace,
-        &mapping.id,
-        &mapping.safix.user,
-        &mapping.safix.name,
-    ) {
-        Ok(held) => held,
-        Err(reason) => return PassOutcome::Unjudgeable(reason),
-    };
-
-    let (theirs, held) = match reading {
-        Some(record) => (record.value, record.fields),
-        None => (None, ResolvedFields::default()),
-    };
-    match judged(ours.as_ref(), theirs.as_ref(), &declared, &held) {
-        KeepassxcOutcome::Agreeing => PassOutcome::Agreeing,
-        KeepassxcOutcome::Diverged => PassOutcome::Diverged,
-        KeepassxcOutcome::FieldsDiverged(drifted) => PassOutcome::FieldsDiverged(drifted),
-        KeepassxcOutcome::Unjudgeable(reason) => PassOutcome::Unjudgeable(reason),
-    }
-}
-
-/// The bitwarden target's own comparison.
-///
-/// The unlock and the pre-read refresh happen here too, and before the first
-/// mapping is compared: a comparison against a client that could not refresh
-/// its local copy would report agreement that is not there, and one that
-/// discovered a locked client partway through would already have decrypted
-/// safix's side of every mapping it had reached. That is what keeps `audit`
-/// from reporting agreement about mappings it could not look at, and it is the
-/// same [`crate::bitwarden::Bitwarden::preflight`] a converging run performs
-/// rather than a second sequence resembling it.
-///
-/// Nothing is written on either side, which is what makes
-/// [`crate::bitwarden::Bitwarden::read`] and [`crate::bitwarden::lingering`]
-/// the only two things this function asks of the client after the preflight.
-fn run_bitwarden(
-    workspace: &Workspace,
-    password: &mut dyn DatabasePassword,
-    only: &[String],
-) -> Result<BitwardenReport> {
-    let declared = workspace.bitwarden()?;
-    let mappings = bitwarden::selected(declared, only)?;
-    if mappings.is_empty() {
-        return Ok(BitwardenReport {
-            server: declared.server.clone().unwrap_or_default(),
-            compared: Vec::new(),
-            lingering: Vec::new(),
-        });
-    }
-
-    let mut vault = BitwardenClient::new(declared);
-    if let Err(reason) = vault.preflight(password) {
-        vault.lock();
-        return Err(reason);
-    }
-
-    let mut compared = Vec::with_capacity(mappings.len());
-    for mapping in &mappings {
-        let address = declared.address_of(mapping);
-        let outcome = compare_bitwarden(workspace, &vault, mapping, &address);
-        compared.push(BitwardenFinding {
-            mapping: mapping.id.clone(),
-            mode: mapping.mode,
-            safix: format!("{}.{}", mapping.safix.user, mapping.safix.name),
-            address,
-            outcome,
-        });
-    }
-    let lingering = bitwarden::lingering(&vault, declared);
-    let server = vault.server();
-    vault.lock();
-
-    Ok(BitwardenReport {
-        server,
-        compared,
-        lingering,
-    })
-}
-
-/// One bitwarden mapping's two sides, read and compared.
-///
-/// Judged on agreement alone rather than per mode, the way
-/// [`compare_keepassxc`] is and for its reason: `sync`'s own mode decides which
-/// side a divergence would resolve toward, and this reports that a divergence
-/// exists without pre-empting that decision.
-fn compare_bitwarden(
-    workspace: &Workspace,
-    vault: &BitwardenClient,
-    mapping: &BitwardenMapping,
-    address: &str,
-) -> BitwardenOutcome {
-    let declared = match endpoint::resolve_fields(
-        workspace,
-        "bitwarden",
-        &mapping.safix.user,
-        &mapping.bitwarden.fields,
-        &bitwarden::CAPABILITIES,
-    ) {
-        Ok(declared) => declared,
-        Err(reason) => return BitwardenOutcome::Unjudgeable(reason),
-    };
-    let reading = match vault.read(address, &declared) {
-        Ok(reading) => reading,
-        Err(reason) => return BitwardenOutcome::Unjudgeable(reason),
-    };
-    let ours = match bridge::held_by_safix(
-        workspace,
-        &mapping.id,
-        &mapping.safix.user,
-        &mapping.safix.name,
-    ) {
-        Ok(held) => held,
-        Err(reason) => return BitwardenOutcome::Unjudgeable(reason),
-    };
-
-    let (theirs, held) = match reading {
-        Some(record) => (record.value, record.fields),
-        None => (None, ResolvedFields::default()),
-    };
-    // The same four-way judgement every other target's comparison is built
-    // from, mapped onto this target's own words — the shape
-    // `compare_onepassword` already uses, rather than a second precedence rule
-    // between a value and a field.
-    match judged(ours.as_ref(), theirs.as_ref(), &declared, &held) {
-        KeepassxcOutcome::Agreeing => BitwardenOutcome::Agreeing,
-        KeepassxcOutcome::Diverged => BitwardenOutcome::Diverged,
-        KeepassxcOutcome::FieldsDiverged(drifted) => BitwardenOutcome::FieldsDiverged(drifted),
-        KeepassxcOutcome::Unjudgeable(reason) => BitwardenOutcome::Unjudgeable(reason),
-    }
-}
-
-/// The 1password target's own comparison.
-///
-/// The session preflight runs here too, and before the first mapping is
-/// compared, for the reason `sync`'s does: a comparison that discovered a
-/// signed-out session partway through would already have decrypted safix's side
-/// of every mapping it had reached. A consumer declaring no mapping of this
-/// target reaches the service not at all.
-///
-/// Nothing is written on either side, which is what makes
-/// [`crate::onepassword::OnePassword::read_address`] the only method this
-/// function calls.
-fn run_onepassword(workspace: &Workspace, only: &[String]) -> Result<OnePasswordReport> {
-    let mirror = workspace.onepassword()?;
-    let mappings = onepassword::selected(mirror, only)?;
-    if mappings.is_empty() {
-        return Ok(OnePasswordReport {
-            account: mirror.account.clone(),
-            compared: Vec::new(),
-            lingering: Vec::new(),
-        });
-    }
-
-    // Silent rather than the run's own channel: `audit` writes a report and no
-    // commentary, so the preflight's own log line has nowhere to go.
-    let quiet = Silent;
-    let mut service = OnePasswordService::new(mirror, &quiet);
-    service.unlock()?;
-
-    let mut compared = Vec::with_capacity(mappings.len());
-    for mapping in &mappings {
-        let item = mirror.item_of(mapping);
-        let outcome = compare_onepassword(workspace, &service, mapping, &item);
-        compared.push(OnePasswordFinding {
-            mapping: mapping.id.clone(),
-            mode: mapping.mode,
-            safix: format!("{}.{}", mapping.safix.user, mapping.safix.name),
-            item,
-            outcome,
-        });
-    }
-
-    Ok(OnePasswordReport {
-        account: mirror.account.clone(),
-        lingering: onepassword::lingering(&service, mirror),
-        compared,
-    })
-}
-
-/// One 1password mapping's two sides, read and compared.
-///
-/// Judged on agreement alone rather than per mode, the way
-/// [`compare_keepassxc`] is and for its reason: `sync`'s own mode decides which
-/// side a divergence would resolve toward, and this reports that a divergence
-/// exists without pre-empting that decision.
-fn compare_onepassword(
-    workspace: &Workspace,
-    service: &OnePasswordService<'_>,
-    mapping: &OnePasswordMapping,
-    item: &str,
-) -> OnePasswordOutcome {
-    let declared = match endpoint::resolve_fields(
-        workspace,
-        "1password",
-        &mapping.safix.user,
-        &mapping.onepassword.fields,
-        &onepassword::CAPABILITIES,
-    ) {
-        Ok(declared) => declared,
-        Err(reason) => return OnePasswordOutcome::Unjudgeable(reason),
-    };
-    let reading = match service.read_address(item) {
-        Ok(reading) => reading,
-        Err(reason) => return OnePasswordOutcome::Unjudgeable(reason),
-    };
-    let ours = match bridge::held_by_safix(
-        workspace,
-        &mapping.id,
-        &mapping.safix.user,
-        &mapping.safix.name,
-    ) {
-        Ok(held) => held,
-        Err(reason) => return OnePasswordOutcome::Unjudgeable(reason),
-    };
-
-    let (theirs, held) = match reading {
-        Some(reading) => (reading.record.value, reading.record.fields),
-        None => (None, ResolvedFields::default()),
-    };
-    match judged(ours.as_ref(), theirs.as_ref(), &declared, &held) {
-        KeepassxcOutcome::Agreeing => OnePasswordOutcome::Agreeing,
-        KeepassxcOutcome::Diverged => OnePasswordOutcome::Diverged,
-        KeepassxcOutcome::FieldsDiverged(drifted) => OnePasswordOutcome::FieldsDiverged(drifted),
-        KeepassxcOutcome::Unjudgeable(reason) => OnePasswordOutcome::Unjudgeable(reason),
-    }
 }
 
 /// The clan target's own comparison.
@@ -951,134 +679,228 @@ fn lingering(
     Ok(found)
 }
 
-/// The keepassxc target's own comparison.
-///
-/// The database is opened even for a scoped run naming one mapping, the same
-/// way `sync::run` opens it: a listing taken at open is what answers whether
-/// an entry exists at all, and there is no cheaper way to ask.
-fn run_keepassxc(
-    workspace: &Workspace,
-    password: &mut dyn DatabasePassword,
-    only: &[String],
-) -> Result<KeepassxcReport> {
-    let mirror = workspace.keepassxc()?;
-    let mappings = sync::selected(mirror, only)?;
-    if mappings.is_empty() {
-        return Ok(KeepassxcReport {
-            database: mirror.database.clone().unwrap_or_default(),
-            compared: Vec::new(),
-            lingering: Vec::new(),
-        });
-    }
-
-    let Some(named) = mirror.database.clone() else {
-        return Err(Error::NoStoreDatabase {
-            mappings: mirror.mappings.len(),
-        });
-    };
-    if !enroll::terminal_present() {
-        return Err(Error::StoreLocked { database: named });
-    }
-    let database = Database::open(std::path::PathBuf::from(&named), mirror, password)?;
-
-    let mut compared = Vec::with_capacity(mappings.len());
-    for mapping in &mappings {
-        let entry = mirror.entry_of(mapping);
-        let outcome = compare_keepassxc(workspace, &database, mapping, &entry);
-        compared.push(KeepassxcFinding {
-            mapping: mapping.id.clone(),
-            mode: mapping.mode,
-            safix: format!("{}.{}", mapping.safix.user, mapping.safix.name),
-            kdbx: entry,
-            outcome,
-        });
-    }
-
-    Ok(KeepassxcReport {
-        database: database.path().display().to_string(),
-        lingering: sync::lingering(&database, mirror),
-        compared,
-    })
+/// The store targets' comparisons and the cross-store table, from one
+/// opening of every store the selection reaches.
+struct Stores {
+    keepassxc: Option<KeepassxcReport>,
+    pass: Option<PassReport>,
+    bitwarden: Option<BitwardenReport>,
+    onepassword: Option<OnePasswordReport>,
+    linked: Vec<Linked>,
 }
 
-/// One keepassxc mapping's two sides, read and compared.
+/// Compare every selected store mapping, writing nothing on either side.
+///
+/// The stores are selected and opened exactly as `sync` opens them — the
+/// database's key asked for, the `pass` store checked, the 1Password session
+/// checked, the Bitwarden client unlocked and refreshed — so a comparison never
+/// reports agreement against a store `sync` would have refused, and a refusal
+/// there stops the run before safix's side of any mapping is decrypted.
 ///
 /// Judged on agreement alone rather than per mode: `sync`'s own mode decides
 /// which side a divergence would resolve toward, and this reports that a
-/// divergence exists without pre-empting that decision. A field divergence is
-/// reported the same way and for the same reason — without saying which side
-/// `sync` would resolve it toward, which for a field is always the
-/// declaration, and without writing anything either way.
-///
-/// A declaration this target cannot honour is `Unjudgeable`: the fields cannot
-/// be resolved, so whether they agree is not something this run knows.
-fn compare_keepassxc(
+/// divergence exists without pre-empting that decision.
+fn run_stores(
     workspace: &Workspace,
-    database: &Database,
-    mapping: &SyncMapping,
-    entry: &str,
-) -> KeepassxcOutcome {
-    let declared = match endpoint::resolve_fields(
-        workspace,
-        "keepassxc",
-        &mapping.safix.user,
-        &mapping.kdbx.fields,
-        &database.capabilities(),
-    ) {
-        Ok(declared) => declared,
-        Err(reason) => return KeepassxcOutcome::Unjudgeable(reason),
+    password: &mut dyn DatabasePassword,
+    target: Option<Target>,
+    only: &[String],
+) -> Result<Stores> {
+    if target == Some(Target::Clan) {
+        return Ok(Stores {
+            keepassxc: None,
+            pass: None,
+            bitwarden: None,
+            onepassword: None,
+            linked: Vec::new(),
+        });
+    }
+    let selection = Selection::of(workspace, target, only)?;
+    // Silent: `audit` writes a report and no commentary, so a preflight's own
+    // log line has nowhere to go.
+    let quiet = Silent;
+    let mut opened = Opened::open(&selection, &quiet, password)?;
+    let (compared, cells) = {
+        let (endpoints, links) = opened.links(&selection);
+        let endpoints: Vec<&dyn crate::endpoint::Endpoint> =
+            endpoints.into_iter().map(|endpoint| &*endpoint).collect();
+        let compared = converge::compare(workspace, &endpoints, &links);
+        let cells = cells(&endpoints, &links, &compared);
+        (compared, cells)
     };
-    let theirs = match database.read(entry) {
-        Ok(held) => held,
-        Err(reason) => return KeepassxcOutcome::Unjudgeable(reason),
-    };
-    // An entry the listing does not carry holds no field either, and asking
-    // the store about one would be asking about an entry it says is absent.
-    let held_fields = if theirs.is_some() {
-        match database.read_fields(entry, &declared) {
-            Ok(held) => held,
-            Err(reason) => return KeepassxcOutcome::Unjudgeable(reason),
-        }
-    } else {
-        ResolvedFields::default()
-    };
-    let ours = match bridge::held_by_safix(
-        workspace,
-        &mapping.id,
-        &mapping.safix.user,
-        &mapping.safix.name,
-    ) {
-        Ok(held) => held,
-        Err(reason) => return KeepassxcOutcome::Unjudgeable(reason),
-    };
-
-    judged(ours.as_ref(), theirs.as_ref(), &declared, &held_fields)
+    let mut stores = findings(&selection, &opened, compared);
+    opened.close();
+    stores.linked = linked(cells);
+    Ok(stores)
 }
 
-/// One mapping's outcome, over its two values and the two sides of its fields.
-///
-/// A value divergence takes precedence and is decided first: a mapping whose
-/// value and whose declared fields both differ is `diverged`, because the
-/// lesser finding displacing the greater one would bury it in both the report
-/// and the exit status.
-fn judged(
-    ours: Option<&Secret>,
-    theirs: Option<&Secret>,
-    declared: &ResolvedFields,
-    held: &ResolvedFields,
-) -> KeepassxcOutcome {
-    match (ours, theirs) {
-        (None, None) => KeepassxcOutcome::Agreeing,
-        (Some(ours), Some(theirs)) if ours.equals(theirs) => {
-            let drifted = declared.diff(held);
-            if drifted.is_empty() {
-                KeepassxcOutcome::Agreeing
-            } else {
-                KeepassxcOutcome::FieldsDiverged(drifted)
+/// Each selected target's report, from the comparisons taken in the order the
+/// links were built: keepassxc, pass, 1password, bitwarden.
+fn findings(selection: &Selection<'_>, opened: &Opened<'_>, compared: Vec<Compared>) -> Stores {
+    let mut compared = compared.into_iter();
+    let mut next = || {
+        compared
+            .next()
+            .unwrap_or(Compared::Unjudgeable(Error::NoValueRead))
+    };
+    let survey = opened.survey(selection);
+    let keepassxc = selection
+        .keepassxc
+        .as_ref()
+        .map(|(declared, chosen)| KeepassxcReport {
+            compared: sync::lines(
+                opened.database.is_some(),
+                chosen,
+                &mut next,
+                |mapping, found| KeepassxcFinding {
+                    mapping: mapping.id.clone(),
+                    mode: mapping.mode,
+                    safix: format!("{}.{}", mapping.safix.user, mapping.safix.name),
+                    kdbx: declared.entry_of(mapping),
+                    outcome: found.into(),
+                },
+            ),
+            database: survey.keepassxc.0.clone(),
+            lingering: survey.keepassxc.1.clone(),
+        });
+    let pass = selection
+        .pass
+        .as_ref()
+        .map(|(declared, chosen)| PassReport {
+            compared: sync::lines(
+                opened.store.is_some(),
+                chosen,
+                &mut next,
+                |mapping, found| PassFinding {
+                    mapping: mapping.id.clone(),
+                    mode: mapping.mode,
+                    safix: format!("{}.{}", mapping.safix.user, mapping.safix.name),
+                    entry: declared.entry_of(mapping),
+                    outcome: found.into(),
+                },
+            ),
+            store: survey.pass.0.clone(),
+            lingering: survey.pass.1.clone(),
+        });
+    let onepassword = selection
+        .onepassword
+        .as_ref()
+        .map(|(declared, chosen)| OnePasswordReport {
+            compared: sync::lines(
+                opened.service.is_some(),
+                chosen,
+                &mut next,
+                |mapping, found| OnePasswordFinding {
+                    mapping: mapping.id.clone(),
+                    mode: mapping.mode,
+                    safix: format!("{}.{}", mapping.safix.user, mapping.safix.name),
+                    item: declared.item_of(mapping),
+                    outcome: found.into(),
+                },
+            ),
+            account: declared.account.clone(),
+            lingering: survey.onepassword.1.clone(),
+        });
+    let bitwarden = selection
+        .bitwarden
+        .as_ref()
+        .map(|(declared, chosen)| BitwardenReport {
+            compared: sync::lines(
+                opened.vault.is_some(),
+                chosen,
+                &mut next,
+                |mapping, found| BitwardenFinding {
+                    mapping: mapping.id.clone(),
+                    mode: mapping.mode,
+                    safix: format!("{}.{}", mapping.safix.user, mapping.safix.name),
+                    address: declared.address_of(mapping),
+                    outcome: found.into(),
+                },
+            ),
+            server: survey.bitwarden.0.clone(),
+            lingering: survey.bitwarden.1.clone(),
+        });
+    Stores {
+        keepassxc,
+        pass,
+        bitwarden,
+        onepassword,
+        linked: Vec::new(),
+    }
+}
+
+/// The four store targets' outcome words are one judgement, and this is it.
+macro_rules! judged_as {
+    ($($outcome:ident),*) => {$(
+        impl From<Compared> for $outcome {
+            fn from(found: Compared) -> Self {
+                match found {
+                    Compared::Agreeing => Self::Agreeing,
+                    Compared::Diverged { .. } => Self::Diverged,
+                    Compared::FieldsDiverged(drifted) => Self::FieldsDiverged(drifted),
+                    Compared::Unjudgeable(reason) => Self::Unjudgeable(reason),
+                }
             }
         }
-        _ => KeepassxcOutcome::Diverged,
+    )*};
+}
+judged_as!(
+    KeepassxcOutcome,
+    PassOutcome,
+    BitwardenOutcome,
+    OnePasswordOutcome
+);
+
+/// One cell of the cross-store table per compared link, keyed by its entry.
+fn cells(
+    endpoints: &[&dyn crate::endpoint::Endpoint],
+    links: &[converge::Link<'_>],
+    compared: &[Compared],
+) -> Vec<(String, Cell)> {
+    links
+        .iter()
+        .zip(compared)
+        .map(|(link, compared)| {
+            let target = endpoints
+                .get(link.endpoint)
+                .map_or("", |endpoint| endpoint.target());
+            (
+                format!("{}.{}", link.safix.user, link.safix.name),
+                Cell {
+                    target,
+                    mapping: link.id.to_owned(),
+                    address: link.address.clone(),
+                    holds: holds(compared),
+                },
+            )
+        })
+        .collect()
+}
+
+/// One comparison as a cell of the cross-store table.
+const fn holds(compared: &Compared) -> Holds {
+    match compared {
+        Compared::Agreeing => Holds::Agrees,
+        Compared::FieldsDiverged(_) => Holds::FieldsDiffer,
+        Compared::Diverged {
+            ours: true,
+            theirs: false,
+        } => Holds::Nothing,
+        Compared::Diverged { .. } => Holds::Differs,
+        Compared::Unjudgeable(_) => Holds::Unreadable,
     }
+}
+
+/// The rows of every entry more than one cell names, in entry order.
+fn linked(cells: Vec<(String, Cell)>) -> Vec<Linked> {
+    let mut rows: std::collections::BTreeMap<String, Vec<Cell>> = std::collections::BTreeMap::new();
+    for (safix, cell) in cells {
+        rows.entry(safix).or_default().push(cell);
+    }
+    rows.into_iter()
+        .filter(|(_, cells)| cells.len() > 1)
+        .map(|(safix, cells)| Linked { safix, cells })
+        .collect()
 }
 
 /// One clan mapping's two sides, read and compared.
@@ -1198,6 +1020,7 @@ mod tests {
                 pass: None,
                 bitwarden: None,
                 onepassword: None,
+                linked: Vec::new(),
             }
             .is_clean(),
             "lingering on either section should not flip the exit status"
@@ -1209,6 +1032,7 @@ mod tests {
                 pass: None,
                 bitwarden: None,
                 onepassword: None,
+                linked: Vec::new(),
             }
             .is_clean()
         );
@@ -1219,43 +1043,9 @@ mod tests {
                 pass: None,
                 bitwarden: None,
                 onepassword: None,
+                linked: Vec::new(),
             }
             .is_clean()
-        );
-    }
-
-    /// A value divergence is reported as one, whatever the fields say.
-    ///
-    /// Held over the comparison itself rather than over a run, because the
-    /// precedence is the comparison's: returning a field divergence before the
-    /// values are compared would turn this red while every other keepassxc
-    /// claim stayed green.
-    #[test]
-    fn a_value_divergence_is_reported_as_one_even_when_the_fields_also_differ() {
-        let value = |bytes: &[u8]| Secret::read_from(&mut &*bytes).expect("a fixture value");
-        let declared = ResolvedFields {
-            username: Some(endpoint::Field::Literal("alice@example".to_owned())),
-            ..ResolvedFields::default()
-        };
-        let held = ResolvedFields {
-            username: Some(endpoint::Field::Literal("someone-else@example".to_owned())),
-            ..ResolvedFields::default()
-        };
-
-        let ours = value(b"safix-side");
-        let theirs = value(b"database-side");
-        assert_eq!(
-            judged(Some(&ours), Some(&theirs), &declared, &held).as_str(),
-            "diverged"
-        );
-
-        // The same fields over two agreeing values are the finding, which is
-        // what makes the assertion above about the precedence rather than about
-        // the fields never being compared at all.
-        let agreeing = value(b"safix-side");
-        assert_eq!(
-            judged(Some(&ours), Some(&agreeing), &declared, &held).as_str(),
-            "fields diverged"
         );
     }
 }

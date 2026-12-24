@@ -33,6 +33,9 @@ A mapping this operator cannot decrypt, or that the store's command refused, is 
 Entries the other store holds where no mapping declares one are reported alongside as lingering, scoped to the selected mappings' machines, database group, store, folder or vault, and never move the exit status.
 Nothing here removes one.
 
+When the selected mappings name one safix entry in more than one of KeePassXC, `pass`, Bitwarden and 1Password, an `across stores:` table follows every target's section: one block per entry, one line per mapping, saying whether that store `agrees` with safix, `differs`, `holds nothing`, has `fields differ`, or is `unreadable`.
+It never changes the exit status.
+
 `audit` is separate from `check` because it needs what `check` refuses: a decryption of safix's side, and the other store's own credentials.
 
 ### Options
@@ -43,7 +46,7 @@ Nothing here removes one.
 --json               print the report as one audit/1 document
 ```
 
-Under `--json` each mapping carries its outcome word (`agreeing`, `diverged`, `fields_diverged`, `unjudgeable`; on the clan target `values`, `one_sided`, `safix_side_unreadable`, `unjudgeable`), whether it `fails`, and the names of diverged fields.
+Under `--json` each mapping carries its outcome word (`agreeing`, `diverged`, `fields_diverged`, `unjudgeable`; on the clan target `values`, `one_sided`, `safix_side_unreadable`, `unjudgeable`), whether it `fails`, and the names of diverged fields; the cross-store table is a top-level `linked` array, absent when no entry is mapped to more than one store.
 
 ### What it writes
 
@@ -83,6 +86,14 @@ A two-way mapping remembers the last agreed state: in a companion safix entry na
 On the KeePassXC target that memory is a digest of the agreed value, kept inside the encrypted database and never in the repository.
 Deleting a companion is safe and returns the mapping to bootstrap: only an empty side is written until the two agree again.
 
+The KeePassXC, `pass`, Bitwarden and 1Password targets converge in one engine, and a run judges every selected mapping of one safix entry together, whichever of those targets it is declared on.
+A store moved when it changed since its last agreement on a two-way mapping, or when a `<target>-to-safix` mapping names it and it differs from safix.
+With one mover, or several holding the same value, safix takes that value once and every other mapping of the entry converges to it in the same run.
+With movers holding different values, nothing is written for the entry and every mapping of it reports `conflict`, naming the mappings that moved; a `<target>-to-safix` mapping whose store would be left behind by the mover is reported the same way.
+A mapping of the entry that could not be read withholds the entry's pull and pushes with `safix::sync_group_incomplete`, and a pull safix's write path refused withholds the pushes it would have fed with `safix::sync_group_pull_refused`.
+A run narrowed to a target or to mappings judges only what it selected.
+Every pull into safix is written before any push, and the pushes to one store are issued together.
+
 The target-specific behaviour is summarised in `safix sync -h` and described in [Syncing password managers](../../guides/syncing-password-managers.md): on the clan target, clan's own command reads and writes each value, and a mapping whose clan generator clan considers outdated is refused; the KeePassXC target refuses a value carrying a newline, because `keepassxc-cli` reads a password as one line; the `pass` target writes the value then a field block of `login:`, `url:`, `notes:` and `tags:` lines; the Bitwarden target unlocks and never logs in, refreshes once before the first read, and addresses an item by folder and name; the 1Password target uses the operator's session and signs nothing in.
 
 ### Options
@@ -92,6 +103,8 @@ The target-specific behaviour is summarised in `safix sync -h` and described in 
                      narrow the clan target to mappings declared with that direction
 --json               print what each mapping did as one sync/1 document
 ```
+
+Under `--json` a `conflict` raised across stores carries `contested_with`, the mappings of the entry that moved.
 
 ### What it writes
 
@@ -106,5 +119,5 @@ A refused mapping does not stop the others.
 
 ### Refusals
 
-The refusals of `audit` apply, and `safix::source_has_no_value`, `safix::sync_source_empty` and `safix::generator_definition_drifted` refuse a mapping whose safix side holds no value or whose clan generator is outdated.
+The refusals of `audit` apply, and `safix::source_has_no_value`, `safix::sync_source_empty` and `safix::generator_definition_drifted` refuse a mapping whose safix side holds no value or whose clan generator is outdated; `safix::sync_group_incomplete` and `safix::sync_group_pull_refused` are reported for a mapping another mapping of its entry withheld.
 Each target's own refusals are in [Refusal codes](../refusals.md#the-clan-bridge).

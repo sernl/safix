@@ -75,6 +75,7 @@ pub mod bridge;
 pub mod check;
 pub mod ciphertext;
 pub mod clan;
+pub mod converge;
 pub mod declaration;
 pub mod declaration_file;
 pub mod declared;

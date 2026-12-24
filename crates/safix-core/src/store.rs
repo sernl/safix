@@ -56,7 +56,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use crate::endpoint::{
-    Capabilities, Channel, Endpoint, Existing, Field, FieldName, Record, ResolvedFields,
+    Capabilities, Channel, Endpoint, Existing, Field, FieldName, Reading, Record, ResolvedFields,
 };
 use crate::enroll::custody::{DatabasePassword, keepassxc_cli};
 use crate::error::{Error, Result};
@@ -544,16 +544,12 @@ impl Database {
 }
 
 impl Endpoint for Database {
-    /// Nothing, and the absence is the point.
-    ///
-    /// This transport's unlock happens in [`Database::open`], because the
-    /// password is read once and the listing that follows is what establishes
-    /// that the database opened at all. An endpoint that existed before it
-    /// could be read from would have to answer `holds` and `list` against a
-    /// listing it does not have yet, so the open is the constructor and this is
-    /// a no-op rather than the other way round.
-    fn unlock(&mut self) -> Result<()> {
-        Ok(())
+    fn target(&self) -> &'static str {
+        "keepassxc"
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        Database::capabilities(self)
     }
 
     /// The value at this address and, when the declaration names a field, the
@@ -561,24 +557,40 @@ impl Endpoint for Database {
     ///
     /// Two invocations, and `declared` is what decides whether the second one
     /// happens at all: a mapping declaring no field issues exactly the vector
-    /// it issued before fields existed.
-    fn read(&self, id: &str, declared: &ResolvedFields) -> Result<Option<Record>> {
+    /// it issued before fields existed. An entry that is not there carries no
+    /// field, so the second is never asked about one.
+    fn read(&self, id: &str, declared: &ResolvedFields) -> Result<Option<Reading>> {
         let Some(value) = Database::read(self, id)? else {
             return Ok(None);
         };
         let fields = self.read_fields(id, declared)?;
-        Ok(Some(Record {
-            value: Some(value),
-            fields,
+        Ok(Some(Reading {
+            record: Record {
+                value: Some(value),
+                fields,
+            },
+            memory: None,
         }))
     }
 
-    /// The value and its declared fields, in one write.
+    /// The agreement the companion entry remembers.
+    fn recall(&self, id: &str) -> Option<Secret> {
+        Database::read(self, &companion_of(id)).ok().flatten()
+    }
+
+    /// The value and its declared fields in one write, then the memory in the
+    /// companion: a kdbx entry has no field safix could hide a memory in.
     ///
     /// Whether the entry is there comes from the caller, which already decided
     /// it when it judged the two sides, rather than from a second look at the
     /// listing.
-    fn write(&mut self, id: &str, record: &Record, existing: Existing) -> Result<()> {
+    fn write(
+        &mut self,
+        id: &str,
+        record: &Record,
+        existing: Existing,
+        memory: Option<&Secret>,
+    ) -> Result<()> {
         let Some(value) = record.value.as_ref() else {
             return Err(Error::NoValueRead);
         };
@@ -587,7 +599,19 @@ impl Endpoint for Database {
             value,
             &record.fields,
             matches!(existing, Existing::Present),
-        )
+        )?;
+        match memory {
+            Some(memory) => self.remember(id, memory, ResolvedFields::default()),
+            None => Ok(()),
+        }
+    }
+
+    /// The memory, in the companion entry beside the mapped one.
+    ///
+    /// The companion carries no declared field, because it is safix's own
+    /// bookkeeping rather than an entry a mapping mirrors.
+    fn remember(&mut self, id: &str, memory: &Secret, _declared: ResolvedFields) -> Result<()> {
+        Database::write(self, &companion_of(id), memory, &ResolvedFields::default())
     }
 
     /// Every entry under the group the declaration named.
@@ -595,8 +619,24 @@ impl Endpoint for Database {
         Ok(self.under(&self.group).map(str::to_owned).collect())
     }
 
-    fn capabilities(&self) -> Capabilities {
-        Database::capabilities(self)
+    fn claims(&self, id: &str) -> Vec<String> {
+        vec![id.to_owned(), companion_of(id)]
+    }
+
+    fn absent(&self, mapping: &str, address: &str, mode: &'static str, _: Existing) -> Error {
+        Error::StoreEntryAbsent {
+            mapping: mapping.to_owned(),
+            entry: address.to_owned(),
+            mode,
+        }
+    }
+
+    fn failed(&self, address: &str, output: String) -> Error {
+        Error::StoreCommandFailed {
+            entry: address.to_owned(),
+            arguments: String::from("<the safix write path>"),
+            output,
+        }
     }
 }
 

@@ -2714,6 +2714,27 @@ pub enum Error {
         /// through a symbolic link; nothing otherwise.
         resolved: Option<String>,
     },
+
+    /// A mapping of an entry another store moved for was not written, because
+    /// another mapping of the same entry could not be read and its store may
+    /// have moved too.
+    #[error("{}", prose::sync_group_incomplete(mapping, unjudged))]
+    SyncGroupIncomplete {
+        /// The mapping that was not written.
+        mapping: String,
+        /// The mappings of the same entry that could not be read.
+        unjudged: Vec<String>,
+    },
+
+    /// A mapping was not written because safix's own write path refused the
+    /// value another mapping of the same entry pulled.
+    #[error("{}", prose::sync_group_pull_refused(mapping, pulled_by))]
+    SyncGroupPullRefused {
+        /// The mapping that was not written.
+        mapping: String,
+        /// The mapping whose pull safix refused.
+        pulled_by: String,
+    },
 }
 
 /// The result type this crate returns.

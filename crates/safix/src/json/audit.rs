@@ -61,6 +61,10 @@ pub struct Mapping {
     /// Why the mapping was refused or could not be judged.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub refusal: Option<Cause>,
+    /// The other mappings of the same safix entry that moved too, for a sync
+    /// outcome of `conflict` the hub raised across stores.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub contested_with: Option<Vec<String>>,
 }
 
 /// One target's section of a report.
@@ -89,6 +93,31 @@ pub struct Document {
     pub envelope: Envelope,
     /// One section per target the run compared, keyed by the target's word.
     pub targets: BTreeMap<&'static str, Target>,
+    /// Every safix entry more than one compared store mapping names.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub linked: Vec<Linked>,
+}
+
+/// One safix entry mapped to more than one store.
+#[derive(Debug, Serialize)]
+pub struct Linked {
+    /// The safix entry, as `<user>.<name>`.
+    pub safix: String,
+    /// What each store holds for it, against safix.
+    pub stores: Vec<Held>,
+}
+
+/// One store mapping's cell.
+#[derive(Debug, Serialize)]
+pub struct Held {
+    /// The store target's word.
+    pub target: &'static str,
+    /// The mapping's declared name.
+    pub mapping: String,
+    /// The store side, as the target names it.
+    pub endpoint: String,
+    /// What the store holds against safix, as a word.
+    pub holds: String,
 }
 
 impl Document {
@@ -102,10 +131,9 @@ impl Document {
         if let Some(target) = &report.keepassxc {
             targets.insert(
                 "keepassxc",
-                Target {
-                    location: Some(target.database.clone()),
-                    examined: None,
-                    mappings: target
+                section(
+                    Some(target.database.clone()),
+                    target
                         .compared
                         .iter()
                         .map(|finding| {
@@ -118,17 +146,16 @@ impl Document {
                             )
                         })
                         .collect(),
-                    lingering: target.lingering.clone(),
-                },
+                    &target.lingering,
+                ),
             );
         }
         if let Some(target) = &report.pass {
             targets.insert(
                 "pass",
-                Target {
-                    location: Some(target.store.clone()),
-                    examined: None,
-                    mappings: target
+                section(
+                    Some(target.store.clone()),
+                    target
                         .compared
                         .iter()
                         .map(|finding| {
@@ -141,17 +168,16 @@ impl Document {
                             )
                         })
                         .collect(),
-                    lingering: target.lingering.clone(),
-                },
+                    &target.lingering,
+                ),
             );
         }
         if let Some(target) = &report.bitwarden {
             targets.insert(
                 "bitwarden",
-                Target {
-                    location: Some(target.server.clone()),
-                    examined: None,
-                    mappings: target
+                section(
+                    Some(target.server.clone()),
+                    target
                         .compared
                         .iter()
                         .map(|finding| {
@@ -164,17 +190,16 @@ impl Document {
                             )
                         })
                         .collect(),
-                    lingering: target.lingering.clone(),
-                },
+                    &target.lingering,
+                ),
             );
         }
         if let Some(target) = &report.onepassword {
             targets.insert(
                 "1password",
-                Target {
-                    location: target.account.clone(),
-                    examined: None,
-                    mappings: target
+                section(
+                    target.account.clone(),
+                    target
                         .compared
                         .iter()
                         .map(|finding| {
@@ -187,15 +212,45 @@ impl Document {
                             )
                         })
                         .collect(),
-                    lingering: target.lingering.clone(),
-                },
+                    &target.lingering,
+                ),
             );
         }
         Self {
             envelope: Envelope::new(SCHEMA, report.is_clean()),
             targets,
+            linked: linked(&report.linked),
         }
     }
+}
+
+/// One store target's section.
+fn section(location: Option<String>, mappings: Vec<Mapping>, lingering: &[String]) -> Target {
+    Target {
+        location,
+        examined: None,
+        mappings,
+        lingering: lingering.to_vec(),
+    }
+}
+
+/// The cross-store rows, as the document carries them.
+fn linked(rows: &[audit::Linked]) -> Vec<Linked> {
+    rows.iter()
+        .map(|row| Linked {
+            safix: row.safix.clone(),
+            stores: row
+                .cells
+                .iter()
+                .map(|cell| Held {
+                    target: cell.target,
+                    mapping: cell.mapping.clone(),
+                    endpoint: cell.address.clone(),
+                    holds: word(cell.holds.as_str()),
+                })
+                .collect(),
+        })
+        .collect()
 }
 
 /// What a compared outcome says: its word, whether it fails, the fields it
@@ -225,6 +280,7 @@ fn compared(
         side: None,
         fields: fields.map(<[&'static str]>::to_vec),
         refusal: refusal.map(cause),
+        contested_with: None,
     }
 }
 
@@ -294,6 +350,7 @@ fn clan_target(report: &audit::ClanReport) -> Target {
                     side,
                     fields: None,
                     refusal,
+                    contested_with: None,
                 }
             })
             .collect(),
@@ -323,6 +380,7 @@ mod tests {
             pass: None,
             bitwarden: None,
             onepassword: None,
+            linked: Vec::new(),
         };
         let document = Document::new(&report);
         assert!(document.envelope.ok);
@@ -347,6 +405,7 @@ mod tests {
             pass: None,
             bitwarden: None,
             onepassword: None,
+            linked: Vec::new(),
         };
         let document = Document::new(&report);
         assert!(!document.envelope.ok);
@@ -355,5 +414,45 @@ mod tests {
         assert_eq!(mapping.outcome, "fields_diverged");
         assert_eq!(mapping.fields.as_deref(), Some(&["username", "url"][..]));
         super::super::corpus(SCHEMA, "fields-diverged", &document);
+    }
+
+    #[test]
+    fn an_entry_in_two_stores_is_one_row_naming_both() {
+        let report = audit::Report {
+            clan: None,
+            keepassxc: None,
+            pass: None,
+            bitwarden: None,
+            onepassword: None,
+            linked: vec![audit::Linked {
+                safix: String::from("alice.api-token"),
+                cells: vec![
+                    audit::Cell {
+                        target: "keepassxc",
+                        mapping: String::from("api"),
+                        address: String::from("safix/api"),
+                        holds: audit::Holds::Agrees,
+                    },
+                    audit::Cell {
+                        target: "bitwarden",
+                        mapping: String::from("api-bw"),
+                        address: String::from("work/api"),
+                        holds: audit::Holds::Nothing,
+                    },
+                ],
+            }],
+        };
+        let document = Document::new(&report);
+        let row = document.linked.first().expect("one row");
+        let cells: Vec<(&str, &str)> = row
+            .stores
+            .iter()
+            .map(|held| (held.target, held.holds.as_str()))
+            .collect();
+        assert_eq!(
+            cells,
+            vec![("keepassxc", "agrees"), ("bitwarden", "holds_nothing")]
+        );
+        super::super::corpus(SCHEMA, "linked", &document);
     }
 }

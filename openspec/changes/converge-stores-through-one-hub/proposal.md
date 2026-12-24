@@ -28,7 +28,8 @@ And a mirror between two stores for fifty entries is fifty hand-written mappings
 - `flake.safix.mirrors.<name>` declares a mirror between stores for a declared set of entries: the users it covers, or a declared group of them, and name patterns.
   Each mirror leg names a target, a mode, and an address template in which `{user}` and `{name}` are replaced; evaluation expands it into that target's own mappings, named `<mirror>.<user>.<name>`, so every refusal a hand-written mapping meets applies to each one.
 - `safix audit` gains a table of every entry mapped to more than one store: one row per entry, one column per mapping, each cell saying whether that store agrees with safix, differs, holds nothing, or could not be read, in text and in `audit/1`.
-- New refusal codes: `safix::sync_group_contested` (the conflict above, as a finding), `safix::sync_group_incomplete` and `safix::sync_group_pull_refused`.
+- New refusal codes: `safix::sync_group_incomplete` (a mapping left unwritten because another mapping of the same entry could not be read) and `safix::sync_group_pull_refused` (a mapping left unwritten because safix refused the pull it would have carried).
+- A conflict across stores is the existing `conflict` outcome on every mapping of the entry, with the other moving mappings named in the report and in a new `contested_with` member of `sync/1`; it is an outcome rather than a refusal and has no refusal code.
 
 ## Impact
 
@@ -37,4 +38,4 @@ And a mirror between two stores for fifty entries is fifty hand-written mappings
 - `modules/flake/safix/{options,default,mirrors}.nix` (`mirrors.nix` new), `modules/flake/checks/`.
 - `docs/guides/syncing-password-managers.md`, `docs/reference/cli/password-managers.md`, `docs/reference/declarations.md`, `docs/reference/refusals.md`, `docs/reference/json-output.md`, `docs/concepts/threat-model.md`.
 - `crates/safix/tests/hub.rs` (new), stubs under `crates/safix/tests/support/`.
-- safix-core public interface: `Endpoint` gains the memory, absence and refusal questions and its `write` takes the memory; `pass::Outcome`, `onepassword::Outcome` and the four targets' `run` functions are replaced by `sync::Outcome` and `sync::run_stores`.
+- safix-core public interface: `Endpoint` loses `unlock`, gains `target`, `recall`, `remember`, `claims`, `absent`, `refuses` and `failed`, its `read` returns an `endpoint::Reading` carrying the memory and its `write` takes the memory; `pass::Outcome` and `onepassword::Outcome` are replaced by `sync::Outcome`, which gains `Contested`; `pass::run`, `bitwarden::run` and `onepassword::run` are removed and `sync::run` takes the target and returns every store target's report; the per-target `lingering` functions are replaced by `converge::lingering`; `audit::Report` gains `linked`.

@@ -123,17 +123,13 @@ use std::process::{Command, Stdio};
 use zeroize::Zeroizing;
 
 use crate::endpoint::{
-    self, Capabilities, Channel, Endpoint, Existing, Field, FieldName, Record, ResolvedFields,
-    Verdict,
+    Capabilities, Channel, Endpoint, Existing, Field, FieldName, Reading, Record, ResolvedFields,
 };
 use crate::enroll::custody::named;
 use crate::error::{Error, Result};
 use crate::model::{Pass, PassMapping, PassMode};
-use crate::progress::{Progress, log};
 use crate::secret::Secret;
-use crate::set::{self, ValueSource};
-use crate::workspace::Workspace;
-use crate::{bridge, scratch};
+use crate::sync::Outcome;
 
 /// The environment variable that names the store's own command, for a consumer
 /// whose `pass` is not on the path and for every check that drives the stub.
@@ -616,44 +612,75 @@ impl Store {
     }
 }
 
+/// The store check happens in [`Store::new`], before any mapping is read, and
+/// there is no passphrase prompt at all: `pass` shells to gpg, and the unlock
+/// belongs to the ambient `gpg-agent`, which may answer from its own cache,
+/// from a pinentry on the operator's own terminal, or not at all. Interposing
+/// would defeat a hardware-backed key and would mean holding a passphrase safix
+/// has no use for.
 impl Endpoint for Store {
-    /// Nothing, and the absence is the point.
-    ///
-    /// The store check happens in [`Store::new`], before any mapping is read,
-    /// so an endpoint that existed before it could be read from is not a state
-    /// this transport has. And there is no passphrase prompt at all: `pass`
-    /// shells to gpg, and the unlock belongs to the ambient `gpg-agent`, which
-    /// may answer from its own cache, from a pinentry on the operator's own
-    /// terminal, or not at all. Interposing would defeat a hardware-backed key
-    /// and would mean holding a passphrase safix has no use for.
-    fn unlock(&mut self) -> Result<()> {
-        Ok(())
+    fn target(&self) -> &'static str {
+        "pass"
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        Store::capabilities(self)
     }
 
     /// The whole record at this address, or nothing where the store holds no
     /// entry there.
     ///
     /// `declared` is unread, and the asymmetry with keepassxc is the layout's:
-    /// there, the value and the fields are two invocations and the second only
-    /// happens for a mapping that declares a field. Here one `show` returns the
-    /// whole body, so there is no second invocation to decide about and nothing
-    /// a declaration could narrow.
-    fn read(&self, id: &str, _declared: &ResolvedFields) -> Result<Option<Record>> {
-        self.read_record(id)
+    /// one `show` returns the whole body, so there is no second invocation to
+    /// decide about and nothing a declaration could narrow.
+    fn read(&self, id: &str, _declared: &ResolvedFields) -> Result<Option<Reading>> {
+        Ok(self.read_record(id)?.map(|record| Reading {
+            record,
+            memory: None,
+        }))
     }
 
-    /// The value and its declared fields, in one body.
+    /// The agreement the companion entry remembers, as the bytes it holds.
+    fn recall(&self, id: &str) -> Option<Secret> {
+        self.read_record(&companion_of(id))
+            .ok()
+            .flatten()
+            .and_then(|record| record.value)
+    }
+
+    /// The value and its declared fields in one body, then the memory in the
+    /// companion entry.
     ///
     /// `existing` is unread: `--force` makes the create and the overwrite one
     /// argument vector, so there is no `add`/`edit` decision for this target.
-    /// Whether an existing entry may be overwritten at all is the converge
-    /// loop's question — that is what `backup` is — and answering it here would
-    /// be a second answer free to disagree with the first.
-    fn write(&mut self, id: &str, record: &Record, _existing: Existing) -> Result<()> {
+    fn write(
+        &mut self,
+        id: &str,
+        record: &Record,
+        _existing: Existing,
+        memory: Option<&Secret>,
+    ) -> Result<()> {
         if record.value.is_none() {
             return Err(Error::NoValueRead);
         }
-        self.write_record(id, record)
+        self.write_record(id, record)?;
+        match memory {
+            Some(memory) => self.remember(id, memory, ResolvedFields::default()),
+            None => Ok(()),
+        }
+    }
+
+    /// The memory, as the whole body of the companion entry.
+    fn remember(&mut self, id: &str, memory: &Secret, _declared: ResolvedFields) -> Result<()> {
+        let mut bytes = Zeroizing::new(Vec::new());
+        memory
+            .write_to(&mut *bytes)
+            .map_err(|cause| Error::SecretRead { cause })?;
+        let record = Record {
+            value: Some(Secret::read_from(&mut bytes.as_slice())?),
+            fields: ResolvedFields::default(),
+        };
+        self.write_record(&companion_of(id), &record)
     }
 
     /// Every entry the store holds, from its own `*.gpg` names.
@@ -661,8 +688,24 @@ impl Endpoint for Store {
         Ok(self.entries().map(str::to_owned).collect())
     }
 
-    fn capabilities(&self) -> Capabilities {
-        Store::capabilities(self)
+    fn claims(&self, id: &str) -> Vec<String> {
+        vec![id.to_owned(), companion_of(id)]
+    }
+
+    fn absent(&self, mapping: &str, address: &str, mode: &'static str, _: Existing) -> Error {
+        Error::PassEntryAbsent {
+            mapping: mapping.to_owned(),
+            entry: address.to_owned(),
+            mode,
+        }
+    }
+
+    fn failed(&self, address: &str, output: String) -> Error {
+        Error::PassCommandFailed {
+            entry: address.to_owned(),
+            arguments: String::from("<the safix write path>"),
+            output,
+        }
     }
 }
 
@@ -762,76 +805,11 @@ fn trimmed(complaint: &str) -> String {
     complaint.trim_end_matches('\n').to_owned()
 }
 
-// ── converging one declared mapping with one store entry ──
+// ── what a run over this target reports ──
 //
-// Beside the transport rather than in `crate::sync`, which is the keepassxc
-// target's converge: that module's `selected`, `lingering`, `decide` and two
-// phases are all typed on `Keepassxc`, `SyncMapping` and `Database`, and its
-// two-phase shape exists for a 292 MB whole-file save this target does not
-// have. What is shared is what `crate::endpoint` exists to share — the judge,
-// the field resolution and the `Endpoint` questions — and that is reused here
-// rather than copied.
-
-/// What happened to one mapping.
-///
-/// No `Debug`, for the reason `crate::sync::Outcome` has none: nothing here
-/// holds a value, and keeping it that way is easier than proving each future
-/// variant does.
-pub enum Outcome {
-    /// Both sides already held the same bytes and the same declared fields.
-    Unchanged,
-    /// The store now holds what safix holds.
-    Updated,
-    /// safix now holds what the store holds, through the ordinary write path.
-    Pulled,
-    /// The values already agreed and the declared fields were written, in one
-    /// body carrying the value the store already held.
-    ///
-    /// The names of the fields written, never their contents: a note may itself
-    /// be sensitive, so the report is a `&'static str` per field and no
-    /// run-time string can reach it.
-    FieldsUpdated(Vec<&'static str>),
-    /// The declared fields differ from the record's and this mode does not
-    /// write them, so nothing was written.
-    FieldsDiverged(Vec<&'static str>),
-    /// The two sides disagree and the mode does not say who wins.
-    Conflict,
-    /// This mapping was refused, and this is why.
-    Refused(Error),
-    /// This mapping could not be judged, and this is why.
-    NotJudged(Error),
-}
-
-impl Outcome {
-    /// The word a report prints for this outcome.
-    #[must_use]
-    pub const fn as_str(&self) -> &'static str {
-        match self {
-            Self::Unchanged => "unchanged",
-            Self::Updated => "updated",
-            Self::Pulled => "pulled",
-            Self::FieldsUpdated(_) => "fields updated",
-            Self::FieldsDiverged(_) => "fields diverged",
-            Self::Conflict => "conflict",
-            Self::Refused(_) => "refused",
-            Self::NotJudged(_) => "not judged",
-        }
-    }
-
-    /// Whether this outcome makes the run a failure.
-    ///
-    /// The reason `crate::sync::Outcome::is_failure` gives, unchanged: a
-    /// declared field that is not there is a declaration that is not true, and
-    /// answering whether the declarations are true is the whole purpose of
-    /// reporting.
-    #[must_use]
-    pub const fn is_failure(&self) -> bool {
-        matches!(
-            self,
-            Self::Conflict | Self::Refused(_) | Self::NotJudged(_) | Self::FieldsDiverged(_)
-        )
-    }
-}
+// The converge itself is [`crate::converge`]'s, shared with every store
+// target; what stays here is this target's selection and the shape of its
+// report.
 
 /// One mapping's line in a run's report.
 pub struct Converged {
@@ -896,94 +874,6 @@ impl Report {
     }
 }
 
-/// A value already in hand, for the write path that expects to read one.
-struct Held(Option<Secret>);
-
-impl ValueSource for Held {
-    fn read(&mut self, _user: &str, _name: &str) -> Result<Secret> {
-        self.0.take().ok_or(Error::NoValueRead)
-    }
-}
-
-/// What a mapping's two sides came back as, and what is to be done about it.
-enum Decision {
-    /// Nothing to do.
-    Settled(Outcome),
-    /// Write the store's side.
-    Push(Pushing),
-    /// Write this value into safix, and record the agreement when the mode
-    /// remembers one.
-    Pull { value: Secret, remember: bool },
-}
-
-/// One store write: the value, the declared fields beside it, and whether the
-/// agreement is recorded afterwards.
-struct Pushing {
-    /// The value the record will hold, which is the one it already holds when
-    /// only the fields moved.
-    value: Secret,
-    /// Whether this mode records the agreement afterwards.
-    remember: bool,
-    /// The declared fields, resolved, that ride along in the same body.
-    resolved: ResolvedFields,
-    /// The declared fields the record did not match, when the value itself
-    /// agreed; empty when the value is what moved.
-    drifted: Vec<&'static str>,
-}
-
-/// Converge every declared mapping, or the ones named.
-///
-/// # Errors
-///
-/// [`Error::UnknownSyncMapping`] when a named mapping is not one that is
-/// declared, [`Error::NoPassStore`] when the declared store is not one, and
-/// whatever evaluating the declarations failed with. Each stops the whole run
-/// and is raised before the first mapping is read, for the reason
-/// [`crate::sync::run`] raises its own there: a run that discovered them partway
-/// through would already have said "unchanged" about mappings it never looked
-/// at.
-pub fn run(workspace: &Workspace, progress: &dyn Progress, only: &[String]) -> Result<Report> {
-    scratch::set_floor(workspace.vault_root());
-    let _guard = scratch::Guard;
-
-    let declared = workspace.pass()?;
-    let selected = selected(declared, only)?;
-    if selected.is_empty() {
-        return Ok(Report {
-            store: declared.store.clone(),
-            converged: Vec::new(),
-            lingering: Vec::new(),
-        });
-    }
-
-    let mut store = Store::new(&declared.store, declared.mappings.len())?;
-    store.unlock()?;
-
-    let mut converged: Vec<Converged> = Vec::with_capacity(selected.len());
-    for mapping in &selected {
-        let outcome = match decide(workspace, &store, mapping) {
-            Decision::Settled(outcome) => outcome,
-            Decision::Push(pushing) => push(progress, &mut store, mapping, pushing),
-            Decision::Pull { value, remember } => {
-                pull(workspace, progress, &mut store, mapping, value, remember)
-            }
-        };
-        converged.push(Converged {
-            mapping: mapping.id.clone(),
-            mode: mapping.mode,
-            safix: format!("{}.{}", mapping.safix.user, mapping.safix.name),
-            entry: declared.entry_of(mapping),
-            outcome,
-        });
-    }
-
-    Ok(Report {
-        store: store.root().display().to_string(),
-        lingering: lingering(&store, declared),
-        converged,
-    })
-}
-
 /// The mappings one run acts on, refusing before any of them is touched.
 ///
 /// `pub(crate)` rather than private: [`crate::audit`]'s pass target reuses this
@@ -1005,387 +895,6 @@ pub(crate) fn selected<'a>(declared: &'a Pass, only: &[String]) -> Result<Vec<&'
         mappings.push(mapping);
     }
     Ok(mappings)
-}
-
-/// Entries in the store that no declared mapping accounts for.
-///
-/// Every mapping accounts for its own entry *and* for the companion beside it,
-/// so a companion whose mapping is gone lingers exactly as its entry does —
-/// which is the point of computing this from the listing rather than from the
-/// mappings. Without the companion claim every two-way mapping would report its
-/// own memory as an unclaimed entry forever.
-pub(crate) fn lingering(store: &Store, declared: &Pass) -> Vec<String> {
-    let mut claimed: Vec<String> = Vec::new();
-    for mapping in &declared.mappings {
-        let entry = declared.entry_of(mapping);
-        claimed.push(companion_of(&entry));
-        claimed.push(entry);
-    }
-    store
-        .entries()
-        .filter(|entry| !claimed.iter().any(|held| held == entry))
-        .map(str::to_owned)
-        .collect()
-}
-
-/// Read both sides of one mapping and decide what its mode says to do.
-///
-/// The value verdict is decided first and a field divergence never displaces
-/// it, which is `crate::sync::decide`'s stated precedence: a mapping whose
-/// value and whose declared fields both differ is `updated` or `conflict`,
-/// never `fields diverged`, because the same body that repairs the value
-/// carries the fields.
-fn decide(workspace: &Workspace, store: &Store, mapping: &PassMapping) -> Decision {
-    let entry = mapping.pass.path.clone();
-
-    // Before either side is read: a declaration this target cannot honour is
-    // refused rather than partly written. For this target that cannot happen —
-    // every channel is a pipe — but an `{ entry = … }` source is resolved here,
-    // and a source naming an entry the person does not hold is refused here
-    // rather than with a body half written.
-    let declared = match endpoint::resolve_fields(
-        workspace,
-        "pass",
-        &mapping.safix.user,
-        &mapping.pass.fields,
-        &store.capabilities(),
-    ) {
-        Ok(declared) => declared,
-        Err(reason) => return Decision::Settled(Outcome::Refused(reason)),
-    };
-
-    let held = match store.read_record(&entry) {
-        Ok(held) => held,
-        Err(reason) => return Decision::Settled(Outcome::NotJudged(reason)),
-    };
-    let (theirs, held_fields) = match held {
-        Some(record) => (record.value, record.fields),
-        None => (None, ResolvedFields::default()),
-    };
-    let ours = match bridge::held_by_safix(
-        workspace,
-        &mapping.id,
-        &mapping.safix.user,
-        &mapping.safix.name,
-    ) {
-        Ok(held) => held,
-        Err(reason) => return Decision::Settled(Outcome::NotJudged(reason)),
-    };
-
-    let drifted = declared.diff(&held_fields);
-
-    match mapping.mode {
-        PassMode::SafixToPass => match (ours, theirs) {
-            (None, _) => Decision::Settled(Outcome::Refused(empty_source(workspace, mapping))),
-            (Some(ours), Some(theirs)) if ours.equals(&theirs) => {
-                repairing_fields(ours, declared, drifted, false)
-            }
-            (Some(ours), _) => Decision::Push(Pushing {
-                value: ours,
-                remember: false,
-                resolved: declared,
-                drifted: Vec::new(),
-            }),
-        },
-
-        PassMode::PassToSafix => match (ours, theirs) {
-            (_, None) => Decision::Settled(Outcome::Refused(Error::PassEntryAbsent {
-                mapping: mapping.id.clone(),
-                entry,
-                mode: mapping.mode.as_str(),
-            })),
-            // The declaration is the author of a field, and this mode writes
-            // safix rather than the store, so a field difference is reported
-            // and nothing is written.
-            (Some(ours), Some(theirs)) if ours.equals(&theirs) => diverging_fields(drifted),
-            (_, Some(theirs)) => Decision::Pull {
-                value: theirs,
-                remember: false,
-            },
-        },
-
-        PassMode::Backup => match (ours, theirs) {
-            (None, _) => Decision::Settled(Outcome::Refused(empty_source(workspace, mapping))),
-            // Absence is the one case `backup` writes, so the declared fields
-            // ride along with the value that creates the entry.
-            (Some(ours), None) => Decision::Push(Pushing {
-                value: ours,
-                remember: false,
-                resolved: declared,
-                drifted: Vec::new(),
-            }),
-            // `backup` never overwrites an existing entry, and writing its
-            // fields while refusing its value would make `backup` half a mode.
-            (Some(ours), Some(theirs)) if ours.equals(&theirs) => diverging_fields(drifted),
-            // The whole of what `backup` is: an existing differing value is
-            // reported and never overwritten.
-            (Some(_), Some(_)) => Decision::Settled(Outcome::Conflict),
-        },
-
-        PassMode::TwoWay => two_way(store, &entry, ours, theirs, declared, drifted),
-    }
-}
-
-/// A two-way mapping's decision: the shared judge's verdict over the two values
-/// and the agreement the companion entry remembers, worded as this target's
-/// own.
-fn two_way(
-    store: &Store,
-    entry: &str,
-    ours: Option<Secret>,
-    theirs: Option<Secret>,
-    declared: ResolvedFields,
-    drifted: Vec<&'static str>,
-) -> Decision {
-    let remembered = recorded(store, entry);
-    let agreement = |remembered: &Secret, value: &Secret| agrees(remembered, value);
-    let verdict = endpoint::judge(
-        ours.as_ref(),
-        theirs.as_ref(),
-        remembered.as_ref(),
-        &agreement,
-    );
-    match verdict {
-        Verdict::Unchanged => match ours {
-            // A field has one author, so a two-way mapping's fields converge
-            // toward the declaration — and no agreement is recorded for one,
-            // because there is nothing for a memory to arbitrate.
-            Some(ours) => repairing_fields(ours, declared, drifted, false),
-            None => Decision::Settled(Outcome::Unchanged),
-        },
-        Verdict::Conflict => Decision::Settled(Outcome::Conflict),
-        Verdict::PushValue { remember } => match ours {
-            Some(value) => Decision::Push(Pushing {
-                value,
-                remember,
-                resolved: declared,
-                drifted: Vec::new(),
-            }),
-            None => Decision::Settled(Outcome::Conflict),
-        },
-        Verdict::PullValue { remember } => match theirs {
-            Some(value) => Decision::Pull { value, remember },
-            None => Decision::Settled(Outcome::Conflict),
-        },
-    }
-}
-
-/// The two sides' values agree: either there is nothing to do, or the declared
-/// fields moved and this mode writes them.
-fn repairing_fields(
-    ours: Secret,
-    resolved: ResolvedFields,
-    drifted: Vec<&'static str>,
-    remember: bool,
-) -> Decision {
-    if drifted.is_empty() {
-        return Decision::Settled(Outcome::Unchanged);
-    }
-    Decision::Push(Pushing {
-        value: ours,
-        remember,
-        resolved,
-        drifted,
-    })
-}
-
-/// The two sides' values agree and this mode does not write the store's side,
-/// so a field difference is the finding.
-fn diverging_fields(drifted: Vec<&'static str>) -> Decision {
-    if drifted.is_empty() {
-        return Decision::Settled(Outcome::Unchanged);
-    }
-    Decision::Settled(Outcome::FieldsDiverged(drifted))
-}
-
-/// The agreement the companion entry remembers, as the bytes it holds.
-///
-/// A companion that will not read is treated as absent rather than as a
-/// refusal: the memory is safix's own bookkeeping, and a run that stopped over
-/// it would refuse a mapping whose two sides it can see perfectly well.
-fn recorded(store: &Store, entry: &str) -> Option<Secret> {
-    store
-        .read_record(&companion_of(entry))
-        .ok()
-        .flatten()
-        .and_then(|record| record.value)
-}
-
-/// Whether the remembered agreement is the one this value would have recorded.
-fn agrees(remembered: &Secret, value: &Secret) -> bool {
-    let line = memory_of(value);
-    Secret::read_from(&mut line.as_bytes()).is_ok_and(|written| written.equals(remembered))
-}
-
-/// The line a converging two-way write records the agreement as.
-///
-/// `pub(crate)` rather than public: it is a derivative of a value, and the one
-/// place it may land is the encrypted store.
-pub(crate) fn memory_of(value: &Secret) -> String {
-    format!("{FORMAT} {}", value.fingerprint())
-}
-
-/// safix holds nothing for this mapping, and its mode makes safix the source.
-fn empty_source(workspace: &Workspace, mapping: &PassMapping) -> Error {
-    let (file, generated) = workspace
-        .resolve(&mapping.safix.user, &mapping.safix.name)
-        .map_or_else(
-            |_| (String::new(), false),
-            |placement| (placement.file.clone(), placement.generator.is_some()),
-        );
-    Error::SyncSourceEmpty {
-        mapping: mapping.id.clone(),
-        user: mapping.safix.user.clone(),
-        name: mapping.safix.name.clone(),
-        file,
-        generated,
-    }
-}
-
-/// Write the store's side — the value and the declared fields in one body — and
-/// the agreement when the mode remembers one.
-fn push(
-    progress: &dyn Progress,
-    store: &mut Store,
-    mapping: &PassMapping,
-    pushing: Pushing,
-) -> Outcome {
-    let entry = mapping.pass.path.clone();
-    log(
-        progress,
-        &format!(
-            "safix: flake.safix.users.{}.{} -> {entry}",
-            mapping.safix.user, mapping.safix.name,
-        ),
-    );
-    let Pushing {
-        value,
-        remember,
-        resolved,
-        drifted,
-    } = pushing;
-    let record = Record {
-        value: Some(value),
-        fields: resolved,
-    };
-    if let Err(reason) = store.write_record(&entry, &record) {
-        return Outcome::Refused(reason);
-    }
-    if let Err(reason) = remembered_after(store, &entry, record.value.as_ref(), remember) {
-        return Outcome::Refused(reason);
-    }
-    // The whole of the precedence between a value and a field, in one place: an
-    // empty `drifted` is a value that moved, and a non-empty one is a value
-    // that agreed and fields that did not.
-    if drifted.is_empty() {
-        return Outcome::Updated;
-    }
-    Outcome::FieldsUpdated(drifted)
-}
-
-/// Write safix's side through the ordinary write path, and the agreement when
-/// the mode remembers one.
-///
-/// Only the value crosses. A field is a declaration and safix's side has
-/// nowhere to hold one — a safix entry is a file, a key inside it and an
-/// audience — so a pull writes the value alone.
-fn pull(
-    workspace: &Workspace,
-    progress: &dyn Progress,
-    store: &mut Store,
-    mapping: &PassMapping,
-    value: Secret,
-    remember: bool,
-) -> Outcome {
-    let entry = mapping.pass.path.clone();
-    log(
-        progress,
-        &format!(
-            "safix: {entry} -> flake.safix.users.{}.{}",
-            mapping.safix.user, mapping.safix.name,
-        ),
-    );
-
-    // The memory is derived from a second copy, because the write path below
-    // consumes the value it is handed.
-    let memory = memory_of(&value);
-    let status = set::run_committing(
-        workspace,
-        progress,
-        &mut Held(Some(value)),
-        &mapping.safix.user,
-        &mapping.safix.name,
-        &commit_subject(mapping),
-    );
-    match status {
-        Err(reason) => return Outcome::Refused(reason),
-        Ok(status) if status != 0 => {
-            return Outcome::Refused(Error::PassCommandFailed {
-                entry: entry.clone(),
-                arguments: String::from("<the safix write path>"),
-                output: format!("sops exited {status}; its own message is above"),
-            });
-        }
-        Ok(_) => {}
-    }
-
-    if remember {
-        let recorded = match Secret::read_from(&mut memory.as_bytes()) {
-            Ok(recorded) => recorded,
-            Err(reason) => return Outcome::Refused(reason),
-        };
-        let record = Record {
-            value: Some(recorded),
-            fields: ResolvedFields::default(),
-        };
-        if let Err(reason) = store.write_record(&companion_of(&entry), &record) {
-            return Outcome::Refused(reason);
-        }
-    }
-    Outcome::Pulled
-}
-
-/// Record the agreement, after the value it is about has landed.
-///
-/// The memory follows the value because the other order loses data, which is the
-/// reasoning `crate::sync::remembered_after` records: a memory written first
-/// and then not followed by its value would say the two sides agreed on a value
-/// only one of them holds, and the next run would read that as "the side
-/// holding the new value never changed" and converge the other way —
-/// overwriting the new value with the old one.
-///
-/// The companion carries no declared field, because it is safix's own
-/// bookkeeping rather than an entry a mapping mirrors.
-fn remembered_after(
-    store: &mut Store,
-    entry: &str,
-    value: Option<&Secret>,
-    remember: bool,
-) -> Result<()> {
-    if !remember {
-        return Ok(());
-    }
-    let Some(value) = value else {
-        return Ok(());
-    };
-    let line = memory_of(value);
-    let recorded = Secret::read_from(&mut line.as_bytes())?;
-    store.write_record(
-        &companion_of(entry),
-        &Record {
-            value: Some(recorded),
-            fields: ResolvedFields::default(),
-        },
-    )
-}
-
-/// The commit subject a mirrored value lands under.
-#[must_use]
-pub fn commit_subject(mapping: &PassMapping) -> String {
-    format!(
-        "chore(safix): sync {} for {}",
-        mapping.id, mapping.safix.user
-    )
 }
 
 #[cfg(test)]

@@ -66,6 +66,62 @@ Deleting a companion is safe and returns the mapping to bootstrap.
 A conflict is a finding and never a guess.
 Where both sides have moved since the last agreement, nothing is written, and the report names the two one-way modes that each resolve it.
 
+## One entry in several stores
+
+Map the same safix entry to more than one of KeePassXC, `pass`, Bitwarden and 1Password, and safix is the hub between them: one `safix sync` judges every mapping of that entry together.
+
+```nix
+{
+  flake.safix.keepassxc.mappings.api = {
+    mode = "two-way";
+    safix = { user = "alice"; name = "api-token"; };
+    kdbx.path = "alice/api";
+  };
+  flake.safix.bitwarden.mappings.api-bw = {
+    mode = "two-way";
+    safix = { user = "alice"; name = "api-token"; };
+    bitwarden.item = "api";
+  };
+  flake.safix.onepassword.mappings.api-op = {
+    mode = "two-way";
+    safix = { user = "alice"; name = "api-token"; };
+    onepassword = { vault = "Private"; item = "api"; };
+  };
+}
+```
+
+Change the item in Bitwarden on your phone and run `safix sync`: the one run pulls the new value into safix and writes it to the KeePassXC entry and the 1Password item.
+
+```text
+api  alice.api-token -> safix/alice/api  two-way  updated
+api-bw  api -> alice.api-token  two-way  pulled
+api-op  alice.api-token -> Private/api  two-way  updated
+```
+
+A store moved when it changed since its last agreement on a two-way mapping, or when a `<target>-to-safix` mapping names it and it holds a value other than safix's.
+There is no ranking of stores; the rules are these.
+
+- One store moved, or several moved to the same value: safix takes that value once, and every other mapping of the entry converges to it in its own mode, in the same run.
+- Two stores moved to different values: nothing is written for the entry, and every mapping of it reports `conflict` and names the mappings that moved.
+- A `<target>-to-safix` mapping whose store would be left holding the old value is never written to, so it is a conflict as well, named with the store that moved.
+- A mapping of the entry that could not be read withholds the whole entry, because its store may have moved too; each mapping that would have been written reports `safix::sync_group_incomplete` instead.
+
+A run narrowed to a target or to named mappings judges only the mappings it selected, as if the others were not declared.
+Run a bare `safix sync` to converge an entry across all of its stores.
+
+`safix audit` prints the entry's stores side by side, after every target's own section:
+
+```text
+across stores:
+  alice.api-token
+    keepassxc  agrees         safix/alice/api  (api)
+    1password  agrees         Private/api  (api-op)
+    bitwarden  differs        api  (api-bw)
+```
+
+Each line says whether that store agrees with safix, differs, holds nothing, has a declared field that differs, or could not be read.
+The table never changes the exit status, which the findings above it already decide.
+
 ## What is never deleted
 
 Nothing, on either side, in any mode.
