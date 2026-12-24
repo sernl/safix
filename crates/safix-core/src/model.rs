@@ -592,24 +592,21 @@ impl Placements {
     /// person's public output.
     #[must_use]
     pub fn dependency(&self, user: &str, dependency: &str) -> Option<Dependency<'_>> {
-        match dependency.split_once('/') {
-            Some((owner, name)) => {
-                let (owner, placements) = self.0.get_key_value(owner)?;
-                let (name, placement) = placements.get_key_value(name)?;
-                Some(Dependency {
-                    owner,
-                    name,
-                    placement,
-                })
-            }
-            None => {
-                let (name, placement) = self.held_by(user)?.get_key_value(dependency)?;
-                Some(Dependency {
-                    owner: &placement.owner,
-                    name,
-                    placement,
-                })
-            }
+        if let Some((owner, name)) = dependency.split_once('/') {
+            let (owner, placements) = self.0.get_key_value(owner)?;
+            let (name, placement) = placements.get_key_value(name)?;
+            Some(Dependency {
+                owner,
+                name,
+                placement,
+            })
+        } else {
+            let (name, placement) = self.held_by(user)?.get_key_value(dependency)?;
+            Some(Dependency {
+                owner: &placement.owner,
+                name,
+                placement,
+            })
         }
     }
 
@@ -2040,6 +2037,10 @@ mod tests {
     /// alice's `api-token` with its public half, granted to bob, and two
     /// generators of bob's: `hash` reads the granted secret by its bare name
     /// and `fp` reads alice's public half as `alice/api-token-pub`.
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "the fixture's own literal; a missing key is a broken fixture"
+    )]
     fn across_people() -> Placements {
         let mut tree: serde_json::Value = serde_json::from_str(PLACEMENT).unwrap();
         let token = tree["alice"]["api-token"].clone();
@@ -2127,12 +2128,11 @@ mod tests {
             names(&["api-token-pub"]),
             [("bob".to_owned(), "fp".to_owned())]
         );
-        assert!(names(&["unread"]).is_empty());
+        assert_eq!(names(&["unread"]), Vec::<(String, String)>::new());
         // bob's own outputs have no dependents in alice's set.
-        assert!(
-            placements
-                .dependents_elsewhere("bob", &["hash".to_owned()])
-                .is_empty()
+        assert_eq!(
+            placements.dependents_elsewhere("bob", &["hash".to_owned()]),
+            Vec::<(String, String)>::new()
         );
     }
 

@@ -421,11 +421,9 @@ fn report_dependents_elsewhere(
         "safix: these generators of other people read a value this run replaced, and were not \
          re-run:\n",
     );
-    for (person, generator) in &dependents {
-        text.push_str(&format!(
-            "    safix generate --regenerate {person} {generator}\n"
-        ));
-    }
+    text.extend(dependents.iter().map(|(person, generator)| {
+        format!("    safix generate --regenerate {person} {generator}\n")
+    }));
     text.push_str("  Each runs under its owner's identity; `safix check` reports it until then.");
     log(progress, &text);
     Ok(())
@@ -803,6 +801,61 @@ fn holds_a_value(workspace: &Workspace, target: &Target) -> Result<bool> {
     }
 }
 
+/// Place one declared dependency of `generator` under `$in`.
+fn stage_dependency(
+    workspace: &Workspace,
+    tree: &Tree,
+    user: &str,
+    generator: &str,
+    name: &str,
+) -> Result<()> {
+    // The directory is named for the entry the value's producer is
+    // declared on, which is clan's keying: `$in/openssh/…` means
+    // here what it means there. A dependency nothing generates —
+    // a hand-set value, which safix has and clan does not — is
+    // keyed by its own name, because there is no producer to name
+    // it after and inventing one would be a directory naming
+    // nothing. Another person's public output, `<owner>/<name>`,
+    // is keyed by its owner first, so two people's generators of
+    // one name never share a directory.
+    //
+    // Only the declared dependency is placed under it. clan
+    // materializes every file of the dependency generator, which
+    // would hand a script depending on a keypair's public half the
+    // private half as well.
+    let placements = workspace.placements()?;
+    let mismatch = || Error::NixSchemaMismatch {
+        attribute: "flake.safix.lib.generatorPlan",
+        cause: format!("'{generator}' depends on '{name}', which no placement resolves"),
+    };
+    let found = placements.dependency(user, name).ok_or_else(mismatch)?;
+    let under = placements.staged_under(user, name).ok_or_else(mismatch)?;
+    let placement = found.placement;
+    match &placement.public {
+        Some(public) => tree.add_public_dependency(
+            &under,
+            found.name,
+            public,
+            &workspace.vault_absolute(public)?,
+        )?,
+        None if name.contains('/') => {
+            return Err(Error::NixSchemaMismatch {
+                attribute: "flake.safix.lib.generatorPlan",
+                cause: format!("'{generator}' depends on '{name}', another person's secret"),
+            });
+        }
+        None => tree.add_dependency(
+            &under,
+            found.name,
+            workspace.sops(),
+            &placement.file,
+            &workspace.vault_absolute(&placement.file)?,
+            &placement.key,
+        )?,
+    }
+    Ok(())
+}
+
 /// Stage every input, run the script, and read every declared output back.
 ///
 /// The staging tree is established before a prompt is asked, so an operator who
@@ -868,60 +921,7 @@ fn mint(
                 tree.add_prompt(&input.name, &answer)?;
             }
             crate::model::InputKind::Dependency => {
-                // The directory is named for the entry the value's producer is
-                // declared on, which is clan's keying: `$in/openssh/…` means
-                // here what it means there. A dependency nothing generates —
-                // a hand-set value, which safix has and clan does not — is
-                // keyed by its own name, because there is no producer to name
-                // it after and inventing one would be a directory naming
-                // nothing. Another person's public output, `<owner>/<name>`,
-                // is keyed by its owner first, so two people's generators of
-                // one name never share a directory.
-                //
-                // Only the declared dependency is placed under it. clan
-                // materializes every file of the dependency generator, which
-                // would hand a script depending on a keypair's public half the
-                // private half as well.
-                let placements = workspace.placements()?;
-                let mismatch = || Error::NixSchemaMismatch {
-                    attribute: "flake.safix.lib.generatorPlan",
-                    cause: format!(
-                        "'{generator}' depends on '{}', which no placement resolves",
-                        input.name
-                    ),
-                };
-                let found = placements
-                    .dependency(user, &input.name)
-                    .ok_or_else(mismatch)?;
-                let under = placements
-                    .staged_under(user, &input.name)
-                    .ok_or_else(mismatch)?;
-                let placement = found.placement;
-                match &placement.public {
-                    Some(public) => tree.add_public_dependency(
-                        &under,
-                        found.name,
-                        public,
-                        &workspace.vault_absolute(public)?,
-                    )?,
-                    None if input.name.contains('/') => {
-                        return Err(Error::NixSchemaMismatch {
-                            attribute: "flake.safix.lib.generatorPlan",
-                            cause: format!(
-                                "'{generator}' depends on '{}', another person's secret",
-                                input.name
-                            ),
-                        });
-                    }
-                    None => tree.add_dependency(
-                        &under,
-                        found.name,
-                        workspace.sops(),
-                        &placement.file,
-                        &workspace.vault_absolute(&placement.file)?,
-                        &placement.key,
-                    )?,
-                }
+                stage_dependency(workspace, &tree, user, generator, &input.name)?;
             }
         }
     }

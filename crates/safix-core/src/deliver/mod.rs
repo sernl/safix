@@ -48,6 +48,11 @@ pub enum Selection {
 /// What one deliverable entry promises, from the contract or, for a placement
 /// no declaration file reaches, from the defaults.
 #[derive(Debug, Clone)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "four independent facts about one entry, each read on its own by a \
+              different caller; no one of them is a state of another"
+)]
 pub struct Deliverable {
     /// The variable it is delivered as.
     pub variable: String,
@@ -340,7 +345,7 @@ pub fn plan<'w>(workspace: &'w Workspace, user: &str, selection: &Selection) -> 
     // An intermediary stays among the specs, so a `composed` value can read
     // it, and is never selected: `--all` passes over it, and naming it is
     // refused rather than delivered.
-    let named = |name: &String| -> Result<()> {
+    let admit = |name: &String| -> Result<()> {
         match specs.get(name) {
             None => Err(unknown(name)),
             Some(spec) if spec.intermediary => Err(Error::IntermediaryNotDelivered {
@@ -359,7 +364,7 @@ pub fn plan<'w>(workspace: &'w Workspace, user: &str, selection: &Selection) -> 
         Selection::Only(names) => {
             let mut chosen: Vec<String> = Vec::new();
             for name in names {
-                named(name)?;
+                admit(name)?;
                 if !chosen.contains(name) {
                     chosen.push(name.clone());
                 }
@@ -377,7 +382,7 @@ pub fn plan<'w>(workspace: &'w Workspace, user: &str, selection: &Selection) -> 
                 })?;
             let mut chosen: Vec<String> = Vec::new();
             for name in listed {
-                named(name)?;
+                admit(name)?;
                 if !chosen.contains(name) {
                     chosen.push(name.clone());
                 }
