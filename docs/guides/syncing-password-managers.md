@@ -122,6 +122,32 @@ across stores:
 Each line says whether that store agrees with safix, differs, holds nothing, has a declared field that differs, or could not be read.
 The table never changes the exit status, which the findings above it already decide.
 
+## Many entries at once
+
+A mirror writes the mappings for you: it selects entries by who holds them and by name, and names an address template on each store.
+
+```nix
+{
+  flake.safix.mirrors.work = {
+    users = [ "alice" ];
+    group = "oncall";
+    names = [ "api-*" ];
+    keepassxc = {
+      mode = "two-way";
+      kdbx.path = "{user}/{name}";
+    };
+    bitwarden = {
+      mode = "two-way";
+      bitwarden = { folder = "safix"; item = "{user}-{name}"; };
+    };
+  };
+}
+```
+
+Every entry alice or a person in `oncall` holds whose name starts with `api-` gets a KeePassXC mapping and a Bitwarden mapping, named for example `work.alice.api-token`, and the hub judges the two together.
+`safix sync keepassxc work.alice.api-token` narrows to one of them like any mapping.
+An expansion that would reuse a hand-written mapping's name or address, or that a target's own rule refuses, fails evaluation naming the mirror.
+
 ## What is never deleted
 
 Nothing, on either side, in any mode.

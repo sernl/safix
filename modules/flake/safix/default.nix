@@ -21,6 +21,7 @@ let
   passLib = import ./pass.nix { inherit lib; };
   bitwardenLib = import ./bitwarden.nix { inherit lib; };
   onepasswordLib = import ./onepassword.nix { inherit lib; };
+  mirrorsLib = import ./mirrors.nix { inherit lib; };
 
   cfg = config.flake.safix;
 
@@ -33,6 +34,10 @@ let
   };
 
   sortNames = lib.sort (a: b: a < b);
+
+  # Every store target's mappings, hand-written and expanded from
+  # `flake.safix.mirrors`; a refused expansion throws here, naming the mirror.
+  storeMappings = mirrorsLib.mappingsOf registry cfg;
 
   # The records the resolver reads, as one value. Named once so that a record
   # added to the namespace reaches every projection below rather than whichever
@@ -389,7 +394,7 @@ in
         yubikey
         keyFile
         ;
-      mappings = keepassxcLib.mappingsOf cfg.keepassxc;
+      mappings = storeMappings.keepassxc;
     };
 
     # The declared pass store, flattened into what `safix sync` reads: the store
@@ -403,7 +408,7 @@ in
     # make this value root-dependent, which `safix-examples` compares.
     pass = {
       inherit (cfg.pass) store;
-      mappings = passLib.mappingsOf cfg.pass;
+      mappings = storeMappings.pass;
     };
 
     # The declared vault, flattened into what `safix sync` reads: the optional
@@ -416,7 +421,7 @@ in
     # so nothing is copied into the store by naming it at all.
     bitwarden = {
       inherit (cfg.bitwarden) server;
-      mappings = bitwardenLib.mappingsOf cfg.bitwarden;
+      mappings = storeMappings.bitwarden;
     };
 
     # The declared 1Password mirror, flattened into what `safix sync` reads: the
@@ -431,7 +436,7 @@ in
     # value resolves to two different strings for those two consumers.
     onepassword = {
       inherit (cfg.onepassword) account;
-      mappings = onepasswordLib.mappingsOf cfg.onepassword;
+      mappings = storeMappings.onepassword;
     };
 
     # The alphabet a user, anchor or secret name must be drawn from, as the

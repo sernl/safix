@@ -154,6 +154,7 @@
         ./modules/flake/checks/json.nix
         ./modules/flake/checks/keepassxc.nix
         ./modules/flake/checks/materialization.nix
+        ./modules/flake/checks/mirrors.nix
         ./modules/flake/checks/namespace.nix
         ./modules/flake/checks/onepassword.nix
         ./modules/flake/checks/pass.nix
