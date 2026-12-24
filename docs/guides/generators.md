@@ -251,6 +251,18 @@ A write outside `$out` fails, so a fragment cannot leave plaintext somewhere saf
 
 A validation fragment has no writable path at all: the staging root is already shredded by the time a candidate is judged.
 
+A script has no terminal.
+Its standard input is empty, and a prompt's answer reaches it only as the file under `$prompts`.
+Its standard output and standard error are pipes, and safix copies what arrives on them to its own standard output and standard error, so a `set -x` trace or a progress line still reaches your screen.
+On Linux it runs in a session of its own with no controlling terminal; on macOS the sandbox profile refuses to open `/dev/tty`.
+Either way `/dev/tty` does not open, and the script holds no descriptor on the terminal you run safix from.
+So a script cannot read what you type, at a prompt or anywhere else in the run, and cannot change the terminal's settings or push input into it.
+What it prints still reaches your screen as it printed it, so a line it prints that looks like a question from safix is not one: safix asks only before or between scripts, never while one runs.
+A validation fragment runs the same way, with the candidate on standard input.
+Interrupting the run with Ctrl-C ends the script with it.
+
+Up to 0.6.1 a script on Linux could open `/dev/tty` and read and write the terminal safix ran in; [Threat model](../concepts/threat-model.md#generator-scripts-and-the-terminal) says what that exposed.
+
 The staging directory is created mode `0700` on a filesystem safix asks the kernel about rather than infers from its name, and it is overwritten and removed however the run ends.
 
 There is no fallback to `/tmp`.
