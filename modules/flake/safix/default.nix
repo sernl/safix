@@ -35,6 +35,14 @@ let
 
   sortNames = lib.sort (a: b: a < b);
 
+  # One option of a store table the declaration file declares, defined only
+  # when the file sets it, so the option's own default stands otherwise.
+  fromFile =
+    table: field:
+    lib.mkIf (
+      declared && (declarationFile.stores.${table} or { }) ? ${field}
+    ) declarationFile.stores.${table}.${field};
+
   # Every store target's mappings, hand-written and expanded from
   # `flake.safix.mirrors`; a refused expansion throws here, naming the mirror.
   #
@@ -125,10 +133,28 @@ in
         storage = lib.mkIf declared declarationFile.storage;
         rotation = lib.mkIf declared declarationFile.rotation;
         requireReason = lib.mkIf declared declarationFile.requireReason;
-        keepassxc = lib.mkIf declared (declarationFile.stores.keepassxc or { });
-        pass = lib.mkIf declared (declarationFile.stores.pass or { });
-        bitwarden = lib.mkIf declared (declarationFile.stores.bitwarden or { });
-        onepassword = lib.mkIf declared (declarationFile.stores.onepassword or { });
+        # Per option rather than per table: `keepassxc` and its siblings are
+        # option sets, and a condition over a whole set would be pushed down
+        # through the set's content, forcing the file before knowing it exists.
+        keepassxc = {
+          database = fromFile "keepassxc" "database";
+          group = fromFile "keepassxc" "group";
+          keyFile = fromFile "keepassxc" "keyFile";
+          yubikey = fromFile "keepassxc" "yubikey";
+          mappings = fromFile "keepassxc" "mappings";
+        };
+        pass = {
+          store = fromFile "pass" "store";
+          mappings = fromFile "pass" "mappings";
+        };
+        bitwarden = {
+          server = fromFile "bitwarden" "server";
+          mappings = fromFile "bitwarden" "mappings";
+        };
+        onepassword = {
+          account = fromFile "onepassword" "account";
+          mappings = fromFile "onepassword" "mappings";
+        };
         mirrors = lib.mkIf declared (declarationFile.stores.mirrors or { });
       };
     }
