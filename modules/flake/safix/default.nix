@@ -137,31 +137,16 @@ in
         storage = lib.mkIf declared declarationFile.storage;
         rotation = lib.mkIf declared declarationFile.rotation;
         requireReason = lib.mkIf declared declarationFile.requireReason;
-        # Per option rather than per table: `keepassxc` and its siblings are
-        # option sets, and a condition over a whole set would be pushed down
-        # through the set's content, forcing the file before knowing it exists.
-        keepassxc = {
-          database = fromFile "keepassxc" "database";
-          group = fromFile "keepassxc" "group";
-          keyFile = fromFile "keepassxc" "keyFile";
-          yubikey = fromFile "keepassxc" "yubikey";
-          mappings = fromFile "keepassxc" "mappings";
-        };
-        pass = {
-          store = fromFile "pass" "store";
-          mappings = fromFile "pass" "mappings";
-        };
-        bitwarden = {
-          server = fromFile "bitwarden" "server";
-          mappings = fromFile "bitwarden" "mappings";
-        };
-        onepassword = {
-          account = fromFile "onepassword" "account";
-          mappings = fromFile "onepassword" "mappings";
-        };
         mirrors = lib.mkIf declared (declarationFile.stores.mirrors or { });
         agePlugins = lib.mkIf declared declarationFile.agePlugins;
-      };
+      }
+      # Every store table a declaration file may name, per option rather than
+      # per table: each is an option set, and a condition over a whole set
+      # would be pushed down through the set's content, forcing the file before
+      # knowing it exists.
+      // lib.mapAttrs (
+        table: target: lib.genAttrs (builtins.attrValues target.scalars ++ [ "mappings" ]) (fromFile table)
+      ) declarationFileLib.storeTargets;
     }
   ];
 

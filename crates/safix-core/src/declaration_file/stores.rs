@@ -19,8 +19,13 @@ use super::names;
 use crate::bridge::RESERVED_MAPPING_WORDS;
 use crate::{Error, Result};
 
-/// The tables this module reads, as they sit at the top level of a file.
-pub(crate) const TABLES: [&str; 5] = ["keepassxc", "pass", "bitwarden", "onepassword", "mirrors"];
+/// The table mirrors are declared under, beside one table per target.
+const MIRRORS: &str = "mirrors";
+
+/// Whether a top-level table is one this module reads.
+pub(crate) fn is_table(name: &str) -> bool {
+    name == MIRRORS || TARGETS.iter().any(|target| target.table == name)
+}
 
 /// The suffix the companion of a two-way mapping's entry carries, on the two
 /// targets that keep the memory in a companion entry.
@@ -35,32 +40,97 @@ enum Channel {
     Unsupported,
 }
 
-/// One store target as a declaration file declares it.
+/// What one field of a target's own table, or of a mapping's far side, holds.
+#[derive(Clone, Copy)]
+enum Holds {
+    /// A string that must be given.
+    Required,
+    /// A string, projected as null where the file leaves it out.
+    Optional,
+    /// A string with the default the target's nix option gives it.
+    Default(&'static str),
+    /// A table of further fields, projected as null where it is left out.
+    Table(&'static [Field]),
+}
+
+/// One field as a declaration file spells it and as the projection does.
+struct Field {
+    /// The key in the file, in snake case.
+    name: &'static str,
+    /// The attribute the nix option projects it under.
+    projected: &'static str,
+    holds: Holds,
+}
+
+const fn field(name: &'static str, holds: Holds) -> Field {
+    Field {
+        name,
+        projected: name,
+        holds,
+    }
+}
+
+/// One store target as a declaration file declares it: the whole of what this
+/// module knows about a target, so its table, its mappings, its mirror leg and
+/// its refusals all follow from one of these.
+///
+/// The editor schema is held to it by
+/// `the_editor_schema_describes_every_registered_target`, and the nix reader by
+/// `checks.safix-declaration-file-agreement`.
 struct Target {
-    /// The table's name, which is the target's attribute.
+    /// The table's name, and the option's under `flake.safix`.
     table: &'static str,
     /// The word its modes are spelled with.
     word: &'static str,
     /// The attribute a mapping's far side is declared under.
     side: &'static str,
-    /// The far side's address fields beside `fields`, each required unless
-    /// listed in `optional`.
-    address: &'static [&'static str],
-    optional: &'static [&'static str],
-    /// Whether the memory is a companion entry, whose suffix is reserved.
-    companion: bool,
+    /// The target's own settings, beside `mappings`.
+    settings: &'static [Field],
+    /// The far side's address fields, beside `fields`.
+    address: &'static [Field],
+    /// The address a far side names, as the target's reports name it, from the
+    /// target's settings and the far side as they are projected.
+    names: fn(&Map<String, Value>, &Value) -> String,
+    /// The address field whose value may not end in [`STATE_SUFFIX`], for a
+    /// target that keeps the memory in a companion entry.
+    companion: Option<&'static str>,
     /// username, url, notes, tags.
     channels: [Channel; 4],
 }
 
-const TARGETS: [Target; 4] = [
+/// One string of a projected record, or nothing where it holds none.
+fn text<'v>(record: &'v Value, field: &str) -> &'v str {
+    record.get(field).and_then(Value::as_str).unwrap_or("")
+}
+
+/// Every target a declaration file may name.
+static TARGETS: [Target; 4] = [
     Target {
         table: "keepassxc",
         word: "keepassxc",
         side: "kdbx",
-        address: &["path"],
-        optional: &[],
-        companion: true,
+        settings: &[
+            field("database", Holds::Optional),
+            field("group", Holds::Default("safix")),
+            Field {
+                name: "key_file",
+                projected: "keyFile",
+                holds: Holds::Optional,
+            },
+            field(
+                "yubikey",
+                Holds::Table(&[
+                    field("slot", Holds::Required),
+                    field("serial", Holds::Optional),
+                ]),
+            ),
+        ],
+        address: &[field("path", Holds::Required)],
+        names: |settings, side| {
+            let group = settings.get("group").and_then(Value::as_str).unwrap_or("");
+            format!("{group}/{}", text(side, "path"))
+        },
+        companion: Some("path"),
         channels: [
             Channel::Argv,
             Channel::Argv,
@@ -72,18 +142,26 @@ const TARGETS: [Target; 4] = [
         table: "pass",
         word: "pass",
         side: "pass",
-        address: &["path"],
-        optional: &[],
-        companion: true,
+        settings: &[field("store", Holds::Default("~/.password-store"))],
+        address: &[field("path", Holds::Required)],
+        names: |_, side| text(side, "path").to_owned(),
+        companion: Some("path"),
         channels: [Channel::Stdin; 4],
     },
     Target {
         table: "bitwarden",
         word: "bitwarden",
         side: "bitwarden",
-        address: &["folder", "item"],
-        optional: &["folder"],
-        companion: false,
+        settings: &[field("server", Holds::Optional)],
+        address: &[
+            field("folder", Holds::Optional),
+            field("item", Holds::Required),
+        ],
+        names: |_, side| match side.get("folder").and_then(Value::as_str) {
+            Some(folder) => format!("{folder}/{}", text(side, "item")),
+            None => text(side, "item").to_owned(),
+        },
+        companion: None,
         channels: [
             Channel::Stdin,
             Channel::Stdin,
@@ -95,9 +173,13 @@ const TARGETS: [Target; 4] = [
         table: "onepassword",
         word: "1password",
         side: "onepassword",
-        address: &["vault", "item"],
-        optional: &[],
-        companion: false,
+        settings: &[field("account", Holds::Optional)],
+        address: &[
+            field("vault", Holds::Required),
+            field("item", Holds::Required),
+        ],
+        names: |_, side| format!("{}/{}", text(side, "vault"), text(side, "item")),
+        companion: None,
         channels: [Channel::Stdin; 4],
     },
 ];
@@ -121,7 +203,7 @@ pub(crate) fn overlay(base: &mut BTreeMap<String, Value>, own: BTreeMap<String, 
         for (key, value) in own {
             match (key.as_str(), merged.get_mut(&key), value) {
                 ("mappings", Some(Value::Object(held)), Value::Object(added))
-                    if table != "mirrors" =>
+                    if table != MIRRORS =>
                 {
                     held.extend(added);
                 }
@@ -232,6 +314,40 @@ impl Reader<'_> {
         }))
     }
 
+    /// The declared fields of one table, projected.
+    fn record(
+        &self,
+        table: &Map<String, Value>,
+        at: &str,
+        fields: &[Field],
+    ) -> Result<Map<String, Value>> {
+        let mut record = Map::new();
+        for field in fields {
+            let value = match field.holds {
+                Holds::Required => Value::String(self.required(table, at, field.name)?),
+                Holds::Optional => self
+                    .string(table, at, field.name)?
+                    .map_or(Value::Null, Value::String),
+                Holds::Default(default) => Value::String(
+                    self.string(table, at, field.name)?
+                        .unwrap_or_else(|| default.to_owned()),
+                ),
+                Holds::Table(inner) => match table.get(field.name) {
+                    None => Value::Null,
+                    Some(value) => {
+                        let at = format!("{}.{}]", at.trim_end_matches(']'), field.name);
+                        let value = self.object(value, &at)?;
+                        let known: Vec<&str> = inner.iter().map(|field| field.name).collect();
+                        self.known(value, &at, &known)?;
+                        Value::Object(self.record(value, &at, inner)?)
+                    }
+                },
+            };
+            record.insert(field.projected.to_owned(), value);
+        }
+        Ok(record)
+    }
+
     /// One mapping, in the shape the nix projection gives it.
     fn mapping(&self, target: &Target, id: &str, value: &Value, at: &str) -> Result<Value> {
         let table = self.object(value, at)?;
@@ -258,19 +374,10 @@ impl Reader<'_> {
                 .ok_or_else(|| self.invalid(at, format!("`{}` is missing", target.side)))?,
             &side_at,
         )?;
-        let mut known: Vec<&str> = target.address.to_vec();
+        let mut known: Vec<&str> = target.address.iter().map(|field| field.name).collect();
         known.push("fields");
         self.known(side, &side_at, &known)?;
-        let mut far = Map::new();
-        for field in target.address {
-            let value = if target.optional.contains(field) {
-                self.string(side, &side_at, field)?
-                    .map_or(Value::Null, Value::String)
-            } else {
-                Value::String(self.required(side, &side_at, field)?)
-            };
-            far.insert((*field).to_owned(), value);
-        }
+        let mut far = self.record(side, &side_at, target.address)?;
         far.insert(
             "fields".to_owned(),
             self.fields(side.get("fields"), &format!("{side_at}.fields"))?,
@@ -321,7 +428,12 @@ impl Reader<'_> {
 
     /// The messages a target's rules give for its mappings, the way the
     /// target's nix module words them.
-    fn rules(&self, target: &Target, group: &str, mappings: &[Value]) -> Vec<String> {
+    fn rules(
+        &self,
+        target: &Target,
+        settings: &Map<String, Value>,
+        mappings: &[Value],
+    ) -> Vec<String> {
         let at = |id: &str| format!("flake.safix.{}.mappings.{id}", target.table);
         let mut messages = Vec::new();
         let text = |m: &Value, pointer: &str| {
@@ -367,7 +479,7 @@ impl Reader<'_> {
         let mut by_address: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for m in mappings {
             by_address
-                .entry(address(target, group, m))
+                .entry(address(target, settings, m))
                 .or_default()
                 .push(text(m, "/id"));
         }
@@ -382,13 +494,13 @@ impl Reader<'_> {
         }
         for m in mappings {
             let id = text(m, "/id");
-            if target.companion
-                && text(m, &format!("/{}/path", target.side)).ends_with(STATE_SUFFIX)
+            if let Some(field) = target.companion
+                && text(m, &format!("/{}/{field}", target.side)).ends_with(STATE_SUFFIX)
             {
                 messages.push(format!(
                     "{} names the entry {}, and '{STATE_SUFFIX}' is the suffix safix reserves for the entry a two-way mapping records its last agreement in",
                     at(&id),
-                    address(target, group, m)
+                    address(target, settings, m)
                 ));
             }
             if RESERVED_MAPPING_WORDS.contains(&id.as_str()) {
@@ -433,22 +545,8 @@ fn modes(target: &Target) -> Vec<String> {
 }
 
 /// The address one mapping names, as its target's reports name it.
-fn address(target: &Target, group: &str, m: &Value) -> String {
-    let field = |name: &str| {
-        m.pointer(&format!("/{}/{name}", target.side))
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_owned()
-    };
-    match target.table {
-        "keepassxc" => format!("{group}/{}", field("path")),
-        "pass" => field("path"),
-        "bitwarden" => match m.pointer("/bitwarden/folder").and_then(Value::as_str) {
-            Some(folder) => format!("{folder}/{}", field("item")),
-            None => field("item"),
-        },
-        _ => format!("{}/{}", field("vault"), field("item")),
-    }
+fn address(target: &Target, settings: &Map<String, Value>, m: &Value) -> String {
+    (target.names)(settings, m.get(target.side).unwrap_or(&Value::Null))
 }
 
 /// A glob over a name: `*` any run of characters, `?` one.
@@ -506,17 +604,10 @@ pub(crate) fn project(
 
     let mut records = BTreeMap::new();
     let mut hand: BTreeMap<&'static str, Vec<Value>> = BTreeMap::new();
-    let mut groups: BTreeMap<&'static str, String> = BTreeMap::new();
     for target in &TARGETS {
         let at = format!("[{}]", target.table);
         let table = reader.object(tables.get(target.table).unwrap_or(&none), &at)?;
-        let scalars: &[&str] = match target.table {
-            "keepassxc" => &["database", "group", "key_file", "yubikey"],
-            "pass" => &["store"],
-            "bitwarden" => &["server"],
-            _ => &["account"],
-        };
-        let mut known = scalars.to_vec();
+        let mut known: Vec<&str> = target.settings.iter().map(|field| field.name).collect();
         known.push("mappings");
         reader.known(table, &at, &known)?;
         let mut mappings = Vec::new();
@@ -531,39 +622,8 @@ pub(crate) fn project(
                 )?);
             }
         }
-        let record = match target.table {
-            "keepassxc" => {
-                let group = reader
-                    .string(table, &at, "group")?
-                    .unwrap_or_else(|| "safix".to_owned());
-                groups.insert(target.table, group.clone());
-                let yubikey = match table.get("yubikey") {
-                    None => Value::Null,
-                    Some(value) => {
-                        let yat = "[keepassxc.yubikey]";
-                        let y = reader.object(value, yat)?;
-                        reader.known(y, yat, &["slot", "serial"])?;
-                        json!({
-                            "slot": reader.required(y, yat, "slot")?,
-                            "serial": reader.string(y, yat, "serial")?,
-                        })
-                    }
-                };
-                json!({
-                    "database": reader.string(table, &at, "database")?,
-                    "group": group,
-                    "keyFile": reader.string(table, &at, "key_file")?,
-                    "yubikey": yubikey,
-                })
-            }
-            "pass" => json!({
-                "store": reader.string(table, &at, "store")?.unwrap_or_else(|| "~/.password-store".to_owned()),
-            }),
-            "bitwarden" => json!({ "server": reader.string(table, &at, "server")? }),
-            _ => json!({ "account": reader.string(table, &at, "account")? }),
-        };
-        let group = groups.get(target.table).cloned().unwrap_or_default();
-        if let Some(first) = reader.rules(target, &group, &mappings).into_iter().next() {
+        let record = reader.record(table, &at, target.settings)?;
+        if let Some(first) = reader.rules(target, &record, &mappings).into_iter().next() {
             return Err(reader.invalid(&at, first));
         }
         records.insert(target.table, record);
@@ -572,18 +632,21 @@ pub(crate) fn project(
 
     let mirrored = expand(
         &reader,
-        tables.get("mirrors").unwrap_or(&none),
+        tables.get(MIRRORS).unwrap_or(&none),
         &hand,
-        &groups,
+        &records,
     )?;
     for target in &TARGETS {
         let mut mappings = hand.remove(target.table).unwrap_or_default();
         mappings.extend(mirrored.get(target.table).cloned().unwrap_or_default());
-        if let Some(Value::Object(record)) = records.get_mut(target.table) {
+        if let Some(record) = records.get_mut(target.table) {
             record.insert("mappings".to_owned(), Value::Array(mappings));
         }
     }
-    Ok(records)
+    Ok(records
+        .into_iter()
+        .map(|(table, record)| (table, Value::Object(record)))
+        .collect())
 }
 
 /// Every mirror's mappings, per target, sorted by id; refused as the nix
@@ -592,7 +655,7 @@ fn expand(
     reader: &Reader<'_>,
     mirrors: &Value,
     hand: &BTreeMap<&'static str, Vec<Value>>,
-    groups: &BTreeMap<&'static str, String>,
+    settings: &BTreeMap<&'static str, Map<String, Value>>,
 ) -> Result<BTreeMap<&'static str, Vec<Value>>> {
     let mirrors = reader.object(mirrors, "[mirrors]")?;
     let mut expanded: BTreeMap<&'static str, BTreeMap<String, Value>> = BTreeMap::new();
@@ -636,7 +699,14 @@ fn expand(
         if !TARGETS.iter().any(|t| table.contains_key(t.table)) {
             return Err(reader.invalid(
                 &at,
-                format!("{where_} names no target: declare at least one of bitwarden, keepassxc, onepassword, pass"),
+                format!(
+                    "{where_} names no target: declare at least one of {}",
+                    TARGETS
+                        .iter()
+                        .map(|target| target.table)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
             ));
         }
         let people: BTreeSet<&String> = users.iter().collect();
@@ -684,7 +754,7 @@ fn expand(
             }
         }
     }
-    judge_expansion(reader, expanded, hand, groups)
+    judge_expansion(reader, expanded, hand, settings)
 }
 
 /// The expansion, refused where an id collides with a hand-written mapping or
@@ -693,7 +763,7 @@ fn judge_expansion(
     reader: &Reader<'_>,
     mut expanded: BTreeMap<&'static str, BTreeMap<String, Value>>,
     hand: &BTreeMap<&'static str, Vec<Value>>,
-    groups: &BTreeMap<&'static str, String>,
+    settings: &BTreeMap<&'static str, Map<String, Value>>,
 ) -> Result<BTreeMap<&'static str, Vec<Value>>> {
     let mut result = BTreeMap::new();
     for target in &TARGETS {
@@ -724,13 +794,15 @@ fn judge_expansion(
         }
         let mut together = own;
         together.extend(mirrored.iter().cloned());
-        let group = groups.get(target.table).cloned().unwrap_or_default();
+        let Some(settings) = settings.get(target.table) else {
+            continue;
+        };
         let ids: Vec<&str> = mirrored
             .iter()
             .filter_map(|m| m.get("id").and_then(Value::as_str))
             .collect();
         let refused = reader
-            .rules(target, &group, &together)
+            .rules(target, settings, &together)
             .into_iter()
             .find(|message| {
                 ids.iter().any(|id| {
@@ -757,6 +829,101 @@ mod tests {
             &pattern.chars().collect::<Vec<_>>(),
             &name.chars().collect::<Vec<_>>(),
         )
+    }
+
+    /// One record's schema: a closed table of its fields and `beside`.
+    fn table_schema(fields: &[Field], beside: &[(&str, Value)], required: &[&str]) -> Value {
+        let mut properties = Map::new();
+        let mut needed: Vec<Value> = required.iter().map(|name| json!(name)).collect();
+        for field in fields {
+            let schema = match field.holds {
+                Holds::Table(inner) => table_schema(inner, &[], &[]),
+                _ => json!({ "type": "string" }),
+            };
+            if matches!(field.holds, Holds::Required) {
+                needed.push(json!(field.name));
+            }
+            properties.insert(field.name.to_owned(), schema);
+        }
+        for (name, schema) in beside {
+            properties.insert((*name).to_owned(), schema.clone());
+        }
+        let mut table = json!({
+            "type": "object",
+            "additionalProperties": false,
+            "properties": properties,
+        });
+        if !needed.is_empty()
+            && let Some(table) = table.as_object_mut()
+        {
+            table.insert("required".to_owned(), Value::Array(needed));
+        }
+        table
+    }
+
+    /// The editor schema's tables for every target are the ones its
+    /// registration reads, so a target registered without them, or a field
+    /// added to one side alone, fails here with the text to write.
+    #[test]
+    fn the_editor_schema_describes_every_registered_target() {
+        let schema: Value = serde_json::from_str(include_str!(
+            "../../../../schema/declaration-file.schema.json"
+        ))
+        .unwrap();
+        let reference = |name: &str| json!({ "$ref": format!("#/$defs/{name}") });
+        for target in &TARGETS {
+            let table = target.table;
+            let mode = json!({ "enum": modes(target) });
+            let side = reference(&format!("{table}Side"));
+            let expected = [
+                (
+                    format!("/$defs/{table}Side"),
+                    table_schema(target.address, &[("fields", reference("storeFields"))], &[]),
+                ),
+                (
+                    format!("/$defs/{table}Mapping"),
+                    table_schema(
+                        &[],
+                        &[
+                            ("mode", mode.clone()),
+                            ("safix", reference("storeSafixSide")),
+                            (target.side, side.clone()),
+                        ],
+                        &["mode", "safix", target.side],
+                    ),
+                ),
+                (
+                    format!("/$defs/{table}MirrorLeg"),
+                    table_schema(
+                        &[],
+                        &[("mode", mode), (target.side, side)],
+                        &["mode", target.side],
+                    ),
+                ),
+                (
+                    format!("/$defs/{table}"),
+                    table_schema(
+                        target.settings,
+                        &[(
+                            "mappings",
+                            json!({
+                                "type": "object",
+                                "additionalProperties": reference(&format!("{table}Mapping")),
+                            }),
+                        )],
+                        &[],
+                    ),
+                ),
+                (format!("/properties/{table}"), reference(table)),
+                (
+                    format!("/$defs/mirror/properties/{table}"),
+                    reference(&format!("{table}MirrorLeg")),
+                ),
+            ];
+            for (at, expected) in expected {
+                assert_eq!(schema.pointer(&at), Some(&expected), "{at}: {expected:#}");
+            }
+        }
     }
 
     #[test]

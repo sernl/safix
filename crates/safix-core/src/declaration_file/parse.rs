@@ -363,7 +363,7 @@ impl Reader<'_> {
                 "age_plugins" => age_plugins = self.age_plugins(item)?,
                 "profiles" => profiles = self.profiles(item)?,
                 "scopes" => (scopes, redacted_scopes) = self.scopes(item)?,
-                table if super::stores::TABLES.contains(&table) => {
+                table if super::stores::is_table(table) => {
                     stores.insert(table.to_owned(), self.json(item, &format!("[{table}]"))?);
                 }
                 other => {

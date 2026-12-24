@@ -821,14 +821,13 @@ let
   # read into the option shape of `flake.safix.<table>`. Only the names are
   # judged here; the option types and the targets' own rules judge the rest,
   # and `default.nix` refuses what those rules report for a declaration file.
-  storeTables = [
-    "keepassxc"
-    "pass"
-    "bitwarden"
-    "onepassword"
-    "mirrors"
-  ];
+  storeTables = builtins.attrNames storeTargets ++ [ "mirrors" ];
 
+  # Per target: the attribute a mapping's far side is declared under, that
+  # side's address fields, and the settings beside `mappings`, by the key the
+  # file spells each with. `default.nix` defines the target's options from the
+  # same entry, and `TARGETS` in
+  # `crates/safix-core/src/declaration_file/stores.rs` is the runtime's half.
   storeTargets = {
     keepassxc = {
       side = "kdbx";
@@ -1658,7 +1657,7 @@ let
   };
 in
 {
-  inherit fileName emptyContract;
+  inherit fileName emptyContract storeTargets;
 
   # The contract `flake.safix.delivery` declares, read and judged as the
   # `[profiles.default]` and `[scopes]` of a declaration file are, so the two
