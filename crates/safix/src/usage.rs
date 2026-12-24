@@ -857,8 +857,7 @@ run's.
 
 /// `safix credential -h`.
 pub const CREDENTIAL: &str = "\
-safix credential aws --scope <scope> | --only <name>... | --all [<user>]
-safix credential cargo --scope <scope> | --only <name>... | --all [<user>]
+safix credential aws|cargo --scope <scope> | --only <name>... | --all [<user>]
 safix credential terraform --scope <scope> | --only <name>... | --all
   get|store|forget <host>
   [--repository <dir>] [--reason <text>]

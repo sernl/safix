@@ -383,12 +383,21 @@ pub(crate) const RUN: Grammar = Grammar {
            [--allow-disk-staging] [--redact | --no-redact] [--set-missing] [--reason <text>] \
            [<user>] -- <command> [<argument>...]",
     summary: "start a command with entries in its environment",
+    // `--redact` and `--no-redact` exclude each other, so each selection has
+    // one form with either.
     forms: &[
         run_form(&[
             SCOPE,
             INHERIT_IDENTITY,
             ALLOW_DISK_STAGING,
             REDACT,
+            SET_MISSING,
+            REASON,
+        ]),
+        run_form(&[
+            SCOPE,
+            INHERIT_IDENTITY,
+            ALLOW_DISK_STAGING,
             NO_REDACT,
             SET_MISSING,
             REASON,
@@ -398,6 +407,13 @@ pub(crate) const RUN: Grammar = Grammar {
             INHERIT_IDENTITY,
             ALLOW_DISK_STAGING,
             REDACT,
+            SET_MISSING,
+            REASON,
+        ]),
+        run_form(&[
+            ONLY,
+            INHERIT_IDENTITY,
+            ALLOW_DISK_STAGING,
             NO_REDACT,
             SET_MISSING,
             REASON,
@@ -407,6 +423,13 @@ pub(crate) const RUN: Grammar = Grammar {
             INHERIT_IDENTITY,
             ALLOW_DISK_STAGING,
             REDACT,
+            SET_MISSING,
+            REASON,
+        ]),
+        run_form(&[
+            ALL_ENTRIES,
+            INHERIT_IDENTITY,
+            ALLOW_DISK_STAGING,
             NO_REDACT,
             SET_MISSING,
             REASON,
