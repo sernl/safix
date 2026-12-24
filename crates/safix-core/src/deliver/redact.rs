@@ -838,7 +838,17 @@ pub fn pump<O: Write, E: Write>(
 /// # Errors
 ///
 /// The wait's own failure, or [`pump`]'s.
-pub fn wait(redactor: &Redactor, mut child: std::process::Child) -> io::Result<ExitStatus> {
+pub fn wait(redactor: &Redactor, child: std::process::Child) -> io::Result<ExitStatus> {
+    wait_into(redactor, child, io::stdout(), io::stderr())
+}
+
+/// [`wait`], carrying the child's output to `out` and `err`.
+fn wait_into<O: Write, E: Write>(
+    redactor: &Redactor,
+    mut child: std::process::Child,
+    out: O,
+    err: E,
+) -> io::Result<ExitStatus> {
     let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
         return Err(io::Error::other("the command's output was not piped"));
     };
@@ -855,8 +865,8 @@ pub fn wait(redactor: &Redactor, mut child: std::process::Child) -> io::Result<E
             stdout.into(),
             stderr.into(),
             exit_reader,
-            io::stdout(),
-            io::stderr(),
+            out,
+            err,
         );
         let status = waiter
             .join()
@@ -1168,6 +1178,19 @@ mod tests {
         }
     }
 
+    /// A sink that hands each write to the test as it happens.
+    struct Sink(std::sync::mpsc::Sender<Vec<u8>>);
+
+    impl Write for Sink {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0.send(bytes.to_vec()).map_err(io::Error::other)?;
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
     /// A value written into a pipe across the reader's buffer boundary is
     /// masked, and a held run of four bytes that begins a value and that
     /// nobody completes is released as the mask within [`HOLD`] of being
@@ -1176,16 +1199,6 @@ mod tests {
     // turns this test red: standard error shows `waiting 0123`.
     #[test]
     fn the_pump_masks_across_reads_and_releases_a_held_prefix() {
-        struct Sink(std::sync::mpsc::Sender<Vec<u8>>);
-        impl Write for Sink {
-            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-                self.0.send(bytes.to_vec()).map_err(io::Error::other)?;
-                Ok(bytes.len())
-            }
-            fn flush(&mut self) -> io::Result<()> {
-                Ok(())
-            }
-        }
         let redactor = redactor(&[b"0123456789abcdef"]);
         let (out_reader, out_writer) = rustix::pipe::pipe().unwrap();
         let (err_reader, err_writer) = rustix::pipe::pipe().unwrap();
@@ -1255,5 +1268,51 @@ mod tests {
             Err(Errno::PIPE),
             "the stream was left open"
         );
+    }
+
+    /// A real child writes a value less its last byte and waits on a pipe
+    /// the test holds. The test closes that pipe only once the output shows
+    /// the mask, which is the hold having expired before the last byte was
+    /// written; the last byte then joins the mask rather than following a
+    /// shown run of the value.
+    // Drill: releasing every held run as itself turns this test red: the
+    // output shows `pw correct-horse-` and never the mask before the pipe
+    // is closed.
+    #[test]
+    fn a_child_stalled_before_the_last_byte_of_a_value_shows_the_mask_once() {
+        use std::process::{Command, Stdio};
+        let redactor = redactor(&[VALUE]);
+        let (head, last) = VALUE.split_at(VALUE.len().checked_sub(1).unwrap());
+        assert_eq!(last, b"7");
+        let mut child = Command::new("sh")
+            .args(["-c", "cat; printf '7!'"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut signal = child.stdin.take().unwrap();
+        signal.write_all(&[&b"pw "[..], head].concat()).unwrap();
+        let (sent, received) = std::sync::mpsc::channel::<Vec<u8>>();
+        std::thread::scope(|scope| {
+            let waiting = scope.spawn(|| wait_into(&redactor, child, Sink(sent), io::sink()));
+            let mut out = Vec::new();
+            let bound = Instant::now() + Duration::from_secs(30);
+            while !out.ends_with(MASK) {
+                let left = bound.saturating_duration_since(Instant::now());
+                out.extend(
+                    received
+                        .recv_timeout(left)
+                        .expect("the stalled value was never masked"),
+                );
+            }
+            assert_eq!(out, b"pw [REDACTED]");
+            drop(signal);
+            let status = waiting.join().unwrap().unwrap();
+            assert!(status.success(), "{status}");
+            out.extend(received.iter().flatten());
+            assert_eq!(out, b"pw [REDACTED]!");
+            assert!(masked_once_without_a_run_of(&out, VALUE));
+        });
     }
 }
