@@ -111,6 +111,7 @@ pub struct Declarations {
     pub(crate) rotation: BTreeMap<String, String>,
     pub(crate) profiles: BTreeMap<String, BTreeMap<String, Effective>>,
     pub(crate) scopes: BTreeMap<String, Vec<String>>,
+    pub(crate) stores: BTreeMap<String, serde_json::Value>,
 }
 
 impl Declarations {
@@ -243,6 +244,7 @@ fn merge(files: Vec<DeclarationFile>) -> Result<Declarations> {
     let mut rotation = BTreeMap::new();
     let mut profiles: BTreeMap<String, Profile> = BTreeMap::new();
     let mut scopes = BTreeMap::new();
+    let mut stores = BTreeMap::new();
     let mut last = None;
     for file in files {
         users.extend(file.users);
@@ -256,6 +258,7 @@ fn merge(files: Vec<DeclarationFile>) -> Result<Declarations> {
             merged.declarations.extend(profile.declarations);
         }
         scopes.extend(file.scopes);
+        super::stores::overlay(&mut stores, file.stores);
         last = Some((file.file, file.project));
     }
     let Some((file, project)) = last else {
@@ -308,6 +311,7 @@ fn merge(files: Vec<DeclarationFile>) -> Result<Declarations> {
         rotation,
         profiles: effective,
         scopes,
+        stores,
     })
 }
 

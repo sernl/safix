@@ -37,7 +37,22 @@ let
 
   # Every store target's mappings, hand-written and expanded from
   # `flake.safix.mirrors`; a refused expansion throws here, naming the mirror.
-  storeMappings = mirrorsLib.mappingsOf registry cfg;
+  #
+  # With a declaration file, a mapping a target's rules refuse throws here as
+  # well: no flake check reads a declaration file under the Rust resolver, so
+  # evaluation is the one place both resolvers can refuse it.
+  storeMappings =
+    let
+      refused = lib.concatLists (
+        lib.mapAttrsToList (
+          target: t: map (message: "[${target}]: ${message}") (t.library.violationsOf registry cfg.${target})
+        ) mirrorsLib.targets
+      );
+    in
+    if declared && refused != [ ] then
+      throw "safix::declaration_invalid: ${declarationFileLib.fileName}: ${builtins.head refused}"
+    else
+      mirrorsLib.mappingsOf registry cfg;
 
   # The records the resolver reads, as one value. Named once so that a record
   # added to the namespace reaches every projection below rather than whichever
@@ -110,6 +125,11 @@ in
         storage = lib.mkIf declared declarationFile.storage;
         rotation = lib.mkIf declared declarationFile.rotation;
         requireReason = lib.mkIf declared declarationFile.requireReason;
+        keepassxc = lib.mkIf declared (declarationFile.stores.keepassxc or { });
+        pass = lib.mkIf declared (declarationFile.stores.pass or { });
+        bitwarden = lib.mkIf declared (declarationFile.stores.bitwarden or { });
+        onepassword = lib.mkIf declared (declarationFile.stores.onepassword or { });
+        mirrors = lib.mkIf declared (declarationFile.stores.mirrors or { });
       };
     }
   ];

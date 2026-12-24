@@ -73,6 +73,7 @@ let
     noConversion = "safix does not convert between key formats; store the format the consumer reads";
     noPath = "where a value lands is a host's choice, declared in nix";
     noScript = "a script generator is declared in nix only";
+    nixBridge = "the clan bridge reads a clan flake, which only a nix evaluation can open";
   };
 
   refusedTopLevel = {
@@ -84,11 +85,7 @@ let
     organizations = reasons.nixSubjects;
     silos = reasons.nixSubjects;
     vault = reasons.nixOnly;
-    bridge = reasons.nixOnly;
-    keepassxc = reasons.nixOnly;
-    pass = reasons.nixOnly;
-    bitwarden = reasons.nixOnly;
-    onepassword = reasons.nixOnly;
+    bridge = reasons.nixBridge;
     onboarding_hook = reasons.nixOnly;
     enroll_hook = reasons.nixOnly;
     extra_governed_files = reasons.nixOnly;
@@ -760,6 +757,189 @@ let
         );
       };
 
+  # ── the sync tables ──
+
+  # The tables a declaration file may declare store mappings and mirrors in,
+  # read into the option shape of `flake.safix.<table>`. Only the names are
+  # judged here; the option types and the targets' own rules judge the rest,
+  # and `default.nix` refuses what those rules report for a declaration file.
+  storeTables = [
+    "keepassxc"
+    "pass"
+    "bitwarden"
+    "onepassword"
+    "mirrors"
+  ];
+
+  storeTargets = {
+    keepassxc = {
+      side = "kdbx";
+      address = [ "path" ];
+      scalars = {
+        database = "database";
+        group = "group";
+        key_file = "keyFile";
+        yubikey = "yubikey";
+      };
+    };
+    pass = {
+      side = "pass";
+      address = [ "path" ];
+      scalars.store = "store";
+    };
+    bitwarden = {
+      side = "bitwarden";
+      address = [
+        "folder"
+        "item"
+      ];
+      scalars.server = "server";
+    };
+    onepassword = {
+      side = "onepassword";
+      address = [
+        "vault"
+        "item"
+      ];
+      scalars.account = "account";
+    };
+  };
+
+  readSide =
+    file: at: target: value:
+    let
+      t = storeTargets.${target};
+      side = readFields {
+        inherit file;
+        table = at;
+        attrs = table file at value;
+        known = t.address ++ [ "fields" ];
+      };
+    in
+    side
+    // lib.optionalAttrs (side ? fields) {
+      fields = readFields {
+        inherit file;
+        table = "${at}.fields";
+        attrs = table file "${at}.fields" side.fields;
+        known = [
+          "username"
+          "url"
+          "notes"
+          "tags"
+        ];
+      };
+    };
+
+  readMapping =
+    file: target: id: value:
+    let
+      at = "[${target}.mappings.${id}]";
+      side = storeTargets.${target}.side;
+      m = readFields {
+        inherit file;
+        table = at;
+        attrs = table file at value;
+        known = [
+          "mode"
+          "safix"
+          side
+        ];
+      };
+    in
+    m
+    // lib.optionalAttrs (m ? safix) {
+      safix = readFields {
+        inherit file;
+        table = "${at}.safix";
+        attrs = table file "${at}.safix" m.safix;
+        known = [
+          "user"
+          "name"
+        ];
+      };
+    }
+    // lib.optionalAttrs (m ? ${side}) { ${side} = readSide file "${at}.${side}" target m.${side}; };
+
+  readTarget =
+    file: target: value:
+    let
+      at = "[${target}]";
+      t = storeTargets.${target};
+      read = readFields {
+        inherit file;
+        table = at;
+        attrs = table file at value;
+        known = builtins.attrNames t.scalars ++ [ "mappings" ];
+      };
+    in
+    lib.mapAttrs' (
+      key: v:
+      if key == "mappings" then
+        lib.nameValuePair "mappings" (
+          lib.mapAttrs (readMapping file target) (table file "${at} mappings" v)
+        )
+      else if key == "yubikey" then
+        lib.nameValuePair "yubikey" (readFields {
+          inherit file;
+          table = "[keepassxc.yubikey]";
+          attrs = table file "[keepassxc.yubikey]" v;
+          known = [
+            "slot"
+            "serial"
+          ];
+        })
+      else
+        lib.nameValuePair t.scalars.${key} (string file at key v)
+    ) read;
+
+  readMirror =
+    file: name: value:
+    let
+      at = "[mirrors.${name}]";
+      m = readFields {
+        inherit file;
+        table = at;
+        attrs = table file at value;
+        known = [
+          "users"
+          "names"
+        ]
+        ++ builtins.attrNames storeTargets;
+      };
+    in
+    lib.mapAttrs (
+      key: v:
+      if key == "users" || key == "names" then
+        strings file at key v
+      else
+        let
+          legAt = "[mirrors.${name}.${key}]";
+          side = storeTargets.${key}.side;
+          leg = readFields {
+            inherit file;
+            table = legAt;
+            attrs = table file legAt v;
+            known = [
+              "mode"
+              side
+            ];
+          };
+        in
+        leg
+        // lib.optionalAttrs (leg ? ${side}) { ${side} = readSide file "${legAt}.${side}" key leg.${side}; }
+    ) m;
+
+  readStores =
+    file: top:
+    lib.mapAttrs (
+      name: value:
+      if name == "mirrors" then
+        lib.mapAttrs (readMirror file) (table file "[mirrors]" value)
+      else
+        readTarget file name value
+    ) (lib.getAttrs (lib.filter (t: top ? ${t}) storeTables) top);
+
   readFile =
     label: path:
     let
@@ -775,7 +955,8 @@ let
           "rotation"
           "profiles"
           "scopes"
-        ];
+        ]
+        ++ storeTables;
         refusing = refusedTopLevel;
       };
     in
@@ -799,6 +980,7 @@ let
       scopes = lib.mapAttrs (readScope label) (
         if top ? scopes then table label "[scopes]" top.scopes else { }
       );
+      stores = readStores label top;
     };
 
   # ── extends ──
@@ -910,6 +1092,23 @@ let
       storage = lib.foldl' (acc: f: acc // f.storage) { } files;
       rotation = lib.foldl' (acc: f: acc // f.rotation) { } files;
       scopes = lib.foldl' (acc: f: acc // f.scopes) { } files;
+      # A target's scalar and one mapping are replaced by name; a mirror is
+      # replaced whole.
+      stores = lib.foldl' (
+        acc: f:
+        acc
+        // lib.mapAttrs (
+          name: own:
+          if name == "mirrors" then
+            (acc.mirrors or { }) // own
+          else
+            (acc.${name} or { })
+            // own
+            // lib.optionalAttrs (own ? mappings) {
+              mappings = (acc.${name}.mappings or { }) // own.mappings;
+            }
+        ) f.stores
+      ) { } files;
       profiles = lib.foldl' (
         acc: f:
         acc
@@ -937,6 +1136,7 @@ let
         rotation
         scopes
         profiles
+        stores
         ;
     };
 
@@ -1331,6 +1531,7 @@ let
       rotation = lib.mapAttrs (_: every: { inherit every; }) judged.rotation;
       contract = contractOf judged;
       inherit (judged.project) requireReason;
+      inherit (judged) stores;
     };
 
   holdersOf =

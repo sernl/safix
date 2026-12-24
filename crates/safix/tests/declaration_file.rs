@@ -523,6 +523,82 @@ fn an_identity_that_opens_nothing_is_named_in_the_refusal() {
     none.silent_about("two-canary-7");
 }
 
+// ── store mappings and mirrors ──────────────────────────────────────────────
+
+/// A mapping and a mirror written in `safix.toml` reach `safix sync` through
+/// the built-in resolver: the hand-written mapping and the one entry the
+/// mirror's glob selects are pushed, and the entry the glob leaves out is not.
+#[test]
+fn a_mapping_and_a_mirror_in_the_file_are_converged_without_nix() {
+    let fixture = Fixture::new();
+    let declarations = format!(
+        "[project]\n\
+         name = \"demo\"\n\
+         revision = \"1.0\"\n\
+         \n\
+         [users.alice]\n\
+         recipient = \"{alice}\"\n\
+         \n\
+         [profiles.default]\n\
+         API_TOKEN = {{ held_by = \"alice\" }}\n\
+         DEPLOY_KEY = {{ held_by = \"alice\" }}\n\
+         MAIL_PASSWORD = {{ held_by = \"alice\" }}\n\
+         \n\
+         [pass]\n\
+         store = \"{store}\"\n\
+         \n\
+         [pass.mappings.api]\n\
+         mode = \"safix-to-pass\"\n\
+         safix = {{ user = \"alice\", name = \"api_token\" }}\n\
+         pass = {{ path = \"alice/api\" }}\n\
+         \n\
+         [mirrors.everyone]\n\
+         users = [\"alice\"]\n\
+         names = [\"deploy*\"]\n\
+         pass = {{ mode = \"safix-to-pass\", pass = {{ path = \"mirrored/{{user}}/{{name}}\", fields = {{ username = \"{{user}}\" }} }} }}\n",
+        alice = fixture.alice,
+        store = fixture.pass_store().display(),
+    );
+    std::fs::write(fixture.repo.join("safix.toml"), declarations).unwrap();
+    commit(&fixture, "declare in safix.toml");
+    run(&fixture, &["fix", "--yes"], None).expect_success("fix writes the policy");
+    commit(&fixture, "policy");
+    for (name, value) in [
+        ("api_token", "toml-api-canary"),
+        ("deploy_key", "toml-deploy-canary"),
+        ("mail_password", "toml-mail-canary"),
+    ] {
+        run(&fixture, &["set", "alice", name], Some(value)).expect_success("seeding");
+    }
+    fixture.pass_store_exists();
+
+    let mut extra = fixture.pass_env();
+    extra.push((NO_NIX.0.to_owned(), NO_NIX.1.to_owned()));
+    let extra: Vec<(&str, &str)> = extra
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .collect();
+    let synced = fixture
+        .run_sync(&["sync", "pass"], "", &extra)
+        .expect_success("a sync of the file's own mappings");
+    synced.says("api  alice.api_token -> alice/api  safix-to-pass  updated");
+    synced.says(
+        "everyone.alice.deploy_key  alice.deploy_key -> mirrored/alice/deploy_key  safix-to-pass  updated",
+    );
+    synced.silent_about("mail_password");
+
+    assert_eq!(
+        fixture.pass_holds("alice/api").as_deref(),
+        Some("toml-api-canary\n")
+    );
+    assert_eq!(
+        fixture.pass_holds("mirrored/alice/deploy_key").as_deref(),
+        Some("toml-deploy-canary\n\nlogin: alice\n"),
+        "the mirror's substituted field did not reach the record"
+    );
+    assert_eq!(fixture.pass_holds("mirrored/alice/mail_password"), None);
+}
+
 // ── the editor schema and the parser ───────────────────────────────────────
 //
 // `schema/declaration-file.schema.json` is written by hand, so these tests hold
@@ -585,6 +661,11 @@ fn levels() -> Vec<Level> {
                 ("rotation", rotation.clone()),
                 ("profiles", format!("{PROJECT}[profiles.default]\n")),
                 ("scopes", scope.clone()),
+                ("keepassxc", format!("{PROJECT}[keepassxc]\n")),
+                ("pass", format!("{PROJECT}[pass]\n")),
+                ("bitwarden", format!("{PROJECT}[bitwarden]\n")),
+                ("onepassword", format!("{PROJECT}[onepassword]\n")),
+                ("mirrors", format!("{PROJECT}[mirrors]\n")),
             ],
             refused: [
                 "providers",
@@ -596,10 +677,6 @@ fn levels() -> Vec<Level> {
                 "silos",
                 "vault",
                 "bridge",
-                "keepassxc",
-                "pass",
-                "bitwarden",
-                "onepassword",
                 "onboarding_hook",
                 "enroll_hook",
                 "extra_governed_files",

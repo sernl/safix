@@ -7,8 +7,8 @@ title: "Syncing to password managers"
 This page shows you how to keep a declared entry and one entry in another store from drifting apart.
 At the end a mapping names both sides, `safix audit` tells you whether they agree, and `safix sync` converges the one that has not moved.
 
-Mappings are declared in nix, in a flake-parts module of the declaring flake.
-A `safix.toml` refuses the `[bridge]`, `[keepassxc]`, `[pass]`, `[bitwarden]` and `[onepassword]` tables with `safix::declaration_field_refused`.
+Mappings are declared in nix, in a flake-parts module of the declaring flake, or in a `safix.toml`; [In safix.toml](#in-safixtoml) shows the second.
+The clan bridge is declared in nix alone, and a `safix.toml` refuses `[bridge]` with `safix::declaration_field_refused`.
 
 ## A mapping
 
@@ -147,6 +147,30 @@ A mirror writes the mappings for you: it selects entries by who holds them and b
 Every entry alice or a person in `oncall` holds whose name starts with `api-` gets a KeePassXC mapping and a Bitwarden mapping, named for example `work.alice.api-token`, and the hub judges the two together.
 `safix sync keepassxc work.alice.api-token` narrows to one of them like any mapping.
 An expansion that would reuse a hand-written mapping's name or address, or that a target's own rule refuses, fails evaluation naming the mirror.
+
+## In safix.toml
+
+A project without nix declares the same mappings and mirrors in its `safix.toml`, with the option names in snake case.
+This declares one pass mapping and mirrors every `deploy*` entry of alice's into pass:
+
+```toml
+[pass]
+store = "~/.password-store"
+
+[pass.mappings.api]
+mode = "safix-to-pass"
+safix = { user = "alice", name = "api_token" }
+pass = { path = "alice/api" }
+
+[mirrors.deploys]
+users = ["alice"]
+names = ["deploy*"]
+pass = { mode = "safix-to-pass", pass = { path = "mirrored/{user}/{name}" } }
+```
+
+`safix sync pass` then pushes `api_token` to `alice/api` and each selected entry to `mirrored/alice/<name>`, and no `nix` program runs.
+A mapping the target's rules refuse, which nix reports in a flake check, is refused when the file is read, with `safix::declaration_invalid`.
+A mirror in `safix.toml` selects by `users` and `names` alone, because groups are declared in nix.
 
 ## What is never deleted
 

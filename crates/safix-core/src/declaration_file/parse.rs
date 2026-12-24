@@ -166,6 +166,9 @@ pub struct DeclarationFile {
     pub(crate) rotation: BTreeMap<String, String>,
     pub(crate) profiles: BTreeMap<String, Profile>,
     pub(crate) scopes: BTreeMap<String, Vec<String>>,
+    /// The sync tables, as written; `stores` judges them against the
+    /// placements the declarations resolve to.
+    pub(crate) stores: BTreeMap<String, serde_json::Value>,
 }
 
 impl DeclarationFile {
@@ -197,6 +200,7 @@ const NO_CONVERSION: &str = "safix does not convert between key formats; store t
     consumer reads";
 const NO_PATH: &str = "where a value lands is a host's choice, declared in nix";
 const NO_SCRIPT: &str = "a script generator is declared in nix only";
+const NIX_BRIDGE: &str = "the clan bridge reads a clan flake, which only a nix evaluation can open";
 
 /// The formats a ciphertext document may take.
 pub(crate) const FORMATS: [&str; 6] = ["yaml", "json", "dotenv", "ini", "binary", "age"];
@@ -216,15 +220,8 @@ fn refused_top_level(key: &str) -> Option<&'static str> {
     Some(match key {
         "providers" | "defaults" => PROVIDERS,
         "machines" | "services" | "groups" | "organizations" | "silos" => NIX_SUBJECTS,
-        "vault"
-        | "bridge"
-        | "keepassxc"
-        | "pass"
-        | "bitwarden"
-        | "onepassword"
-        | "onboarding_hook"
-        | "enroll_hook"
-        | "extra_governed_files" => NIX_ONLY,
+        "bridge" => NIX_BRIDGE,
+        "vault" | "onboarding_hook" | "enroll_hook" | "extra_governed_files" => NIX_ONLY,
         _ => return None,
     })
 }
@@ -337,6 +334,7 @@ impl Reader<'_> {
         let mut rotation = BTreeMap::new();
         let mut profiles = BTreeMap::new();
         let mut scopes = BTreeMap::new();
+        let mut stores = BTreeMap::new();
         for (key, item) in root {
             match key {
                 "project" => project = Some(self.project(item)?),
@@ -345,6 +343,9 @@ impl Reader<'_> {
                 "rotation" => rotation = self.rotation(item)?,
                 "profiles" => profiles = self.profiles(item)?,
                 "scopes" => scopes = self.scopes(item)?,
+                table if super::stores::TABLES.contains(&table) => {
+                    stores.insert(table.to_owned(), self.json(item, &format!("[{table}]"))?);
+                }
                 other => {
                     return Err(match refused_top_level(other) {
                         Some(reason) => self.refused("the top level", other, reason),
@@ -367,7 +368,55 @@ impl Reader<'_> {
             rotation,
             profiles,
             scopes,
+            stores,
         })
+    }
+
+    /// A table as the JSON value the nix translator reads it as.
+    fn json(&self, item: &Item, table: &str) -> Result<serde_json::Value> {
+        use serde_json::Value;
+        fn value(this: &Reader<'_>, v: &toml_edit::Value, table: &str) -> Result<Value> {
+            Ok(match v {
+                toml_edit::Value::String(s) => Value::String(s.value().clone()),
+                toml_edit::Value::Boolean(b) => Value::Bool(*b.value()),
+                toml_edit::Value::Integer(i) => Value::from(*i.value()),
+                toml_edit::Value::Array(items) => Value::Array(
+                    items
+                        .iter()
+                        .map(|item| value(this, item, table))
+                        .collect::<Result<_>>()?,
+                ),
+                toml_edit::Value::InlineTable(t) => Value::Object(
+                    t.iter()
+                        .map(|(k, v)| Ok((k.to_owned(), value(this, v, table)?)))
+                        .collect::<Result<_>>()?,
+                ),
+                toml_edit::Value::Float(_) | toml_edit::Value::Datetime(_) => {
+                    return Err(this.invalid(table, "holds a value that is not a string, a boolean, an integer, an array or a table"));
+                }
+            })
+        }
+        match item {
+            Item::Value(v) => value(self, v, table),
+            Item::Table(t) => Ok(Value::Object(
+                t.iter()
+                    .map(|(k, item)| Ok((k.to_owned(), self.json(item, table)?)))
+                    .collect::<Result<_>>()?,
+            )),
+            Item::ArrayOfTables(tables) => Ok(Value::Array(
+                tables
+                    .iter()
+                    .map(|t| {
+                        Ok(Value::Object(
+                            t.iter()
+                                .map(|(k, item)| Ok((k.to_owned(), self.json(item, table)?)))
+                                .collect::<Result<_>>()?,
+                        ))
+                    })
+                    .collect::<Result<_>>()?,
+            )),
+            Item::None => Ok(Value::Null),
+        }
     }
 
     fn project(&self, item: &Item) -> Result<Project> {
@@ -1059,7 +1108,7 @@ mod tests {
                 NIX_SUBJECTS,
             ),
             ("[vault]\n".into(), "vault", NIX_ONLY),
-            ("[bitwarden]\n".into(), "bitwarden", NIX_ONLY),
+            ("[bridge]\n".into(), "bridge", NIX_BRIDGE),
             (
                 format!("onboarding_hook = \"x\"\n{user}"),
                 "onboarding_hook",

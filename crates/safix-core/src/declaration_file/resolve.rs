@@ -919,16 +919,6 @@ pub(crate) fn fixed(attribute: &str) -> Option<Value> {
     Some(match attribute {
         "nameRegex" => json!(NAME_PATTERN),
         "bridge" => json!({ "clanFlake": null, "mappings": [] }),
-        "keepassxc" => json!({
-            "database": null,
-            "group": "safix",
-            "keyFile": null,
-            "mappings": [],
-            "yubikey": null,
-        }),
-        "pass" => json!({ "mappings": [], "store": "~/.password-store" }),
-        "bitwarden" => json!({ "mappings": [], "server": null }),
-        "onepassword" => json!({ "account": null, "mappings": [] }),
         "subjects" => json!({ "groups": {}, "machines": {}, "services": {} }),
         "vaultDeclared" => json!(false),
         "onboardingHook" | "enrollHook" | "vaultCreationRulesText" => Value::Null,
