@@ -3529,12 +3529,20 @@ impl Fixture {
 
     /// A recipient minted here, for a person the fixture does not declare.
     pub fn new_recipient(&self) -> String {
+        self.recipient_minted_with(identity_kind())
+    }
+
+    /// A classic X25519 recipient minted here, whatever kind the run's fixture
+    /// identities are: for a claim about a classic stanza, which a hybrid
+    /// fixture recipient cannot stand in for.
+    pub fn new_classic_recipient(&self) -> String {
+        self.recipient_minted_with("-pq=false")
+    }
+
+    fn recipient_minted_with(&self, kind: &str) -> String {
         let path = self.work.join("stranger-key.txt");
         run_to_success(
-            Command::new("age-keygen")
-                .arg(identity_kind())
-                .arg("-o")
-                .arg(&path),
+            Command::new("age-keygen").arg(kind).arg("-o").arg(&path),
             "minting a stranger's identity",
         );
         let recipient = capture(Command::new("age-keygen").arg("-y").arg(&path));

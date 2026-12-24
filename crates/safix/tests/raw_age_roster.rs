@@ -228,9 +228,11 @@ fn a_duplicated_ssh_stanza_is_drift() {
 fn an_x25519_recipient_keeps_the_file_unverifiable() {
     let (mut fixture, file) = roster();
     let key = fixture.ssh_recipient();
-    let alice = fixture.alice.clone();
-    fixture.set_audience(&file, &["alice"], &[&key, &alice]);
-    commit(&fixture, &file, &encrypted(&[&key, &alice], false));
+    // Classic whatever the fixture identities are: age encrypts one file to
+    // an SSH recipient only beside other classic ones.
+    let x25519 = fixture.new_classic_recipient();
+    fixture.set_audience(&file, &["alice"], &[&key, &x25519]);
+    commit(&fixture, &file, &encrypted(&[&key, &x25519], false));
 
     let run = fixture.run(&["check"]);
     assert_eq!(run.code, Some(1), "{}", run.combined());
