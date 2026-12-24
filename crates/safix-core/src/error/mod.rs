@@ -2735,6 +2735,19 @@ pub enum Error {
         /// The mapping whose pull safix refused.
         pulled_by: String,
     },
+
+    /// A store target's projected declaration does not carry the shape its
+    /// nix module types it as.
+    #[error("{}", prose::store_declaration_unreadable(option, mapping.as_deref(), cause))]
+    StoreDeclarationUnreadable {
+        /// The option the target is declared under.
+        option: &'static str,
+        /// The mapping whose store half did not read, or none for the target's
+        /// own settings.
+        mapping: Option<String>,
+        /// What the deserializer objected to.
+        cause: String,
+    },
 }
 
 /// The result type this crate returns.

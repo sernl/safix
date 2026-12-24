@@ -521,6 +521,9 @@ pub struct Fixture {
     /// The declared 1Password mirror, as `flake.safix.lib.onepassword` projects
     /// it.
     onepassword: Value,
+    /// Every store target added since the first four, by word, as
+    /// `flake.safix.lib.stores` projects them.
+    stores: Value,
     clan_flake: Option<PathBuf>,
     /// A second git repository this fixture also owns, once
     /// [`Fixture::declare_vault`] has stood one up. `None` is what makes
@@ -658,6 +661,7 @@ impl Fixture {
             // rather than a missing declaration, so `null` here is what every
             // fixture that declares no 1password mapping drives.
             onepassword: json!({ "account": null, "mappings": [] }),
+            stores: json!({}),
             subjects: json!({ "alice": [alice.clone()], "bob": [bob.clone()] }),
             subject_records: json!({ "machines": {}, "services": {}, "groups": {} }),
             // What a fleet that has never heard of delegation evaluates to, and
@@ -1952,6 +1956,44 @@ impl Fixture {
         self.write_fixtures();
     }
 
+    /// Declare one mapping on a store target added since the first four, in
+    /// the uniform shape `modules/flake/safix/default.nix` projects under
+    /// `flake.safix.lib.stores.<target>`: `store` is the target's own address
+    /// record and `fields` the fields record, `json!({})` for none.
+    pub fn seed_store_mapping(
+        &mut self,
+        target: &str,
+        id: &str,
+        mode: &str,
+        safix: (&str, &str),
+        store: serde_json::Value,
+        fields: serde_json::Value,
+    ) {
+        let (user, name) = safix;
+        let declared = self.stores.as_object_mut().unwrap();
+        let entry = declared
+            .entry(target.to_owned())
+            .or_insert_with(|| json!({ "settings": {}, "mappings": [] }));
+        entry["mappings"].as_array_mut().unwrap().push(json!({
+            "id": id,
+            "mode": mode,
+            "safix": { "user": user, "name": name },
+            "fields": fields,
+            "store": store,
+        }));
+        self.write_fixtures();
+    }
+
+    /// Declare a store target's own settings, in its own shape.
+    pub fn store_settings_are(&mut self, target: &str, settings: serde_json::Value) {
+        let declared = self.stores.as_object_mut().unwrap();
+        let entry = declared
+            .entry(target.to_owned())
+            .or_insert_with(|| json!({ "settings": {}, "mappings": [] }));
+        entry["settings"] = settings;
+        self.write_fixtures();
+    }
+
     /// Declare the account every invocation of a 1password run names.
     pub fn onepassword_account_is(&mut self, account: &str) {
         self.onepassword["account"] = json!(account);
@@ -2227,6 +2269,7 @@ impl Fixture {
         write_json(&self.work.join("pass.json"), &self.pass);
         write_json(&self.work.join("bitwarden.json"), &self.bitwarden);
         write_json(&self.work.join("onepassword.json"), &self.onepassword);
+        write_json(&self.work.join("stores.json"), &self.stores);
         write_json(&self.work.join("recipients.json"), &self.subjects);
         write_json(&self.work.join("subjects-lib.json"), &self.subject_records);
         write_json(&self.work.join("governed.json"), &governed);
@@ -3104,6 +3147,7 @@ impl Fixture {
                 "SAFIX_FIXTURE_ONEPASSWORD",
                 self.work.join("onepassword.json"),
             )
+            .env("SAFIX_FIXTURE_STORES", self.work.join("stores.json"))
             .env("SAFIX_FIXTURE_HOOK", self.work.join("hook.json"))
             .env(
                 "SAFIX_FIXTURE_ENROLL_HOOK",
@@ -3954,7 +3998,9 @@ fn refuse_a_real_database(fixture: &Fixture, arguments: &[&str], extra: &[(&str,
         Some(&("sync" | "audit")) => !matches!(
             arguments.get(1),
             Some(&("clan" | "pass" | "bitwarden" | "1password"))
-        ),
+        ) && !arguments
+            .get(1)
+            .is_some_and(|word| safix_core::target_report::StoreTarget::of(word).is_some()),
         _ => false,
     } && !arguments.contains(&"-h")
         && !arguments.contains(&"--help");

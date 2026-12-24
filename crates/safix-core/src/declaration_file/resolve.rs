@@ -929,6 +929,7 @@ pub(crate) fn fixed(attribute: &str) -> Option<Value> {
         "pass" => json!({ "mappings": [], "store": "~/.password-store" }),
         "bitwarden" => json!({ "mappings": [], "server": null }),
         "onepassword" => json!({ "account": null, "mappings": [] }),
+        "stores" => json!({}),
         "subjects" => json!({ "groups": {}, "machines": {}, "services": {} }),
         "vaultDeclared" => json!(false),
         "onboardingHook" | "enrollHook" | "vaultCreationRulesText" => Value::Null,
@@ -1241,6 +1242,7 @@ mod tests {
                 Attribute::Rotation => read::<RotationPolicies>(value, attribute),
                 Attribute::Contract => read::<Contract>(value, attribute),
                 Attribute::RequireReason => read::<crate::access::Level>(value, attribute),
+                Attribute::Stores => read::<crate::target_report::Stores>(value, attribute),
                 Attribute::VaultDeclared => read::<bool>(value, attribute),
                 Attribute::PolicyText | Attribute::NameRegex => read::<String>(value, attribute),
                 Attribute::OnboardingHook

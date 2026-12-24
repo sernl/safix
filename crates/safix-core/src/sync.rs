@@ -54,6 +54,9 @@ use crate::pass::{self, Store as PassStore};
 use crate::progress::Progress;
 use crate::secret::Secret;
 use crate::store::Database;
+use crate::target_report::{
+    self, Lingering, StoreDeclared, StoreEndpoint, StoreMapping, StoreTarget,
+};
 use crate::workspace::Workspace;
 use crate::{enroll, scratch};
 
@@ -249,6 +252,9 @@ pub struct Runs {
     pub bitwarden: Option<bitwarden::Report>,
     /// The 1password target's report.
     pub onepassword: Option<onepassword::Report>,
+    /// One report per store target added since the first four that the run
+    /// selected, in [`StoreTarget::ALL`] order.
+    pub stores: Vec<target_report::Report>,
 }
 
 impl Runs {
@@ -266,6 +272,7 @@ impl Runs {
                 .onepassword
                 .as_ref()
                 .is_none_or(onepassword::Report::is_clean)
+            && self.stores.iter().all(target_report::Report::is_clean)
     }
 }
 
@@ -279,6 +286,7 @@ pub(crate) struct Selection<'a> {
     pub(crate) pass: Option<(&'a Pass, Vec<&'a PassMapping>)>,
     pub(crate) bitwarden: Option<(&'a BitwardenDeclared, Vec<&'a BitwardenMapping>)>,
     pub(crate) onepassword: Option<(&'a Mirror, Vec<&'a OnePasswordMapping>)>,
+    pub(crate) stores: Vec<(StoreTarget, &'a StoreDeclared, Vec<&'a StoreMapping>)>,
 }
 
 impl<'a> Selection<'a> {
@@ -330,6 +338,19 @@ impl<'a> Selection<'a> {
             } else {
                 None
             },
+            stores: StoreTarget::ALL
+                .iter()
+                .filter(|store| wants(Target::Store(**store)))
+                .map(|store| {
+                    let declared = workspace
+                        .stores()?
+                        .get(store.word())
+                        .unwrap_or(&UNDECLARED);
+                    let chosen =
+                        target_report::selected(*store, declared, names(Target::Store(*store)))?;
+                    Ok((*store, declared, chosen))
+                })
+                .collect::<Result<_>>()?,
         })
     }
 }
@@ -343,6 +364,9 @@ pub(crate) struct Opened<'p> {
     pub(crate) store: Option<PassStore>,
     pub(crate) service: Option<Service<'p>>,
     pub(crate) vault: Option<Vault>,
+    /// One slot per [`Selection::stores`] entry, in the same order; none where
+    /// that target has no selected mapping.
+    pub(crate) stores: Vec<Option<Box<dyn StoreEndpoint + 'p>>>,
 }
 
 impl<'p> Opened<'p> {
@@ -394,11 +418,32 @@ impl<'p> Opened<'p> {
             }
             _ => None,
         };
+        // Before the vault, which is the one store a run unlocks: a store
+        // here that refuses to open stops the run with nothing unlocked.
+        let mut stores: Vec<Option<Box<dyn StoreEndpoint + 'p>>> = Vec::new();
+        for (store, declared, chosen) in &selection.stores {
+            if chosen.is_empty() {
+                stores.push(None);
+                continue;
+            }
+            match target_report::open(*store, declared, progress) {
+                Ok(opened) => stores.push(Some(opened)),
+                Err(reason) => {
+                    for opened in stores.iter_mut().flatten() {
+                        opened.close();
+                    }
+                    return Err(reason);
+                }
+            }
+        }
         let vault = match &selection.bitwarden {
             Some((declared, chosen)) if !chosen.is_empty() => {
                 let mut vault = Vault::new(declared);
                 if let Err(reason) = vault.preflight(password) {
                     vault.lock();
+                    for opened in stores.iter_mut().flatten() {
+                        opened.close();
+                    }
                     return Err(reason);
                 }
                 Some(vault)
@@ -410,6 +455,7 @@ impl<'p> Opened<'p> {
             store,
             service,
             vault,
+            stores,
         })
     }
 
@@ -479,6 +525,22 @@ impl<'p> Opened<'p> {
                 fields: &mapping.bitwarden.fields,
             }));
         }
+        for ((store, _, chosen), slot) in selection.stores.iter().zip(self.stores.iter_mut()) {
+            let Some(opened) = slot.as_deref_mut() else {
+                continue;
+            };
+            let at = endpoints.len();
+            links.extend(chosen.iter().map(|mapping| Link {
+                endpoint: at,
+                id: &mapping.id,
+                flow: flow(&mapping.mode, store.word()),
+                mode: store.mode(&mapping.mode),
+                safix: &mapping.safix,
+                address: opened.address_of(mapping),
+                fields: &mapping.fields,
+            }));
+            endpoints.push(opened);
+        }
         (endpoints, links)
     }
 
@@ -486,6 +548,9 @@ impl<'p> Opened<'p> {
     pub(crate) fn close(&mut self) {
         if let Some(vault) = self.vault.as_mut() {
             vault.lock();
+        }
+        for opened in self.stores.iter_mut().flatten() {
+            opened.close();
         }
     }
 
@@ -567,6 +632,26 @@ impl<'p> Opened<'p> {
                 ),
             );
         }
+        for ((_, declared, _), slot) in selection.stores.iter().zip(&self.stores) {
+            survey.stores.push(slot.as_deref().map_or_else(
+                || (None, Vec::new()),
+                |opened| {
+                    let addresses: Vec<String> = declared
+                        .mappings
+                        .iter()
+                        .map(|mapping| opened.address_of(mapping))
+                        .collect();
+                    let lingering = converge::lingering(opened, &addresses)
+                        .into_iter()
+                        .map(|address| Lingering {
+                            companion: opened.is_companion(&address),
+                            address,
+                        })
+                        .collect();
+                    (Some(opened.location()), lingering)
+                },
+            ));
+        }
         survey
     }
 }
@@ -579,6 +664,9 @@ pub(crate) struct Survey {
     pub(crate) pass: (String, Vec<String>),
     pub(crate) onepassword: (String, Vec<String>),
     pub(crate) bitwarden: (String, Vec<String>),
+    /// Each [`Selection::stores`] entry's location, where it was opened, and
+    /// lingering addresses, in the same order.
+    pub(crate) stores: Vec<(Option<String>, Vec<Lingering>)>,
 }
 
 /// One report line per selected mapping, taking each mapping's result off the
@@ -605,6 +693,13 @@ fn flow(mode: &str, target: &str) -> Flow {
     Flow::of(mode, target)
         .unwrap_or_else(|| unreachable!("{mode} is not a mode of the {target} target"))
 }
+
+/// What a selection reads for a store target the consumer declares nothing
+/// for.
+static UNDECLARED: StoreDeclared = StoreDeclared {
+    settings: serde_json::Value::Null,
+    mappings: Vec::new(),
+};
 
 /// Converge every selected mapping of every store target, as one run.
 ///
@@ -718,6 +813,32 @@ pub fn run(
             server: survey.bitwarden.0.clone(),
             lingering: survey.bitwarden.1.clone(),
         });
+    let stores = selection
+        .stores
+        .iter()
+        .zip(&opened.stores)
+        .zip(&survey.stores)
+        .map(|(((store, _, chosen), slot), (location, lingering))| {
+            let address = |mapping: &StoreMapping| {
+                slot.as_deref()
+                    .map_or_else(String::new, |opened| opened.address_of(mapping))
+            };
+            target_report::Report {
+                target: store.word(),
+                location: location.clone(),
+                converged: lines(slot.is_some(), chosen, &mut next, |mapping, outcome| {
+                    target_report::Converged {
+                        mapping: mapping.id.clone(),
+                        mode: store.mode(&mapping.mode),
+                        safix: mapping.safix_endpoint(),
+                        address: address(mapping),
+                        outcome,
+                    }
+                }),
+                lingering: lingering.clone(),
+            }
+        })
+        .collect();
     opened.close();
 
     Ok(Runs {
@@ -725,6 +846,7 @@ pub fn run(
         pass,
         bitwarden,
         onepassword,
+        stores,
     })
 }
 

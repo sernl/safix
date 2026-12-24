@@ -216,6 +216,33 @@ impl Document {
                 ),
             );
         }
+        for target in &report.stores {
+            targets.insert(
+                target.target,
+                Target {
+                    location: target.location.clone(),
+                    examined: None,
+                    mappings: target
+                        .compared
+                        .iter()
+                        .map(|finding| {
+                            compared(
+                                &finding.mapping,
+                                finding.mode,
+                                &finding.safix,
+                                &finding.address,
+                                found(&finding.found),
+                            )
+                        })
+                        .collect(),
+                    lingering: target
+                        .lingering
+                        .iter()
+                        .map(|entry| entry.address.clone())
+                        .collect(),
+                },
+            );
+        }
         Self {
             envelope: Envelope::new(SCHEMA, report.is_clean()),
             targets,
@@ -324,6 +351,17 @@ fn onepassword(outcome: &OnePasswordOutcome) -> Judged<'_> {
     }
 }
 
+fn found(outcome: &safix_core::target_report::Found) -> Judged<'_> {
+    use safix_core::target_report::Found;
+    let prose = outcome.as_str();
+    match outcome {
+        Found::Agreeing => (prose, false, None, None),
+        Found::Diverged => (prose, true, None, None),
+        Found::FieldsDiverged(fields) => (prose, true, Some(fields), None),
+        Found::Unjudgeable(error) => (prose, true, None, Some(error)),
+    }
+}
+
 fn clan_target(report: &audit::ClanReport) -> Target {
     Target {
         location: None,
@@ -380,6 +418,7 @@ mod tests {
             pass: None,
             bitwarden: None,
             onepassword: None,
+            stores: Vec::new(),
             linked: Vec::new(),
         };
         let document = Document::new(&report);
@@ -405,6 +444,7 @@ mod tests {
             pass: None,
             bitwarden: None,
             onepassword: None,
+            stores: Vec::new(),
             linked: Vec::new(),
         };
         let document = Document::new(&report);
@@ -424,6 +464,7 @@ mod tests {
             pass: None,
             bitwarden: None,
             onepassword: None,
+            stores: Vec::new(),
             linked: vec![audit::Linked {
                 safix: String::from("alice.api-token"),
                 cells: vec![

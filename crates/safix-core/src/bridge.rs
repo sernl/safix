@@ -89,6 +89,10 @@ pub enum Target {
     /// Spelled `1password` on the command line and never `op`: one spelling
     /// per target, and `op` is the name of the program the transport invokes.
     OnePassword,
+    /// One of the store targets added since the first four, each declared
+    /// under `flake.safix.lib.stores` and reported through
+    /// [`crate::target_report`].
+    Store(crate::target_report::StoreTarget),
 }
 
 /// The six words `sync` and `audit` read as a target keyword rather than a
