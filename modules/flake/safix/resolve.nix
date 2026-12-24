@@ -1261,6 +1261,10 @@ let
             files = n: builtins.attrNames p.${n}.generator.files;
             promptNames = n: builtins.attrNames p.${n}.generator.prompts;
             script = n: p.${n}.generator.script;
+            persisted = n: lib.filter (q: p.${n}.generator.prompts.${q}.persist) (promptNames n);
+            # Every output is a persisted prompt, so the script, if any, has
+            # nothing left that it must write.
+            allPersisted = n: lib.all (o: lib.elem o (persisted n)) (outputsOf n);
             validationOf = n: p.${n}.generator.validation;
             outputsOf = n: [ n ] ++ files n;
 
@@ -1279,7 +1283,7 @@ let
             scriptShape = lib.concatMap (
               n:
               lib.optional (
-                script n == ""
+                script n == "" && !(allPersisted n)
               ) "${at n} declares neither a script nor a type, so it would mint nothing"
               ++ map (
                 f:
@@ -1492,7 +1496,35 @@ let
               lib.optional (!(lib.hasInfix "$out" (script n) || lib.hasInfix "\${out}" (script n))) (
                 "${at n} never references $out, so it would write no output file and be refused at run time with \"did not write a file for '${n}'\" — a message naming the symptom rather than the cause. Under the 0.2 contract (openspec change 'clan-generator-contract') a script writes each declared output to $out/<name>; standard output is no longer the value."
               )
-            ) (lib.filter (n: script n != "") scriptGens);
+            ) (lib.filter (n: script n != "" && !(allPersisted n)) scriptGens);
+
+            # A persisted prompt is stored as the output of its own name, so that
+            # name has to be one; and an answer read without echo is not
+            # published into the plaintext tree.
+            persistShape = lib.concatMap (
+              n:
+              lib.concatMap (
+                q:
+                let
+                  prompt = p.${n}.generator.prompts.${q};
+                in
+                if !(lib.elem q (outputsOf n)) then
+                  [
+                    "${at n} persists the prompt '${q}', which names no output of this generator; a persisted prompt is stored as the output of the same name, so name it after the entry or one of its files"
+                  ]
+                else
+                  lib.optional
+                    (
+                      q != n
+                      && !(fileRecord n q).secret
+                      && lib.elem prompt.type [
+                        "hidden"
+                        "multiline-hidden"
+                      ]
+                    )
+                    "${at n} persists the ${prompt.type} prompt '${q}' into '${q}', whose secret is false; an answer read without echo is not published in the plaintext tree"
+              ) (persisted n)
+            ) scriptGens;
 
             unsafePromptName = lib.concatMap (
               n:
@@ -1523,6 +1555,7 @@ let
               ++ noOutputReference
               ++ unsafePromptName
               ++ scriptShape
+              ++ persistShape
               ++ typedShape;
 
             cyclic =

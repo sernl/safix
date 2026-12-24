@@ -57,13 +57,18 @@ const HYBRID_RECIPIENT_BODY: usize = 1952;
 /// answer is not a secret, and a scaffold driven from a pipe is how the checks
 /// drive one.
 pub trait Confirm {
-    /// Whether to write the scaffold. Anything but yes is no.
+    /// Whether to write the scaffold, asked with `question`. Anything but yes
+    /// is no.
+    ///
+    /// The implementer writes the question, so that it can discard what was
+    /// typed before the question appeared and then write it: an answer typed
+    /// ahead of a question nobody had seen yet is not an answer to it.
     ///
     /// # Errors
     ///
     /// Whatever reading the answer failed with. A stream that ends without one
     /// is not an error — it is a no.
-    fn scaffold(&mut self) -> Result<bool>;
+    fn scaffold(&mut self, question: &str) -> Result<bool>;
 }
 
 /// What an invocation asked for.
@@ -140,8 +145,7 @@ pub fn run(
     let absolute = workspace.absolute(&relative)?;
     progress.write(&plan(&relative, request));
     if !request.assume_yes {
-        progress.write("  scaffold this? [y/N] ");
-        if !confirm.scaffold()? {
+        if !confirm.scaffold("  scaffold this? [y/N] ")? {
             return Err(Error::ScaffoldDeclined);
         }
     }

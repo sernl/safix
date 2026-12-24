@@ -43,6 +43,7 @@ let
     "hidden"
     "line"
     "multiline"
+    "multiline-hidden"
   ];
 
   # An interval, as a whole number of hours, days or weeks. The type is where
@@ -86,7 +87,10 @@ let
           description = ''
             How the operator's input is read. `hidden` takes one line without
             echoing it, `line` takes one line and echoes it, `multiline` takes
-            every line until end of input.
+            every line until end of input. `multiline-hidden` takes every line
+            without echoing them, twice, each entry ended with Ctrl-D, and the
+            answer is the lines joined by newlines, which is clan's type of the
+            same name: a pasted PEM key is read without being shown.
 
             The default is `hidden`, because every prompt reachable from here
             feeds a secret's value: a prompt whose answer is not sensitive has no
@@ -99,6 +103,27 @@ let
           default = name;
           defaultText = lib.literalExpression "the prompt's own attribute name";
           description = "What the operator is being asked for, shown at the prompt.";
+        };
+        persist = lib.mkOption {
+          type = lib.types.bool;
+          default = false;
+          example = true;
+          description = ''
+            Whether the answer is also stored as this generator's output of the
+            same name, byte for byte, before the script runs.
+
+            The prompt's name must then name an output of the generator: the
+            entry it is declared on, or one of its `files`. This is clan's
+            `persist`, which stands for `cat "$prompts/<name>" > "$out/<name>"`
+            at the head of the script; a generator whose every output is a
+            persisted prompt needs no script at all, and one that has a script
+            runs it afterwards with the output already in place.
+
+            A hidden answer is refused into an output with `secret = false`,
+            because a value read without echo and then published in the
+            repository's plaintext tree is a value its operator did not mean to
+            show anybody.
+          '';
         };
       };
     }

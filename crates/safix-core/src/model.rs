@@ -52,8 +52,13 @@ impl std::fmt::Display for Origin {
 }
 
 /// How a generator's prompt reads the operator's input.
+///
+/// Open to further kinds, as clan's own list has grown: a reader decides how to
+/// read one from [`PromptKind::echoes`] and [`PromptKind::multiline`] rather than
+/// by matching every variant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[non_exhaustive]
 pub enum PromptKind {
     /// One line, not echoed.
     Hidden,
@@ -61,6 +66,23 @@ pub enum PromptKind {
     Line,
     /// Every line until end of input.
     Multiline,
+    /// Every line until end of input, not echoed, and entered twice.
+    #[serde(rename = "multiline-hidden")]
+    MultilineHidden,
+}
+
+impl PromptKind {
+    /// Whether what the operator types is shown as it is typed.
+    #[must_use]
+    pub const fn echoes(self) -> bool {
+        matches!(self, Self::Line | Self::Multiline)
+    }
+
+    /// Whether the answer is several lines rather than one.
+    #[must_use]
+    pub const fn multiline(self) -> bool {
+        matches!(self, Self::Multiline | Self::MultilineHidden)
+    }
 }
 
 /// One value a generator asks the operator for.
@@ -72,6 +94,10 @@ pub struct Prompt {
     pub kind: PromptKind,
     /// What the operator is being asked for.
     pub description: String,
+    /// Whether the answer is also stored as the generator's output of the same
+    /// name, as written, before the script runs.
+    #[serde(default)]
+    pub persist: bool,
 }
 
 /// One further output a generator writes, and whether it is encrypted.
@@ -87,8 +113,11 @@ pub struct GeneratorFile {
 }
 
 /// The type of a typed generator, spelled as secretspec spells it.
+///
+/// Open to further types, as secretspec's own list grows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum TypedKind {
     /// Characters drawn from a charset.
     Password,
@@ -256,9 +285,13 @@ impl Generator {
 
     /// Whether running this generator runs a fragment inside the envelope: a
     /// script, a validation, or a typed generator whose type needs one.
+    ///
+    /// A script generator with no script runs nothing: every output it writes
+    /// is a persisted prompt, which the evaluation refuses it to be otherwise.
     #[must_use]
     pub fn runs_a_fragment(&self) -> bool {
-        self.kind.is_none_or(TypedKind::needs_envelope)
+        self.kind
+            .map_or(!self.script.is_empty(), TypedKind::needs_envelope)
             || self
                 .validation
                 .as_deref()

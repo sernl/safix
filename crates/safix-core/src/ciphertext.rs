@@ -18,6 +18,7 @@ use std::os::unix::fs::OpenOptionsExt;
 /// A supported ciphertext container, independently of its recipient type.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[non_exhaustive]
 pub enum Format {
     #[default]
     /// SOPS YAML.

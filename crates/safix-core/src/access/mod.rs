@@ -27,6 +27,7 @@ use crate::{Code, Error, Result, Workspace};
 
 /// A verb whose purpose is revealing or delivering a value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Verb {
     /// `get`: one value to standard output.
     Get,

@@ -1162,6 +1162,10 @@ impl Ceremony<'_> {
         }
 
         log(self.progress, "safix: running flake.safix.enrollHook");
+        // The hook reads the terminal as its standard input, in whatever mode it
+        // finds it, so it gets the terminal as the operator left it rather than
+        // as the run holds it.
+        let lent = crate::terminal::lent();
         let status = Command::new("bash")
             .arg("-euo")
             .arg("pipefail")
@@ -1179,6 +1183,7 @@ impl Ceremony<'_> {
             .map_err(|_| Error::EnrollHookFailed { status: 127 })?
             .code()
             .unwrap_or(1);
+        drop(lent);
 
         if status != 0 {
             return Err(Error::EnrollHookFailed { status });
