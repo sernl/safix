@@ -1032,6 +1032,18 @@
       checks.safix-subjects = mkStructuralCheck {
         name = "safix-subjects";
         actual = {
+          # The name `neededFor` replaced, on a catalogue entry and on private
+          # ones, to either value; the entry left unset is named nowhere.
+          retiredNeededForUsers = violationsOf (fleetOf {
+            catalogue.shared-login.neededForUsers = false;
+            users.alice = {
+              recipient = keyOf "alice";
+              private.login.neededForUsers = true;
+              private.current.neededFor = "users";
+              carries.shared-login = { };
+            };
+          });
+
           # An emptied fixture would let every claim below pass by having nothing
           # to judge.
           fixtureRosters =
@@ -1524,6 +1536,10 @@
         };
 
         expected = {
+          retiredNeededForUsers = [
+            "flake.safix.catalogue.shared-login.neededForUsers was replaced in safix 0.7.0: write neededFor = \"users\" for an entry installed before user creation, and remove neededForUsers = false, which is the default"
+            "flake.safix.users.alice.private.login.neededForUsers was replaced in safix 0.7.0: write neededFor = \"users\" for an entry installed before user creation, and remove neededForUsers = false, which is the default"
+          ];
           fixtureRosters = {
             machineGrant = {
               people = [ "alice" ];
