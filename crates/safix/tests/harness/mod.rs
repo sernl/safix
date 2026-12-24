@@ -4512,6 +4512,13 @@ impl HeldNix {
     pub fn release(&self) {
         std::fs::write(&self.release, "").unwrap();
     }
+
+    /// Hold the next run's first evaluation as this held the last one's.
+    pub fn rearm(&self) {
+        for marker in [&self.reached, &self.release] {
+            let _ = std::fs::remove_file(marker);
+        }
+    }
 }
 
 /// How long a group waits for the text it was told to wait for before it is

@@ -819,7 +819,7 @@ fn set_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     }
     // A run that will prompt takes echo off before it evaluates anything, so a
     // value typed meanwhile is never echoed; the prompt discards it unread.
-    let _hushed = stream::stdin_is_a_terminal().then(tty::hush).flatten();
+    let _held = hold_terminal();
     let workspace = workspace()?;
     let (user, name) = match arguments {
         [name] => (workspace.default_user()?, name.clone()),
@@ -841,7 +841,7 @@ fn set_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
 fn set_missing(arguments: &[String]) -> Result<ExitCode, Refusal> {
     // As `set` does: echo is off before the evaluation and stays off between
     // one entry's prompts and the next's.
-    let _hushed = stream::stdin_is_a_terminal().then(tty::hush).flatten();
+    let _held = hold_terminal();
     let workspace = workspace()?;
     let user = match arguments {
         [] => workspace.default_user()?,
@@ -857,6 +857,24 @@ fn set_missing(arguments: &[String]) -> Result<ExitCode, Refusal> {
     }
     let status = set::run_missing(&workspace, &Terminal, &mut prompt::Prompted, &user)?;
     Ok(abort::exit_code(status))
+}
+
+/// Echo held off for the whole of a run that may ask for a hidden value at the
+/// terminal, taken before anything slow; see [`tty::Hold`].
+///
+/// Taken only when standard input is a terminal, which is the fork `set` reads
+/// its value by, so a run fed from a pipe leaves the terminal alone.
+fn hold_terminal() -> Option<tty::Hold> {
+    stream::stdin_is_a_terminal().then(tty::hold).flatten()
+}
+
+/// Whether a `sync` or `audit` over `target` may ask for a database or master
+/// password: the keepassxc and bitwarden targets do, and the others never ask.
+const fn may_ask_a_password(target: Option<bridge::Target>) -> bool {
+    matches!(
+        target,
+        None | Some(bridge::Target::Keepassxc | bridge::Target::Bitwarden)
+    )
 }
 
 /// Where `set` reads its value from: the person when one is typing, the stream
@@ -1074,6 +1092,9 @@ fn generate_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
         rest = tail;
     }
 
+    // A generator's hidden prompts come after the evaluation and the runs before
+    // them, so echo is held off from here.
+    let _held = hold_terminal();
     let workspace = workspace()?;
     let (user, name) = match rest {
         [] => (workspace.default_user()?, None),
@@ -1212,6 +1233,9 @@ fn audit_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     const FORM: &str = grammar::AUDIT.form;
     let dispatch = parse_dispatch("audit", FORM, arguments)?;
 
+    let _held = may_ask_a_password(dispatch.target)
+        .then(hold_terminal)
+        .flatten();
     let workspace = workspace()?;
     let report = audit::run(
         &workspace,
@@ -1242,6 +1266,9 @@ fn sync_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     const FORM: &str = grammar::SYNC.form;
     let dispatch = parse_dispatch("sync", FORM, arguments)?;
 
+    let _held = may_ask_a_password(dispatch.target)
+        .then(hold_terminal)
+        .flatten();
     let workspace = workspace()?;
     let progress: &dyn Progress = if json::requested() {
         &json::JsonTerminal
@@ -1618,6 +1645,9 @@ fn enroll_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
         }
     }
 
+    // The card's PIN and the database password are asked after the slow work
+    // has started, so echo is held off from here.
+    let _held = hold_terminal();
     let workspace = workspace()?;
     // `--store-database` names a database independently of
     // `flake.safix.keepassxc.database`, on the same file by a different route,
@@ -1723,6 +1753,9 @@ fn rotate_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
         return Err(Refusal::Usage { form: FORM });
     }
 
+    // A re-minted generator's hidden prompts come after the evaluation, so echo
+    // is held off from here.
+    let _held = hold_terminal();
     let workspace = workspace()?;
     if bulk {
         let only = match rest {
