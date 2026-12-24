@@ -840,10 +840,27 @@ impl Fixture {
     ///
     /// Widened, it is the other half of the same fact: the file does not move, so
     /// the convergence is a re-wrap of the file that is there.
+    ///
+    /// The format is the one the placements already seeded into the file declare,
+    /// because `resolve.nix` takes both from the one entry: an audience that said
+    /// nothing here would read as YAML over a raw age file, which no evaluation
+    /// produces.
     pub fn set_audience(&mut self, file: &str, audience: &[&str], keys: &[&str]) {
+        let format = self
+            .placements
+            .as_object()
+            .into_iter()
+            .flat_map(serde_json::Map::values)
+            .filter_map(Value::as_object)
+            .flat_map(serde_json::Map::values)
+            .find(|placement| placement["file"] == json!(file))
+            .and_then(|placement| placement["format"].as_str())
+            .unwrap_or("yaml")
+            .to_owned();
         self.audiences[file] = json!({
             "audience": audience,
             "dir": Path::new(file).parent().unwrap().to_str().unwrap(),
+            "format": format,
             "recipients": keys,
         });
         self.write_fixtures();
