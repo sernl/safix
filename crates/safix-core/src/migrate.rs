@@ -438,9 +438,9 @@ fn validate_recipients(recipients: &[String], format: Format) -> Result<()> {
 
         if recipient.starts_with("age1")
             && recipient.len() > 4
-            && recipient
-                .bytes()
-                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
+            && recipient.bytes().all(|byte| {
+                byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"+._-".contains(&byte)
+            })
         {
             continue;
         }
@@ -448,6 +448,15 @@ fn validate_recipients(recipients: &[String], format: Format) -> Result<()> {
         if ciphertext::is_ssh_recipient(recipient)
             && (format == Format::Age || !recipient.contains(','))
         {
+            if let Some(crate::recipient::Kind::Ssh(crate::recipient::SshKey::Rsa { bits })) =
+                crate::recipient::classify(recipient)
+                && bits < crate::recipient::RSA_MINIMUM_BITS
+            {
+                return Err(Error::RsaRecipientTooSmall {
+                    recipient: recipient.clone(),
+                    bits,
+                });
+            }
             continue;
         }
 

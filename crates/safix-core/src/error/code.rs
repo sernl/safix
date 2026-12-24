@@ -299,6 +299,15 @@ refusal_codes! {
     ProviderRootsUnsafe => "safix::provider_roots_unsafe",
     ProviderClaimConflict => "safix::provider_claim_conflict",
     StoragePathUnwalkable => "safix::storage_path_unwalkable",
+    RecipientKindUndeclared => "safix::recipient_kind_undeclared",
+    RsaRecipientTooSmall => "safix::rsa_recipient_too_small",
+    TagRecipientNeedsAge => "safix::tag_recipient_needs_age",
+    TagRecipientNeedsSops => "safix::tag_recipient_needs_sops",
+    PluginIsTheCard => "safix::plugin_is_the_card",
+    PluginNoGenerator => "safix::plugin_no_generator",
+    PluginGenerateFailed => "safix::plugin_generate_failed",
+    PluginIdentityUnreadable => "safix::plugin_identity_unreadable",
+    PluginAnchorUnusable => "safix::plugin_anchor_unusable",
 }
 
 /// The namespace shared by every refusal code.

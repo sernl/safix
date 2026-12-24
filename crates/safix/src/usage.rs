@@ -1244,6 +1244,9 @@ safix enroll [<user>] [--serial <n>] [--slot <n>] [--no-store-pin]
              [--mirror-to-store] [--store-database <path>]
              [--pin-policy <p>] [--touch-policy <p>] [--allow-disk-staging]
              [--trust-declared-recipients]
+safix enroll [<user>] --plugin <name> [--identity <file>]
+             [--recipient <age1...>] [--anchor <name>] [--allow-disk-staging]
+             [--trust-declared-recipients]
 
 Take one hardware key from a blank card to a proven recovery identity for
 <user>, in one verb. A touch is the only thing you do.
@@ -1298,6 +1301,25 @@ What it does, in order:
   --trust-declared-recipients
                         authorize declared audiences for raw-age files; this
                         does not verify their previous recipient rosters
+
+\u{2500}\u{2500} another plugin's key: --plugin \u{2500}\u{2500}
+--plugin <name> enrolls the key of an age plugin the declarations name in
+flake.safix.agePlugins (or [age_plugins] in safix.toml) instead of a card:
+fido2-hmac, tpm, se, or any other. The plugin's own tool makes the identity,
+so nothing is provisioned; steps 5 to 8 above run as they do for a card. The
+identity comes from one of three places:
+  --identity <file>     an identity file the plugin wrote; its one
+                        AGE-PLUGIN-<NAME>-1 line is appended, and its recipient
+                        is read from the comment that names it
+  --recipient <age1...> a recipient whose plugin decrypts with its default
+                        identity, the one age -j <name> uses; that identity is
+                        appended
+  neither               the plugin's declared generate arguments are run, with
+                        your terminal on its input and its error; its output is
+                        read here and printed nowhere
+  --anchor <name>       the recovery anchor; default <plugin>-<8 characters of
+                        the recipient>
+The flake.safix.enrollHook gets the anchor where a card's run gives its serial.
 
 \u{2500}\u{2500} everything here is additive \u{2500}\u{2500}
 A recipient is appended, an identity block is appended, a name is declared.

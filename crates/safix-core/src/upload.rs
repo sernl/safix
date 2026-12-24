@@ -1,7 +1,8 @@
 //! Seed a machine's own host identity before its first activation.
 //!
 //! A machine's declared recipient (`flake.safix.machines.<m>.recipient`) is
-//! the age form of an ed25519 host key the operator holds, wrapped into every
+//! the age form of an ed25519 host key the operator holds, or the OpenSSH
+//! public line of an ed25519 or RSA host key, wrapped into every
 //! audience that names the machine as soon as `safix fix` runs — independent
 //! of whether the machine has ever booted. Nothing safix ships mints that
 //! key or gets its private half onto the disk of a machine that has not
@@ -15,7 +16,7 @@
 //! --extra-files` or for hand-copying onto installer media.
 //!
 //! [`Target::Remote`] is the only mode with a live target to ask: it probes
-//! the ed25519 host key the target currently presents, unauthenticated,
+//! the host key of the declared type the target currently presents, unauthenticated,
 //! before writing anything, and takes exactly one of three actions —
 //! [`write_remote`] is where the branch lives. A target that already
 //! presents the declared key gets an honest no-op rather than a transfer
@@ -61,12 +62,108 @@ use crate::secret::Secret;
 use crate::staging::Staging;
 use crate::workspace::Workspace;
 
-/// `ssh_host_ed25519_key`'s own name, the path a fresh install's
-/// `sshd-keygen` writes it at, under `etc/ssh/`.
-const KEY_NAME: &str = "ssh_host_ed25519_key";
+/// The type of host key a machine's declared recipient names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HostKeyType {
+    Ed25519,
+    Rsa,
+}
 
-/// [`KEY_NAME`]'s public half.
-const PUB_NAME: &str = "ssh_host_ed25519_key.pub";
+impl HostKeyType {
+    /// The name `ssh-keyscan -t` takes, and the one a host key file carries.
+    const fn short(self) -> &'static str {
+        match self {
+            Self::Ed25519 => "ed25519",
+            Self::Rsa => "rsa",
+        }
+    }
+
+    /// The type an OpenSSH public key line opens with.
+    const fn wire(self) -> &'static str {
+        match self {
+            Self::Ed25519 => "ssh-ed25519",
+            Self::Rsa => "ssh-rsa",
+        }
+    }
+
+    /// The private key's name under `etc/ssh/`, where a fresh install's
+    /// `sshd-keygen` writes it.
+    fn key_name(self) -> String {
+        format!("ssh_host_{}_key", self.short())
+    }
+
+    /// The public half's name beside it.
+    fn pub_name(self) -> String {
+        format!("ssh_host_{}_key.pub", self.short())
+    }
+}
+
+/// A machine's declared recipient, and the form a host key is compared with
+/// it in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Declared {
+    /// The type of host key it names.
+    key: HostKeyType,
+    /// Its comparable form: the age recipient, or an OpenSSH public key's type
+    /// and blob without its comment.
+    form: String,
+    /// Whether it is an OpenSSH public key rather than the age form of one.
+    ssh: bool,
+}
+
+impl Declared {
+    /// Read a declared recipient.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::RsaRecipientTooSmall`] for an RSA key under
+    /// [`crate::recipient::RSA_MINIMUM_BITS`].
+    fn read(recipient: &str) -> Result<Self> {
+        match crate::recipient::classify(recipient) {
+            Some(crate::recipient::Kind::Ssh(crate::recipient::SshKey::Rsa { bits })) => {
+                if bits < crate::recipient::RSA_MINIMUM_BITS {
+                    return Err(Error::RsaRecipientTooSmall {
+                        recipient: recipient.to_owned(),
+                        bits,
+                    });
+                }
+                Ok(Self {
+                    key: HostKeyType::Rsa,
+                    form: ssh_form(recipient),
+                    ssh: true,
+                })
+            }
+            Some(crate::recipient::Kind::Ssh(crate::recipient::SshKey::Ed25519)) => Ok(Self {
+                key: HostKeyType::Ed25519,
+                form: ssh_form(recipient),
+                ssh: true,
+            }),
+            _ => Ok(Self {
+                key: HostKeyType::Ed25519,
+                form: recipient.to_owned(),
+                ssh: false,
+            }),
+        }
+    }
+
+    /// An OpenSSH public key in the form this declaration compares.
+    fn form_of(&self, public_key: &str) -> Result<String> {
+        if self.ssh {
+            Ok(ssh_form(public_key))
+        } else {
+            age_recipient(public_key)
+        }
+    }
+}
+
+/// An OpenSSH public key's type and blob, its comment dropped.
+fn ssh_form(public_key: &str) -> String {
+    public_key
+        .split_whitespace()
+        .take(2)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
 
 /// The tarball's own name inside the staging root.
 const TARBALL_NAME: &str = "upload.tar.gz";
@@ -132,7 +229,7 @@ pub fn run(
         "machines are declared in nix only, and these declarations are a declaration file",
         String::new(),
     )?;
-    let declared = resolve_machine(workspace, machine)?;
+    let declared = Declared::read(&resolve_machine(workspace, machine)?)?;
     match target {
         Target::Directory(directory) => {
             let identity = options
@@ -195,15 +292,20 @@ fn resolve_machine(workspace: &Workspace, machine: &str) -> Result<String> {
 ///
 /// [`Error::SuppliedIdentityMismatch`], and whatever deriving or writing the
 /// two files returns.
-fn write_directory(directory: &Path, identity: &Path, machine: &str, declared: &str) -> Result<()> {
+fn write_directory(
+    directory: &Path,
+    identity: &Path,
+    machine: &str,
+    declared: &Declared,
+) -> Result<()> {
     let public = public_half(identity)?;
-    let recipient = age_recipient(&public)?;
-    if recipient != declared {
+    let supplied = declared.form_of(&public)?;
+    if supplied != declared.form {
         return Err(Error::SuppliedIdentityMismatch {
             machine: machine.to_owned(),
             path: identity.display().to_string(),
-            declared: declared.to_owned(),
-            supplied: recipient,
+            declared: declared.form.clone(),
+            supplied,
         });
     }
 
@@ -214,9 +316,9 @@ fn write_directory(directory: &Path, identity: &Path, machine: &str, declared: &
     })?;
 
     let private = read_identity(identity)?;
-    write_secret(&target_dir.join(KEY_NAME), &private, 0o600)?;
+    write_secret(&target_dir.join(declared.key.key_name()), &private, 0o600)?;
     write_plain(
-        &target_dir.join(PUB_NAME),
+        &target_dir.join(declared.key.pub_name()),
         format!("{public}\n").as_bytes(),
         0o644,
     )?;
@@ -240,18 +342,19 @@ fn write_remote(
     address: &str,
     options: &Options,
     machine: &str,
-    declared: &str,
+    declared: &Declared,
 ) -> Result<()> {
     let identity = options.identity.as_deref();
     let force = options.force;
-    let host = Host::new(address);
-    match host.probe()? {
-        Some(presented) if presented == declared => {
+    let host = Host::new(address, declared.key);
+    match host.probe(declared)? {
+        Some(presented) if presented == declared.form => {
             log(
                 progress,
                 &format!(
-                    "safix: {machine} already holds its declared identity ({declared}); \
-                    nothing was written."
+                    "safix: {machine} already holds its declared identity ({}); \
+                    nothing was written.",
+                    declared.form
                 ),
             );
             if force {
@@ -266,7 +369,7 @@ fn write_remote(
             if !force {
                 return Err(Error::PresentedIdentityMismatch {
                     machine: machine.to_owned(),
-                    declared: declared.to_owned(),
+                    declared: declared.form.clone(),
                     presented,
                 });
             }
@@ -310,24 +413,24 @@ fn write_transport(
     host: &Host<'_>,
     identity: &Path,
     machine: &str,
-    declared: &str,
+    declared: &Declared,
     allow_disk_staging: bool,
 ) -> Result<()> {
     let public = public_half(identity)?;
-    let recipient = age_recipient(&public)?;
-    if recipient != declared {
+    let supplied = declared.form_of(&public)?;
+    if supplied != declared.form {
         return Err(Error::SuppliedIdentityMismatch {
             machine: machine.to_owned(),
             path: identity.display().to_string(),
-            declared: declared.to_owned(),
-            supplied: recipient,
+            declared: declared.form.clone(),
+            supplied,
         });
     }
 
     let staging = Staging::establish(allow_disk_staging)?;
 
     let private = read_identity(identity)?;
-    let key_path = staging.write(Path::new(KEY_NAME), &private)?;
+    let key_path = staging.write(Path::new(&declared.key.key_name()), &private)?;
     // Mode 0400: staging.write leaves 0600, which the local
     // --directory tree keeps; the tarball this builds carries the narrower
     // mode clan's own transport uses.
@@ -338,13 +441,13 @@ fn write_transport(
         },
     )?;
     write_plain(
-        &staging.root().join(PUB_NAME),
+        &staging.root().join(declared.key.pub_name()),
         format!("{public}\n").as_bytes(),
         0o400,
     )?;
 
     let tarball = staging.root().join(TARBALL_NAME);
-    build_tarball(&tarball, staging.root())?;
+    build_tarball(&tarball, staging.root(), declared.key)?;
     host.write(&tarball)?;
 
     log(
@@ -378,26 +481,28 @@ fn read_identity(path: &Path) -> Result<Secret> {
 struct Host<'a> {
     /// The address the operator named after `--to`.
     address: &'a str,
+    /// The type of host key probed for.
+    key: HostKeyType,
 }
 
 impl<'a> Host<'a> {
     /// A target at `address`, probed and written to through [`Program::SshKeyscan`],
     /// [`Program::Ssh`] and [`Program::Tar`] alone.
-    const fn new(address: &'a str) -> Self {
-        Self { address }
+    const fn new(address: &'a str, key: HostKeyType) -> Self {
+        Self { address, key }
     }
 
-    /// The age form of the ed25519 host key this target currently presents,
-    /// or `None` when it presents none.
+    /// The host key of the declared type this target currently presents, in
+    /// the form `declared` compares, or `None` when it presents none.
     ///
     /// # Errors
     ///
     /// [`Error::UploadToolUnavailable`] when `ssh-keyscan` cannot be run.
-    fn probe(&self) -> Result<Option<String>> {
+    fn probe(&self, declared: &Declared) -> Result<Option<String>> {
         let finished = spawn(Program::SshKeyscan, |command| {
             command
                 .arg("-t")
-                .arg("ed25519")
+                .arg(self.key.short())
                 .arg(self.address)
                 .stdin(Stdio::null())
                 .stdout(Stdio::piped())
@@ -410,10 +515,13 @@ impl<'a> Host<'a> {
         })?;
 
         let presented = String::from_utf8_lossy(&finished.stdout);
-        let Some(public_key) = presented.lines().find_map(offered_key) else {
+        let Some(public_key) = presented
+            .lines()
+            .find_map(|line| offered_key(line, self.key))
+        else {
             return Ok(None);
         };
-        age_recipient(&public_key).map(Some)
+        declared.form_of(&public_key).map(Some)
     }
 
     /// Stream `tarball` to this target and run the wipe-then-extract
@@ -643,12 +751,12 @@ fn age_recipient(public_key: &str) -> Result<String> {
 /// One line of `ssh-keyscan`'s output, `<host> <keytype> <base64>...`, as
 /// the `<keytype> <base64>` pair [`age_recipient`] converts — the host name
 /// dropped, because an OpenSSH public key carries none of its own.
-fn offered_key(line: &str) -> Option<String> {
+fn offered_key(line: &str, key: HostKeyType) -> Option<String> {
     let mut words = line.split_whitespace();
     let _host = words.next()?;
     let keytype = words.next()?;
     let base64 = words.next()?;
-    (keytype == "ssh-ed25519").then(|| format!("{keytype} {base64}"))
+    (keytype == key.wire()).then(|| format!("{keytype} {base64}"))
 }
 
 /// Build a gzip tarball of the two staged files at `destination`, stamping
@@ -669,7 +777,7 @@ fn offered_key(line: &str) -> Option<String> {
 ///
 /// [`Error::UploadToolUnavailable`] when `tar` cannot be run, and
 /// [`Error::UploadToolFailed`] when it refuses.
-fn build_tarball(destination: &Path, staging_root: &Path) -> Result<()> {
+fn build_tarball(destination: &Path, staging_root: &Path, key: HostKeyType) -> Result<()> {
     let finished = output(Program::Tar, |command| {
         command
             .arg("--owner=0")
@@ -679,8 +787,8 @@ fn build_tarball(destination: &Path, staging_root: &Path) -> Result<()> {
             .arg(destination)
             .arg("-C")
             .arg(staging_root)
-            .arg(KEY_NAME)
-            .arg(PUB_NAME)
+            .arg(key.key_name())
+            .arg(key.pub_name())
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped());
@@ -815,17 +923,49 @@ mod tests {
     }
 
     #[test]
-    fn ssh_keyscan_output_is_parsed_for_its_ed25519_line_and_nothing_else() {
+    fn ssh_keyscan_output_is_parsed_for_the_declared_type_and_nothing_else() {
         let text = "example.com ssh-rsa AAAAB3NzaC1yc2E\nexample.com ssh-ed25519 AAAAC3abc\n";
         assert_eq!(
-            text.lines().find_map(offered_key).as_deref(),
+            text.lines()
+                .find_map(|line| offered_key(line, HostKeyType::Ed25519))
+                .as_deref(),
             Some("ssh-ed25519 AAAAC3abc")
+        );
+        assert_eq!(
+            text.lines()
+                .find_map(|line| offered_key(line, HostKeyType::Rsa))
+                .as_deref(),
+            Some("ssh-rsa AAAAB3NzaC1yc2E")
         );
     }
 
     #[test]
-    fn no_ed25519_line_is_read_as_no_key_presented() {
+    fn no_line_of_the_declared_type_is_read_as_no_key_presented() {
         let text = "example.com ssh-rsa AAAAB3NzaC1yc2E\n";
-        assert_eq!(text.lines().find_map(offered_key), None);
+        assert_eq!(
+            text.lines()
+                .find_map(|line| offered_key(line, HostKeyType::Ed25519)),
+            None
+        );
+    }
+
+    #[test]
+    fn a_declared_rsa_key_names_its_host_key_files_and_compares_without_its_comment() {
+        let rsa = crate::key_fixtures::RSA_PUB.trim_end();
+        let declared = Declared::read(&format!("{rsa} root@old-host")).unwrap();
+        assert_eq!(declared.key.key_name(), "ssh_host_rsa_key");
+        assert_eq!(declared.key.pub_name(), "ssh_host_rsa_key.pub");
+        assert_eq!(
+            declared.form_of(&format!("{rsa} root@new-host")).unwrap(),
+            declared.form
+        );
+    }
+
+    #[test]
+    fn a_declared_rsa_key_under_the_minimum_is_refused() {
+        assert!(matches!(
+            Declared::read(crate::key_fixtures::RSA_1024_PUB),
+            Err(Error::RsaRecipientTooSmall { bits: 1024, .. })
+        ));
     }
 }

@@ -225,6 +225,12 @@ pub(crate) const CHALLENGE_RESPONSE: Flag = Flag::refused("--challenge-response"
 pub(crate) const PROGRAM_OTP: Flag = Flag::refused("--program-otp");
 /// `--hmac-sha1`, refused by name.
 pub(crate) const HMAC_SHA1: Flag = Flag::refused("--hmac-sha1");
+/// `--plugin <name>`.
+pub(crate) const PLUGIN: Flag = Flag::valued("--plugin", Kind::Free);
+/// `--recipient <age1...>`, once, for `enroll --plugin`.
+pub(crate) const PLUGIN_RECIPIENT: Flag = Flag::valued("--recipient", Kind::Free);
+/// `--anchor <name>`.
+pub(crate) const ANCHOR: Flag = Flag::valued("--anchor", Kind::Free);
 /// `--due`.
 pub(crate) const DUE: Flag = Flag::switch("--due");
 /// `--directory <dir>`.
@@ -546,27 +552,42 @@ pub(crate) const ENROLL: Grammar = Grammar {
     name: "enroll",
     form: "enroll [<user>] [--serial <n>] [--slot <n>] [--no-store-pin] \
            [--mirror-to-store] [--store-database <path>] [--pin-policy <p>] \
-           [--touch-policy <p>] [--allow-disk-staging] [--trust-declared-recipients]",
+           [--touch-policy <p>] [--allow-disk-staging] [--trust-declared-recipients] \
+           | enroll [<user>] --plugin <name> [--identity <file>] [--recipient <age1...>] \
+           [--anchor <name>] [--allow-disk-staging] [--trust-declared-recipients]",
     summary: "a hardware key, proven",
-    forms: &[form(
-        &[
-            SERIAL,
-            SLOT,
-            NO_STORE_PIN,
-            MIRROR_TO_STORE,
-            STORE_DATABASE,
-            PIN_POLICY,
-            TOUCH_POLICY,
-            ALLOW_DISK_STAGING,
-            TRUST_DECLARED_RECIPIENTS,
-            OTP,
-            OTP_SLOT,
-            CHALLENGE_RESPONSE,
-            PROGRAM_OTP,
-            HMAC_SHA1,
-        ],
-        &[Kind::User],
-    )],
+    forms: &[
+        form(
+            &[
+                SERIAL,
+                SLOT,
+                NO_STORE_PIN,
+                MIRROR_TO_STORE,
+                STORE_DATABASE,
+                PIN_POLICY,
+                TOUCH_POLICY,
+                ALLOW_DISK_STAGING,
+                TRUST_DECLARED_RECIPIENTS,
+                OTP,
+                OTP_SLOT,
+                CHALLENGE_RESPONSE,
+                PROGRAM_OTP,
+                HMAC_SHA1,
+            ],
+            &[Kind::User],
+        ),
+        form(
+            &[
+                PLUGIN,
+                IDENTITY,
+                PLUGIN_RECIPIENT,
+                ANCHOR,
+                ALLOW_DISK_STAGING,
+                TRUST_DECLARED_RECIPIENTS,
+            ],
+            &[Kind::User],
+        ),
+    ],
 };
 
 /// `safix group`.

@@ -184,10 +184,48 @@ pub(crate) fn private_key(text: &[u8]) -> Option<PrivateKey> {
     Some(PrivateKey { public, secret })
 }
 
+/// Whether a private key file holds an RSA key, read from what is in the
+/// clear: the PKCS#1 armour, or the public blob an `openssh-key-v1` file
+/// carries outside its private section, encrypted or not.
+pub(crate) fn is_rsa_private_key(text: &[u8]) -> bool {
+    if text
+        .windows(b"-----BEGIN RSA PRIVATE KEY-----".len())
+        .any(|window| window == b"-----BEGIN RSA PRIVATE KEY-----")
+    {
+        return true;
+    }
+    let Some(decoded) = crate::der::pem(text, "OPENSSH PRIVATE KEY") else {
+        return false;
+    };
+    let Some(rest) = decoded.strip_prefix(MAGIC) else {
+        return false;
+    };
+    let mut wire = Wire(rest);
+    let outer = (|| {
+        wire.string()?;
+        wire.string()?;
+        wire.string()?;
+        (wire.u32()? == 1).then_some(())?;
+        public_blob(wire.string()?)
+    })();
+    matches!(outer, Some(PublicKey::Rsa { .. }))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{PublicKey, private_key, public_line};
-    use crate::key_fixtures::{ED25519, ED25519_PUB, ENCRYPTED_ED25519, P256, P256_PUB, RSA_PUB};
+    use super::{PublicKey, is_rsa_private_key, private_key, public_line};
+    use crate::key_fixtures::{
+        ED25519, ED25519_PUB, ENCRYPTED_ED25519, P256, P256_PUB, RSA_OPENSSH, RSA_PKCS1, RSA_PUB,
+    };
+
+    #[test]
+    fn rsa_private_keys_are_told_from_the_others_by_what_is_in_the_clear() {
+        assert!(is_rsa_private_key(RSA_PKCS1.as_bytes()));
+        assert!(is_rsa_private_key(RSA_OPENSSH.as_bytes()));
+        for other in [ED25519, ENCRYPTED_ED25519, P256] {
+            assert!(!is_rsa_private_key(other.as_bytes()));
+        }
+    }
 
     #[test]
     fn an_ed25519_key_reads_and_matches_its_public_line() {

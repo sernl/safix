@@ -19,7 +19,7 @@ mod contract;
 pub mod edit;
 mod expand;
 mod merge;
-mod names;
+pub(crate) mod names;
 mod parse;
 mod policy;
 mod resolve;
@@ -166,6 +166,7 @@ pub fn resolve(declarations: &Declarations) -> Result<Projection> {
             Attribute::RequireReason => {
                 Value::String(declarations.project.require_reason.as_str().to_owned())
             }
+            Attribute::AgePlugins => registry.age_plugins.to_json(),
             Attribute::PolicyText => continue,
             other => resolve::fixed(short_name(other)).unwrap_or(Value::Null),
         };

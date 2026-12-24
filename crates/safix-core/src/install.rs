@@ -1167,6 +1167,21 @@ fn assemble_identity_with(
             );
             continue;
         }
+        if std::fs::read(key)
+            .map(zeroize::Zeroizing::new)
+            .is_ok_and(|text| crate::openssh_key::is_rsa_private_key(&text))
+        {
+            if manifest.logging.key_import {
+                log(
+                    progress,
+                    &format!(
+                        "safix: {} is an RSA key, which age and sops decrypt with directly",
+                        key.display()
+                    ),
+                );
+            }
+            continue;
+        }
         match convert_ssh_key(converter, key) {
             Ok(identity) => {
                 identity

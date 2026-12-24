@@ -158,6 +158,9 @@ pub fn run(
         }
     }
     let managed = sops_files;
+    for relative in &managed {
+        refuse_unsupported_tags(workspace, relative)?;
+    }
     let permits = concurrency();
     let config = workspace.stage_vault_rules()?;
 
@@ -166,6 +169,29 @@ pub fn run(
     } else {
         rewrap_one_at_a_time(workspace, progress, &managed, assume_yes, config.as_deref())
     }
+}
+
+/// Refuse re-wrapping a SOPS file whose declared audience holds a tagged
+/// recipient the sops found would write in the linking stanza form.
+///
+/// `sops updatekeys` reads its recipients from the policy rather than from
+/// [`crate::ciphertext::write`], so the check that function makes is made here
+/// too, before any file is touched.
+fn refuse_unsupported_tags(workspace: &Workspace, relative: &str) -> Result<()> {
+    let audiences = workspace.audiences()?;
+    let Some(audience) = audiences.for_file(relative).or_else(|| {
+        Path::new(relative)
+            .parent()
+            .and_then(Path::to_str)
+            .and_then(|directory| audiences.covering_dir(directory))
+    }) else {
+        return Ok(());
+    };
+    crate::ciphertext::refuse_unsupported_tags(
+        crate::ciphertext::Format::from_path(Path::new(relative))?,
+        &workspace.vault_absolute(relative)?,
+        &audience.recipients,
+    )
 }
 
 /// Re-wrap one raw age file to its declared audience, unless its audience

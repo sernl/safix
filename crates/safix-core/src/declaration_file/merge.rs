@@ -109,6 +109,7 @@ pub struct Declarations {
     pub(crate) users: BTreeMap<String, User>,
     pub(crate) storage: Storage,
     pub(crate) rotation: BTreeMap<String, String>,
+    pub(crate) age_plugins: BTreeMap<String, crate::recipient::Plugin>,
     pub(crate) profiles: BTreeMap<String, BTreeMap<String, Effective>>,
     pub(crate) scopes: BTreeMap<String, Vec<String>>,
 }
@@ -241,6 +242,7 @@ fn merge(files: Vec<DeclarationFile>) -> Result<Declarations> {
     let mut users = BTreeMap::new();
     let mut storage = parse::Storage::default();
     let mut rotation = BTreeMap::new();
+    let mut age_plugins = BTreeMap::new();
     let mut profiles: BTreeMap<String, Profile> = BTreeMap::new();
     let mut scopes = BTreeMap::new();
     let mut last = None;
@@ -250,6 +252,7 @@ fn merge(files: Vec<DeclarationFile>) -> Result<Declarations> {
         storage.plaintext_outputs = file.storage.plaintext_outputs.or(storage.plaintext_outputs);
         storage.generator_records = file.storage.generator_records.or(storage.generator_records);
         rotation.extend(file.rotation);
+        age_plugins.extend(file.age_plugins);
         for (name, profile) in file.profiles {
             let merged = profiles.entry(name).or_default();
             merged.defaults = overlay_defaults(profile.defaults, &merged.defaults);
@@ -306,6 +309,7 @@ fn merge(files: Vec<DeclarationFile>) -> Result<Declarations> {
         users,
         storage,
         rotation,
+        age_plugins,
         profiles: effective,
         scopes,
     })

@@ -164,6 +164,7 @@ pub struct DeclarationFile {
     pub(crate) users: BTreeMap<String, User>,
     pub(crate) storage: Storage,
     pub(crate) rotation: BTreeMap<String, String>,
+    pub(crate) age_plugins: BTreeMap<String, crate::recipient::Plugin>,
     pub(crate) profiles: BTreeMap<String, Profile>,
     pub(crate) scopes: BTreeMap<String, Vec<String>>,
 }
@@ -335,6 +336,7 @@ impl Reader<'_> {
         let mut users = BTreeMap::new();
         let mut storage = Storage::default();
         let mut rotation = BTreeMap::new();
+        let mut age_plugins = BTreeMap::new();
         let mut profiles = BTreeMap::new();
         let mut scopes = BTreeMap::new();
         for (key, item) in root {
@@ -343,6 +345,7 @@ impl Reader<'_> {
                 "users" => users = self.users(item)?,
                 "storage" => storage = self.storage(item)?,
                 "rotation" => rotation = self.rotation(item)?,
+                "age_plugins" => age_plugins = self.age_plugins(item)?,
                 "profiles" => profiles = self.profiles(item)?,
                 "scopes" => scopes = self.scopes(item)?,
                 other => {
@@ -365,6 +368,7 @@ impl Reader<'_> {
             users,
             storage,
             rotation,
+            age_plugins,
             profiles,
             scopes,
         })
@@ -472,6 +476,34 @@ impl Reader<'_> {
             recovery.insert(anchor.to_owned(), Recovery { key, note });
         }
         Ok(recovery)
+    }
+
+    /// `[age_plugins]`: each plugin a recipient here may name, by the name its
+    /// recipients carry.
+    fn age_plugins(&self, item: &Item) -> Result<BTreeMap<String, crate::recipient::Plugin>> {
+        const AT: &str = "[age_plugins]";
+        let table = self.table(item, AT)?;
+        let mut plugins = BTreeMap::new();
+        for (name, item) in table.iter() {
+            if let Some(rule) = crate::recipient::undeclarable_plugin(name) {
+                return Err(self.invalid(AT, format!("`{name}` {rule}")));
+            }
+            let at = format!("[age_plugins.{name}]");
+            let fields = self.table(item, &at)?;
+            let mut plugin = crate::recipient::Plugin {
+                interactive: true,
+                generate: None,
+            };
+            for (key, item) in fields.iter() {
+                match key {
+                    "interactive" => plugin.interactive = self.flag(item, &at, key)?,
+                    "generate" => plugin.generate = Some(self.strings(item, &at, key)?),
+                    other => return Err(self.unknown(&at, other)),
+                }
+            }
+            plugins.insert(name.to_owned(), plugin);
+        }
+        Ok(plugins)
     }
 
     fn storage(&self, item: &Item) -> Result<Storage> {

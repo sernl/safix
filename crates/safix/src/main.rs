@@ -1552,6 +1552,8 @@ fn enroll_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     ];
 
     let mut options = enroll::Options::default();
+    let mut plugin = enroll::plugin::Request::default();
+    let mut plugin_flags = false;
     let mut positional: Vec<String> = Vec::new();
     let mut rest = arguments;
 
@@ -1602,6 +1604,30 @@ fn enroll_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
                 options.allow_disk_staging = true;
                 rest = tail;
             }
+            word if word == grammar::PLUGIN.spelling => {
+                let mut held = String::new();
+                rest = valued(&mut held)?;
+                plugin.plugin = held;
+                plugin_flags = true;
+            }
+            word if word == grammar::IDENTITY.spelling => {
+                let mut held = String::new();
+                rest = valued(&mut held)?;
+                plugin.identity = Some(std::path::PathBuf::from(held));
+                plugin_flags = true;
+            }
+            word if word == grammar::PLUGIN_RECIPIENT.spelling => {
+                let mut held = String::new();
+                rest = valued(&mut held)?;
+                plugin.recipient = Some(held);
+                plugin_flags = true;
+            }
+            word if word == grammar::ANCHOR.spelling => {
+                let mut held = String::new();
+                rest = valued(&mut held)?;
+                plugin.anchor = Some(held);
+                plugin_flags = true;
+            }
             "--" => {
                 positional.extend(tail.iter().cloned());
                 rest = &[];
@@ -1616,6 +1642,22 @@ fn enroll_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
                 rest = tail;
             }
         }
+    }
+
+    // The two forms share nothing but the person and the two acknowledgements:
+    // a card's flags with --plugin, or a plugin's without it, is neither.
+    let card_flags = options.serial.is_some()
+        || options.slot.is_some()
+        || options.mirror.database.is_some()
+        || !options.store_pin
+        || options.mirror.mirror
+        || options.pin_policy != enroll::Options::default().pin_policy
+        || options.touch_policy != enroll::Options::default().touch_policy;
+    if plugin_flags {
+        if plugin.plugin.is_empty() || card_flags {
+            return Err(Refusal::Usage { form: FORM });
+        }
+        options.plugin = Some(plugin);
     }
 
     let workspace = workspace()?;
