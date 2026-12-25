@@ -1261,9 +1261,14 @@ fn walk(root: &Path) -> Vec<PathBuf> {
 
 /// The fixtures under `modules/flake/checks/migrate-plan/`, which
 /// `checks.safix-migrate-plan-declarations` evaluates through `mkVault`.
+/// `SAFIX_TEST_MIGRATE_PLAN` names them for a build whose source leaves the nix
+/// modules out.
 fn golden(tool: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../modules/flake/checks/migrate-plan")
+    std::env::var_os("SAFIX_TEST_MIGRATE_PLAN")
+        .map_or_else(
+            || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../modules/flake/checks/migrate-plan"),
+            PathBuf::from,
+        )
         .join(tool)
 }
 

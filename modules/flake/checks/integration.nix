@@ -79,6 +79,9 @@ let
       # tool's cryptography has to accept. The runtime's own ssh lookups stay
       # stubbed; nothing here puts a real one on the path for them.
       pkgs.openssh
+      # A fixture's own as well: `install.rs` encrypts to the age recipient of
+      # an ed25519 host key it minted.
+      pkgs.ssh-to-age
     ]
     ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [
       pkgs.bubblewrap
@@ -145,7 +148,14 @@ let
 
   # Everything the suite's own environment adds, for the whole-suite run and for
   # every check that runs one test of it.
-  suiteEnv = stagingEnv // requireEnvelopeEnv;
+  suiteEnv =
+    stagingEnv
+    // requireEnvelopeEnv
+    // {
+      # The generated declarations `migrate_plan` compares against, which the
+      # Rust source leaves out with the rest of the nix modules.
+      SAFIX_TEST_MIGRATE_PLAN = "${./migrate-plan}";
+    };
 
   # The programs a test drives, out of the compiled suite.
   programsOf = suite: {
