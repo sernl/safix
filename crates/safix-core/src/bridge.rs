@@ -539,7 +539,6 @@ fn one_export(
 ) -> Result<Outcome> {
     let placement = workspace.resolve(&mapping.safix.user, &mapping.safix.name)?;
     let file = placement.file.clone();
-    let generated = placement.generator.is_some();
 
     let Some(outgoing) = held_for(workspace, mapping)? else {
         return Ok(Outcome::Refused(Error::SourceHasNoValue {
@@ -547,7 +546,10 @@ fn one_export(
             user: mapping.safix.user.clone(),
             name: mapping.safix.name.clone(),
             file,
-            generated,
+            minted_by: workspace
+                .placements()?
+                .minted_by(&mapping.safix.user, &mapping.safix.name)
+                .map(Box::from),
         }));
     };
 

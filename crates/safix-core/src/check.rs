@@ -45,7 +45,8 @@ use crate::workspace::{self, Workspace};
 /// How the value a finding asks for is minted.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Mint {
-    /// The user whose custody the command names.
+    /// The user whose custody the command names: the owner, for an entry their
+    /// generator mints and another person was granted.
     pub carrier: String,
     /// The secret's name.
     pub name: String,
@@ -968,7 +969,7 @@ fn mints_in(placements: &Placements, file: &str) -> Vec<Mint> {
                 continue;
             }
             mints.entry(name).or_insert_with(|| Mint {
-                carrier: user.to_owned(),
+                carrier: placements.minted_by(user, name).unwrap_or(user).to_owned(),
                 name: name.clone(),
                 generated: placement.generator.is_some(),
             });
@@ -1010,7 +1011,7 @@ fn shared(
             shared_entries.insert(
                 name.clone(),
                 Mint {
-                    carrier: user.to_owned(),
+                    carrier: placements.minted_by(user, name).unwrap_or(user).to_owned(),
                     name: name.clone(),
                     generated: placement.generator.is_some(),
                 },
@@ -1121,8 +1122,14 @@ fn values(
             if promise.is_some_and(|(profile, _)| !in_scope(workspace, profile)) {
                 continue;
             }
+            // An entry another person's generator mints is that person's to
+            // fill, so it is reported once, naming them.
+            let minter = placements.minted_by(user, name).unwrap_or(user);
+            if minter != user && only.is_none() {
+                continue;
+            }
             if let Some(public) = placement.public.as_deref() {
-                findings.extend(public_finding(workspace, placements, user, name, public)?);
+                findings.extend(public_finding(workspace, placements, minter, name, public)?);
                 continue;
             }
             if documents.has_value(workspace, &placement.file, &placement.key)? {
@@ -1143,7 +1150,7 @@ fn values(
                 continue;
             }
             findings.push(Finding::ValuelessName {
-                user: user.to_owned(),
+                user: minter.to_owned(),
                 name: name.clone(),
                 file: placement.file.clone(),
                 generated: placement.generator.is_some(),
@@ -1492,7 +1499,11 @@ impl<'a> Strays<'a> {
             mints
                 .entry((held.placement.file.as_str(), held.placement.key.as_str()))
                 .or_insert_with(|| Mint {
-                    carrier: held.user.to_owned(),
+                    carrier: self
+                        .placements
+                        .minted_by(held.user, held.name)
+                        .unwrap_or(held.user)
+                        .to_owned(),
                     name: held.name.to_owned(),
                     generated: held.placement.generator.is_some(),
                 });
@@ -1720,17 +1731,18 @@ fn entry_records(
             if placement.rotation.is_some() && dated.insert(placement.stamp_record.clone()) {
                 let recorded = stamps::read(workspace, placement)?;
                 if let Some(overdue) = Deadline::at(recorded, placement, now).overdue() {
+                    let minter = placements.minted_by(user, name);
                     let policy = placement
                         .rotation
                         .as_ref()
                         .map(|rotation| rotation.policy.clone())
                         .unwrap_or_default();
                     findings.push(Finding::RotationDue {
-                        user: user.to_owned(),
+                        user: minter.unwrap_or(user).to_owned(),
                         name: name.clone(),
                         policy,
                         overdue_seconds: overdue,
-                        generator: producer.is_some(),
+                        generator: minter.is_some(),
                     });
                 }
             }

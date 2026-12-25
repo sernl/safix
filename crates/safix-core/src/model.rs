@@ -620,6 +620,19 @@ impl Placements {
             })
     }
 
+    /// The person whose generator writes `name` in `user`'s custody: `user`, or
+    /// the owner of an entry they were granted. `None` where nothing mints it.
+    #[must_use]
+    pub fn minted_by<'a>(&'a self, user: &'a str, name: &str) -> Option<&'a str> {
+        let placement = self.held_by(user)?.get(name)?;
+        let person = if placement.origin == Origin::Shared {
+            placement.owner.as_str()
+        } else {
+            user
+        };
+        self.producer_of(person, name).map(|_| person)
+    }
+
     /// The placement one declared dependency of `user`'s reads, with the
     /// person whose generator writes it and the name it has there.
     ///
