@@ -163,6 +163,30 @@
             outside = entry "passage" "team/../../web";
             record = entry "gopass" "team/web.safix-sync-state";
           };
+          ejson = {
+            sound = one "ejson" { } "ejson-to-safix" {
+              file = "app.ejson";
+              key = "api/token";
+            };
+            writes =
+              lib.concatMap
+                (
+                  mode:
+                  one "ejson" { } mode {
+                    file = "app.ejson";
+                    key = "api/token";
+                  }
+                )
+                [
+                  "safix-to-ejson"
+                  "two-way"
+                  "backup"
+                ];
+            readable = one "ejson" { } "ejson-to-safix" {
+              file = "app.ejson";
+              key = "api/_note";
+            };
+          };
         };
         expected = {
           sound = [ ];
@@ -230,6 +254,23 @@
             ];
             record = [
               "flake.safix.gopass.mappings.a names team/web.safix-sync-state, and an entry whose path ends in '.safix-sync-state' is where safix records a two-way mapping's last agreement"
+            ];
+          };
+          ejson = {
+            sound = [ ];
+            writes =
+              map
+                (
+                  mode:
+                  "flake.safix.ejson.mappings.a is ${mode}, which an EJSON file cannot honour, because ejson encrypts only what a file already holds in the clear, so there is no way in that keeps the value off the disk"
+                )
+                [
+                  "safix-to-ejson"
+                  "two-way"
+                  "backup"
+                ];
+            readable = [
+              "flake.safix.ejson.mappings.a names 'app.ejson#api/_note', which is a key ejson leaves readable, because its name begins with '_'"
             ];
           };
         };

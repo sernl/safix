@@ -192,6 +192,14 @@ let
       notes = "stdin";
       tags = "stdin";
     };
+
+    # A key path names one value and nothing beside it.
+    ejson = {
+      username = "unsupported";
+      url = "unsupported";
+      notes = "unsupported";
+      tags = "unsupported";
+    };
   };
 in
 {

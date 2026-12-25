@@ -55,6 +55,8 @@ pub enum StoreTarget {
     Gopass,
     /// Entries of one passage store, through `passage`.
     Passage,
+    /// Values in EJSON files, read through `ejson` and never written.
+    Ejson,
 }
 
 impl StoreTarget {
@@ -65,6 +67,7 @@ impl StoreTarget {
         Self::AgeDotenv,
         Self::Gopass,
         Self::Passage,
+        Self::Ejson,
     ];
 
     /// The word the command line, the modes and the reports name this target
@@ -77,6 +80,7 @@ impl StoreTarget {
             Self::AgeDotenv => "age-dotenv",
             Self::Gopass => "gopass",
             Self::Passage => "passage",
+            Self::Ejson => "ejson",
         }
     }
 
@@ -90,6 +94,7 @@ impl StoreTarget {
             Self::AgeDotenv => "flake.safix.ageDotenv",
             Self::Gopass => "flake.safix.gopass",
             Self::Passage => "flake.safix.passage",
+            Self::Ejson => "flake.safix.ejson",
         }
     }
 
@@ -102,6 +107,7 @@ impl StoreTarget {
             Self::AgeDotenv => "the age-encrypted dotenv files",
             Self::Gopass => "the gopass stores",
             Self::Passage => "the passage store",
+            Self::Ejson => "the EJSON files",
         }
     }
 
@@ -116,6 +122,7 @@ impl StoreTarget {
             Self::AgeDotenv => ["safix-to-age-dotenv", "age-dotenv-to-safix"],
             Self::Gopass => ["safix-to-gopass", "gopass-to-safix"],
             Self::Passage => ["safix-to-passage", "passage-to-safix"],
+            Self::Ejson => ["safix-to-ejson", "ejson-to-safix"],
         }
     }
 
@@ -276,6 +283,7 @@ pub(crate) fn open<'p>(
         )?)),
         StoreTarget::Gopass => Ok(Box::new(crate::pass_tree::PassTree::gopass(declared)?)),
         StoreTarget::Passage => Ok(Box::new(crate::pass_tree::PassTree::passage(declared)?)),
+        StoreTarget::Ejson => Ok(Box::new(crate::ejson::Ejson::open(workspace, declared)?)),
     }
 }
 

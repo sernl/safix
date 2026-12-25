@@ -586,6 +586,7 @@ mod tests {
                 "age-dotenv",
                 "gopass",
                 "passage",
+                "ejson",
             ]
         );
     }

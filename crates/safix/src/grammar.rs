@@ -145,6 +145,7 @@ pub(crate) const TARGETS: &[&str] = &[
     "age-dotenv",
     "gopass",
     "passage",
+    "ejson",
 ];
 
 /// `--entry <file>`.

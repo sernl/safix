@@ -86,6 +86,7 @@ pub mod deliver;
 mod der;
 pub mod digest;
 pub mod edit;
+pub mod ejson;
 pub mod endpoint;
 pub mod enroll;
 mod error;

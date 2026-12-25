@@ -190,3 +190,18 @@ All four fields are carried, in the layout [the pass target](#the-pass-target) w
 A two-way mapping remembers its last agreement in the entry `<path>.safix-sync-state`.
 No entry is removed, and no recipient of a store is changed.
 The refusals are under [Registered store targets](../refusals.md#registered-store-targets); the guide is [Syncing with gopass and passage](../../guides/gopass-and-passage.md).
+
+## The ejson target
+
+```text
+safix audit ejson [<mapping>...] [--json]
+safix sync ejson [<mapping>...] [--json]
+```
+
+Compares safix's entries with, or pulls them from, single values in EJSON files, as `flake.safix.ejson.mappings` declares them, through `ejson decrypt`.
+An address is `<file>#<key>`, with the key path's parts separated by `/`.
+
+`ejson-to-safix` is the only mode: every mode that writes is refused at evaluation, and again before `ejson` runs.
+`ejson` decrypts every value of a file to reach one; safix reads the output in memory once per run, keeps the values mappings name and wipes the rest.
+No field is carried.
+The refusals are under [Registered store targets](../refusals.md#registered-store-targets); the guide is [Reading an EJSON file](../../guides/ejson.md).

@@ -1,0 +1,86 @@
+//! `safix sync ejson` through the real `ejson`, over a file and a key pair made
+//! for the test.
+//!
+//! Absent rather than trivially green where ejson is not installed:
+//! `checks.safix-ejson-cli` supplies it.
+
+// A test's failure is the point; see the note at the head of `harness/mod.rs`.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)]
+
+mod harness;
+
+use std::process::Command;
+
+use harness::{ALICE_FILE, Fixture};
+use serde_json::json;
+
+#[test]
+fn a_pull_reads_one_value_of_a_real_file() {
+    let Ok(version) = Command::new("ejson").arg("--version").output() else {
+        println!("ejson is not installed; this test asserts nothing about it on this machine");
+        return;
+    };
+    assert!(version.status.success());
+
+    let mut fixture = Fixture::new();
+    let keys = fixture.scratch_dir("ejson-keys");
+    let keydir = keys.to_string_lossy().into_owned();
+    let ejson = |arguments: &[&str]| {
+        let finished = Command::new("ejson")
+            .args(["--keydir", &keydir])
+            .args(arguments)
+            .output()
+            .unwrap();
+        assert!(
+            finished.status.success(),
+            "ejson {arguments:?}: {finished:?}"
+        );
+        String::from_utf8(finished.stdout).unwrap()
+    };
+    let public = ejson(&["keygen", "--write"]);
+    fixture.write(
+        "app.ejson",
+        &format!(
+            r#"{{"_public_key":"{}","api":{{"token":"line one\nline \"two\"\n"}},"other":"unrelated-value"}}"#,
+            public.trim()
+        ),
+    );
+    let file = fixture.repo.join("app.ejson");
+    ejson(&["encrypt", &file.to_string_lossy()]);
+    let encrypted = std::fs::read_to_string(&file).unwrap();
+    assert!(!encrypted.contains("line one"));
+
+    fixture.seed_output("token", ALICE_FILE);
+    fixture.seed_store_mapping(
+        "ejson",
+        "web",
+        "ejson-to-safix",
+        ("alice", "token"),
+        &json!({ "file": "app.ejson", "key": "api/token" }),
+        &json!({}),
+    );
+    fixture.store_settings_are("ejson", json!({ "keydir": keydir }));
+    let env = [("SAFIX_EJSON", "ejson")];
+    fixture
+        .run_sync(&["sync", "ejson"], "", &env)
+        .expect_success("a pull")
+        .says("pulled")
+        .silent_about("unrelated-value");
+    assert_eq!(
+        fixture.exact_value(ALICE_FILE, "token"),
+        "line one\nline \"two\"\n"
+    );
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), encrypted);
+
+    let empty = fixture.scratch_dir("no-keys");
+    fixture.store_settings_are("ejson", json!({ "keydir": empty }));
+    fixture
+        .run_sync(&["sync", "ejson"], "", &env)
+        .expect_refusal("a key directory without the key")
+        .says("couldn't read key file");
+}

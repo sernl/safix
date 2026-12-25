@@ -14,4 +14,5 @@
   ageDotenv = import ./age-dotenv.nix { inherit lib; };
   gopass = import ./gopass.nix { inherit lib; };
   passage = import ./passage.nix { inherit lib; };
+  ejson = import ./ejson.nix { inherit lib; };
 }

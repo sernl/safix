@@ -49,6 +49,7 @@ Each is a complete tree under [`examples/`](../examples/README.md) that this rep
 - [Syncing with a SOPS file safix does not govern](guides/sops-files.md): one value in another project's file, and who can read what you write there.
 - [Syncing with an age-encrypted dotenv file](guides/age-dotenv.md): one line of a file encrypted whole, and the recipient list a write needs.
 - [Syncing with gopass and passage](guides/gopass-and-passage.md): one entry of either store, and who decides who can read it.
+- [Reading an EJSON file](guides/ejson.md): one value of the file into safix, and why nothing is written back.
 - [Coming from secretspec providers](guides/coming-from-secretspec-providers.md): what safix offers in place of each store secretspec reaches.
 - [flake-parts](guides/flake-parts.md): the flake module in a dendritic flake, built file by file from the worked example.
 

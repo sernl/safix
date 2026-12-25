@@ -120,6 +120,12 @@ path = "tests/support/op-stub.rs"
 name = "safix-secret-tool-stub"
 path = "tests/support/secret-tool-stub.rs"
 
+# An `ejson` that answers `decrypt` alone, for the ejson suite. The real tool
+# runs in `checks.safix-ejson-cli`.
+[[bin]]
+name = "safix-ejson-stub"
+path = "tests/support/ejson-stub.rs"
+
 # A `gopass` and a `passage` over a directory, for the pass_tree suite. The real
 # tools run in `checks.safix-pass-tree-cli`.
 [[bin]]

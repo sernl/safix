@@ -38,5 +38,6 @@
     "age-dotenv"
     "gopass"
     "passage"
+    "ejson"
   ];
 }

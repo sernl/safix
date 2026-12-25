@@ -2228,6 +2228,13 @@
         checks.safix-sops-file = mode "safix-sops-file" "sops_file" "";
         checks.safix-age-dotenv = mode "safix-age-dotenv" "age_dotenv" "";
 
+        # EJSON files against `crates/safix/tests/support/ejson-stub.rs`, and
+        # through the real `ejson`.
+        checks.safix-ejson = mode "safix-ejson" "ejson" "";
+        checks.safix-ejson-cli = integration.runOneWith [
+          pkgs.ejson
+        ] config.checks.safix-integration "safix-ejson-cli" "ejson_cli" "";
+
         # gopass and passage against `crates/safix/tests/support/pass-tree-stub.rs`.
         checks.safix-pass-tree = mode "safix-pass-tree" "pass_tree" "";
       }

@@ -21,7 +21,7 @@ Where a row says secretspec reads through safix, the route is secretspec's `safi
 | `gopass` | The `gopass` sync target, through `gopass`, in all four modes with `username`, `url`, `notes` and `tags`: [Syncing with gopass and passage](gopass-and-passage.md). The same page covers `passage`, which secretspec has no provider for. |
 | `sops` | The `sops-file` sync target, through `sops`, in all four modes: a value in a SOPS file safix does not govern, another project's or a legacy `secrets.yaml`, with the file's recipients and data key left as they are: [Syncing with a SOPS file](sops-files.md). safix's own entries are SOPS documents too, which is a different thing. |
 | `age` | The `age-dotenv` sync target, through `age`: pulling needs only your identity, and the modes that write need the file's complete recipient list declared, because a write replaces it: [Syncing with an age-encrypted dotenv file](age-dotenv.md). It is a distinct store from the raw `age` format safix can keep an entry in. |
-| `ejson` | Not a target yet. |
+| `ejson` | The `ejson` sync target, through `ejson`, reading into safix only (`ejson-to-safix`): [Reading an EJSON file](ejson.md). The modes that write are refused, because ejson's documented way to add a value puts it in the file in the clear first. |
 | `onepassword` | |
 | `bw` | The `bitwarden` sync target. |
 | `bws` | |

@@ -197,6 +197,7 @@ pub fn bw_stub() -> &'static str {
 pub fn store_stub(name: &str) -> String {
     let built = match name {
         "safix-pass-tree-stub" => env!("CARGO_BIN_EXE_safix-pass-tree-stub"),
+        "safix-ejson-stub" => env!("CARGO_BIN_EXE_safix-ejson-stub"),
         other => panic!("no stand-in is named {other}"),
     };
     std::env::var("SAFIX_TEST_STORE_STUBS")
