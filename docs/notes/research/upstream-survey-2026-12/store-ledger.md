@@ -578,7 +578,3 @@ Within B:
   The CLI reads a `file://` parameter in Python's text mode (`awscli/paramfile.py` `get_file` through `awscli/compat.py` `compat_open`, awscli2 2.36.31), which turns a carriage return into a newline, so that channel is exact only for values without one; `aws_cli.rs` observed the conversion against moto 5.2.3.
   A create is conditional on the service; a change is not, since neither service offers check-and-set on a value, and Secrets Manager's `--client-request-token` is idempotency, not a comparison.
   The packaged moto includes its server: `moto_server` from moto 5.2.3 runs offline.
-- **doppler**: per the 3.77.1 source, standard input is read line by line and rejoined, so a trailing newline and any carriage return are lost and a line over 64 KiB fails (source reading, not exercised).
-- **akv**: `az keyvault secret set --file` reads the file in Python text mode (azure-cli 2.91.0 `keyvault/_validators.py`), so it converts carriage returns (source reading, not exercised).
-- **scaleway**: `scw` has an exact `@file` channel, `data=@<path>`, which reads the named file's bytes (`core/arg_file_content.go`); the `data=<value>` form above is not the only one (source reading, not exercised).
-- **gcp**: `gcloud secrets versions add --data-file=-` reads standard input as bytes (`command_lib/secrets/util.py` `ReadFileOrStdin` with `is_binary=True`, google-cloud-sdk 594.0.0) and refuses more than its default maximum size.
