@@ -41,6 +41,7 @@ The table follows the order `safix -h` lists them in.
 | [`generate`](cli/generating-and-rotating.md#generate) | Mints values from declared generators | Only for prompts and the cascade confirmation |
 | [`check`](cli/drift-and-convergence.md#check) | Reports drift and changes nothing | No |
 | [`fix`](cli/drift-and-convergence.md#fix) | Converges the recipient policy and the ciphertext | Only for sops' confirmation, which `--yes` answers |
+| [`prune`](cli/drift-and-convergence.md#prune) | Removes generated files no declaration names | Only for its one confirmation, which `--yes` answers |
 | [`audit`](cli/password-managers.md#audit) | Compares declared password-manager and clan mappings | Where a store needs a password typed |
 | [`sync`](cli/password-managers.md#sync) | Converges declared password-manager and clan mappings | Where a store needs a password typed |
 | [`keygen`](cli/people-and-identities.md#keygen) | Mints a local identity | Only for the GnuPG profile's pinentry |

@@ -40,8 +40,12 @@ in
         generator = {
           script = "alnum";
           dependencies = [ ];
-          tags = [ ];
+          tags = [ "network" ];
         };
+      };
+      signing-key = secret "signing-key" {
+        rekeyFile = ./signing-key.age;
+        intermediary = true;
       };
     };
   };

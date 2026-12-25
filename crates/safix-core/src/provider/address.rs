@@ -90,7 +90,15 @@ fn served(
     holder: &str,
     profile: &str,
 ) -> Result<BTreeMap<String, Deliverable>, ProtocolError> {
-    deliver::deliverable_in(workspace, holder, profile).map_err(|error| refusal(&error))
+    // An intermediary is generated to be read by other generators and
+    // composed values, and is delivered to nothing, a provider included.
+    deliver::deliverable_in(workspace, holder, profile)
+        .map(|all| {
+            all.into_iter()
+                .filter(|(_, deliverable)| !deliverable.intermediary())
+                .collect()
+        })
+        .map_err(|error| refusal(&error))
 }
 
 /// Whether anybody's declarations answer to `matches`: a contract entry in

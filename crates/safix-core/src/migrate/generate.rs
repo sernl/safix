@@ -837,6 +837,8 @@ struct Item {
     placement: Placement,
     generator: Option<Generator>,
     hosts: BTreeSet<String>,
+    /// Whether every host declaring it calls it `intermediary`.
+    intermediary: bool,
     notes: Vec<String>,
 }
 
@@ -938,9 +940,7 @@ const fn copy_delivery(nix: bool) -> &'static str {
 }
 
 /// A generator's `tags`, as the safix option a tag-selected run reads them
-/// from: `generator.tags` in Nix and `generate.tags` in `safix.toml`. The
-/// option is added in the same release as this generator, on its own branch;
-/// this function and its two callers are what depend on it.
+/// from: `generator.tags` in Nix and `generate.tags` in `safix.toml`.
 fn generator_tags(tags: &[String], quote: fn(&str) -> String, nix: bool) -> Option<String> {
     if tags.is_empty() {
         return None;
@@ -1045,6 +1045,7 @@ fn gather_agenix(request: &Request, hosts: &BTreeMap<String, HostView>) -> Resul
                 placement,
                 generator: None,
                 hosts: BTreeSet::from([host.clone()]),
+                intermediary: false,
                 notes: item_notes,
             });
         }
@@ -1067,6 +1068,7 @@ fn gather_agenix(request: &Request, hosts: &BTreeMap<String, HostView>) -> Resul
             placement: Placement::default(),
             generator: None,
             hosts: BTreeSet::new(),
+            intermediary: false,
             notes: item_notes,
         });
     }
@@ -1224,6 +1226,7 @@ fn gather_rekey(request: &Request, hosts: &BTreeMap<String, HostView>) -> Result
                 placement: placement.clone(),
                 generator: generator.clone(),
                 hosts: BTreeSet::new(),
+                intermediary: true,
                 notes: Vec::new(),
             });
             if entry.name != *attribute {
@@ -1242,6 +1245,7 @@ fn gather_rekey(request: &Request, hosts: &BTreeMap<String, HostView>) -> Result
                         .map_or("another host", String::as_str)
                 )));
             }
+            entry.intermediary &= secret.intermediary;
             if !secret.intermediary {
                 entry.keys.push(rekey.host_pubkey.trim().to_owned());
                 entry.hosts.insert(host.clone());
@@ -1438,6 +1442,7 @@ fn gather_sops(request: &Request, hosts: &BTreeMap<String, HostView>) -> Result<
                 placement: placement.clone(),
                 generator: None,
                 hosts: BTreeSet::new(),
+                intermediary: false,
                 notes: Vec::new(),
             });
             if entry.name != *attribute {
@@ -1833,6 +1838,9 @@ fn nix_entry(text: &mut String, item: &Item) {
     if placement.copy {
         let _ = writeln!(text, "      {}", copy_delivery(true));
     }
+    if item.intermediary {
+        let _ = writeln!(text, "      intermediary = true;");
+    }
     if let Some(generator) = &item.generator {
         let _ = writeln!(text, "      generator = {{");
         let _ = writeln!(text, "        type = {};", nix_quote(generator.kind));
@@ -2073,6 +2081,9 @@ fn toml_declarations(
         }
         if placement.copy {
             fields.push(copy_delivery(false).to_owned());
+        }
+        if entry.item.intermediary {
+            fields.push("intermediary = true".to_owned());
         }
         if let Some(generator) = &entry.item.generator {
             fields.push(format!("type = {}", toml_quote(generator.kind)));

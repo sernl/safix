@@ -403,7 +403,8 @@
             "wireguard_private_key",
             "jwk_private_key",
             "age_identity",
-            "x509_identity"
+            "x509_identity",
+            "dhparams"
           ]
         },
         "generate": {
@@ -509,6 +510,9 @@
             "copy"
           ]
         },
+        "intermediary": {
+          "type": "boolean"
+        },
         "restart_units": {
           "$ref": "#/$defs/strings"
         },
@@ -552,6 +556,13 @@
         },
         "network": {
           "type": "boolean"
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_-]*$"
+          }
         },
         "script": false,
         "prompts": false,

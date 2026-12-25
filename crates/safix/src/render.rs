@@ -182,6 +182,7 @@ fn push_finding(out: &mut String, finding: &Finding, declared: &Declared) {
         | Finding::UnclaimedValue { .. } => push_values(out, finding, declared),
         Finding::StrandedValue { .. } => push_stranded(out, finding, declared),
         Finding::StorageRootUnwalkable { .. } => push_unwalkable(out, finding),
+        Finding::GeneratedOrphan { .. } => push_orphan(out, finding),
         Finding::DefinitionDrift { .. } => push_definition(out, finding, declared),
         Finding::DerivedValueStale { .. } => push_stale(out, finding, declared),
         Finding::RotationDue { .. } => push_rotation(out, finding, declared),
@@ -820,6 +821,30 @@ fn push_stranded(out: &mut String, finding: &Finding, declared: &Declared) {
     };
     remedy(out, &format!("{then} the file{directory}:"));
     remedy(out, &format!("    git rm -- {file}"));
+}
+
+/// A generated file no declaration names, and the verb that removes it.
+fn push_orphan(out: &mut String, finding: &Finding) {
+    let Finding::GeneratedOrphan { file, in_vault } = finding else {
+        return;
+    };
+    let repository = if *in_vault {
+        " in the vault repository"
+    } else {
+        ""
+    };
+    headline(
+        out,
+        &format!("{file}{repository} was generated for a declaration that no longer names it."),
+    );
+    detail(
+        out,
+        "It holds no secret: a public output or a generator's record. Nothing governs it now.",
+    );
+    remedy(
+        out,
+        &format!("list and remove every such file, asked once, in one commit: {PROGRAM} prune"),
+    );
 }
 
 /// A storage root that was not walked, and why.

@@ -256,6 +256,11 @@ const VERBS: &[Verb] = &[
         run: fix_command,
     },
     Verb {
+        grammar: &grammar::PRUNE,
+        help: usage::PRUNE,
+        run: prune_command,
+    },
+    Verb {
         grammar: &grammar::AUDIT,
         help: usage::AUDIT,
         run: audit_command,
@@ -1031,6 +1036,24 @@ fn fix_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     Ok(abort::exit_code(status))
 }
 
+/// Remove the generated files no declaration names, asked once.
+fn prune_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
+    let mut assume_yes = false;
+    for argument in arguments {
+        match argument.as_str() {
+            word if word == grammar::YES.spelling => assume_yes = true,
+            _ => {
+                return Err(Refusal::Usage {
+                    form: grammar::PRUNE.form,
+                });
+            }
+        }
+    }
+    let workspace = workspace()?;
+    safix_core::prune::run(&workspace, &Terminal, &mut prompt::Prompted, assume_yes)?;
+    Ok(ExitCode::SUCCESS)
+}
+
 /// The drift report.
 fn check_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     let mut explain = false;
@@ -1108,6 +1131,7 @@ fn check_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
 fn generate_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     const FORM: &str = grammar::GENERATE.form;
     let mut options = generate::Options::default();
+    let mut tags: Vec<String> = Vec::new();
     let mut rest = arguments;
     while let Some((first, tail)) = rest.split_first() {
         match first.as_str() {
@@ -1115,6 +1139,14 @@ fn generate_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
             word if word == grammar::YES.spelling => options.assume_yes = true,
             word if word == grammar::ALLOW_DISK_STAGING.spelling => {
                 options.allow_disk_staging = true;
+            }
+            word if word == grammar::TAG.spelling => {
+                let Some((tag, after)) = tail.split_first() else {
+                    return Err(Refusal::Usage { form: FORM });
+                };
+                tags.push(tag.clone());
+                rest = after;
+                continue;
             }
             flag if flag.starts_with("--") => return Err(Refusal::Usage { form: FORM }),
             _ => break,
@@ -1126,8 +1158,13 @@ fn generate_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     // them, so echo is held off from here.
     let _held = hold_terminal();
     let workspace = workspace()?;
+    // A tag selects among one person's generators, so it takes a person and
+    // no name: naming a value as well would be two selections of which one
+    // has to lose.
     let (user, name) = match rest {
         [] => (workspace.default_user()?, None),
+        [only] if !tags.is_empty() => (only.clone(), None),
+        _ if !tags.is_empty() => return Err(Refusal::Usage { form: FORM }),
         // The one argument is a user when the declarations declare a user by
         // that name, and a secret's name otherwise. `generate`, `view` and the
         // nameless `edit` share the rule, because all three mean something with
@@ -1138,13 +1175,18 @@ fn generate_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
         [user, name] => (user.clone(), Some(name.clone())),
         _ => return Err(Refusal::Usage { form: FORM }),
     };
+    let select = match (&name, tags.is_empty()) {
+        (Some(name), _) => generate::Select::Name(name),
+        (None, false) => generate::Select::Tags(&tags),
+        (None, true) => generate::Select::All,
+    };
 
     let status = generate::run(
         &workspace,
         &Terminal,
         &mut prompt::Prompted,
         &user,
-        name.as_deref(),
+        select,
         options,
     )?;
     Ok(abort::exit_code(status))
@@ -2304,6 +2346,7 @@ mod tests {
             rotation: None,
             needed_for: safix_core::install::Phase::Services,
             delivery: safix_core::install::Delivery::Link,
+            intermediary: false,
             restart_units: Vec::new(),
             reload_units: Vec::new(),
         };

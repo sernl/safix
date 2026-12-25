@@ -115,7 +115,7 @@ pub fn one(
         progress,
         interaction,
         user,
-        Some(name),
+        generate::Select::Name(name),
         generate::Options {
             regenerate: true,
             ..options

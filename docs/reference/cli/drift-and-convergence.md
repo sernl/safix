@@ -2,7 +2,7 @@
 title: "Commands: drift and convergence"
 ---
 
-This page describes `check`, which reports where the repository disagrees with its declarations, and `fix`, which converges what can be converged without a decision.
+This page describes `check`, which reports where the repository disagrees with its declarations, `fix`, which converges what can be converged without a decision, and `prune`, which removes the generated files no declaration names.
 What every subcommand shares is in [Command reference](../cli.md).
 
 ## check
@@ -33,6 +33,7 @@ Each finding prints the command that resolves it, and carries one of these codes
 | `safix::check::unclaimed_value` | A value in a governed file that no declaration claims |
 | `safix::check::stranded_value` | An encrypted file under the storage roots that no placement names, with everyone its metadata names outside the current audience of what it holds |
 | `safix::check::storage_root_unwalkable` | A storage root that is, or sits under, a symbolic link or a `.git` directory, and was not searched |
+| `safix::check::generated_orphan` | A public output or a generator record under its root that no placement names, which `safix prune` removes |
 | `safix::check::definition_drift` | A generated value minted under a generator definition that has changed since |
 | `safix::check::derived_value_stale` | A generated value one of whose dependencies was written after it, naming `safix generate --regenerate <user> <entry>` for the dependent entry |
 | `safix::check::rotation_due` | A value past the deadline its rotation policy sets |
@@ -144,3 +145,36 @@ It commits nothing: re-wrapping every governed file is a diff to read first, wit
 | `safix::recipients_unreadable` | A governed file's recipients could not be read |
 | `safix::vault_relocation_unreadable` | A file did not decrypt during relocation; nothing there changed |
 | `safix::mid_operation`, `safix::conflict_entries`, `safix::uncommitted_changes` | The repository is mid-operation, or a file `fix` would rewrite has unmerged entries or changes of yours |
+
+## prune
+
+```text
+safix prune [--yes]
+```
+
+Removes every generated file no declaration names: a public output, a definition record, a `.stamps` record or an `.audience` record under the plaintext-output root (`public/safix` by default) or the generator-records root (`state/safix/definitions` by default), or under the vault's `public` and `state` buckets with a vault declared.
+These are the files `check` reports as `safix::check::generated_orphan`, left behind when a declaration was removed or renamed.
+
+The files are listed before anything is removed, and the removal is asked once.
+`--yes` answers in advance; without a terminal the answer is read from standard input, and anything but yes, including end of input, declines and removes nothing.
+The tracked files are removed in one commit; a file git does not track is removed and named, with nothing to commit for it.
+
+None of these files holds a secret.
+A ciphertext document is never removed here, because a stranded one may hold the only copy of a value; it stays `check`'s `safix::check::stranded_value` and the operator's `git rm`.
+
+### Options
+
+```text
+--yes  answer the removal confirmation in advance
+```
+
+### Exit status
+
+0 once the removal is committed, and when there was nothing to remove.
+
+### Refusals
+
+| Code | When |
+| --- | --- |
+| `safix::prune_declined` | The removal was declined; nothing was removed |
+| `safix::storage_path_unwalkable` | A root is, or sits under, a symbolic link or a `.git` directory |

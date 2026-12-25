@@ -58,6 +58,7 @@ let
     "jwk_private_key"
     "age_identity"
     "x509_identity"
+    "dhparams"
   ];
   conversionTypes = [
     "pkcs12"
@@ -527,6 +528,7 @@ let
         "files"
         "runtime_inputs"
         "network"
+        "tags"
       ];
       scriptFields = [
         "script"
@@ -560,6 +562,7 @@ let
         files = { };
         runtimeInputs = null;
         network = null;
+        tags = null;
       }
     else if !(builtins.isAttrs value) then
       invalid file at "`generate` is neither true, false nor a table"
@@ -572,6 +575,7 @@ let
         files = if value ? files then readGenerateFiles file at value.files else { };
         runtimeInputs = optional value "runtime_inputs" (strings file at "generate.runtime_inputs");
         network = optional value "network" (flag file at "generate.network");
+        tags = optional value "tags" (strings file at "generate.tags");
       };
 
   # `generate.files`: declaration keys to the output each receives, keyed by
@@ -647,6 +651,7 @@ let
     "group"
     "needed_for"
     "delivery"
+    "intermediary"
     "restart_units"
     "reload_units"
   ];
@@ -769,6 +774,7 @@ let
           in
           if builtins.elem m deliveries then m else invalid file at "`delivery` is not link or copy"
         );
+        intermediary = bool "intermediary";
         restartUnits = list "restart_units";
         reloadUnits = list "reload_units";
       })
@@ -1169,6 +1175,7 @@ let
     "group"
     "neededFor"
     "delivery"
+    "intermediary"
     "restartUnits"
     "reloadUnits"
   ];
@@ -1411,6 +1418,7 @@ let
                     ;
                   neededFor = if d.neededFor == null then "services" else d.neededFor;
                   delivery = if d.delivery == null then "link" else d.delivery;
+                  intermediary = if d.intermediary == null then false else d.intermediary;
                   restartUnits = if d.restartUnits == null then [ ] else d.restartUnits;
                   reloadUnits = if d.reloadUnits == null then [ ] else d.reloadUnits;
                 };
@@ -1550,6 +1558,7 @@ let
         format
         neededFor
         delivery
+        intermediary
         restartUnits
         reloadUnits
         ;
@@ -1583,7 +1592,7 @@ let
           )
         ) e.generate.files;
       }
-      // lib.filterAttrs (_: v: v != null) { inherit (e.generate) runtimeInputs network; };
+      // lib.filterAttrs (_: v: v != null) { inherit (e.generate) runtimeInputs network tags; };
 
   records =
     judged:

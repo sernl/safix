@@ -129,6 +129,7 @@ mod probe;
 pub mod progress;
 pub mod protonpass;
 pub mod provider;
+pub mod prune;
 pub mod public;
 mod random;
 pub mod recipient;

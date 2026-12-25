@@ -50,6 +50,11 @@ pub enum Selection {
 /// What one deliverable entry promises, from the contract or, for a placement
 /// no declaration file reaches, from the defaults.
 #[derive(Debug, Clone)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "four independent facts about one entry, each read on its own by a \
+              different caller; no one of them is a state of another"
+)]
 pub struct Deliverable {
     /// The variable it is delivered as.
     pub variable: String,
@@ -67,6 +72,18 @@ pub struct Deliverable {
     encoding: Option<String>,
     extract: Option<ContractExtract>,
     presence: Presence,
+    /// Whether its placement is an intermediary: readable by a `composed`
+    /// value, never selected itself.
+    intermediary: bool,
+}
+
+impl Deliverable {
+    /// Whether it is an intermediary, which a `composed` value of the same
+    /// profile reads and which no selection or provider serves itself.
+    #[must_use]
+    pub fn intermediary(&self) -> bool {
+        self.intermediary
+    }
 }
 
 /// Every entry `user` can be delivered under the workspace's profile, by entry
@@ -129,6 +146,11 @@ pub fn deliverable_in(
                     .as_ref()
                     .and_then(|placement| held_placements.get(placement))
                     .is_some_and(|placement| placement.generator.is_some());
+            let intermediary = entry
+                .placement
+                .as_ref()
+                .and_then(|placement| held_placements.get(placement))
+                .is_some_and(|placement| placement.intermediary);
             specs.insert(
                 name.clone(),
                 Deliverable {
@@ -143,6 +165,7 @@ pub fn deliverable_in(
                     encoding: entry.encoding.clone(),
                     extract: entry.extract.clone(),
                     presence: entry.presence.clone(),
+                    intermediary,
                 },
             );
         }
@@ -165,6 +188,7 @@ pub fn deliverable_in(
                 encoding: None,
                 extract: None,
                 presence: Presence::default(),
+                intermediary: placement.intermediary,
             },
         );
     }
@@ -340,7 +364,16 @@ fn resolve(
         declarations: workspace.declared(),
     };
     let named: &[String] = match selection {
-        Selection::All => return Ok(specs.keys().cloned().collect()),
+        // An intermediary stays among the specs, so a `composed` value can read
+        // it, and is never selected: `--all` passes over it, and naming it is
+        // refused rather than delivered.
+        Selection::All => {
+            return Ok(specs
+                .iter()
+                .filter(|(_, spec)| !spec.intermediary)
+                .map(|(name, _)| name.clone())
+                .collect());
+        }
         Selection::Only(names) => names,
         Selection::Scope(scope) => {
             contract
@@ -354,8 +387,15 @@ fn resolve(
     };
     let mut chosen: Vec<String> = Vec::new();
     for name in named {
-        if !specs.contains_key(name) {
-            return Err(unknown(name));
+        match specs.get(name) {
+            None => return Err(unknown(name)),
+            Some(spec) if spec.intermediary => {
+                return Err(Error::IntermediaryNotDelivered {
+                    user: user.to_owned(),
+                    name: name.clone(),
+                });
+            }
+            Some(_) => {}
         }
         if !chosen.contains(name) {
             chosen.push(name.clone());

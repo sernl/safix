@@ -792,17 +792,32 @@ mod tests {
 
     /// An evaluation still running at its deadline is killed and fails as
     /// timed out, rather than holding the caller until it ends on its own.
+    ///
+    /// The stub carries its directory in its command line from the moment
+    /// it is executed — as the script's path while the shell starts, and as
+    /// the path of the `sleep` it becomes — so whether the deadline lands
+    /// before or after the stub reaches its `exec`, a surviving evaluation is
+    /// a process naming that directory. A pid the stub wrote itself would be
+    /// missing whenever the deadline beat the shell to its first line.
     #[test]
     fn an_evaluation_past_its_deadline_is_killed() {
         let directory =
             std::env::temp_dir().join(format!("safix-nix-deadline-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&directory);
         std::fs::create_dir_all(&directory).expect("a directory");
+        let sleep = std::env::var_os("PATH")
+            .and_then(|path| {
+                std::env::split_paths(&path)
+                    .map(|entry| entry.join("sleep"))
+                    .find(|candidate| candidate.is_file())
+            })
+            .expect("sleep is on PATH");
+        let named = directory.join("sleep");
+        std::os::unix::fs::symlink(&sleep, &named).expect("the sleep link is made");
         let program = directory.join("nix");
-        let pid = directory.join("pid");
         std::fs::write(
             &program,
-            format!("#!/bin/sh\necho $$ > '{}'\nexec sleep 30\n", pid.display()),
+            format!("#!/bin/sh\nexec '{}' 30\n", named.display()),
         )
         .expect("the stub is written");
         let mut permissions = std::fs::metadata(&program).expect("the stub").permissions();
@@ -836,16 +851,36 @@ mod tests {
             ),
             "not a timed-out evaluation: {failure:?}"
         );
-        let pid: i32 = std::fs::read_to_string(&pid)
-            .expect("the stub ran")
-            .trim()
-            .parse()
-            .expect("a pid");
-        let pid = rustix::process::Pid::from_raw(pid).expect("a pid");
-        assert!(
-            rustix::process::test_kill_process(pid).is_err(),
-            "the evaluation is still running"
-        );
+        #[cfg(target_os = "linux")]
+        {
+            let survivors = processes_naming(&directory);
+            assert!(
+                survivors.is_empty(),
+                "the evaluation is still running as {survivors:?}"
+            );
+        }
         let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    /// Every running process whose command line contains `path`.
+    #[cfg(target_os = "linux")]
+    fn processes_naming(path: &Path) -> Vec<String> {
+        use std::os::unix::ffi::OsStrExt as _;
+        let marker = path.as_os_str().as_bytes();
+        std::fs::read_dir("/proc")
+            .expect("/proc is readable")
+            .filter_map(std::result::Result::ok)
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_str()
+                    .is_some_and(|name| name.parse::<u32>().is_ok())
+            })
+            .filter(|entry| {
+                std::fs::read(entry.path().join("cmdline"))
+                    .is_ok_and(|line| line.windows(marker.len()).any(|window| window == marker))
+            })
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect()
     }
 }

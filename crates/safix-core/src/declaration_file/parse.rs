@@ -104,6 +104,7 @@ pub(crate) struct Generate {
     pub(crate) files: BTreeMap<String, GenerateFile>,
     pub(crate) runtime_inputs: Option<Vec<String>>,
     pub(crate) network: Option<bool>,
+    pub(crate) tags: Option<Vec<String>>,
 }
 
 /// One declaration as written, every field absent until written.
@@ -137,6 +138,7 @@ pub(crate) struct Declaration {
     pub(crate) group: Option<String>,
     pub(crate) needed_for: Option<String>,
     pub(crate) delivery: Option<String>,
+    pub(crate) intermediary: Option<bool>,
     pub(crate) restart_units: Option<Vec<String>>,
     pub(crate) reload_units: Option<Vec<String>>,
 }
@@ -851,6 +853,7 @@ impl Reader<'_> {
                 }
                 declaration.delivery = Some(delivery);
             }
+            "intermediary" => declaration.intermediary = Some(self.flag(item, at, key)?),
             "restart_units" => declaration.restart_units = Some(self.strings(item, at, key)?),
             "reload_units" => declaration.reload_units = Some(self.strings(item, at, key)?),
             _ => return Ok(false),
@@ -948,6 +951,7 @@ impl Reader<'_> {
                         Some(self.strings(item, at, "generate.runtime_inputs")?);
                 }
                 "network" => generate.network = Some(self.flag(item, at, "generate.network")?),
+                "tags" => generate.tags = Some(self.strings(item, at, "generate.tags")?),
                 "script" | "prompts" | "dependencies" | "validation" => {
                     return Err(self.refused(at, &format!("generate.{key}"), NO_SCRIPT));
                 }

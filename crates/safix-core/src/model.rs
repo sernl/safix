@@ -53,11 +53,15 @@ impl std::fmt::Display for Origin {
 
 /// How a generator's prompt reads the operator's input.
 ///
+/// Every spelling is in [`PromptKind::TABLE`] and nowhere else: the
+/// declaration's word, the digest's word and the word a refusal lists are
+/// read off it, so a new kind is its variant, its row, and the arm in the
+/// command that reads the input that way.
+///
 /// Open to further kinds, as clan's own list has grown: a reader decides how to
 /// read one from [`PromptKind::echoes`] and [`PromptKind::multiline`] rather than
 /// by matching every variant.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum PromptKind {
     /// One line, not echoed.
@@ -67,7 +71,6 @@ pub enum PromptKind {
     /// Every line until end of input.
     Multiline,
     /// Every line until end of input, not echoed, and entered twice.
-    #[serde(rename = "multiline-hidden")]
     MultilineHidden,
 }
 
@@ -82,6 +85,50 @@ impl PromptKind {
     #[must_use]
     pub const fn multiline(self) -> bool {
         matches!(self, Self::Multiline | Self::MultilineHidden)
+    }
+}
+
+impl PromptKind {
+    /// Each kind and the word `generator.prompts.<name>.type` spells it with,
+    /// which is also clan's word for it.
+    pub const TABLE: &'static [(Self, &'static str)] = &[
+        (Self::Hidden, "hidden"),
+        (Self::Line, "line"),
+        (Self::Multiline, "multiline"),
+        (Self::MultilineHidden, "multiline-hidden"),
+    ];
+
+    /// The words of [`PromptKind::TABLE`], in its order, for a refusal that
+    /// lists what is accepted.
+    const WORDS: &'static [&'static str] = &{
+        let mut words = [""; Self::TABLE.len()];
+        let mut rest = Self::TABLE;
+        let mut slots: &mut [&str] = &mut words;
+        while let ([(_, word), tail @ ..], [slot, more @ ..]) = (rest, slots) {
+            *slot = word;
+            rest = tail;
+            slots = more;
+        }
+        words
+    };
+
+    /// The word this kind is declared as.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        Self::TABLE
+            .iter()
+            .find_map(|(kind, word)| (*kind == self).then_some(*word))
+            .unwrap_or_default()
+    }
+}
+
+impl<'de> Deserialize<'de> for PromptKind {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let word = String::deserialize(deserializer)?;
+        Self::TABLE
+            .iter()
+            .find_map(|(kind, spelled)| (*spelled == word).then_some(*kind))
+            .ok_or_else(|| serde::de::Error::unknown_variant(&word, Self::WORDS))
     }
 }
 
@@ -147,11 +194,14 @@ pub enum TypedKind {
     AgeIdentity,
     /// A self-signed certificate and its key, as an empty-password PKCS#12.
     X509Identity,
+    /// Finite-field Diffie-Hellman parameters in PKCS#3 PEM.
+    Dhparams,
 }
 
 impl TypedKind {
-    /// Every type, in the order secretspec's documentation lists them.
-    pub const ALL: [Self; 14] = [
+    /// Every type: secretspec's, in the order its documentation lists them,
+    /// then the ones safix adds.
+    pub const ALL: [Self; 15] = [
         Self::Password,
         Self::Passphrase,
         Self::Mnemonic,
@@ -166,6 +216,7 @@ impl TypedKind {
         Self::JwkPrivateKey,
         Self::AgeIdentity,
         Self::X509Identity,
+        Self::Dhparams,
     ];
 
     /// The type's name, as a declaration spells it.
@@ -186,11 +237,12 @@ impl TypedKind {
             Self::JwkPrivateKey => "jwk_private_key",
             Self::AgeIdentity => "age_identity",
             Self::X509Identity => "x509_identity",
+            Self::Dhparams => "dhparams",
         }
     }
 
     /// The type a declaration spells `name`, or `None` for a name that is not
-    /// one of the fourteen.
+    /// one of the fifteen.
     #[must_use]
     pub fn from_name(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|kind| kind.as_str() == name)
@@ -226,7 +278,9 @@ pub enum OptionValue {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Generator {
-    /// Other secrets of the same user whose plaintext the script reads.
+    /// Other secrets whose plaintext the script reads: a bare name in this
+    /// user's own resolved set, granted entries included, or `<owner>/<name>`
+    /// for another person's public output.
     pub dependencies: Vec<String>,
     /// What this generator mints, shown by `list` and `check`.
     pub description: Option<String>,
@@ -267,6 +321,11 @@ pub struct Generator {
     /// names secretspec gives them; empty for a script generator.
     #[serde(default)]
     pub options: BTreeMap<String, OptionValue>,
+    /// Labels that select this generator for `generate --tag`. A selection
+    /// rather than part of what the generator mints, so the definition digest
+    /// does not cover them.
+    #[serde(default)]
+    pub tags: Vec<String>,
 }
 
 impl Generator {
@@ -376,6 +435,10 @@ pub struct Placement {
     /// Whether the installed path is a link into the generation or a copy.
     #[serde(default)]
     pub delivery: crate::install::Delivery,
+    /// Whether the value is only an input to other generators and is never
+    /// delivered: no profile installs it and `run` sets no variable for it.
+    #[serde(default)]
+    pub intermediary: bool,
     /// Units the profile restarts when the installed value changes.
     #[serde(rename = "restartUnits", default)]
     pub restart_units: Vec<String>,
@@ -531,23 +594,120 @@ impl Placements {
     /// returning an order — while `placements` is not, so a drift report that
     /// read the plan would fall silent on exactly the trees whose declarations
     /// are wrong.
+    ///
+    /// Only the user's own generators count, as in the plan: an entry another
+    /// person's grant reaches carries that owner's generator, which is theirs
+    /// to run.
     #[must_use]
     pub fn producer_of(&self, user: &str, name: &str) -> Option<(&str, &Generator)> {
         let held = self.held_by(user)?;
+        let own = |placement: &'_ Placement| placement.origin != Origin::Shared;
         if let Some((entry, generator)) = held
             .get_key_value(name)
+            .filter(|(_, placement)| own(placement))
             .and_then(|(entry, placement)| Some((entry, placement.generator.as_ref()?)))
         {
             return Some((entry.as_str(), generator));
         }
-        held.iter().find_map(|(entry, placement)| {
-            let generator = placement.generator.as_ref()?;
-            generator
-                .files
-                .contains_key(name)
-                .then_some((entry.as_str(), generator))
+        held.iter()
+            .filter(|(_, placement)| own(placement))
+            .find_map(|(entry, placement)| {
+                let generator = placement.generator.as_ref()?;
+                generator
+                    .files
+                    .contains_key(name)
+                    .then_some((entry.as_str(), generator))
+            })
+    }
+
+    /// The placement one declared dependency of `user`'s reads, with the
+    /// person whose generator writes it and the name it has there.
+    ///
+    /// A bare name is the user's own resolved set, a granted entry included,
+    /// whose owner is the placement's own; `<owner>/<name>` is another
+    /// person's public output.
+    #[must_use]
+    pub fn dependency(&self, user: &str, dependency: &str) -> Option<Dependency<'_>> {
+        if let Some((owner, name)) = dependency.split_once('/') {
+            let (owner, placements) = self.0.get_key_value(owner)?;
+            let (name, placement) = placements.get_key_value(name)?;
+            Some(Dependency {
+                owner,
+                name,
+                placement,
+            })
+        } else {
+            let (name, placement) = self.held_by(user)?.get_key_value(dependency)?;
+            Some(Dependency {
+                owner: &placement.owner,
+                name,
+                placement,
+            })
+        }
+    }
+
+    /// The directory under `$in` a dependency is staged in, as path
+    /// components: the entry its producer is declared on, preceded by the
+    /// owner for another person's public output. A dependency nothing
+    /// generates is keyed by its own name.
+    #[must_use]
+    pub fn staged_under(&self, user: &str, dependency: &str) -> Option<Vec<String>> {
+        let found = self.dependency(user, dependency)?;
+        let producer = self
+            .producer_of(found.owner, found.name)
+            .map_or(found.name, |(entry, _)| entry)
+            .to_owned();
+        Some(if dependency.contains('/') {
+            vec![found.owner.to_owned(), producer]
+        } else {
+            vec![producer]
         })
     }
+
+    /// Every generator of a person other than `user` that reads one of
+    /// `outputs` of `user`'s, as `(person, generator)` in name order.
+    ///
+    /// It reads either through a grant, where the dependency is the bare name
+    /// of an entry `user` owns, or as `<user>/<name>` for a public output.
+    #[must_use]
+    pub fn dependents_elsewhere(&self, user: &str, outputs: &[String]) -> Vec<(String, String)> {
+        let mut found = Vec::new();
+        for (other, held) in &self.0 {
+            if other == user {
+                continue;
+            }
+            for (entry, placement) in held {
+                let Some(generator) = placement
+                    .generator
+                    .as_ref()
+                    .filter(|_| placement.origin != Origin::Shared)
+                else {
+                    continue;
+                };
+                let reads = generator.dependencies.iter().any(|dependency| {
+                    self.dependency(other, dependency).is_some_and(|found| {
+                        found.owner == user && outputs.iter().any(|output| output == found.name)
+                    })
+                });
+                if reads {
+                    found.push((other.clone(), entry.clone()));
+                }
+            }
+        }
+        found
+    }
+}
+
+/// One dependency, resolved: whose generator writes it, under which name, and
+/// where it is placed.
+#[derive(Debug, Clone, Copy)]
+pub struct Dependency<'a> {
+    /// The person who owns the value.
+    pub owner: &'a str,
+    /// The name it has in the owner's set.
+    pub name: &'a str,
+    /// Where it is placed.
+    pub placement: &'a Placement,
 }
 
 /// Which side of a generator's name space one input came from.
@@ -717,7 +877,14 @@ impl UserPlan {
     /// edge, exactly as it contributes none at evaluation.
     #[must_use]
     pub fn cascade(&self, generator: &str) -> Vec<String> {
-        let mut marked: Vec<&str> = vec![generator];
+        self.cascade_all(&[generator.to_owned()])
+    }
+
+    /// Every generator that would derive from any of these, them included, in
+    /// the plan's own order: the union of their cascades as one ordered set.
+    #[must_use]
+    pub fn cascade_all(&self, generators: &[String]) -> Vec<String> {
+        let mut marked: Vec<&str> = generators.iter().map(String::as_str).collect();
         for candidate in &self.order {
             if marked.contains(&candidate.as_str()) {
                 continue;
@@ -808,6 +975,18 @@ pub struct GovernedFiles {
     pub readable_root: Option<String>,
     /// What the audiences the declarations imply require.
     pub required: Vec<String>,
+    /// The directory every public output sits under, relative to the same
+    /// root as [`GovernedFiles::encrypted_root`]:
+    /// `flake.safix.storage.plaintextOutputs` with no vault declared, and the
+    /// vault's own `public` bucket with one.
+    #[serde(rename = "publicRoot")]
+    pub public_root: String,
+    /// The directory every generator record sits under — a definition
+    /// digest, a `.stamps` record, an `.audience` record:
+    /// `flake.safix.storage.generatorRecords` with no vault declared, and the
+    /// vault's own `state` bucket with one.
+    #[serde(rename = "recordsRoot")]
+    pub records_root: String,
 }
 
 /// `subject -> every age key that subject holds of its own`.
@@ -1891,12 +2070,132 @@ mod tests {
         assert_eq!(placements.holders().collect::<Vec<_>>(), ["alice"]);
     }
 
+    /// alice's `api-token` with its public half, granted to bob, and two
+    /// generators of bob's: `hash` reads the granted secret by its bare name
+    /// and `fp` reads alice's public half as `alice/api-token-pub`.
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "the fixture's own literal; a missing key is a broken fixture"
+    )]
+    fn across_people() -> Placements {
+        let mut tree: serde_json::Value = serde_json::from_str(PLACEMENT).unwrap();
+        let token = tree["alice"]["api-token"].clone();
+        let mut public = token.clone();
+        public["generator"] = serde_json::Value::Null;
+        public["key"] = serde_json::json!("api-token-pub");
+        public["public"] = serde_json::json!("public/safix/users/alice/api-token-pub/value");
+        tree["alice"]["api-token-pub"] = public;
+        let mut granted = token.clone();
+        granted["origin"] = serde_json::json!("shared");
+        let own = |name: &str, dependency: &str| {
+            let mut entry = token.clone();
+            entry["owner"] = serde_json::json!("bob");
+            entry["key"] = serde_json::json!(name);
+            entry["generator"]["files"] = serde_json::json!({});
+            entry["generator"]["dependencies"] = serde_json::json!([dependency]);
+            entry
+        };
+        tree["bob"] = serde_json::json!({
+            "api-token": granted,
+            "hash": own("hash", "api-token"),
+            "fp": own("fp", "alice/api-token-pub"),
+        });
+        serde_json::from_value(tree).unwrap()
+    }
+
+    /// A grantee does not produce what it was granted: the generator riding on
+    /// a granted placement is its owner's. Drill: dropping the origin filter
+    /// from [`Placements::producer_of`] answers `api-token` for bob, which is
+    /// the reading that made `safix generate bob` mint alice's value.
+    #[test]
+    fn a_grantee_produces_nothing_it_was_granted() {
+        let placements = across_people();
+        assert!(placements.producer_of("bob", "api-token").is_none());
+        assert_eq!(
+            placements
+                .producer_of("alice", "api-token")
+                .map(|(entry, _)| entry),
+            Some("api-token")
+        );
+        assert_eq!(
+            placements
+                .producer_of("bob", "hash")
+                .map(|(entry, _)| entry),
+            Some("hash")
+        );
+    }
+
+    #[test]
+    fn a_dependency_resolves_to_its_owner_and_is_staged_under_them() {
+        let placements = across_people();
+        let granted = placements.dependency("bob", "api-token").unwrap();
+        assert_eq!((granted.owner, granted.name), ("alice", "api-token"));
+        assert_eq!(
+            placements.staged_under("bob", "api-token").unwrap(),
+            ["api-token"]
+        );
+
+        let public = placements.dependency("bob", "alice/api-token-pub").unwrap();
+        assert_eq!((public.owner, public.name), ("alice", "api-token-pub"));
+        assert!(public.placement.public.is_some());
+        assert_eq!(
+            placements
+                .staged_under("bob", "alice/api-token-pub")
+                .unwrap(),
+            ["alice", "api-token"]
+        );
+
+        assert!(placements.dependency("bob", "carol/api-token").is_none());
+        assert!(placements.dependency("bob", "alice/nothing").is_none());
+    }
+
+    #[test]
+    fn dependents_elsewhere_names_each_reader_of_a_replaced_output() {
+        let placements = across_people();
+        let names = |outputs: &[&str]| {
+            let outputs: Vec<String> = outputs.iter().map(|o| (*o).to_owned()).collect();
+            placements.dependents_elsewhere("alice", &outputs)
+        };
+        assert_eq!(
+            names(&["api-token"]),
+            [("bob".to_owned(), "hash".to_owned())]
+        );
+        assert_eq!(
+            names(&["api-token-pub"]),
+            [("bob".to_owned(), "fp".to_owned())]
+        );
+        assert_eq!(names(&["unread"]), Vec::<(String, String)>::new());
+        // bob's own outputs have no dependents in alice's set.
+        assert_eq!(
+            placements.dependents_elsewhere("bob", &["hash".to_owned()]),
+            Vec::<(String, String)>::new()
+        );
+    }
+
     #[test]
     fn an_unknown_field_is_refused_rather_than_dropped() {
         let with_extra =
             PLACEMENT.replace(r#""shared": false"#, r#""shared": false, "mode": "0400""#);
         let refused = serde_json::from_str::<Placements>(&with_extra);
         assert!(refused.is_err());
+    }
+
+    /// Each row of the prompt table is read back as its own kind, and a word
+    /// outside the table is refused with the table's words listed.
+    #[test]
+    fn every_prompt_word_reads_back_as_its_kind() {
+        for (kind, word) in PromptKind::TABLE {
+            let read: PromptKind = serde_json::from_value(serde_json::json!(word)).unwrap();
+            assert_eq!(read, *kind);
+            assert_eq!(kind.as_str(), *word);
+        }
+        let refused = serde_json::from_value::<PromptKind>(serde_json::json!("whisper"))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            refused.contains("expected one of `hidden`, `line`, `multiline`"),
+            "{refused}"
+        );
     }
 
     #[test]

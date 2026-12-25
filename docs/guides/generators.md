@@ -293,6 +293,116 @@ The comparison reads the stamp records alone and decrypts nothing: a dependency 
 The stamps are wall-clock seconds from whichever machine wrote them, so a skewed clock can report a derivation that is current or miss one that is not; regenerating clears a false report.
 An entry with no stamp record on either side is not reported.
 
+## Running a group of generators
+
+A tag names a group of generators that are rotated together, such as everything a TLS front end reads:
+
+```toml
+[profiles.default]
+DH_PARAMS = { type = "dhparams", generate = { tags = ["tls"] } }
+SESSION_TICKET_KEY = { type = "base64", generate = { bytes = 80, tags = ["tls"] } }
+DB_PASSWORD = { type = "password", generate = true }
+```
+
+```console
+$ safix generate --tag tls --regenerate --yes
+```
+
+That run regenerates `DH_PARAMS` and `SESSION_TICKET_KEY`, and everything derived from either, and leaves `DB_PASSWORD` alone.
+`--tag` can be given more than once to select generators carrying any of the tags.
+A tag nothing carries is refused with `safix::unknown_tag`, which lists the tags that are carried, so a misspelling never reads as a run with nothing to do.
+Tags are outside the definition digest: adding or renaming one asks for no regeneration.
+
+## Reading another person's values
+
+A generator reads another person's value in one of two ways, and neither widens who can read it.
+
+An entry another person granted you is read by its bare name, exactly like one of your own.
+The grant is the decision that you may read it; the dependency only says that your generator does:
+
+```nix
+flake.safix.users.alice = {
+  private.db-password.generator.type = "password";
+  sharedWith.bob.db-password = { };
+};
+flake.safix.users.bob.private.db-password-hash.generator = {
+  dependencies = [ "db-password" ];
+  runtimeInputs = [ "mkpasswd" ];
+  script = ''mkpasswd -m sha-512 < "$in/db-password/db-password" > "$out/db-password-hash"'';
+};
+```
+
+Another person's public output is read as `<owner>/<name>`, staged at `$in/<owner>/<generator>/<name>`:
+
+```nix
+flake.safix.users.bob.private.known-hosts-line.generator = {
+  dependencies = [ "alice/deploy-key-pub" ];
+  runtimeInputs = [ "coreutils" ];
+  script = ''printf 'deploy %s\n' "$(cat "$in/alice/deploy-key/deploy-key-pub")" > "$out/known-hosts-line"'';
+};
+```
+
+Naming another person's secret as `<owner>/<name>` is refused at evaluation, with the `sharedWith` line that would put it in your audience.
+
+bob never runs alice's generator: `safix generate bob` runs bob's generators alone, and `safix generate bob db-password` is refused with `safix::no_generator`.
+When alice regenerates `db-password`, her run ends by naming `safix generate --regenerate bob db-password-hash` and does not run it, because that write is bob's and is verified with bob's identity.
+Until bob runs it, `safix check` reports bob's hash as derived from a value written since.
+
+## Values only generators read
+
+An intermediary entry is generated to be read by other generators and by `composed` values, and is delivered to nothing:
+
+```toml
+[profiles.default]
+DB_SALT = { type = "hex", intermediary = true, generate = { bytes = 16 } }
+DATABASE_URL = { composed = "postgres://app:${DB_SALT}@db/app" }
+```
+
+```console
+$ safix generate --yes
+$ safix run --all -- printenv DATABASE_URL
+postgres://app:…@db/app
+$ safix run --all -- printenv DB_SALT
+$ safix run --only db_salt -- true
+safix::intermediary_not_delivered
+```
+
+No machine or user profile installs an intermediary, the secretspec provider does not serve it, and a grant that reaches a machine is refused at evaluation, because the machine's host key could decrypt a value nothing installs.
+No mirror picks it up, and a store mapping may pull into it but never write it out.
+`safix get` still reads it, for the one time a person needs to see it.
+
+## Diffie-Hellman parameters
+
+`dhparams` writes a PKCS#3 `DH PARAMETERS` PEM for a TLS server or a VPN:
+
+```toml
+[profiles.default]
+DH_PARAMS = { type = "dhparams", generate = true }
+```
+
+The default is RFC 7919's `ffdhe4096` group, written by `openssl genpkey -genparam` in a second or two; `group` chooses `ffdhe2048` through `ffdhe8192`.
+`group = "generated"` with `bits` asks `openssl dhparam` for a fresh safe prime instead, which is what agenix-rekey's `dhparams` does:
+
+```toml
+DH_PARAMS = { type = "dhparams", generate = { group = "generated", bits = 4096 } }
+```
+
+A fresh prime of 4096 bits takes minutes; one of 2048 bits did not finish in thirteen minutes on a heavily loaded machine while this was written, and the `generated` path is exercised in the test suite through a stand-in for `openssl` rather than observed to finish against the real one.
+Either way the parameters are checked before anything is written: the PEM label, the prime's size, and the generator; a named group's prime is also checked against the RFC 7919 pattern.
+
+## A backup key on a generated secret
+
+agenix-rekey's `extraEncryptionPubkeys` adds a raw recipient to what it encrypts.
+safix does not take a raw key on an entry, because every recipient comes from a declared audience, and one audience maps to one file.
+The same backup is declared as a person holding the backup key and a grant to them:
+
+```nix
+flake.safix.users.backup.recipient = "age1backupkeyfromyourofflinecopy…";
+flake.safix.users.alice.sharedWith.backup.db-password = { };
+```
+
+`safix generate` then encrypts `db-password` to alice and the backup key, `safix check` reports the file if the backup key ever falls out of it, and removing the grant removes the backup key at the next `safix fix`.
+
 ## The sandbox
 
 A script and its validation fragments run confined.
@@ -345,9 +455,30 @@ A value with no record predates the record and is not a finding.
 Beside each definition record sits one stamp record per value, named for the value with a `.stamps` suffix.
 It holds the seconds the value was first written and the seconds it last changed, and it is what `safix list` prints as `CREATED` and `UPDATED`.
 
+## Removing what a removed declaration left
+
+Removing or renaming a generated entry leaves its records, and a public output, behind.
+`safix check` reports each as `safix::check::generated_orphan`, and `safix prune` removes them:
+
+```console
+$ safix prune
+safix: 2 generated file(s) no declaration names, which this removes in one commit:
+
+    state/safix/definitions/alice/old-token
+    state/safix/definitions/alice/old-token.stamps
+
+  remove all 2? [y/N] y
+```
+
+It lists before it removes, asks once, and declines on anything but yes, including end of input where no terminal answers, unless `--yes` is given.
+None of these files holds a secret, and a ciphertext document is never among them: a stranded encrypted file may hold the only copy of a value, so it stays `check`'s report and your `git rm`.
+
 ## What can go wrong
 
 - `safix::no_generator` — the name you asked to regenerate has no generator declared on it.
+- `safix::unknown_tag` — `--tag` named a tag none of the person's generators carries; the message lists the tags that are carried.
+- `safix::intermediary_not_delivered` — `run` or `env` named an intermediary entry, which only generators and composed values read.
+- `safix::prune_declined` — `safix prune`'s removal was declined, and nothing was removed.
 - `safix::generator_cycle` — the declared dependencies form a cycle, named with its participants.
   Self-reference is the same finding.
 - `safix::dependency_has_no_value` — an upstream entry the script reads holds nothing yet.

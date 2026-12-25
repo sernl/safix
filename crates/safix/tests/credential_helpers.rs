@@ -302,6 +302,43 @@ fn cargo_reports_a_refusal_as_its_other_failure() {
     assert!(message.starts_with("safix::unknown_scope"), "{message}");
 }
 
+/// An `intermediary` entry is only an input to other entries: no credential
+/// command answers from one, and a scope naming one is refused by name.
+// Drill: selecting every deliverable entry in `deliver::resolve` turns this
+// red on the first answer.
+#[test]
+fn no_credential_command_answers_from_an_intermediary() {
+    let fixture = declared(
+        "CARGO_REGISTRY_TOKEN = { intermediary = true }\n\
+         \n\
+         [scopes.tools]\n\
+         secrets = [\"CARGO_REGISTRY_TOKEN\"]",
+    );
+    set(&fixture, "cargo_registry_token", "cio-token-2");
+    let ask = |words: &[&str]| {
+        cargo_session(
+            &fixture,
+            &[get(
+                "sparse+https://index.crates.io/",
+                Some("crates-io"),
+                words,
+            )],
+        )
+    };
+    let everything = ask(&["--all"]);
+    assert_eq!(
+        everything[1],
+        json!({ "Err": { "kind": "not-found" } }),
+        "`--all` passes over an intermediary"
+    );
+    let scoped = ask(&["--scope", "tools"]);
+    let message = scoped[1]["Err"]["message"].as_str().unwrap();
+    assert!(
+        message.starts_with("safix::intermediary_not_delivered"),
+        "{message}"
+    );
+}
+
 #[test]
 fn credential_cargo_takes_its_words_from_the_command_line() {
     let fixture = tools();

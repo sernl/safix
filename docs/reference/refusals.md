@@ -106,6 +106,7 @@ No message quotes a `default`: a refusal names the file, the table and the key.
 | Code | What it means | Remedy |
 | --- | --- | --- |
 | `safix::no_generator` | The entry has no generator, so there is nothing to run | Declare one on the entry, or set the value by hand with `safix set <user> <name>` |
+| `safix::unknown_tag` | `generate --tag` named a tag none of the person's generators carries, so nothing ran | It lists the tags their generators do carry; check the spelling or declare the tag in `generator.tags` |
 | `safix::generator_cycle` | The run order carries a cycle of generators, so nothing can run first | It prints the cycle; a cycle is refused at evaluation, so an order carrying one did not come from that refusal |
 | `safix::dependency_has_no_value` | A declared dependency has no value yet, so its file cannot be written into `$in` | Give the dependency a value first |
 | `safix::generate_needs_nixpkgs` | A generator's sandbox resolves its tools through a flake-only operation, this run named `--entry`, and neither `--nixpkgs` nor `SAFIX_NIXPKGS` is set | Drop `--entry` and run against the declaring flake, or pass `--nixpkgs <flake-ref>` or set `SAFIX_NIXPKGS` |
@@ -121,6 +122,7 @@ No message quotes a `default`: a refusal names the file, the table and the key.
 | `safix::typed_generator_mismatch` | A typed generator's public half did not belong to its private half | It names the generator and the role; nothing was written |
 | `safix::validation_rejected` | The generator's validation rejected the candidate value | Fix the script or the validation; nothing was written |
 | `safix::cascade_declined` | The regeneration cascade was declined | Pass `--yes` to answer that confirmation in advance |
+| `safix::prune_declined` | `safix prune`'s removal of generated files no declaration names was declined | Nothing was removed; pass `--yes` to answer that confirmation in advance |
 
 ## Staging plaintext
 
@@ -137,6 +139,7 @@ No message quotes a `default`: a refusal names the file, the table and the key.
 | --- | --- | --- |
 | `safix::selection_required` | None of `--scope`, `--only` and `--all` was given, or more than one of them was | It lists the three; nothing is delivered by default |
 | `safix::unknown_scope` | The scope is not declared under `[scopes]` | It lists the declared scopes |
+| `safix::intermediary_not_delivered` | `--only` or a scope named an entry declared `intermediary`, which is generated for other generators and composed values and delivered to nothing | Read it with `safix get`, or drop `intermediary` if a process is meant to receive it |
 | `safix::variable_refused` | An entry would be delivered under a variable the loader, the shell, the runtime or safix itself reads, such as `PATH`, `LD_PRELOAD` or `BASH_ENV` | Declare the entry under another name; under `--format gha`, a name beginning `GITHUB_` is refused too |
 | `safix::variable_collision` | Two selected entries would be delivered under one variable | It names both entries; rename one or select one |
 | `safix::value_missing` | A selected required entry holds no value | It lists the entries to `safix set` and those to `safix generate` |

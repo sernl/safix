@@ -303,6 +303,16 @@ The owning account of the decrypted file, or `null` to leave it to the provision
 
 The owning group of the decrypted file, refused at user scope on the same ground as `owner`.
 
+#### `flake.safix.catalogue.<name>.intermediary`
+
+*Type:* boolean. *Default:* `false`.
+
+Whether this value is generated only to be read by other generators and by `composed` values, and delivered to nothing.
+An intermediary is not installed by any machine or user profile, is left out of `safix run --all` and `safix env --all`, and is not served by the secretspec provider or `safix credential`; naming it with `--only` or in a scope is refused with `safix::intermediary_not_delivered`.
+`safix get` and `safix generate` read and mint it as any other entry.
+A grant that puts a machine in its audience is refused at evaluation, because the machine's host key could still decrypt the value nobody installs.
+A mirror passes over it, and a mapping that would write it to a store or to clan is refused at evaluation; a mapping that only pulls may fill it.
+
 #### `flake.safix.catalogue.<name>.neededFor`
 
 *Type:* one of `"services"`, `"users"`, `"activation"`, `"initrd"`. *Default:* `"services"`.
@@ -412,7 +422,10 @@ Only a declaration in nix can persist a prompt, because a `safix.toml` declares 
 
 *Type:* list of strings. *Default:* `[ ]`.
 
-Other secrets of the same person whose plaintext this script reads, each readable at `$in/<generator>/<name>`, and each enrolling this generator in the rotation of what it reads.
+Other secrets whose plaintext this script reads, each enrolling this generator in the rotation of what it reads.
+A bare name is one of the person's own entries or an entry another person granted them through [`sharedWith`](#flakesafixusersnamesharedwithsubjectname), staged at `$in/<generator>/<name>`; the grant, not the dependency, decides that the person may read it.
+`<owner>/<name>` names another person's public output, staged at `$in/<owner>/<generator>/<name>`; naming another person's secret this way is refused at evaluation with the grant that would make it readable.
+A grantee never runs the owner's generator, and a rotation of the owner's value names each such dependent of another person, with the command that re-derives it, without running it; `safix check` reports it as stale until then.
 
 #### `flake.safix.catalogue.<name>.generator.files`
 
@@ -438,6 +451,14 @@ A fragment that judges a candidate value on standard input before anything is wr
 
 What this generator mints, shown by `safix list` and `safix check`.
 
+#### `flake.safix.catalogue.<name>.generator.tags`
+
+*Type:* list of names. *Default:* `[ ]`.
+
+Words `safix generate --tag <tag>` selects this generator by.
+Each is a name, `[a-z0-9][a-z0-9_-]*`, and anything else is refused at evaluation.
+Tags select which run a generator joins and change nothing it mints, so they are outside the definition digest and editing them asks for no regeneration.
+
 #### `flake.safix.catalogue.<name>.generator.share`
 
 *Type:* null or boolean. *Default:* `null`. *Read-only and hidden.*
@@ -446,7 +467,7 @@ Derived rather than authored: true exactly when every entry this generator write
 
 #### `flake.safix.catalogue.<name>.generator.type`
 
-*Type:* null or one of the fourteen types below. *Default:* `null`.
+*Type:* null or one of the fifteen types below. *Default:* `null`.
 
 The kind of value to mint, or null for a script generator.
 A typed generator mints from its type and `options` instead of a script.
@@ -491,8 +512,9 @@ The type names, option names, defaults and bounds are secretspec's, so a `safix.
 | `openpgp_private_key` | `gpg --quick-gen-key` then `--quick-add-key`, in a home inside the staging root | `gpg` 2.2 or later | yes |
 | `command` | the declared command inside the sandbox, its standard output captured | nix and a sandbox backend | no |
 | `x509_identity` | a reviewed `openssl` script safix ships, inside the sandbox | nix and a sandbox backend | no |
+| `dhparams` | an RFC 7919 group by `openssl genpkey -genparam`, or a fresh safe prime by `openssl dhparam` | `openssl` | yes |
 
-The tools are the ones `SAFIX_AGE_KEYGEN`, `SAFIX_SSH_KEYGEN` and `SAFIX_GPG` name, defaulting to the name on `PATH`.
+The tools are the ones `SAFIX_AGE_KEYGEN`, `SAFIX_SSH_KEYGEN`, `SAFIX_GPG` and `SAFIX_OPENSSL` name, defaulting to the name on `PATH`.
 A tool that cannot be started or exits non-zero is refused with `safix::generator_tool_failed`, naming the variable.
 A key type checks that its halves belong together before anything is written, and a disagreement is refused with `safix::typed_generator_mismatch`.
 The memory of a tool that mints a value is the tool's, outside the zeroing safix applies to its own buffers; files the tool writes stay inside the staging root and are shredded with it.
@@ -514,6 +536,7 @@ The memory of a tool that mints a value is the tool's, outside the zeroing safix
 | `jwk_private_key` | `algorithm` (`ed25519`), `bits` (3072, RSA only), `kid` (none) | `algorithm` `ed25519`, `p256` or `rsa`; `bits` 2048 to 8192; `kid` non-empty, no control characters |
 | `age_identity` | `hybrid` (`false`), safix only | |
 | `x509_identity` | `san` (required), `usages` (`["server_auth"]`), `valid_for` (`30d`), `issuer` (`self_signed`), `algorithm` (`p256`) | `san` a non-empty list of `dns:<name>` or `ip:<address>`; `usages` a non-empty subset of `server_auth` and `client_auth`, none twice; `valid_for` whole days from `1d` to `200d`; `issuer` only `self_signed`; `algorithm` only `p256` |
+| `dhparams` | `group` (`ffdhe4096`), `bits` (4096, `generated` only) | `group` one of `ffdhe2048`, `ffdhe3072`, `ffdhe4096`, `ffdhe6144`, `ffdhe8192` or `generated`; `bits` 2048 to 8192 |
 
 Where secretspec leaves a bound open (`password.length`, `hex.bytes`, `base64.bytes`), safix sets the one in this table.
 A declaration outside a bound is refused, never truncated.
@@ -533,6 +556,7 @@ Every other role reaches an entry only when a file of the generator names it wit
 | `jwk_private_key` | private JWK | `public`: the JWK without its private members, with `key_ops = ["verify"]` |
 | `openpgp_private_key` | armored transferable secret key | `public`: armored certificate; `fingerprint`: upper-case hex |
 | `x509_identity` | base64 of an empty-password PKCS#12 | `certificate`: PEM; `private_key`: PKCS#8 PEM, always encrypted |
+| `dhparams` | PKCS#3 `DH PARAMETERS` PEM | none |
 
 A tool's trailing newline is kept (PEM, armor, OpenSSH, the `authorized_keys` line); the single-line values safix composes carry none.
 A public role is published only when its file says `secret = false`.
@@ -541,11 +565,12 @@ A public role is published only when its file says `secret = false`.
 
 `type = "<type>"` with `generate = true` or `generate = { … }` declares a typed generator on that entry.
 `type` without `generate` mints nothing, and `generate` without `type` is refused with `safix::declaration_invalid`.
-The `generate` table holds the type's options beside three keys safix reads itself:
+The `generate` table holds the type's options beside four keys safix reads itself:
 
 - `files`: further outputs, each an entry of the same profile with its `output` role and its `secret` flag.
 - `runtime_inputs`: on `command` only, the nixpkgs attribute names put on `PATH`, `["coreutils"]` by default.
 - `network`: on `command` only, whether it reaches the network, `false` by default.
+- `tags`: words `safix generate --tag` selects the generator by.
 
 Under a profile other than `default`, the entry and every `files` name are placed as `<entry>--<profile>`, and a `files` entry that profile does not declare is refused with `safix::declaration_invalid`.
 `script`, `prompts`, `dependencies` and `validation` in `generate` are refused with `safix::declaration_field_refused`; a script generator is declared in nix.
@@ -1141,6 +1166,7 @@ A declared group whose people the mirror covers as well, nested groups expanded;
 *Type:* list of strings. *Default:* `[ "*" ]`.
 
 Glob patterns over the names a covered user holds, owned or shared: `*` matches any run of characters and `?` one character.
+An [`intermediary`](#flakesafixcataloguenameintermediary) entry is never mirrored, whatever it is named.
 
 #### `flake.safix.mirrors.<name>.scopes`
 

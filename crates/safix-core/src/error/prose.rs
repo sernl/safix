@@ -82,6 +82,30 @@ pub(super) fn no_generator(user: &str, name: &str) -> String {
     )
 }
 
+/// A tag that selected nothing, which would otherwise be a run reporting no
+/// generator over a rotation the operator believes happened.
+pub(super) fn unknown_tag(user: &str, unknown: &[String], carried: &[String]) -> String {
+    let named = unknown
+        .iter()
+        .map(|tag| format!("'{tag}'"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let mut message = format!(
+        "no generator of {user}'s carries the tag {named}, so nothing would run.\n\nNothing was \
+         written."
+    );
+    if carried.is_empty() {
+        message.push_str(
+            " None of their generators carries a tag; a tag is declared in\n\
+            generator.tags on the entry the generator is declared on.",
+        );
+    } else {
+        message.push_str(" The tags their generators carry:");
+        message.push_str(&bulleted(carried));
+    }
+    message
+}
+
 /// A run order carrying a cycle, which is an order no walk can start.
 ///
 /// The path is spelled as the resolver spells its own — each generator quoted,

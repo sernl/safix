@@ -74,8 +74,8 @@ Every key of the table is one declaration, written as an inline table or as its 
 | `description` | string | What the value is. Optional, unlike in secretspec. |
 | `required` | boolean or table | `true` by default, `false` when a `default` is given; the table form `{ at_least_one = …, exactly_one = … }` makes the declaration a member of presence groups. |
 | `default` | string | The value delivered when none is stored. It is committed plaintext. |
-| `type` | string | One of the fourteen secret types in [Typed generators](declarations.md#typed-generators). With `generate` it is what is minted; without it, nothing is minted. A conversion type is refused, and any other string is refused with `safix::declaration_invalid`. |
-| `generate` | boolean or table | `false`, the default, mints nothing. `true` mints the `type` with its default options. A table holds the type's options beside `files`, `runtime_inputs` and `network`; see [In `safix.toml`](declarations.md#in-safixtoml). `generate` without `type` is refused. |
+| `type` | string | One of the fifteen secret types in [Typed generators](declarations.md#typed-generators). With `generate` it is what is minted; without it, nothing is minted. A conversion type is refused, and any other string is refused with `safix::declaration_invalid`. |
+| `generate` | boolean or table | `false`, the default, mints nothing. `true` mints the `type` with its default options. A table holds the type's options beside `files`, `runtime_inputs`, `network` and `tags`; see [In `safix.toml`](declarations.md#in-safixtoml). `generate` without `type` is refused, and a tag that is not a name is refused with `safix::declaration_invalid`. |
 | `as_path` | boolean | Deliver a path to a file holding the value rather than the value. |
 | `redact` | boolean | `true` masks the value in the output of a `safix run` that decrypts it; `false` never masks it, even under `--redact` or a scope's `redact = true`. Unset follows the scope and the flag. |
 | `composed` | string | A value built from others: `${NAME}` is the value of the declaration whose variable is `NAME`, and `$$` is a literal `$`. |
@@ -93,6 +93,7 @@ Every key of the table is one declaration, written as an inline table or as its 
 | `mode`, `owner`, `group` | string | How the installed file lands on a host. |
 | `needed_for` | string | The phase a system scope installs the value in: `services` (default), `users`, `activation` or `initrd`. |
 | `delivery` | string | `link` (default) for a link into the current generation, or `copy` for a regular file. |
+| `intermediary` | boolean | Generated for other generators and `composed` values, and delivered to nothing; see [`intermediary`](declarations.md#flakesafixcataloguenameintermediary). |
 | `restart_units`, `reload_units` | array | Units to restart or reload when the value changes. |
 
 A declaration that is `composed`, or that reads `from` another, is derived: nothing is stored for it, and it takes no custody or storage field.

@@ -51,6 +51,11 @@ impl Tool {
         Self::resolve("gpg", "SAFIX_GPG")
     }
 
+    /// `openssl`, through `SAFIX_OPENSSL`.
+    pub(crate) fn openssl() -> Self {
+        Self::resolve("openssl", "SAFIX_OPENSSL")
+    }
+
     fn failed(&self, generator: &str, outcome: String) -> Error {
         Error::GeneratorToolFailed {
             generator: generator.to_owned(),

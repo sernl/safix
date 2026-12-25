@@ -22,6 +22,7 @@ pub use code::Code;
 
 use crate::declared::Declared;
 
+use prose::unknown_tag;
 use prose::{
     HOST_WITHOUT_HOOK, NO_TERMINAL, OTP_REFUSED, PCSCD_UNAVAILABLE, actor_undeclared,
     already_declared, bad_recipient, bad_user_name, bulleted, bulleted_remedy, card_pin_rejected,
@@ -645,6 +646,31 @@ pub enum Error {
         name: String,
     },
 
+    /// `generate --tag` named a tag none of the person's generators carries.
+    #[error("{}", unknown_tag(.user, .unknown, .carried))]
+    UnknownTag {
+        /// The person whose generators were searched.
+        user: String,
+        /// The tags named that none carries.
+        unknown: Vec<String>,
+        /// Every tag the person's generators do carry.
+        carried: Vec<String>,
+    },
+
+    /// A delivery named an intermediary, which is never delivered.
+    #[error(
+        "'{name}' of {user}'s is intermediary, so it is never delivered: a generator or a \
+        composed value reads it, and nothing else does.\n\nNothing was started. Read it once \
+        with `safix get {user} {name}`, or drop `intermediary` from its declaration if a \
+        process is meant to receive it."
+    )]
+    IntermediaryNotDelivered {
+        /// The person who holds it.
+        user: String,
+        /// The entry that was named.
+        name: String,
+    },
+
     /// A generator reads a secret whose file does not exist.
     #[error(
         "the dependency '{name}' has no value yet, so $in/{producer}/{name} cannot be \
@@ -877,6 +903,10 @@ pub enum Error {
     /// The operator declined the cascade a rotation carries.
     #[error("declined; nothing was written. Pass --yes to answer this in advance.")]
     CascadeDeclined,
+
+    /// The operator declined `safix prune`'s removal.
+    #[error("declined; nothing was removed. Pass --yes to answer this in advance.")]
+    PruneDeclined,
 
     /// Neither editor variable is set, so there is no editor to open.
     ///

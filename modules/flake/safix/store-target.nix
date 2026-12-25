@@ -157,6 +157,10 @@ let
 
           sound = lib.filter resolves (lib.filter (m: users ? ${m.safix.user}) declared);
 
+          intermediaryOffered = (import ./intermediary.nix { inherit lib; }).offered {
+            inherit option placements;
+          } sound;
+
           twoProducers = lib.concatMap (
             m:
             lib.optional (pullCapable m.mode && placements.${m.safix.user}.${m.safix.name}.generator != null)
@@ -241,6 +245,7 @@ let
         else
           unresolvableSafixSide
           ++ twoProducers
+          ++ intermediaryOffered
           ++ twoMappingsOneAddress
           ++ reservedName
           ++ reservedId

@@ -7,12 +7,18 @@
     private.root-pw-hash = {
       format = "age";
     };
+    # signing-key: intermediary on host1: the host is not granted it, as agenix-rekey does not rekey it for the host
+    private.signing-key = {
+      format = "age";
+      intermediary = true;
+    };
     private.wifi = {
       format = "age";
       generator = {
         type = "password";
         options.length = 48;
         options.charset = "alphanumeric";
+        tags = [ "network" ];
       };
     };
     sharedWith.host1 = {

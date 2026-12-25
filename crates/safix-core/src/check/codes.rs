@@ -68,6 +68,7 @@ finding_codes! {
     UnclaimedValue => "safix::check::unclaimed_value",
     StrandedValue => "safix::check::stranded_value",
     StorageRootUnwalkable => "safix::check::storage_root_unwalkable",
+    GeneratedOrphan => "safix::check::generated_orphan",
     DefinitionDrift => "safix::check::definition_drift",
     DerivedValueStale => "safix::check::derived_value_stale",
     RotationDue => "safix::check::rotation_due",

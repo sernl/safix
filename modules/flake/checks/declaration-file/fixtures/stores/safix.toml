@@ -13,6 +13,8 @@ api-token = { held_by = "alice" }
 mail-password = { held_by = "alice" }
 deploy-key = { held_by = "bob" }
 api-key = { held_by = "bob" }
+# No mirror below expands onto this one, though `api-*` matches it.
+api-seed = { held_by = "bob", intermediary = true }
 db-password = { held_by = "alice", type = "password", generate = true }
 mail-url = { composed = "smtp://alice:${MAIL_PASSWORD}@mail.example.org" }
 
@@ -95,6 +97,12 @@ lastpass = { mode = "safix-to-lastpass", lastpass = { name = "{user}/{name}" } }
 protonpass = { mode = "protonpass-to-safix", protonpass = { vault = "{user}", title = "{name}" } }
 dashlane = { mode = "dashlane-to-safix", dashlane = { title = "{name}" } }
 bws = { mode = "bws-to-safix", bws = { project = "e325ea69-a3ab-4dff-836f-b02e013fe530", key = "{name}" } }
+
+# A pull may fill an intermediary, whose value then stays inside safix.
+[gopass.mappings.seed]
+mode = "gopass-to-safix"
+safix = { user = "bob", name = "api-seed" }
+gopass = { path = "seeds/api" }
 
 [sops-file.mappings.mail]
 mode = "two-way"

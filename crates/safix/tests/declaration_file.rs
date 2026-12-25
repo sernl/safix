@@ -934,6 +934,7 @@ fn levels() -> Vec<Level> {
                 ("group", "group = \"root\"".to_owned()),
                 ("needed_for", "needed_for = \"users\"".to_owned()),
                 ("delivery", "delivery = \"copy\"".to_owned()),
+                ("intermediary", "intermediary = true".to_owned()),
                 ("restart_units", "restart_units = []".to_owned()),
                 ("reload_units", "reload_units = []".to_owned()),
             ]
@@ -994,6 +995,7 @@ fn levels() -> Vec<Level> {
                     declaring("generate = { runtime_inputs = [] }"),
                 ),
                 ("network", declaring("generate = { network = false }")),
+                ("tags", declaring("generate = { tags = [\"tls\"] }")),
             ],
             refused: ["script", "prompts", "dependencies", "validation"]
                 .into_iter()
@@ -1155,7 +1157,7 @@ fn the_editor_schema_enumerates_the_values_the_parser_reads() {
         .iter()
         .map(|kind| kind.as_str().to_owned())
         .collect();
-    assert_eq!(types, known, "the schema's types are not the fourteen");
+    assert_eq!(types, known, "the schema's types are not the fifteen");
 
     for format in schema_enum(&schema, &format!("{declaration}/format/enum")) {
         serde_json::from_value::<safix_core::ciphertext::Format>(serde_json::Value::String(

@@ -256,18 +256,11 @@ fn count(out: &mut String, name: &str, many: usize) {
     let _ = writeln!(out, "{name} {many}");
 }
 
-/// A prompt's kind, as the canonical form spells it.
-///
-/// Spelled here rather than through a `Display` on the type: this is the digest's
-/// own vocabulary, and a rendering meant for an operator that later gained a
-/// word would silently move every recorded digest.
-const fn kind_of(kind: crate::model::PromptKind) -> &'static str {
-    match kind {
-        crate::model::PromptKind::Hidden => "hidden",
-        crate::model::PromptKind::Line => "line",
-        crate::model::PromptKind::Multiline => "multiline",
-        crate::model::PromptKind::MultilineHidden => "multiline-hidden",
-    }
+/// A prompt's kind, as the canonical form spells it: its declared word, read
+/// off [`crate::model::PromptKind::TABLE`]. A kind's word is part of its
+/// declaration, so the digest moving with it is the digest working.
+fn kind_of(kind: crate::model::PromptKind) -> &'static str {
+    kind.as_str()
 }
 
 #[cfg(test)]
@@ -408,6 +401,15 @@ mod tests {
         assert!(text.contains(
             "prompts 1\nprompt 4 seed\npromptKind 6 hidden\npromptDescription 8 the seed\nfiles 1\n"
         ));
+    }
+
+    /// A tag selects which run a generator joins and changes nothing it mints,
+    /// so tagging or retagging a generator asks for no regeneration.
+    #[test]
+    fn tags_leave_the_digest_alone() {
+        let base = digest(&generator());
+        assert_eq!(base, with("tags", json!(["tls"])));
+        assert_eq!(base, with("tags", json!(["tls", "web"])));
     }
 
     /// Two reads of one declaration agree, which is what makes a mismatch mean

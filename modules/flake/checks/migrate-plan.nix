@@ -50,6 +50,22 @@ let
       }
     ) (lib.mapAttrs (_: placement: { inherit (placement) delivery neededFor; }) held);
 
+  # What agenix-rekey's generator tags and intermediary marks become.
+  selection =
+    tool:
+    let
+      projection = mkVault {
+        modules = [ (fixtures + "/${tool}/declarations.nix") ];
+        root = "";
+      };
+    in
+    lib.mapAttrs
+      (_: placement: {
+        inherit (placement) intermediary;
+        tags = if placement.generator == null then [ ] else placement.generator.tags;
+      })
+      (lib.foldl' (held: placements: held // placements) { } (builtins.attrValues projection.placements));
+
   subjects = tool: builtins.fromTOML (builtins.readFile (fixtures + "/${tool}/subjects.toml"));
 
   # agenix: the rules file's publicKeys, by the entry each file becomes.
@@ -69,6 +85,8 @@ let
   rekeyExpected = {
     root-pw-hash = rekeyAudience;
     wifi = rekeyAudience;
+    # An intermediary is not rekeyed for its host, so the host is no recipient.
+    signing-key = sorted (subjects "agenix-rekey").users.alice.keys;
   };
 
   # sops-nix: the recipients the SOPS file's own metadata names.
@@ -91,12 +109,27 @@ in
           agenix = declared "agenix";
           agenix-rekey = declared "agenix-rekey";
           sops-nix = declared "sops-nix";
+          selection = selection "agenix-rekey";
           arrival = lib.genAttrs [ "agenix" "agenix-rekey" "sops-nix" ] arrival;
         };
         expected = {
           agenix = agenixExpected;
           agenix-rekey = rekeyExpected;
           sops-nix = sopsExpected;
+          selection = {
+            root-pw-hash = {
+              intermediary = false;
+              tags = [ ];
+            };
+            signing-key = {
+              intermediary = true;
+              tags = [ ];
+            };
+            wifi = {
+              intermediary = false;
+              tags = [ "network" ];
+            };
+          };
           arrival = {
             agenix.named-owner = {
               delivery = "copy";

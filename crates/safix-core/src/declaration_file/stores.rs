@@ -118,6 +118,12 @@ struct Target {
     channels: [Channel; 4],
 }
 
+/// Whether a projected placement is only an input to other generators, which no
+/// store is ever offered.
+fn is_intermediary(placement: &Value) -> bool {
+    placement.get("intermediary") == Some(&Value::Bool(true))
+}
+
 /// One string of a projected record, or nothing where it holds none.
 fn text<'v>(record: &'v Value, field: &str) -> &'v str {
     record.get(field).and_then(Value::as_str).unwrap_or("")
@@ -1153,6 +1159,17 @@ impl Reader<'_> {
                 ));
             }
         }
+        for (m, placement) in &sound {
+            let mode = text(m, "/mode");
+            if !mode.ends_with("-to-safix") && placement.is_some_and(is_intermediary) {
+                messages.push(format!(
+                    "{} is {mode} of flake.safix.users.{}.{}, which is intermediary and is never delivered",
+                    at(&text(m, "/id")),
+                    text(m, "/safix/user"),
+                    text(m, "/safix/name"),
+                ));
+            }
+        }
         let mut by_address: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for m in mappings {
             by_address
@@ -1466,6 +1483,14 @@ fn expand(
                     }
                     if let Some(scoped) = &scoped
                         && !scoped.contains(&((*user).clone(), name.clone()))
+                    {
+                        continue;
+                    }
+                    if reader
+                        .placements
+                        .get(user.as_str())
+                        .and_then(|held| held.get(&name))
+                        .is_some_and(is_intermediary)
                     {
                         continue;
                     }

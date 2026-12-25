@@ -150,7 +150,7 @@ $ safix migrate plan --from agenix-rekey --flake . --holder alice --out migratio
 ```
 
 Each host's `hostPubkey` is a machine named after the host, the master identities' keys are `--holder`'s, and `extraEncryptionPubkeys` become that person's recovery recipients.
-A secret marked `intermediary` is not granted to its host, as agenix-rekey does not rekey it for the host.
+A secret every host marks `intermediary` is declared [`intermediary`](../reference/declarations.md#flakesafixcataloguenameintermediary) and granted to no host, as agenix-rekey does not rekey it for the host.
 A host still on agenix-rekey's placeholder key is refused.
 The built-in generators become typed safix generators, listed in [the reference](../reference/migration-plan.md#generating-a-plan); a generator script runs outside any sandbox and is reported rather than carried.
 

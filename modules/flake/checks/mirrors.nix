@@ -48,6 +48,8 @@
           recipient = "age1fixtureaaa00000000000000000000000000000000000000000000000";
           private.api-token = { };
           private.api-key = { };
+          # No expansion below names this one, though `api-*` matches it.
+          private.api-seed.intermediary = true;
           private.grafana = { };
           private.minted.generator.script = ''printf '%s' x > "$out/minted"'';
         };

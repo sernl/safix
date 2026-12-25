@@ -55,6 +55,15 @@
 # section of `docs/guides/generators.md` is held here as its nix block, which
 # is `./generators/guide-prompted.nix` byte for byte and resolves with no
 # violation; one changed character in either moves `guidePromptedBlock`.
+#
+# Two intermediary claims sit outside `structural`, because the refusal is a
+# custody violation and the omission is a selection rule:
+#   - Dropping `intermediaryReachesMachine` from `baseErrors` empties
+#     `intermediaryToMachineMessages` and turns `intermediaryToMachineFires`
+#     false, since nothing else stops a machine selecting the grant.
+#   - Dropping `intermediaries` from `forUser`'s `selected` puts `s` back into
+#     both `intermediarySelected` lists, which is the set an install manifest
+#     is built from; `t` stays in both, so neither list passes by being empty.
 {
   perSystem =
     {
@@ -126,6 +135,123 @@
       plain = { };
 
       violationsOf = private: resolve.generatorViolations { users = fleetOf private; };
+
+      # alice and bob, each with the profile given: the fleets the claims
+      # about reading across people are made over.
+      fleetOfTwo = alice: bob: {
+        alice = typed types.profile (
+          {
+            recipient = fixtureRecipient;
+            recoveryRecipients = { };
+          }
+          // alice
+        );
+        bob = typed types.profile (
+          {
+            recipient = "age1fixture000000000000000000000000000000000000000000000000001";
+            recoveryRecipients = { };
+          }
+          // bob
+        );
+      };
+
+      # bob's generator naming alice's secret, which no grant puts in bob's
+      # audience: refused, with the grant that would.
+      crossSecretFleet = fleetOfTwo { private.secret = gen { }; } {
+        private.a = gen { dependencies = [ "alice/secret" ]; };
+      };
+
+      # bob's generator naming alice's public output: accepted, and planned as
+      # an input of bob's alone.
+      crossPublicFleet =
+        fleetOfTwo
+          {
+            private.key = gen {
+              files.key-pub.secret = false;
+              script = ''printf x > "$out/key"; printf y > "$out/key-pub"'';
+            };
+            private.key-pub = plain;
+          }
+          {
+            private.a = gen { dependencies = [ "alice/key-pub" ]; };
+          };
+
+      # alice's generated `db` granted to bob, and bob's `hash` reading it by
+      # its bare name. Drill: counting a granted placement's generator in
+      # `generatorsIn` puts `db` into bob's order, the plan under which
+      # `safix generate bob` minted alice's value.
+      grantedFleet = fleetOfTwo {
+        private.db = gen { };
+        sharedWith.bob.db = { };
+      } { private.hash = gen { dependencies = [ "db" ]; }; };
+
+      # Declared out of name order and out of dependency order, so the order
+      # that comes back is the resolver's choice and nothing the attribute set
+      # happened to hand it. Drill: `topoSplit` over unsorted names would still
+      # return this on today's evaluator, because `attrNames` sorts; the claim
+      # is that the order is a function of the declarations alone.
+      orderFleet = fleetOf {
+        zeta = gen { };
+        alpha = gen { dependencies = [ "zeta" ]; };
+        mid = gen { };
+        beta = gen { dependencies = [ "alpha" ]; };
+      };
+
+      # A privately held intermediary is placed and marked, which is what the
+      # runtime's delivery paths read to leave it out.
+      intermediaryFleet = fleetOf {
+        s = gen { } // {
+          intermediary = true;
+        };
+      };
+
+      # alice's intermediary `s` granted to her machine. The fleet is otherwise
+      # well-formed, so the one violation is the one about the machine.
+      intermediaryToMachine = {
+        users = fleetOfTwo {
+          private.s = gen { } // {
+            intermediary = true;
+          };
+          sharedWith.deck.s = { };
+        } { };
+        machines = typed (lib.types.attrsOf types.machine) {
+          deck = {
+            recipient = "age1fixture000000000000000000000000000000000000000000000000002";
+            owner = "alice";
+          };
+        };
+      };
+
+      # The same intermediary and a plain sibling `t`, both granted to bob: what
+      # each person's selection keeps is what their install manifest names.
+      intermediaryGranted = {
+        users = fleetOfTwo {
+          private = {
+            s = gen { } // {
+              intermediary = true;
+            };
+            t = { };
+          };
+          sharedWith.bob = {
+            s = { };
+            t = { };
+          };
+        } { };
+      };
+
+      selectedBy =
+        fleet: subject:
+        builtins.attrNames (
+          resolve.selectFor (
+            fleet
+            // {
+              root = "";
+              hostname = "somewhere";
+              tags = [ ];
+            }
+            // subject
+          )
+        );
 
       # The one fleet the public-output claims are all made over, named once
       # because they are made about the same declarations from several angles.
@@ -418,6 +544,33 @@
           crossUserMessages = violationsOf fixtures.crossUser;
           crossUserFires = planFires fixtures.crossUser;
 
+          crossUserSecretMessages = resolve.generatorViolations { users = crossSecretFleet; };
+          crossUserSecretFires = fires (resolve.generatorPlanOf { users = crossSecretFleet; });
+          crossUserPublicMessages = resolve.generatorViolations { users = crossPublicFleet; };
+          crossUserPublicOrder = (resolve.generatorPlanOf { users = crossPublicFleet; }).bob.order;
+          crossUserPublicInputs = (resolve.generatorPlanOf { users = crossPublicFleet; }).bob.inputs;
+
+          grantedOrders = lib.mapAttrs (_: plan: plan.order) (
+            resolve.generatorPlanOf { users = grantedFleet; }
+          );
+
+          deterministicOrder = (resolve.generatorPlanOf { users = orderFleet; }).alice.order;
+
+          unsafeTagMessages = violationsOf { a = gen { tags = [ "Bad Tag" ]; }; };
+          unsafeTagFires = planFires { a = gen { tags = [ "Bad Tag" ]; }; };
+
+          intermediaryPlaced =
+            lib.mapAttrs (_: p: p.intermediary)
+              (resolve.placementsOf { users = intermediaryFleet; }).alice;
+
+          intermediaryToMachineMessages = resolve.violations intermediaryToMachine;
+          intermediaryToMachineFires = fires (selectedBy intermediaryToMachine { machine = "deck"; });
+
+          intermediarySelected = {
+            alice = selectedBy intermediaryGranted { user = "alice"; };
+            bob = selectedBy intermediaryGranted { user = "bob"; };
+          };
+
           unknownDependencyMessages = violationsOf fixtures.unknownDependency;
           unknownDependencyFires = planFires fixtures.unknownDependency;
 
@@ -540,9 +693,53 @@
           ];
 
           crossUserMessages = [
-            "flake.safix.users.alice's generator on 'a' depends on 'bob/their-token', which names another person's secret. Custody here is independent: the machine running the generator holds no identity that opens another person's file, so there is no plaintext for the script to read. Give this user their own entry for that value instead."
+            "flake.safix.users.alice's generator on 'a' depends on 'bob/their-token', but 'bob' is not a declared person of flake.safix.users"
           ];
           crossUserFires = true;
+
+          crossUserSecretMessages = [
+            "flake.safix.users.bob's generator on 'a' depends on 'alice/secret', which is a secret of alice's. Another person's secret is read only when its audience includes this user, and the dependency does not decide that: flake.safix.users.alice.sharedWith.bob.secret = { }; would put it in bob's audience, after which the generator depends on 'secret'."
+          ];
+          crossUserSecretFires = true;
+          crossUserPublicMessages = [ ];
+          crossUserPublicOrder = [ "a" ];
+          crossUserPublicInputs = {
+            a."alice/key-pub" = {
+              kind = "dependency";
+              name = "alice/key-pub";
+            };
+          };
+
+          grantedOrders = {
+            alice = [ "db" ];
+            bob = [ "hash" ];
+          };
+
+          deterministicOrder = [
+            "mid"
+            "zeta"
+            "alpha"
+            "beta"
+          ];
+
+          unsafeTagMessages = [
+            "flake.safix.users.alice's generator on 'a' carries the tag 'Bad Tag', which is not [a-z0-9][a-z0-9_-]* and so cannot be named on the command line"
+          ];
+          unsafeTagFires = true;
+
+          intermediaryPlaced = {
+            s = true;
+          };
+
+          intermediaryToMachineMessages = [
+            "flake.safix.users.alice's 's' is intermediary, but its audience reaches the machine 'deck'. An intermediary is never installed, and a machine in its audience could still decrypt it with its host key; drop the grant, or drop `intermediary` if the machine is meant to receive it."
+          ];
+          intermediaryToMachineFires = true;
+
+          intermediarySelected = {
+            alice = [ "t" ];
+            bob = [ "t" ];
+          };
 
           unknownDependencyMessages = [
             "flake.safix.users.alice's generator on 'a' depends on 'absent', which flake.safix.users.alice does not hold"

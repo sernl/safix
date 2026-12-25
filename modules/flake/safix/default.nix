@@ -597,6 +597,12 @@ in
               resolve.vaultFile cfg.storage cfg.vault.namingKey "${cfg.storage.encrypted}/root" "yaml"
             );
         readableRoot = if cfg.vault == null then null else cfg.storage.encrypted;
+        # The trees `safix check` walks for generated files no placement names:
+        # public outputs and generator records left by a removed declaration.
+        # The vault's buckets are literal in `resolve.nix` for the reason
+        # `secrets/` is.
+        publicRoot = if cfg.vault == null then cfg.storage.plaintextOutputs else "public";
+        recordsRoot = if cfg.vault == null then cfg.storage.generatorRecords else "state";
       };
 
     # The recipient policy these declarations imply, as text and as the

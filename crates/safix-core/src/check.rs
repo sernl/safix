@@ -290,6 +290,22 @@ pub enum Finding {
         in_vault: bool,
     },
 
+    /// A generated file no placement names: a public output, a definition
+    /// record, a `.stamps` record or an `.audience` record under its root,
+    /// left behind by a declaration that was removed or renamed.
+    ///
+    /// It holds no secret — public outputs are plaintext by declaration and
+    /// records carry digests and dates — so it exposes nothing a reader did
+    /// not have; it is reported because nothing governs it and `safix prune`
+    /// is what removes it.
+    GeneratedOrphan {
+        /// The path, relative to the vault root when `in_vault` and to the
+        /// declaration root otherwise.
+        file: String,
+        /// Whether the path is under the vault repository.
+        in_vault: bool,
+    },
+
     /// A generated value whose recorded definition is not the one the
     /// declarations carry now.
     ///
@@ -455,6 +471,7 @@ pub fn run(workspace: &Workspace, only: Option<&str>) -> Result<Vec<Finding>> {
     let strays = shared(workspace, &mut documents, &mut findings)?;
     values(workspace, &mut documents, &strays, only, &mut findings)?;
     stranded(workspace, &mut findings)?;
+    orphaned(workspace, &mut findings)?;
     entry_records(workspace, only, &mut findings)?;
     vault_gitignore(workspace, &mut findings)?;
     vault_relocation(workspace, &mut findings)?;
@@ -1220,6 +1237,95 @@ fn stranded(workspace: &Workspace, findings: &mut Vec<Finding>) -> Result<()> {
     Ok(())
 }
 
+/// Every generated file no placement names, reported one finding each.
+fn orphaned(workspace: &Workspace, findings: &mut Vec<Finding>) -> Result<()> {
+    let in_vault = workspace.vault_root() != workspace.root();
+    findings.extend(
+        orphaned_files(workspace)?
+            .into_iter()
+            .map(|file| Finding::GeneratedOrphan { file, in_vault }),
+    );
+    Ok(())
+}
+
+/// Every file under the public-output root and the generator-records root
+/// that no placement names, in path order.
+///
+/// A placement names its public output, its definition record, its stamps
+/// record and its audience record; anything else under those two roots was
+/// written for a declaration that no longer exists. Paths are relative to
+/// the root the placements' own paths are, the vault root with a vault
+/// declared. A root that does not exist holds nothing.
+///
+/// # Errors
+///
+/// [`Error::FileUnreadable`] when a directory under a root cannot be listed.
+pub fn orphaned_files(workspace: &Workspace) -> Result<Vec<String>> {
+    let governed = workspace.governed_files()?;
+    let placements = workspace.placements()?;
+    let mut named: BTreeSet<String> = BTreeSet::new();
+    for user in placements.users() {
+        for placement in placements
+            .held_by(user)
+            .into_iter()
+            .flatten()
+            .map(|(_, p)| p)
+        {
+            named.insert(definition::record_path(placement));
+            named.insert(placement.stamp_record.clone());
+            named.extend(placement.public.iter().cloned());
+            named.extend(placement.audience_record.iter().cloned());
+        }
+    }
+    let mut found = Vec::new();
+    for root in [&governed.public_root, &governed.records_root] {
+        // The walk that refuses a symbolic link or a `.git` component, so a
+        // root that leaves the repository is refused rather than followed.
+        workspace.vault_absolute(root)?;
+        for file in files_under(workspace.vault_root(), root)? {
+            if !named.contains(&file) {
+                found.push(file);
+            }
+        }
+    }
+    found.sort();
+    found.dedup();
+    Ok(found)
+}
+
+/// Every regular file under `root`, relative to `base`, a `.git` directory
+/// and symbolic links left out; [`fenced`] has already refused a root that
+/// is or sits under one.
+fn files_under(base: &Path, root: &str) -> Result<Vec<String>> {
+    let unreadable = |path: &Path, cause| Error::FileUnreadable {
+        path: path.display().to_string(),
+        cause,
+    };
+    let mut found = Vec::new();
+    let mut open = vec![root.to_owned()];
+    while let Some(dir) = open.pop() {
+        let path = base.join(&dir);
+        let listing = match std::fs::read_dir(&path) {
+            Ok(listing) => listing,
+            Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(cause) => return Err(unreadable(&path, cause)),
+        };
+        for item in listing {
+            let item = item.map_err(|cause| unreadable(&path, cause))?;
+            let kind = item.file_type().map_err(|cause| unreadable(&path, cause))?;
+            let Some(name) = item.file_name().to_str().map(str::to_owned) else {
+                continue;
+            };
+            if kind.is_dir() && name != ".git" {
+                open.push(format!("{dir}/{name}"));
+            } else if kind.is_file() {
+                found.push(format!("{dir}/{name}"));
+            }
+        }
+    }
+    Ok(found)
+}
+
 /// What [`stranded`] judges a file against: the placements, the audience of
 /// each file they name, and every declared subject's keys.
 struct Strays<'a> {
@@ -1738,7 +1844,13 @@ fn stale(
     };
 
     for dependency in &generator.dependencies {
-        let Some(input) = held.get(dependency) else {
+        // Through the same lookup the run stages with, so a granted entry and
+        // another person's `<owner>/<name>` public output are dated off their
+        // owner's stamps exactly as an own dependency is.
+        let Some(input) = placements
+            .dependency(user, dependency)
+            .map(|found| found.placement)
+        else {
             continue;
         };
         let Some(written) = stamps::read(workspace, input)? else {
@@ -2437,6 +2549,7 @@ mod tests {
         parsed(serde_json::json!({
             "encryptedRoot": encrypted, "readableRoot": readable,
             "extra": [], "managed": managed, "required": managed,
+            "publicRoot": "public/safix", "recordsRoot": "state/safix/definitions",
         }))
     }
 
@@ -2678,6 +2791,7 @@ mod tests {
         let governed: GovernedFiles = parsed(serde_json::json!({
             "encryptedRoot": "secrets/safix", "readableRoot": null,
             "extra": [extra], "managed": managed, "required": [ALICE_DOC, age],
+            "publicRoot": "public/safix", "recordsRoot": "state/safix/definitions",
         }));
         assert_eq!(
             stranded_in(

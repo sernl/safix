@@ -183,6 +183,13 @@
 
       shareViolations = record: violationsWith shareFleet shareCatalogue record;
 
+      intermediaryFleet = fleetOf {
+        alice = {
+          recipient = "age1fixtureaaa00000000000000000000000000000000000000000000000";
+          private.seed.intermediary = true;
+        };
+      };
+
       # A fleet whose alice has hand-declared the exact name a two-way mapping
       # of `tok` would reserve for its companion, used only by
       # `reservedCompanionNameMessages`.
@@ -256,6 +263,15 @@
           unknownNameMessages = violations fleet {
             clanFlake = ".";
             mappings.a = mapping "clan-to-safix" "alice" "absent" "ntfy";
+          };
+
+          intermediaryOfferedMessages = violations intermediaryFleet {
+            clanFlake = ".";
+            mappings = {
+              push = mapping "safix-to-clan" "alice" "seed" "a";
+              both = mapping "two-way" "alice" "seed" "b";
+              pull = mapping "clan-to-safix" "alice" "seed" "c";
+            };
           };
 
           twoProducersMessages = violations fleet {
@@ -450,6 +466,11 @@
             "flake.safix.bridge.mappings.a names the secret 'absent', which flake.safix.users.alice does not hold"
           ];
 
+          # A pull fills an intermediary and is not named here.
+          intermediaryOfferedMessages = [
+            "flake.safix.bridge.mappings.both is two-way of flake.safix.users.alice.seed, which is intermediary and is never delivered"
+            "flake.safix.bridge.mappings.push is safix-to-clan of flake.safix.users.alice.seed, which is intermediary and is never delivered"
+          ];
           twoProducersMessages = [
             "flake.safix.bridge.mappings.a imports into flake.safix.users.alice.minted, which a generator also produces — two producers for one value, and the winner is whichever ran last"
           ];

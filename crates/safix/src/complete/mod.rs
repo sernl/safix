@@ -501,10 +501,10 @@ mod tests {
     }
 
     #[test]
-    fn generate_offers_exactly_its_three_flags() {
+    fn generate_offers_exactly_its_four_flags() {
         assert_eq!(
             fixed(&["safix", "generate", "--"]),
-            vec!["--regenerate", "--yes", "--allow-disk-staging"]
+            vec!["--regenerate", "--yes", "--allow-disk-staging", "--tag"]
         );
     }
 
@@ -512,7 +512,7 @@ mod tests {
     fn a_flag_given_once_is_not_offered_again() {
         assert_eq!(
             fixed(&["safix", "generate", "--yes", "--"]),
-            vec!["--regenerate", "--allow-disk-staging"]
+            vec!["--regenerate", "--allow-disk-staging", "--tag"]
         );
     }
 

@@ -767,6 +767,7 @@ fn agenix_rekey_sources_land_for_the_holder_and_the_host() {
         "options.length = 48;",
         "options.charset = \"alphanumeric\";",
         "tags = [ \"wifi\" ];",
+        "intermediary = true;",
         "mode = \"0440\";",
         "group = \"wpa\";",
         "sharedWith.host1 = {",

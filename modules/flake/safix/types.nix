@@ -374,9 +374,9 @@ let
         default = [ ];
         example = [ "root-ca-key" ];
         description = ''
-          Other secrets of the same user whose plaintext this script reads, each
-          readable at `$in/<generator>/<name>`, where `<generator>` is the entry
-          the generator producing it is declared on. That keying is clan's, so a
+          Other secrets whose plaintext this script reads, each readable at
+          `$in/<generator>/<name>`, where `<generator>` is the entry the
+          generator producing it is declared on. That keying is clan's, so a
           fragment written against `$in/openssh-ca/id_ed25519` means the same
           thing here.
 
@@ -386,9 +386,21 @@ let
           that is the one place this contract is deliberately narrower than the
           one it copies.
 
-          The names are resolved against this user's own resolved set, and a
-          dependency naming a secret they do not hold is refused at evaluation. A
-          cycle is refused at evaluation too, with the cycle printed, because the
+          A bare name is resolved against this user's own resolved set, which
+          holds their own entries and every entry another person's `sharedWith`
+          grants them. Reading another person's secret is therefore an audience
+          decision that owner declares with a grant, never a consequence of the
+          dependency: without the grant the name is not in this user's set and is
+          refused at evaluation. The generator of a granted entry stays its
+          owner's, so this user's run reads it and never mints it.
+
+          `<owner>/<name>` names another person's public output, a file of one of
+          their generators declared `secret = false`. It needs no grant, because
+          it is in the repository in the clear, and it is readable at
+          `$in/<owner>/<generator>/<name>`. Naming another person's secret this
+          way is refused, naming the grant that would make it readable.
+
+          A cycle is refused at evaluation, with the cycle printed, because the
           only alternative is a command that walks an unrunnable graph and fails
           part-way through with values already committed. A generator depending
           on an output of its own run is the cycle of length one and is refused
@@ -396,19 +408,14 @@ let
 
           Declaring a dependency also enrols this generator in the rotation of
           what it reads. `safix generate --regenerate` of a named generator
-          re-runs everything downstream of it, transitively, in the same order;
-          it lists the set and confirms before anything runs, and `--yes` answers
-          that in advance. The alternative is a rotation that replaces an input
-          and leaves every value derived from the retired one standing, which
-          nothing afterwards can detect: a hash of a rotated password is
-          indistinguishable from a hash of the current one.
-
-          A dependency on another person's secret cannot be written: a name
-          containing `/` is refused, and `/` is the only way to spell one, because
-          the resolver forbids it inside a secret's own name. The refusal is
-          structural rather than a policy this could relax — custody is
-          independent, so the machine running the generator holds no identity that
-          opens the other person's file and there is no plaintext for it to read.
+          re-runs everything of the same person downstream of it, transitively,
+          in the same order; it lists the set and confirms before anything runs,
+          and `--yes` answers that in advance. A dependent of another person is
+          listed and not run, because their run needs their identity, and
+          `safix check` reports it as stale until it is regenerated. The
+          alternative is a rotation that replaces an input and leaves every
+          value derived from the retired one standing unremarked: a hash of a
+          rotated password is indistinguishable from a hash of the current one.
         '';
       };
       files = lib.mkOption {
@@ -433,6 +440,21 @@ let
           file, a key inside it, an audience — is the whole of how custody is
           expressed here, and a public value has none of the three. A generator
           that mints a public value declares it here.
+        '';
+      };
+
+      tags = lib.mkOption {
+        type = lib.types.listOf lib.types.str;
+        default = [ ];
+        example = [ "wireguard" ];
+        description = ''
+          Labels that select this generator for `safix generate --tag <tag>`,
+          which runs every generator of the person carrying any tag named.
+
+          A tag is a selection, not part of what the generator mints, so
+          adding or removing one is not a change to the definition and
+          `safix check` reports nothing for it. Each tag is
+          `[a-z0-9][a-z0-9_-]*`; anything else is refused at evaluation.
         '';
       };
 
@@ -644,6 +666,22 @@ let
           interval. An entry with a policy and no timestamp record is due at
           once: a deadline that had not started yet would let a policy applied
           to an old value extend that value's life by a whole interval.
+        '';
+      };
+      intermediary = lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        description = ''
+          Whether this value exists only as an input to other generators and
+          is never delivered.
+
+          An intermediary is minted, encrypted to its audience and read by
+          `safix generate` for the generators that depend on it, and `safix get`
+          reads it like any other entry. No profile installs it, `safix run`
+          sets no variable for it, though a `composed` value may still be built
+          from it, and a grant reaching a machine or a service is refused at
+          evaluation, because a machine in the audience could decrypt it with
+          its host key and installing nothing does not take that away.
         '';
       };
       sopsFile = lib.mkOption {

@@ -17,7 +17,8 @@
 #
 # Selection is by what an entry has: the person holding it (a user, or the
 # people of a declared group), its name, matched by glob, and the delivery
-# scopes listing it. Entries carry no tags, so there is no tag selection.
+# scopes listing it. Entries carry no tags, so there is no tag selection. An
+# `intermediary` entry is never selected, since it is delivered to nothing.
 #
 # `contract` below is `flake.safix.lib.contract`, read only for a mirror that
 # names scopes.
@@ -237,9 +238,9 @@ let
         lib.concatMap (
           user:
           map (name: { inherit user name; }) (
-            lib.filter (name: matches m.names name && inScopes user name) (
-              lib.attrNames (placements.${user} or { })
-            )
+            lib.filter (
+              name: matches m.names name && inScopes user name && !placements.${user}.${name}.intermediary
+            ) (lib.attrNames (placements.${user} or { }))
           )
         ) (peopleOf registry m);
     in
