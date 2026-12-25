@@ -43,12 +43,12 @@ The release publishes no software bill of materials.
 Download the archive for your platform and `SHA256SUMS` from the same release:
 
 ```console
-$ version=0.6.1 target=x86_64-unknown-linux-musl
+$ version=0.6.2 target=x86_64-unknown-linux-musl
 $ base=https://github.com/sernl/safix/releases/download/v$version
 $ curl -fLO "$base/safix-$version-$target.tar.gz"
 $ curl -fLO "$base/SHA256SUMS"
 $ grep " safix-$version-$target.tar.gz\$" SHA256SUMS | sha256sum --check -
-safix-0.6.1-x86_64-unknown-linux-musl.tar.gz: OK
+safix-0.6.2-x86_64-unknown-linux-musl.tar.gz: OK
 ```
 
 On macOS, `shasum -a 256 --check -` takes the place of `sha256sum --check -`.
@@ -127,7 +127,7 @@ On macOS the two builds therefore also show that two macOS versions' host tools 
 $ tar -xzf "safix-$version-$target.tar.gz"
 $ install -m 755 "safix-$version-$target/safix" ~/.local/bin/safix
 $ safix --version
-safix 0.6.1
+safix 0.6.2
 ```
 
 Any directory on your `PATH` works in place of `~/.local/bin`.

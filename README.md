@@ -9,7 +9,7 @@ It installs the values on NixOS, nix-darwin and home-manager, or hands them to a
 With Nix, the flake's `safix` package is the command, with the sops and age it is tested against:
 
 ```console
-$ nix profile install github:sernl/safix/v0.6.1#safix
+$ nix profile install github:sernl/safix/v0.6.2#safix
 ```
 
 ### Installing without Nix
@@ -18,7 +18,7 @@ Each release attaches the command for Linux on x86_64 and ARM64, as static execu
 [Verifying a release download](docs/guides/verifying-a-release.md) lists the files a release attaches and how to check them before you run anything.
 
 ```console
-$ version=0.6.1 target=x86_64-unknown-linux-musl
+$ version=0.6.2 target=x86_64-unknown-linux-musl
 $ base=https://github.com/sernl/safix/releases/download/v$version
 $ curl -fLO "$base/safix-$version-$target.tar.gz"
 $ curl -fLO "$base/SHA256SUMS"
@@ -31,7 +31,7 @@ The other targets are `aarch64-unknown-linux-musl` and `aarch64-apple-darwin`.
 Elsewhere, cargo builds it with Rust 1.99 or later:
 
 ```console
-$ cargo install --locked --git https://github.com/sernl/safix --tag v0.6.1 --bin safix safix
+$ cargo install --locked --git https://github.com/sernl/safix --tag v0.6.2 --bin safix safix
 ```
 
 Installed this way, safix runs `sops`, `age`, `age-keygen` and `git` from your `PATH`.

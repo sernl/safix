@@ -1037,17 +1037,22 @@ fn an_unbound_key_leaves_the_query_unchanged() {
         "the query was not `mail` by the time enter arrived\n{}",
         picked.drawn
     );
-    // No frame drew a query at all, because an unbound sequence puts no byte
-    // in it and `mail\r` chose in the same read it arrived in. The frame count
-    // is asserted beside it, so a run that drew nothing cannot satisfy that
-    // trivially.
+    // An unbound sequence puts no byte in the query, so every query a frame
+    // drew is a prefix of `mail`. Which prefixes are drawn depends on where
+    // the picker's reads split the typed bytes, so none is required. The frame
+    // count is asserted beside it, so a run that drew nothing cannot satisfy
+    // that trivially.
     assert!(
         !frames(&picked.drawn).is_empty(),
         "the picker drew nothing at all\n{}",
         picked.drawn
     );
+    let foreign: Vec<String> = queries(&picked.drawn)
+        .into_iter()
+        .filter(|query| !"mail".starts_with(query.as_str()))
+        .collect();
     assert_eq!(
-        queries(&picked.drawn),
+        foreign,
         Vec::<String>::new(),
         "a key this picker does not bind reached the query"
     );
