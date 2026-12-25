@@ -796,6 +796,12 @@ An empty `custody` that an escrow declaration, a grant or an owned machine or se
 
 The people who scaffold for this organization, which places no key in any audience and adds no recipient to any file.
 
+## Naming a mapping
+
+A mapping's name is the identifier `safix sync` and `safix audit` narrow a run by, and belongs to neither side.
+It may not be a word those subcommands read as a target, so evaluation refuses these on every target: `clan`, `keepassxc`, `pass`, `bitwarden`, `1password`, `all`, `secret-service`, `lastpass`, `protonpass`, `dashlane`, `bws`, `passbolt`, `keeper`, `sops-file`, `age-dotenv`, `gopass`, `passage`, `ejson`, `kubernetes`, `macos-keychain`, `setec`, `openbao`, `hashicorp-vault`, `aws-secrets-manager`, `aws-parameter-store`, `google-secret-manager`, `azure-key-vault`, `scaleway-secret-manager`, `doppler`, `infisical`, `fly` and `cloudflare`.
+`all` names no target: it is reserved so that a mapping of that name is not mistaken for every mapping.
+
 ## The safix side of a mapping
 
 Every sync target's mapping carries the same two-field `safix` side, so it is documented once here.
@@ -821,7 +827,8 @@ The secret that person holds, as they hold it.
 
 ## What a mapped entry carries beside its value
 
-The field submodule is shared by every target that has one: it is the value of `kdbx.fields`, `pass.fields`, `bitwarden.fields` and `onepassword.fields`.
+The field submodule is shared by every store target: it is the value of `kdbx.fields` on KeePassXC and of `<target>.fields` on every other.
+A clan mapping has none.
 Each scalar takes a literal string or `{ entry = "<name>"; }`, which sources the field from another entry of the mapping's own person, decrypted when the mapping is converged and never at evaluation.
 A target that cannot carry a field refuses the declaration at evaluation rather than writing less than it says.
 
@@ -1099,11 +1106,12 @@ The item's title inside that vault.
 
 What the item carries beside its value; every field is carried, and a declared url becomes the item's own autofill website.
 
-## LastPass, Proton Pass, Dashlane, Bitwarden Secrets Manager, Passbolt and Keeper
+## The other store targets
 
-These six share one shape, `flake.safix.<target>.mappings.<name>`, whose `safix` and `mode` are those of every mapping above.
+Each target below is declared under `flake.safix.<target>`, and all of them share the shape in this section; the sections after it list what each adds.
+`<target>` stands for the option in the first column and `<word>` for the word beside it, which `safix sync` and `safix audit` name the target by.
 
-#### `flake.safix.lastpass.mappings`, `.protonpass.mappings`, `.dashlane.mappings`, `.bws.mappings`, `.passbolt.mappings`, `.keeper.mappings`
+#### `flake.safix.<target>.mappings`
 
 *Type:* attribute set of mappings. *Default:* `{ }`.
 
@@ -1111,32 +1119,631 @@ Every standing relationship between a safix entry and an address in that store, 
 
 #### `flake.safix.<target>.mappings.<name>.mode`
 
-*Type:* one of `"safix-to-<target>"`, `"<target>-to-safix"`, `"two-way"`, `"backup"`. *No default.*
+*Type:* one of `"safix-to-<word>"`, `"<word>-to-safix"`, `"two-way"`, `"backup"`. *No default.*
 
 Which way this mapping converges.
-A mode the store's own command cannot serve without exposing a value is refused at evaluation: `two-way` for `protonpass`, and every mode but `<target>-to-safix` for `dashlane`, `bws`, `passbolt` and `keeper`.
+The option's type admits all four on every target, and a mode the table leaves out is refused at evaluation with the reason.
+
+#### `flake.safix.<target>.mappings.<name>.safix`
+
+*Type:* a submodule. *No default.*
+
+The safix half: [the two fields](#the-safix-side-of-a-mapping) every mapping has.
 
 #### `flake.safix.<target>.mappings.<name>.<target>`
 
 *Type:* a submodule. *No default.*
 
-The store half, which evaluation verifies the shape of and nothing else:
-
-| Option | Type | What it names |
-| --- | --- | --- |
-| `lastpass.name` | string | The account's full name, `<folder>/<name>` |
-| `protonpass.vault`, `protonpass.title` | string | The vault, by name, and the item's title in it |
-| `dashlane.title` | string | The credential's exact title |
-| `bws.project`, `bws.key` | string | The project's UUID and the secret's key in it |
-| `passbolt.id` | string | The resource's UUID |
-| `keeper.uid` | string | The record's UID, 22 characters |
+The store half: the options that name one address in the store, listed in the target's own section, and `fields`.
+Evaluation judges its shape and never whether the store holds anything there.
 
 #### `flake.safix.<target>.mappings.<name>.<target>.fields`
 
-*Type:* the field submodule. *Default:* `{ }`.
+*Type:* [the field submodule](#what-a-mapped-entry-carries-beside-its-value). *Default:* `{ }`.
 
-What the item carries beside its value.
-`tags` is refused for all six, `notes` for `protonpass`, and `username` and `url` for `bws`; a target that is only read has its fields compared and never written.
+What the item carries beside its value; declaring a field the table does not list is refused at evaluation.
+A target whose one mode reads the store has its fields compared and never written.
+
+| `<target>` | `<word>` | Modes accepted | Fields carried | Reserved for a two-way mapping's memory |
+| --- | --- | --- | --- | --- |
+| `secretService` | `secret-service` | all four | none | the attribute `safix-sync-state` |
+| `lastpass` | `lastpass` | all four | `username`, `url`, `notes` | a `name` ending in `.safix-sync-state` |
+| `protonpass` | `protonpass` | all but `two-way` | `username`, `url` | nothing |
+| `dashlane` | `dashlane` | `dashlane-to-safix` | `username`, `url`, `notes` | nothing |
+| `bws` | `bws` | `bws-to-safix` | `notes` | nothing |
+| `passbolt` | `passbolt` | `passbolt-to-safix` | `username`, `url`, `notes` | nothing |
+| `keeper` | `keeper` | `keeper-to-safix` | `username`, `url`, `notes` | nothing |
+| `sopsFile` | `sops-file` | all four | none | a `key` that begins with the part `safix-sync-state`, or whose last part begins with `SAFIX_SYNC_STATE_` or ends in `.safix-sync-state` |
+| `ageDotenv` | `age-dotenv` | all four; the three that write need [`allRecipientsAfterWrite`](#flakesafixagedotenvfilesnameallrecipientsafterwrite) | none | nothing |
+| `gopass` | `gopass` | all four | all four | a `path` ending in `.safix-sync-state` |
+| `passage` | `passage` | all four | all four | a `path` ending in `.safix-sync-state` |
+| `ejson` | `ejson` | `ejson-to-safix` | none | nothing |
+| `kubernetes` | `kubernetes` | all four | none | a `secret` ending in `.safix-sync-state` |
+| `macosKeychain` | `macos-keychain` | all four | none | a `service` ending in `.safix-sync-state` |
+| `setec` | `setec` | all four | none | a `name` ending in `.safix-sync-state` |
+| `openbao` | `openbao` | all four | none | a `name` ending in `.safix-sync-state` |
+| `hashicorpVault` | `hashicorp-vault` | all four | none | a `name` ending in `.safix-sync-state` |
+| `awsSecretsManager` | `aws-secrets-manager` | all four | none | a `name` ending in `.safix-sync-state` |
+| `awsParameterStore` | `aws-parameter-store` | all four | none | a `name` ending in `.safix-sync-state` |
+| `googleSecretManager` | `google-secret-manager` | all four | none | a `name` ending in `-safix-sync-state` |
+| `azureKeyVault` | `azure-key-vault` | all four | none | a `name` ending in `-safix-sync-state`, in any case |
+| `scalewaySecretManager` | `scaleway-secret-manager` | all four | none | a `name` ending in `-safix-sync-state` |
+| `doppler` | `doppler` | all four | none | a `name` ending in `_SAFIX_SYNC_STATE` |
+| `infisical` | `infisical` | all four | none | a `name` ending in `_SAFIX_SYNC_STATE` |
+| `fly` | `fly` | `backup` | none | nothing |
+| `cloudflare` | `cloudflare` | `backup` | none | nothing |
+
+What each command does with a mapping is in [Commands: password managers and the clan bridge](cli/password-managers.md), and a worked declaration of each target is in the guide its section names.
+
+## The Secret Service
+
+The guide is [Syncing with the desktop keyring](../guides/secret-service.md).
+
+#### `flake.safix.secretService.mappings.<name>.secretService.attributes`
+
+*Type:* attribute set of strings. *No default.*
+
+The attributes naming one item, as `secret-tool store` takes them; an empty set is refused.
+The Secret Service matches every item whose attributes include these, and any program on the session bus reads them without unlocking, so they are names and never secrets.
+
+#### `flake.safix.secretService.mappings.<name>.secretService.label`
+
+*Type:* null or string. *Default:* `null`.
+
+The label an item written by safix carries, as the keyring's own window shows it, or `null` for the address.
+
+## LastPass
+
+The guide is [Syncing with LastPass](../guides/lastpass.md).
+
+#### `flake.safix.lastpass.mappings.<name>.lastpass.name`
+
+*Type:* string. *No default.*
+
+The account's full name, `<folder>/<name>`, or a bare name for an account outside every folder.
+An empty name, one ending with `/` and one made of digits alone, which `lpass` reads as an account id, are refused.
+
+## Proton Pass
+
+The guide is [Syncing with Proton Pass](../guides/proton-pass.md).
+
+#### `flake.safix.protonpass.mappings.<name>.protonpass.vault`
+
+*Type:* string. *No default.*
+
+The name of the vault holding the item; an empty name, or one containing `/`, is refused.
+
+#### `flake.safix.protonpass.mappings.<name>.protonpass.title`
+
+*Type:* string. *No default.*
+
+The item's title, which may not be empty.
+
+## Dashlane
+
+The guide is [Reading from Dashlane](../guides/dashlane.md).
+
+#### `flake.safix.dashlane.mappings.<name>.dashlane.title`
+
+*Type:* string. *No default.*
+
+The credential's title, matched exactly; it may not be empty.
+
+## Bitwarden Secrets Manager
+
+The guide is [Reading from Bitwarden Secrets Manager](../guides/bitwarden-secrets-manager.md).
+
+#### `flake.safix.bws.mappings.<name>.bws.project`
+
+*Type:* string. *No default.*
+
+The UUID of the project holding the secret, as `bws project list` prints it; anything else is refused.
+
+#### `flake.safix.bws.mappings.<name>.bws.key`
+
+*Type:* string. *No default.*
+
+The secret's key, matched exactly; it may not be empty.
+
+## Passbolt
+
+The guide is [Reading from Passbolt](../guides/passbolt.md).
+
+#### `flake.safix.passbolt.mappings.<name>.passbolt.id`
+
+*Type:* string. *No default.*
+
+The resource's UUID, the one thing the client reads a resource by; anything else is refused.
+
+## Keeper
+
+The guide is [Reading from Keeper](../guides/keeper.md).
+
+#### `flake.safix.keeper.mappings.<name>.keeper.uid`
+
+*Type:* string. *No default.*
+
+The record's UID: 22 letters, digits, `-` and `_`; anything else, a title included, is refused.
+
+## SOPS files safix does not govern
+
+The guide is [Syncing with a SOPS file safix does not govern](../guides/sops-files.md).
+
+#### `flake.safix.sopsFile.mappings.<name>.sopsFile.file`
+
+*Type:* string. *No default.*
+
+The SOPS file: an absolute path, a path under `~/`, or one relative to the repository root, and a string rather than a nix path, which would name a copy in the store.
+A file in the nix store, and one under safix's own [storage roots](#storage-roots), are refused.
+
+#### `flake.safix.sopsFile.mappings.<name>.sopsFile.key`
+
+*Type:* string. *No default.*
+
+The path to one value inside the file, its parts separated by `/` and a list item named by its number.
+An empty part is refused, and so is a path beginning with `sops`, which is the file's own metadata.
+
+#### `flake.safix.sopsFile.mappings.<name>.sopsFile.format`
+
+*Type:* null or one of `"yaml"`, `"json"`, `"dotenv"`, `"ini"`. *Default:* `null`.
+
+The file's SOPS format, or `null` to read it off the file's extension.
+
+## Age-encrypted dotenv files
+
+The guide is [Syncing with an age-encrypted dotenv file](../guides/age-dotenv.md).
+
+#### `flake.safix.ageDotenv.files`
+
+*Type:* attribute set of files. *Default:* `{ }`.
+
+Each encrypted dotenv file mappings name, by a name of your own; two names for one path are refused.
+
+#### `flake.safix.ageDotenv.files.<name>.path`
+
+*Type:* string. *No default.*
+
+The encrypted file: an absolute path, a path under `~/`, or one relative to the repository root, and a string rather than a nix path.
+
+#### `flake.safix.ageDotenv.files.<name>.allRecipientsAfterWrite`
+
+*Type:* list of strings. *Default:* `[ ]`.
+
+Every recipient the file has after safix writes it, as age recipients and SSH public keys, your own among them.
+The list is complete and not an addition: a write encrypts the whole file again to exactly these, and anyone who could open it before and is not listed loses access.
+Empty means the file is only read, and a mapping that writes it is refused; a list mixing post-quantum (`age1pq1`, `age1tagpq1`) and classic recipients is refused as well, because age encrypts no file to both.
+
+#### `flake.safix.ageDotenv.mappings.<name>.ageDotenv.file`
+
+*Type:* string. *No default.*
+
+The file, by the name `flake.safix.ageDotenv.files` declares it under.
+
+#### `flake.safix.ageDotenv.mappings.<name>.ageDotenv.key`
+
+*Type:* string. *No default.*
+
+The key the file assigns the value to, which matches `[A-Za-z_][A-Za-z0-9_]*`.
+
+## gopass and passage
+
+The guide is [Syncing with gopass and passage](../guides/gopass-and-passage.md).
+gopass has no setting of its own: which stores there are and where they are mounted is its own configuration.
+
+#### `flake.safix.passage.store`
+
+*Type:* string. *Default:* `"~/.passage/store"`.
+
+The passage store's directory, an absolute path or one under `~/`, which safix names to `passage` as `PASSAGE_DIR` whatever the environment holds.
+
+#### `flake.safix.gopass.mappings.<name>.gopass.path`, `flake.safix.passage.mappings.<name>.passage.path`
+
+*Type:* string. *No default.*
+
+The entry's path, as `gopass show` or `passage show` takes it; a gopass path may begin with a mounted store's name.
+An empty path, one beginning with `-` or `/` or ending with `/`, and one with an empty part, `.` or `..` in it are refused.
+
+## EJSON files
+
+The guide is [Reading an EJSON file](../guides/ejson.md).
+
+#### `flake.safix.ejson.keydir`
+
+*Type:* null or string. *Default:* `null`.
+
+The directory `ejson` finds private keys in: an absolute path, a path under `~/`, or one relative to the repository root.
+`null` leaves it to `ejson`, which reads `EJSON_KEYDIR` and then `/opt/ejson/keys`.
+
+#### `flake.safix.ejson.mappings.<name>.ejson.file`
+
+*Type:* string. *No default.*
+
+The EJSON file, spelled as `keydir` is, and a string rather than a nix path.
+
+#### `flake.safix.ejson.mappings.<name>.ejson.key`
+
+*Type:* string. *No default.*
+
+The path to one value inside the file, its parts separated by `/` and a list item named by its number.
+A path with an empty part is refused, and so is one whose last part begins with `_`, which `ejson` leaves readable.
+
+## Kubernetes Secrets
+
+The guide is [Syncing with a Kubernetes Secret](../guides/kubernetes.md).
+
+#### `flake.safix.kubernetes.context`
+
+*Type:* null or string. *Default:* `null`.
+
+The kubeconfig context every mapping reaches.
+It is required once a mapping is declared, because `kubectl`'s current context changes with whatever was last run.
+
+#### `flake.safix.kubernetes.mappings.<name>.kubernetes.namespace`
+
+*Type:* string. *No default.*
+
+The namespace the Secret is in, which has to exist already.
+
+#### `flake.safix.kubernetes.mappings.<name>.kubernetes.secret`
+
+*Type:* string. *No default.*
+
+The Secret's name; one that is not there is created with the type `Opaque`.
+A name or namespace Kubernetes would not accept is refused.
+
+#### `flake.safix.kubernetes.mappings.<name>.kubernetes.key`
+
+*Type:* string. *No default.*
+
+The key inside the Secret that holds the value: letters, digits, `-`, `_` and `.`, and neither `.` alone nor beginning with `..`.
+
+## The macOS keychain
+
+The guide is [Syncing with the macOS keychain](../guides/macos-keychain.md).
+
+#### `flake.safix.macosKeychain.keychain`
+
+*Type:* string. *Default:* `"~/Library/Keychains/login.keychain-db"`.
+
+The one keychain file every mapping reaches, an absolute path or one under `~/`, rather than the search list `security` would otherwise answer from.
+
+#### `flake.safix.macosKeychain.mappings.<name>.macosKeychain.service`
+
+*Type:* string. *No default.*
+
+The item's service, which Keychain Access calls Where.
+An empty string or a line break is refused in it, in `account` and in `label`.
+
+#### `flake.safix.macosKeychain.mappings.<name>.macosKeychain.account`
+
+*Type:* string. *No default.*
+
+The item's account.
+
+#### `flake.safix.macosKeychain.mappings.<name>.macosKeychain.label`
+
+*Type:* null or string. *Default:* `null`.
+
+The item's label, which Keychain Access calls Name, or `null` for the service.
+An item already there under another label has to be declared with it, because `security` finds the item to update by its label too.
+
+## setec
+
+The guide is [Syncing with setec](../guides/setec.md).
+
+#### `flake.safix.setec.server`
+
+*Type:* null or string. *Default:* `null`.
+
+The server's URL, required once a mapping is declared and refused unless it begins with `https://`; `SETEC_SERVER` is not read.
+
+#### `flake.safix.setec.mappings.<name>.setec.name`
+
+*Type:* string. *No default.*
+
+The secret's name on the server, which may be neither empty nor begin with `-`.
+
+## OpenBao and HashiCorp Vault
+
+The guide is [Syncing to secret servers and cloud secret stores](../guides/secret-servers.md).
+The two targets take the same options.
+
+#### `flake.safix.openbao.address`, `flake.safix.hashicorpVault.address`
+
+*Type:* null or string. *Default:* `null`.
+
+The server's address, passed to `bao` or `vault` as `-address`; `null` leaves it to the client's own environment and configuration.
+
+#### `flake.safix.openbao.namespace`, `flake.safix.hashicorpVault.namespace`
+
+*Type:* null or string. *Default:* `null`.
+
+The namespace on the server, passed as `-namespace`, or `null` for none.
+
+#### `flake.safix.openbao.mount`, `flake.safix.hashicorpVault.mount`
+
+*Type:* string. *Default:* `"secret"`.
+
+The KV version 2 engine's mount point.
+
+#### `flake.safix.openbao.prefix`, `flake.safix.hashicorpVault.prefix`
+
+*Type:* null or string. *Default:* `null`.
+
+The path under which a report lists secrets no mapping declares, or `null` to list nothing.
+
+#### `flake.safix.openbao.mappings.<name>.openbao.name`, `flake.safix.hashicorpVault.mappings.<name>.hashicorpVault.name`
+
+*Type:* string. *No default.*
+
+The secret's path inside the mount.
+An empty path, one beginning with `-` or `/` or ending with `/`, and one holding `//` or `#` are refused.
+
+#### `flake.safix.openbao.mappings.<name>.openbao.key`, `flake.safix.hashicorpVault.mappings.<name>.hashicorpVault.key`
+
+*Type:* string. *Default:* `"value"`.
+
+The key inside the secret that holds the value; a write changes this key and keeps the others.
+An empty key, one beginning with `-`, and one holding `#` or `=` are refused.
+
+## AWS Secrets Manager and Parameter Store
+
+The guide is [Syncing to secret servers and cloud secret stores](../guides/secret-servers.md#aws-secrets-manager-and-parameter-store).
+The two targets take the same options and refuse different names.
+
+#### `flake.safix.awsSecretsManager.region`, `flake.safix.awsParameterStore.region`
+
+*Type:* null or string. *Default:* `null`.
+
+The region, passed as `--region`, or `null` for the CLI's own configuration.
+
+#### `flake.safix.awsSecretsManager.profile`, `flake.safix.awsParameterStore.profile`
+
+*Type:* null or string. *Default:* `null`.
+
+The CLI profile, passed as `--profile`, or `null` for the CLI's own credential chain.
+
+#### `flake.safix.awsSecretsManager.endpoint`, `flake.safix.awsParameterStore.endpoint`
+
+*Type:* null or string. *Default:* `null`.
+
+An endpoint replacing the service's own, passed as `--endpoint-url`, such as a local emulator; `null` for the service itself.
+
+#### `flake.safix.awsSecretsManager.prefix`, `flake.safix.awsParameterStore.prefix`
+
+*Type:* null or string. *Default:* `null`.
+
+The name prefix under which a report lists secrets no mapping declares, or `null` to list nothing.
+
+#### `flake.safix.awsSecretsManager.mappings.<name>.awsSecretsManager.name`
+
+*Type:* string. *No default.*
+
+The secret's name: 1 to 512 letters, digits and `/_+=.@-`.
+A name beginning with `-`, an ARN, and a name ending in a hyphen and six letters or digits, which the service reads as the random suffix of an ARN, are refused.
+
+#### `flake.safix.awsParameterStore.mappings.<name>.awsParameterStore.name`
+
+*Type:* string. *No default.*
+
+The parameter's name: 1 to 1011 letters, digits and `/_.-`, beginning with `/` where it holds one.
+A name beginning with `-`, or with `aws` or `ssm` in any case after an optional `/`, is refused.
+
+## Google Secret Manager
+
+The guide is [Syncing to Google, Azure and Scaleway secret stores](../guides/cloud-secret-stores.md#google-secret-manager).
+
+#### `flake.safix.googleSecretManager.project`
+
+*Type:* null or string. *Default:* `null`.
+
+The project's ID, passed as `--project`; required once a mapping is declared.
+
+#### `flake.safix.googleSecretManager.location`
+
+*Type:* null or string. *Default:* `null`.
+
+The location of the project's regional secrets, passed as `--location`, or `null` for its global secrets, which are separate from them.
+
+#### `flake.safix.googleSecretManager.account`
+
+*Type:* null or string. *Default:* `null`.
+
+The credentialed account to act as, passed as `--account`, or `null` for the CLI's active account.
+
+#### `flake.safix.googleSecretManager.prefix`
+
+*Type:* null or string. *Default:* `null`.
+
+The name prefix under which a report lists secrets no mapping declares, or `null` to list nothing.
+
+#### `flake.safix.googleSecretManager.mappings.<name>.googleSecretManager.name`
+
+*Type:* string. *No default.*
+
+The secret's name in the project: up to 238 letters, digits, underscores and hyphens, not beginning with a hyphen.
+
+## Azure Key Vault
+
+The guide is [Syncing to Google, Azure and Scaleway secret stores](../guides/cloud-secret-stores.md#azure-key-vault).
+
+#### `flake.safix.azureKeyVault.vault`
+
+*Type:* null or string. *Default:* `null`.
+
+The vault's name, passed as `--vault-name`; required once a mapping is declared.
+
+#### `flake.safix.azureKeyVault.subscription`
+
+*Type:* null or string. *Default:* `null`.
+
+The subscription, by name or ID, passed as `--subscription`, or `null` for the CLI's active one.
+
+#### `flake.safix.azureKeyVault.prefix`
+
+*Type:* null or string. *Default:* `null`.
+
+The name prefix under which a report lists secrets no mapping declares, its case ignored, or `null` to list nothing.
+
+#### `flake.safix.azureKeyVault.mappings.<name>.azureKeyVault.name`
+
+*Type:* string. *No default.*
+
+The secret's name in the vault: up to 110 letters, digits and hyphens, not beginning with a hyphen.
+Key Vault ignores its case, so two mappings whose names differ only in case are refused as one address.
+
+## Scaleway Secret Manager
+
+The guide is [Syncing to Google, Azure and Scaleway secret stores](../guides/cloud-secret-stores.md#scaleway-secret-manager).
+
+#### `flake.safix.scalewaySecretManager.project`
+
+*Type:* null or string. *Default:* `null`.
+
+The project's ID, passed as `project-id`; required once a mapping is declared.
+
+#### `flake.safix.scalewaySecretManager.region`
+
+*Type:* null or string. *Default:* `null`.
+
+The region, passed as `region`; required once a mapping is declared.
+
+#### `flake.safix.scalewaySecretManager.profile`
+
+*Type:* null or string. *Default:* `null`.
+
+The CLI profile, passed as `--profile`, or `null` for the CLI's active one.
+
+#### `flake.safix.scalewaySecretManager.prefix`
+
+*Type:* null or string. *Default:* `null`.
+
+The beginning of a path under which a report lists secrets no mapping declares, or `null` to list nothing.
+
+#### `flake.safix.scalewaySecretManager.mappings.<name>.scalewaySecretManager.name`
+
+*Type:* string. *No default.*
+
+The secret's name: 1 to 238 letters, digits, dots, underscores and hyphens.
+
+#### `flake.safix.scalewaySecretManager.mappings.<name>.scalewaySecretManager.path`
+
+*Type:* string. *Default:* `"/"`.
+
+The path the secret is under: `/`, or segments of letters, digits, dots, underscores and hyphens that each follow a `/`.
+
+## Doppler
+
+The guide is [Syncing to Doppler and Infisical](../guides/doppler-and-infisical.md#doppler).
+
+#### `flake.safix.doppler.project`
+
+*Type:* null or string. *Default:* `null`.
+
+The project's identifier, passed as `--project`; required once a mapping is declared.
+
+#### `flake.safix.doppler.config`
+
+*Type:* null or string. *Default:* `null`.
+
+The config in that project, passed as `--config`; required once a mapping is declared.
+
+#### `flake.safix.doppler.prefix`
+
+*Type:* null or string. *Default:* `null`.
+
+The name prefix under which a report lists secrets no mapping declares, the empty string for every one, or `null` to list nothing.
+
+#### `flake.safix.doppler.mappings.<name>.doppler.name`
+
+*Type:* string. *No default.*
+
+The secret's name in the config: up to 183 letters, digits and `_/:.-`, not beginning with `-`.
+`DOPPLER_PROJECT`, `DOPPLER_ENVIRONMENT`, `DOPPLER_CONFIG`, `DOPPLER_CLI` and names beginning with `DOPPLER_CLI_`, which Doppler reserves, are refused in any case.
+
+## Infisical
+
+The guide is [Syncing to Doppler and Infisical](../guides/doppler-and-infisical.md#infisical).
+
+#### `flake.safix.infisical.address`
+
+*Type:* string. *Default:* `"https://app.infisical.com"`.
+
+The instance, an `http://` or `https://` URL, passed as `--domain` on every invocation.
+
+#### `flake.safix.infisical.project`
+
+*Type:* null or string. *Default:* `null`.
+
+The project's id, passed as `--projectId`; required once a mapping is declared.
+
+#### `flake.safix.infisical.environment`
+
+*Type:* null or string. *Default:* `null`.
+
+The environment's slug, passed as `--env`; required once a mapping is declared.
+
+#### `flake.safix.infisical.path`
+
+*Type:* string. *Default:* `"/"`.
+
+The folder the secrets are in, passed as `--path`: `/`, or segments of letters, digits, underscores and hyphens that each follow a `/`.
+
+#### `flake.safix.infisical.prefix`
+
+*Type:* null or string. *Default:* `null`.
+
+The name prefix under which a report lists secrets no mapping declares, the empty string for every one, or `null` to list nothing.
+
+#### `flake.safix.infisical.mappings.<name>.infisical.name`
+
+*Type:* string. *No default.*
+
+The secret's name in the folder: up to 483 letters, digits and `_.-`, beginning with a letter or `_`.
+
+## Fly.io app secrets
+
+The guide is [Copying a value into Fly.io app secrets](../guides/fly-secrets.md).
+
+#### `flake.safix.fly.mappings.<name>.fly.app`
+
+*Type:* string. *No default.*
+
+The Fly app the secret belongs to: lowercase letters, digits and hyphens, not beginning with a hyphen.
+
+#### `flake.safix.fly.mappings.<name>.fly.name`
+
+*Type:* string. *No default.*
+
+The secret's name, which is the environment variable the app reads: letters, digits and underscores.
+
+## Cloudflare Secrets Store
+
+The guide is [Copying a value into Cloudflare Secrets Store](../guides/cloudflare-secrets-store.md).
+
+#### `flake.safix.cloudflare.mappings.<name>.cloudflare.account`
+
+*Type:* string. *No default.*
+
+The id of the Cloudflare account holding the store, 32 lowercase hexadecimal digits.
+
+#### `flake.safix.cloudflare.mappings.<name>.cloudflare.store`
+
+*Type:* string. *No default.*
+
+The store's id, 32 lowercase hexadecimal digits, as `wrangler secrets-store store list --remote` prints it.
+
+#### `flake.safix.cloudflare.mappings.<name>.cloudflare.name`
+
+*Type:* string. *No default.*
+
+The secret's name in the store, which a binding names it by: letters, digits, hyphens and underscores.
+
+#### `flake.safix.cloudflare.mappings.<name>.cloudflare.scopes`
+
+*Type:* list of `"workers"`, `"ai_gateway"`, `"dex"`, `"access"`, `"containers"`, `"websearch"` or `"agents"`. *Default:* `[ "workers" ]`.
+
+The Cloudflare services that may use the secret, set when safix creates it and never changed or compared afterwards; an empty list lets none.
 
 ## Mirrors
 
@@ -1175,8 +1782,24 @@ An [`intermediary`](#flakesafixcataloguenameintermediary) entry is never mirrore
 The delivery scopes the mirror is narrowed to, from [`flake.safix.delivery.scopes`](#flakesafixdeliveryscopes) or a declaration file's `[scopes]`; `null` narrows nothing.
 An entry is mirrored when one of the scopes lists it, a covered user holds a stored placement of it, and its name matches `names`; an entry that only someone else holds, or that is composed or extracted from another, gets no mapping.
 
-#### `flake.safix.mirrors.<name>.keepassxc`, `.pass`, `.bitwarden`, `.onepassword`
+#### `flake.safix.mirrors.<name>.<target>`
 
 *Type:* null or a leg. *Default:* `null`.
 
-A leg names a `mode` the target accepts and the far side in the target's own shape (`kdbx`, `pass`, `bitwarden` or `onepassword`), with `{user}` and `{name}` replaced in every string by the entry's user and name.
+One leg per store the mirror writes mappings for, under the option that target is declared by: `keepassxc`, `pass`, `bitwarden`, `onepassword`, and every `<target>` of [the other store targets](#the-other-store-targets).
+clan has no leg, because its mappings name a machine and a generator in another flake.
+A setting a target needs, such as `flake.safix.kubernetes.context`, is needed as soon as a leg expands into a mapping on it.
+
+#### `flake.safix.mirrors.<name>.<target>.mode`
+
+*Type:* one of the target's modes. *No default.*
+
+The mode every mapping the leg expands into converges under; a mode the target refuses is refused here as well.
+
+#### `flake.safix.mirrors.<name>.<target>.<target>`
+
+*Type:* attribute set. *No default.*
+
+The store half every expanded mapping declares, in the shape the target's own mappings take, with `{user}` and `{name}` in every string replaced by the entry's user and name.
+Its attribute is the target's own option, except on `keepassxc`, where it is `kdbx`.
+Two entries that reach one address are refused, so a template for more than one entry names `{name}`, and `{user}` where the mirror covers more than one person.

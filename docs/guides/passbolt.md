@@ -54,6 +54,18 @@ safix never reads that file, never logs in itself and never stores any of its co
 }
 ```
 
+In a `safix.toml` the same mapping is:
+
+```toml title="modules/flake/checks/declaration-file/fixtures/guide-stores/safix.toml#passbolt"
+[passbolt.mappings.grafana]
+mode = "passbolt-to-safix"
+safix = { user = "alice", name = "grafana-password" }
+
+[passbolt.mappings.grafana.passbolt]
+id = "11111111-1111-4111-8111-111111111111"
+fields = { username = "alice@example.com" }
+```
+
 A resource is named by its UUID, because names are not unique in Passbolt and the client reads by nothing else.
 `passbolt list resource --column ID --column Name` prints both.
 `fields` may name `username`, `url` and `notes`, compared with the resource's username, URI and description; a difference is reported by name, and safix cannot write it.

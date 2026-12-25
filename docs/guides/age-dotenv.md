@@ -51,6 +51,22 @@ So ask every person and machine that reads the file for their recipient, and kee
 }
 ```
 
+In a `safix.toml` the same file and mapping are:
+
+```toml title="modules/flake/checks/declaration-file/fixtures/guide-stores/safix.toml#age-dotenv"
+[age-dotenv.files.team]
+path = "deploy/team.env.age"
+all_recipients_after_write = [
+  "age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p",
+  "age1lggyhqrw2nlhcxprm67z43rta597azn8gknawjehu9d9dl0jq3yqqvfafg",
+]
+
+[age-dotenv.mappings.api-token]
+mode = "safix-to-age-dotenv"
+safix = { user = "alice", name = "api-token" }
+age-dotenv = { file = "team", key = "API_TOKEN" }
+```
+
 `path` is an absolute path, a path under `~/`, or one relative to your repository root.
 `allRecipientsAfterWrite` takes age recipients and SSH public keys.
 Leave it out where you only pull from the file: `age-dotenv-to-safix` needs no list, and every other mode is refused without one.

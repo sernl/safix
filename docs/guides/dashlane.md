@@ -44,6 +44,15 @@ It reads `dcli status` and refuses unless it says `Logged in: Yes` and `Locked: 
 }
 ```
 
+In a `safix.toml` the same mapping is:
+
+```toml title="modules/flake/checks/declaration-file/fixtures/guide-stores/safix.toml#dashlane"
+[dashlane.mappings.grafana]
+mode = "dashlane-to-safix"
+safix = { user = "alice", name = "grafana-password" }
+dashlane = { title = "grafana", fields = { username = "alice@example.com" } }
+```
+
 A declared field is compared with what Dashlane holds, and a difference is reported by name; safix cannot write it.
 
 ## Running it

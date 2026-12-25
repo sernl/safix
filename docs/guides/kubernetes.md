@@ -40,6 +40,18 @@ A mapping names a namespace, a Secret and one key in it; the context is named on
 }
 ```
 
+In a `safix.toml` the same mapping is:
+
+```toml title="modules/flake/checks/declaration-file/fixtures/guide-stores/safix.toml#kubernetes"
+[kubernetes]
+context = "production"
+
+[kubernetes.mappings.grafana-admin]
+mode = "safix-to-kubernetes"
+safix = { user = "alice", name = "grafana-admin-password" }
+kubernetes = { namespace = "grafana", secret = "grafana-admin", key = "admin-password" }
+```
+
 `context` has no default, and evaluation refuses a mapping without one.
 `kubectl`'s own current context is whatever your last command made it, and a secret written to the wrong cluster cannot be taken back.
 

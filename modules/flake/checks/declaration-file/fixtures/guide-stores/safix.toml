@@ -1,0 +1,309 @@
+# The store target tables docs/guides/ shows, one region per sample.
+# modules/flake/checks/docs-snippets.nix holds each guide to its regions, and
+# modules/flake/checks/declaration-file.nix resolves the file both ways.
+[project]
+name = "guide-stores"
+revision = "1.0"
+
+[users.alice]
+recipient = "age1fixturedeclaaa0000000000000000000000000000000000000000000000"
+
+[profiles.default]
+api-token = {}
+billing-token = {}
+database-password = {}
+db-password = {}
+deploy-key = {}
+grafana-admin-password = {}
+grafana-password = {}
+grafana-token = {}
+router-password = {}
+
+# --8<-- [start:first-four]
+[keepassxc]
+database = "/home/alice/passwords.kdbx"
+
+[keepassxc.mappings.grafana]
+mode = "two-way"
+safix = { user = "alice", name = "grafana-password" }
+kdbx = { path = "alice/grafana", fields = { username = "alice@example.com" } }
+
+[pass]
+store = "~/.password-store"
+
+[pass.mappings.api]
+mode = "safix-to-pass"
+safix = { user = "alice", name = "api-token" }
+pass = { path = "alice/api" }
+
+[bitwarden.mappings.api-bw]
+mode = "two-way"
+safix = { user = "alice", name = "api-token" }
+bitwarden = { folder = "safix", item = "api" }
+
+[onepassword.mappings.api-op]
+mode = "two-way"
+safix = { user = "alice", name = "api-token" }
+onepassword = { vault = "Private", item = "api" }
+
+[mirrors.deploys]
+users = ["alice"]
+names = ["deploy-*"]
+pass = { mode = "safix-to-pass", pass = { path = "mirrored/{user}/{name}" } }
+# --8<-- [end:first-four]
+
+# --8<-- [start:secret-service]
+[secret-service.mappings.grafana]
+mode = "safix-to-secret-service"
+safix = { user = "alice", name = "grafana-password" }
+
+[secret-service.mappings.grafana.secret-service]
+attributes = { service = "grafana", account = "alice" }
+label = "Grafana (alice)"
+# --8<-- [end:secret-service]
+
+# --8<-- [start:lastpass]
+[lastpass.mappings.grafana]
+mode = "two-way"
+safix = { user = "alice", name = "grafana-password" }
+
+[lastpass.mappings.grafana.lastpass]
+name = "Infrastructure/grafana"
+fields = { username = "alice@example.com", url = "https://grafana.example" }
+# --8<-- [end:lastpass]
+
+# --8<-- [start:protonpass]
+[protonpass.mappings.grafana]
+mode = "safix-to-protonpass"
+safix = { user = "alice", name = "grafana-password" }
+
+[protonpass.mappings.grafana.protonpass]
+vault = "Infrastructure"
+title = "grafana"
+fields = { username = "alice@example.com", url = "https://grafana.example" }
+# --8<-- [end:protonpass]
+
+# --8<-- [start:dashlane]
+[dashlane.mappings.grafana]
+mode = "dashlane-to-safix"
+safix = { user = "alice", name = "grafana-password" }
+dashlane = { title = "grafana", fields = { username = "alice@example.com" } }
+# --8<-- [end:dashlane]
+
+# --8<-- [start:bws]
+[bws.mappings.grafana]
+mode = "bws-to-safix"
+safix = { user = "alice", name = "grafana-password" }
+bws = { project = "e325ea69-a3ab-4dff-836f-b02e013fe530", key = "GRAFANA_PASSWORD" }
+# --8<-- [end:bws]
+
+# --8<-- [start:passbolt]
+[passbolt.mappings.grafana]
+mode = "passbolt-to-safix"
+safix = { user = "alice", name = "grafana-password" }
+
+[passbolt.mappings.grafana.passbolt]
+id = "11111111-1111-4111-8111-111111111111"
+fields = { username = "alice@example.com" }
+# --8<-- [end:passbolt]
+
+# --8<-- [start:keeper]
+[keeper.mappings.grafana]
+mode = "keeper-to-safix"
+safix = { user = "alice", name = "grafana-password" }
+keeper = { uid = "AAAAAAAAAAAAAAAAAAAAAA", fields = { username = "alice@example.com" } }
+# --8<-- [end:keeper]
+
+# --8<-- [start:sops-file]
+[sops-file.mappings.billing-token]
+mode = "safix-to-sops-file"
+safix = { user = "alice", name = "billing-token" }
+sops-file = { file = "/srv/billing/secrets.yaml", key = "billing/token" }
+# --8<-- [end:sops-file]
+
+# --8<-- [start:age-dotenv]
+[age-dotenv.files.team]
+path = "deploy/team.env.age"
+all_recipients_after_write = [
+  "age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p",
+  "age1lggyhqrw2nlhcxprm67z43rta597azn8gknawjehu9d9dl0jq3yqqvfafg",
+]
+
+[age-dotenv.mappings.api-token]
+mode = "safix-to-age-dotenv"
+safix = { user = "alice", name = "api-token" }
+age-dotenv = { file = "team", key = "API_TOKEN" }
+# --8<-- [end:age-dotenv]
+
+# --8<-- [start:gopass-and-passage]
+[gopass.mappings.grafana]
+mode = "safix-to-gopass"
+safix = { user = "alice", name = "grafana-token" }
+gopass = { path = "team/grafana", fields = { username = "alice@example.com" } }
+
+[passage]
+store = "~/.passage/store"
+
+[passage.mappings.router]
+mode = "two-way"
+safix = { user = "alice", name = "router-password" }
+passage = { path = "home/router" }
+# --8<-- [end:gopass-and-passage]
+
+# --8<-- [start:ejson]
+[ejson]
+keydir = "~/.ejson/keys"
+
+[ejson.mappings.database-password]
+mode = "ejson-to-safix"
+safix = { user = "alice", name = "database-password" }
+ejson = { file = "/srv/app/secrets.production.ejson", key = "database/password" }
+# --8<-- [end:ejson]
+
+# --8<-- [start:kubernetes]
+[kubernetes]
+context = "production"
+
+[kubernetes.mappings.grafana-admin]
+mode = "safix-to-kubernetes"
+safix = { user = "alice", name = "grafana-admin-password" }
+kubernetes = { namespace = "grafana", secret = "grafana-admin", key = "admin-password" }
+# --8<-- [end:kubernetes]
+
+# --8<-- [start:macos-keychain]
+[macos-keychain.mappings.grafana]
+mode = "safix-to-macos-keychain"
+safix = { user = "alice", name = "grafana-token" }
+macos-keychain = { service = "grafana", account = "alice" }
+# --8<-- [end:macos-keychain]
+
+# --8<-- [start:setec]
+[setec]
+server = "https://secrets.example.ts.net"
+
+[setec.mappings.grafana]
+mode = "safix-to-setec"
+safix = { user = "alice", name = "grafana-token" }
+setec = { name = "prod/grafana/token" }
+# --8<-- [end:setec]
+
+# --8<-- [start:openbao]
+[openbao]
+address = "https://bao.example.com:8200"
+mount = "secret"
+prefix = "apps/"
+
+[openbao.mappings.db]
+mode = "safix-to-openbao"
+safix = { user = "alice", name = "db-password" }
+openbao = { name = "apps/db", key = "password" }
+# --8<-- [end:openbao]
+
+# --8<-- [start:hashicorp-vault]
+[hashicorp-vault]
+address = "https://vault.example.com:8200"
+
+[hashicorp-vault.mappings.db]
+mode = "safix-to-hashicorp-vault"
+safix = { user = "alice", name = "db-password" }
+hashicorp-vault = { name = "apps/db", key = "password" }
+# --8<-- [end:hashicorp-vault]
+
+# --8<-- [start:aws]
+[aws-secrets-manager]
+region = "eu-west-1"
+profile = "production"
+prefix = "app/"
+
+[aws-secrets-manager.mappings.db]
+mode = "safix-to-aws-secrets-manager"
+safix = { user = "alice", name = "db-password" }
+aws-secrets-manager = { name = "app/db" }
+
+[aws-parameter-store]
+region = "eu-west-1"
+prefix = "/app"
+
+[aws-parameter-store.mappings.token]
+mode = "aws-parameter-store-to-safix"
+safix = { user = "alice", name = "api-token" }
+aws-parameter-store = { name = "/app/token" }
+# --8<-- [end:aws]
+
+# --8<-- [start:google-secret-manager]
+[google-secret-manager]
+project = "example-production"
+prefix = "app-"
+
+[google-secret-manager.mappings.db]
+mode = "safix-to-google-secret-manager"
+safix = { user = "alice", name = "db-password" }
+google-secret-manager = { name = "app-db" }
+# --8<-- [end:google-secret-manager]
+
+# --8<-- [start:azure-key-vault]
+[azure-key-vault]
+vault = "example-production"
+prefix = "app-"
+
+[azure-key-vault.mappings.db]
+mode = "safix-to-azure-key-vault"
+safix = { user = "alice", name = "db-password" }
+azure-key-vault = { name = "app-db" }
+# --8<-- [end:azure-key-vault]
+
+# --8<-- [start:scaleway-secret-manager]
+[scaleway-secret-manager]
+project = "11111111-2222-3333-4444-555555555555"
+region = "fr-par"
+prefix = "/app/"
+
+[scaleway-secret-manager.mappings.db]
+mode = "safix-to-scaleway-secret-manager"
+safix = { user = "alice", name = "db-password" }
+scaleway-secret-manager = { path = "/app", name = "db" }
+# --8<-- [end:scaleway-secret-manager]
+
+# --8<-- [start:doppler]
+[doppler]
+project = "backend"
+config = "prd"
+prefix = "DB_"
+
+[doppler.mappings.db]
+mode = "safix-to-doppler"
+safix = { user = "alice", name = "db-password" }
+doppler = { name = "DB_PASSWORD" }
+# --8<-- [end:doppler]
+
+# --8<-- [start:infisical]
+[infisical]
+address = "https://infisical.example.com"
+project = "3c90c3cc-0d44-4b50-8888-8dd25736052a"
+environment = "prod"
+path = "/backend"
+
+[infisical.mappings.db]
+mode = "two-way"
+safix = { user = "alice", name = "db-password" }
+infisical = { name = "DB_PASSWORD" }
+# --8<-- [end:infisical]
+
+# --8<-- [start:fly]
+[fly.mappings.database]
+mode = "backup"
+safix = { user = "alice", name = "db-password" }
+fly = { app = "web-production", name = "DATABASE_PASSWORD" }
+# --8<-- [end:fly]
+
+# --8<-- [start:cloudflare]
+[cloudflare.mappings.database]
+mode = "backup"
+safix = { user = "alice", name = "db-password" }
+
+[cloudflare.mappings.database.cloudflare]
+account = "985e105f4ecef8ad9ca31a8372d0c353"
+store = "023e105f4ecef8ad9ca31a8372d0c353"
+name = "DATABASE_PASSWORD"
+scopes = ["workers"]
+# --8<-- [end:cloudflare]

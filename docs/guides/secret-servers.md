@@ -50,9 +50,35 @@ A mapping names the path and the key; a sync changes that key and leaves the sec
 }
 ```
 
+In a `safix.toml` the same mapping is:
+
+```toml title="modules/flake/checks/declaration-file/fixtures/guide-stores/safix.toml#openbao"
+[openbao]
+address = "https://bao.example.com:8200"
+mount = "secret"
+prefix = "apps/"
+
+[openbao.mappings.db]
+mode = "safix-to-openbao"
+safix = { user = "alice", name = "db-password" }
+openbao = { name = "apps/db", key = "password" }
+```
+
 `flake.safix.hashicorpVault` takes the same options, with the store half under `hashicorpVault` and the modes spelled `safix-to-hashicorp-vault` and `hashicorp-vault-to-safix`.
 `address` and `namespace` are passed to the client as `-address` and `-namespace`; left null, the client's own `BAO_ADDR` or `VAULT_ADDR` and configuration decide.
 `prefix` is where `safix audit` looks for secrets no mapping declares; null lists nothing.
+
+In a `safix.toml` the table and the store half are both named `hashicorp-vault`:
+
+```toml title="modules/flake/checks/declaration-file/fixtures/guide-stores/safix.toml#hashicorp-vault"
+[hashicorp-vault]
+address = "https://vault.example.com:8200"
+
+[hashicorp-vault.mappings.db]
+mode = "safix-to-hashicorp-vault"
+safix = { user = "alice", name = "db-password" }
+hashicorp-vault = { name = "apps/db", key = "password" }
+```
 
 ```console
 $ bao login -address=https://bao.example.com:8200
@@ -123,6 +149,29 @@ A secret or a parameter is one value under a name in one account and region.
     };
   };
 }
+```
+
+In a `safix.toml` the same mappings are:
+
+```toml title="modules/flake/checks/declaration-file/fixtures/guide-stores/safix.toml#aws"
+[aws-secrets-manager]
+region = "eu-west-1"
+profile = "production"
+prefix = "app/"
+
+[aws-secrets-manager.mappings.db]
+mode = "safix-to-aws-secrets-manager"
+safix = { user = "alice", name = "db-password" }
+aws-secrets-manager = { name = "app/db" }
+
+[aws-parameter-store]
+region = "eu-west-1"
+prefix = "/app"
+
+[aws-parameter-store.mappings.token]
+mode = "aws-parameter-store-to-safix"
+safix = { user = "alice", name = "api-token" }
+aws-parameter-store = { name = "/app/token" }
 ```
 
 `region`, `profile` and `endpoint` are passed as `--region`, `--profile` and `--endpoint-url`; left null, the CLI's own configuration and credential chain decide.

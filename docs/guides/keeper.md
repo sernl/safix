@@ -51,6 +51,15 @@ safix never logs in for you and never reads or stores that configuration.
 }
 ```
 
+In a `safix.toml` the same mapping is:
+
+```toml title="modules/flake/checks/declaration-file/fixtures/guide-stores/safix.toml#keeper"
+[keeper.mappings.grafana]
+mode = "keeper-to-safix"
+safix = { user = "alice", name = "grafana-password" }
+keeper = { uid = "AAAAAAAAAAAAAAAAAAAAAA", fields = { username = "alice@example.com" } }
+```
+
 A record is named by its UID, the 22 characters `keeper search grafana` prints beside its title.
 A title is refused, because Commander matches titles by part.
 `fields` may name `username`, `url` and `notes`; a difference is reported by name, and safix cannot write it.

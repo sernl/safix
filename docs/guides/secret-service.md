@@ -40,6 +40,18 @@ An item in the keyring is named by its attributes, so a mapping declares the att
 }
 ```
 
+In a `safix.toml` the same mapping is:
+
+```toml title="modules/flake/checks/declaration-file/fixtures/guide-stores/safix.toml#secret-service"
+[secret-service.mappings.grafana]
+mode = "safix-to-secret-service"
+safix = { user = "alice", name = "grafana-password" }
+
+[secret-service.mappings.grafana.secret-service]
+attributes = { service = "grafana", account = "alice" }
+label = "Grafana (alice)"
+```
+
 `label` is what the keyring's own window shows for an item safix writes; leave it out and the label is the address, `account=alice service=grafana`.
 
 ## Run it

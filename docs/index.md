@@ -44,7 +44,7 @@ Each is a complete tree under [`examples/`](../examples/README.md) that this rep
 - [Verifying a release download](guides/verifying-a-release.md): the release archives, checking a checksum and a provenance attestation, and what the archives are not.
 - [Identity backup](guides/identity-backup.md): minting, backing up and restoring an identity, and the independence rule.
 - [Vaults](guides/vault.md): opaque names, the two roots and the commit order.
-- [Syncing to password managers](guides/syncing-password-managers.md): clan, KeePassXC, pass, Bitwarden and 1Password, one section per target.
+- [Syncing to password managers](guides/syncing-password-managers.md): mappings, modes, conflicts, one entry in several stores and mirrors, with a section each for clan, KeePassXC, pass, Bitwarden and 1Password and a table of the other targets.
 - [Syncing with the desktop keyring](guides/secret-service.md): the Secret Service through `secret-tool`, and what it refuses.
 - [Syncing with LastPass](guides/lastpass.md): both directions through `lpass`, and what the two-way companion account gives away.
 - [Syncing with Proton Pass](guides/proton-pass.md): pulling an item and creating an absent one, never changing one that exists.
@@ -79,7 +79,7 @@ Each is a complete tree under [`examples/`](../examples/README.md) that this rep
   - [Reading and delivering values](reference/cli/reading-values.md)
   - [Generating and rotating values](reference/cli/generating-and-rotating.md)
   - [Drift and convergence](reference/cli/drift-and-convergence.md)
-  - [Password managers and the clan bridge](reference/cli/password-managers.md)
+  - [Password managers and the clan bridge](reference/cli/password-managers.md), with a table of every sync target: its tool, its modes and what was observed
   - [People and identities](reference/cli/people-and-identities.md)
   - [Migration and installation](reference/cli/migration-and-installation.md)
   - [Completions, schemas and the secretspec provider](reference/cli/tooling.md)
