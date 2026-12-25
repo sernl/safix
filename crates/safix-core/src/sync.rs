@@ -798,7 +798,6 @@ fn reports(selection: &Selection<'_>, opened: &Opened<'_>, outcomes: Vec<Outcome
             });
     let bitwarden = bitwarden_report(&selection, &opened, &survey, &mut next);
     let stores = registered(&selection, &opened, &survey, &mut next);
-    opened.close();
 
     Runs {
         keepassxc,
