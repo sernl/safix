@@ -69,10 +69,14 @@ pub(crate) fn run(
                 output: String::from("the client was started without the pipe its value travels"),
             });
         };
-        stdin
-            .write_all(body)
-            .and_then(|()| stdin.flush())
-            .map_err(|cause| Error::SecretRead { cause })?;
+        // A client that ends before reading says why on its own standard error,
+        // which is the refusal worth showing.
+        match stdin.write_all(body) {
+            Err(cause) if cause.kind() != std::io::ErrorKind::BrokenPipe => {
+                return Err(Error::SecretRead { cause });
+            }
+            _ => {}
+        }
     }
     let finished = child.wait_with_output().map_err(unavailable)?;
     Ok(Answer {
