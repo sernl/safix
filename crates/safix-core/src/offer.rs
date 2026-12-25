@@ -49,6 +49,7 @@ pub enum IdentityKind {
     /// Identities a plugin answers for, such as a hardware key's stub: the
     /// `AGE-PLUGIN-` lines.
     Plugin,
+#[non_exhaustive]
     /// SSH private keys.
     Ssh,
     /// The `GnuPG` keyring.

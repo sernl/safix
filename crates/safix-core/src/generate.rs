@@ -127,6 +127,7 @@ enum Step<T> {
 
 /// Which of one person's generators a run is asked for.
 #[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
 pub enum Select<'a> {
     /// Every generator, in the plan's order.
     All,

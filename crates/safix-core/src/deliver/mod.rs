@@ -212,6 +212,7 @@ pub struct Plan<'w> {
 
 /// What the operator asked of masking a run's output.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Masking {
     /// As the declarations say: entries declared `redact = true`, and every
     /// entry of a scope declared `redact = true`.

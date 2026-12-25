@@ -166,6 +166,7 @@ const COPY_RECORD: &str = "copies.json";
 /// permission bits, and each phase has its own manifest and its own store.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
+#[non_exhaustive]
 pub enum Phase {
     /// After users exist, before services start: the normal store.
     #[default]
@@ -191,6 +192,7 @@ impl Phase {
 /// How an installed value reaches its declared path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
+#[non_exhaustive]
 pub enum Delivery {
     /// The declared path is a symbolic link into the current generation.
     #[default]
