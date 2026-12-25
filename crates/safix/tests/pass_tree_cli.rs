@@ -318,7 +318,7 @@ fn gopass_with_no_store_is_refused() {
     let mut store = Store::new("gopass", "safix-to-gopass", &json!({}));
     let empty = store.fixture.scratch_dir("no-store");
     for (name, value) in &mut store.env {
-        if name == "GOPASS_HOMEDIR" {
+        if name == "GOPASS_HOMEDIR" || name == "PASSWORD_STORE_DIR" {
             *value = empty.to_string_lossy().into_owned();
         }
     }

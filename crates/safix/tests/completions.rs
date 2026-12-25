@@ -10,7 +10,7 @@ mod grammar;
 mod harness;
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use completion::{Project, script, terminal};
 
