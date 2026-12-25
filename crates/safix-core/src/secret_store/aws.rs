@@ -36,7 +36,7 @@
 //! (`awscli/paramfile.py`'s `get_file` through `compat.py`'s `compat_open`,
 //! awscli2 2.36.31), which decodes it in the locale's encoding and turns a
 //! carriage return, alone or before a newline, into a newline. So the child
-//! runs with `PYTHONUTF8=1`, and a value holding a carriage return is refused
+//! runs with `PYTHONUTF8=1` and `LC_ALL=C.UTF-8`, and a value holding a carriage return is refused
 //! before anything is sent. The CLI documents no `-` for standard input (the
 //! request is open as <https://github.com/aws/aws-cli/issues/5982>), which is
 //! why the device path is used. Measured against `awscli2` 2.36.31 and `moto`
@@ -156,13 +156,18 @@ impl Aws {
     fn run(&self, arguments: &[String], body: Option<&[u8]>) -> Result<process::Answer> {
         // No pager: the CLI would otherwise hand a long answer to one. UTF-8
         // mode: the CLI decodes a `file://` parameter and encodes its answer in
-        // the locale's encoding otherwise.
+        // the locale's encoding otherwise. The locale as well, for a CLI whose
+        // Python is started with `-I` and so reads no `PYTHON*` variable.
         process::run(
             self.kind.word(),
             AWS_OVERRIDE,
             &self.program,
             arguments,
-            &[("AWS_PAGER", ""), ("PYTHONUTF8", "1")],
+            &[
+                ("AWS_PAGER", ""),
+                ("PYTHONUTF8", "1"),
+                ("LC_ALL", "C.UTF-8"),
+            ],
             body,
         )
     }

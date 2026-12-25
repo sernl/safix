@@ -25,6 +25,8 @@
 //! - A value is accepted only as `file:///dev/stdin`, read from standard input.
 //! - An invocation without `--output json` fails, because the runtime parses
 //!   JSON and a profile may default to text.
+//! - The environment has to pin UTF-8, for a Python that reads `PYTHONUTF8` and
+//!   for one started with `-I`, which reads the locale instead.
 //!
 //! # Switches
 //!
@@ -56,6 +58,11 @@ fn main() -> ! {
             b"\nUnable to locate credentials. You can configure credentials by running \"aws login\".\n",
         );
         std::process::exit(253);
+    }
+    for (variable, wanted) in [("PYTHONUTF8", "1"), ("LC_ALL", "C.UTF-8")] {
+        if std::env::var(variable).as_deref() != Ok(wanted) {
+            fail(2, &format!("(stub) aws runs with {variable}={wanted}"));
+        }
     }
     let (Some(service), Some(operation)) = (arguments.first(), arguments.get(1)) else {
         usage("too few arguments");
