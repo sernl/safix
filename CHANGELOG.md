@@ -18,6 +18,29 @@ A change to it is a breaking change whether or not any rust changed.
 
 ## [Unreleased]
 
+## [0.6.2] — 2026-12-25
+
+These changes close two exposures of the operator's terminal: a generator script could read what was typed at it while the script ran, and a card tool started by `safix enroll` inherited the controlling end of the terminal safix answers it on.
+`Cargo.toml` reads `0.6.2`.
+
+### Security
+
+- If you ran generators whose declarations or `runtimeInputs` you did not trust, treat what you typed while their scripts ran as read, and change any passphrase or PIN among it.
+  Up to 0.6.1 on Linux, a generator script or validation fragment could open the operator's terminal, read what was typed while it ran, including keys typed ahead of a later prompt, and write to the terminal outside its output.
+  A test reproduced this against 0.6.1.
+  On a kernel older than 6.2, or with `dev.tty.legacy_tiocsti` set to 1, it could also have pushed input into the terminal; this was not observed.
+  Before 0.3.0 scripts ran with no sandbox.
+  Now on Linux a script and its validation fragments run in a session of their own with no controlling terminal, and their output is relayed through pipes.
+  On macOS the pipe change applies and the sandbox profile denies the terminal device; nothing was run on a Mac.
+  [The threat model](docs/concepts/threat-model.md#generator-scripts-and-the-terminal) states what a script is given and what earlier releases exposed.
+- `safix enroll` no longer passes the controlling end of the pseudo-terminal it answers card tools on to the tool.
+  In 0.3.0 through 0.6.1 the tool inherited it, so a program the tool left running could have kept that terminal open and read later input on it.
+  None was observed to be left running.
+
+### Changed
+
+- What a generator script or a validation fragment prints now arrives through safix, which copies it to its own standard output and standard error, rather than from the script directly.
+
 ## [0.6.1] — 2026-12-24
 
 These changes close two exposures present since 0.2.0: a value written into a SOPS file after someone left its audience stayed readable by them, and a value typed before its prompt appeared was echoed and stored.

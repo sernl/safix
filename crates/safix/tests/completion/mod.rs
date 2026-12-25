@@ -193,11 +193,8 @@ impl Drop for Project {
 
 /// A pseudo-terminal: the controller, and the device a process can be given.
 pub fn terminal() -> std::io::Result<(rustix::fd::OwnedFd, std::fs::File)> {
-    use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
-    let controller = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY)?;
-    grantpt(&controller)?;
-    unlockpt(&controller)?;
-    let name = ptsname(&controller, Vec::new())?;
+    let controller = crate::harness::terminal_master();
+    let name = rustix::pty::ptsname(&controller, Vec::new())?;
     let path = name.to_str().map_err(std::io::Error::other)?;
     let device = std::fs::OpenOptions::new()
         .read(true)
@@ -283,21 +280,11 @@ impl Project {
 
     /// Start an interactive shell on a pseudo-terminal of its own.
     pub fn session(&self, program: &str, arguments: &[&str]) -> Session {
-        use rustix::fs::{Mode, OFlags, open};
-        use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
-        let controller =
-            openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).expect("no pseudo-terminal");
-        grantpt(&controller).expect("the pseudo-terminal cannot be granted");
-        unlockpt(&controller).expect("the pseudo-terminal cannot be unlocked");
-        let name = ptsname(&controller, Vec::new()).expect("the pair has no name");
-        let device = std::fs::File::from(
-            open(
-                name.as_c_str(),
-                OFlags::RDWR | OFlags::NOCTTY,
-                Mode::empty(),
-            )
-            .expect("the device cannot be opened"),
-        );
+        let controller = crate::harness::terminal_master();
+        let name = rustix::pty::ptsname(&controller, Vec::new()).expect("the pair has no name");
+        let device = crate::harness::open_without_claiming(std::path::Path::new(
+            &*String::from_utf8_lossy(name.as_bytes()),
+        ));
         rustix::termios::tcsetwinsize(
             &device,
             rustix::termios::Winsize {

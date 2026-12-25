@@ -86,7 +86,7 @@ A stop means: record what you saw in the table, do not run the next step, and ba
 ### 1. Open the working shell
 
 ```console
-$ nix shell github:sernl/safix/v0.6.1#safix --inputs-from github:sernl/safix/v0.6.1 nixpkgs#ssh-to-age
+$ nix shell github:sernl/safix/v0.6.2#safix --inputs-from github:sernl/safix/v0.6.2 nixpkgs#ssh-to-age
 $ export RUNBOOK="$HOME/safix-runbook"
 $ export SAFIX_AGE_KEY_FILE="$RUNBOOK/identity/keys.txt"
 $ export SOPS_AGE_KEY_FILE="$SAFIX_AGE_KEY_FILE"
@@ -127,7 +127,7 @@ Write `flake.nix`:
 
 ```nix
 {
-  inputs.safix.url = "github:sernl/safix/v0.6.1";
+  inputs.safix.url = "github:sernl/safix/v0.6.2";
 
   outputs =
     { safix, ... }:
@@ -225,7 +225,7 @@ In your nix-darwin flake, add two inputs:
 ```nix
 {
   inputs = {
-    safix.url = "github:sernl/safix/v0.6.1";
+    safix.url = "github:sernl/safix/v0.6.2";
     safix-runbook.url = "git+file:///Users/YOU/safix-runbook/vault";
     safix-runbook.inputs.safix.follows = "safix";
   };
@@ -524,7 +524,7 @@ This step changes nothing on the system, and its duration on a Mac has not been 
 
 ```console
 $ git clone -q https://github.com/sernl/safix "$RUNBOOK/src"
-$ cd "$RUNBOOK/src" && git checkout -q v0.6.1
+$ cd "$RUNBOOK/src" && git checkout -q v0.6.2
 $ nix build -L .#checks.aarch64-darwin.safix-integration > "$RUNBOOK/integration.log" 2>&1; echo "exit $?"
 $ grep -A40 'skipped for want of the envelope' "$RUNBOOK/integration.log"
 $ grep -E 'test .* FAILED$' "$RUNBOOK/integration.log"
@@ -564,19 +564,19 @@ If the build was already in the store from step 14, `nix build` prints nothing; 
 
 ```console
 $ mkdir -p "$RUNBOOK/dl" && cd "$RUNBOOK/dl"
-$ curl -fLO https://github.com/sernl/safix/releases/download/v0.6.1/safix-0.6.1-aarch64-apple-darwin.tar.gz
-$ xattr -l safix-0.6.1-aarch64-apple-darwin.tar.gz
-$ mkdir curl && tar -xzf safix-0.6.1-aarch64-apple-darwin.tar.gz -C curl
-$ xattr -l curl/safix-0.6.1-aarch64-apple-darwin/safix
+$ curl -fLO https://github.com/sernl/safix/releases/download/v0.6.2/safix-0.6.2-aarch64-apple-darwin.tar.gz
+$ xattr -l safix-0.6.2-aarch64-apple-darwin.tar.gz
+$ mkdir curl && tar -xzf safix-0.6.2-aarch64-apple-darwin.tar.gz -C curl
+$ xattr -l curl/safix-0.6.2-aarch64-apple-darwin/safix
 ```
 
 Then download the same archive in Safari from the release page into `~/Downloads`, and run:
 
 ```console
-$ xattr -l ~/Downloads/safix-0.6.1-aarch64-apple-darwin.tar.gz
-$ mkdir browser && tar -xzf ~/Downloads/safix-0.6.1-aarch64-apple-darwin.tar.gz -C browser
-$ xattr -l browser/safix-0.6.1-aarch64-apple-darwin/safix
-$ rm ~/Downloads/safix-0.6.1-aarch64-apple-darwin.tar.gz
+$ xattr -l ~/Downloads/safix-0.6.2-aarch64-apple-darwin.tar.gz
+$ mkdir browser && tar -xzf ~/Downloads/safix-0.6.2-aarch64-apple-darwin.tar.gz -C browser
+$ xattr -l browser/safix-0.6.2-aarch64-apple-darwin/safix
+$ rm ~/Downloads/safix-0.6.2-aarch64-apple-darwin.tar.gz
 ```
 
 Expected: nothing to compare against, because [Verifying a release](../verifying-a-release.md) leaves both cases unstated.

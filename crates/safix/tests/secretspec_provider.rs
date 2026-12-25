@@ -298,13 +298,9 @@ fn a_terminal_is_refused() {
 fn a_terminal_on_standard_output_is_refused() {
     use std::os::unix::fs::OpenOptionsExt as _;
 
-    use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
-
     let fixture = Fixture::new();
-    let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).expect("no pseudo-terminal");
-    grantpt(&master).unwrap();
-    unlockpt(&master).unwrap();
-    let name = ptsname(&master, Vec::new()).unwrap();
+    let master = harness::terminal_master();
+    let name = rustix::pty::ptsname(&master, Vec::new()).unwrap();
     let terminal = std::fs::OpenOptions::new()
         .read(true)
         .write(true)

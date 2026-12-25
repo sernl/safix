@@ -42,8 +42,10 @@
 //! A regeneration cascade commits per generator; earlier commits remain when
 //! a later generator fails.
 
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
+use std::process::{Child, Stdio};
+use std::thread::JoinHandle;
 
 use crate::error::{Error, Result};
 use crate::inputs::Tree;
@@ -743,9 +745,17 @@ fn mint(
     // but it held there for a different reason, so it is re-asserted rather than
     // assumed to have carried over.
     //
-    // Standard output is inherited rather than captured, because it is no longer
-    // where a value travels: a script's output is diagnostic now, and capturing
-    // it would hide a `set -x` trace the operator asked for.
+    // Standard output and standard error are pipes this process copies to its
+    // own, rather than its own descriptors handed down. A script's output is
+    // diagnostic, and copying it keeps a `set -x` trace the operator asked for
+    // on their screen; what handing the descriptors down would add is the
+    // terminal itself, opened for reading as well as writing, so a script could
+    // read what the operator types, change the terminal's settings, and — since
+    // bubblewrap binds the terminal at `/dev/console` when standard output is
+    // one — reach it by name. With pipes no descriptor a fragment holds is a
+    // terminal; [`crate::sandbox`] removes the controlling terminal, which is the
+    // other way in.
+    //
     // The staging root is bound read-write at the path it has outside the
     // envelope, so the three directories `tree.apply` names resolve inside it by
     // the names the fragment was written against. What else a fragment can reach
@@ -761,8 +771,8 @@ fn mint(
     );
     command
         .stdin(Stdio::null())
-        .stdout(Stdio::inherit())
-        .stderr(Stdio::inherit());
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     tree.apply(&mut command);
     for (name, value) in fragment.iter().flat_map(|fragment| &fragment.environment) {
         command.env(name, value);
@@ -786,7 +796,11 @@ fn mint(
     // root the script is still writing into.
     let finished = {
         let _quiet = scratch::quiet();
-        command.status().map_err(|_| failed(127))?
+        let mut child = command.spawn().map_err(|_| failed(127))?;
+        let relay = Relay::of(&mut child);
+        let waited = child.wait();
+        relay.finish();
+        waited.map_err(|_| failed(127))?
     };
 
     // Before the status is interpreted, not after. A script the operator
@@ -935,8 +949,8 @@ fn validate(
     command
         .env("out_name", output)
         .stdin(Stdio::piped())
-        .stdout(Stdio::inherit())
-        .stderr(Stdio::inherit());
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
 
     let rejected = || Error::ValidationRejected {
         generator: generator.to_owned(),
@@ -944,6 +958,7 @@ fn validate(
     };
 
     let mut child = command.spawn().map_err(|_| rejected())?;
+    let relay = Relay::of(&mut child);
     let written = match child.stdin.take() {
         Some(mut stdin) => value.write_to(&mut stdin),
         None => Err(std::io::Error::other(
@@ -953,7 +968,9 @@ fn validate(
 
     let finished = {
         let _quiet = scratch::quiet();
-        child.wait().map_err(|_| rejected())?
+        let waited = child.wait();
+        relay.finish();
+        waited.map_err(|_| rejected())?
     };
 
     // The same reading as in `mint`: an interrupted validation is a child that
@@ -968,6 +985,70 @@ fn validate(
         Ok(Step::Done(()))
     } else {
         Err(rejected())
+    }
+}
+
+/// A fragment's standard output and standard error, each copied to this
+/// process's own on a thread of its own as it arrives.
+///
+/// The fragment's half of the terminal's absence: see the note in [`mint`].
+/// A thread per stream so that neither pipe fills while the other is read, and
+/// so that a validation fragment writing before it has read its candidate
+/// cannot stall the write that feeds it.
+struct Relay {
+    streams: [Option<JoinHandle<()>>; 2],
+}
+
+impl Relay {
+    /// Start copying both of `child`'s output pipes.
+    fn of(child: &mut Child) -> Self {
+        Self {
+            streams: [
+                child
+                    .stdout
+                    .take()
+                    .map(|pipe| std::thread::spawn(move || copied(pipe, std::io::stdout()))),
+                child
+                    .stderr
+                    .take()
+                    .map(|pipe| std::thread::spawn(move || copied(pipe, std::io::stderr()))),
+            ],
+        }
+    }
+
+    /// Wait for both pipes to reach their end, after the child has exited.
+    ///
+    /// The end comes when the fragment and everything it started have closed
+    /// them. On linux that is when the fragment exits, because the envelope's
+    /// pid namespace ends every process left in it.
+    fn finish(self) {
+        for stream in self.streams.into_iter().flatten() {
+            // A copy that panicked has nothing to report that its output did
+            // not already show.
+            let _ = stream.join();
+        }
+    }
+}
+
+/// Copy `from` to `to` until `from` ends.
+///
+/// A destination that stops taking bytes — a closed pipe downstream of safix —
+/// stops the copying and not the reading: the fragment's pipe is drained to its
+/// end either way, so a fragment is never left blocked on a full pipe.
+fn copied(mut from: impl Read, mut to: impl Write) {
+    let mut buffer = [0_u8; 8192];
+    let mut open = true;
+    loop {
+        match from.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(read) => {
+                if let (true, Some(chunk)) = (open, buffer.get(..read)) {
+                    open = to.write_all(chunk).and_then(|()| to.flush()).is_ok();
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => break,
+        }
     }
 }
 

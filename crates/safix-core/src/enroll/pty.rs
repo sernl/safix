@@ -536,7 +536,16 @@ impl Pair {
     fn open() -> Result<Self> {
         use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
 
-        let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).map_err(unusable)?;
+        // Close-on-exec, so that only this process holds the master: inherited
+        // by the card tool, it would stay open in anything the tool leaves
+        // running. On Linux the flag is set as the master is opened; `openpt`
+        // takes no such flag elsewhere, so it is set just after.
+        let open = OpenptFlags::RDWR | OpenptFlags::NOCTTY;
+        #[cfg(target_os = "linux")]
+        let open = open | OpenptFlags::CLOEXEC;
+        let master = openpt(open).map_err(unusable)?;
+        #[cfg(not(target_os = "linux"))]
+        rustix::io::fcntl_setfd(&master, rustix::io::FdFlags::CLOEXEC).map_err(unusable)?;
         // Non-blocking after the fact rather than at open: `OpenptFlags` has no
         // bit for it, and the drain loop has to be able to look at the terminal's
         // attributes between reads rather than block inside one.
@@ -658,6 +667,31 @@ mod tests {
             recorded.written().contains("PIN: "),
             "the prompt did not reach the operator"
         );
+    }
+
+    /// The card tool is given the slave and never the master.
+    ///
+    /// Read from the tool's own descriptors, so it holds whatever opened the
+    /// master. Drill: opening it without close-on-exec turns this red with
+    /// `/dev/ptmx` in the list.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn the_command_does_not_inherit_the_master() {
+        let session = answering(
+            &asking("for fd in /proc/$$/fd/*; do readlink \"$fd\" || :; done"),
+            Some(&in_place()),
+            &secret("87654321"),
+            1,
+            "12345678",
+            &Recorded::default(),
+            PATIENT,
+        )
+        .expect("the command runs");
+
+        let held = String::from_utf8_lossy(&session.stdout).into_owned();
+        assert_eq!(session.status, 0);
+        assert!(held.contains("/dev/pts/"), "the slave is missing: {held}");
+        assert!(!held.contains("ptmx"), "the master was inherited: {held}");
     }
 
     #[test]

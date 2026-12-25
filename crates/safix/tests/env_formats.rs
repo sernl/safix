@@ -169,16 +169,12 @@ fn a_file_shaped_entry_is_refused() {
 // the values written to the terminal.
 #[test]
 fn a_terminal_is_refused() {
-    use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
-
     let fixture = two("token-canary-5", "password-canary-6");
     let runner = fixture.scratch("github-env");
     std::fs::write(&runner, "").unwrap();
     for format in ["shell", "dotenv", "json", "gha"] {
-        let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap();
-        grantpt(&master).unwrap();
-        unlockpt(&master).unwrap();
-        let name = ptsname(&master, Vec::new()).unwrap();
+        let master = harness::terminal_master();
+        let name = rustix::pty::ptsname(&master, Vec::new()).unwrap();
         let slave = std::fs::OpenOptions::new()
             .read(true)
             .write(true)

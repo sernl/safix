@@ -118,3 +118,70 @@ fn the_evaluator_stub_refuses_an_attribute_the_runtime_does_not_name() {
         "the fixture drives the built binary"
     );
 }
+
+/// No program a run executes inherits the master of the terminal it is on.
+///
+/// A program holding the master could type into the terminal and read what is
+/// shown on it, so a test that a child is kept off the operator's terminal
+/// would be judged on an arrangement no operator has. Read from the
+/// descriptors of `sops` and of a generator, the second only where the envelope
+/// runs. Drill: opening the master without close-on-exec in
+/// `harness::terminal_master` turns this red on both.
+#[test]
+#[cfg(target_os = "linux")]
+fn a_run_on_a_terminal_hands_its_programs_no_master() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    const LIST: &str = "for fd in /proc/self/fd/*; do readlink \"$fd\" || :; done";
+    let mut fixture = Fixture::new();
+    fixture.make_sops_file(ALICE_FILE, &["api-token"]);
+    let listed = fixture.scratch("sops-descriptors");
+    let sops = fixture.scratch("listing-sops");
+    std::fs::write(
+        &sops,
+        format!(
+            "#!/bin/sh\n{{ {LIST}; }} >>'{}'\nexec '{}' \"$@\"\n",
+            listed.display(),
+            harness::real_sops()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&sops, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let environment = [("SAFIX_SOPS", sops.to_str().unwrap())];
+
+    fixture
+        .run_with_a_controlling_terminal(&["get", "alice", "api-token"], "", &environment)
+        .expect_success("get on a terminal");
+    let held = std::fs::read_to_string(&listed).unwrap();
+    assert!(
+        held.contains("/dev/null") || held.contains("pipe:"),
+        "{held}"
+    );
+    assert!(!held.contains("ptmx"), "sops holds the master:\n{held}");
+
+    if !harness::envelope_or_skip() {
+        return;
+    }
+    fixture.seed_generator(
+        "listing",
+        ALICE_FILE,
+        &[],
+        &serde_json::json!({
+            "dependencies": [], "description": null,
+            "files": {}, "prompts": {}, "share": false,
+            "network": false,
+            "runtimeInputs": ["coreutils"],
+            "script": format!("{{ {LIST}; }} >\"$out/listing\""),
+            "validation": null,
+        }),
+    );
+    fixture
+        .run_with_a_controlling_terminal(&["generate", "alice", "listing"], "", &[])
+        .expect_success("generate on a terminal");
+    let held = fixture.value(ALICE_FILE, "listing");
+    assert!(held.contains("listing"), "{held}");
+    assert!(
+        !held.contains("ptmx"),
+        "the generator holds the master:\n{held}"
+    );
+}

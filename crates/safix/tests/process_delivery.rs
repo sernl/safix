@@ -647,15 +647,11 @@ fn an_interrupt_without_a_terminal_is_forwarded() {
 fn a_foreground_interrupt_reaches_the_child_once() {
     use std::io::{Read as _, Write as _};
 
-    use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
-
     let fixture = canaried();
     let counted = fixture.scratch("interrupts");
     let script = counting("INT", &counted);
-    let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap();
-    grantpt(&master).unwrap();
-    unlockpt(&master).unwrap();
-    let name = ptsname(&master, Vec::new()).unwrap();
+    let master = harness::terminal_master();
+    let name = rustix::pty::ptsname(&master, Vec::new()).unwrap();
     let slave = || {
         std::fs::OpenOptions::new()
             .read(true)
