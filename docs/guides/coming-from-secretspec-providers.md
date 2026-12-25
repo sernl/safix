@@ -38,7 +38,7 @@ Where a row says secretspec reads through safix, the route is secretspec's `safi
 | `fly` | |
 | `cloudflare` | |
 | `scaleway` | |
-| `kubernetes` | Not a target yet. |
+| `kubernetes` | The `kubernetes` sync target, through `kubectl`, in all four modes: one key of a Secret, which is secretspec's `k8s+secret`, with the Secret's other keys left as they are: [Syncing with a Kubernetes Secret](kubernetes.md). `k8s+configmap` is not a target: a ConfigMap is not a secret store, and a secret found in one belongs in a Secret, moved once with `kubectl get` and `safix set`. |
 | `awssm` | |
 | `awsps` | |
 | `gcsm` | |

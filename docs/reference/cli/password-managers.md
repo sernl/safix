@@ -205,3 +205,21 @@ An address is `<file>#<key>`, with the key path's parts separated by `/`.
 `ejson` decrypts every value of a file to reach one; safix reads the output in memory once per run, keeps the values mappings name and wipes the rest.
 No field is carried.
 The refusals are under [Registered store targets](../refusals.md#registered-store-targets); the guide is [Reading an EJSON file](../../guides/ejson.md).
+
+## The kubernetes target
+
+```text
+safix audit kubernetes [<mapping>...] [--json]
+safix sync kubernetes [<mapping>...] [--json]
+```
+
+Compares or converges `flake.safix.kubernetes.mappings` with single keys of Kubernetes Secrets, through `kubectl`.
+An address is `<namespace>/<secret>#<key>`.
+
+Every invocation names the declared context; the current context is never used.
+A run asks the server for its version first and refuses where it does not answer.
+A Secret that is not there is created from a manifest on standard input; one that is there receives a merge patch on standard input naming the one key, so its other keys, labels and type stay.
+Every write is read back, and nothing is deleted.
+A two-way mapping remembers its last agreement in the Secret `<secret>.safix-sync-state`, under the same key.
+No field is carried.
+The refusals are under [Registered store targets](../refusals.md#registered-store-targets); the guide is [Syncing with a Kubernetes Secret](../../guides/kubernetes.md).

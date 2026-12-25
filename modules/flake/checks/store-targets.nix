@@ -68,6 +68,16 @@
         key: settings: mode: side:
         violations key (settings // { mappings.a = mapping key mode "tok" side; });
       entry = key: path: one key { } "backup" { inherit path; };
+      secret =
+        side:
+        one "kubernetes" { context = "fixture"; } "two-way" (
+          {
+            namespace = "app";
+            secret = "web";
+            key = "token";
+          }
+          // side
+        );
     in
     {
       checks.safix-store-targets = mkStructuralCheck {
@@ -187,6 +197,17 @@
               key = "api/_note";
             };
           };
+          kubernetes = {
+            sound = secret { };
+            noContext = one "kubernetes" { } "backup" {
+              namespace = "app";
+              secret = "web";
+              key = "token";
+            };
+            badName = secret { secret = "Web"; };
+            badKey = secret { key = "a/b"; };
+            record = secret { secret = "web.safix-sync-state"; };
+          };
         };
         expected = {
           sound = [ ];
@@ -271,6 +292,21 @@
                 ];
             readable = [
               "flake.safix.ejson.mappings.a names 'app.ejson#api/_note', which is a key ejson leaves readable, because its name begins with '_'"
+            ];
+          };
+          kubernetes = {
+            sound = [ ];
+            noContext = [
+              "flake.safix.kubernetes.context is not set, and safix never writes to whichever context happens to be current"
+            ];
+            badName = [
+              "flake.safix.kubernetes.mappings.a names 'app/Web#token', which is a Secret name Kubernetes does not accept"
+            ];
+            badKey = [
+              "flake.safix.kubernetes.mappings.a names 'app/web#a/b', which is a key a Secret cannot hold"
+            ];
+            record = [
+              "flake.safix.kubernetes.mappings.a names app/web.safix-sync-state#token, and a Secret whose name ends in '.safix-sync-state' is where safix records a two-way mapping's last agreement"
             ];
           };
         };

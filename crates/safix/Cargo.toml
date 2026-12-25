@@ -120,6 +120,12 @@ path = "tests/support/op-stub.rs"
 name = "safix-secret-tool-stub"
 path = "tests/support/secret-tool-stub.rs"
 
+# A `kubectl` holding Secrets in a directory, for the kubernetes suite. The real
+# command runs in `checks.safix-kubernetes-cli`, against an HTTP double.
+[[bin]]
+name = "safix-kubectl-stub"
+path = "tests/support/kubectl-stub.rs"
+
 # An `ejson` that answers `decrypt` alone, for the ejson suite. The real tool
 # runs in `checks.safix-ejson-cli`.
 [[bin]]

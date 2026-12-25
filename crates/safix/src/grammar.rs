@@ -146,6 +146,7 @@ pub(crate) const TARGETS: &[&str] = &[
     "gopass",
     "passage",
     "ejson",
+    "kubernetes",
 ];
 
 /// `--entry <file>`.

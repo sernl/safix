@@ -39,5 +39,6 @@
     "gopass"
     "passage"
     "ejson"
+    "kubernetes"
   ];
 }

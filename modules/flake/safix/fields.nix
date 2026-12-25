@@ -200,6 +200,15 @@ let
       notes = "unsupported";
       tags = "unsupported";
     };
+
+    # A Secret's key names bytes; labels and annotations belong to the whole Secret
+    # and to whoever made it.
+    kubernetes = {
+      username = "unsupported";
+      url = "unsupported";
+      notes = "unsupported";
+      tags = "unsupported";
+    };
   };
 in
 {

@@ -195,6 +195,7 @@ never their contents. The exit status is the same with or without it.
   gopass           an entry of a gopass store
   passage          an entry of a passage store
   ejson            a value in an EJSON file, read and never written
+  kubernetes       a key of a Kubernetes Secret
 
 \u{2500}\u{2500} the clan target \u{2500}\u{2500}
 Both sides of each mapping are read and compared, and nothing is written. A
@@ -311,6 +312,7 @@ refusal alone, in both modes.
   gopass           an entry of a gopass store
   passage          an entry of a passage store
   ejson            a value in an EJSON file, read and never written
+  kubernetes       a key of a Kubernetes Secret
 
 \u{2500}\u{2500} the clan target \u{2500}\u{2500}
 Moves values across the boundary to or from clan, one declared mapping at a

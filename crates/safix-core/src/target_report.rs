@@ -57,6 +57,8 @@ pub enum StoreTarget {
     Passage,
     /// Values in EJSON files, read through `ejson` and never written.
     Ejson,
+    /// Keys of Kubernetes Secrets, through `kubectl`.
+    Kubernetes,
 }
 
 impl StoreTarget {
@@ -68,6 +70,7 @@ impl StoreTarget {
         Self::Gopass,
         Self::Passage,
         Self::Ejson,
+        Self::Kubernetes,
     ];
 
     /// The word the command line, the modes and the reports name this target
@@ -81,6 +84,7 @@ impl StoreTarget {
             Self::Gopass => "gopass",
             Self::Passage => "passage",
             Self::Ejson => "ejson",
+            Self::Kubernetes => "kubernetes",
         }
     }
 
@@ -95,6 +99,7 @@ impl StoreTarget {
             Self::Gopass => "flake.safix.gopass",
             Self::Passage => "flake.safix.passage",
             Self::Ejson => "flake.safix.ejson",
+            Self::Kubernetes => "flake.safix.kubernetes",
         }
     }
 
@@ -108,6 +113,7 @@ impl StoreTarget {
             Self::Gopass => "the gopass stores",
             Self::Passage => "the passage store",
             Self::Ejson => "the EJSON files",
+            Self::Kubernetes => "the declared Kubernetes cluster",
         }
     }
 
@@ -123,6 +129,7 @@ impl StoreTarget {
             Self::Gopass => ["safix-to-gopass", "gopass-to-safix"],
             Self::Passage => ["safix-to-passage", "passage-to-safix"],
             Self::Ejson => ["safix-to-ejson", "ejson-to-safix"],
+            Self::Kubernetes => ["safix-to-kubernetes", "kubernetes-to-safix"],
         }
     }
 
@@ -284,6 +291,7 @@ pub(crate) fn open<'p>(
         StoreTarget::Gopass => Ok(Box::new(crate::pass_tree::PassTree::gopass(declared)?)),
         StoreTarget::Passage => Ok(Box::new(crate::pass_tree::PassTree::passage(declared)?)),
         StoreTarget::Ejson => Ok(Box::new(crate::ejson::Ejson::open(workspace, declared)?)),
+        StoreTarget::Kubernetes => Ok(Box::new(crate::kubernetes::Kubernetes::open(declared)?)),
     }
 }
 

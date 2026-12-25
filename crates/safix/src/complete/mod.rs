@@ -587,6 +587,7 @@ mod tests {
                 "gopass",
                 "passage",
                 "ejson",
+                "kubernetes",
             ]
         );
     }

@@ -2228,6 +2228,14 @@
         checks.safix-sops-file = mode "safix-sops-file" "sops_file" "";
         checks.safix-age-dotenv = mode "safix-age-dotenv" "age_dotenv" "";
 
+        # Kubernetes Secrets against `crates/safix/tests/support/kubectl-stub.rs`,
+        # and through the real `kubectl` against an HTTP double of the API server
+        # the test runs on a loopback port. No check runs a cluster.
+        checks.safix-kubernetes = mode "safix-kubernetes" "kubernetes" "";
+        checks.safix-kubernetes-cli = integration.runOneWith [
+          pkgs.kubectl
+        ] config.checks.safix-integration "safix-kubernetes-cli" "kubernetes_cli" "";
+
         # EJSON files against `crates/safix/tests/support/ejson-stub.rs`, and
         # through the real `ejson`.
         checks.safix-ejson = mode "safix-ejson" "ejson" "";

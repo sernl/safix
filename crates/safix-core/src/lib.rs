@@ -106,6 +106,7 @@ pub mod install;
 #[cfg(test)]
 mod key_fixtures;
 pub mod keygen;
+pub mod kubernetes;
 mod lock_bump;
 pub mod migrate;
 pub mod model;
