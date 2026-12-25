@@ -34,7 +34,8 @@
 //! the backend under a suffix evaluation reserves. The companion is protected
 //! by the same access policy as the secret it sits beside, which is why it is
 //! preferred over a store's metadata or tags: those are commonly readable by
-//! principals that cannot read values, and the memory is a digest of a value.
+//! principals that cannot read values, and the memory is a salted hash of a
+//! value, against which a guess can be tested.
 //!
 //! This is separate from sops: safix forces sops' own Vault and Azure Key Vault
 //! key services off, and nothing here encrypts a safix file with a store's key.
@@ -44,12 +45,12 @@
 pub mod aws;
 pub mod azure;
 mod cloud;
-pub mod google;
-pub mod doppler;
-pub mod infisical;
 mod cloudflare;
 mod create_only;
+pub mod doppler;
 mod fly;
+pub mod google;
+pub mod infisical;
 mod json;
 mod process;
 pub mod scaleway;
@@ -257,7 +258,7 @@ impl Store {
             }
             StoreTarget::Doppler => Box::new(doppler::Doppler::open(location)?),
             StoreTarget::Infisical => Box::new(infisical::Infisical::open(location)?),
-                other => unreachable!("{} is not a secret-store target", other.word()),
+            other => unreachable!("{} is not a secret-store target", other.word()),
         };
         Ok(Self {
             kind,
