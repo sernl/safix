@@ -2,7 +2,8 @@
 
 safix keeps secrets encrypted in git with [sops](https://github.com/getsops/sops) and [age](https://age-encryption.org).
 You declare who holds each value, a person, a machine or a service, and safix chooses the encrypted file and writes the recipient policy in `.sops.yaml`.
-It installs the values on NixOS, nix-darwin and home-manager, or hands them to a process with `safix run` in a project without Nix.
+It installs the values on NixOS, nix-darwin, home-manager and Finix, or hands them to a process with `safix run` in a project without Nix.
+`safix sync` keeps chosen entries in step with password managers and other secret stores.
 
 ## Install
 
@@ -121,12 +122,13 @@ Then mint alice's identity:
 $ git init && git add .
 Initialized empty Git repository in /home/alice/web/.git/
 $ safix keygen --kind age
-Public recipient: age17t5058rmqlh7grzdmthcml9j88ragwzxhvzy6ay9swuanfvthuuqam3f5t
+Public recipient: age1pq1…
 Private identity: /home/alice/.config/sops/age/keys.txt
 Declare the public recipient for your safix user; keep an independently verified encrypted backup.
 ```
 
-Your recipient differs, because `keygen` mints a new identity each time it runs; if you already hold one, `safix keygen --show` prints its recipient instead.
+The recipient is a hybrid post-quantum one of about 2,000 characters, shortened here; copy the whole of yours.
+`keygen` mints a new identity each time it runs; if you already hold one, `safix keygen --show` prints its recipient instead.
 
 On web, `ssh-to-age` prints the host's recipient, read from its SSH host key:
 
@@ -283,11 +285,21 @@ $ safix run --all -- printenv DATABASE_URL API_TOKEN
 
 A Mac imports `darwinModules.safix` and receives what its machine holds; [`examples/nix-darwin/`](examples/nix-darwin) has one Mac, one secret and the launchd daemon that reads it, and [nix-darwin](docs/guides/nix-darwin.md) walks it.
 
+### Finix
+
+A [Finix](https://github.com/finix-community/finix) host imports `finixModules.safix` and declares the same `safix.*` options, except the few [Profile options](docs/reference/profile-options.md#finix) names.
+
+## Syncing with other stores
+
+A mapping under `flake.safix.<target>` or in `safix.toml` ties one entry to one item of another store, and `safix sync` brings the two together through that store's own command.
+The targets include KeePassXC, `pass`, 1Password, Bitwarden, cloud secret managers and Kubernetes, and some can only be read or only be written.
+[Syncing to password managers](docs/guides/syncing-password-managers.md) explains the modes, and [the documentation index](docs/index.md#guides) has a guide for each store.
+
 ## What is protected
 
 Someone who holds none of the identities of a value's audience learns no value from the repository.
 They do learn the entry names, which files exist, every recipient and the commit history.
-Outside the repository, plaintext exists only where safix installs or delivers a value, such as the store on a host or the environment of a process started by `safix run`.
+Outside the repository, plaintext exists only where safix installs or delivers a value, such as the store on a host, the environment of a process started by `safix run`, or a store an entry is synced to.
 Removing someone from an audience falls under the revocation rule in [Custody](docs/concepts/custody.md), and [After removing access](docs/guides/after-removing-access.md) is the procedure.
 [Threat model](docs/concepts/threat-model.md) states each surface in full.
 

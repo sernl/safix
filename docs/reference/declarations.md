@@ -144,7 +144,8 @@ An entry is keyed by its entry name or by its variable, as a declaration file's 
 
 Declaring none of them leaves the contract empty, as it was before these options existed: every entry is required, has no description and no scope, and takes the variable its name yields.
 They are refused beside `flake.safix.declarationFile`, whose file declares its delivery itself.
-A default value, a type and a generator are declared only in a declaration file.
+A default value, and a type for an entry nothing generates, are declared only in a declaration file.
+In nix an entry's generator, with its type, is `flake.safix.users.<name>.private.<entry>.generator`.
 
 #### `flake.safix.delivery.entries`
 
