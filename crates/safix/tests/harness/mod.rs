@@ -328,6 +328,32 @@ pub fn aws_stub() -> &'static str {
         .as_str()
 }
 
+/// The `gcloud`, `az` or `scw` a cloud secret store test delegates across, by
+/// the word its variables carry.
+///
+/// None of the three services runs offline, so these stubs are the only ones
+/// any check runs. See the heads of `tests/support/{gcloud,az,scw}-stub.rs`.
+pub fn cloud_stub(tool: &str) -> &'static str {
+    static GCLOUD: OnceLock<String> = OnceLock::new();
+    static AZ: OnceLock<String> = OnceLock::new();
+    static SCW: OnceLock<String> = OnceLock::new();
+    match tool {
+        "GCLOUD" => GCLOUD.get_or_init(|| {
+            located(
+                "SAFIX_TEST_GCLOUD_STUB",
+                env!("CARGO_BIN_EXE_safix-gcloud-stub"),
+            )
+        }),
+        "AZ" => {
+            AZ.get_or_init(|| located("SAFIX_TEST_AZ_STUB", env!("CARGO_BIN_EXE_safix-az-stub")))
+        }
+        "SCW" => {
+            SCW.get_or_init(|| located("SAFIX_TEST_SCW_STUB", env!("CARGO_BIN_EXE_safix-scw-stub")))
+        }
+        other => panic!("no cloud stub answers for {other}"),
+    }
+}
+
 /// The master password every bitwarden run in this suite unlocks with.
 ///
 /// Plainly not a credential, the way [`OP_FIXTURE_TOKEN`] is plainly not one,
@@ -2072,6 +2098,62 @@ impl Fixture {
     /// One of the `aws` stub's records: `argv` or `writes`.
     pub fn aws_recorded(&self, name: &str) -> Vec<String> {
         std::fs::read_to_string(self.aws_spool().join(name))
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// Where one cloud stub keeps its secrets and records its invocations.
+    pub fn cloud_spool(&self, tool: &str) -> PathBuf {
+        self.work.join(format!("{}-spool", tool.to_lowercase()))
+    }
+
+    /// The environment a cloud secret store run needs: the client pointed at
+    /// its stub, and the spool the stub keeps its store in.
+    pub fn cloud_env(&self, tool: &str) -> Vec<(String, String)> {
+        vec![
+            (format!("SAFIX_{tool}"), cloud_stub(tool).to_owned()),
+            (
+                format!("SAFIX_{tool}_STUB_SPOOL"),
+                self.cloud_spool(tool).to_string_lossy().into_owned(),
+            ),
+        ]
+    }
+
+    /// Put a secret's versions, oldest first, in a cloud stub as another writer
+    /// would.
+    pub fn cloud_seed(&self, tool: &str, name: &str, versions: &[&str]) {
+        let secrets = self.cloud_spool(tool).join("secrets");
+        std::fs::create_dir_all(&secrets).unwrap();
+        let versions: Vec<&[u8]> = versions.iter().map(|value| value.as_bytes()).collect();
+        write_json(
+            &secrets.join(name.to_ascii_lowercase().replace('/', "%")),
+            &json!({ "name": name, "versions": versions }),
+        );
+    }
+
+    /// Every version a cloud stub holds of a secret, oldest first, or none
+    /// where it holds no secret by that name.
+    pub fn cloud_holds(&self, tool: &str, name: &str) -> Option<Vec<String>> {
+        let file = self
+            .cloud_spool(tool)
+            .join("secrets")
+            .join(name.to_ascii_lowercase().replace('/', "%"));
+        let held: Value = serde_json::from_slice(&std::fs::read(file).ok()?).unwrap();
+        let versions: Vec<Vec<u8>> = serde_json::from_value(held["versions"].clone()).unwrap();
+        Some(
+            versions
+                .into_iter()
+                .map(|value| String::from_utf8(value).unwrap())
+                .collect(),
+        )
+    }
+
+    /// One of a cloud stub's records, a line per invocation: `argv` or
+    /// `writes`.
+    pub fn cloud_recorded(&self, tool: &str, name: &str) -> Vec<String> {
+        std::fs::read_to_string(self.cloud_spool(tool).join(name))
             .unwrap_or_default()
             .lines()
             .map(str::to_owned)
@@ -5960,6 +6042,24 @@ fn secret_server_stubs() -> Vec<(&'static str, &'static str, &'static str, &'sta
             "SAFIX_AWS",
             aws_stub(),
             "SAFIX_AWS_STUB_SPOOL",
+        ),
+        (
+            "google-secret-manager",
+            "SAFIX_GCLOUD",
+            cloud_stub("GCLOUD"),
+            "SAFIX_GCLOUD_STUB_SPOOL",
+        ),
+        (
+            "azure-key-vault",
+            "SAFIX_AZ",
+            cloud_stub("AZ"),
+            "SAFIX_AZ_STUB_SPOOL",
+        ),
+        (
+            "scaleway-secret-manager",
+            "SAFIX_SCW",
+            cloud_stub("SCW"),
+            "SAFIX_SCW_STUB_SPOOL",
         ),
     ]
 }

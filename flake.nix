@@ -198,6 +198,7 @@
         ./modules/flake/checks/vault.nix
         ./modules/flake/checks/migrate-plan.nix
         ./modules/flake/checks/secret-stores.nix
+        ./modules/flake/checks/cloud-secret-stores.nix
         ./modules/flake/devshell.nix
         ./modules/flake/fuzz.nix
         ./modules/flake/lib.nix

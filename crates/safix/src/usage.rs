@@ -307,6 +307,12 @@ logs in. Secrets under a declared prefix that no mapping declares are
 reported as lingering, leaving out the companion secrets named
 <name>.safix-sync-state where a two-way mapping keeps its last agreement.
 
+\u{2500}\u{2500} the Google, Azure and Scaleway targets \u{2500}\u{2500}
+google-secret-manager, azure-key-vault and scaleway-secret-manager.
+Compared the same way through gcloud, az and scw, which must already be
+authenticated. The companion secrets left out are named
+<name>-safix-sync-state.
+
 \u{2500}\u{2500} why this is a verb of its own and not four more rows in `check` \u{2500}\u{2500}
 `check` decrypts nothing, which is what lets one machine judge files
 belonging to people whose keys it does not have, and it needs no clan and no
@@ -818,6 +824,18 @@ is refused because the CLI would turn it into a newline. No mode deletes a
 secret or a version; the versions a write supersedes stay readable in the
 store. A signed-out client or a sealed server is refused before any mapping
 is read, naming what you run.
+
+\u{2500}\u{2500} the Google, Azure and Scaleway targets \u{2500}\u{2500}
+google-secret-manager, azure-key-vault and scaleway-secret-manager.
+The value reaches the client on standard input only: gcloud reads it as
+--data-file=-, az as --file /dev/stdin and scw as data=@/dev/stdin. None of
+the three services accepts a condition on a new version, so the version this
+run read is rechecked just before the write, which narrows the race with
+another writer without closing it, and every write is read back. A value
+holding a carriage return is refused on azure-key-vault, because az would turn
+it into a newline. No mode deletes, disables, recovers or purges anything; the
+versions a write supersedes stay readable in the store. A signed-out client is
+refused before any mapping is read, naming what you run.
 ";
 
 /// `safix get -h`.

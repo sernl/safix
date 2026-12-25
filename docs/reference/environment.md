@@ -198,6 +198,9 @@ Each variable below names the executable to run instead of the one `PATH` finds.
 | `SAFIX_OPENBAO` | `bao`, the OpenBao client |
 | `SAFIX_HASHICORP_VAULT` | `vault`, the HashiCorp Vault client |
 | `SAFIX_AWS` | `aws`, the AWS CLI, for Secrets Manager and Parameter Store |
+| `SAFIX_GCLOUD` | `gcloud`, the Google Cloud CLI, for Secret Manager |
+| `SAFIX_AZ` | `az`, the Azure CLI, for Key Vault |
+| `SAFIX_SCW` | `scw`, the Scaleway CLI, for Secret Manager |
 | `SAFIX_YKMAN` | `ykman` |
 | `SAFIX_SSH` | `ssh` |
 | `SAFIX_SSH_KEYGEN` | `ssh-keygen` |

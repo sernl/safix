@@ -272,7 +272,7 @@
                     install -Dm555 "$executable" "$out/libexec/$target"
                   done
 
-              for required in safix safix-nix-stub safix-test-shim safix-clan-stub safix-card-stub safix-age-plugin-stub safix-pass-stub safix-op-stub safix-lpass-stub safix-protonpass-stub safix-dcli-stub safix-bws-stub safix-passbolt-stub safix-keeper-stub safix-projection-dump safix-bao-stub safix-aws-stub; do
+              for required in safix safix-nix-stub safix-test-shim safix-clan-stub safix-card-stub safix-age-plugin-stub safix-pass-stub safix-op-stub safix-lpass-stub safix-protonpass-stub safix-dcli-stub safix-bws-stub safix-passbolt-stub safix-keeper-stub safix-projection-dump safix-bao-stub safix-aws-stub safix-gcloud-stub safix-az-stub safix-scw-stub; do
                 [ -x "$out/libexec/$required" ] \
                   || { echo "the suite did not build $required" >&2; exit 1; }
               done

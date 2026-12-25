@@ -83,6 +83,12 @@ pub enum StoreTarget {
     AwsSecretsManager,
     /// AWS Systems Manager Parameter Store, through `aws`.
     AwsParameterStore,
+    /// Google Secret Manager, through `gcloud`.
+    GoogleSecretManager,
+    /// Azure Key Vault secrets, through `az`.
+    AzureKeyVault,
+    /// Scaleway Secret Manager, through `scw`.
+    ScalewaySecretManager,
 }
 
 impl StoreTarget {
@@ -107,6 +113,9 @@ impl StoreTarget {
         Self::HashicorpVault,
         Self::AwsSecretsManager,
         Self::AwsParameterStore,
+        Self::GoogleSecretManager,
+        Self::AzureKeyVault,
+        Self::ScalewaySecretManager,
     ];
 
     /// The word the command line, the modes and the reports name this target
@@ -133,6 +142,9 @@ impl StoreTarget {
             Self::HashicorpVault => "hashicorp-vault",
             Self::AwsSecretsManager => "aws-secrets-manager",
             Self::AwsParameterStore => "aws-parameter-store",
+            Self::GoogleSecretManager => "google-secret-manager",
+            Self::AzureKeyVault => "azure-key-vault",
+            Self::ScalewaySecretManager => "scaleway-secret-manager",
         }
     }
 
@@ -160,6 +172,9 @@ impl StoreTarget {
             Self::HashicorpVault => "flake.safix.hashicorpVault.mappings",
             Self::AwsSecretsManager => "flake.safix.awsSecretsManager.mappings",
             Self::AwsParameterStore => "flake.safix.awsParameterStore.mappings",
+            Self::GoogleSecretManager => "flake.safix.googleSecretManager.mappings",
+            Self::AzureKeyVault => "flake.safix.azureKeyVault.mappings",
+            Self::ScalewaySecretManager => "flake.safix.scalewaySecretManager.mappings",
         }
     }
 
@@ -186,6 +201,9 @@ impl StoreTarget {
             Self::HashicorpVault => "the hashicorp-vault target",
             Self::AwsSecretsManager => "the aws-secrets-manager target",
             Self::AwsParameterStore => "the aws-parameter-store target",
+            Self::GoogleSecretManager => "the google-secret-manager target",
+            Self::AzureKeyVault => "the azure-key-vault target",
+            Self::ScalewaySecretManager => "the scaleway-secret-manager target",
         }
     }
 
@@ -219,6 +237,15 @@ impl StoreTarget {
             Self::AwsParameterStore => [
                 "safix-to-aws-parameter-store",
                 "aws-parameter-store-to-safix",
+            ],
+            Self::GoogleSecretManager => [
+                "safix-to-google-secret-manager",
+                "google-secret-manager-to-safix",
+            ],
+            Self::AzureKeyVault => ["safix-to-azure-key-vault", "azure-key-vault-to-safix"],
+            Self::ScalewaySecretManager => [
+                "safix-to-scaleway-secret-manager",
+                "scaleway-secret-manager-to-safix",
             ],
         }
     }
@@ -394,7 +421,10 @@ pub(crate) fn open<'p>(
         StoreTarget::OpenBao
         | StoreTarget::HashicorpVault
         | StoreTarget::AwsSecretsManager
-        | StoreTarget::AwsParameterStore => crate::secret_store::open(target, declared),
+        | StoreTarget::AwsParameterStore
+        | StoreTarget::GoogleSecretManager
+        | StoreTarget::AzureKeyVault
+        | StoreTarget::ScalewaySecretManager => crate::secret_store::open(target, declared),
     }
 }
 

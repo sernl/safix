@@ -159,6 +159,9 @@ pub(crate) const TARGETS: &[&str] = &[
     "hashicorp-vault",
     "aws-secrets-manager",
     "aws-parameter-store",
+    "google-secret-manager",
+    "azure-key-vault",
+    "scaleway-secret-manager",
 ];
 
 /// `--entry <file>`.

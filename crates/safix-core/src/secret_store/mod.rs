@@ -42,9 +42,15 @@
 //! `docs/concepts/threat-model.md`'s "Values copied into another store".
 
 pub mod aws;
+pub mod azure;
+mod cloud;
+pub mod google;
 mod json;
 mod process;
+pub mod scaleway;
 pub mod vault;
+
+pub(crate) use cloud::STATE_SUFFIX as CLOUD_STATE_SUFFIX;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -107,6 +113,21 @@ pub struct Location {
     /// The prefix under which a listing looks for entries no mapping declares.
     #[serde(default)]
     pub prefix: Option<String>,
+    /// A cloud project.
+    #[serde(default)]
+    pub project: Option<String>,
+    /// The location of a project's regional secrets.
+    #[serde(default)]
+    pub location: Option<String>,
+    /// The account the client acts as.
+    #[serde(default)]
+    pub account: Option<String>,
+    /// A key vault's name.
+    #[serde(default)]
+    pub vault: Option<String>,
+    /// The subscription the client acts in.
+    #[serde(default)]
+    pub subscription: Option<String>,
 }
 
 /// The store half of a mapping.
@@ -118,6 +139,9 @@ pub struct Side {
     /// The key inside the secret, where the store's secrets are maps.
     #[serde(default)]
     pub key: Option<String>,
+    /// The path the name is under, where the store keeps the two apart.
+    #[serde(default)]
+    pub path: Option<String>,
 }
 
 /// The address one store half names, as reports and the backend spell it.
@@ -128,8 +152,14 @@ pub fn address_of(target: StoreTarget, side: &Side) -> String {
             &side.name,
             side.key.as_deref().unwrap_or(vault::DEFAULT_KEY),
         ),
-        StoreTarget::AwsSecretsManager | StoreTarget::AwsParameterStore => side.name.clone(),
-        #[allow(unreachable_patterns)]
+        StoreTarget::AwsSecretsManager
+        | StoreTarget::AwsParameterStore
+        | StoreTarget::GoogleSecretManager
+        | StoreTarget::AzureKeyVault => side.name.clone(),
+        StoreTarget::ScalewaySecretManager => scaleway::address(
+            side.path.as_deref().unwrap_or(scaleway::DEFAULT_PATH),
+            &side.name,
+        ),
         other => unreachable!("{} is not a secret-store target", other.word()),
     }
 }
@@ -193,7 +223,11 @@ impl Store {
             StoreTarget::AwsSecretsManager | StoreTarget::AwsParameterStore => {
                 Box::new(aws::Aws::open(kind, location)?)
             }
-            #[allow(unreachable_patterns)]
+            StoreTarget::GoogleSecretManager => Box::new(google::Google::open(kind, location)?),
+            StoreTarget::AzureKeyVault => Box::new(azure::Azure::open(kind, location)?),
+            StoreTarget::ScalewaySecretManager => {
+                Box::new(scaleway::Scaleway::open(kind, location)?)
+            }
             other => unreachable!("{} is not a secret-store target", other.word()),
         };
         Ok(Self {
@@ -353,6 +387,7 @@ mod tests {
         let side = Side {
             name: String::from("app/db"),
             key: None,
+            path: None,
         };
         assert_eq!(address_of(StoreTarget::OpenBao, &side), "app/db#value");
         assert_eq!(address_of(StoreTarget::AwsSecretsManager, &side), "app/db");

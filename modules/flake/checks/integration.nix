@@ -200,6 +200,11 @@ let
     SAFIX_TEST_BAO_STUB = "${suite}/libexec/safix-bao-stub";
     # The AWS CLI, held to the real one against moto by `checks.safix-aws-cli`.
     SAFIX_TEST_AWS_STUB = "${suite}/libexec/safix-aws-stub";
+    # The Google Cloud, Azure and Scaleway CLIs. None of the three services
+    # runs offline, so these stubs are the only ones any check runs.
+    SAFIX_TEST_GCLOUD_STUB = "${suite}/libexec/safix-gcloud-stub";
+    SAFIX_TEST_AZ_STUB = "${suite}/libexec/safix-az-stub";
+    SAFIX_TEST_SCW_STUB = "${suite}/libexec/safix-scw-stub";
   };
 
   # One check that runs one test of the compiled suite, with something on `PATH`

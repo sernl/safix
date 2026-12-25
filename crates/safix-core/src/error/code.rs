@@ -361,6 +361,8 @@ refusal_codes! {
     SecretStoreAddressAmbiguous => "safix::secret_store_address_ambiguous",
     SecretStoreSealed => "safix::secret_store_sealed",
     SecretStoreValueAltered => "safix::secret_store_value_altered",
+    SecretStoreValueTooLarge => "safix::secret_store_value_too_large",
+    SecretStoreWriteUnverified => "safix::secret_store_write_unverified",
 }
 
 /// The namespace shared by every refusal code.

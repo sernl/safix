@@ -2520,3 +2520,24 @@ pub(super) fn secret_store_value_altered(
         it where it is used."
     )
 }
+
+/// A value longer than the store keeps in one secret.
+pub(super) fn secret_store_value_too_large(target: &str, address: &str, limit: usize) -> String {
+    format!(
+        "the value for '{address}' is longer than {limit} bytes, the most {target}\n\
+        keeps in one secret, so nothing was sent and nothing was written for it.\n\
+        \n\
+        Keep this entry out of the store, or split it into entries that fit."
+    )
+}
+
+/// A write whose read-back did not answer with the value that was sent.
+pub(super) fn secret_store_write_unverified(target: &str, address: &str) -> String {
+    format!(
+        "{target} accepted a new version of '{address}', and reading that version\n\
+        back did not return the value safix sent.\n\
+        \n\
+        The version is in the store and safix deletes nothing, so look at it before\n\
+        anything uses it. The version it superseded is still there."
+    )
+}

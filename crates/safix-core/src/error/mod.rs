@@ -3439,6 +3439,26 @@ pub enum Error {
         /// How many secrets answer to it.
         matched: usize,
     },
+
+    /// A value longer than the store keeps in one secret.
+    #[error("{}", prose::secret_store_value_too_large(target, address, *.limit))]
+    SecretStoreValueTooLarge {
+        /// The store target's word.
+        target: &'static str,
+        /// The address that was not written.
+        address: String,
+        /// The most bytes the store keeps.
+        limit: usize,
+    },
+
+    /// A write whose read-back did not answer with the value that was sent.
+    #[error("{}", prose::secret_store_write_unverified(target, address))]
+    SecretStoreWriteUnverified {
+        /// The store target's word.
+        target: &'static str,
+        /// The address that was written.
+        address: String,
+    },
 }
 
 /// The result type this crate returns.

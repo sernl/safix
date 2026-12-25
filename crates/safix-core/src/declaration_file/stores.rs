@@ -260,6 +260,9 @@ fn registered(target: StoreTarget) -> &'static Target {
         StoreTarget::HashicorpVault => &HASHICORP_VAULT,
         StoreTarget::AwsSecretsManager => &AWS_SECRETS_MANAGER,
         StoreTarget::AwsParameterStore => &AWS_PARAMETER_STORE,
+        StoreTarget::GoogleSecretManager => &GOOGLE_SECRET_MANAGER,
+        StoreTarget::AzureKeyVault => &AZURE_KEY_VAULT,
+        StoreTarget::ScalewaySecretManager => &SCALEWAY_SECRET_MANAGER,
     }
 }
 
@@ -942,6 +945,155 @@ static AWS_PARAMETER_STORE: Target = Target {
         Some(why.to_owned())
     },
     ..AWS
+};
+
+/// Why a cloud store's own companion name, in any case, is not a mapping's.
+const COMPANION: &str =
+    "ends in '-safix-sync-state', which is where safix keeps a two-way mapping's last agreement";
+
+/// Whether a name is a companion's on a store whose names may ignore case.
+fn is_companion(name: &str) -> bool {
+    name.to_ascii_lowercase()
+        .ends_with(crate::secret_store::CLOUD_STATE_SUFFIX)
+}
+
+/// One message per setting in `needed` that is unset once a mapping is
+/// declared.
+fn unset(
+    settings: &Map<String, Value>,
+    mapped: bool,
+    needed: &[(&str, &str)],
+) -> Vec<String> {
+    needed
+        .iter()
+        .filter(|(name, _)| mapped && settings.get(*name).is_none_or(Value::is_null))
+        .map(|(name, why)| format!(".{name} is null while mappings are declared, and {why}"))
+        .collect()
+}
+
+static GOOGLE_SECRET_MANAGER: Target = Target {
+    table: "google-secret-manager",
+    option: "flake.safix.googleSecretManager",
+    word: "google-secret-manager",
+    side: "google-secret-manager",
+    settings: &[
+        field("project", Holds::Optional),
+        field("location", Holds::Optional),
+        field("account", Holds::Optional),
+        field("prefix", Holds::Optional),
+    ],
+    address: &[field("name", Holds::Required)],
+    names: |_, side| text(side, "name").to_owned(),
+    refuses: |side| {
+        let name = text(side, "name");
+        let why = if is_companion(name) {
+            COMPANION
+        } else if !admitted(name, "_-", 238) || name.starts_with('-') {
+            "is not a letter, digit or underscore followed by up to 237 letters, digits, underscores and hyphens, the names Secret Manager admits with room for the '-safix-sync-state' companion"
+        } else {
+            return None;
+        };
+        Some(why.to_owned())
+    },
+    settings_refuse: |settings, mapped| {
+        unset(
+            settings,
+            mapped,
+            &[("project", "the same name is another secret in every project")],
+        )
+    },
+    ..PLAIN
+};
+
+static AZURE_KEY_VAULT: Target = Target {
+    table: "azure-key-vault",
+    option: "flake.safix.azureKeyVault",
+    word: "azure-key-vault",
+    side: "azure-key-vault",
+    settings: &[
+        field("vault", Holds::Optional),
+        field("subscription", Holds::Optional),
+        field("prefix", Holds::Optional),
+    ],
+    address: &[field("name", Holds::Required)],
+    // Lower-cased, so two names Key Vault reads as one are two mappings onto
+    // one address.
+    names: |_, side| text(side, "name").to_ascii_lowercase(),
+    refuses: |side| {
+        let name = text(side, "name");
+        let why = if is_companion(name) {
+            COMPANION
+        } else if !admitted(name, "-", 110) || name.starts_with('-') {
+            "is not a letter or digit followed by up to 109 letters, digits and hyphens, the names Key Vault admits with room for the '-safix-sync-state' companion"
+        } else {
+            return None;
+        };
+        Some(why.to_owned())
+    },
+    settings_refuse: |settings, mapped| {
+        unset(
+            settings,
+            mapped,
+            &[("vault", "the same name is another secret in every vault")],
+        )
+    },
+    ..PLAIN
+};
+
+static SCALEWAY_SECRET_MANAGER: Target = Target {
+    table: "scaleway-secret-manager",
+    option: "flake.safix.scalewaySecretManager",
+    word: "scaleway-secret-manager",
+    side: "scaleway-secret-manager",
+    settings: &[
+        field("project", Holds::Optional),
+        field("region", Holds::Optional),
+        field("profile", Holds::Optional),
+        field("prefix", Holds::Optional),
+    ],
+    address: &[
+        field("name", Holds::Required),
+        field(
+            "path",
+            Holds::Default(crate::secret_store::scaleway::DEFAULT_PATH),
+        ),
+    ],
+    names: |_, side| crate::secret_store::scaleway::address(text(side, "path"), text(side, "name")),
+    refuses: |side| {
+        let (name, path) = (text(side, "name"), text(side, "path"));
+        let sound = path == "/"
+            || path
+                .strip_prefix('/')
+                .is_some_and(|rest| rest.split('/').all(|part| admitted(part, "._-", part.len())));
+        if !sound {
+            Some(format!(
+                "has the path '{path}', which is not '/' or segments of letters, digits, dots, underscores and hyphens that each follow a '/'"
+            ))
+        } else if is_companion(name) {
+            Some(COMPANION.to_owned())
+        } else if !admitted(name, "._-", 238) {
+            Some("is not 1 to 238 letters, digits, dots, underscores and hyphens after its path, the names Secret Manager admits with room for the '-safix-sync-state' companion".to_owned())
+        } else {
+            None
+        }
+    },
+    settings_refuse: |settings, mapped| {
+        unset(
+            settings,
+            mapped,
+            &[
+                (
+                    "project",
+                    "the same path and name are another secret in every project",
+                ),
+                (
+                    "region",
+                    "the same path and name are another secret in every region",
+                ),
+            ],
+        )
+    },
+    ..PLAIN
 };
 
 /// Every target a declaration file may name.

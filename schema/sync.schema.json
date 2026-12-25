@@ -12,7 +12,7 @@
     "ok": { "type": "boolean", "description": "True exactly when no mapping has `fails` true." },
     "targets": {
       "type": "object",
-      "propertyNames": { "enum": ["clan", "keepassxc", "pass", "bitwarden", "1password", "secret-service", "lastpass", "protonpass", "dashlane", "bws", "passbolt", "keeper", "sops-file", "age-dotenv", "gopass", "passage", "ejson", "kubernetes", "macos-keychain", "setec", "openbao", "hashicorp-vault", "aws-secrets-manager", "aws-parameter-store"] },
+      "propertyNames": { "enum": ["clan", "keepassxc", "pass", "bitwarden", "1password", "secret-service", "lastpass", "protonpass", "dashlane", "bws", "passbolt", "keeper", "sops-file", "age-dotenv", "gopass", "passage", "ejson", "kubernetes", "macos-keychain", "setec", "openbao", "hashicorp-vault", "aws-secrets-manager", "aws-parameter-store", "google-secret-manager", "azure-key-vault", "scaleway-secret-manager"] },
       "additionalProperties": { "$ref": "#/$defs/target" }
     }
   },
