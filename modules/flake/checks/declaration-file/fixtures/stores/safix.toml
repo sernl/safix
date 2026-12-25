@@ -169,6 +169,122 @@ gopass = { mode = "safix-to-gopass", gopass = { path = "{user}/{name}" } }
 kubernetes = { mode = "backup", kubernetes = { namespace = "{user}", secret = "{name}", key = "value" } }
 setec = { mode = "backup", setec = { name = "{user}/{name}" } }
 
+[openbao]
+address = "https://bao.example.com:8200"
+namespace = "team"
+prefix = "apps/"
+
+[openbao.mappings.mail]
+mode = "two-way"
+safix = { user = "alice", name = "mail-password" }
+openbao = { name = "apps/mail", key = "password" }
+
+[hashicorp-vault]
+mount = "kv"
+
+[hashicorp-vault.mappings.mail]
+mode = "two-way"
+safix = { user = "alice", name = "mail-password" }
+hashicorp-vault = { name = "apps/mail" }
+
+[aws-secrets-manager]
+region = "eu-west-1"
+profile = "production"
+prefix = "app/"
+
+[aws-secrets-manager.mappings.mail]
+mode = "two-way"
+safix = { user = "alice", name = "mail-password" }
+aws-secrets-manager = { name = "app/mail" }
+
+[aws-parameter-store]
+endpoint = "http://127.0.0.1:5000"
+
+[aws-parameter-store.mappings.mail]
+mode = "two-way"
+safix = { user = "alice", name = "mail-password" }
+aws-parameter-store = { name = "/app/mail" }
+
+[google-secret-manager]
+project = "example"
+location = "europe-west1"
+account = "deploy@example.com"
+
+[google-secret-manager.mappings.mail]
+mode = "two-way"
+safix = { user = "alice", name = "mail-password" }
+google-secret-manager = { name = "app-mail" }
+
+[azure-key-vault]
+vault = "example"
+subscription = "production"
+
+[azure-key-vault.mappings.mail]
+mode = "two-way"
+safix = { user = "alice", name = "mail-password" }
+azure-key-vault = { name = "App-Mail" }
+
+[scaleway-secret-manager]
+project = "p1"
+region = "fr-par"
+profile = "production"
+
+[scaleway-secret-manager.mappings.mail]
+mode = "two-way"
+safix = { user = "alice", name = "mail-password" }
+scaleway-secret-manager = { name = "mail", path = "/app" }
+
+[doppler]
+project = "backend"
+config = "prd"
+prefix = ""
+
+[doppler.mappings.mail]
+mode = "two-way"
+safix = { user = "alice", name = "mail-password" }
+doppler = { name = "MAIL_PASSWORD" }
+
+[infisical]
+address = "https://infisical.example.com"
+project = "p-1"
+environment = "prod"
+path = "/backend"
+
+[infisical.mappings.mail]
+mode = "two-way"
+safix = { user = "alice", name = "mail-password" }
+infisical = { name = "MAIL_PASSWORD" }
+
+[fly.mappings.mail]
+mode = "backup"
+safix = { user = "alice", name = "mail-password" }
+fly = { app = "web-1", name = "MAIL_PASSWORD" }
+
+[cloudflare.mappings.mail]
+mode = "backup"
+safix = { user = "alice", name = "mail-password" }
+cloudflare = { account = "985e105f4ecef8ad9ca31a8372d0c353", store = "023e105f4ecef8ad9ca31a8372d0c353", name = "MAIL_PASSWORD" }
+
+[cloudflare.mappings.scoped]
+mode = "backup"
+safix = { user = "alice", name = "mail-password" }
+cloudflare = { account = "985e105f4ecef8ad9ca31a8372d0c353", store = "023e105f4ecef8ad9ca31a8372d0c353", name = "MAIL_PASSWORD_2", scopes = ["ai_gateway", "workers"] }
+
+[mirrors.servers]
+users = ["bob"]
+names = ["api-key"]
+openbao = { mode = "safix-to-openbao", openbao = { name = "{user}/{name}" } }
+hashicorp-vault = { mode = "hashicorp-vault-to-safix", hashicorp-vault = { name = "{user}/{name}", key = "token" } }
+aws-secrets-manager = { mode = "backup", aws-secrets-manager = { name = "{user}/{name}" } }
+aws-parameter-store = { mode = "backup", aws-parameter-store = { name = "/{user}/{name}" } }
+google-secret-manager = { mode = "backup", google-secret-manager = { name = "{user}-{name}" } }
+azure-key-vault = { mode = "backup", azure-key-vault = { name = "{user}-{name}" } }
+scaleway-secret-manager = { mode = "backup", scaleway-secret-manager = { name = "{name}", path = "/{user}" } }
+doppler = { mode = "backup", doppler = { name = "{name}" } }
+infisical = { mode = "backup", infisical = { name = "{name}" } }
+fly = { mode = "backup", fly = { app = "{user}", name = "API_KEY" } }
+cloudflare = { mode = "backup", cloudflare = { account = "985e105f4ecef8ad9ca31a8372d0c353", store = "023e105f4ecef8ad9ca31a8372d0c353", name = "{name}", scopes = [] } }
+
 [mirrors.keyring]
 users = ["alice", "bob"]
 names = ["deploy-*", "mail-*"]

@@ -26,6 +26,7 @@
       registry = {
         users = typed (lib.types.attrsOf types.profile) {
           alice = {
+            private.seed.intermediary = true;
             recipient = "age1fixtureaaa00000000000000000000000000000000000000000000000";
             private.api-token = { };
           };
@@ -34,8 +35,9 @@
       };
 
       # The refusals of one mapping named `m`, its store half `side`.
-      refusalsOf =
-        key: mode: side:
+      refusalsOf = refusalsOver "api-token";
+      refusalsOver =
+        name: key: mode: side:
         targets.${key}.violationsOf registry (
           typed targets.${key}.declaration.type (
             settings.${key} or { }
@@ -44,7 +46,7 @@
                 inherit mode;
                 safix = {
                   user = "alice";
-                  name = "api-token";
+                  inherit name;
                 };
                 ${key} = side;
               };
@@ -60,6 +62,20 @@
         };
         kubernetes.context = "fixture";
         setec.server = "https://secrets.example.ts.net";
+        googleSecretManager.project = "example";
+        azureKeyVault.vault = "example";
+        scalewaySecretManager = {
+          project = "p1";
+          region = "fr-par";
+        };
+        doppler = {
+          project = "backend";
+          config = "prd";
+        };
+        infisical = {
+          project = "p-1";
+          environment = "prod";
+        };
       };
 
       sound = {
@@ -100,6 +116,24 @@
         };
         passbolt.id = "11111111-1111-4111-8111-111111111111";
         keeper.uid = "-AAAAAAAAAAAAAAAAAAAA_";
+        openbao.name = "apps/db";
+        hashicorpVault.name = "apps/db";
+        awsSecretsManager.name = "app/db";
+        awsParameterStore.name = "/app/db";
+        googleSecretManager.name = "app-db";
+        azureKeyVault.name = "app-db";
+        scalewaySecretManager.name = "db";
+        doppler.name = "DB_PASSWORD";
+        infisical.name = "DB_PASSWORD";
+        fly = {
+          app = "web";
+          name = "DB_PASSWORD";
+        };
+        cloudflare = {
+          account = "985e105f4ecef8ad9ca31a8372d0c353";
+          store = "023e105f4ecef8ad9ca31a8372d0c353";
+          name = "DB_PASSWORD";
+        };
       };
 
       modesOf =
@@ -119,6 +153,24 @@
         key:
         refusalsOf key "${targets.${key}.word}-to-safix" (sound.${key} // { fields.tags = [ "work" ]; });
 
+      # The writing modes that offer an intermediary entry to a target without a
+      # refusal saying so, and the refusals that say so of a pull into one.
+      intermediaryOf =
+        key:
+        let
+          inherit (targets.${key}) word;
+          named = lib.filter (lib.hasSuffix "which is intermediary and is never delivered");
+          over = mode: named (refusalsOver "seed" key mode sound.${key});
+        in
+        {
+          offered = lib.filter (mode: over mode == [ ]) [
+            "safix-to-${word}"
+            "two-way"
+            "backup"
+          ];
+          pulled = over "${word}-to-safix";
+        };
+
       every = {
         push = true;
         pull = true;
@@ -132,6 +184,13 @@
         two-way = false;
         backup = false;
       };
+
+      backupOnly = {
+        push = false;
+        pull = false;
+        two-way = false;
+        backup = true;
+      };
     in
     {
       checks.safix-store-target-modes = mkStructuralCheck {
@@ -140,6 +199,10 @@
           # Every registered target, so one added without a row here is red.
           served = lib.mapAttrs (key: _: modesOf key) targets;
           tagless = lib.filter (key: tagged key == [ ]) (lib.attrNames targets);
+
+          intermediary = lib.filterAttrs (_: found: found.offered != [ ] || found.pulled != [ ]) (
+            lib.mapAttrs (key: _: intermediaryOf key) targets
+          );
 
           refusal = refusalsOf "keeper" "two-way" sound.keeper;
           addresses = {
@@ -178,11 +241,24 @@
             bws = pullOnly;
             passbolt = pullOnly;
             keeper = pullOnly;
+            openbao = every;
+            hashicorpVault = every;
+            awsSecretsManager = every;
+            awsParameterStore = every;
+            googleSecretManager = every;
+            azureKeyVault = every;
+            scalewaySecretManager = every;
+            doppler = every;
+            infisical = every;
+            fly = backupOnly;
+            cloudflare = backupOnly;
           };
           tagless = [
             "gopass"
             "passage"
           ];
+
+          intermediary = { };
 
           refusal = [
             "flake.safix.keeper.mappings.m is two-way, which Keeper cannot honour, because Keeper Commander writes a password only in an argument vector, in a file of commands, or on the standard input its own login prompts read"

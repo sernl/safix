@@ -88,6 +88,26 @@
           // side
         );
       setec = server: name: one "setec" { inherit server; } "two-way" { inherit name; };
+      bao = side: one "openbao" { } "two-way" ({ name = "apps/db"; } // side);
+      aws = key: name: one key { } "two-way" { inherit name; };
+      doppler =
+        settings: name:
+        one "doppler" (
+          {
+            project = "backend";
+            config = "prd";
+          }
+          // settings
+        ) "two-way" { inherit name; };
+      infisical =
+        settings: name:
+        one "infisical" (
+          {
+            project = "p-1";
+            environment = "prod";
+          }
+          // settings
+        ) "two-way" { inherit name; };
     in
     {
       checks.safix-store-targets = mkStructuralCheck {
@@ -230,6 +250,25 @@
             flag = setec "https://secrets.example.ts.net" "-json";
             record = setec "https://secrets.example.ts.net" "prod/token.safix-sync-state";
           };
+          openbao = {
+            sound = bao { };
+            folder = bao { name = "apps/"; };
+            key = bao { key = "a=b"; };
+            record = bao { name = "apps/db.safix-sync-state"; };
+          };
+          aws = {
+            sound = aws "awsSecretsManager" "app/db" ++ aws "awsParameterStore" "/app/db";
+            suffix = aws "awsSecretsManager" "app/db-abc123";
+            relative = aws "awsParameterStore" "app/db";
+            record = aws "awsParameterStore" "/app/db.safix-sync-state";
+          };
+          configStores = {
+            sound = doppler { } "DB_PASSWORD" ++ infisical { } "DB_PASSWORD";
+            noConfig = doppler { config = null; } "DB_PASSWORD";
+            folder = infisical { path = "backend/"; } "DB_PASSWORD";
+            reserved = doppler { } "DOPPLER_CONFIG";
+            record = infisical { } "DB_PASSWORD_SAFIX_SYNC_STATE";
+          };
         };
         expected = {
           sound = [ ];
@@ -278,7 +317,7 @@
               "flake.safix.ageDotenv.mappings.a names 'team#a-b', which is not a name every dotenv reader accepts"
             ];
             mixed = [
-              "flake.safix.ageDotenv.files.team.allRecipientsAfterWrite mixes post-quantum (age1pq1) and classic recipients, which age refuses to encrypt one file to"
+              "flake.safix.ageDotenv.files.team.allRecipientsAfterWrite mixes post-quantum (age1pq1, age1tagpq1) and classic recipients, which age refuses to encrypt one file to"
             ];
             twoNames = [
               "flake.safix.ageDotenv.files again and team both name deploy/team.env.age"
@@ -353,6 +392,45 @@
             ];
             record = [
               "flake.safix.setec.mappings.a names prod/token.safix-sync-state, and a secret whose name ends in '.safix-sync-state' is where safix records a two-way mapping's last agreement"
+            ];
+          };
+          openbao = {
+            sound = [ ];
+            folder = [
+              "flake.safix.openbao.mappings.a names 'apps/#value', which begins or ends with '/', so it names a folder rather than a secret"
+            ];
+            key = [
+              "flake.safix.openbao.mappings.a names 'apps/db#a=b', which has '=' in its key, which the client reads as the end of the key"
+            ];
+            record = [
+              "flake.safix.openbao.mappings.a names apps/db.safix-sync-state#value, and a path ending in '.safix-sync-state' is where safix keeps a two-way mapping's last agreement"
+            ];
+          };
+          aws = {
+            sound = [ ];
+            suffix = [
+              "flake.safix.awsSecretsManager.mappings.a names 'app/db-abc123', which ends in a hyphen and six characters, which Secrets Manager reads as the random suffix of a full ARN and may resolve to another secret"
+            ];
+            relative = [
+              "flake.safix.awsParameterStore.mappings.a names 'app/db', which holds '/' without beginning with one, which Parameter Store refuses for a hierarchical name"
+            ];
+            record = [
+              "flake.safix.awsParameterStore.mappings.a names /app/db.safix-sync-state, and a name ending in '.safix-sync-state' is where safix keeps a two-way mapping's last agreement"
+            ];
+          };
+          configStores = {
+            sound = [ ];
+            noConfig = [
+              "flake.safix.doppler.config is not set, and safix reaches Doppler only where the declaration says"
+            ];
+            folder = [
+              "flake.safix.infisical.path is 'backend/', which does not match /|(/[A-Za-z0-9_-]+)+"
+            ];
+            reserved = [
+              "flake.safix.doppler.mappings.a names 'DOPPLER_CONFIG', which is a name Doppler reserves"
+            ];
+            record = [
+              "flake.safix.infisical.mappings.a names DB_PASSWORD_SAFIX_SYNC_STATE, and a name ending in '_SAFIX_SYNC_STATE' is where safix keeps a two-way mapping's last agreement"
             ];
           };
         };
