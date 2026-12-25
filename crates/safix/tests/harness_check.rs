@@ -278,7 +278,7 @@ fn no_child_sees_the_operators_own_environment() {
     fixture
         .set("alice", "token", "fixture-token")
         .expect_success("seeding the entry the runs deliver");
-    let words = ["run", "alice", "--only", "token", "--", "env"];
+    let words = ["run", "--only", "token", "alice", "--", "env"];
     let scratch = format!("HOME={}", fixture.work.display());
     for (who, run) in [
         ("a child of safix", fixture.run_env(&words, None, &[])),
