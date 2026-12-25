@@ -49,7 +49,7 @@ use tokio::sync::Semaphore;
 use crate::age_audience;
 use crate::ciphertext::SOPS_NO_IDENTITY_OPENS;
 use crate::error::{Error, Result};
-use crate::offer::Attempt;
+use crate::offer::{Attempt, Offered};
 use crate::progress::{Progress, log, note};
 use crate::relocation::{self, PlainLeaf, SecretDocument};
 use crate::scratch;
@@ -559,15 +559,20 @@ fn relocate_document(
         } else {
             (logical_key, opaque_key)
         };
-        let decrypted = {
+        let unreadable = || Error::VaultRelocationUnreadable {
+            file: source_relative.to_owned(),
+            key: source_key.clone(),
+        };
+        let read = {
             let _quiet = scratch::quiet();
-            workspace.sops().decrypt_key(&source_absolute, source_key)?
+            workspace.sops().decrypt_key(&source_absolute, source_key)
+        };
+        let decrypted = match read {
+            Err(error) if crate::offer::is_unopened(&error) => return Err(unreadable()),
+            read => read?,
         };
         if decrypted.status != 0 {
-            return Err(Error::VaultRelocationUnreadable {
-                file: source_relative.to_owned(),
-                key: source_key.clone(),
-            });
+            return Err(unreadable());
         }
         if let Some(status) = scratch::interrupted() {
             return Ok(Some(status));
@@ -744,14 +749,13 @@ fn try_next_kind(code: Option<i32>, index: usize, count: usize) -> bool {
     code == Some(SOPS_NO_IDENTITY_OPENS) && index.saturating_add(1) < count
 }
 
-/// Say what every attempt offered when none of them opened `relative`.
-fn none_opened(progress: &dyn Progress, relative: &str, code: i32, attempts: &[Attempt]) {
-    if code == SOPS_NO_IDENTITY_OPENS
-        && let Some(offered) = crate::offer::describe(attempts)
-    {
+/// Say what every attempt offered, and where it was looked for, when none of
+/// them opened `relative`.
+fn none_opened(progress: &dyn Progress, relative: &str, code: i32, offered: Offered<'_>) {
+    if code == SOPS_NO_IDENTITY_OPENS {
         log(
             progress,
-            &format!("safix: no identity safix offered opens {relative}; it offered {offered}"),
+            &format!("safix: {}{}", offered.sentence(relative), offered.detail()),
         );
     }
 }
@@ -768,11 +772,11 @@ fn each_kind_until_one_opens(
     workspace: &Workspace,
     progress: &dyn Progress,
     relative: &str,
-    attempts: &[Attempt],
+    offered: Offered<'_>,
     command: impl Fn(&Attempt) -> Result<std::process::Command>,
 ) -> Result<i32> {
     let mut code = SOPS_NO_IDENTITY_OPENS;
-    for (index, attempt) in attempts.iter().enumerate() {
+    for (index, attempt) in offered.attempts.iter().enumerate() {
         let status = command(attempt)?
             .stdin(Stdio::inherit())
             .stdout(Stdio::inherit())
@@ -780,17 +784,17 @@ fn each_kind_until_one_opens(
             .status()
             .map_err(|cause| workspace.sops().unavailable(cause))?;
         code = status.code().unwrap_or(1);
-        if !try_next_kind(Some(code), index, attempts.len()) {
+        if !try_next_kind(Some(code), index, offered.attempts.len()) {
             break;
         }
-        if let Some(offered) = crate::offer::describe(std::slice::from_ref(attempt)) {
+        if let Some(tried) = crate::offer::describe(std::slice::from_ref(attempt)) {
             log(
                 progress,
-                &format!("safix: {offered} did not open {relative}; offering the next kind"),
+                &format!("safix: {tried} did not open {relative}; offering the next kind"),
             );
         }
     }
-    none_opened(progress, relative, code, attempts);
+    none_opened(progress, relative, code, offered);
     Ok(code)
 }
 
@@ -804,6 +808,7 @@ fn rewrap_one_at_a_time(
 ) -> Result<i32> {
     let identities = crate::ciphertext::Identities::from_environment()?;
     let attempts = crate::offer::attempts(&identities, true)?;
+    let offered = Offered::to_sops(&identities, &attempts);
     let sops = workspace.sops();
     for relative in managed {
         let present = workspace.vault_exists(relative)?;
@@ -812,22 +817,21 @@ fn rewrap_one_at_a_time(
             continue;
         }
         let before = recipients(workspace, relative)?;
-        let code =
-            each_kind_until_one_opens(workspace, progress, relative, &attempts, |attempt| {
-                sops.update_keys_command(
-                    workspace.vault_root(),
-                    relative,
-                    assume_yes,
-                    config,
-                    attempt,
-                )
-            })?;
+        let code = each_kind_until_one_opens(workspace, progress, relative, offered, |attempt| {
+            sops.update_keys_command(
+                workspace.vault_root(),
+                relative,
+                assume_yes,
+                config,
+                attempt,
+            )
+        })?;
         if code != 0 {
             return Ok(code);
         }
         if narrowed(workspace, progress, relative, &before)? {
             let code =
-                each_kind_until_one_opens(workspace, progress, relative, &attempts, |attempt| {
+                each_kind_until_one_opens(workspace, progress, relative, offered, |attempt| {
                     sops.rotate_command(workspace.vault_root(), relative, config, attempt)
                 })?;
             if code != 0 {
@@ -858,6 +862,7 @@ fn rewrap_together(
     let sops = workspace.sops();
     let identities = crate::ciphertext::Identities::from_environment()?;
     let attempts = crate::offer::attempts(&identities, true)?;
+    let offered = Offered::to_sops(&identities, &attempts);
     let mut present = Vec::new();
     let mut before = BTreeMap::new();
     for relative in managed {
@@ -943,7 +948,7 @@ fn rewrap_together(
         progress.write(&String::from_utf8_lossy(&output.stderr));
         let code = output.status.code().unwrap_or(1);
         if code != 0 {
-            none_opened(progress, relative, code, &attempts);
+            none_opened(progress, relative, code, offered);
             return Ok(code);
         }
         // One at a time and after the file's own re-wrap is replayed, so the
@@ -954,7 +959,7 @@ fn rewrap_together(
             None => false,
         };
         if rotate {
-            let code = rotate_replaying(workspace, progress, relative, config, &attempts)?;
+            let code = rotate_replaying(workspace, progress, relative, config, offered)?;
             if code != 0 {
                 return Ok(code);
             }
@@ -972,18 +977,18 @@ fn rotate_replaying(
     progress: &dyn Progress,
     relative: &str,
     config: Option<&Path>,
-    attempts: &[Attempt],
+    offered: Offered<'_>,
 ) -> Result<i32> {
     let sops = workspace.sops();
     let mut code = SOPS_NO_IDENTITY_OPENS;
-    for (index, attempt) in attempts.iter().enumerate() {
+    for (index, attempt) in offered.attempts.iter().enumerate() {
         let output = sops
             .rotate_command(workspace.vault_root(), relative, config, attempt)?
             .stdin(Stdio::null())
             .output()
             .map_err(|cause| sops.unavailable(cause))?;
         code = output.status.code().unwrap_or(1);
-        if try_next_kind(Some(code), index, attempts.len()) {
+        if try_next_kind(Some(code), index, offered.attempts.len()) {
             continue;
         }
         progress.write_output(&output.stdout);
@@ -991,7 +996,7 @@ fn rotate_replaying(
         break;
     }
     if code != 0 {
-        none_opened(progress, relative, code, attempts);
+        none_opened(progress, relative, code, offered);
     }
     Ok(code)
 }

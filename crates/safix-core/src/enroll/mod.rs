@@ -677,7 +677,12 @@ impl Ceremony<'_> {
             file: placement.file.clone(),
             status,
         };
-        let decrypted = self.workspace.sops().decrypt_key(&path, &placement.key)?;
+        let decrypted = match self.workspace.sops().decrypt_key(&path, &placement.key) {
+            Err(error) if crate::offer::is_unopened(&error) => {
+                return Err(unreadable(crate::ciphertext::SOPS_NO_IDENTITY_OPENS));
+            }
+            read => read?,
+        };
         if decrypted.status != 0 {
             return Err(unreadable(decrypted.status));
         }

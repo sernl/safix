@@ -35,13 +35,13 @@ pub(super) fn refusal(error: &Error) -> ProtocolError {
     ProtocolError::new(kind, code.as_str())
 }
 
-/// Whether a decryption failed for want of any identity, which is a
-/// permission the caller lacks rather than a fault.
+/// Whether a decryption failed for want of an identity that opens it, which is
+/// a permission the caller lacks rather than a fault.
 fn no_identity(error: &Error) -> bool {
     matches!(
         error,
         Error::DocumentOperation { operation: "decrypt", cause, .. }
-            if cause == "no identity source configured"
+            if crate::offer::opened_nothing(cause)
     )
 }
 
@@ -207,7 +207,7 @@ mod tests {
             refusal(&Error::DocumentOperation {
                 operation: "decrypt",
                 path: "/CANARY/secrets.yaml".into(),
-                cause: "no identity source configured".into(),
+                cause: "sops decrypt exited with status 128: no identity was found to open the document's data key".into(),
             }),
         );
         let text = std::str::from_utf8(&frame).unwrap();

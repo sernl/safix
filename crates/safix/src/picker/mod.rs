@@ -495,7 +495,14 @@ impl<'a> Session<'a> {
                     decrypted.status
                 ));
             }
-            Err(cause) => self.note = Some(format!("this entry did not decrypt: {cause}")),
+            Err(cause) => {
+                // One line, because the pane draws the note on one.
+                let cause = cause.to_string();
+                self.note = Some(format!(
+                    "this entry did not decrypt: {}",
+                    cause.lines().next().unwrap_or_default()
+                ));
+            }
         }
     }
 

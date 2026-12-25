@@ -139,7 +139,12 @@ pub fn existing_recipient() -> Option<String> {
         .map(str::to_owned)
 }
 
-/// Where sops looks for identities, or what the environment names instead.
+/// The identity file safix appends to, `SAFIX_AGE_KEY_FILE` or the default.
+///
+/// On macOS the default is the file standalone sops keeps under
+/// `~/Library/Application Support` where that one exists and the one under
+/// `~/.config` does not, because safix reads one identity file and a new one
+/// would hide the identities already held.
 ///
 /// Public because it is not this subcommand's answer but the package's: an
 /// identity minted here and a card's stub appended by
@@ -152,13 +157,7 @@ pub fn identity_file() -> PathBuf {
     {
         return PathBuf::from(named);
     }
-    let config = std::env::var_os("XDG_CONFIG_HOME")
-        .filter(|value| !value.is_empty())
-        .map_or_else(
-            || PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config"),
-            PathBuf::from,
-        );
-    config.join("sops").join("age").join("keys.txt")
+    crate::offer::Surroundings::process().default_identity_file()
 }
 
 /// Make the identity file's directory, at mode `0700`, and say whether the file
@@ -201,7 +200,7 @@ pub fn append_to_identity_file(keyfile: &std::path::Path, text: &str) -> Result<
 ///
 /// On macOS standalone sops falls back to `$HOME/Library/Application Support`
 /// rather than `$HOME/.config` when `XDG_CONFIG_HOME` is unset or empty, while
-/// [`identity_file`] keeps `.config` on every platform. `macos` is the
+/// [`identity_file`] prefers `.config` on every platform. `macos` is the
 /// platform as an argument, so the macOS answer is testable off macOS.
 #[must_use]
 pub fn standalone_sops_notice(
