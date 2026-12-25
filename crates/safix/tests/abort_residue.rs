@@ -354,6 +354,61 @@ fn a_signal_during_a_generator_leaves_no_staging_root() {
     }
 }
 
+/// A signal while Infisical's client reads the value leaves no link behind.
+///
+/// The link's own guard covers a return and a refusal; only the registration
+/// made before its directory exists covers a signal.
+// Drill: making the directory with `DirBuilder` in place of
+// `Staging::establish` turns this red.
+#[test]
+fn a_signal_during_an_infisical_write_leaves_no_link() {
+    for (signal, status) in [(Signal::INT, 130), (Signal::TERM, 143)] {
+        let mut fixture = Fixture::new();
+        fixture.seed_output("token", ALICE_FILE);
+        fixture.store_settings_are(
+            "infisical",
+            serde_json::json!({
+                "address": "https://infisical.example.com", "project": "p-1",
+                "environment": "prod", "path": "/backend",
+            }),
+        );
+        fixture.seed_store_mapping(
+            "infisical",
+            "db",
+            "safix-to-infisical",
+            ("alice", "token"),
+            &serde_json::json!({ "name": "DB_PASSWORD" }),
+            &serde_json::json!({}),
+        );
+        fixture
+            .set("alice", "token", "CANARY-in-the-pipe")
+            .expect_success("seeding safix's side");
+        let before = fixture.head();
+        let holding = fixture.infisical_spool().join("holding");
+        let mut environment = fixture.infisical_env();
+        environment.push((
+            "SAFIX_INFISICAL_STUB_HOLDS_A_WRITE".to_owned(),
+            "1".to_owned(),
+        ));
+
+        let run = fixture.interrupt_when(
+            &|_| holding.exists() && !fixture.staging_roots().is_empty(),
+            signal,
+            Addressee::Group,
+            &["sync", "infisical"],
+            "",
+            &harness::borrowed(&environment),
+        );
+
+        assert_eq!(run.code, Some(status), "{}", run.combined());
+        assert!(
+            fixture.staging_roots().is_empty(),
+            "the link's directory outlived signal {signal:?}"
+        );
+        assert_eq!(fixture.head(), before);
+    }
+}
+
 /// `SIGHUP`, from a terminal that went away, and `SIGQUIT`, from `^\`, take
 /// the same sweep and exit as a shell reports them. A caught `SIGQUIT` writes
 /// no core image of a process that may hold plaintext.

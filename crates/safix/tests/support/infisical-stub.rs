@@ -21,7 +21,8 @@
 //! - An invocation whose argument vector or environment carries a value it
 //!   holds, or a line of the spool's `forbidden` file, fails.
 //! - `secrets set` takes no positional value, and its `--file` has to be a link
-//!   to `/dev/stdin`: a file holding the value on disk fails.
+//!   to `/dev/stdin`, in a directory only its owner can enter: a file holding
+//!   the value on disk fails.
 //! - An invocation that does not name the declared instance, project,
 //!   environment and folder fails, and so does any verb but the four safix
 //!   runs: nothing here deletes.
@@ -33,10 +34,13 @@
 //! - `SAFIX_INFISICAL_STUB_MOVES=<name>=<value>`: after the first read of the
 //!   name, another writer sets it to that value.
 //! - `SAFIX_INFISICAL_STUB_REFUSES_WRITES`: the identity may only read.
+//! - `SAFIX_INFISICAL_STUB_HOLDS_A_WRITE`: a write says it began, in the
+//!   spool's `holding`, and then waits to be killed.
 //! - `SAFIX_INFISICAL_STUB_UPPERCASES`: the server stores a value changed.
 
 use std::collections::BTreeMap;
 use std::io::Write as _;
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 
 const SPOOL: &str = "SAFIX_INFISICAL_STUB_SPOOL";
@@ -182,6 +186,17 @@ fn set(flags: &Flags) {
     let file = Path::new(flags.value("--file"));
     if std::fs::read_link(file).ok().as_deref() != Some(Path::new("/dev/stdin")) {
         fail("(stub) safix passes a value only on standard input, and --file is not a link to it");
+    }
+    let private = file
+        .parent()
+        .and_then(|directory| std::fs::metadata(directory).ok())
+        .is_some_and(|directory| directory.permissions().mode() & 0o777 == 0o700);
+    if !private {
+        fail("(stub) the link --file names is in a directory others can enter");
+    }
+    if named("SAFIX_INFISICAL_STUB_HOLDS_A_WRITE").is_some() {
+        record("holding", &file.to_string_lossy());
+        std::thread::sleep(std::time::Duration::from_secs(300));
     }
     let Ok(text) = std::fs::read_to_string(file) else {
         fail("unable to process file");

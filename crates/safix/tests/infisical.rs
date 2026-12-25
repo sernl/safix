@@ -374,24 +374,34 @@ fn a_value_the_server_would_trim_is_refused_before_it_is_sent() {
     }
 }
 
-/// The link that names standard input is gone after the run.
+/// The link that names standard input was in the run's staging directory, and is
+/// gone after a write the store took and after one it refused. A signal during
+/// the write is `abort_residue.rs`'s.
 #[test]
 fn a_push_leaves_no_link_behind() {
     let fixture = declared("safix-to-infisical", "ours");
-    let scratch = fixture.infisical_spool().join("tmp");
-    std::fs::create_dir_all(&scratch).unwrap();
 
-    run(&fixture, "sync", &[("TMPDIR", scratch.to_str().unwrap())]).expect_success("a push");
+    run(
+        &fixture,
+        "sync",
+        &[("SAFIX_INFISICAL_STUB_REFUSES_WRITES", "1")],
+    )
+    .expect_refusal("a write the store refuses");
+    assert!(fixture.staging_roots().is_empty());
 
+    run(&fixture, "sync", &[]).expect_success("a push");
     assert_eq!(holds(&fixture, NAME).as_deref(), Some("ours"));
+    assert!(fixture.staging_roots().is_empty());
+    let staged = fixture.staging_dir().to_string_lossy().into_owned();
+    let writes: Vec<String> = recorded(&fixture, "argv")
+        .into_iter()
+        .filter(|vector| vector.contains("secrets set"))
+        .collect();
+    assert_eq!(writes.len(), 2, "{writes:?}");
     assert!(
-        std::fs::read_dir(&scratch).unwrap().flatten().all(|entry| {
-            !entry
-                .file_name()
-                .to_string_lossy()
-                .starts_with("safix-infisical-")
-        }),
-        "the link's directory was left in {}",
-        scratch.display()
+        writes
+            .iter()
+            .all(|vector| vector.contains(&format!("--file {staged}/"))),
+        "{writes:?}"
     );
 }

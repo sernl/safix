@@ -38,7 +38,7 @@
 //! and reads it with `os.ReadFile` (`SetRawSecrets`, same version). It picks
 //! the format by the file's name: anything not ending in `.yaml` or `.yml` is
 //! dotenv, one line a value, which cannot carry a newline. So the file named is
-//! a link called `value.yaml` to `/dev/stdin`, in a directory only this user
+//! a link called `value.yaml` to `/dev/stdin`, in a staging root only this user
 //! can enter; the value travels the pipe and no file holds it. The document is
 //! one double-quoted YAML scalar with everything but printable ASCII escaped,
 //! which the client's parser turns back into the exact text. Observed with
@@ -59,9 +59,8 @@
 //! [`super::unconditional`].
 
 use std::fmt::Write as _;
-use std::os::unix::fs::{DirBuilderExt as _, symlink};
+use std::os::unix::fs::symlink;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::Deserialize;
 use zeroize::Zeroizing;
@@ -70,6 +69,7 @@ use super::unconditional::{self, Seen};
 use super::{Backend, Held, Location, StoreTarget, process};
 use crate::error::{Error, Result};
 use crate::secret::Secret;
+use crate::staging::Staging;
 
 /// The environment variable naming the Infisical client.
 pub const INFISICAL_OVERRIDE: &str = "SAFIX_INFISICAL";
@@ -267,7 +267,14 @@ impl Backend for Infisical {
                 let link = Link::to_standard_input(name)?;
                 self.run(
                     name,
-                    &["secrets", "set", "--file", &link.path(), "--type", "shared"],
+                    &[
+                        "secrets",
+                        "set",
+                        "--file",
+                        &link.path().to_string_lossy(),
+                        "--type",
+                        "shared",
+                    ],
                     Some(body.as_bytes()),
                 )
                 .map(drop)
@@ -321,53 +328,32 @@ impl Backend for Infisical {
     }
 }
 
-/// A link named as a YAML file to this run's pipe, in a directory of its own.
-struct Link {
-    directory: PathBuf,
-}
+/// A link to this run's pipe that is named as a YAML file, in a staging root of
+/// its own.
+///
+/// It holds no value, so a filesystem that is not memory-backed is accepted for
+/// it, as darwin's always is; the root is there for its mode, and because it is
+/// swept on every way out of a run, a signal included.
+struct Link(Staging);
 
 impl Link {
     fn to_standard_input(name: &str) -> Result<Self> {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let directory = std::env::temp_dir().join(format!(
-            "safix-infisical-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        let refused = |cause: std::io::Error| Error::SecretStoreCommandFailed {
+        let link = Self(Staging::establish(true)?);
+        symlink("/dev/stdin", link.path()).map_err(|cause| Error::SecretStoreCommandFailed {
             target: KIND.word(),
             address: name.to_owned(),
             arguments: String::from("secrets set --file"),
             output: format!(
-                "nothing: safix did not run it, because it could not make {}, where it links \
-                 the client's --file to standard input: {cause}",
-                directory.display()
+                "nothing: safix did not run it, because it could not make {}, which links the \
+                 client's --file to standard input: {cause}",
+                link.path().display()
             ),
-        };
-        // Not recursive, so a directory someone else made first is refused.
-        std::fs::DirBuilder::new()
-            .mode(0o700)
-            .create(&directory)
-            .map_err(refused)?;
-        let link = Self {
-            directory: directory.clone(),
-        };
-        symlink("/dev/stdin", directory.join("value.yaml")).map_err(refused)?;
+        })?;
         Ok(link)
     }
 
-    fn path(&self) -> String {
-        self.directory
-            .join("value.yaml")
-            .to_string_lossy()
-            .into_owned()
-    }
-}
-
-impl Drop for Link {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(self.directory.join("value.yaml"));
-        let _ = std::fs::remove_dir(&self.directory);
+    fn path(&self) -> PathBuf {
+        self.0.root().join("value.yaml")
     }
 }
 

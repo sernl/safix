@@ -114,7 +114,7 @@ A service token, whose text begins with `st.`, is refused as well: a read with o
 
 `infisical secrets set NAME=<value>` puts the value in the argument vector, and `NAME=@<file>` stores the text `@<file>` when a token is used, so safix uses neither.
 It uses `--file`, naming a link called `value.yaml` to `/dev/stdin` in a directory only you can enter.
-The value travels the client's standard input as one escaped YAML string, no file holds it, and the link is removed after the write.
+The value travels the client's standard input as one escaped YAML string, no file holds it, and the link is removed when the run ends, an interrupted one included.
 Several lines, quotes and any other text arrive as given.
 
 The Infisical server trims a value and keeps at most one final newline.
@@ -145,7 +145,7 @@ In Infisical, the secret's version history shows them for as long as the project
 ## The companion of a two-way mapping
 
 A two-way mapping keeps its last agreement in a companion secret beside the mapped one, named `<NAME>_SAFIX_SYNC_STATE`.
-It holds a digest and not the value.
+It holds a salted, slow hash of the value both sides last agreed on, and not the value.
 Because both services hand every secret in a config or folder to a program, `doppler run` and `infisical run` put the companion in that program's environment as well; use a one-way mode where that is unwanted.
 A name ending in that suffix is refused at evaluation.
 
