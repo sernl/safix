@@ -134,7 +134,16 @@ pub(crate) struct Grammar {
 }
 
 /// The target keywords `sync` and `audit` read as their first argument.
-pub(crate) const TARGETS: &[&str] = &["clan", "keepassxc", "pass", "bitwarden", "1password"];
+pub(crate) const TARGETS: &[&str] = &[
+    "clan",
+    "keepassxc",
+    "pass",
+    "bitwarden",
+    "1password",
+    "google-secret-manager",
+    "azure-key-vault",
+    "scaleway-secret-manager",
+];
 
 /// `--entry <file>`.
 pub(crate) const ENTRY: Flag = Flag::valued("--entry", Kind::Path);

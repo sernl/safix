@@ -139,3 +139,22 @@ On the two AWS targets a value reaches `aws` as `file:///dev/stdin`, a value hol
 `audit` lists the secrets under the declared `prefix` that no mapping declares as lingering, and leaves out the companion secrets named `<path>.safix-sync-state`, where a two-way mapping keeps its last agreement.
 
 The refusals are in [Refusal codes](../refusals.md#secret-servers-and-cloud-secret-stores).
+
+## Google, Azure and Scaleway secret stores
+
+```text
+safix audit [google-secret-manager|azure-key-vault|scaleway-secret-manager] [<mapping>...] [--json]
+safix sync [google-secret-manager|azure-key-vault|scaleway-secret-manager] [<mapping>...] [--json]
+```
+
+Both subcommands take these targets with the modes `<target>-to-safix`, `safix-to-<target>`, `two-way` and `backup`; see [Syncing to Google, Azure and Scaleway secret stores](../../guides/cloud-secret-stores.md).
+Before any mapping is read the client is checked to be authenticated (`gcloud auth list`, `az account show`, `scw secret secret list`), and a client that is not is refused with `safix::secret_store_signed_out`; safix never logs in.
+
+A value reaches `gcloud` as `--data-file=-`, `az` as `--file /dev/stdin --encoding utf-8` and `scw` as `data=@/dev/stdin`, each reading standard input.
+On `azure-key-vault` a value holding a carriage return is refused with `safix::secret_store_value_altered` and one that is not UTF-8 with `safix::secret_store_value_not_text`; the other two carry any bytes up to 65536.
+None of the three services accepts a condition on a new version, so a change is preceded by a recheck of the version this run read, which narrows a race with another writer without closing it.
+Every write is read back by version, and one that does not return the value sent is refused with `safix::secret_store_write_unverified`.
+No mode deletes, disables, recovers or purges anything; the versions a write supersedes stay readable in the store.
+`audit` lists the secrets under the declared `prefix` that no mapping declares as lingering, and leaves out the companion secrets named `<name>-safix-sync-state`, where a two-way mapping keeps its last agreement.
+
+The refusals are in [Refusal codes](../refusals.md#secret-servers-and-cloud-secret-stores).

@@ -13,4 +13,7 @@
   hashicorpVault = (import ./secret-stores.nix { inherit lib; }).hashicorpVault;
   awsSecretsManager = (import ./secret-stores.nix { inherit lib; }).awsSecretsManager;
   awsParameterStore = (import ./secret-stores.nix { inherit lib; }).awsParameterStore;
+  googleSecretManager = (import ./cloud-secret-stores.nix { inherit lib; }).googleSecretManager;
+  azureKeyVault = (import ./cloud-secret-stores.nix { inherit lib; }).azureKeyVault;
+  scalewaySecretManager = (import ./cloud-secret-stores.nix { inherit lib; }).scalewaySecretManager;
 }

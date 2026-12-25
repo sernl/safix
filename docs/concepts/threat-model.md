@@ -153,6 +153,7 @@ On those four targets the memory of a two-way agreement is a format tag and a SH
 A secret server or cloud secret store keeps the versions a sync supersedes: after a rotation the old value stays readable there to anyone allowed to read old versions, until the operator destroys them.
 On OpenBao and HashiCorp Vault every write carries KV version 2's `-cas` with the version this run read, so a write never lands on a change another writer made in between; the memory of a two-way agreement sits in a companion secret beside the mapped one, under the same access policy.
 AWS Secrets Manager and Parameter Store offer no check-and-set on a change: safix rechecks the version immediately before writing, and a change another writer makes between that recheck and the write is superseded, though still readable as an older version.
+Google Secret Manager, Azure Key Vault and Scaleway Secret Manager offer none either and are rechecked the same way; every write to them is read back, and none of the three has been observed, because they do not run offline.
 
 ## Shell completion
 
