@@ -10,7 +10,8 @@
 
 - [x] 2.1 Verify `cargo test -j 3 -p safix --locked --test aws` against the stub.
   Done: 10 passed, including a name another writer created between the read and the create, on both services.
-- [ ] 2.2 Verify `cargo test -j 3 -p safix --locked --test aws_cli` against moto 5.2.3, and build `checks.safix-aws-cli`.
+- [x] 2.2 Verify `cargo test -j 3 -p safix --locked --test aws_cli` against moto 5.2.3, and build `checks.safix-aws-cli`.
+  Done: the check built, 7 passed, including the CLI turning a carriage return into a newline and safix refusing such a value.
 
 ## 3. Documentation
 
