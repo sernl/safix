@@ -313,6 +313,21 @@ No message quotes a `default`: a refusal names the file, the table and the key.
 | `safix::secret_service_command_failed` | `secret-tool` refused over one address | It prints the arguments it ran, which carry no value, and the command's own output |
 | `safix::secret_service_item_absent` | A pulling mapping's address holds no item, or an empty one | Store the value in the keyring, and the next run converges safix onto it; or declare the mapping the other way round |
 
+## Registered store targets
+
+The targets added since the Secret Service share these codes; each message names the target.
+
+| Code | What it means | Remedy |
+| --- | --- | --- |
+| `safix::store_tool_unavailable` | The target's own command could not be run | Install it, or name the one you have with the variable the message gives |
+| `safix::store_unusable` | A store, file or item is in a state safix cannot use: absent, not opened by your identities, locked, or governed by safix itself | What the message says; safix never unlocks a store and never creates one |
+| `safix::store_address_ambiguous` | A mapping's address names more than one item | Tell the items apart as the message says |
+| `safix::store_item_absent` | A pulling mapping's address holds nothing, or an empty value | Store the value there first, or declare the mapping the other way round |
+| `safix::store_mode_refused` | A mapping declares a mode its target cannot honour, or an `age-dotenv` mapping writes a file whose `allRecipientsAfterWrite` is empty | Change the mode, or complete the declaration |
+| `safix::store_write_refused` | safix will not make this write: the value would stay readable, the store cannot carry it, or the write would lock you out | What the message says; the store is as it was |
+| `safix::store_write_not_held` | The store did not give back the value just written | Look at the item with the store's own tool before running safix again |
+| `safix::store_tool_failed` | The target's own command refused over one address | The message shows the command line, which carries no value, and what it said |
+
 ## One entry across stores
 
 | Code | What it means | Remedy |

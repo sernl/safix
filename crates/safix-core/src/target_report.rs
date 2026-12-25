@@ -27,11 +27,12 @@ use std::collections::BTreeMap;
 
 use serde::Deserialize;
 
-use crate::endpoint::Endpoint;
+use crate::endpoint::{Endpoint, Existing};
 use crate::error::{Error, Result};
 use crate::model::{Fields, SafixSide};
 use crate::progress::Progress;
 use crate::sync::{Outcome, Tally};
+use crate::workspace::Workspace;
 
 /// One store target added through this module.
 ///
@@ -42,11 +43,15 @@ use crate::sync::{Outcome, Tally};
 pub enum StoreTarget {
     /// The freedesktop.org Secret Service, through libsecret's `secret-tool`.
     SecretService,
+    /// Keys of SOPS files safix does not govern, through `sops`.
+    SopsFile,
+    /// Lines of dotenv files encrypted whole with age, through `age`.
+    AgeDotenv,
 }
 
 impl StoreTarget {
     /// Every target, in the order a bare run reaches them.
-    pub const ALL: &'static [Self] = &[Self::SecretService];
+    pub const ALL: &'static [Self] = &[Self::SecretService, Self::SopsFile, Self::AgeDotenv];
 
     /// The word the command line, the modes and the reports name this target
     /// by, and the key `flake.safix.lib.stores` projects it under.
@@ -54,6 +59,8 @@ impl StoreTarget {
     pub const fn word(self) -> &'static str {
         match self {
             Self::SecretService => "secret-service",
+            Self::SopsFile => "sops-file",
+            Self::AgeDotenv => "age-dotenv",
         }
     }
 
@@ -63,6 +70,8 @@ impl StoreTarget {
     pub const fn option(self) -> &'static str {
         match self {
             Self::SecretService => "flake.safix.secretService",
+            Self::SopsFile => "flake.safix.sopsFile",
+            Self::AgeDotenv => "flake.safix.ageDotenv",
         }
     }
 
@@ -71,6 +80,8 @@ impl StoreTarget {
     pub const fn phrase(self) -> &'static str {
         match self {
             Self::SecretService => "the Secret Service",
+            Self::SopsFile => "the SOPS files safix does not govern",
+            Self::AgeDotenv => "the age-encrypted dotenv files",
         }
     }
 
@@ -81,6 +92,8 @@ impl StoreTarget {
     pub const fn directed(self) -> [&'static str; 2] {
         match self {
             Self::SecretService => ["safix-to-secret-service", "secret-service-to-safix"],
+            Self::SopsFile => ["safix-to-sops-file", "sops-file-to-safix"],
+            Self::AgeDotenv => ["safix-to-age-dotenv", "age-dotenv-to-safix"],
         }
     }
 
@@ -224,6 +237,7 @@ pub trait StoreEndpoint: Endpoint {
 /// that is not signed in, a tool that cannot be run.
 pub(crate) fn open<'p>(
     target: StoreTarget,
+    workspace: &Workspace,
     declared: &StoreDeclared,
     progress: &'p dyn Progress,
 ) -> Result<Box<dyn StoreEndpoint + 'p>> {
@@ -232,6 +246,49 @@ pub(crate) fn open<'p>(
         StoreTarget::SecretService => Ok(Box::new(crate::secret_service::SecretService::open(
             declared,
         )?)),
+        StoreTarget::SopsFile => Ok(Box::new(crate::sops_file::SopsFile::open(
+            workspace, declared,
+        )?)),
+        StoreTarget::AgeDotenv => Ok(Box::new(crate::age_dotenv::AgeDotenv::open(
+            workspace, declared,
+        )?)),
+    }
+}
+
+/// A target's refusal for a pull that met nothing, in the shared wording.
+pub(crate) fn absent(
+    target: &'static str,
+    mapping: &str,
+    address: &str,
+    mode: &'static str,
+    existing: Existing,
+) -> Error {
+    Error::StoreItemAbsent {
+        target,
+        mapping: mapping.to_owned(),
+        address: address.to_owned(),
+        mode,
+        empty: existing == Existing::Present,
+    }
+}
+
+/// Whether a read error in the shared wording asks the operator to change
+/// something, which refuses the mapping rather than leaving it unjudged.
+pub(crate) const fn refuses(error: &Error) -> bool {
+    matches!(
+        error,
+        Error::StoreUnusable { .. } | Error::StoreAddressAmbiguous { .. }
+    )
+}
+
+/// A target's refusal for a pull safix's own write path did not land, in the
+/// shared wording.
+pub(crate) fn failed(target: &'static str, address: &str, output: String) -> Error {
+    Error::StoreToolFailed {
+        target,
+        address: address.to_owned(),
+        command: String::from("<the safix write path>"),
+        output,
     }
 }
 

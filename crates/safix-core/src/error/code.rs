@@ -309,6 +309,14 @@ refusal_codes! {
     SecretServiceNotExact => "safix::secret_service_not_exact",
     SecretServiceCommandFailed => "safix::secret_service_command_failed",
     SecretServiceItemAbsent => "safix::secret_service_item_absent",
+    StoreToolUnavailable => "safix::store_tool_unavailable",
+    StoreUnusable => "safix::store_unusable",
+    StoreAddressAmbiguous => "safix::store_address_ambiguous",
+    StoreItemAbsent => "safix::store_item_absent",
+    StoreModeRefused => "safix::store_mode_refused",
+    StoreWriteRefused => "safix::store_write_refused",
+    StoreWriteNotHeld => "safix::store_write_not_held",
+    StoreToolFailed => "safix::store_tool_failed",
 }
 
 /// The namespace shared by every refusal code.

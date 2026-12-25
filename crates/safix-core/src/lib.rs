@@ -66,6 +66,7 @@
 pub mod access;
 pub mod adduser;
 mod age_audience;
+pub mod age_dotenv;
 pub mod age_header;
 pub mod audit;
 mod base64;
@@ -89,6 +90,7 @@ pub mod endpoint;
 pub mod enroll;
 mod error;
 pub mod fix;
+mod foreign;
 #[cfg(any(test, fuzzing))]
 #[doc(hidden)]
 pub mod fuzzing;
@@ -123,6 +125,7 @@ mod secret;
 pub mod secret_service;
 pub mod set;
 pub mod sops;
+pub mod sops_file;
 pub mod staging;
 pub mod stamps;
 pub mod store;

@@ -1,0 +1,211 @@
+# The refusals evaluation makes for the store targets registered in
+# ../safix/store-targets.nix, each against a declaration that earns it and beside
+# one that earns none, held against literals.
+#
+# What every target shares (an unknown entry, two mappings at one address, a
+# generated entry pulled into) comes from ../safix/store-target.nix and is held
+# through one target; what is held per target is what its own module adds.
+# Dropping a rule there empties its field here, and a rule that starts refusing
+# the sound declaration fills `sound`.
+{
+  perSystem =
+    { pkgs, lib, ... }:
+    let
+      targets = import ../safix/store-targets.nix { inherit lib; };
+      types = import ../safix/types.nix { inherit lib; };
+      mkStructuralCheck = import ./mk-structural-check.nix pkgs;
+
+      typed =
+        optionType: definition:
+        (lib.evalModules {
+          modules = [
+            { options.value = lib.mkOption { type = optionType; }; }
+            { value = definition; }
+          ];
+        }).config.value;
+
+      registry.users = typed (lib.types.attrsOf types.profile) {
+        alice = {
+          recipient = "age1fixtureaaa00000000000000000000000000000000000000000000000";
+          private.tok = { };
+          private.other = { };
+          private.minted.generator.script = ''printf '%s' x > "$out/minted"'';
+        };
+      };
+
+      mapping = key: mode: name: side: {
+        inherit mode;
+        safix = {
+          user = "alice";
+          inherit name;
+        };
+        ${key} = side;
+      };
+
+      violations =
+        key: record: targets.${key}.violationsOf registry (typed targets.${key}.declaration.type record);
+
+      sops = mode: side: violations "sopsFile" { mappings.a = mapping "sopsFile" mode "tok" side; };
+      foreign = "/srv/billing/secrets.yaml";
+
+      classic = "age1fixtureaaa00000000000000000000000000000000000000000000000";
+      team = recipients: {
+        path = "deploy/team.env.age";
+        allRecipientsAfterWrite = recipients;
+      };
+      age =
+        files: mode: side:
+        violations "ageDotenv" {
+          inherit files;
+          mappings.a = mapping "ageDotenv" mode "tok" side;
+        };
+      token = {
+        file = "team";
+        key = "TOKEN";
+      };
+    in
+    {
+      checks.safix-store-targets = mkStructuralCheck {
+        name = "safix-store-targets";
+        actual = {
+          sound = violations "sopsFile" {
+            mappings = {
+              push = mapping "sopsFile" "safix-to-sops-file" "minted" {
+                file = foreign;
+                key = "billing/token";
+              };
+              pull = mapping "sopsFile" "sops-file-to-safix" "tok" {
+                file = "legacy/secrets.yaml";
+                key = "hosts/0";
+              };
+            };
+          };
+          shared = violations "sopsFile" {
+            mappings = {
+              a = mapping "sopsFile" "safix-to-sops-file" "tok" {
+                file = foreign;
+                key = "k";
+              };
+              b = mapping "sopsFile" "safix-to-sops-file" "other" {
+                file = foreign;
+                key = "k";
+              };
+              c = mapping "sopsFile" "two-way" "minted" {
+                file = foreign;
+                key = "l";
+              };
+              d = mapping "sopsFile" "backup" "absent" {
+                file = foreign;
+                key = "m";
+              };
+              sops-file = mapping "sopsFile" "backup" "tok" {
+                file = foreign;
+                key = "n";
+                fields.username = "alice";
+              };
+            };
+          };
+          sopsFile = {
+            governed = sops "sops-file-to-safix" {
+              file = "secrets/safix/users/alice/secrets.yaml";
+              key = "tok";
+            };
+            metadata = sops "sops-file-to-safix" {
+              file = foreign;
+              key = "sops/mac";
+            };
+            emptyPart = sops "sops-file-to-safix" {
+              file = foreign;
+              key = "a//b";
+            };
+            record = sops "safix-to-sops-file" {
+              file = foreign;
+              key = "safix-sync-state/a";
+            };
+            dotenvRecord = sops "safix-to-sops-file" {
+              file = "app.env";
+              key = "SAFIX_SYNC_STATE_A";
+            };
+          };
+          ageDotenv = {
+            sound = age { team = team [ classic ]; } "two-way" token;
+            pullWithoutRecipients = age { team = team [ ]; } "age-dotenv-to-safix" token;
+            writesWithoutRecipients = lib.concatMap (mode: age { team = team [ ]; } mode token) [
+              "safix-to-age-dotenv"
+              "two-way"
+              "backup"
+            ];
+            undeclaredFile = age { } "age-dotenv-to-safix" token;
+            badKey = age { team = team [ ]; } "age-dotenv-to-safix" {
+              file = "team";
+              key = "a-b";
+            };
+            mixed = age {
+              team = team [
+                classic
+                "age1pq1fixture"
+              ];
+            } "backup" token;
+            twoNames = age {
+              team = team [ classic ];
+              again = team [ classic ];
+            } "backup" token;
+          };
+        };
+        expected = {
+          sound = [ ];
+          shared = [
+            "flake.safix.sopsFile.mappings.d names the secret 'absent', which flake.safix.users.alice does not hold"
+            "flake.safix.sopsFile.mappings.c is two-way into flake.safix.users.alice.minted, which a generator also produces — two producers for one value, and the winner is whichever ran last"
+            "flake.safix.sopsFile.mappings a and b both name /srv/billing/secrets.yaml#k"
+            "flake.safix.sopsFile.mappings.sops-file is named 'sops-file', which sync and audit read as a target keyword rather than a mapping name"
+            "flake.safix.sopsFile.mappings.sops-file declares the field 'username', and sops-file cannot carry it: accepting the declaration would mean writing less than it says"
+          ];
+          sopsFile = {
+            governed = [
+              "flake.safix.sopsFile.mappings.a is sops-file-to-safix for 'secrets/safix/users/alice/secrets.yaml#tok', which is a file safix governs itself"
+            ];
+            metadata = [
+              "flake.safix.sopsFile.mappings.a names '/srv/billing/secrets.yaml#sops/mac', which is the file's own SOPS metadata"
+            ];
+            emptyPart = [
+              "flake.safix.sopsFile.mappings.a names '/srv/billing/secrets.yaml#a//b', which has an empty part in its key path"
+            ];
+            record = [
+              "flake.safix.sopsFile.mappings.a names /srv/billing/secrets.yaml#safix-sync-state/a, and that key is the one safix keeps a two-way mapping's last agreement under"
+            ];
+            dotenvRecord = [
+              "flake.safix.sopsFile.mappings.a names app.env#SAFIX_SYNC_STATE_A, and that key is the one safix keeps a two-way mapping's last agreement under"
+            ];
+          };
+          ageDotenv = {
+            sound = [ ];
+            pullWithoutRecipients = [ ];
+            writesWithoutRecipients =
+              map
+                (
+                  mode:
+                  "flake.safix.ageDotenv.mappings.a is ${mode} for 'team#TOKEN', which writes the file, and flake.safix.ageDotenv.files.team.allRecipientsAfterWrite does not say who it is encrypted to afterwards"
+                )
+                [
+                  "safix-to-age-dotenv"
+                  "two-way"
+                  "backup"
+                ];
+            undeclaredFile = [
+              "flake.safix.ageDotenv.mappings.a is age-dotenv-to-safix for 'team#TOKEN', which names a file flake.safix.ageDotenv.files does not declare"
+            ];
+            badKey = [
+              "flake.safix.ageDotenv.mappings.a names 'team#a-b', which is not a name every dotenv reader accepts"
+            ];
+            mixed = [
+              "flake.safix.ageDotenv.files.team.allRecipientsAfterWrite mixes post-quantum (age1pq1) and classic recipients, which age refuses to encrypt one file to"
+            ];
+            twoNames = [
+              "flake.safix.ageDotenv.files again and team both name deploy/team.env.age"
+            ];
+          };
+        };
+      };
+    };
+}

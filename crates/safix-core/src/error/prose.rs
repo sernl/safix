@@ -1877,3 +1877,112 @@ pub(super) fn secret_service_item_absent(
         that writes the keyring from safix."
     )
 }
+
+pub(super) fn store_tool_unavailable(target: &str, program: &str, variable: &str) -> String {
+    format!(
+        "could not run {program}, so no {target} mapping was judged and nothing was\n\
+        written on either side.\n\
+        \n\
+        safix reaches this store only through its own command. Install it, or point\n\
+        safix at the one you have:\n\
+        \n\
+        \x20   {variable}=/path/to/{} safix sync {target}",
+        std::path::Path::new(program)
+            .file_name()
+            .map_or_else(|| program.into(), std::ffi::OsStr::to_string_lossy)
+    )
+}
+
+pub(super) fn store_unusable(target: &str, place: &str, reason: &str, remedy: &str) -> String {
+    format!(
+        "{target} cannot use '{place}': {reason}.\n\
+        Nothing was written for it.\n\
+        \n\
+        {remedy}"
+    )
+}
+
+pub(super) fn store_address_ambiguous(
+    target: &str,
+    address: &str,
+    matches: &str,
+    remedy: &str,
+) -> String {
+    format!(
+        "'{address}' names more than one {target} item: {matches}.\n\
+        The mapping was not judged and nothing was written for it.\n\
+        \n\
+        {remedy}"
+    )
+}
+
+pub(super) fn store_item_absent(
+    target: &str,
+    mapping: &str,
+    address: &str,
+    mode: &str,
+    empty: bool,
+) -> String {
+    let held = if empty {
+        "holds an empty value"
+    } else {
+        "is not there"
+    };
+    format!(
+        "mapping '{mapping}' ({mode}) takes its value from '{address}', which\n\
+        {held}, so nothing was written for it.\n\
+        \n\
+        Store the value there first with {target}'s own tool, or change the mapping's\n\
+        mode to one that writes the store from safix."
+    )
+}
+
+pub(super) fn store_mode_refused(target: &str, mapping: &str, mode: &str, reason: &str) -> String {
+    format!(
+        "mapping '{mapping}' is {mode}, which the {target} target cannot honour:\n\
+        {reason}.\n\
+        \n\
+        Nothing was read and nothing was written. Evaluation refuses this declaration\n\
+        too; change the mapping's mode, or complete the declaration."
+    )
+}
+
+pub(super) fn store_write_refused(
+    target: &str,
+    address: &str,
+    reason: &str,
+    remedy: &str,
+) -> String {
+    format!(
+        "nothing was written to {target} at '{address}': {reason}.\n\
+        \n\
+        {remedy}"
+    )
+}
+
+pub(super) fn store_write_not_held(target: &str, address: &str) -> String {
+    format!(
+        "{target} did not give back the value safix wrote to '{address}', so the\n\
+        mapping is not reported as converged.\n\
+        \n\
+        Look at the item with the store's own tool before running safix again."
+    )
+}
+
+pub(super) fn store_tool_failed(
+    target: &str,
+    address: &str,
+    command: &str,
+    output: &str,
+) -> String {
+    format!(
+        "{target}'s own command refused over '{address}', so nothing more was written\n\
+        for this mapping.\n\
+        \n\
+        It was run as: {command}\n\
+        \n\
+        It said:\n\
+        \n\
+        {output}"
+    )
+}

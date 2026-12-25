@@ -34,5 +34,7 @@
     "1password"
     "all"
     "secret-service"
+    "sops-file"
+    "age-dotenv"
   ];
 }

@@ -686,6 +686,46 @@ pub(crate) fn extract_json(bytes: &[u8], source: &Source) -> crate::Result<Secre
     })
 }
 
+/// What a key path selects out of a decrypted document.
+pub(crate) enum Selected {
+    /// The document has no such key.
+    Absent,
+    /// One value; empty for a null.
+    Value(Secret),
+    /// A map or a list, or a path going through a single value.
+    NotOneValue,
+}
+
+/// What `key` selects out of a decrypted JSON document, told apart where
+/// [`extract_json`] refuses.
+///
+/// The parsed document is wiped when this returns, as [`extract_json`]'s is.
+pub(crate) fn select(bytes: &[u8], key: &[String]) -> Selected {
+    let Ok(document) = serde_json::from_slice(bytes).map(PrivateJson) else {
+        return Selected::NotOneValue;
+    };
+    let mut selected = &document.0;
+    for component in key {
+        let next = match selected {
+            Value::Object(values) => values.get(component),
+            Value::Array(values) => component
+                .parse::<usize>()
+                .ok()
+                .and_then(|index| values.get(index)),
+            _ => return Selected::NotOneValue,
+        };
+        let Some(next) = next else {
+            return Selected::Absent;
+        };
+        selected = next;
+    }
+    match selected {
+        Value::Null => Selected::Value(Secret::empty()),
+        Value::Object(_) | Value::Array(_) => Selected::NotOneValue,
+        scalar => Secret::from_storage_json(scalar).map_or(Selected::NotOneValue, Selected::Value),
+    }
+}
+
 /// The scalar an RFC 6901 pointer selects out of a JSON document, or nothing
 /// when the bytes are not JSON, the pointer selects nothing, or what it selects
 /// is not a scalar.
@@ -1085,6 +1125,43 @@ pub(crate) fn set_value(
         return Ok(false);
     };
     let encoded = encode_value(destination, value)?;
+    set_encoded(destination, &index, &encoded, identities, None)?;
+    Ok(true)
+}
+
+/// Set one text value at `index` of a document safix does not govern, running
+/// sops in `directory` so the layout its configuration asks for is kept.
+///
+/// The value is written as plain text and never in safix's own byte envelope,
+/// which no other reader of the file knows.
+///
+/// # Errors
+///
+/// Refuses a value that is not text or that the format has no line for, and
+/// failed cryptographic operations.
+pub(crate) fn set_text(
+    destination: &Source,
+    index: &str,
+    value: &Secret,
+    identities: &Identities,
+    directory: Option<&Path>,
+) -> crate::Result<()> {
+    let mut encoded = PrivateBytes::default();
+    value
+        .write_json_to(&mut encoded)
+        .map_err(|_| document_error("encode", &destination.path, "the value is not UTF-8 text"))?;
+    set_encoded(destination, index, &encoded, identities, directory)
+}
+
+/// Run `sops set` with an encoded value on its standard input, keeping the
+/// document's recipients, data key and unrelated ciphertext.
+fn set_encoded(
+    destination: &Source,
+    index: &str,
+    encoded: &PrivateBytes,
+    identities: &Identities,
+    directory: Option<&Path>,
+) -> crate::Result<()> {
     if matches!(destination.format, Format::Ini | Format::Dotenv) {
         let mut replacement = parse_document(encoded.as_slice(), destination)?;
         let mut shape = PrivateJson(Value::Object(Map::new()));
@@ -1114,7 +1191,10 @@ pub(crate) fn set_value(
             .arg("--output-type")
             .arg(destination.format.as_str())
             .arg(&destination.path)
-            .arg(&index);
+            .arg(index);
+        if let Some(directory) = directory {
+            command.current_dir(directory);
+        }
         match filter(
             &mut command,
             Some(encoded.as_slice()),
@@ -1122,7 +1202,7 @@ pub(crate) fn set_value(
             "update",
             None,
         ) {
-            Ok(_) => return Ok(true),
+            Ok(_) => return Ok(()),
             Err(error) => refusal = Some(error),
         }
     }
@@ -1172,6 +1252,37 @@ pub(crate) fn replace_data_key(destination: &Source, identities: &Identities) ->
             "no identity source configured",
         )
     }))
+}
+
+/// Encrypt text to exactly these recipients as one native age file, returning
+/// the ciphertext. `path` only names the file in a refusal.
+///
+/// # Errors
+///
+/// Refuses invalid recipients, a set one age file cannot hold, and a failed age.
+pub(crate) fn encrypt_age(
+    path: &Path,
+    plaintext: &[u8],
+    recipients: &[String],
+    armored: bool,
+) -> crate::Result<Vec<u8>> {
+    let destination = Source {
+        path: path.to_path_buf(),
+        format: Format::Age,
+        key: String::new(),
+    };
+    let (age, _) = recipient_sets(&destination, recipients)?;
+    let mut command = age_command(&Identities::default(), false);
+    command.arg("--encrypt");
+    if armored {
+        command.arg("--armor");
+    }
+    for recipient in age {
+        command.arg("--recipient").arg(recipient);
+    }
+    command.arg("-");
+    filter(&mut command, Some(plaintext), &destination, "encrypt", None)
+        .map(|ciphertext| ciphertext.as_slice().to_vec())
 }
 
 /// Encrypt a candidate to the supplied recipients. The caller must verify its

@@ -160,6 +160,22 @@ let
       notes = "unsupported";
       tags = "unsupported";
     };
+
+    # A key path names one value and nothing beside it.
+    sops-file = {
+      username = "unsupported";
+      url = "unsupported";
+      notes = "unsupported";
+      tags = "unsupported";
+    };
+
+    # A dotenv line is a key and a value.
+    age-dotenv = {
+      username = "unsupported";
+      url = "unsupported";
+      notes = "unsupported";
+      tags = "unsupported";
+    };
   };
 in
 {

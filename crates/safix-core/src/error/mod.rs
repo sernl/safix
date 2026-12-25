@@ -2818,6 +2818,110 @@ pub enum Error {
         /// Whether an item was there and held an empty value.
         empty: bool,
     },
+
+    /// A registered store target's own tool could not be run.
+    #[error("{}", prose::store_tool_unavailable(target, program, variable))]
+    StoreToolUnavailable {
+        /// The target's word.
+        target: &'static str,
+        /// The program that was reached for.
+        program: String,
+        /// The variable that names another one.
+        variable: &'static str,
+        /// The underlying failure.
+        #[source]
+        cause: io::Error,
+    },
+
+    /// A store, a file or an item is in a state the operator has to change
+    /// before safix can use it.
+    #[error("{}", prose::store_unusable(target, place, reason, remedy))]
+    StoreUnusable {
+        /// The target's word.
+        target: &'static str,
+        /// What is unusable, as the declaration names it.
+        place: String,
+        /// Why, as a clause.
+        reason: String,
+        /// What the operator does about it, as sentences.
+        remedy: String,
+    },
+
+    /// A mapping's address names more than one item.
+    #[error("{}", prose::store_address_ambiguous(target, address, matches, remedy))]
+    StoreAddressAmbiguous {
+        /// The target's word.
+        target: &'static str,
+        /// The address.
+        address: String,
+        /// What it matched, as a clause.
+        matches: String,
+        /// How to tell them apart, as sentences.
+        remedy: String,
+    },
+
+    /// A mapping that pulls met no item, or an empty one.
+    #[error("{}", prose::store_item_absent(target, mapping, address, mode, *empty))]
+    StoreItemAbsent {
+        /// The target's word.
+        target: &'static str,
+        /// The mapping's identifier.
+        mapping: String,
+        /// The address.
+        address: String,
+        /// The mapping's mode.
+        mode: &'static str,
+        /// Whether an item was there and held an empty value.
+        empty: bool,
+    },
+
+    /// A mapping declares a mode its target cannot honour.
+    #[error("{}", prose::store_mode_refused(target, mapping, mode, reason))]
+    StoreModeRefused {
+        /// The target's word.
+        target: &'static str,
+        /// The mapping's identifier.
+        mapping: String,
+        /// The mode.
+        mode: &'static str,
+        /// Why not, as a clause.
+        reason: String,
+    },
+
+    /// A write a target will not make, refused with the store as it was.
+    #[error("{}", prose::store_write_refused(target, address, reason, remedy))]
+    StoreWriteRefused {
+        /// The target's word.
+        target: &'static str,
+        /// The address.
+        address: String,
+        /// Why not, as a clause.
+        reason: String,
+        /// What the operator does about it, as sentences.
+        remedy: String,
+    },
+
+    /// A store did not give back the value just written to it.
+    #[error("{}", prose::store_write_not_held(target, address))]
+    StoreWriteNotHeld {
+        /// The target's word.
+        target: &'static str,
+        /// The address.
+        address: String,
+    },
+
+    /// A registered store target's own tool refused over one address.
+    #[error("{}", prose::store_tool_failed(target, address, command, output))]
+    StoreToolFailed {
+        /// The target's word.
+        target: &'static str,
+        /// The address it refused over.
+        address: String,
+        /// The command line, which carries no value.
+        command: String,
+        /// What it said, verbatim.
+        output: String,
+    },
 }
 
 /// The result type this crate returns.

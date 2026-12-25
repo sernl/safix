@@ -19,8 +19,8 @@ Where a row says secretspec reads through safix, the route is secretspec's `safi
 | `kdbx` | The `keepassxc` sync target, through `keepassxc-cli`. |
 | `pass` | The `pass` sync target. |
 | `gopass` | Not a target yet. |
-| `sops` | Not a target yet. A key path in a SOPS file safix does not govern, another project's or a legacy `secrets.yaml`, is a distinct store; safix's own entries are SOPS documents too, which is a different thing. |
-| `age` | Not a target yet. secretspec's age-encrypted dotenv file is a distinct store from the raw `age` format safix can keep an entry in. |
+| `sops` | The `sops-file` sync target, through `sops`, in all four modes: a value in a SOPS file safix does not govern, another project's or a legacy `secrets.yaml`, with the file's recipients and data key left as they are: [Syncing with a SOPS file](sops-files.md). safix's own entries are SOPS documents too, which is a different thing. |
+| `age` | The `age-dotenv` sync target, through `age`: pulling needs only your identity, and the modes that write need the file's complete recipient list declared, because a write replaces it: [Syncing with an age-encrypted dotenv file](age-dotenv.md). It is a distinct store from the raw `age` format safix can keep an entry in. |
 | `ejson` | Not a target yet. |
 | `onepassword` | |
 | `bw` | The `bitwarden` sync target. |

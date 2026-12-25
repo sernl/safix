@@ -2214,6 +2214,11 @@
         # Every secret-service mapping behaviour against the stub
         # `crates/safix/tests/support/secret-tool-stub.rs`.
         checks.safix-secret-service = mode "safix-secret-service" "secret_service" "";
+
+        # Files safix does not govern, against the real sops and age every
+        # other check here runs.
+        checks.safix-sops-file = mode "safix-sops-file" "sops_file" "";
+        checks.safix-age-dotenv = mode "safix-age-dotenv" "age_dotenv" "";
       }
     ];
 }

@@ -55,6 +55,16 @@ let
       # store half to a phrase completing "which ...", such as "begins with
       # '/', so it names a folder".
       sideProblem ? (_: null),
+      # A whole mapping the target would refuse for a reason its store half
+      # alone does not show, or null: a function from the registry, the target's
+      # record and the mapping to a phrase completing "which ...".
+      mappingProblem ? (
+        _: _: _:
+        null
+      ),
+      # Faults in the target's own settings: a function from the record to
+      # sentences, each completing "${option}".
+      settingsProblems ? (_: [ ]),
     }:
     let
       option = "flake.safix.${key}";
@@ -166,8 +176,9 @@ let
           reservedName = lib.optionals (reservedSide != null) (
             lib.concatMap (
               m:
-              lib.optional (reservedSide.test m.${key})
-                "${option}.mappings.${m.id} names ${addressOf m.${key}}, and ${reservedSide.why}"
+              lib.optional (reservedSide.test
+                m.${key}
+              ) "${option}.mappings.${m.id} names ${addressOf m.${key}}, and ${reservedSide.why}"
             ) declared
           );
 
@@ -181,14 +192,27 @@ let
             let
               problem = sideProblem m.${key};
             in
-            lib.optional (problem != null) "${option}.mappings.${m.id} names '${addressOf m.${key}}', which ${problem}"
+            lib.optional (
+              problem != null
+            ) "${option}.mappings.${m.id} names '${addressOf m.${key}}', which ${problem}"
           ) declared;
+
+          mappingRefused = lib.concatMap (
+            m:
+            let
+              problem = mappingProblem registry record m;
+            in
+            lib.optional (
+              problem != null
+            ) "${option}.mappings.${m.id} is ${m.mode} for '${addressOf m.${key}}', which ${problem}"
+          ) declared;
+
+          settingsRefused = map (problem: "${option}${problem}") (settingsProblems record);
 
           modeRefused = lib.concatMap (
             m:
-            lib.optional (
-              refusedModes ? ${m.mode}
-            ) "${option}.mappings.${m.id} is ${m.mode}, which ${title} cannot honour, because ${refusedModes.${m.mode}}"
+            lib.optional (refusedModes ? ${m.mode})
+              "${option}.mappings.${m.id} is ${m.mode}, which ${title} cannot honour, because ${refusedModes.${m.mode}}"
           ) declared;
 
           fieldUnsupported = lib.concatMap (
@@ -222,6 +246,8 @@ let
           ++ reservedId
           ++ modeRefused
           ++ sideRefused
+          ++ mappingRefused
+          ++ settingsRefused
           ++ fieldUnsupported
           ++ fieldSourceInArgv;
 

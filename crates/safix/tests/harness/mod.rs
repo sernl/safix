@@ -2027,6 +2027,12 @@ impl Fixture {
         self.write_fixtures();
     }
 
+    /// Declare nothing for a store target again.
+    pub fn forget_store(&mut self, target: &str) {
+        self.stores.as_object_mut().unwrap().remove(target);
+        self.write_fixtures();
+    }
+
     /// Declare a store target's own settings, in its own shape.
     pub fn store_settings_are(&mut self, target: &str, settings: serde_json::Value) {
         let declared = self.stores.as_object_mut().unwrap();

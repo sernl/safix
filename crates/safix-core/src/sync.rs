@@ -282,6 +282,7 @@ impl Runs {
 /// scoping a comparison and scoping a write cannot answer "which mappings"
 /// differently.
 pub(crate) struct Selection<'a> {
+    pub(crate) workspace: &'a Workspace,
     pub(crate) keepassxc: Option<(&'a Keepassxc, Vec<&'a SyncMapping>)>,
     pub(crate) pass: Option<(&'a Pass, Vec<&'a PassMapping>)>,
     pub(crate) bitwarden: Option<(&'a BitwardenDeclared, Vec<&'a BitwardenMapping>)>,
@@ -308,6 +309,7 @@ impl<'a> Selection<'a> {
             if target == Some(wanted) { only } else { &[] }
         };
         Ok(Self {
+            workspace,
             keepassxc: if wants(Target::Keepassxc) {
                 let declared = workspace.keepassxc()?;
                 Some((declared, selected(declared, names(Target::Keepassxc))?))
@@ -423,7 +425,7 @@ impl<'p> Opened<'p> {
                 stores.push(None);
                 continue;
             }
-            match target_report::open(*store, declared, progress) {
+            match target_report::open(*store, selection.workspace, declared, progress) {
                 Ok(opened) => stores.push(Some(opened)),
                 Err(reason) => {
                     for opened in stores.iter_mut().flatten() {
