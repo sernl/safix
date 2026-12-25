@@ -45,6 +45,7 @@ Each is a complete tree under [`examples/`](../examples/README.md) that this rep
 - [Identity backup](guides/identity-backup.md): minting, backing up and restoring an identity, and the independence rule.
 - [Vaults](guides/vault.md): opaque names, the two roots and the commit order.
 - [Syncing to password managers](guides/syncing-password-managers.md): clan, KeePassXC, pass, Bitwarden and 1Password, one section per target.
+- [Syncing to Doppler and Infisical](guides/doppler-and-infisical.md): one config or folder per target, with the value on standard input.
 - [flake-parts](guides/flake-parts.md): the flake module in a dendritic flake, built file by file from the worked example.
 
 ## Concepts

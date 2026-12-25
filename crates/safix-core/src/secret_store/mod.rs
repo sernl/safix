@@ -42,8 +42,11 @@
 //! `docs/concepts/threat-model.md`'s "Values copied into another store".
 
 pub mod aws;
+pub mod doppler;
+pub mod infisical;
 mod json;
 mod process;
+mod unconditional;
 pub mod vault;
 
 use std::collections::BTreeMap;
@@ -107,6 +110,18 @@ pub struct Location {
     /// The prefix under which a listing looks for entries no mapping declares.
     #[serde(default)]
     pub prefix: Option<String>,
+    /// A project of the service's own.
+    #[serde(default)]
+    pub project: Option<String>,
+    /// A Doppler config.
+    #[serde(default)]
+    pub config: Option<String>,
+    /// An Infisical environment, by slug.
+    #[serde(default)]
+    pub environment: Option<String>,
+    /// An Infisical folder.
+    #[serde(default)]
+    pub path: Option<String>,
 }
 
 /// The store half of a mapping.
@@ -128,7 +143,10 @@ pub fn address_of(target: StoreTarget, side: &Side) -> String {
             &side.name,
             side.key.as_deref().unwrap_or(vault::DEFAULT_KEY),
         ),
-        StoreTarget::AwsSecretsManager | StoreTarget::AwsParameterStore => side.name.clone(),
+        StoreTarget::AwsSecretsManager
+        | StoreTarget::AwsParameterStore
+        | StoreTarget::Doppler
+        | StoreTarget::Infisical => side.name.clone(),
         #[allow(unreachable_patterns)]
         other => unreachable!("{} is not a secret-store target", other.word()),
     }
@@ -193,6 +211,8 @@ impl Store {
             StoreTarget::AwsSecretsManager | StoreTarget::AwsParameterStore => {
                 Box::new(aws::Aws::open(kind, location)?)
             }
+            StoreTarget::Doppler => Box::new(doppler::Doppler::open(location)?),
+            StoreTarget::Infisical => Box::new(infisical::Infisical::open(location)?),
             #[allow(unreachable_patterns)]
             other => unreachable!("{} is not a secret-store target", other.word()),
         };

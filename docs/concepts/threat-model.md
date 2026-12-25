@@ -153,6 +153,8 @@ On those four targets the memory of a two-way agreement is a format tag and a SH
 A secret server or cloud secret store keeps the versions a sync supersedes: after a rotation the old value stays readable there to anyone allowed to read old versions, until the operator destroys them.
 On OpenBao and HashiCorp Vault every write carries KV version 2's `-cas` with the version this run read, so a write never lands on a change another writer made in between; the memory of a two-way agreement sits in a companion secret beside the mapped one, under the same access policy.
 AWS Secrets Manager and Parameter Store offer no check-and-set on a change: safix rechecks the version immediately before writing, and a change another writer makes between that recheck and the write is superseded, though still readable as an older version.
+Doppler and Infisical offer no condition on a write either: safix reads the secret again immediately before writing and reads it back after, and a change another writer makes between that second read and the write is replaced, remaining only in the service's version history.
+On both, the companion secret of a two-way mapping is handed to every program the service injects its secrets into.
 
 ## Shell completion
 

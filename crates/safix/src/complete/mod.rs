@@ -575,7 +575,15 @@ mod tests {
         );
         assert_eq!(
             fixed(&["safix", "sync", ""]),
-            vec!["clan", "keepassxc", "pass", "bitwarden", "1password"]
+            vec![
+                "clan",
+                "keepassxc",
+                "pass",
+                "bitwarden",
+                "1password",
+                "doppler",
+                "infisical"
+            ]
         );
     }
 

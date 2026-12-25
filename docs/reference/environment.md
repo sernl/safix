@@ -145,6 +145,8 @@ Each variable below names the executable to run instead of the one `PATH` finds.
 | `SAFIX_OPENBAO` | `bao`, the OpenBao client |
 | `SAFIX_HASHICORP_VAULT` | `vault`, the HashiCorp Vault client |
 | `SAFIX_AWS` | `aws`, the AWS CLI, for Secrets Manager and Parameter Store |
+| `SAFIX_DOPPLER` | `doppler`, the Doppler client |
+| `SAFIX_INFISICAL` | `infisical`, the Infisical client |
 | `SAFIX_YKMAN` | `ykman` |
 | `SAFIX_SSH` | `ssh` |
 | `SAFIX_SSH_KEYGEN` | `ssh-keygen` |

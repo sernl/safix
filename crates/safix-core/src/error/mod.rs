@@ -2861,6 +2861,15 @@ pub enum Error {
         bytes: &'static str,
     },
 
+    /// The store does not hold what was just written to it.
+    #[error("{}", prose::secret_store_write_unverified(target, address))]
+    SecretStoreWriteUnverified {
+        /// The store target's word.
+        target: &'static str,
+        /// The address that was written.
+        address: String,
+    },
+
     /// One declared address names more than one secret in the store.
     #[error("{}", prose::secret_store_address_ambiguous(target, address, *.matched))]
     SecretStoreAddressAmbiguous {

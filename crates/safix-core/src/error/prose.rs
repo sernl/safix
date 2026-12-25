@@ -1926,3 +1926,16 @@ pub(super) fn secret_store_value_altered(
         it where it is used."
     )
 }
+
+/// The store does not hold what was just written to it.
+pub(super) fn secret_store_write_unverified(target: &str, address: &str) -> String {
+    format!(
+        "the {target} client reported the write to '{address}' as done, and reading it\n\
+        back did not return the value that was sent.\n\
+        \n\
+        Either the store changed the value on the way or another writer wrote to it in\n\
+        between. The store may hold something other than safix's value now, and safix\n\
+        does not write again on its own. Look at the secret in the store, then run\n\
+        sync again once you know which value is right."
+    )
+}

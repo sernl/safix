@@ -315,6 +315,7 @@ No message quotes a `default`: a refusal names the file, the table and the key.
 | `safix::secret_store_value_altered` | The value holds bytes the store's channel would change on the way, such as a carriage return | Keep the entry out of the store, or store an encoding of it in safix; nothing was sent |
 | `safix::secret_store_moved` | The secret changed between this run's read and its write | Run sync again; the next run compares against the new version |
 | `safix::secret_store_address_ambiguous` | One declared address names more than one secret | Give the mapping an address that names exactly one |
+| `safix::secret_store_write_unverified` | A write was reported as done and the secret did not read back as the value that was sent | Look at the secret in the store: it was changed on the way or by another writer; run sync again once you know which value is right |
 
 ## One entry across stores
 

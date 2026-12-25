@@ -13,4 +13,6 @@
   hashicorpVault = (import ./secret-stores.nix { inherit lib; }).hashicorpVault;
   awsSecretsManager = (import ./secret-stores.nix { inherit lib; }).awsSecretsManager;
   awsParameterStore = (import ./secret-stores.nix { inherit lib; }).awsParameterStore;
+  doppler = (import ./config-stores.nix { inherit lib; }).doppler;
+  infisical = (import ./config-stores.nix { inherit lib; }).infisical;
 }

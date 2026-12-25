@@ -173,6 +173,10 @@ let
     SAFIX_TEST_BAO_STUB = "${suite}/libexec/safix-bao-stub";
     # The AWS CLI, held to the real one against moto by `checks.safix-aws-cli`.
     SAFIX_TEST_AWS_STUB = "${suite}/libexec/safix-aws-stub";
+    # Doppler's and Infisical's clients. Both services need the network and an
+    # account, so the stand-ins are the only ones any check runs.
+    SAFIX_TEST_DOPPLER_STUB = "${suite}/libexec/safix-doppler-stub";
+    SAFIX_TEST_INFISICAL_STUB = "${suite}/libexec/safix-infisical-stub";
   };
 
   # One check that runs one test of the compiled suite, with something on `PATH`
