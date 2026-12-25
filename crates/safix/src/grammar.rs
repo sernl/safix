@@ -155,6 +155,10 @@ pub(crate) const TARGETS: &[&str] = &[
     "kubernetes",
     "macos-keychain",
     "setec",
+    "openbao",
+    "hashicorp-vault",
+    "aws-secrets-manager",
+    "aws-parameter-store",
 ];
 
 /// `--entry <file>`.

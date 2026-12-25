@@ -3316,6 +3316,129 @@ pub enum Error {
         /// What it said, verbatim.
         output: String,
     },
+
+    /// A secret store's own client could not be run at all.
+    #[error("{}", prose::secret_store_unavailable(target, program, variable))]
+    SecretStoreUnavailable {
+        /// The store target's word.
+        target: &'static str,
+        /// The program that was reached for.
+        program: String,
+        /// The variable that names another program.
+        variable: &'static str,
+        /// The underlying failure.
+        #[source]
+        cause: io::Error,
+    },
+
+    /// A secret store's client is not authenticated, so no side was read.
+    #[error("{}", prose::secret_store_signed_out(target, remedy, output))]
+    SecretStoreSignedOut {
+        /// The store target's word.
+        target: &'static str,
+        /// The command the operator runs to authenticate.
+        remedy: String,
+        /// The client's own words, verbatim.
+        output: String,
+    },
+
+    /// A secret store's client refused over one address.
+    #[error(
+        "{}",
+        prose::secret_store_command_failed(target, address, arguments, output)
+    )]
+    SecretStoreCommandFailed {
+        /// The store target's word.
+        target: &'static str,
+        /// The address it refused over.
+        address: String,
+        /// The argument vector it was run with, which carries no value.
+        arguments: String,
+        /// Its own standard error, verbatim.
+        output: String,
+    },
+
+    /// A pulling mapping whose store side holds nothing to pull.
+    #[error("{}", prose::secret_store_entry_absent(target, mapping, address, mode, *.empty))]
+    SecretStoreEntryAbsent {
+        /// The store target's word.
+        target: &'static str,
+        /// The mapping being converged.
+        mapping: String,
+        /// The address the store holds nothing at.
+        address: String,
+        /// The mapping's mode, which makes the store the source.
+        mode: &'static str,
+        /// Whether a secret is there without a value, rather than no secret.
+        empty: bool,
+    },
+
+    /// A secret store answered in a shape safix does not read.
+    #[error("{}", prose::secret_store_answer_unreadable(target, address, reason))]
+    SecretStoreAnswerUnreadable {
+        /// The store target's word.
+        target: &'static str,
+        /// The address the answer was about.
+        address: String,
+        /// What was wrong with it, never quoting a value.
+        reason: String,
+    },
+
+    /// A value the store's text channel cannot carry.
+    #[error("{}", prose::secret_store_value_not_text(target, address))]
+    SecretStoreValueNotText {
+        /// The store target's word.
+        target: &'static str,
+        /// The address that was not written.
+        address: String,
+    },
+
+    /// The store's secret changed between this run's read and its write.
+    #[error("{}", prose::secret_store_moved(target, address))]
+    SecretStoreMoved {
+        /// The store target's word.
+        target: &'static str,
+        /// The address that was not written.
+        address: String,
+    },
+
+    /// A secret server is sealed, so no side was read.
+    #[error("{}", prose::secret_store_sealed(target, remedy, output))]
+    SecretStoreSealed {
+        /// The store target's word.
+        target: &'static str,
+        /// The command the operator runs to unseal it.
+        remedy: String,
+        /// The client's own words, verbatim.
+        output: String,
+    },
+
+    /// A value holding bytes the store's channel would change on the way.
+    #[error(
+        "{}",
+        prose::secret_store_value_altered(target, address, channel, bytes)
+    )]
+    SecretStoreValueAltered {
+        /// The store target's word.
+        target: &'static str,
+        /// The address that was not written.
+        address: String,
+        /// The channel, as the refusal names it.
+        channel: &'static str,
+        /// What the value holds that the channel changes.
+        bytes: &'static str,
+    },
+
+    /// One declared address names more than one secret in the store.
+    #[error("{}", prose::secret_store_address_ambiguous(target, address, *.matched))]
+    SecretStoreAddressAmbiguous {
+        /// The store target's word.
+        target: &'static str,
+        /// The declared address.
+        address: String,
+        /// How many secrets answer to it.
+        matched: usize,
+    },
 }
 
 /// The result type this crate returns.

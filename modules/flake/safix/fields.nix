@@ -268,6 +268,15 @@ let
       notes = "unsupported";
       tags = "unsupported";
     };
+
+    # OpenBao, HashiCorp Vault and the cloud secret stores hold a value under
+    # a name and nothing a person reads beside it.
+    secretStore = {
+      username = "unsupported";
+      url = "unsupported";
+      notes = "unsupported";
+      tags = "unsupported";
+    };
   };
 in
 {

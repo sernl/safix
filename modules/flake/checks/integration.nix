@@ -195,6 +195,11 @@ let
     # The Keeper client's stand-in, the only `keeper` a check runs: nixpkgs
     # does not package Keeper Commander.
     SAFIX_TEST_KEEPER_STUB = "${suite}/libexec/safix-keeper-stub";
+    # OpenBao's and HashiCorp Vault's client. `checks.safix-openbao-cli`
+    # holds it to the real `bao`; `vault` is unfree and no check runs it.
+    SAFIX_TEST_BAO_STUB = "${suite}/libexec/safix-bao-stub";
+    # The AWS CLI, held to the real one against moto by `checks.safix-aws-cli`.
+    SAFIX_TEST_AWS_STUB = "${suite}/libexec/safix-aws-stub";
   };
 
   # One check that runs one test of the compiled suite, with something on `PATH`

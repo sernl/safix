@@ -366,6 +366,21 @@ The targets added since the Secret Service share these codes; each message names
 | `safix::store_write_not_held` | The store did not give back the value just written | Look at the item with the store's own tool before running safix again |
 | `safix::store_tool_failed` | The target's own command refused over one address | The message shows the command line, which carries no value, and what it said |
 
+## Secret servers and cloud secret stores
+
+| Code | What it means | Remedy |
+| --- | --- | --- |
+| `safix::secret_store_unavailable` | The store's client could not be run | Install it, or point safix at the one you have with the variable the refusal names |
+| `safix::secret_store_signed_out` | The client holds no credential the store accepts | Authenticate the client yourself, with the command the refusal names; safix never logs in |
+| `safix::secret_store_sealed` | The secret server is sealed | Unseal it yourself, with the command the refusal names; safix never holds an unseal key |
+| `safix::secret_store_command_failed` | The client refused over one address | It prints the arguments it ran, which carry no value, and the client's own output |
+| `safix::secret_store_entry_absent` | A pulling mapping's store holds no secret, or a secret without a value, at its address | Create it, and the next run converges safix onto it; or declare the mapping the other way round |
+| `safix::secret_store_answer_unreadable` | The store answered in a shape safix does not read, such as a KV version 1 mount | Point the mapping at a KV version 2 mount, or at a secret holding a text value |
+| `safix::secret_store_value_not_text` | The value is not UTF-8, and the store keeps text | Keep the entry out of the store, or store an encoding of it in safix |
+| `safix::secret_store_value_altered` | The value holds bytes the store's channel would change on the way, such as a carriage return | Keep the entry out of the store, or store an encoding of it in safix; nothing was sent |
+| `safix::secret_store_moved` | The secret changed between this run's read and its write | Run sync again; the next run compares against the new version |
+| `safix::secret_store_address_ambiguous` | One declared address names more than one secret | Give the mapping an address that names exactly one |
+
 ## One entry across stores
 
 | Code | What it means | Remedy |

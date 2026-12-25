@@ -305,6 +305,29 @@ pub fn secret_tool_stub() -> &'static str {
     .as_str()
 }
 
+/// The `bao` and `vault` the secret-server tests delegate across.
+///
+/// Not the only instrument for OpenBao: `checks.safix-openbao-cli` drives the
+/// real `bao` against a `bao server -dev` it starts. HashiCorp Vault is unfree
+/// in nixpkgs, so for it this stub is the only `vault` any check runs. See the
+/// head of `tests/support/bao-stub.rs`.
+pub fn bao_stub() -> &'static str {
+    static PATH: OnceLock<String> = OnceLock::new();
+    PATH.get_or_init(|| located("SAFIX_TEST_BAO_STUB", env!("CARGO_BIN_EXE_safix-bao-stub")))
+        .as_str()
+}
+
+/// The `aws` the Secrets Manager and Parameter Store tests delegate across.
+///
+/// `checks.safix-aws-cli` holds the same vectors to the real CLI against moto;
+/// the services themselves are run by no check. See the head of
+/// `tests/support/aws-stub.rs`.
+pub fn aws_stub() -> &'static str {
+    static PATH: OnceLock<String> = OnceLock::new();
+    PATH.get_or_init(|| located("SAFIX_TEST_AWS_STUB", env!("CARGO_BIN_EXE_safix-aws-stub")))
+        .as_str()
+}
+
 /// The master password every bitwarden run in this suite unlocks with.
 ///
 /// Plainly not a credential, the way [`OP_FIXTURE_TOKEN`] is plainly not one,
@@ -1932,6 +1955,129 @@ impl Fixture {
         ]
     }
 
+    /// Where the `bao` stub keeps its secrets and records its invocations.
+    pub fn bao_spool(&self) -> PathBuf {
+        self.work.join("bao-spool")
+    }
+
+    /// The environment an OpenBao run needs: `bao` pointed at the stub, and
+    /// the spool it keeps its secrets in.
+    pub fn openbao_env(&self) -> Vec<(String, String)> {
+        vec![
+            ("SAFIX_OPENBAO".to_owned(), bao_stub().to_owned()),
+            (
+                "SAFIX_BAO_STUB_SPOOL".to_owned(),
+                self.bao_spool().to_string_lossy().into_owned(),
+            ),
+        ]
+    }
+
+    /// The same for HashiCorp Vault, whose client the same stub answers for.
+    pub fn hashicorp_vault_env(&self) -> Vec<(String, String)> {
+        vec![
+            ("SAFIX_HASHICORP_VAULT".to_owned(), bao_stub().to_owned()),
+            (
+                "SAFIX_BAO_STUB_SPOOL".to_owned(),
+                self.bao_spool().to_string_lossy().into_owned(),
+            ),
+        ]
+    }
+
+    /// Put a secret in the `bao` stub as another writer would: its newest
+    /// version, and that version's data or `None` where it was deleted.
+    pub fn bao_seed(&self, path: &str, version: u64, data: Option<Value>) {
+        let file = self.bao_spool().join("kv").join(path.replace('/', "%"));
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        write_json(&file, &json!({ "version": version, "data": data }));
+    }
+
+    /// What the `bao` stub holds at a path, as `{version, data}`.
+    pub fn bao_holds(&self, path: &str) -> Option<Value> {
+        let file = self.bao_spool().join("kv").join(path.replace('/', "%"));
+        Some(serde_json::from_str(&std::fs::read_to_string(file).ok()?).unwrap())
+    }
+
+    /// One of the `bao` stub's records, a line per invocation: `argv` or
+    /// `writes`.
+    pub fn bao_recorded(&self, name: &str) -> Vec<String> {
+        std::fs::read_to_string(self.bao_spool().join(name))
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// Where the `aws` stub keeps its secrets and parameters and records its
+    /// invocations.
+    pub fn aws_spool(&self) -> PathBuf {
+        self.work.join("aws-spool")
+    }
+
+    /// The environment an AWS run needs: `aws` pointed at the stub, and the
+    /// spool it keeps its store in.
+    pub fn aws_env(&self) -> Vec<(String, String)> {
+        vec![
+            ("SAFIX_AWS".to_owned(), aws_stub().to_owned()),
+            (
+                "SAFIX_AWS_STUB_SPOOL".to_owned(),
+                self.aws_spool().to_string_lossy().into_owned(),
+            ),
+        ]
+    }
+
+    /// Put a secret's versions, oldest first, in the `aws` stub as another
+    /// writer would.
+    pub fn aws_seed_secret(&self, name: &str, values: &[&str]) {
+        let versions: Vec<Value> = values
+            .iter()
+            .enumerate()
+            .map(|(index, value)| json!([format!("00000000-0000-4000-8000-{index:012}"), value]))
+            .collect();
+        let file = self.aws_spool().join("sm").join(name.replace('/', "%"));
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        write_json(&file, &json!({ "versions": versions }));
+    }
+
+    /// Put a parameter's history, oldest first, in the `aws` stub.
+    pub fn aws_seed_parameter(&self, name: &str, kind: &str, history: &[&str]) {
+        let file = self.aws_spool().join("ssm").join(name.replace('/', "%"));
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        write_json(&file, &json!({ "kind": kind, "history": history }));
+    }
+
+    /// Every value the `aws` stub holds for a secret (`sm`) or a parameter
+    /// (`ssm`), oldest first.
+    pub fn aws_holds(&self, kind: &str, name: &str) -> Vec<String> {
+        let file = self.aws_spool().join(kind).join(name.replace('/', "%"));
+        let Ok(text) = std::fs::read_to_string(file) else {
+            return Vec::new();
+        };
+        let held: Value = serde_json::from_str(&text).unwrap();
+        match kind {
+            "sm" => held["versions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|version| version[1].as_str().unwrap().to_owned())
+                .collect(),
+            _ => held["history"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|value| value.as_str().unwrap().to_owned())
+                .collect(),
+        }
+    }
+
+    /// One of the `aws` stub's records: `argv` or `writes`.
+    pub fn aws_recorded(&self, name: &str) -> Vec<String> {
+        std::fs::read_to_string(self.aws_spool().join(name))
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    }
+
     /// Declare one bitwarden mapping, as `flake.safix.lib.bitwarden` resolves
     /// it.
     ///
@@ -2801,6 +2947,7 @@ impl Fixture {
         refuse_a_real_keyring(self, arguments, extra);
         refuse_a_real_manager(self, arguments, extra);
         refuse_a_real_tool(self, arguments, extra);
+        refuse_a_real_secret_server(self, arguments, extra);
         let master = terminal_master();
         let name = ptsname(&master, Vec::new()).expect("the pair has no name");
         let slave = open_without_claiming(Path::new(&*String::from_utf8_lossy(name.as_bytes())));
@@ -3454,6 +3601,7 @@ impl Fixture {
         refuse_a_real_keyring(self, arguments, extra);
         refuse_a_real_manager(self, arguments, extra);
         refuse_a_real_tool(self, arguments, extra);
+        refuse_a_real_secret_server(self, arguments, extra);
         let mut command = match (stdin, detached()) {
             (Some(_), Some(setsid)) => {
                 let mut command = confined(setsid);
@@ -4960,6 +5108,42 @@ pub fn confined(program: impl AsRef<std::ffi::OsStr>) -> Command {
     command
 }
 
+/// A file of a test's own under the suite's private root.
+pub fn scratch_file(name: &str, contents: &str) -> PathBuf {
+    let path = staging_root().join(format!("{name}-{}", std::process::id()));
+    std::fs::write(&path, contents).unwrap();
+    path
+}
+
+/// Whether this process itself holds none of the operator's own places, for a
+/// test that calls the runtime in its own process rather than starting safix.
+///
+/// A test cannot clean its own environment, so outside one this runs `test`
+/// again under [`confined`] with `environment` added, holds that run to having
+/// passed, and answers false: the caller then has nothing left to do.
+pub fn confined_here(test: &str, environment: &[(&str, &str)]) -> bool {
+    const INNER: &str = "SAFIX_TEST_CONFINED";
+    if std::env::var(INNER).is_ok_and(|named| named == test) {
+        return true;
+    }
+    let ran = confined(std::env::current_exe().unwrap())
+        .args(["--exact", test, "--nocapture"])
+        .env(INNER, test)
+        .envs(environment.iter().copied())
+        .output()
+        .unwrap();
+    let said = format!(
+        "{}{}",
+        String::from_utf8_lossy(&ran.stdout),
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    assert!(
+        ran.status.success() && said.contains("1 passed"),
+        "the confined run of {test} did not pass:\n{said}"
+    );
+    false
+}
+
 /// Whether `path` is, or could be made, a real directory owned by this user
 /// with no access for anyone else.
 fn owned_and_private(path: &Path) -> bool {
@@ -5701,4 +5885,81 @@ fn refuse_a_real_tool(fixture: &Fixture, arguments: &[&str], extra: &[(&str, &st
              have run whichever tool the path holds"
         );
     }
+}
+
+/// Refuse a sync or audit run that declares a secret server or a cloud secret
+/// store and has not pointed its client at that store's stub.
+///
+/// A machine that develops this suite plausibly holds a `bao`, `vault` or
+/// cloud client an operator authenticated, and a run that reached it would
+/// write into a real server or account. So a run is held to the stub for every
+/// such target the fixture declares, whether or not the run names the target:
+/// a bare `safix sync` reaches them all.
+fn refuse_a_real_secret_server(fixture: &Fixture, arguments: &[&str], extra: &[(&str, &str)]) {
+    if !matches!(arguments.first(), Some(&("sync" | "audit")))
+        || arguments.contains(&"-h")
+        || arguments.contains(&"--help")
+    {
+        return;
+    }
+    let declared: Value = std::fs::read_to_string(fixture.work.join("stores.json"))
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or(Value::Null);
+    let named = |variable: &str| {
+        extra
+            .iter()
+            .find(|(held, _)| *held == variable)
+            .map(|(_, value)| *value)
+    };
+    let scratch = fixture.work.to_string_lossy().into_owned();
+    for (word, variable, stub, spool) in secret_server_stubs() {
+        if declared.get(word).is_none() {
+            continue;
+        }
+        assert_eq!(
+            named(variable),
+            Some(stub),
+            "a run declaring the {word} target did not point {variable} at its stub; it \
+             would have reached a real client and whatever it is authenticated to. Build \
+             the environment with the fixture's env method for {word}."
+        );
+        let held = named(spool).unwrap_or_default();
+        assert!(
+            held.starts_with(&scratch),
+            "a run declaring the {word} target named {spool} '{held}', which is outside \
+             the fixture's scratch directory {scratch}."
+        );
+    }
+}
+
+/// Each guarded target's word, the variable naming its client, the stub that
+/// variable must name, and the variable naming the stub's spool.
+fn secret_server_stubs() -> Vec<(&'static str, &'static str, &'static str, &'static str)> {
+    vec![
+        (
+            "openbao",
+            "SAFIX_OPENBAO",
+            bao_stub(),
+            "SAFIX_BAO_STUB_SPOOL",
+        ),
+        (
+            "hashicorp-vault",
+            "SAFIX_HASHICORP_VAULT",
+            bao_stub(),
+            "SAFIX_BAO_STUB_SPOOL",
+        ),
+        (
+            "aws-secrets-manager",
+            "SAFIX_AWS",
+            aws_stub(),
+            "SAFIX_AWS_STUB_SPOOL",
+        ),
+        (
+            "aws-parameter-store",
+            "SAFIX_AWS",
+            aws_stub(),
+            "SAFIX_AWS_STUB_SPOOL",
+        ),
+    ]
 }

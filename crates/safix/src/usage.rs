@@ -299,6 +299,14 @@ run first asks whether a Secret Service answers on the session bus, and is
 refused where none does within 10 seconds; a locked collection, or attributes
 matching more than one item, leaves that mapping unjudged.
 
+\u{2500}\u{2500} the secret-store targets \u{2500}\u{2500}
+openbao, hashicorp-vault, aws-secrets-manager and aws-parameter-store.
+Both sides of each mapping are read and compared through the store's own
+client (bao, vault or aws), which must already be authenticated; safix never
+logs in. Secrets under a declared prefix that no mapping declares are
+reported as lingering, leaving out the companion secrets named
+<name>.safix-sync-state where a two-way mapping keeps its last agreement.
+
 \u{2500}\u{2500} why this is a verb of its own and not four more rows in `check` \u{2500}\u{2500}
 `check` decrypts nothing, which is what lets one machine judge files
 belonging to people whose keys it does not have, and it needs no clan and no
@@ -797,6 +805,19 @@ standard input and runs it from /, because it runs a file named like its command
 as a script. A password the vault does not let you view is refused rather than
 read as its mask. Undeclared records are not listed. SAFIX_KEEPER points safix
 at the command to run.
+
+\u{2500}\u{2500} the secret-store targets \u{2500}\u{2500}
+openbao, hashicorp-vault, aws-secrets-manager and aws-parameter-store.
+The value reaches the client on standard input only: bao and vault read it as
+kv put or kv patch with <key>=-, and aws reads it as file:///dev/stdin. Every
+bao and vault write carries -cas with the version this run read, so a secret
+another writer changed in between is refused and kept. aws offers no such
+condition on a change: the version is rechecked just before the write, which
+narrows that race without closing it, and a value holding a carriage return
+is refused because the CLI would turn it into a newline. No mode deletes a
+secret or a version; the versions a write supersedes stay readable in the
+store. A signed-out client or a sealed server is refused before any mapping
+is read, naming what you run.
 ";
 
 /// `safix get -h`.

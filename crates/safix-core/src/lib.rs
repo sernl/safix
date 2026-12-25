@@ -139,6 +139,7 @@ pub mod sandbox;
 pub mod scratch;
 mod secret;
 pub mod secret_service;
+pub mod secret_store;
 pub mod set;
 pub mod setec;
 pub mod sops;

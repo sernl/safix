@@ -114,6 +114,18 @@
     "setec": {
       "$ref": "#/$defs/setec"
     },
+    "openbao": {
+      "$ref": "#/$defs/openbao"
+    },
+    "hashicorp-vault": {
+      "$ref": "#/$defs/hashicorp-vault"
+    },
+    "aws-secrets-manager": {
+      "$ref": "#/$defs/aws-secrets-manager"
+    },
+    "aws-parameter-store": {
+      "$ref": "#/$defs/aws-parameter-store"
+    },
     "mirrors": {
       "type": "object",
       "additionalProperties": {
@@ -2123,6 +2135,352 @@
         }
       }
     },
+    "openbaoSide": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "fields": {
+          "$ref": "#/$defs/storeFields"
+        }
+      }
+    },
+    "openbaoMapping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "safix",
+        "openbao"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "safix-to-openbao",
+            "openbao-to-safix",
+            "two-way",
+            "backup"
+          ]
+        },
+        "safix": {
+          "$ref": "#/$defs/storeSafixSide"
+        },
+        "openbao": {
+          "$ref": "#/$defs/openbaoSide"
+        }
+      }
+    },
+    "openbaoMirrorLeg": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "openbao"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "safix-to-openbao",
+            "openbao-to-safix",
+            "two-way",
+            "backup"
+          ]
+        },
+        "openbao": {
+          "$ref": "#/$defs/openbaoSide"
+        }
+      }
+    },
+    "openbao": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "address": {
+          "type": "string"
+        },
+        "namespace": {
+          "type": "string"
+        },
+        "mount": {
+          "type": "string"
+        },
+        "prefix": {
+          "type": "string"
+        },
+        "mappings": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/openbaoMapping"
+          }
+        }
+      }
+    },
+    "hashicorp-vaultSide": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "fields": {
+          "$ref": "#/$defs/storeFields"
+        }
+      }
+    },
+    "hashicorp-vaultMapping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "safix",
+        "hashicorp-vault"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "safix-to-hashicorp-vault",
+            "hashicorp-vault-to-safix",
+            "two-way",
+            "backup"
+          ]
+        },
+        "safix": {
+          "$ref": "#/$defs/storeSafixSide"
+        },
+        "hashicorp-vault": {
+          "$ref": "#/$defs/hashicorp-vaultSide"
+        }
+      }
+    },
+    "hashicorp-vaultMirrorLeg": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "hashicorp-vault"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "safix-to-hashicorp-vault",
+            "hashicorp-vault-to-safix",
+            "two-way",
+            "backup"
+          ]
+        },
+        "hashicorp-vault": {
+          "$ref": "#/$defs/hashicorp-vaultSide"
+        }
+      }
+    },
+    "hashicorp-vault": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "address": {
+          "type": "string"
+        },
+        "namespace": {
+          "type": "string"
+        },
+        "mount": {
+          "type": "string"
+        },
+        "prefix": {
+          "type": "string"
+        },
+        "mappings": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/hashicorp-vaultMapping"
+          }
+        }
+      }
+    },
+    "aws-secrets-managerSide": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "fields": {
+          "$ref": "#/$defs/storeFields"
+        }
+      }
+    },
+    "aws-secrets-managerMapping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "safix",
+        "aws-secrets-manager"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "safix-to-aws-secrets-manager",
+            "aws-secrets-manager-to-safix",
+            "two-way",
+            "backup"
+          ]
+        },
+        "safix": {
+          "$ref": "#/$defs/storeSafixSide"
+        },
+        "aws-secrets-manager": {
+          "$ref": "#/$defs/aws-secrets-managerSide"
+        }
+      }
+    },
+    "aws-secrets-managerMirrorLeg": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "aws-secrets-manager"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "safix-to-aws-secrets-manager",
+            "aws-secrets-manager-to-safix",
+            "two-way",
+            "backup"
+          ]
+        },
+        "aws-secrets-manager": {
+          "$ref": "#/$defs/aws-secrets-managerSide"
+        }
+      }
+    },
+    "aws-secrets-manager": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "region": {
+          "type": "string"
+        },
+        "profile": {
+          "type": "string"
+        },
+        "endpoint": {
+          "type": "string"
+        },
+        "prefix": {
+          "type": "string"
+        },
+        "mappings": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/aws-secrets-managerMapping"
+          }
+        }
+      }
+    },
+    "aws-parameter-storeSide": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "fields": {
+          "$ref": "#/$defs/storeFields"
+        }
+      }
+    },
+    "aws-parameter-storeMapping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "safix",
+        "aws-parameter-store"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "safix-to-aws-parameter-store",
+            "aws-parameter-store-to-safix",
+            "two-way",
+            "backup"
+          ]
+        },
+        "safix": {
+          "$ref": "#/$defs/storeSafixSide"
+        },
+        "aws-parameter-store": {
+          "$ref": "#/$defs/aws-parameter-storeSide"
+        }
+      }
+    },
+    "aws-parameter-storeMirrorLeg": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "aws-parameter-store"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "safix-to-aws-parameter-store",
+            "aws-parameter-store-to-safix",
+            "two-way",
+            "backup"
+          ]
+        },
+        "aws-parameter-store": {
+          "$ref": "#/$defs/aws-parameter-storeSide"
+        }
+      }
+    },
+    "aws-parameter-store": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "region": {
+          "type": "string"
+        },
+        "profile": {
+          "type": "string"
+        },
+        "endpoint": {
+          "type": "string"
+        },
+        "prefix": {
+          "type": "string"
+        },
+        "mappings": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/aws-parameter-storeMapping"
+          }
+        }
+      }
+    },
     "mirror": {
       "description": "Mappings expanded for every entry the named users hold whose name matches one of the globs and, with `scopes`, that one of those scopes lists; `{user}` and `{name}` are substituted in the far side's strings.",
       "type": "object",
@@ -2206,6 +2564,18 @@
         },
         "setec": {
           "$ref": "#/$defs/setecMirrorLeg"
+        },
+        "openbao": {
+          "$ref": "#/$defs/openbaoMirrorLeg"
+        },
+        "hashicorp-vault": {
+          "$ref": "#/$defs/hashicorp-vaultMirrorLeg"
+        },
+        "aws-secrets-manager": {
+          "$ref": "#/$defs/aws-secrets-managerMirrorLeg"
+        },
+        "aws-parameter-store": {
+          "$ref": "#/$defs/aws-parameter-storeMirrorLeg"
         }
       }
     }

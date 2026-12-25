@@ -216,6 +216,24 @@ path = "tests/support/pass-tree-stub.rs"
 name = "safix-projection-dump"
 path = "tests/support/projection-dump.rs"
 
+# The `bao` and `vault` the secret-server suite delegates to. One stand-in for
+# both, because the two clients take the same `kv` vectors; it is held to the
+# real `bao` by `checks.safix-openbao-cli`, which drives a `bao server -dev`.
+# It refuses any invocation whose argv or environment carries a value it
+# holds, a `kv` write without `-cas`, and every `kv` verb but get, put, patch
+# and list, so nothing the suite runs can delete.
+[[bin]]
+name = "safix-bao-stub"
+path = "tests/support/bao-stub.rs"
+
+# The `aws` the Secrets Manager and Parameter Store suite delegates to, held to
+# the real CLI against moto by `checks.safix-aws-cli`. It refuses any invocation
+# whose argv or environment carries a value it holds, a value passed other than
+# as `file:///dev/stdin`, and every operation but the eight safix runs.
+[[bin]]
+name = "safix-aws-stub"
+path = "tests/support/aws-stub.rs"
+
 [dependencies]
 safix-core.workspace = true
 thiserror.workspace = true

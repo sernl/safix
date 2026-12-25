@@ -2362,3 +2362,161 @@ pub(super) fn store_tool_failed(
         {output}"
     )
 }
+
+/// A secret store's own client could not be run at all.
+pub(super) fn secret_store_unavailable(target: &str, program: &str, variable: &str) -> String {
+    format!(
+        "could not run {program}, so no {target} mapping was judged and nothing was\n\
+        written on either side.\n\
+        \n\
+        safix reaches the store only through the client you already authenticated;\n\
+        it speaks no store protocol of its own. Install the client, or point safix at\n\
+        the one you have:\n\
+        \n\
+        \x20   {variable}=/path/to/client safix sync {target}"
+    )
+}
+
+/// A secret store's client is not authenticated.
+pub(super) fn secret_store_signed_out(target: &str, remedy: &str, output: &str) -> String {
+    format!(
+        "the {target} client is not authenticated, so no {target} mapping was read\n\
+        and nothing was written.\n\
+        \n\
+        Authenticating is yours rather than safix's: safix never logs in and never\n\
+        holds the store's credential. Authenticate the client the way you normally\n\
+        do, for example:\n\
+        \n\
+        \x20   {remedy}\n\
+        \n\
+        and run sync again. The client said:\n\
+        \n\
+        {output}"
+    )
+}
+
+/// A secret store's client refused over one address.
+pub(super) fn secret_store_command_failed(
+    target: &str,
+    address: &str,
+    arguments: &str,
+    output: &str,
+) -> String {
+    format!(
+        "the {target} client refused over '{address}'.\n\
+        \n\
+        It was run with the arguments:\n\
+        \n\
+        \x20   {arguments}\n\
+        \n\
+        No value is in that line: a value travels the client's standard input. The\n\
+        client said:\n\
+        \n\
+        {output}"
+    )
+}
+
+/// A pulling mapping whose store side holds nothing to pull.
+pub(super) fn secret_store_entry_absent(
+    target: &str,
+    mapping: &str,
+    address: &str,
+    mode: &str,
+    empty: bool,
+) -> String {
+    let held = if empty {
+        format!("the secret at '{address}' holds no value")
+    } else {
+        format!("the store holds no secret at '{address}'")
+    };
+    format!(
+        "the mapping '{mapping}' is {mode}, so the store is where its value comes\n\
+        from, and {held}. Nothing was written.\n\
+        \n\
+        Put the value in the store, and the next run converges safix onto it. If\n\
+        safix is the producer after all, declare mode = \"safix-to-{target}\", which\n\
+        makes the store follow safix."
+    )
+}
+
+/// A secret store answered in a shape safix does not read.
+pub(super) fn secret_store_answer_unreadable(target: &str, address: &str, reason: &str) -> String {
+    format!(
+        "the {target} client's answer about '{address}' is not one safix reads, so\n\
+        this mapping was refused and nothing was written for it: {reason}."
+    )
+}
+
+/// A value the store's text channel cannot carry.
+pub(super) fn secret_store_value_not_text(target: &str, address: &str) -> String {
+    format!(
+        "the value for '{address}' is not UTF-8 text, and {target} stores a secret's\n\
+        value as text, so nothing was written for it.\n\
+        \n\
+        safix will not re-encode it: a value that came back from the store in another\n\
+        encoding would differ from safix's on every run. Keep this entry out of the\n\
+        store, or store an encoding of it in safix (base64, for example) and decode\n\
+        it where it is used."
+    )
+}
+
+/// The store's secret changed between this run's read and its write.
+pub(super) fn secret_store_moved(target: &str, address: &str) -> String {
+    format!(
+        "the secret at '{address}' in {target} changed after this run read it, so the\n\
+        write was refused and nothing was written for this mapping.\n\
+        \n\
+        safix writes only on top of the version it compared against. Run sync again:\n\
+        the next run compares against the new version."
+    )
+}
+
+/// One declared address names more than one secret in the store.
+pub(super) fn secret_store_address_ambiguous(
+    target: &str,
+    address: &str,
+    matched: usize,
+) -> String {
+    format!(
+        "the address '{address}' names {matched} secrets in {target}, so this mapping\n\
+        was refused and nothing was read or written for it.\n\
+        \n\
+        safix does not pick one: which secret a sync wrote would depend on the order\n\
+        the store listed them in. Give the mapping an address that names one secret."
+    )
+}
+
+/// A secret server is sealed.
+pub(super) fn secret_store_sealed(target: &str, remedy: &str, output: &str) -> String {
+    format!(
+        "the {target} server is sealed, so no {target} mapping was read and nothing\n\
+        was written.\n\
+        \n\
+        Unsealing is the operator's rather than safix's: safix never holds an unseal\n\
+        key. Unseal the server the way you normally do, for example:\n\
+        \n\
+        \x20   {remedy}\n\
+        \n\
+        and run sync again. The client said:\n\
+        \n\
+        {output}"
+    )
+}
+
+/// A value holding bytes the store's channel would change.
+pub(super) fn secret_store_value_altered(
+    target: &str,
+    address: &str,
+    channel: &str,
+    bytes: &str,
+) -> String {
+    format!(
+        "the value for '{address}' holds {bytes}, which {channel} would change on\n\
+        the way to {target}, so nothing was sent and nothing was written for it.\n\
+        \n\
+        safix sends a value only where the store receives it exactly: a value that\n\
+        arrived changed would differ from safix's on every run. Keep this entry out of\n\
+        the store, or store an encoding of it in safix (base64, for example) and decode\n\
+        it where it is used."
+    )
+}

@@ -587,3 +587,10 @@ Read in the tools' own source while building the password-manager targets; each 
 - **bws**, error wording: 2.1.0 prints a server's refusal as `Received error message from server: [404 Not Found] <body>`, seen on the vendor's build against a local server.
 - **passbolt**, offline stand-in: the packaged client logs in to and reads from any server that answers seven routes, which `crates/safix/tests/passbolt_client.rs` does.
 - **keeper**, reading: Commander 18.2.1 reads one record with `get --format json --legacy -- <uid>` and closed standard input; it runs a file in the working directory named like its command as a script (`__main__.py`), prints `******` for a password the account may not view (`record.py`), and exits zero having printed nothing when a persistent login needs an answer (`cli.py`, `do_command`).
+- **vault** and **openbao**: safix writes through the clients' `kv put` and `kv patch` with `<key>=-` on standard input, not the HTTP API, and every write carries KV version 2's `-cas` with the version the run read, so a write never lands on a change another writer made in between.
+  The last-agreement record is a companion secret `<path>.safix-sync-state` beside the mapped one, not `custom_metadata`, which principals that cannot read values may be able to read.
+  Observed against `bao` 2.7.2 and `bao server -dev`; Vault itself is unobserved.
+- **awssm** and **awsps**: the channel safix uses is `file:///dev/stdin`.
+  The CLI reads a `file://` parameter in Python's text mode (`awscli/paramfile.py` `get_file` through `awscli/compat.py` `compat_open`, awscli2 2.36.31), which turns a carriage return into a newline, so that channel is exact only for values without one; `aws_cli.rs` observed the conversion against moto 5.2.3.
+  A create is conditional on the service; a change is not, since neither service offers check-and-set on a value, and Secrets Manager's `--client-request-token` is idempotency, not a comparison.
+  The packaged moto includes its server: `moto_server` from moto 5.2.3 runs offline.

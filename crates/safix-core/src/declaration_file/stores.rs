@@ -256,6 +256,10 @@ fn registered(target: StoreTarget) -> &'static Target {
         StoreTarget::Kubernetes => &KUBERNETES,
         StoreTarget::MacosKeychain => &MACOS_KEYCHAIN,
         StoreTarget::Setec => &SETEC,
+        StoreTarget::OpenBao => &OPENBAO,
+        StoreTarget::HashicorpVault => &HASHICORP_VAULT,
+        StoreTarget::AwsSecretsManager => &AWS_SECRETS_MANAGER,
+        StoreTarget::AwsParameterStore => &AWS_PARAMETER_STORE,
     }
 }
 
@@ -807,6 +811,137 @@ static SETEC: Target = Target {
             .collect()
     },
     ..PLAIN
+};
+
+/// What the two KV version 2 servers share: a path inside a mount, and a key
+/// in the secret there.
+const KV: Target = Target {
+    settings: &[
+        field("address", Holds::Optional),
+        field("namespace", Holds::Optional),
+        field("mount", Holds::Default("secret")),
+        field("prefix", Holds::Optional),
+    ],
+    address: &[
+        field("name", Holds::Required),
+        field("key", Holds::Default(crate::secret_store::vault::DEFAULT_KEY)),
+    ],
+    names: |_, side| crate::secret_store::vault::address(text(side, "name"), text(side, "key")),
+    companion: Some("name"),
+    refuses: |side| {
+        let (name, key) = (text(side, "name"), text(side, "key"));
+        let why = if name.is_empty() {
+            "has an empty path"
+        } else if name.starts_with('/') || name.ends_with('/') {
+            "begins or ends with '/', so it names a folder rather than a secret"
+        } else if name.contains("//") {
+            "holds an empty path segment, which the server folds into another path"
+        } else if name.starts_with('-') {
+            "begins with '-', which the client reads as an option"
+        } else if name.contains('#') {
+            "holds '#' in its path, which an address uses to separate the key"
+        } else if key.is_empty() {
+            "has an empty key"
+        } else if key.contains('#') {
+            "has '#' in its key, which an address uses to separate the path from the key"
+        } else if key.contains('=') {
+            "has '=' in its key, which the client reads as the end of the key"
+        } else if key.starts_with('-') {
+            "has a key beginning with '-', which the client reads as an option"
+        } else {
+            return None;
+        };
+        Some(why.to_owned())
+    },
+    ..PLAIN
+};
+
+static OPENBAO: Target = Target {
+    table: "openbao",
+    option: "flake.safix.openbao",
+    word: "openbao",
+    side: "openbao",
+    ..KV
+};
+
+static HASHICORP_VAULT: Target = Target {
+    table: "hashicorp-vault",
+    option: "flake.safix.hashicorpVault",
+    word: "hashicorp-vault",
+    side: "hashicorp-vault",
+    ..KV
+};
+
+/// What the two AWS stores share: a name in one account and region.
+const AWS: Target = Target {
+    settings: &[
+        field("region", Holds::Optional),
+        field("profile", Holds::Optional),
+        field("endpoint", Holds::Optional),
+        field("prefix", Holds::Optional),
+    ],
+    address: &[field("name", Holds::Required)],
+    names: |_, side| text(side, "name").to_owned(),
+    companion: Some("name"),
+    ..PLAIN
+};
+
+/// Whether a name is made of ASCII letters, digits and `others` alone, and is
+/// neither empty nor longer than `most`.
+fn admitted(name: &str, others: &str, most: usize) -> bool {
+    (1..=most).contains(&name.len())
+        && name
+            .chars()
+            .all(|held| held.is_ascii_alphanumeric() || others.contains(held))
+}
+
+static AWS_SECRETS_MANAGER: Target = Target {
+    table: "aws-secrets-manager",
+    option: "flake.safix.awsSecretsManager",
+    word: "aws-secrets-manager",
+    side: "aws-secrets-manager",
+    refuses: |side| {
+        let name = text(side, "name");
+        let suffixed = name.rsplit_once('-').is_some_and(|(_, last)| {
+            last.len() == 6 && last.bytes().all(|byte| byte.is_ascii_alphanumeric())
+        });
+        let why = if !admitted(name, "/_+=.@-", 512) {
+            "is not 1 to 512 of the characters Secrets Manager admits (letters, digits and /_+=.@-)"
+        } else if name.starts_with('-') {
+            "begins with '-', which the CLI reads as an option"
+        } else if suffixed {
+            "ends in a hyphen and six characters, which Secrets Manager reads as the random suffix of a full ARN and may resolve to another secret"
+        } else {
+            return None;
+        };
+        Some(why.to_owned())
+    },
+    ..AWS
+};
+
+static AWS_PARAMETER_STORE: Target = Target {
+    table: "aws-parameter-store",
+    option: "flake.safix.awsParameterStore",
+    word: "aws-parameter-store",
+    side: "aws-parameter-store",
+    refuses: |side| {
+        let name = text(side, "name");
+        let lowered = name.to_ascii_lowercase();
+        let first = lowered.strip_prefix('/').unwrap_or(&lowered);
+        let why = if !admitted(name, "/_.-", 1011) {
+            "is not 1 to 1011 of the characters Parameter Store admits (letters, digits and /_.-)"
+        } else if name.starts_with('-') {
+            "begins with '-', which the CLI reads as an option"
+        } else if name.contains('/') && !name.starts_with('/') {
+            "holds '/' without beginning with one, which Parameter Store refuses for a hierarchical name"
+        } else if first.starts_with("aws") || first.starts_with("ssm") {
+            "begins with 'aws' or 'ssm', which Parameter Store reserves"
+        } else {
+            return None;
+        };
+        Some(why.to_owned())
+    },
+    ..AWS
 };
 
 /// Every target a declaration file may name.

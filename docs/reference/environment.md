@@ -195,6 +195,9 @@ Each variable below names the executable to run instead of the one `PATH` finds.
 | `SAFIX_KUBECTL` | `kubectl` |
 | `SAFIX_SECURITY` | `security`, macOS's keychain command; unset, `/usr/bin/security` and never one found on `PATH` |
 | `SAFIX_SETEC` | `setec`, the client of Tailscale's secrets server |
+| `SAFIX_OPENBAO` | `bao`, the OpenBao client |
+| `SAFIX_HASHICORP_VAULT` | `vault`, the HashiCorp Vault client |
+| `SAFIX_AWS` | `aws`, the AWS CLI, for Secrets Manager and Parameter Store |
 | `SAFIX_YKMAN` | `ykman` |
 | `SAFIX_SSH` | `ssh` |
 | `SAFIX_SSH_KEYGEN` | `ssh-keygen` |

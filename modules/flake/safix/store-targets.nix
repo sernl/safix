@@ -24,4 +24,8 @@
   kubernetes = import ./kubernetes.nix { inherit lib; };
   macosKeychain = import ./macos-keychain.nix { inherit lib; };
   setec = import ./setec.nix { inherit lib; };
+  openbao = (import ./secret-stores.nix { inherit lib; }).openbao;
+  hashicorpVault = (import ./secret-stores.nix { inherit lib; }).hashicorpVault;
+  awsSecretsManager = (import ./secret-stores.nix { inherit lib; }).awsSecretsManager;
+  awsParameterStore = (import ./secret-stores.nix { inherit lib; }).awsParameterStore;
 }

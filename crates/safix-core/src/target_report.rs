@@ -75,6 +75,14 @@ pub enum StoreTarget {
     MacosKeychain,
     /// Secrets on a setec server, through `setec`.
     Setec,
+    /// `OpenBao`'s KV version 2 engine, through `bao`.
+    OpenBao,
+    /// `HashiCorp` Vault's KV version 2 engine, through `vault`.
+    HashicorpVault,
+    /// AWS Secrets Manager, through `aws`.
+    AwsSecretsManager,
+    /// AWS Systems Manager Parameter Store, through `aws`.
+    AwsParameterStore,
 }
 
 impl StoreTarget {
@@ -95,6 +103,10 @@ impl StoreTarget {
         Self::Kubernetes,
         Self::MacosKeychain,
         Self::Setec,
+        Self::OpenBao,
+        Self::HashicorpVault,
+        Self::AwsSecretsManager,
+        Self::AwsParameterStore,
     ];
 
     /// The word the command line, the modes and the reports name this target
@@ -117,6 +129,10 @@ impl StoreTarget {
             Self::Kubernetes => "kubernetes",
             Self::MacosKeychain => "macos-keychain",
             Self::Setec => "setec",
+            Self::OpenBao => "openbao",
+            Self::HashicorpVault => "hashicorp-vault",
+            Self::AwsSecretsManager => "aws-secrets-manager",
+            Self::AwsParameterStore => "aws-parameter-store",
         }
     }
 
@@ -140,6 +156,10 @@ impl StoreTarget {
             Self::Kubernetes => "flake.safix.kubernetes.mappings",
             Self::MacosKeychain => "flake.safix.macosKeychain.mappings",
             Self::Setec => "flake.safix.setec.mappings",
+            Self::OpenBao => "flake.safix.openbao.mappings",
+            Self::HashicorpVault => "flake.safix.hashicorpVault.mappings",
+            Self::AwsSecretsManager => "flake.safix.awsSecretsManager.mappings",
+            Self::AwsParameterStore => "flake.safix.awsParameterStore.mappings",
         }
     }
 
@@ -162,6 +182,10 @@ impl StoreTarget {
             Self::Kubernetes => "the declared Kubernetes cluster",
             Self::MacosKeychain => "the macOS keychain",
             Self::Setec => "the setec server",
+            Self::OpenBao => "the openbao target",
+            Self::HashicorpVault => "the hashicorp-vault target",
+            Self::AwsSecretsManager => "the aws-secrets-manager target",
+            Self::AwsParameterStore => "the aws-parameter-store target",
         }
     }
 
@@ -186,6 +210,16 @@ impl StoreTarget {
             Self::Kubernetes => ["safix-to-kubernetes", "kubernetes-to-safix"],
             Self::MacosKeychain => ["safix-to-macos-keychain", "macos-keychain-to-safix"],
             Self::Setec => ["safix-to-setec", "setec-to-safix"],
+            Self::OpenBao => ["safix-to-openbao", "openbao-to-safix"],
+            Self::HashicorpVault => ["safix-to-hashicorp-vault", "hashicorp-vault-to-safix"],
+            Self::AwsSecretsManager => [
+                "safix-to-aws-secrets-manager",
+                "aws-secrets-manager-to-safix",
+            ],
+            Self::AwsParameterStore => [
+                "safix-to-aws-parameter-store",
+                "aws-parameter-store-to-safix",
+            ],
         }
     }
 
@@ -357,6 +391,10 @@ pub(crate) fn open<'p>(
             workspace, declared,
         )?)),
         StoreTarget::Setec => Ok(Box::new(crate::setec::Setec::open(declared)?)),
+        StoreTarget::OpenBao
+        | StoreTarget::HashicorpVault
+        | StoreTarget::AwsSecretsManager
+        | StoreTarget::AwsParameterStore => crate::secret_store::open(target, declared),
     }
 }
 

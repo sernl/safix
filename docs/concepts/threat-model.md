@@ -213,6 +213,9 @@ A two-way mapping keeps the memory of its last agreement in the store, beside th
 Someone who can read that record and not the value, as where a store shares the companion entry and not the entry it is about, or keeps an old copy of the record after the value changed, can test guesses of the value against it.
 Each guess costs a hash over 19 MiB of memory, for that one record, so a random password is out of reach and a weak one is only slower to find.
 A release before 0.7.0 wrote an unsalted SHA-256 digest there, which costs almost nothing to test guesses against; such a record is replaced the next time its mapping writes an agreement, and deleting it removes it sooner.
+A secret server or cloud secret store keeps the versions a sync supersedes: after a rotation the old value stays readable there to anyone allowed to read old versions, until the operator destroys them.
+On OpenBao and HashiCorp Vault every write carries KV version 2's `-cas` with the version this run read, so a write never lands on a change another writer made in between; the memory of a two-way agreement sits in a companion secret beside the mapped one, under the same access policy.
+AWS Secrets Manager and Parameter Store offer no check-and-set on a change: safix rechecks the version immediately before writing, and a change another writer makes between that recheck and the write is superseded, though still readable as an older version.
 
 ## Shell completion
 

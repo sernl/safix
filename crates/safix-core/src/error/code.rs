@@ -351,6 +351,16 @@ refusal_codes! {
     StoreWriteRefused => "safix::store_write_refused",
     StoreWriteNotHeld => "safix::store_write_not_held",
     StoreToolFailed => "safix::store_tool_failed",
+    SecretStoreUnavailable => "safix::secret_store_unavailable",
+    SecretStoreSignedOut => "safix::secret_store_signed_out",
+    SecretStoreCommandFailed => "safix::secret_store_command_failed",
+    SecretStoreEntryAbsent => "safix::secret_store_entry_absent",
+    SecretStoreAnswerUnreadable => "safix::secret_store_answer_unreadable",
+    SecretStoreValueNotText => "safix::secret_store_value_not_text",
+    SecretStoreMoved => "safix::secret_store_moved",
+    SecretStoreAddressAmbiguous => "safix::secret_store_address_ambiguous",
+    SecretStoreSealed => "safix::secret_store_sealed",
+    SecretStoreValueAltered => "safix::secret_store_value_altered",
 }
 
 /// The namespace shared by every refusal code.

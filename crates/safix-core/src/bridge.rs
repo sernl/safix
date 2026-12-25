@@ -110,7 +110,7 @@ pub enum Target {
 /// words — `pass`, `bitwarden` and `1password` — are reserved before the
 /// targets that answer to them exist, so that those three changes consume a
 /// settled list rather than moving the same equality check three times.
-pub const RESERVED_MAPPING_WORDS: [&str; 21] = [
+pub const RESERVED_MAPPING_WORDS: [&str; 25] = [
     "clan",
     "keepassxc",
     "pass",
@@ -132,6 +132,10 @@ pub const RESERVED_MAPPING_WORDS: [&str; 21] = [
     "kubernetes",
     "macos-keychain",
     "setec",
+    "openbao",
+    "hashicorp-vault",
+    "aws-secrets-manager",
+    "aws-parameter-store",
 ];
 
 /// What happened to one mapping.
@@ -1425,6 +1429,10 @@ mod tests {
                 "kubernetes",
                 "macos-keychain",
                 "setec",
+                "openbao",
+                "hashicorp-vault",
+                "aws-secrets-manager",
+                "aws-parameter-store"
             ]
         );
     }
