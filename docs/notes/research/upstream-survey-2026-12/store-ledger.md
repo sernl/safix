@@ -594,3 +594,19 @@ Read in the tools' own source while building the password-manager targets; each 
   The CLI reads a `file://` parameter in Python's text mode (`awscli/paramfile.py` `get_file` through `awscli/compat.py` `compat_open`, awscli2 2.36.31), which turns a carriage return into a newline, so that channel is exact only for values without one; `aws_cli.rs` observed the conversion against moto 5.2.3.
   A create is conditional on the service; a change is not, since neither service offers check-and-set on a value, and Secrets Manager's `--client-request-token` is idempotency, not a comparison.
   The packaged moto includes its server: `moto_server` from moto 5.2.3 runs offline.
+- **doppler**: per the 3.77.1 source, standard input is read line by line and rejoined, so a trailing newline and any carriage return are lost and a line over 64 KiB fails (source reading, not exercised).
+- **akv**: `az keyvault secret set --file` reads the file in Python text mode (azure-cli 2.91.0 `keyvault/_validators.py`), so it converts carriage returns (source reading, not exercised).
+- **scaleway**: `scw` has an exact `@file` channel, `data=@<path>`, which reads the named file's bytes (`core/arg_file_content.go`); the `data=<value>` form above is not the only one (source reading, not exercised).
+- **gcp**: `gcloud secrets versions add --data-file=-` reads standard input as bytes (`command_lib/secrets/util.py` `ReadFileOrStdin` with `is_binary=True`, google-cloud-sdk 594.0.0) and refuses more than its default maximum size.
+
+## Corrections, 2026-12-25
+
+- **doppler**: a trailing newline is carried exactly after all.
+  The 3.77.1 client joins the lines it reads without their terminators, so a value sent with one newline more than it holds arrives as itself; only a carriage return at the end of a line and a line over 65535 bytes cannot be carried.
+  `doppler secrets upload /dev/stdin` reads standard input too, and sends the document for the service to parse by rules the client does not document, so safix does not use it.
+  Both were run against a local stand-in for the API.
+- **infisical**: the 0.44.2 client has an exact private channel, `secrets set --file` naming a link to `/dev/stdin` whose name ends in `.yaml`, which selects its YAML reader; without that ending it reads dotenv, one line a value.
+  `NAME=@<file>` stores the literal text `@<file>` when a token is used, because `runSecretsSet` passes the unprocessed arguments on in that branch.
+  Without a token the client starts a browser login by itself.
+  All three were run against a local stand-in for the API.
+  The server trims a value and keeps at most one final newline (`deprecated-secret-router.ts`, Infisical v0.167.31, source reading).

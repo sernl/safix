@@ -354,6 +354,33 @@ pub fn cloud_stub(tool: &str) -> &'static str {
     }
 }
 
+/// The `doppler` the Doppler tests delegate across, and the only one any check
+/// runs: the service needs the network and an account. See the head of
+/// `tests/support/doppler-stub.rs`.
+pub fn doppler_stub() -> &'static str {
+    static PATH: OnceLock<String> = OnceLock::new();
+    PATH.get_or_init(|| {
+        located(
+            "SAFIX_TEST_DOPPLER_STUB",
+            env!("CARGO_BIN_EXE_safix-doppler-stub"),
+        )
+    })
+    .as_str()
+}
+
+/// The `infisical` the Infisical tests delegate across, and the only one any
+/// check runs. See the head of `tests/support/infisical-stub.rs`.
+pub fn infisical_stub() -> &'static str {
+    static PATH: OnceLock<String> = OnceLock::new();
+    PATH.get_or_init(|| {
+        located(
+            "SAFIX_TEST_INFISICAL_STUB",
+            env!("CARGO_BIN_EXE_safix-infisical-stub"),
+        )
+    })
+    .as_str()
+}
+
 /// The master password every bitwarden run in this suite unlocks with.
 ///
 /// Plainly not a credential, the way [`OP_FIXTURE_TOKEN`] is plainly not one,
@@ -2158,6 +2185,44 @@ impl Fixture {
             .lines()
             .map(str::to_owned)
             .collect()
+    }
+
+    /// Where the `doppler` stub keeps its config and records its invocations.
+    pub fn doppler_spool(&self) -> PathBuf {
+        self.work.join("doppler-spool")
+    }
+
+    /// The environment a Doppler run needs.
+    pub fn doppler_env(&self) -> Vec<(String, String)> {
+        vec![
+            ("SAFIX_DOPPLER".to_owned(), doppler_stub().to_owned()),
+            (
+                "SAFIX_DOPPLER_STUB_SPOOL".to_owned(),
+                self.doppler_spool().to_string_lossy().into_owned(),
+            ),
+        ]
+    }
+
+    /// Where the `infisical` stub keeps its folder and records its invocations.
+    pub fn infisical_spool(&self) -> PathBuf {
+        self.work.join("infisical-spool")
+    }
+
+    /// The environment an Infisical run needs, with a machine identity's token
+    /// that is a fixture and no other token variable set.
+    pub fn infisical_env(&self) -> Vec<(String, String)> {
+        vec![
+            ("SAFIX_INFISICAL".to_owned(), infisical_stub().to_owned()),
+            (
+                "SAFIX_INFISICAL_STUB_SPOOL".to_owned(),
+                self.infisical_spool().to_string_lossy().into_owned(),
+            ),
+            ("INFISICAL_TOKEN".to_owned(), "fixture-token".to_owned()),
+            (
+                "INFISICAL_UNIVERSAL_AUTH_ACCESS_TOKEN".to_owned(),
+                String::new(),
+            ),
+        ]
     }
 
     /// Declare one bitwarden mapping, as `flake.safix.lib.bitwarden` resolves
@@ -6060,6 +6125,18 @@ fn secret_server_stubs() -> Vec<(&'static str, &'static str, &'static str, &'sta
             "SAFIX_SCW",
             cloud_stub("SCW"),
             "SAFIX_SCW_STUB_SPOOL",
+        ),
+        (
+            "doppler",
+            "SAFIX_DOPPLER",
+            doppler_stub(),
+            "SAFIX_DOPPLER_STUB_SPOOL",
+        ),
+        (
+            "infisical",
+            "SAFIX_INFISICAL",
+            infisical_stub(),
+            "SAFIX_INFISICAL_STUB_SPOOL",
         ),
     ]
 }

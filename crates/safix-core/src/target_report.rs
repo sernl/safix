@@ -89,6 +89,10 @@ pub enum StoreTarget {
     AzureKeyVault,
     /// Scaleway Secret Manager, through `scw`.
     ScalewaySecretManager,
+    /// Doppler, through `doppler`.
+    Doppler,
+    /// Infisical, through `infisical`.
+    Infisical,
 }
 
 impl StoreTarget {
@@ -116,6 +120,8 @@ impl StoreTarget {
         Self::GoogleSecretManager,
         Self::AzureKeyVault,
         Self::ScalewaySecretManager,
+        Self::Doppler,
+        Self::Infisical,
     ];
 
     /// The word the command line, the modes and the reports name this target
@@ -145,6 +151,8 @@ impl StoreTarget {
             Self::GoogleSecretManager => "google-secret-manager",
             Self::AzureKeyVault => "azure-key-vault",
             Self::ScalewaySecretManager => "scaleway-secret-manager",
+            Self::Doppler => "doppler",
+            Self::Infisical => "infisical",
         }
     }
 
@@ -175,6 +183,8 @@ impl StoreTarget {
             Self::GoogleSecretManager => "flake.safix.googleSecretManager.mappings",
             Self::AzureKeyVault => "flake.safix.azureKeyVault.mappings",
             Self::ScalewaySecretManager => "flake.safix.scalewaySecretManager.mappings",
+            Self::Doppler => "flake.safix.doppler.mappings",
+            Self::Infisical => "flake.safix.infisical.mappings",
         }
     }
 
@@ -204,6 +214,8 @@ impl StoreTarget {
             Self::GoogleSecretManager => "the google-secret-manager target",
             Self::AzureKeyVault => "the azure-key-vault target",
             Self::ScalewaySecretManager => "the scaleway-secret-manager target",
+            Self::Doppler => "the doppler target",
+            Self::Infisical => "the infisical target",
         }
     }
 
@@ -247,6 +259,8 @@ impl StoreTarget {
                 "safix-to-scaleway-secret-manager",
                 "scaleway-secret-manager-to-safix",
             ],
+            Self::Doppler => ["safix-to-doppler", "doppler-to-safix"],
+            Self::Infisical => ["safix-to-infisical", "infisical-to-safix"],
         }
     }
 
@@ -424,7 +438,9 @@ pub(crate) fn open<'p>(
         | StoreTarget::AwsParameterStore
         | StoreTarget::GoogleSecretManager
         | StoreTarget::AzureKeyVault
-        | StoreTarget::ScalewaySecretManager => crate::secret_store::open(target, declared),
+        | StoreTarget::ScalewaySecretManager
+        | StoreTarget::Doppler
+        | StoreTarget::Infisical => crate::secret_store::open(target, declared),
     }
 }
 

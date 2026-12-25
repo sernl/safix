@@ -162,6 +162,8 @@ pub(crate) const TARGETS: &[&str] = &[
     "google-secret-manager",
     "azure-key-vault",
     "scaleway-secret-manager",
+    "doppler",
+    "infisical",
 ];
 
 /// `--entry <file>`.

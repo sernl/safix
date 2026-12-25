@@ -263,6 +263,8 @@ fn registered(target: StoreTarget) -> &'static Target {
         StoreTarget::GoogleSecretManager => &GOOGLE_SECRET_MANAGER,
         StoreTarget::AzureKeyVault => &AZURE_KEY_VAULT,
         StoreTarget::ScalewaySecretManager => &SCALEWAY_SECRET_MANAGER,
+        StoreTarget::Doppler => &DOPPLER,
+        StoreTarget::Infisical => &INFISICAL,
     }
 }
 
@@ -1090,6 +1092,154 @@ static SCALEWAY_SECRET_MANAGER: Target = Target {
                     "region",
                     "the same path and name are another secret in every region",
                 ),
+            ],
+        )
+    },
+    ..PLAIN
+};
+
+/// One message per setting in `needed` that is unset, or not a name `sound`
+/// takes, once a mapping is declared.
+fn unreachable_place(
+    settings: &Map<String, Value>,
+    mapped: bool,
+    title: &str,
+    needed: &[(&str, fn(&str) -> bool, &str)],
+) -> Vec<String> {
+    if !mapped {
+        return Vec::new();
+    }
+    needed
+        .iter()
+        .filter_map(|(name, sound, wanted)| {
+            match settings.get(*name).and_then(Value::as_str) {
+                None => Some(format!(
+                    ".{name} is not set, and safix reaches {title} only where the declaration says"
+                )),
+                Some(value) if !sound(value) => {
+                    Some(format!(".{name} is '{value}', which does not match {wanted}"))
+                }
+                Some(_) => None,
+            }
+        })
+        .collect()
+}
+
+/// Letters, digits, underscores and `others`, beginning with none of `others`.
+fn is_slug(value: &str, others: &str) -> bool {
+    value.chars().enumerate().all(|(at, held)| {
+        held.is_ascii_alphanumeric() || held == '_' || (at > 0 && others.contains(held))
+    }) && !value.is_empty()
+}
+
+static DOPPLER: Target = Target {
+    table: "doppler",
+    option: "flake.safix.doppler",
+    word: "doppler",
+    side: "doppler",
+    settings: &[
+        field("project", Holds::Optional),
+        field("config", Holds::Optional),
+        field("prefix", Holds::Optional),
+    ],
+    address: &[field("name", Holds::Required)],
+    names: |_, side| text(side, "name").to_owned(),
+    refuses: |side| {
+        let name = text(side, "name");
+        let upper = name.to_ascii_uppercase();
+        let provided = [
+            "DOPPLER_PROJECT",
+            "DOPPLER_ENVIRONMENT",
+            "DOPPLER_CONFIG",
+            "DOPPLER_CLI",
+        ];
+        let why = if name.ends_with(crate::secret_store::doppler::STATE_SUFFIX) {
+            "ends in '_SAFIX_SYNC_STATE', which is where safix keeps a two-way mapping's last agreement"
+        } else if !admitted(name, "_/:.-", usize::MAX) || name.starts_with('-') {
+            "is not made of the characters Doppler admits (letters, digits and _/:.-) or begins with '-'"
+        } else if name.len() > 183 {
+            "is longer than 183 characters, which leaves no room for '_SAFIX_SYNC_STATE' in the 200 Doppler admits"
+        } else if provided.contains(&upper.as_str()) || upper.starts_with("DOPPLER_CLI_") {
+            "is a name Doppler reserves"
+        } else {
+            return None;
+        };
+        Some(why.to_owned())
+    },
+    settings_refuse: |settings, mapped| {
+        let slug = |value: &str| is_slug(value, ".-");
+        let wanted = "[A-Za-z0-9_][A-Za-z0-9_.-]*";
+        unreachable_place(
+            settings,
+            mapped,
+            "Doppler",
+            &[("config", slug, wanted), ("project", slug, wanted)],
+        )
+    },
+    ..PLAIN
+};
+
+static INFISICAL: Target = Target {
+    table: "infisical",
+    option: "flake.safix.infisical",
+    word: "infisical",
+    side: "infisical",
+    settings: &[
+        field("address", Holds::Default("https://app.infisical.com")),
+        field("project", Holds::Optional),
+        field("environment", Holds::Optional),
+        field("path", Holds::Default("/")),
+        field("prefix", Holds::Optional),
+    ],
+    address: &[field("name", Holds::Required)],
+    names: |_, side| text(side, "name").to_owned(),
+    refuses: |side| {
+        let name = text(side, "name");
+        let why = if name.ends_with(crate::secret_store::infisical::STATE_SUFFIX) {
+            "ends in '_SAFIX_SYNC_STATE', which is where safix keeps a two-way mapping's last agreement"
+        } else if !admitted(name, "_.-", usize::MAX)
+            || name.starts_with(|first: char| !first.is_ascii_alphabetic() && first != '_')
+        {
+            "is not made of letters, digits and _.-, beginning with a letter or '_'"
+        } else if name.len() > 483 {
+            "is longer than 483 characters, which leaves no room for '_SAFIX_SYNC_STATE' in the 500 Infisical admits"
+        } else {
+            return None;
+        };
+        Some(why.to_owned())
+    },
+    settings_refuse: |settings, mapped| {
+        let slug = |value: &str| is_slug(value, "-");
+        let wanted = "[A-Za-z0-9_][A-Za-z0-9_-]*";
+        unreachable_place(
+            settings,
+            mapped,
+            "Infisical",
+            &[
+                (
+                    "address",
+                    |value| {
+                        value
+                            .strip_prefix("https://")
+                            .or_else(|| value.strip_prefix("http://"))
+                            .is_some_and(|rest| {
+                                !rest.is_empty() && !rest.contains(char::is_whitespace)
+                            })
+                    },
+                    "https?://[^[:space:]]+",
+                ),
+                ("environment", slug, wanted),
+                (
+                    "path",
+                    |value| {
+                        value == "/"
+                            || value.strip_prefix('/').is_some_and(|rest| {
+                                rest.split('/').all(|part| admitted(part, "_-", part.len()))
+                            })
+                    },
+                    "/|(/[A-Za-z0-9_-]+)+",
+                ),
+                ("project", slug, wanted),
             ],
         )
     },

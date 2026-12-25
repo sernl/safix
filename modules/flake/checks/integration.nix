@@ -205,6 +205,10 @@ let
     SAFIX_TEST_GCLOUD_STUB = "${suite}/libexec/safix-gcloud-stub";
     SAFIX_TEST_AZ_STUB = "${suite}/libexec/safix-az-stub";
     SAFIX_TEST_SCW_STUB = "${suite}/libexec/safix-scw-stub";
+    # Doppler's and Infisical's clients. Both services need the network and an
+    # account, so the stand-ins are the only ones any check runs.
+    SAFIX_TEST_DOPPLER_STUB = "${suite}/libexec/safix-doppler-stub";
+    SAFIX_TEST_INFISICAL_STUB = "${suite}/libexec/safix-infisical-stub";
   };
 
   # One check that runs one test of the compiled suite, with something on `PATH`

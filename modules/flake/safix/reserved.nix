@@ -55,5 +55,7 @@
     "google-secret-manager"
     "azure-key-vault"
     "scaleway-secret-manager"
+    "doppler"
+    "infisical"
   ];
 }

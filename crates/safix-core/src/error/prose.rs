@@ -2534,10 +2534,13 @@ pub(super) fn secret_store_value_too_large(target: &str, address: &str, limit: u
 /// A write whose read-back did not answer with the value that was sent.
 pub(super) fn secret_store_write_unverified(target: &str, address: &str) -> String {
     format!(
-        "{target} accepted a new version of '{address}', and reading that version\n\
-        back did not return the value safix sent.\n\
+        "the {target} client reported the write to '{address}' as done, and reading it\n\
+        back did not return the value that was sent.\n\
         \n\
-        The version is in the store and safix deletes nothing, so look at it before\n\
-        anything uses it. The version it superseded is still there."
+        Either the store changed the value on the way or another writer wrote to it in\n\
+        between. safix deletes nothing and does not write again on its own, so the\n\
+        store may hold something other than safix's value now. Look at the secret in\n\
+        the store before anything uses it, then run sync again once you know which\n\
+        value is right. The version this write superseded is still in the store."
     )
 }

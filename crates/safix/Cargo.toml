@@ -251,6 +251,17 @@ path = "tests/support/az-stub.rs"
 name = "safix-scw-stub"
 path = "tests/support/scw-stub.rs"
 
+# The `doppler` and `infisical` their suites delegate to. Each refuses any
+# invocation whose argv or environment carries a value it holds, a value not on
+# standard input, a missing project, and every verb but the ones safix runs.
+[[bin]]
+name = "safix-doppler-stub"
+path = "tests/support/doppler-stub.rs"
+
+[[bin]]
+name = "safix-infisical-stub"
+path = "tests/support/infisical-stub.rs"
+
 [dependencies]
 safix-core.workspace = true
 thiserror.workspace = true

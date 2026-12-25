@@ -201,6 +201,8 @@ Each variable below names the executable to run instead of the one `PATH` finds.
 | `SAFIX_GCLOUD` | `gcloud`, the Google Cloud CLI, for Secret Manager |
 | `SAFIX_AZ` | `az`, the Azure CLI, for Key Vault |
 | `SAFIX_SCW` | `scw`, the Scaleway CLI, for Secret Manager |
+| `SAFIX_DOPPLER` | `doppler`, the Doppler client |
+| `SAFIX_INFISICAL` | `infisical`, the Infisical client |
 | `SAFIX_YKMAN` | `ykman` |
 | `SAFIX_SSH` | `ssh` |
 | `SAFIX_SSH_KEYGEN` | `ssh-keygen` |

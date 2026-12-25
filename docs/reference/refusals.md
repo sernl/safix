@@ -381,7 +381,7 @@ The targets added since the Secret Service share these codes; each message names
 | `safix::secret_store_moved` | The secret changed between this run's read and its write | Run sync again; the next run compares against the new version |
 | `safix::secret_store_address_ambiguous` | One declared address names more than one secret | Give the mapping an address that names exactly one |
 | `safix::secret_store_value_too_large` | The value is longer than the store keeps in one secret | Keep the entry out of the store, or split it into entries that fit; nothing was sent |
-| `safix::secret_store_write_unverified` | A new version did not read back as the value that was sent | Look at that version in the store before anything uses it; the version it superseded is still there |
+| `safix::secret_store_write_unverified` | A write was reported as done and the secret did not read back as the value that was sent | Look at the secret in the store: it was changed on the way or by another writer; the version it superseded is still there; run sync again once you know which value is right |
 
 ## One entry across stores
 

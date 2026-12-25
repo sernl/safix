@@ -45,9 +45,12 @@ pub mod aws;
 pub mod azure;
 mod cloud;
 pub mod google;
+pub mod doppler;
+pub mod infisical;
 mod json;
 mod process;
 pub mod scaleway;
+mod unconditional;
 pub mod vault;
 
 pub(crate) use cloud::STATE_SUFFIX as CLOUD_STATE_SUFFIX;
@@ -113,7 +116,7 @@ pub struct Location {
     /// The prefix under which a listing looks for entries no mapping declares.
     #[serde(default)]
     pub prefix: Option<String>,
-    /// A cloud project.
+    /// A project, of a cloud or of the service itself.
     #[serde(default)]
     pub project: Option<String>,
     /// The location of a project's regional secrets.
@@ -128,6 +131,15 @@ pub struct Location {
     /// The subscription the client acts in.
     #[serde(default)]
     pub subscription: Option<String>,
+    /// A Doppler config.
+    #[serde(default)]
+    pub config: Option<String>,
+    /// An Infisical environment, by slug.
+    #[serde(default)]
+    pub environment: Option<String>,
+    /// An Infisical folder.
+    #[serde(default)]
+    pub path: Option<String>,
 }
 
 /// The store half of a mapping.
@@ -155,7 +167,9 @@ pub fn address_of(target: StoreTarget, side: &Side) -> String {
         StoreTarget::AwsSecretsManager
         | StoreTarget::AwsParameterStore
         | StoreTarget::GoogleSecretManager
-        | StoreTarget::AzureKeyVault => side.name.clone(),
+        | StoreTarget::AzureKeyVault
+        | StoreTarget::Doppler
+        | StoreTarget::Infisical => side.name.clone(),
         StoreTarget::ScalewaySecretManager => scaleway::address(
             side.path.as_deref().unwrap_or(scaleway::DEFAULT_PATH),
             &side.name,
@@ -228,7 +242,9 @@ impl Store {
             StoreTarget::ScalewaySecretManager => {
                 Box::new(scaleway::Scaleway::open(kind, location)?)
             }
-            other => unreachable!("{} is not a secret-store target", other.word()),
+            StoreTarget::Doppler => Box::new(doppler::Doppler::open(location)?),
+            StoreTarget::Infisical => Box::new(infisical::Infisical::open(location)?),
+                other => unreachable!("{} is not a secret-store target", other.word()),
         };
         Ok(Self {
             kind,

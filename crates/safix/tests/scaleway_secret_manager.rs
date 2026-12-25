@@ -222,7 +222,7 @@ fn a_write_that_reads_back_differently_is_reported() {
 
     sync(&fixture, &[("GARBLES", "1")])
         .expect_refusal("a write the store changed")
-        .says("did not return the value safix sent");
+        .says("did not return the value that was sent");
 
     assert_eq!(holds(&fixture), ["first-value", "sent-value!"]);
 }

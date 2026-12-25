@@ -313,6 +313,14 @@ Compared the same way through gcloud, az and scw, which must already be
 authenticated. The companion secrets left out are named
 <name>-safix-sync-state.
 
+\u{2500}\u{2500} the doppler and infisical targets \u{2500}\u{2500}
+Both sides of each mapping are read and compared as stored text, references
+such as ${OTHER} unexpanded, in the project and config or environment and
+folder the declaration names. infisical needs a machine identity's token in
+INFISICAL_TOKEN or INFISICAL_UNIVERSAL_AUTH_ACCESS_TOKEN; safix never logs in.
+Secrets under a declared prefix that no mapping declares are reported as
+lingering, leaving out the companions named <NAME>_SAFIX_SYNC_STATE.
+
 \u{2500}\u{2500} why this is a verb of its own and not four more rows in `check` \u{2500}\u{2500}
 `check` decrypts nothing, which is what lets one machine judge files
 belonging to people whose keys it does not have, and it needs no clan and no
@@ -835,6 +843,18 @@ another writer without closing it, and every write is read back. A value
 holding a carriage return is refused on azure-key-vault, because az would turn
 it into a newline. No mode deletes, disables, recovers or purges anything; the
 versions a write supersedes stay readable in the store. A signed-out client is
+refused before any mapping is read, naming what you run.
+
+\u{2500}\u{2500} the doppler and infisical targets \u{2500}\u{2500}
+The value reaches the client on standard input only: doppler secrets set reads
+it, and infisical secrets set reads it through a --file that links to it. What
+the client or the server would change is refused before it is sent: on doppler
+a carriage return at the end of a line or a line over 65535 bytes, on
+infisical leading or trailing white space beyond one final newline. Neither
+client offers a condition on a write: the secret is read again just before
+it, which narrows a race with another writer without closing it, and read
+back after it. No mode deletes a secret; the values a write replaces stay in
+the service's version history. A run without a token the service accepts is
 refused before any mapping is read, naming what you run.
 ";
 

@@ -31,4 +31,6 @@
   googleSecretManager = (import ./cloud-secret-stores.nix { inherit lib; }).googleSecretManager;
   azureKeyVault = (import ./cloud-secret-stores.nix { inherit lib; }).azureKeyVault;
   scalewaySecretManager = (import ./cloud-secret-stores.nix { inherit lib; }).scalewaySecretManager;
+  doppler = (import ./config-stores.nix { inherit lib; }).doppler;
+  infisical = (import ./config-stores.nix { inherit lib; }).infisical;
 }

@@ -135,6 +135,12 @@
     "scaleway-secret-manager": {
       "$ref": "#/$defs/scaleway-secret-manager"
     },
+    "doppler": {
+      "$ref": "#/$defs/doppler"
+    },
+    "infisical": {
+      "$ref": "#/$defs/infisical"
+    },
     "mirrors": {
       "type": "object",
       "additionalProperties": {
@@ -2745,6 +2751,176 @@
         }
       }
     },
+    "dopplerSide": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "fields": {
+          "$ref": "#/$defs/storeFields"
+        }
+      }
+    },
+    "dopplerMapping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "safix",
+        "doppler"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "safix-to-doppler",
+            "doppler-to-safix",
+            "two-way",
+            "backup"
+          ]
+        },
+        "safix": {
+          "$ref": "#/$defs/storeSafixSide"
+        },
+        "doppler": {
+          "$ref": "#/$defs/dopplerSide"
+        }
+      }
+    },
+    "dopplerMirrorLeg": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "doppler"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "safix-to-doppler",
+            "doppler-to-safix",
+            "two-way",
+            "backup"
+          ]
+        },
+        "doppler": {
+          "$ref": "#/$defs/dopplerSide"
+        }
+      }
+    },
+    "doppler": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "project": {
+          "type": "string"
+        },
+        "config": {
+          "type": "string"
+        },
+        "prefix": {
+          "type": "string"
+        },
+        "mappings": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/dopplerMapping"
+          }
+        }
+      }
+    },
+    "infisicalSide": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "fields": {
+          "$ref": "#/$defs/storeFields"
+        }
+      }
+    },
+    "infisicalMapping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "safix",
+        "infisical"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "safix-to-infisical",
+            "infisical-to-safix",
+            "two-way",
+            "backup"
+          ]
+        },
+        "safix": {
+          "$ref": "#/$defs/storeSafixSide"
+        },
+        "infisical": {
+          "$ref": "#/$defs/infisicalSide"
+        }
+      }
+    },
+    "infisicalMirrorLeg": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "infisical"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "safix-to-infisical",
+            "infisical-to-safix",
+            "two-way",
+            "backup"
+          ]
+        },
+        "infisical": {
+          "$ref": "#/$defs/infisicalSide"
+        }
+      }
+    },
+    "infisical": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "address": {
+          "type": "string"
+        },
+        "project": {
+          "type": "string"
+        },
+        "environment": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "prefix": {
+          "type": "string"
+        },
+        "mappings": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/infisicalMapping"
+          }
+        }
+      }
+    },
     "mirror": {
       "description": "Mappings expanded for every entry the named users hold whose name matches one of the globs and, with `scopes`, that one of those scopes lists; `{user}` and `{name}` are substituted in the far side's strings.",
       "type": "object",
@@ -2849,6 +3025,12 @@
         },
         "scaleway-secret-manager": {
           "$ref": "#/$defs/scaleway-secret-managerMirrorLeg"
+        },
+        "doppler": {
+          "$ref": "#/$defs/dopplerMirrorLeg"
+        },
+        "infisical": {
+          "$ref": "#/$defs/infisicalMirrorLeg"
         }
       }
     }

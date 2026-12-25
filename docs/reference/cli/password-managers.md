@@ -377,3 +377,25 @@ No mode deletes, disables, recovers or purges anything; the versions a write sup
 `audit` lists the secrets under the declared `prefix` that no mapping declares as lingering, and leaves out the companion secrets named `<name>-safix-sync-state`, where a two-way mapping keeps its last agreement.
 
 The refusals are in [Refusal codes](../refusals.md#secret-servers-and-cloud-secret-stores).
+
+## Doppler and Infisical
+
+```text
+safix audit [doppler|infisical] [<mapping>...] [--json]
+safix sync [doppler|infisical] [<mapping>...] [--json]
+```
+
+Both subcommands take these targets with the modes `<target>-to-safix`, `safix-to-<target>`, `two-way` and `backup`; see [Syncing to Doppler and Infisical](../../guides/doppler-and-infisical.md).
+Before any mapping is read, `doppler configs get` or `infisical secrets folders get` checks the client's token, and a run without one the service accepts is refused with `safix::secret_store_signed_out`.
+On `infisical` the token comes from `INFISICAL_TOKEN` or `INFISICAL_UNIVERSAL_AUTH_ACCESS_TOKEN` and never from the client's login session; without one the client is not started, because it would begin a login by itself.
+The project and the config, or the instance, project, environment and folder, come from the declaration on every invocation.
+
+A value reaches `doppler secrets set <NAME>` on standard input, and `infisical secrets set --file` through a link to `/dev/stdin`; neither argument vector carries it.
+A value the client or the server would change is refused with `safix::secret_store_value_altered` before it is sent: on `doppler`, a carriage return at the end of a line or a line over 65535 bytes; on `infisical`, leading or trailing white space beyond one final newline.
+References such as `${OTHER}` are read, compared and written as stored text.
+Neither client offers a condition on a write, so the secret is read again just before it, and a change since the first read is refused with `safix::secret_store_moved`; that narrows a race with another writer without closing it.
+A write is read back, and refused with `safix::secret_store_write_unverified` when the store holds something else.
+No mode deletes a secret, and the values a write replaces stay in the service's version history.
+`audit` lists the secrets under the declared `prefix` that no mapping declares as lingering, and leaves out the companions named `<NAME>_SAFIX_SYNC_STATE`; on `infisical` that listing makes the client fetch every value in the folder, of which safix reads only the names.
+
+The refusals are in [Refusal codes](../refusals.md#secret-servers-and-cloud-secret-stores).
