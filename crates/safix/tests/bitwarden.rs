@@ -2,12 +2,10 @@
 //! stand-in client and the real everything else.
 //!
 //! sops, age and git are real here as everywhere in this suite; the vault's
-//! client is the stand-in `tests/support/bw-stub.rs` models. That stub is the
-//! only `bw` any check of this repository runs, and the absence is recorded
-//! rather than incidental: `bw` cannot authenticate without a network and a
-//! `nix build` has none, so `modules/flake/checks/bitwarden.nix`'s header states
-//! the absence where the checks live and names the measurement that would
-//! unblock a VM check against `services.vaultwarden`.
+//! client is the stand-in `tests/support/bw-stub.rs` models. No test here runs the
+//! real `bw`, which reaches a session only through a server. The check that does
+//! is `safix-bitwarden-vaultwarden`, against a Vaultwarden server on virtual
+//! machines; what it asks is in `modules/flake/checks/bitwarden-vaultwarden.nix`.
 //!
 //! `harness::refuse_a_real_vault` is the structural guard, and it is why every
 //! run below goes through [`Fixture::bitwarden_env`]: a run whose override does

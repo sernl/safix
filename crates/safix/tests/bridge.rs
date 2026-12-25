@@ -10,11 +10,12 @@
 //! goes looking for a file clan placed.
 //!
 //! What it cannot establish is that those arguments mean to a real clan what
-//! this runtime thinks they mean. That was established separately, by driving
-//! the real clan CLI over a miniature clan built with it; the findings are
-//! recorded in `openspec/changes/archive/2026-08-17-clan-bridge/design.md`, and the stub's
-//! behaviour is written against them rather than against a reading of the source
-//! alone.
+//! this runtime thinks they mean. No check asks that today. A check that drove the
+//! real clan CLI over a miniature clan did until 0.3.0, which removed it with the
+//! `clan-core` input; what it found is recorded in
+//! `openspec/changes/archive/2026-08-17-clan-bridge/design.md` and is as old as
+//! the clan it ran. Since then the arguments are held to clan by review of its
+//! CLI against the contract `tests/support/clan-stub.rs` cites.
 
 // A test's failure is the point; see the note at the head of `harness/mod.rs`.
 #![allow(
