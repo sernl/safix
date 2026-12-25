@@ -138,7 +138,7 @@ $ safix sync aws-secrets-manager db
 
 The CLI reads any parameter from a file named with `file://`; safix names `file:///dev/stdin`, so the value travels the CLI's standard input and the argument vector carries only that literal.
 The CLI reads that file in Python's text mode, which turns a carriage return, alone or before a newline, into a newline.
-So a value holding a carriage return is refused with `safix::secret_store_value_altered` before anything is sent, and a value that is not UTF-8 with `safix::secret_store_value_not_text`; the CLI runs with `PYTHONUTF8=1`, so it decodes and prints UTF-8 whatever the locale.
+So a value holding a carriage return is refused with `safix::secret_store_value_altered` before anything is sent, and a value that is not UTF-8 with `safix::secret_store_value_not_text`; the CLI runs with `PYTHONUTF8=1` and `LC_ALL=C.UTF-8`, so it decodes and prints UTF-8 whatever the locale.
 A trailing newline arrives as given.
 A new parameter is created as a `SecureString`, and a change keeps the parameter's own type.
 
@@ -163,6 +163,14 @@ After you rotate a value, the old one stays readable to anyone allowed to read t
 Both services were observed through awscli2 2.36.31 against moto 5.2.3, a local emulator of the AWS APIs, and `checks.safix-aws-cli` repeats that against every build.
 That shows how the CLI carries safix's vectors and how safix reads its answers, including the conversion of a carriage return.
 AWS itself, its permissions, its encryption and its version limits, is unobserved.
+
+## Where a two-way agreement is kept
+
+A two-way mapping keeps its last agreement in a companion secret beside the mapped one, named `<name>.safix-sync-state`; on OpenBao and HashiCorp Vault it is under the same key as the mapping's.
+A mapped name may not end that way.
+The companion holds one line, a salted, slow hash of the value both sides last agreed on, and not the value.
+Someone who can read it and not the mapped secret can test guesses against it, so give it the same access policy.
+The store keeps the companion's superseded versions too, each a hash of an earlier value.
 
 ## Refusals
 

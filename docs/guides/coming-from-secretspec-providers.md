@@ -22,28 +22,28 @@ Where a row says secretspec reads through safix, the route is secretspec's `safi
 | `sops` | The `sops-file` sync target, through `sops`, in all four modes: a value in a SOPS file safix does not govern, another project's or a legacy `secrets.yaml`, with the file's recipients and data key left as they are: [Syncing with a SOPS file](sops-files.md). safix's own entries are SOPS documents too, which is a different thing. |
 | `age` | The `age-dotenv` sync target, through `age`: pulling needs only your identity, and the modes that write need the file's complete recipient list declared, because a write replaces it: [Syncing with an age-encrypted dotenv file](age-dotenv.md). It is a distinct store from the raw `age` format safix can keep an entry in. |
 | `ejson` | The `ejson` sync target, through `ejson`, reading into safix only (`ejson-to-safix`): [Reading an EJSON file](ejson.md). The modes that write are refused, because ejson's documented way to add a value puts it in the file in the clear first. |
-| `onepassword` | |
+| `onepassword` | The `1password` sync target, through the `op` session you signed in to, in all four modes: [Syncing to password managers](syncing-password-managers.md). With `OP_SERVICE_ACCOUNT_TOKEN` set, as for secretspec's `onepassword+token`, the same target reaches the vaults the service account was granted. With a 1Password Connect server it only reads (`1password-to-safix`), because 1Password documents no `op` command that writes through one. |
 | `bw` | The `bitwarden` sync target. |
-| `bws` | |
-| `lastpass` | |
-| `dashlane` | |
-| `keeper` | |
-| `protonpass` | |
-| `passbolt` | |
-| `vault` | |
-| `openbao` | |
+| `bws` | The `bws` sync target, through `bws`, reading into safix only (`bws-to-safix`): [Reading from Bitwarden Secrets Manager](bitwarden-secrets-manager.md). The modes that write are refused, because `bws` takes a value only in an argument vector. |
+| `lastpass` | The `lastpass` sync target, through `lpass`, in all four modes: [Syncing with LastPass](lastpass.md). |
+| `dashlane` | The `dashlane` sync target, through `dcli`, reading into safix only (`dashlane-to-safix`): [Reading from Dashlane](dashlane.md). The modes that write are refused, because `dcli` cannot write. |
+| `keeper` | The `keeper` sync target, through Keeper Commander rather than the Secrets Manager SDK secretspec links, reading into safix only (`keeper-to-safix`): [Reading from Keeper](keeper.md). The modes that write are refused, because Commander has no private way to take a password. |
+| `protonpass` | The `protonpass` sync target, through `pass-cli`: `protonpass-to-safix` pulls, and `safix-to-protonpass` and `backup` create an absent item and refuse to change one that exists: [Syncing with Proton Pass](proton-pass.md). `two-way` is refused. |
+| `passbolt` | The `passbolt` sync target, through `go-passbolt-cli`, reading into safix only (`passbolt-to-safix`): [Reading from Passbolt](passbolt.md). The modes that write are refused, because the client takes a password only in an argument vector. |
+| `vault` | The `hashicorp-vault` sync target, through `vault`, in all four modes: one key of a secret in a KV version 2 engine, every write conditional on the version this run read: [Syncing to secret servers and cloud secret stores](secret-servers.md). It has been run against a stand-in only. |
+| `openbao` | The `openbao` sync target, through `bao`, in all four modes, on the same terms: [Syncing to secret servers and cloud secret stores](secret-servers.md#openbao-and-hashicorp-vault). |
 | `setec` | The `setec` sync target, through the `setec` command, in all four modes: [Syncing with setec](setec.md). |
-| `infisical` | |
-| `doppler` | |
-| `fly` | |
-| `cloudflare` | |
-| `scaleway` | |
+| `infisical` | The `infisical` sync target, through `infisical` and a machine identity's token, in all four modes: [Syncing to Doppler and Infisical](doppler-and-infisical.md). The service itself is unobserved. |
+| `doppler` | The `doppler` sync target, through `doppler`, in all four modes: [Syncing to Doppler and Infisical](doppler-and-infisical.md). The service itself is unobserved. |
+| `fly` | The `fly` sync target, through `curl` and Fly's Machines API, in `backup` alone: it creates a secret an app does not have and replaces none, because Fly never returns a stored value: [Copying a value into Fly.io app secrets](fly-secrets.md). The service itself is unobserved. |
+| `cloudflare` | The `cloudflare` sync target, for the account's Secrets Store, through `curl` and Cloudflare's API, in `backup` alone and for the same reason: [Copying a value into Cloudflare Secrets Store](cloudflare-secrets-store.md). The service itself is unobserved. |
+| `scaleway` | The `scaleway-secret-manager` sync target, through `scw`, in all four modes: [Syncing to Google, Azure and Scaleway secret stores](cloud-secret-stores.md). The service itself is unobserved. |
 | `kubernetes` | The `kubernetes` sync target, through `kubectl`, in all four modes: one key of a Secret, which is secretspec's `k8s+secret`, with the Secret's other keys left as they are: [Syncing with a Kubernetes Secret](kubernetes.md). `k8s+configmap` is not a target: a ConfigMap is not a secret store, and a secret found in one belongs in a Secret, moved once with `kubectl get` and `safix set`. |
-| `awssm` | |
-| `awsps` | |
-| `gcsm` | |
-| `akv` | |
-| `aac` | |
+| `awssm` | The `aws-secrets-manager` sync target, through `aws`, in all four modes: [Syncing to secret servers and cloud secret stores](secret-servers.md#aws-secrets-manager-and-parameter-store). It has been run against moto, an emulator, and not against AWS. |
+| `awsps` | The `aws-parameter-store` sync target, through `aws`, in all four modes, on the same page and observed the same way. |
+| `gcsm` | The `google-secret-manager` sync target, through `gcloud`, in all four modes: [Syncing to Google, Azure and Scaleway secret stores](cloud-secret-stores.md). The service itself is unobserved. |
+| `akv` | The `azure-key-vault` sync target, through `az`, in all four modes, on the same page. The service itself is unobserved. |
+| `aac` | Nothing of its own: `az appconfig kv set` takes a value only in an argument vector. A secret an App Configuration key refers to in Key Vault is `akv`'s, and secretspec's own `aac` provider can be used beside `safix://`. |
 | `env` | `safix run` starts a command with the selected entries in its environment, and `safix env` prints them in `shell`, `dotenv`, `json` or `gha` form for another program to read. |
 | `dotenv` | `safix init --from .env` declares the file's names, `safix import .env --delete-source` takes their values into custody and removes the plaintext file, and `safix env --format dotenv` prints a dotenv for a program that needs one. |
 | `file` | An entry declared `as_path` is delivered by `safix run` as a file only its owner can read, on a memory-backed filesystem, removed when the command exits; on a NixOS or nix-darwin host the installer places each entry at `config.safix.secrets.<name>.path`. |

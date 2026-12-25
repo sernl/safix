@@ -36,7 +36,7 @@ A Google access token passed through `auth/access_token_file` is not an account 
   It is in no argument vector, no environment variable and no file.
 - No mode deletes, disables, enables, purges, recovers or destroys anything.
 - Every write is read back by its own version number, and a version that does not return the value safix sent is reported as `safix::secret_store_write_unverified`.
-- A two-way mapping keeps its last agreement, a digest of the value, in a companion secret named `<name>-safix-sync-state` beside the mapped one.
+- A two-way mapping keeps its last agreement, a salted, slow hash of the value and not the value, in a companion secret named `<name>-safix-sync-state` beside the mapped one.
   A mapped name may not end that way.
 - A target names the project, vault or region its secrets are in, and is refused at evaluation without it.
   The client's own configuration never decides which one a sync writes into.

@@ -56,6 +56,8 @@ Each is a complete tree under [`examples/`](../examples/README.md) that this rep
 - [Syncing with a Kubernetes Secret](guides/kubernetes.md): one key of a Secret, and what a cluster does with it.
 - [Syncing with the macOS keychain](guides/macos-keychain.md): one password item through `security`, and what has not been observed.
 - [Syncing with setec](guides/setec.md): a secret on a tailnet's setec server, and how its versions move.
+- [Syncing to secret servers and cloud secret stores](guides/secret-servers.md): OpenBao, HashiCorp Vault, AWS Secrets Manager and Parameter Store, and what happens to a change another writer makes.
+- [Syncing to Google, Azure and Scaleway secret stores](guides/cloud-secret-stores.md): one secret in Google Secret Manager, an Azure key vault or Scaleway Secret Manager.
 - [Syncing to Doppler and Infisical](guides/doppler-and-infisical.md): one config or folder per target, with the value on standard input.
 - [Copying a value into Fly.io app secrets](guides/fly-secrets.md): creating a secret an app does not have, and replacing one yourself.
 - [Copying a value into Cloudflare Secrets Store](guides/cloudflare-secrets-store.md): creating a secret the store does not have, replacing one yourself, and why a Worker's own secrets have no target.
