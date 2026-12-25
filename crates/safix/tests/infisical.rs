@@ -387,11 +387,11 @@ fn a_push_leaves_no_link_behind() {
         &[("SAFIX_INFISICAL_STUB_REFUSES_WRITES", "1")],
     )
     .expect_refusal("a write the store refuses");
-    assert!(fixture.staging_roots().is_empty());
+    assert_eq!(fixture.staging_roots(), [] as [std::path::PathBuf; 0]);
 
     run(&fixture, "sync", &[]).expect_success("a push");
     assert_eq!(holds(&fixture, NAME).as_deref(), Some("ours"));
-    assert!(fixture.staging_roots().is_empty());
+    assert_eq!(fixture.staging_roots(), [] as [std::path::PathBuf; 0]);
     let staged = fixture.staging_dir().to_string_lossy().into_owned();
     let writes: Vec<String> = recorded(&fixture, "argv")
         .into_iter()

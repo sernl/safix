@@ -31,7 +31,7 @@ fn borrowed(extra: &[(String, String)]) -> Vec<(&str, &str)> {
 }
 
 /// A passbolt mapping of alice's `name`, holding `safix-before`, from `id`.
-fn map(fixture: &mut Fixture, mapping: &str, mode: &str, name: &str, id: &str, fields: Value) {
+fn map(fixture: &mut Fixture, mapping: &str, mode: &str, name: &str, id: &str, fields: &Value) {
     fixture.seed_output(name, ALICE_FILE);
     fixture.seed_store_mapping(
         "passbolt",
@@ -39,7 +39,7 @@ fn map(fixture: &mut Fixture, mapping: &str, mode: &str, name: &str, id: &str, f
         mode,
         ("alice", name),
         &json!({ "id": id }),
-        &fields,
+        fields,
     );
     fixture
         .run_with(&["set", "alice", name], "safix-before")
@@ -55,7 +55,7 @@ fn a_resource_is_pulled_by_its_id_and_an_absent_or_empty_one_is_refused() {
         "passbolt-to-safix",
         "pull-me",
         RESOURCE,
-        json!({ "username": "alice", "url": "https://other.example.invalid" }),
+        &json!({ "username": "alice", "url": "https://other.example.invalid" }),
     );
     map(
         &mut fixture,
@@ -63,7 +63,7 @@ fn a_resource_is_pulled_by_its_id_and_an_absent_or_empty_one_is_refused() {
         "passbolt-to-safix",
         "pull-empty",
         EMPTY,
-        json!({}),
+        &json!({}),
     );
     map(
         &mut fixture,
@@ -71,7 +71,7 @@ fn a_resource_is_pulled_by_its_id_and_an_absent_or_empty_one_is_refused() {
         "passbolt-to-safix",
         "pull-nothing",
         ABSENT,
-        json!({}),
+        &json!({}),
     );
     fixture.manager_holds(
         "passbolt",
@@ -135,7 +135,7 @@ fn a_client_that_cannot_log_in_is_refused_before_any_side_is_read() {
         "passbolt-to-safix",
         "pull-me",
         RESOURCE,
-        json!({}),
+        &json!({}),
     );
     for words in [
         "serverAddress is not defined",
@@ -186,7 +186,7 @@ fn a_client_that_cannot_log_in_is_refused_before_any_side_is_read() {
 fn every_mode_that_writes_is_refused_before_passbolt_is_run() {
     for mode in ["safix-to-passbolt", "two-way", "backup"] {
         let mut fixture = Fixture::new();
-        map(&mut fixture, "push", mode, "push-me", RESOURCE, json!({}));
+        map(&mut fixture, "push", mode, "push-me", RESOURCE, &json!({}));
         let extra = fixture.manager_env("passbolt");
         let refused = fixture
             .run_graphical_env(&["sync", "passbolt"], &borrowed(&extra))

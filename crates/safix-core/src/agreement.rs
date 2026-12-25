@@ -110,7 +110,7 @@ impl Agreement {
     pub(crate) fn matches(&self, value: &Secret) -> bool {
         match self {
             Self::Unsalted(digest) => {
-                unhex(&value.fingerprint()).is_some_and(|found| same(&found, digest))
+                unhex(value.fingerprint()).is_some_and(|found| same(&found, digest))
             }
             Self::Salted { params, salt, hash } => {
                 hashed(params, salt, value).is_some_and(|found| same(&found, hash))
@@ -188,25 +188,29 @@ fn same(left: &[u8; HASH_BYTES], right: &[u8; HASH_BYTES]) -> bool {
 }
 
 fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    use std::fmt::Write as _;
+
+    let mut text = String::with_capacity(bytes.len().saturating_mul(2));
+    for byte in bytes {
+        // Writing to a string cannot fail.
+        let _ = write!(text, "{byte:02x}");
+    }
+    text
 }
 
 /// Exactly `N` bytes of lowercase hexadecimal.
 fn unhex<const N: usize>(word: impl AsRef<str>) -> Option<[u8; N]> {
-    let word = word.as_ref().as_bytes();
-    if word.len() != N * 2 {
+    let (pairs, odd) = word.as_ref().as_bytes().as_chunks::<2>();
+    if pairs.len() != N || !odd.is_empty() {
         return None;
     }
     let nibble = |digit: u8| match digit {
-        b'0'..=b'9' => Some(digit - b'0'),
-        b'a'..=b'f' => Some(digit - b'a' + 10),
+        b'0'..=b'9' => digit.checked_sub(b'0'),
+        b'a'..=b'f' => digit.checked_sub(b'a')?.checked_add(10),
         _ => None,
     };
     let mut bytes = [0_u8; N];
-    for (byte, pair) in bytes.iter_mut().zip(word.chunks_exact(2)) {
-        let [high, low] = pair else {
-            return None;
-        };
+    for (byte, [high, low]) in bytes.iter_mut().zip(pairs) {
         *byte = nibble(*high)? << 4 | nibble(*low)?;
     }
     Some(bytes)
@@ -283,9 +287,10 @@ mod tests {
     fn a_damaged_or_unknown_record_is_refused() {
         let good = line(&record(&secret("agreed")).unwrap());
         let words: Vec<&str> = good.split(' ').collect();
+        let hash = *words.last().unwrap();
         let with = |at: usize, word: &str| {
             let mut words = words.clone();
-            words[at] = word;
+            *words.get_mut(at).unwrap() = word;
             words.join(" ")
         };
         for damaged in [
@@ -300,11 +305,11 @@ mod tests {
             with(1, "m=+19456,t=2,p=1"),
             with(1, "t=2,m=19456,p=1"),
             with(2, "00"),
-            with(3, &words[3][1..]),
-            with(3, &words[3].replace(|c: char| c.is_ascii_hexdigit(), "G")),
+            with(3, hash.get(1..).unwrap()),
+            with(3, &hash.replace(|c: char| c.is_ascii_hexdigit(), "G")),
             format!("{good} more"),
             format!("{good}\n"),
-            words[..3].join(" "),
+            words.get(..3).unwrap().join(" "),
             "safix-sync-v1 abcdef".to_owned(),
         ] {
             assert!(Agreement::parse(&secret(&damaged)).is_err(), "{damaged:?}");

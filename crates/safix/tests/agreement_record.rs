@@ -1,5 +1,5 @@
 //! The record a two-way mapping keeps of its last agreement, on every store
-//! that keeps one: a KeePassXC, `pass`, LastPass or Secret Service companion,
+//! that keeps one: a `KeePassXC`, `pass`, `LastPass` or Secret Service companion,
 //! and a hidden field on a Bitwarden or 1Password item.
 //!
 //! Each store holds one entry of its own here, so no two mappings are judged
@@ -62,13 +62,19 @@ fn text(held: &Value) -> String {
 }
 
 fn to_hex(value: &str) -> String {
-    value.bytes().map(|byte| format!("{byte:02x}")).collect()
+    use std::fmt::Write as _;
+
+    value.bytes().fold(String::new(), |mut text, byte| {
+        write!(text, "{byte:02x}").unwrap();
+        text
+    })
 }
 
 fn from_hex(value: &str) -> String {
-    let bytes = (0..value.len())
-        .step_by(2)
-        .map(|at| u8::from_str_radix(&value[at..at + 2], 16).unwrap())
+    let (pairs, _) = value.as_bytes().as_chunks::<2>();
+    let bytes = pairs
+        .iter()
+        .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
         .collect();
     String::from_utf8(bytes).unwrap()
 }

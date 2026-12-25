@@ -32,7 +32,7 @@ use serde_json::json;
 /// No prompt on this path: the client's token is the operator's own.
 const NOTHING_TO_FEED: &str = "";
 
-/// alice's `db-password`, mapped to `apps/db#password` in OpenBao with `mode`,
+/// alice's `db-password`, mapped to `apps/db#password` in `OpenBao` with `mode`,
 /// and her safix value set to `value`.
 fn declared(target: &str, mode: &str, value: &str) -> Fixture {
     let mut fixture = Fixture::new();
@@ -124,7 +124,7 @@ fn a_change_patches_its_key_and_keeps_the_others() {
     fixture.bao_seed(
         "apps/db",
         4,
-        Some(json!({ "user": "db-admin", "password": "before" })),
+        &json!({ "user": "db-admin", "password": "before" }),
     );
 
     sync(&fixture, &[]).expect_success("a push onto an existing secret");
@@ -150,7 +150,7 @@ fn a_change_patches_its_key_and_keeps_the_others() {
 #[test]
 fn a_secret_changed_after_the_read_is_refused_and_kept() {
     let fixture = declared("openbao", "safix-to-openbao", "ours");
-    fixture.bao_seed("apps/db", 2, Some(json!({ "password": "theirs" })));
+    fixture.bao_seed("apps/db", 2, &json!({ "password": "theirs" }));
 
     let refused = sync(&fixture, &[("SAFIX_BAO_STUB_MOVES", "apps/db")])
         .expect_refusal("a write onto a secret that moved after the read");
@@ -163,26 +163,32 @@ fn a_secret_changed_after_the_read_is_refused_and_kept() {
         "the other writer's version is gone"
     );
     assert_eq!(held["data"], json!({ "password": "theirs" }));
-    assert!(fixture.bao_recorded("writes").is_empty());
+    assert_eq!(
+        fixture.bao_recorded("writes"),
+        [] as [std::string::String; 0]
+    );
 }
 
 /// A pull copies the store's value into safix and writes nothing to the store.
 #[test]
 fn a_pull_writes_the_stores_value_into_safix() {
     let fixture = declared("openbao", "openbao-to-safix", "safix-before");
-    fixture.bao_seed("apps/db", 1, Some(json!({ "password": "from-the-server" })));
+    fixture.bao_seed("apps/db", 1, &json!({ "password": "from-the-server" }));
 
     sync(&fixture, &[]).expect_success("a pull from the server");
 
     assert_eq!(fixture.value(ALICE_FILE, "db-password"), "from-the-server");
-    assert!(fixture.bao_recorded("writes").is_empty());
+    assert_eq!(
+        fixture.bao_recorded("writes"),
+        [] as [std::string::String; 0]
+    );
 }
 
 /// A backup never overwrites a secret holding a different value.
 #[test]
 fn a_backup_never_overwrites_a_differing_secret() {
     let fixture = declared("openbao", "backup", "safix-copy");
-    fixture.bao_seed("apps/db", 1, Some(json!({ "password": "the-servers-own" })));
+    fixture.bao_seed("apps/db", 1, &json!({ "password": "the-servers-own" }));
 
     sync(&fixture, &[]).expect_refusal("a backup meeting a differing secret");
 
@@ -190,7 +196,10 @@ fn a_backup_never_overwrites_a_differing_secret() {
         fixture.bao_holds("apps/db").unwrap()["data"],
         json!({ "password": "the-servers-own" })
     );
-    assert!(fixture.bao_recorded("writes").is_empty());
+    assert_eq!(
+        fixture.bao_recorded("writes"),
+        [] as [std::string::String; 0]
+    );
 }
 
 /// A token the server does not accept is refused before any mapping is read,
@@ -231,13 +240,16 @@ fn a_sealed_server_is_refused_naming_the_unseal() {
 #[test]
 fn a_version_one_mount_is_refused() {
     let fixture = declared("openbao", "safix-to-openbao", "unsent");
-    fixture.bao_seed("apps/db", 1, Some(json!({ "password": "flat" })));
+    fixture.bao_seed("apps/db", 1, &json!({ "password": "flat" }));
 
     let refused = sync(&fixture, &[("SAFIX_BAO_STUB_KV1", "1")])
         .expect_refusal("a run against a KV version 1 mount");
     refused.says("KV version 2 only");
 
-    assert!(fixture.bao_recorded("writes").is_empty());
+    assert_eq!(
+        fixture.bao_recorded("writes"),
+        [] as [std::string::String; 0]
+    );
 }
 
 /// An address that splits into a path and a key two ways is refused, and
@@ -265,10 +277,13 @@ fn an_address_that_reads_two_ways_is_refused() {
             .all(|vector| !vector.contains("apps#db") && !vector.ends_with(" apps")),
         "one of the two readings was sent to the server"
     );
-    assert!(fixture.bao_recorded("writes").is_empty());
+    assert_eq!(
+        fixture.bao_recorded("writes"),
+        [] as [std::string::String; 0]
+    );
 }
 
-/// HashiCorp Vault takes the same vectors through its own client variable.
+/// `HashiCorp` Vault takes the same vectors through its own client variable.
 #[test]
 fn hashicorp_vault_is_written_through_its_own_client() {
     let fixture = declared("hashicorp-vault", "safix-to-hashicorp-vault", "vaulted");
@@ -295,7 +310,7 @@ fn hashicorp_vault_is_written_through_its_own_client() {
 fn a_two_way_agreement_lives_in_the_companion_and_is_not_lingering() {
     let mut fixture = declared("openbao", "two-way", "agreed");
     fixture.store_settings_are("openbao", json!({ "mount": "secret", "prefix": "apps/" }));
-    fixture.bao_seed("apps/stray", 1, Some(json!({ "value": "nobody's" })));
+    fixture.bao_seed("apps/stray", 1, &json!({ "value": "nobody's" }));
 
     sync(&fixture, &[]).expect_success("the first two-way run");
     assert!(fixture.bao_holds("apps/db.safix-sync-state").is_some());

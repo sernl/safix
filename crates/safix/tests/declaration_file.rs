@@ -17,6 +17,7 @@
 mod harness;
 
 use harness::{Fixture, Run};
+use std::fmt::Write as _;
 
 /// No program by this name exists, so a run that evaluates anything fails.
 const NO_NIX: (&str, &str) = ("SAFIX_NIX", "/nonexistent/safix-test/nix");
@@ -680,7 +681,10 @@ fn one_run_converges_an_entry_with_the_keyring_and_pass_without_nix() {
         std::fs::read_to_string(fixture.secret_service_spool().join("keyring.json")).unwrap();
     // The stand-in keeps each value as hexadecimal.
     for value in ["toml-api-canary", "toml-deploy-canary"] {
-        let held: String = value.bytes().map(|byte| format!("{byte:02x}")).collect();
+        let held = value.bytes().fold(String::new(), |mut held, byte| {
+            write!(held, "{byte:02x}").unwrap();
+            held
+        });
         assert!(keyring.contains(&held), "{value} did not reach the keyring");
     }
 

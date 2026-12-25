@@ -796,8 +796,8 @@ fn reports(selection: &Selection<'_>, opened: &Opened<'_>, outcomes: Vec<Outcome
                 account: declared.account.clone(),
                 lingering: survey.onepassword.1.clone(),
             });
-    let bitwarden = bitwarden_report(&selection, &opened, &survey, &mut next);
-    let stores = registered(&selection, &opened, &survey, &mut next);
+    let bitwarden = bitwarden_report(selection, opened, &survey, &mut next);
+    let stores = registered(selection, opened, &survey, &mut next);
 
     Runs {
         keepassxc,

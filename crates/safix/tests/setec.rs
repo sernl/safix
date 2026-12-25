@@ -71,10 +71,7 @@ fn a_two_way_mapping_follows_the_active_version() {
     let mut held = secrets(&store);
     let record = held["prod/web/token.safix-sync-state"]["versions"].to_string();
     let salted = json!([b"safix-sync-v2 "]).to_string();
-    assert!(
-        record.starts_with(salted.trim_end_matches(']')),
-        "{record}"
-    );
+    assert!(record.starts_with(salted.trim_end_matches(']')), "{record}");
     held["prod/web/token"] = json!({ "active": 2, "versions": [b"agreed", b"moved"] });
     store.switch("secrets.json", &held.to_string());
     store.sync().expect_success("the second run").says("pulled");

@@ -31,7 +31,7 @@ fn borrowed(extra: &[(String, String)]) -> Vec<(&str, &str)> {
 }
 
 /// A keeper mapping of alice's `name`, holding `safix-before`, from `uid`.
-fn map(fixture: &mut Fixture, id: &str, mode: &str, name: &str, uid: &str, fields: Value) {
+fn map(fixture: &mut Fixture, id: &str, mode: &str, name: &str, uid: &str, fields: &Value) {
     fixture.seed_output(name, ALICE_FILE);
     fixture.seed_store_mapping(
         "keeper",
@@ -39,7 +39,7 @@ fn map(fixture: &mut Fixture, id: &str, mode: &str, name: &str, uid: &str, field
         mode,
         ("alice", name),
         &json!({ "uid": uid }),
-        &fields,
+        fields,
     );
     fixture
         .run_with(&["set", "alice", name], "safix-before")
@@ -55,7 +55,7 @@ fn a_record_is_pulled_by_its_uid_from_outside_the_repository() {
         "keeper-to-safix",
         "pull-me",
         RECORD,
-        json!({ "username": "alice" }),
+        &json!({ "username": "alice" }),
     );
     map(
         &mut fixture,
@@ -63,7 +63,7 @@ fn a_record_is_pulled_by_its_uid_from_outside_the_repository() {
         "keeper-to-safix",
         "pull-nothing",
         ABSENT,
-        json!({}),
+        &json!({}),
     );
     fixture.manager_holds(
         "keeper",
@@ -133,7 +133,7 @@ fn an_object_that_is_not_the_named_record_is_refused() {
             "keeper-to-safix",
             "pull-me",
             ABSENT,
-            json!({}),
+            &json!({}),
         );
         fixture.manager_holds("keeper", "records.json", &others);
         let extra = fixture.manager_env("keeper");
@@ -154,7 +154,7 @@ fn a_masked_password_is_refused_rather_than_pulled() {
         "keeper-to-safix",
         "pull-me",
         RECORD,
-        json!({}),
+        &json!({}),
     );
     fixture.manager_holds(
         "keeper",
@@ -179,7 +179,7 @@ fn a_login_that_would_have_to_ask_is_refused_before_any_side_is_read() {
         "keeper-to-safix",
         "pull-me",
         RECORD,
-        json!({}),
+        &json!({}),
     );
     for switch in [
         "SAFIX_KEEPER_STUB_NO_ACCOUNT",
@@ -204,7 +204,7 @@ fn a_login_that_would_have_to_ask_is_refused_before_any_side_is_read() {
 fn every_mode_that_writes_is_refused_before_keeper_is_run() {
     for mode in ["safix-to-keeper", "two-way", "backup"] {
         let mut fixture = Fixture::new();
-        map(&mut fixture, "push", mode, "push-me", RECORD, json!({}));
+        map(&mut fixture, "push", mode, "push-me", RECORD, &json!({}));
         let extra = fixture.manager_env("keeper");
         let refused = fixture
             .run_graphical_env(&["sync", "keeper"], &borrowed(&extra))

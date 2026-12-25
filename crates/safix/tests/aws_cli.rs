@@ -51,9 +51,7 @@ fn installed() -> bool {
         "this run requires aws and moto_server on the path"
     );
     if !present {
-        eprintln!(
-            "aws_cli: aws or moto_server is absent; nothing was asserted"
-        );
+        eprintln!("aws_cli: aws or moto_server is absent; nothing was asserted");
     }
     present
 }
@@ -65,7 +63,10 @@ fn ready(test: &str) -> bool {
     if !installed() {
         return false;
     }
-    let config = harness::scratch_file(&format!("aws-config-{test}"), "[profile nocreds]\nregion = us-east-1\n");
+    let config = harness::scratch_file(
+        &format!("aws-config-{test}"),
+        "[profile nocreds]\nregion = us-east-1\n",
+    );
     let ready = harness::confined_here(
         test,
         &[

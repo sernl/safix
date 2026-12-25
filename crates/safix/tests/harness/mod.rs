@@ -307,8 +307,8 @@ pub fn secret_tool_stub() -> &'static str {
 
 /// The `bao` and `vault` the secret-server tests delegate across.
 ///
-/// Not the only instrument for OpenBao: `checks.safix-openbao-cli` drives the
-/// real `bao` against a `bao server -dev` it starts. HashiCorp Vault is unfree
+/// Not the only instrument for `OpenBao`: `checks.safix-openbao-cli` drives the
+/// real `bao` against a `bao server -dev` it starts. `HashiCorp` Vault is unfree
 /// in nixpkgs, so for it this stub is the only `vault` any check runs. See the
 /// head of `tests/support/bao-stub.rs`.
 pub fn bao_stub() -> &'static str {
@@ -2032,7 +2032,7 @@ impl Fixture {
         self.work.join("bao-spool")
     }
 
-    /// The environment an OpenBao run needs: `bao` pointed at the stub, and
+    /// The environment an `OpenBao` run needs: `bao` pointed at the stub, and
     /// the spool it keeps its secrets in.
     pub fn openbao_env(&self) -> Vec<(String, String)> {
         vec![
@@ -2044,7 +2044,7 @@ impl Fixture {
         ]
     }
 
-    /// The same for HashiCorp Vault, whose client the same stub answers for.
+    /// The same for `HashiCorp` Vault, whose client the same stub answers for.
     pub fn hashicorp_vault_env(&self) -> Vec<(String, String)> {
         vec![
             ("SAFIX_HASHICORP_VAULT".to_owned(), bao_stub().to_owned()),
@@ -2056,8 +2056,8 @@ impl Fixture {
     }
 
     /// Put a secret in the `bao` stub as another writer would: its newest
-    /// version, and that version's data or `None` where it was deleted.
-    pub fn bao_seed(&self, path: &str, version: u64, data: Option<Value>) {
+    /// version, and that version's data.
+    pub fn bao_seed(&self, path: &str, version: u64, data: &Value) {
         let file = self.bao_spool().join("kv").join(path.replace('/', "%"));
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         write_json(&file, &json!({ "version": version, "data": data }));

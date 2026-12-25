@@ -228,7 +228,11 @@ impl Store {
                 let version = fixture.bao_holds(name).unwrap()["version"]
                     .as_u64()
                     .unwrap();
-                fixture.bao_seed(name, version + 1, Some(json!({ "password": value })));
+                fixture.bao_seed(
+                    name,
+                    version.saturating_add(1),
+                    &json!({ "password": value }),
+                );
             }
             Kept::Secret => {
                 let versions = after(fixture.aws_holds("sm", name));

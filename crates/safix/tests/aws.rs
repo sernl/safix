@@ -162,7 +162,10 @@ fn a_secret_changed_after_the_read_is_refused_at_the_recheck() {
     .says("changed after this run read it");
 
     assert_eq!(fixture.aws_holds("sm", "app/db"), ["theirs", "theirs"]);
-    assert!(fixture.aws_recorded("writes").is_empty());
+    assert_eq!(
+        fixture.aws_recorded("writes"),
+        [] as [std::string::String; 0]
+    );
 }
 
 /// A name another writer creates between this run's read and its create is
@@ -180,7 +183,10 @@ fn a_secret_created_after_the_read_is_refused_by_the_create() {
     .says("changed after this run read it");
 
     assert_eq!(fixture.aws_holds("sm", "app/db"), ["theirs"]);
-    assert!(fixture.aws_recorded("writes").is_empty());
+    assert_eq!(
+        fixture.aws_recorded("writes"),
+        [] as [std::string::String; 0]
+    );
 }
 
 /// A parameter another writer creates between the read and the create is
@@ -203,10 +209,13 @@ fn a_parameter_created_after_the_read_is_refused_by_the_create() {
     .says("changed after this run read it");
 
     assert_eq!(fixture.aws_holds("ssm", "/app/db"), ["theirs"]);
-    assert!(fixture.aws_recorded("writes").is_empty());
+    assert_eq!(
+        fixture.aws_recorded("writes"),
+        [] as [std::string::String; 0]
+    );
 }
 
-/// A parameter is created as a SecureString, and a change keeps its history.
+/// A parameter is created as a `SecureString`, and a change keeps its history.
 #[test]
 fn a_parameter_is_created_secure_and_a_change_keeps_its_history() {
     let fixture = declared(
@@ -246,7 +255,10 @@ fn a_pull_writes_the_parameters_value_into_safix() {
     run(&fixture, &["sync", PARAMETERS], &[]).expect_success("a pull from Parameter Store");
 
     assert_eq!(fixture.value(ALICE_FILE, "db-password"), "from-aws");
-    assert!(fixture.aws_recorded("writes").is_empty());
+    assert_eq!(
+        fixture.aws_recorded("writes"),
+        [] as [std::string::String; 0]
+    );
 }
 
 /// A CLI with no credentials is refused before any mapping is read, naming
@@ -287,7 +299,10 @@ fn a_carriage_return_is_refused_before_anything_is_sent() {
         .expect_refusal("a value the CLI would change")
         .says("carriage return");
 
-    assert!(fixture.aws_holds("sm", "app/db").is_empty());
+    assert_eq!(
+        fixture.aws_holds("sm", "app/db"),
+        [] as [std::string::String; 0]
+    );
     assert!(
         fixture
             .aws_recorded("argv")
@@ -313,5 +328,8 @@ fn a_name_answered_by_another_secret_is_refused() {
     .silent_about("someone-elses");
 
     assert_eq!(fixture.aws_holds("sm", "app/db-AbCdEf"), ["someone-elses"]);
-    assert!(fixture.aws_recorded("writes").is_empty());
+    assert_eq!(
+        fixture.aws_recorded("writes"),
+        [] as [std::string::String; 0]
+    );
 }

@@ -1,8 +1,8 @@
-//! The OpenBao backend, driven against a real `bao server -dev`.
+//! The `OpenBao` backend, driven against a real `bao server -dev`.
 //!
 //! `tests/support/bao-stub.rs` answers what safix sends because it was written
 //! to; this file is where those answers are held to the real client and server.
-//! OpenBao is free software in nixpkgs and its dev server needs no network
+//! `OpenBao` is free software in nixpkgs and its dev server needs no network
 //! beyond loopback and no account, so `checks.safix-openbao-cli` runs this
 //! file with `bao` on the path.
 //!

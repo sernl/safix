@@ -26,14 +26,14 @@ fn borrowed(extra: &[(String, String)]) -> Vec<(&str, &str)> {
         .collect()
 }
 
-fn map(fixture: &mut Fixture, id: &str, mode: &str, name: &str, title: &str, fields: Value) {
+fn map(fixture: &mut Fixture, id: &str, mode: &str, name: &str, title: &str, fields: &Value) {
     fixture.seed_store_mapping(
         "dashlane",
         id,
         mode,
         ("alice", name),
         &json!({ "title": title }),
-        &fields,
+        fields,
     );
 }
 
@@ -68,7 +68,7 @@ fn a_credential_is_pulled_by_its_exact_title_and_a_longer_title_is_not_it() {
         "dashlane-to-safix",
         "pull-me",
         "grafana",
-        json!({ "username": "alice@example.com" }),
+        &json!({ "username": "alice@example.com" }),
     );
     fixture
         .run_with(&["set", "alice", "pull-me"], "safix-before")
@@ -114,7 +114,7 @@ fn two_credentials_with_the_title_are_refused() {
         "dashlane-to-safix",
         "pull-me",
         "grafana",
-        json!({}),
+        &json!({}),
     );
     fixture
         .run_with(&["set", "alice", "pull-me"], "safix-value")
@@ -145,7 +145,7 @@ fn a_signed_out_or_locked_vault_and_a_writing_mode_are_refused_before_any_side_i
         "dashlane-to-safix",
         "pull-me",
         "grafana",
-        json!({}),
+        &json!({}),
     );
     credentials(&fixture, &json!([]));
 
@@ -181,7 +181,7 @@ fn a_signed_out_or_locked_vault_and_a_writing_mode_are_refused_before_any_side_i
     for mode in ["safix-to-dashlane", "two-way", "backup"] {
         let mut fixture = Fixture::new();
         fixture.seed_output("push-me", ALICE_FILE);
-        map(&mut fixture, "push", mode, "push-me", "grafana", json!({}));
+        map(&mut fixture, "push", mode, "push-me", "grafana", &json!({}));
         let extra = fixture.dashlane_env();
         let extra = borrowed(&extra);
         let refused = fixture
@@ -205,7 +205,7 @@ fn audit_compares_without_writing_safix() {
         "dashlane-to-safix",
         "pull-me",
         "grafana",
-        json!({}),
+        &json!({}),
     );
     fixture
         .run_with(&["set", "alice", "pull-me"], "safix-value")

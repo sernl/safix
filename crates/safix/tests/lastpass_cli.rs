@@ -30,14 +30,14 @@ fn borrowed(extra: &[(String, String)]) -> Vec<(&str, &str)> {
 }
 
 /// A lastpass mapping of alice's `name` onto the account `address`.
-fn map(fixture: &mut Fixture, id: &str, mode: &str, name: &str, address: &str, fields: Value) {
+fn map(fixture: &mut Fixture, id: &str, mode: &str, name: &str, address: &str, fields: &Value) {
     fixture.seed_store_mapping(
         "lastpass",
         id,
         mode,
         ("alice", name),
         &json!({ "name": address }),
-        &fields,
+        fields,
     );
 }
 
@@ -86,7 +86,7 @@ fn each_mode_converges_exactly_as_its_name_says() {
         "safix-to-lastpass",
         "push-me",
         "safix/pushed",
-        json!({
+        &json!({
             "username": "alice@example.com",
             "url": "https://grafana.example.invalid",
             "notes": "minted by safix",
@@ -98,7 +98,7 @@ fn each_mode_converges_exactly_as_its_name_says() {
         "lastpass-to-safix",
         "pull-me",
         "safix/pulled",
-        json!({}),
+        &json!({}),
     );
     map(
         &mut fixture,
@@ -106,7 +106,7 @@ fn each_mode_converges_exactly_as_its_name_says() {
         "two-way",
         "both-ways",
         "safix/both",
-        json!({}),
+        &json!({}),
     );
     map(
         &mut fixture,
@@ -114,7 +114,7 @@ fn each_mode_converges_exactly_as_its_name_says() {
         "backup",
         "back-me-up",
         "safix/copied",
-        json!({}),
+        &json!({}),
     );
     let extra = fixture.lastpass_env();
     let extra = borrowed(&extra);
@@ -211,7 +211,7 @@ fn no_value_and_no_field_ever_travels_an_argument_vector_or_the_environment() {
         "two-way",
         "push-me",
         "safix/pushed",
-        json!({
+        &json!({
             "username": "SAFIX-USER-FIELD",
             "url": "https://SAFIX-URL-FIELD.invalid",
             "notes": { "entry": "grafana-note" },
@@ -289,7 +289,7 @@ fn an_address_naming_several_accounts_or_another_full_name_is_refused() {
         "safix-to-lastpass",
         "twice",
         "safix/grafana",
-        json!({}),
+        &json!({}),
     );
     map(
         &mut fixture,
@@ -297,7 +297,7 @@ fn an_address_naming_several_accounts_or_another_full_name_is_refused() {
         "lastpass-to-safix",
         "short",
         "deck",
-        json!({}),
+        &json!({}),
     );
     for name in ["twice", "short"] {
         fixture
@@ -342,7 +342,7 @@ fn a_signed_out_client_is_refused_before_any_side_is_read() {
         "safix-to-lastpass",
         "push-me",
         "safix/pushed",
-        json!({}),
+        &json!({}),
     );
     fixture
         .run_with(&["set", "alice", "push-me"], "safix-value")
@@ -397,7 +397,7 @@ fn two_way_follows_the_side_that_moved_and_refuses_to_guess_without_its_memory()
         "two-way",
         "both-ways",
         "safix/both",
-        json!({}),
+        &json!({}),
     );
     let extra = fixture.lastpass_env();
     let extra = borrowed(&extra);
@@ -455,7 +455,7 @@ fn the_companion_is_never_read_as_a_value_and_nothing_undeclared_is_removed() {
         "lastpass-to-safix",
         "pull-me",
         "safix/pulled",
-        json!({}),
+        &json!({}),
     );
     fixture
         .run_with(&["set", "alice", "pull-me"], "safix-keeps-this")
@@ -495,7 +495,7 @@ fn audit_compares_without_writing() {
         "safix-to-lastpass",
         "push-me",
         "safix/pushed",
-        json!({}),
+        &json!({}),
     );
     fixture
         .run_with(&["set", "alice", "push-me"], "safix-value")
@@ -529,7 +529,7 @@ fn a_url_without_a_scheme_is_refused_before_any_field_is_written() {
         "safix-to-lastpass",
         "push-me",
         "safix/pushed",
-        json!({ "url": "grafana.example.invalid" }),
+        &json!({ "url": "grafana.example.invalid" }),
     );
     fixture
         .run_with(&["set", "alice", "push-me"], "SECRET-VALUE")

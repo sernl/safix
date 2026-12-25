@@ -67,7 +67,7 @@ fn main() -> ! {
     let (Some(service), Some(operation)) = (arguments.first(), arguments.get(1)) else {
         usage("too few arguments");
     };
-    let flags = Flags::parse(&arguments[2..]);
+    let flags = Flags::parse(arguments.get(2..).unwrap_or_default());
     if flags.value("--output") != Some("json") {
         usage("(stub) every invocation from safix names --output json");
     }
@@ -120,9 +120,10 @@ impl Flags {
     }
 
     fn required(&self, flag: &str) -> String {
-        self.value(flag)
-            .map(str::to_owned)
-            .unwrap_or_else(|| usage(&format!("the following arguments are required: {flag}")))
+        self.value(flag).map_or_else(
+            || usage(&format!("the following arguments are required: {flag}")),
+            str::to_owned,
+        )
     }
 
     /// The value a `file://` parameter names, read as the CLI reads it.
@@ -215,12 +216,10 @@ fn describe_secret(flags: &Flags) -> ! {
         .iter()
         .enumerate()
         .filter_map(|(index, (version, _))| {
-            let label = if index + 1 == count {
-                "AWSCURRENT"
-            } else if index + 2 == count {
-                "AWSPREVIOUS"
-            } else {
-                return None;
+            let label = match count.checked_sub(index)? {
+                1 => "AWSCURRENT",
+                2 => "AWSPREVIOUS",
+                _ => return None,
             };
             Some((version.clone(), serde_json::json!([label])))
         })

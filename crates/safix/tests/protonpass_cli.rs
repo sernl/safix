@@ -28,14 +28,14 @@ fn borrowed(extra: &[(String, String)]) -> Vec<(&str, &str)> {
         .collect()
 }
 
-fn map(fixture: &mut Fixture, id: &str, mode: &str, name: &str, title: &str, fields: Value) {
+fn map(fixture: &mut Fixture, id: &str, mode: &str, name: &str, title: &str, fields: &Value) {
     fixture.seed_store_mapping(
         "protonpass",
         id,
         mode,
         ("alice", name),
         &json!({ "vault": VAULT, "title": title }),
-        &fields,
+        fields,
     );
 }
 
@@ -76,7 +76,7 @@ fn the_one_way_modes_create_and_pull_and_never_change_an_existing_item() {
         "safix-to-protonpass",
         "push-me",
         "pushed",
-        json!({ "username": "alice@example.com", "url": "https://grafana.example.invalid" }),
+        &json!({ "username": "alice@example.com", "url": "https://grafana.example.invalid" }),
     );
     map(
         &mut fixture,
@@ -84,7 +84,7 @@ fn the_one_way_modes_create_and_pull_and_never_change_an_existing_item() {
         "protonpass-to-safix",
         "pull-me",
         "pulled",
-        json!({}),
+        &json!({}),
     );
     map(
         &mut fixture,
@@ -92,7 +92,7 @@ fn the_one_way_modes_create_and_pull_and_never_change_an_existing_item() {
         "backup",
         "back-me-up",
         "copied",
-        json!({}),
+        &json!({}),
     );
     map(
         &mut fixture,
@@ -100,7 +100,7 @@ fn the_one_way_modes_create_and_pull_and_never_change_an_existing_item() {
         "safix-to-protonpass",
         "differs",
         "existing",
-        json!({}),
+        &json!({}),
     );
     for name in ["push-me", "back-me-up", "differs"] {
         fixture
@@ -160,7 +160,7 @@ fn no_value_and_no_field_ever_travels_an_argument_vector_or_the_environment() {
         "safix-to-protonpass",
         "push-me",
         "pushed",
-        json!({ "username": { "entry": "login" }, "url": "https://SAFIX-URL.invalid" }),
+        &json!({ "username": { "entry": "login" }, "url": "https://SAFIX-URL.invalid" }),
     );
     fixture
         .run_with(&["set", "alice", "login"], "SOURCED-USERNAME")
@@ -210,7 +210,7 @@ fn a_title_held_by_several_active_items_is_refused() {
         "protonpass-to-safix",
         "pull-me",
         "grafana",
-        json!({}),
+        &json!({}),
     );
     fixture
         .run_with(&["set", "alice", "pull-me"], "safix-value")
@@ -241,7 +241,7 @@ fn a_signed_out_client_and_a_two_way_mapping_are_refused_before_any_side_is_read
         "safix-to-protonpass",
         "push-me",
         "pushed",
-        json!({}),
+        &json!({}),
     );
     fixture
         .run_with(&["set", "alice", "push-me"], "safix-value")
@@ -270,7 +270,7 @@ fn a_signed_out_client_and_a_two_way_mapping_are_refused_before_any_side_is_read
         "two-way",
         "both-ways",
         "both",
-        json!({}),
+        &json!({}),
     );
     let extra = fixture.protonpass_env();
     let extra = borrowed(&extra);
@@ -294,7 +294,7 @@ fn audit_compares_without_writing_and_reports_what_no_mapping_declares() {
         "safix-to-protonpass",
         "push-me",
         "pushed",
-        json!({}),
+        &json!({}),
     );
     fixture
         .run_with(&["set", "alice", "push-me"], "safix-value")

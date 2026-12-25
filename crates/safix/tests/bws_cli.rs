@@ -35,7 +35,7 @@ fn signed_in(fixture: &Fixture) -> Vec<(String, String)> {
 }
 
 /// A bws mapping of alice's `name`, holding `safix-before`, from `key`.
-fn map(fixture: &mut Fixture, id: &str, mode: &str, name: &str, key: &str, fields: Value) {
+fn map(fixture: &mut Fixture, id: &str, mode: &str, name: &str, key: &str, fields: &Value) {
     fixture.seed_output(name, ALICE_FILE);
     fixture.seed_store_mapping(
         "bws",
@@ -43,7 +43,7 @@ fn map(fixture: &mut Fixture, id: &str, mode: &str, name: &str, key: &str, field
         mode,
         ("alice", name),
         &json!({ "project": PROJECT, "key": key }),
-        &fields,
+        fields,
     );
     fixture
         .run_with(&["set", "alice", name], "safix-before")
@@ -59,7 +59,7 @@ fn a_secret_is_pulled_by_its_key_and_an_undeclared_one_is_reported() {
         "bws-to-safix",
         "pull-me",
         "team/DB",
-        json!({ "notes": "from ops" }),
+        &json!({ "notes": "from ops" }),
     );
     map(
         &mut fixture,
@@ -67,7 +67,7 @@ fn a_secret_is_pulled_by_its_key_and_an_undeclared_one_is_reported() {
         "bws-to-safix",
         "pull-nothing",
         "GONE",
-        json!({}),
+        &json!({}),
     );
     fixture.manager_holds(
         "bws",
@@ -124,7 +124,7 @@ fn a_key_two_secrets_share_is_refused() {
         "bws-to-safix",
         "pull-me",
         "DB",
-        json!({}),
+        &json!({}),
     );
     fixture.manager_holds(
         "bws",
@@ -148,7 +148,7 @@ fn a_token_that_is_missing_malformed_or_rejected_is_refused_before_any_side_is_r
         "bws-to-safix",
         "pull-me",
         "DB",
-        json!({}),
+        &json!({}),
     );
     fixture.manager_holds("bws", "projects.json", &json!({ PROJECT: [] }));
 
@@ -187,7 +187,7 @@ fn a_project_the_token_cannot_see_is_not_a_signed_out_session() {
         "bws-to-safix",
         "pull-me",
         "DB",
-        json!({}),
+        &json!({}),
     );
     let extra = signed_in(&fixture);
     let run = fixture
@@ -203,7 +203,7 @@ fn a_project_the_token_cannot_see_is_not_a_signed_out_session() {
 fn every_mode_that_writes_is_refused_before_bws_is_run() {
     for mode in ["safix-to-bws", "two-way", "backup"] {
         let mut fixture = Fixture::new();
-        map(&mut fixture, "push", mode, "push-me", "DB", json!({}));
+        map(&mut fixture, "push", mode, "push-me", "DB", &json!({}));
         let extra = signed_in(&fixture);
         let refused = fixture
             .run_graphical_env(&["sync", "bws"], &borrowed(&extra))

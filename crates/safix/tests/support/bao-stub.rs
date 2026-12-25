@@ -1,4 +1,4 @@
-//! An OpenBao or HashiCorp Vault client whose behaviour is asserted rather
+//! An `OpenBao` or `HashiCorp` Vault client whose behaviour is asserted rather
 //! than assumed.
 //!
 //! # Where its fidelity comes from
@@ -11,10 +11,10 @@
 //! patch onto a missing or deleted secret, the 403 `permission denied` of a
 //! token the server does not accept, the `{}` and exit 2 of an empty listing).
 //! `checks.safix-openbao-cli` drives the real `bao` against a dev server, so
-//! this stub is not the only instrument for OpenBao. HashiCorp Vault is unfree
+//! this stub is not the only instrument for `OpenBao`. `HashiCorp` Vault is unfree
 //! in nixpkgs and no check runs it; the stub answers for it on the strength of
 //! the shared `kv` interface, which Vault's own pages for 2.x document
-//! (https://developer.hashicorp.com/vault/docs/commands/kv/put and
+//! (<https://developer.hashicorp.com/vault/docs/commands/kv/put> and
 //! .../kv/patch, fetched 2026-12-24), and that is stated as unobserved in
 //! `docs/guides/secret-servers.md`.
 //!
@@ -87,9 +87,7 @@ fn kv(verb: &str, rest: &[&str]) -> ! {
             mount = Some(value.to_owned());
         } else if let Some(value) = word.strip_prefix("-cas=") {
             cas = value.parse::<u64>().ok();
-        } else if word.starts_with('-') {
-            continue;
-        } else {
+        } else if !word.starts_with('-') {
             positional.push(*word);
         }
     }
@@ -119,7 +117,7 @@ fn get(mount: &str, path: &str) -> ! {
     let data = secret
         .data
         .as_ref()
-        .map_or_else(|| String::from("null"), |data| object(data));
+        .map_or_else(|| String::from("null"), object);
     if named("SAFIX_BAO_STUB_KV1").is_some() {
         println!(
             r#"{{"request_id":"stub","lease_id":"","lease_duration":2764800,"renewable":false,"data":{data},"warnings":null}}"#

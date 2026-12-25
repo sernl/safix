@@ -115,13 +115,17 @@ struct Target {
     /// Why the target would not take a whole mapping, completing "which …", or
     /// nothing where it would: from the target's settings, the mapping and the
     /// roots safix stores under.
-    mapping_refuses: fn(&Map<String, Value>, &Value, &[&str]) -> Option<String>,
+    mapping_refuses: MappingRefuses,
     /// What is wrong with the target's settings, each completing the option's
     /// name, given whether any mapping is declared.
     settings_refuse: fn(&Map<String, Value>, bool) -> Vec<String>,
     /// username, url, notes, tags.
     channels: [Channel; 4],
 }
+
+/// What [`Target::mapping_refuses`] is: from the target's settings, a mapping
+/// and the roots safix stores under, why the target would not take it.
+type MappingRefuses = fn(&Map<String, Value>, &Value, &[&str]) -> Option<String>;
 
 /// Whether a projected placement is only an input to other generators, which no
 /// store is ever offered.
@@ -836,7 +840,10 @@ const KV: Target = Target {
     ],
     address: &[
         field("name", Holds::Required),
-        field("key", Holds::Default(crate::secret_store::vault::DEFAULT_KEY)),
+        field(
+            "key",
+            Holds::Default(crate::secret_store::vault::DEFAULT_KEY),
+        ),
     ],
     names: |_, side| crate::secret_store::vault::address(text(side, "name"), text(side, "key")),
     companion: Some("name"),
@@ -968,11 +975,7 @@ fn is_companion(name: &str) -> bool {
 
 /// One message per setting in `needed` that is unset once a mapping is
 /// declared.
-fn unset(
-    settings: &Map<String, Value>,
-    mapped: bool,
-    needed: &[(&str, &str)],
-) -> Vec<String> {
+fn unset(settings: &Map<String, Value>, mapped: bool, needed: &[(&str, &str)]) -> Vec<String> {
     needed
         .iter()
         .filter(|(name, _)| mapped && settings.get(*name).is_none_or(Value::is_null))
@@ -1008,7 +1011,10 @@ static GOOGLE_SECRET_MANAGER: Target = Target {
         unset(
             settings,
             mapped,
-            &[("project", "the same name is another secret in every project")],
+            &[(
+                "project",
+                "the same name is another secret in every project",
+            )],
         )
     },
     ..PLAIN
@@ -1071,9 +1077,10 @@ static SCALEWAY_SECRET_MANAGER: Target = Target {
     refuses: |side| {
         let (name, path) = (text(side, "name"), text(side, "path"));
         let sound = path == "/"
-            || path
-                .strip_prefix('/')
-                .is_some_and(|rest| rest.split('/').all(|part| admitted(part, "._-", part.len())));
+            || path.strip_prefix('/').is_some_and(|rest| {
+                rest.split('/')
+                    .all(|part| admitted(part, "._-", part.len()))
+            });
         if !sound {
             Some(format!(
                 "has the path '{path}', which is not '/' or segments of letters, digits, dots, underscores and hyphens that each follow a '/'"
@@ -1105,30 +1112,34 @@ static SCALEWAY_SECRET_MANAGER: Target = Target {
     ..PLAIN
 };
 
-/// One message per setting in `needed` that is unset, or not a name `sound`
-/// takes, once a mapping is declared.
+/// A setting that says where a store is: its name, whether a value has its
+/// form, and that form as a refusal names it.
+type Place<'a> = (&'a str, fn(&str) -> bool, &'a str);
+
+/// One message per setting in `needed` that is unset, or has not its form, once
+/// a mapping is declared.
 fn unreachable_place(
     settings: &Map<String, Value>,
     mapped: bool,
     title: &str,
-    needed: &[(&str, fn(&str) -> bool, &str)],
+    needed: &[Place<'_>],
 ) -> Vec<String> {
     if !mapped {
         return Vec::new();
     }
     needed
         .iter()
-        .filter_map(|(name, sound, wanted)| {
-            match settings.get(*name).and_then(Value::as_str) {
+        .filter_map(
+            |(name, sound, wanted)| match settings.get(*name).and_then(Value::as_str) {
                 None => Some(format!(
                     ".{name} is not set, and safix reaches {title} only where the declaration says"
                 )),
-                Some(value) if !sound(value) => {
-                    Some(format!(".{name} is '{value}', which does not match {wanted}"))
-                }
+                Some(value) if !sound(value) => Some(format!(
+                    ".{name} is '{value}', which does not match {wanted}"
+                )),
                 Some(_) => None,
-            }
-        })
+            },
+        )
         .collect()
 }
 
@@ -1677,25 +1688,53 @@ impl Reader<'_> {
         settings: &Map<String, Value>,
         mappings: &[Value],
     ) -> Vec<String> {
-        let at = |id: &str| format!("{}.mappings.{id}", target.option);
-        let mut messages = Vec::new();
-        let text = |m: &Value, pointer: &str| {
-            m.pointer(pointer)
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_owned()
-        };
-        messages.extend(
-            (target.settings_refuse)(settings, !mappings.is_empty())
-                .into_iter()
-                .map(|problem| format!("{}{problem}", target.option)),
-        );
+        let mut messages: Vec<String> = (target.settings_refuse)(settings, !mappings.is_empty())
+            .into_iter()
+            .map(|problem| format!("{}{problem}", target.option))
+            .collect();
+        messages.extend(self.placement_rules(target, mappings));
+        let mut by_address: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for m in mappings {
+            by_address
+                .entry(address(target, settings, m))
+                .or_default()
+                .push(at_pointer(m, "/id"));
+        }
+        for (entry, ids) in &by_address {
+            if ids.len() > 1 {
+                messages.push(format!(
+                    "{}.mappings {} both name the entry {entry}",
+                    target.option,
+                    ids.join(" and ")
+                ));
+            }
+        }
         let storage = &self.declarations.storage;
         let roots = [
             storage.encrypted.as_str(),
             storage.plaintext_outputs.as_str(),
             storage.generator_records.as_str(),
         ];
+        for m in mappings {
+            messages.extend(mapping_rules(target, settings, m, &roots));
+        }
+        messages
+    }
+
+    /// Whether an entry a user holds is only an input to other generators.
+    fn is_intermediary(&self, user: &str, name: &str) -> bool {
+        self.placements
+            .get(user)
+            .and_then(|held| held.get(name))
+            .is_some_and(is_intermediary)
+    }
+
+    /// The messages that follow from the entry a mapping names: one nobody
+    /// holds, one a generator also produces, one no store is ever offered.
+    fn placement_rules(&self, target: &Target, mappings: &[Value]) -> Vec<String> {
+        let at = |id: &str| format!("{}.mappings.{id}", target.option);
+        let text = at_pointer;
+        let mut messages = Vec::new();
         let mut sound = Vec::new();
         for m in mappings {
             let (id, user, name) = (
@@ -1741,89 +1780,93 @@ impl Reader<'_> {
                 ));
             }
         }
-        let mut by_address: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        for m in mappings {
-            by_address
-                .entry(address(target, settings, m))
-                .or_default()
-                .push(text(m, "/id"));
-        }
-        for (entry, ids) in &by_address {
-            if ids.len() > 1 {
-                messages.push(format!(
-                    "{}.mappings {} both name the entry {entry}",
-                    target.option,
-                    ids.join(" and ")
-                ));
-            }
-        }
-        for m in mappings {
-            let id = text(m, "/id");
-            if let Some(field) = target.companion
-                && text(m, &format!("/{}/{field}", target.side)).ends_with(STATE_SUFFIX)
-            {
-                messages.push(format!(
+        messages
+    }
+}
+
+/// The string at a JSON pointer, or nothing where it holds none.
+fn at_pointer(record: &Value, pointer: &str) -> String {
+    record
+        .pointer(pointer)
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_owned()
+}
+
+/// The messages that follow from one mapping alone.
+fn mapping_rules(
+    target: &Target,
+    settings: &Map<String, Value>,
+    m: &Value,
+    roots: &[&str],
+) -> Vec<String> {
+    let at = |id: &str| format!("{}.mappings.{id}", target.option);
+    let text = at_pointer;
+    let mut messages = Vec::new();
+    let id = text(m, "/id");
+    if let Some(field) = target.companion
+        && text(m, &format!("/{}/{field}", target.side)).ends_with(STATE_SUFFIX)
+    {
+        messages.push(format!(
                     "{} names the entry {}, and '{STATE_SUFFIX}' is the suffix safix reserves for the entry a two-way mapping records its last agreement in",
                     at(&id),
                     address(target, settings, m)
                 ));
-            }
-            if let Some(why) = m.get(target.side).and_then(target.refuses) {
-                messages.push(format!(
-                    "{} names '{}', which {why}",
-                    at(&id),
-                    address(target, settings, m)
-                ));
-            }
-            let mode = text(m, "/mode");
-            if let Some(why) = (target.mapping_refuses)(settings, m, &roots) {
-                messages.push(format!(
-                    "{} is {mode} for '{}', which {why}",
-                    at(&id),
-                    address(target, settings, m)
-                ));
-            }
-            if let Some((_, why)) = target
-                .refused_modes
-                .iter()
-                .find(|(refused, _)| *refused == mode)
-            {
-                messages.push(format!(
-                    "{} is {mode}, which the {} target cannot honour, because {why}",
-                    at(&id),
-                    target.word
-                ));
-            }
-            if RESERVED_MAPPING_WORDS.contains(&id.as_str()) {
-                messages.push(format!(
+    }
+    if let Some(why) = m.get(target.side).and_then(target.refuses) {
+        messages.push(format!(
+            "{} names '{}', which {why}",
+            at(&id),
+            address(target, settings, m)
+        ));
+    }
+    let mode = text(m, "/mode");
+    if let Some(why) = (target.mapping_refuses)(settings, m, roots) {
+        messages.push(format!(
+            "{} is {mode} for '{}', which {why}",
+            at(&id),
+            address(target, settings, m)
+        ));
+    }
+    if let Some((_, why)) = target
+        .refused_modes
+        .iter()
+        .find(|(refused, _)| *refused == mode)
+    {
+        messages.push(format!(
+            "{} is {mode}, which the {} target cannot honour, because {why}",
+            at(&id),
+            target.word
+        ));
+    }
+    if RESERVED_MAPPING_WORDS.contains(&id.as_str()) {
+        messages.push(format!(
                     "{} is named '{id}', which sync and audit read as a target keyword rather than a mapping name",
                     at(&id)
                 ));
-            }
-            for (field, channel) in FIELD_NAMES.iter().zip(target.channels) {
-                let declared = m
-                    .pointer(&format!("/{}/fields/{field}", target.side))
-                    .filter(|v| !v.is_null() && v.as_array().is_none_or(|a| !a.is_empty()));
-                let Some(declared) = declared else {
-                    continue;
-                };
-                if channel == Channel::Unsupported {
-                    messages.push(format!(
-                        "{} declares the field '{field}', which the {} target cannot carry",
-                        at(&id),
-                        target.word
-                    ));
-                } else if channel == Channel::Argv && declared.get("entry").is_some() {
-                    messages.push(format!(
+    }
+    for (field, channel) in FIELD_NAMES.iter().zip(target.channels) {
+        let declared = m
+            .pointer(&format!("/{}/fields/{field}", target.side))
+            .filter(|v| !v.is_null() && v.as_array().is_none_or(|a| !a.is_empty()));
+        let Some(declared) = declared else {
+            continue;
+        };
+        if channel == Channel::Unsupported {
+            messages.push(format!(
+                "{} declares the field '{field}', which the {} target cannot carry",
+                at(&id),
+                target.word
+            ));
+        } else if channel == Channel::Argv && declared.get("entry").is_some() {
+            messages.push(format!(
                         "{} sources the field '{field}' from another entry, and {} carries that field in an argument vector, where a secret value may not travel",
                         at(&id),
                         target.word
                     ));
-                }
-            }
         }
-        messages
     }
+    messages
 }
 
 fn modes(target: &Target) -> Vec<String> {
@@ -2037,7 +2080,7 @@ fn expand(
             ));
         }
         let people: BTreeSet<&String> = users.iter().collect();
-        let scoped = scopes.map(|scopes| reader.scoped(&scopes));
+        let within = scopes.map(|scopes| reader.scoped(&scopes));
         let patterns: Vec<Vec<char>> = names.iter().map(|p| p.chars().collect()).collect();
         for target in targets() {
             let Some(leg) = table.get(target.table) else {
@@ -2049,20 +2092,11 @@ fn expand(
             for user in &people {
                 for name in reader.held(user) {
                     let chars: Vec<char> = name.chars().collect();
-                    if !patterns.iter().any(|p| glob(p, &chars)) {
-                        continue;
-                    }
-                    if let Some(scoped) = &scoped
-                        && !scoped.contains(&((*user).clone(), name.clone()))
-                    {
-                        continue;
-                    }
-                    if reader
-                        .placements
-                        .get(user.as_str())
-                        .and_then(|held| held.get(&name))
-                        .is_some_and(is_intermediary)
-                    {
+                    let covered = patterns.iter().any(|p| glob(p, &chars))
+                        && within
+                            .as_ref()
+                            .is_none_or(|pairs| pairs.contains(&((*user).clone(), name.clone())));
+                    if !covered || reader.is_intermediary(user, &name) {
                         continue;
                     }
                     let id = format!("{mirror}.{user}.{name}");
