@@ -43,6 +43,10 @@ A plugin name is lower-case letters, digits, `+`, `.`, `_` and `-`; `yubikey`, t
 A recipient of a plugin no table names is refused with `safix::recipient_kind_undeclared`.
 
 ```toml
+[project]
+name = "web"
+revision = "1.0"
+
 [age_plugins.tpm]
 interactive = false
 generate = ["--generate", "--tpm-recipient"]
@@ -118,21 +122,86 @@ A profile other than `default` inherits every declaration of `default`, field by
 A field is taken from the declaration itself, then from the declaration it inherits, then from the profile's `defaults`.
 `--profile` or `SAFIX_PROFILE` selects the profile a run reads names in; with one selected, `list` and `check` report that profile alone.
 
-#### `[keepassxc]`, `[pass]`, `[bitwarden]`, `[onepassword]`
+#### `[<target>]` and `[<target>.mappings.<id>]`
 
-The store targets `safix sync` and `safix audit` converge against, with the fields of `flake.safix.<target>` in snake case: `[keepassxc]` takes `database`, `group`, `key_file` and `yubikey = { slot = …, serial = … }`, `[pass]` takes `store`, `[bitwarden]` takes `server`, and `[onepassword]` takes `account`.
-`[<target>.mappings.<id>]` declares one mapping, with `mode`, `safix = { user = …, name = … }` and the far side under the same key as in nix: `kdbx`, `pass`, `bitwarden` or `onepassword`, each with its address fields and an optional `fields = { username, url, notes, tags }`.
-A field's value is a string or `{ entry = "<name>" }`; see [KeePassXC](declarations.md#keepassxc) and the sections after it.
-A store target added since those four has a table under its word, the one `safix sync` names it by, with the settings of its option in snake case, and a mapping's far side under the same word: `[secret-service.mappings.<id>]` takes `secret-service = { attributes = { … }, label = … }`, as [Secret Service](../guides/secret-service.md) describes.
-The others are `sops-file`, `age-dotenv`, `gopass`, `passage`, `ejson`, `kubernetes`, `macos-keychain` and `setec`, each described in its guide, with an age-encrypted dotenv file declared as `[age-dotenv.files.<name>]` with `path` and `all_recipients_after_write`; and `lastpass`, `protonpass`, `dashlane`, `bws`, `passbolt` and `keeper`, whose far sides are in [their section](declarations.md#lastpass-proton-pass-dashlane-bitwarden-secrets-manager-passbolt-and-keeper); a mode a store cannot serve, such as `backup` into `dashlane`, is refused by both resolvers.
-The secret servers and cloud stores are `openbao`, `hashicorp-vault`, `aws-secrets-manager` and `aws-parameter-store`, described in [their guide](../guides/secret-servers.md); `google-secret-manager`, `azure-key-vault` and `scaleway-secret-manager`, in [theirs](../guides/cloud-secret-stores.md); `doppler` and `infisical`, in [theirs](../guides/doppler-and-infisical.md); and [`fly`](../guides/fly-secrets.md) and [`cloudflare`](../guides/cloudflare-secrets-store.md), into which `backup` is the one mode.
-So `[google-secret-manager]` takes `project`, and a mapping under it `google-secret-manager = { name = … }`.
+One table per store `safix sync` and `safix audit` converge against, holding the target's settings and its mappings.
+The keys are those of `flake.safix.<target>` in snake case, with the same defaults and refusals; [Declaration options](declarations.md#keepassxc) describes each.
+The table is named by the word `safix sync` takes, except 1Password's, which is `[onepassword]` here and `1password` on the command line.
+
+`[<target>.mappings.<id>]` declares one mapping: `mode`, `safix = { user = …, name = … }`, and the far side under the table's own name, or under `kdbx` in `[keepassxc]`.
+The far side holds the address keys below and an optional `fields = { username, url, notes, tags }`, each value a string or `{ entry = "<name>" }`; which fields a target carries is in [Declaration options](declarations.md#the-other-store-targets).
 `name` is the entry name a user holds, which for a declaration in a profile other than `default` carries the profile's suffix.
+
+```toml
+[project]
+name = "web"
+revision = "1.0"
+
+[google-secret-manager]
+project = "example-production"
+
+[google-secret-manager.mappings.db]
+mode = "safix-to-google-secret-manager"
+safix = { user = "alice", name = "db-password" }
+google-secret-manager = { name = "app-db" }
+```
+
+A key in parentheses may be left out.
+A setting marked "once mapped" is needed as soon as the target has a mapping, a mirrored one included.
+
+| Table | Settings | Far side | Sample |
+| --- | --- | --- | --- |
+| `[keepassxc]` | `database`, once mapped; (`group`), (`key_file`), (`yubikey = { slot = …, serial = … }`, whose `serial` may be left out) | `path` | [KeePassXC, pass, Bitwarden and 1Password](../guides/syncing-password-managers.md#in-safixtoml) |
+| `[pass]` | (`store`) | `path` | the same |
+| `[bitwarden]` | (`server`) | `item`, (`folder`) | the same |
+| `[onepassword]` | (`account`) | `vault`, `item` | the same |
+| `[secret-service]` | none | `attributes = { … }`, (`label`) | [Secret Service](../guides/secret-service.md#declare-a-mapping) |
+| `[lastpass]` | none | `name` | [LastPass](../guides/lastpass.md#a-mapping) |
+| `[protonpass]` | none | `vault`, `title` | [Proton Pass](../guides/proton-pass.md#a-mapping) |
+| `[dashlane]` | none | `title` | [Dashlane](../guides/dashlane.md#a-mapping) |
+| `[bws]` | none | `project`, `key` | [Bitwarden Secrets Manager](../guides/bitwarden-secrets-manager.md#a-mapping) |
+| `[passbolt]` | none | `id` | [Passbolt](../guides/passbolt.md#a-mapping) |
+| `[keeper]` | none | `uid` | [Keeper](../guides/keeper.md#a-mapping) |
+| `[sops-file]` | none | `file`, `key`, (`format`) | [SOPS files](../guides/sops-files.md#declare-a-mapping) |
+| `[age-dotenv]` | `[age-dotenv.files.<name>]` with `path` and (`all_recipients_after_write`) | `file`, `key` | [Age-encrypted dotenv files](../guides/age-dotenv.md#declare-the-file-and-a-mapping) |
+| `[gopass]` | none | `path` | [gopass and passage](../guides/gopass-and-passage.md#declare-a-mapping) |
+| `[passage]` | (`store`) | `path` | the same |
+| `[ejson]` | (`keydir`) | `file`, `key` | [EJSON files](../guides/ejson.md#declare-a-mapping) |
+| `[kubernetes]` | `context`, once mapped | `namespace`, `secret`, `key` | [Kubernetes Secrets](../guides/kubernetes.md#declare-a-mapping) |
+| `[macos-keychain]` | (`keychain`) | `service`, `account`, (`label`) | [macOS keychain](../guides/macos-keychain.md#declare-a-mapping) |
+| `[setec]` | `server`, once mapped | `name` | [setec](../guides/setec.md#declare-a-mapping) |
+| `[openbao]` | (`address`), (`namespace`), (`mount`), (`prefix`) | `name`, (`key`) | [OpenBao and HashiCorp Vault](../guides/secret-servers.md#openbao-and-hashicorp-vault) |
+| `[hashicorp-vault]` | (`address`), (`namespace`), (`mount`), (`prefix`) | `name`, (`key`) | the same |
+| `[aws-secrets-manager]` | (`region`), (`profile`), (`endpoint`), (`prefix`) | `name` | [AWS](../guides/secret-servers.md#aws-secrets-manager-and-parameter-store) |
+| `[aws-parameter-store]` | (`region`), (`profile`), (`endpoint`), (`prefix`) | `name` | the same |
+| `[google-secret-manager]` | `project`, once mapped; (`location`), (`account`), (`prefix`) | `name` | [Google Secret Manager](../guides/cloud-secret-stores.md#google-secret-manager) |
+| `[azure-key-vault]` | `vault`, once mapped; (`subscription`), (`prefix`) | `name` | [Azure Key Vault](../guides/cloud-secret-stores.md#azure-key-vault) |
+| `[scaleway-secret-manager]` | `project` and `region`, once mapped; (`profile`), (`prefix`) | `name`, (`path`) | [Scaleway Secret Manager](../guides/cloud-secret-stores.md#scaleway-secret-manager) |
+| `[doppler]` | `project` and `config`, once mapped; (`prefix`) | `name` | [Doppler](../guides/doppler-and-infisical.md#doppler) |
+| `[infisical]` | `project` and `environment`, once mapped; (`address`), (`path`), (`prefix`) | `name` | [Infisical](../guides/doppler-and-infisical.md#infisical) |
+| `[fly]` | none | `app`, `name` | [Fly.io](../guides/fly-secrets.md#declare-a-mapping) |
+| `[cloudflare]` | none | `account`, `store`, `name`, (`scopes`) | [Cloudflare Secrets Store](../guides/cloudflare-secrets-store.md#declare-a-mapping) |
+
+A mode a store cannot serve, such as `backup` into `dashlane` or `two-way` with `fly`, is refused by both resolvers.
+`[bridge]`, the clan target, is declared in nix alone.
 
 #### `[mirrors.<name>]`
 
-One mirror, as in [Mirrors](declarations.md#mirrors): `users` (array of user names), `names` (array of globs, `["*"]` by default), `scopes` (array of `[scopes]` names narrowing the selection, absent for no narrowing) and one table per target, holding `mode` and the far side with `{user}` and `{name}` in its strings.
+One mirror, as in [Mirrors](declarations.md#mirrors): `users` (array of user names), `names` (array of globs, `["*"]` by default), `scopes` (array of `[scopes]` names narrowing the selection, absent for no narrowing) and one table per target.
+Every target above can have one, named as its own table is, holding `mode` and the far side with `{user}` and `{name}` in its strings.
 `group` is not read here, because groups are declared in nix.
+
+```toml
+[project]
+name = "web"
+revision = "1.0"
+
+[mirrors.team]
+users = ["alice", "bob"]
+names = ["api-*"]
+gopass = { mode = "safix-to-gopass", gopass = { path = "team/{user}/{name}" } }
+keepassxc = { mode = "backup", kdbx = { path = "{user}/{name}" } }
+```
 
 A mapping or an expanded mirror that a target's rules refuse is refused with `safix::declaration_invalid` when the file is resolved: an undeclared user or a name the user does not hold, a pull or two-way mapping onto a generated entry, two mappings at one address, an address ending in the suffix its target reserves for a companion, such as `.safix-sync-state`, an id that is a target keyword, a field the target cannot carry, and a field sourced from another entry on a target that carries it in an argument vector.
 A mirror is refused as well when it names an undeclared user or scope, covers nobody, names no target, or expands to an id a hand-written mapping already has.
