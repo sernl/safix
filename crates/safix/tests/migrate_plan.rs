@@ -23,7 +23,7 @@ mod harness;
 
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use harness::{Fixture, Run, mint_identity, recipient_of};
 use serde_json::Value;
@@ -40,7 +40,7 @@ const DUMMY_STORE: (&str, &str) = ("NIX_CONFIG", "store = dummy://");
 /// without its comment, which is how agenix's example writes its keys.
 fn ssh_key(directory: &Path, name: &str) -> (PathBuf, String) {
     let path = directory.join(name);
-    let status = Command::new("ssh-keygen")
+    let status = harness::confined("ssh-keygen")
         .args(["-q", "-t", "ed25519", "-N", "", "-C", name, "-f"])
         .arg(&path)
         .stdin(Stdio::null())
@@ -58,7 +58,7 @@ fn ssh_key(directory: &Path, name: &str) -> (PathBuf, String) {
 
 /// Encrypt `value` with the real `age` to every recipient, armored if asked.
 fn age_encrypt(recipients: &[&str], armor: bool, value: &str, destination: &Path) {
-    let mut command = Command::new("age");
+    let mut command = harness::confined("age");
     command.arg("--encrypt");
     if armor {
         command.arg("--armor");
@@ -84,7 +84,7 @@ fn age_encrypt(recipients: &[&str], armor: bool, value: &str, destination: &Path
 
 /// What `identity` opens `path` to, or `None` when age cannot open it.
 fn age_open(identity: &Path, path: &Path) -> Option<String> {
-    let output = Command::new("age")
+    let output = harness::confined("age")
         .arg("--decrypt")
         .arg("--identity")
         .arg(identity)
@@ -115,7 +115,7 @@ fn stanzas(path: &Path) -> usize {
 fn sops_encrypt(recipients: &[&str], document: &str, destination: &Path) {
     let plain = destination.with_extension("plain.yaml");
     std::fs::write(&plain, document).unwrap();
-    let output = Command::new(harness::real_sops())
+    let output = harness::confined(harness::real_sops())
         .arg("--encrypt")
         .arg("--age")
         .arg(recipients.join(","))
@@ -148,7 +148,7 @@ fn declared(fixture: &Fixture, arguments: &[&str]) -> Run {
 }
 
 fn sha256(path: &Path) -> Vec<u8> {
-    Command::new("sha256sum")
+    harness::confined("sha256sum")
         .arg(path)
         .output()
         .expect("sha256sum cannot run")
@@ -456,7 +456,7 @@ fn a_rules_file_reading_outside_its_repository_is_refused() {
     let outside = fixture.scratch_dir("outside-the-rules").join("keys.nix");
     std::fs::write(&outside, "{ }\n").unwrap();
     // A repository of its own, so the rules may read under it and no further.
-    let status = Command::new("git")
+    let status = harness::confined("git")
         .args(["init", "-q"])
         .arg(&legacy.legacy)
         .status()
@@ -665,7 +665,7 @@ fn an_agenix_host_configuration_names_places_and_grants_its_entries() {
         ["named-owner", "passwordfile-user1"],
         "the two enabled secrets the rules name, and no other"
     );
-    let parsed = Command::new("nix-instantiate")
+    let parsed = harness::confined("nix-instantiate")
         .args(["--store", "dummy://", "--parse"])
         .arg(out.join("declarations.nix"))
         .output()
@@ -1040,7 +1040,7 @@ fn sops_nix_secrets_land_with_the_audience_their_metadata_names() {
             (&bob_identity, true),
             (&nosaxa_identity, false),
         ] {
-            let output = Command::new(harness::real_sops())
+            let output = harness::confined(harness::real_sops())
                 .arg("--decrypt")
                 .arg("--extract")
                 .arg(format!("[\"{key}\"]"))
@@ -1075,7 +1075,7 @@ fn passphrase_identity(fixture: &Fixture, plain: &Path, protected: &Path, passph
         .map(|directory| directory.join("age"))
         .find(|candidate| candidate.is_file())
         .expect("age is on PATH");
-    let mut child = Command::new(harness::safix())
+    let mut child = harness::confined(harness::safix())
         .arg(safix_core::enroll::pty::SESSION_WORD)
         .arg("--")
         .arg(age)
@@ -1345,7 +1345,10 @@ fn a_plugin_source_identity_is_read_through_its_plugin() {
     let legacy = fixture.scratch_dir("legacy-plugin");
     let keys = fixture.scratch_dir("plugin-keys");
     let identity = keys.join("identity.txt");
-    let generated = Command::new(&plugin).arg("--generate").output().unwrap();
+    let generated = harness::confined(&plugin)
+        .arg("--generate")
+        .output()
+        .unwrap();
     assert!(generated.status.success());
     std::fs::write(&identity, &generated.stdout).unwrap();
     let card = String::from_utf8(generated.stdout)
@@ -1362,7 +1365,7 @@ fn a_plugin_source_identity_is_read_through_its_plugin() {
     )
     .unwrap();
     std::fs::write(keys.join("value-in"), "plugin-held-token").unwrap();
-    let encrypted = Command::new("age")
+    let encrypted = harness::confined("age")
         .env("PATH", &path)
         .args(["--encrypt", "--recipient", &card, "--output"])
         .arg(legacy.join("token.age"))
@@ -1427,7 +1430,7 @@ fn a_plugin_source_identity_is_read_through_its_plugin() {
             .unwrap(),
     );
     for opener in [&identity, &software] {
-        let opened = Command::new("age")
+        let opened = harness::confined("age")
             .env("PATH", &path)
             .arg("--decrypt")
             .arg("--identity")

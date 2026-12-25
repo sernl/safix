@@ -14,14 +14,12 @@
 
 mod harness;
 
-use std::process::Command;
-
 use harness::{ALICE_FILE, Fixture};
 use serde_json::json;
 
 #[test]
 fn a_pull_reads_one_value_of_a_real_file() {
-    let Ok(version) = Command::new("ejson").arg("--version").output() else {
+    let Ok(version) = harness::confined("ejson").arg("--version").output() else {
         println!("ejson is not installed; this test asserts nothing about it on this machine");
         return;
     };
@@ -31,7 +29,7 @@ fn a_pull_reads_one_value_of_a_real_file() {
     let keys = fixture.scratch_dir("ejson-keys");
     let keydir = keys.to_string_lossy().into_owned();
     let ejson = |arguments: &[&str]| {
-        let finished = Command::new("ejson")
+        let finished = harness::confined("ejson")
             .args(["--keydir", &keydir])
             .args(arguments)
             .output()

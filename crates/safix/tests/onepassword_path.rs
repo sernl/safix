@@ -1116,7 +1116,7 @@ fn assert_no_oracle(fixture: &Fixture, values: &[&str]) {
 fn sha256_hex(fixture: &Fixture, bytes: &[u8]) -> String {
     let path = fixture.work.join("oracle-input");
     std::fs::write(&path, bytes).expect("could not write the oracle's input");
-    let finished = std::process::Command::new("sha256sum")
+    let finished = harness::confined("sha256sum")
         .arg(&path)
         .output()
         .expect("could not run sha256sum");

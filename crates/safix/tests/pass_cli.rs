@@ -65,7 +65,7 @@
 
 use std::io::Write as _;
 use std::path::PathBuf;
-use std::process::{Command, Output, Stdio};
+use std::process::{Output, Stdio};
 
 /// A memory-backed filesystem when the machine has the conventional one, and
 /// the ordinary temporary directory otherwise.
@@ -86,7 +86,7 @@ fn scratch_root() -> PathBuf {
 /// `checks.safix-pass-cli` supplies both through `runOneWith`.
 fn installed() -> bool {
     ["pass", "gpg"].into_iter().all(|program| {
-        Command::new(program)
+        harness::confined(program)
             .arg("--version")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -122,7 +122,7 @@ impl Scratch {
                 .unwrap();
         }
 
-        let minted = Command::new("gpg")
+        let minted = harness::confined("gpg")
             .args([
                 "--batch",
                 "--passphrase",
@@ -143,7 +143,7 @@ impl Scratch {
             String::from_utf8_lossy(&minted.stderr)
         );
 
-        let initialised = Command::new("pass")
+        let initialised = harness::confined("pass")
             .args(["init", "fixture@example.invalid"])
             .env("GNUPGHOME", scratch.gnupg())
             .env("PASSWORD_STORE_DIR", scratch.store())
@@ -180,7 +180,7 @@ impl Scratch {
                 "the argument vector {word:?} carries a value"
             );
         }
-        let mut child = Command::new("pass")
+        let mut child = harness::confined("pass")
             .args(arguments)
             .env("GNUPGHOME", self.gnupg())
             .env("PASSWORD_STORE_DIR", self.store())
@@ -211,7 +211,7 @@ impl Scratch {
 
 impl Drop for Scratch {
     fn drop(&mut self) {
-        let _ = Command::new("gpgconf")
+        let _ = harness::confined("gpgconf")
             .args(["--kill", "all"])
             .env("GNUPGHOME", self.gnupg())
             .status();

@@ -111,7 +111,7 @@ impl Project {
     }
 
     pub fn git(&self, arguments: &[&str]) -> std::io::Result<()> {
-        let status = Command::new("git")
+        let status = crate::harness::confined("git")
             .args(arguments)
             .current_dir(&self.repository)
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
@@ -152,7 +152,7 @@ impl Project {
         environment: &[(&str, &Path)],
         stdin: Stdio,
     ) -> Completed {
-        let mut command = Command::new(crate::harness::safix());
+        let mut command = crate::harness::confined(crate::harness::safix());
         command
             .args(["completions", "--candidates", "--", "safix"])
             .args(words)
@@ -215,7 +215,7 @@ pub struct Session {
 impl Project {
     /// The completion script for one shell, written beside the repository.
     pub fn script_for(&self, shell: &str) -> PathBuf {
-        let output = Command::new(crate::harness::safix())
+        let output = crate::harness::confined(crate::harness::safix())
             .args(["completions", shell])
             .output()
             .expect("the binary cannot be run");
@@ -267,7 +267,7 @@ impl Project {
 
     /// Run a shell non-interactively and collect what it printed.
     pub fn shell(&self, program: &str, arguments: &[&str]) -> Completed {
-        let mut command = Command::new(program);
+        let mut command = crate::harness::confined(program);
         command.args(arguments).stdin(Stdio::null());
         self.shell_environment(&mut command);
         let output = command.output().expect("the shell cannot be run");
@@ -295,7 +295,7 @@ impl Project {
             },
         )
         .expect("the size cannot be set");
-        let mut command = Command::new("setsid");
+        let mut command = crate::harness::confined("setsid");
         command
             .args(["-w", "-c", program])
             .args(arguments)

@@ -30,7 +30,7 @@ use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::net::{TcpListener, TcpStream};
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use harness::{ALICE_FILE, Fixture};
 use serde_json::{Value, json};
@@ -71,7 +71,7 @@ impl Keyring {
     }
 
     fn gpg(&self, arguments: &[&str], input: &[u8]) -> Vec<u8> {
-        let mut child = Command::new("gpg")
+        let mut child = harness::confined("gpg")
             .arg("--homedir")
             .arg(&self.home)
             .args(["--batch", "--yes", "--pinentry-mode", "loopback"])
@@ -108,7 +108,7 @@ impl Keyring {
 
 impl Drop for Keyring {
     fn drop(&mut self) {
-        let _ = Command::new("gpgconf")
+        let _ = harness::confined("gpgconf")
             .arg("--homedir")
             .arg(&self.home)
             .args(["--kill", "all"])

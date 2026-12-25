@@ -88,7 +88,7 @@ impl Client {
     }
 
     fn command(&self, arguments: &[&str]) -> Command {
-        let mut command = Command::new(&self.program);
+        let mut command = harness::confined(&self.program);
         command
             .args(arguments)
             .env("LPASS_HOME", &self.home)

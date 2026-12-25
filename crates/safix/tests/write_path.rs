@@ -699,7 +699,7 @@ fn raw_age_extras_rewrap_under_their_covering_audience() {
     fixture.govern_extra(extra);
     let ciphertext = fixture.repo.join(extra);
     std::fs::create_dir_all(ciphertext.parent().unwrap()).unwrap();
-    let mut encrypt = std::process::Command::new("age")
+    let mut encrypt = harness::confined("age")
         .args(["--encrypt", "-r", &fixture.alice, "-o"])
         .arg(&ciphertext)
         .stdin(std::process::Stdio::piped())
@@ -720,7 +720,7 @@ fn raw_age_extras_rewrap_under_their_covering_audience() {
         .find(|(name, _)| *name == "SOPS_AGE_KEY_FILE")
         .and_then(|(_, value)| value)
         .unwrap();
-    let opened = std::process::Command::new("age")
+    let opened = harness::confined("age")
         .args(["--decrypt", "-i"])
         .arg(identity)
         .arg(ciphertext)

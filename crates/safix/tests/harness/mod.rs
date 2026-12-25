@@ -695,23 +695,20 @@ impl Fixture {
         let kind = identity_kind();
         let key_file = work.join("age-key.txt");
         run_to_success(
-            Command::new("age-keygen")
-                .arg(kind)
-                .arg("-o")
-                .arg(&key_file),
+            confined("age-keygen").arg(kind).arg("-o").arg(&key_file),
             "minting alice's identity",
         );
-        let alice = capture(Command::new("age-keygen").arg("-y").arg(&key_file));
+        let alice = capture(confined("age-keygen").arg("-y").arg(&key_file));
 
         // Two distinct recipients rather than one key under two anchors, so
         // "the created file took its recipients from the creation rule" is a
         // claim a file encrypted to the writer alone would fail.
         let bob_key = work.join("bob-key.txt");
         run_to_success(
-            Command::new("age-keygen").arg(kind).arg("-o").arg(&bob_key),
+            confined("age-keygen").arg(kind).arg("-o").arg(&bob_key),
             "minting bob's identity",
         );
-        let bob = capture(Command::new("age-keygen").arg("-y").arg(&bob_key));
+        let bob = capture(confined("age-keygen").arg("-y").arg(&bob_key));
         std::fs::remove_file(&bob_key).unwrap();
 
         let fixture = Self {
@@ -847,7 +844,7 @@ impl Fixture {
     pub fn declare_vault(&mut self) -> PathBuf {
         let vault = self.work.join("vault");
         std::fs::create_dir_all(&vault).expect("a temporary directory can be made");
-        let mut init = Command::new("git");
+        let mut init = confined("git");
         init.arg("-C").arg(&vault).args(["init", "-q"]);
         run_to_success(&mut init, "initializing the vault repository");
         self.vault = Some(vault.clone());
@@ -1266,7 +1263,7 @@ impl Fixture {
             nth += 1;
         };
         run_to_success(
-            Command::new("ssh-keygen")
+            confined("ssh-keygen")
                 .args(["-q", "-t", "ed25519", "-N", "", "-C"])
                 .arg(format!("fixture-{nth}"))
                 .arg("-f")
@@ -2810,7 +2807,7 @@ impl Fixture {
 
         let mut command = match (session, detached()) {
             (Session::Leading, _) => {
-                let mut command = Command::new(session_of_its_own());
+                let mut command = confined(session_of_its_own());
                 command.arg(safix());
                 command
             }
@@ -2820,11 +2817,11 @@ impl Fixture {
                 command
             }
             (Session::Detached, Some(setsid)) => {
-                let mut command = Command::new(setsid);
+                let mut command = confined(setsid);
                 command.arg("-w").arg(safix());
                 command
             }
-            _ => Command::new(safix()),
+            _ => confined(safix()),
         };
         command.args(acknowledged(arguments));
         self.environment(&mut command, Reporter::Plain);
@@ -3023,11 +3020,11 @@ impl Fixture {
         let mut command = if let Some(setsid) = detached() {
             // Spawned as no group's leader, so `setsid` makes the session in
             // place and execs the runtime as the process spawned here.
-            let mut command = Command::new(setsid);
+            let mut command = confined(setsid);
             command.arg(safix());
             command
         } else {
-            let mut command = Command::new(safix());
+            let mut command = confined(safix());
             command.process_group(0);
             command
         };
@@ -3147,11 +3144,11 @@ impl Fixture {
         let terminal = Pty::open();
         let mut command = match detached() {
             Some(setsid) => {
-                let mut command = Command::new(setsid);
+                let mut command = confined(setsid);
                 command.arg("-w").arg(safix());
                 command
             }
-            None => Command::new(safix()),
+            None => confined(safix()),
         };
         command.args(acknowledged(arguments));
         self.environment(&mut command, Reporter::Plain);
@@ -3435,7 +3432,7 @@ impl Fixture {
     /// The command's own environment, ready for a caller that needs to spawn it
     /// itself.
     pub fn command(&self, arguments: &[&str]) -> Command {
-        let mut command = Command::new(safix());
+        let mut command = confined(safix());
         command.args(acknowledged(arguments));
         self.environment(&mut command, Reporter::Plain);
         command
@@ -3459,11 +3456,11 @@ impl Fixture {
         refuse_a_real_tool(self, arguments, extra);
         let mut command = match (stdin, detached()) {
             (Some(_), Some(setsid)) => {
-                let mut command = Command::new(setsid);
+                let mut command = confined(setsid);
                 command.arg("-w").arg(program);
                 command
             }
-            _ => Command::new(program),
+            _ => confined(program),
         };
         // `run_program` sends this at `strace` and at the shim as well as at
         // safix, and neither of those knows the acknowledgement.
@@ -3577,13 +3574,6 @@ impl Fixture {
             // The access-log tests set what they exercise through `run_env`.
             .env_remove("XDG_CONFIG_HOME")
             .env_remove("XDG_STATE_HOME")
-            // Each names a store of the operator's own, which a run may only
-            // reach through a fixture that sets it again.
-            .env_remove("XDG_DATA_HOME")
-            .env_remove("PASSWORD_STORE_DIR")
-            .env_remove("GOPASS_HOMEDIR")
-            .env_remove("PASSAGE_DIR")
-            .env_remove("PASSAGE_IDENTITIES_FILE")
             .env_remove(safix_core::access::REASON_VARIABLE);
         for variable in safix_core::access::VARIABLES {
             command.env_remove(variable);
@@ -3609,7 +3599,7 @@ impl Fixture {
 
     /// One git question, answered in the named repository.
     fn git_at(&self, root: &Path, arguments: &[&str]) -> String {
-        let mut command = Command::new("git");
+        let mut command = confined("git");
         command.arg("-C").arg(root).args(arguments);
         command.env("HOME", &self.work);
         let output = command.output().expect("could not run git");
@@ -3688,7 +3678,7 @@ impl Fixture {
 
     /// One key's value, decrypted with the identity minted for this fixture.
     pub fn value(&self, relative: &str, key: &str) -> String {
-        let mut command = Command::new("sops");
+        let mut command = confined("sops");
         command
             .arg("decrypt")
             .arg("--extract")
@@ -3702,7 +3692,7 @@ impl Fixture {
     /// One key's value to the byte, where [`Fixture::value`] trims a closing
     /// line break off what `sops` printed.
     pub fn exact_value(&self, relative: &str, key: &str) -> String {
-        let mut command = Command::new("sops");
+        let mut command = confined("sops");
         command
             .args(["decrypt", "--output-type", "json", relative])
             .current_dir(&self.repo)
@@ -3714,7 +3704,7 @@ impl Fixture {
     /// One key's value, decrypted from the vault repository with the
     /// identity minted for this fixture.
     pub fn vault_value(&self, relative: &str, key: &str) -> String {
-        let mut command = Command::new("sops");
+        let mut command = confined("sops");
         command
             .arg("decrypt")
             .arg("--extract")
@@ -3804,7 +3794,7 @@ impl Fixture {
         if let Some(parent) = self.repo.join(relative).parent() {
             std::fs::create_dir_all(parent).unwrap();
         }
-        let mut command = Command::new("sops");
+        let mut command = confined("sops");
         command
             .arg("encrypt")
             .arg("--filename-override")
@@ -3834,7 +3824,7 @@ impl Fixture {
         if let Some(parent) = self.repo.join(relative).parent() {
             std::fs::create_dir_all(parent).unwrap();
         }
-        let mut command = Command::new("sops");
+        let mut command = confined("sops");
         command
             .arg("--config")
             .arg("/dev/null")
@@ -3863,7 +3853,7 @@ impl Fixture {
         if let Some(parent) = vault.join(relative).parent() {
             std::fs::create_dir_all(parent).unwrap();
         }
-        let mut command = Command::new("sops");
+        let mut command = confined("sops");
         command
             .arg("--config")
             .arg("/dev/null")
@@ -3945,7 +3935,7 @@ impl Fixture {
     /// Re-wrap a file to the creation rule that covers it, which is what
     /// `safix fix` runs.
     pub fn updatekeys(&self, relative: &str) {
-        let mut command = Command::new("sops");
+        let mut command = confined("sops");
         command
             .arg("updatekeys")
             .arg("-y")
@@ -3988,10 +3978,10 @@ impl Fixture {
     fn recipient_minted_with(&self, kind: &str) -> String {
         let path = self.work.join("stranger-key.txt");
         run_to_success(
-            Command::new("age-keygen").arg(kind).arg("-o").arg(&path),
+            confined("age-keygen").arg(kind).arg("-o").arg(&path),
             "minting a stranger's identity",
         );
-        let recipient = capture(Command::new("age-keygen").arg("-y").arg(&path));
+        let recipient = capture(confined("age-keygen").arg("-y").arg(&path));
         std::fs::remove_file(&path).unwrap();
         recipient
     }
@@ -4007,13 +3997,13 @@ impl Fixture {
             .scratch_dir("kept-identities")
             .join(format!("{name}-key.txt"));
         run_to_success(
-            Command::new("age-keygen")
+            confined("age-keygen")
                 .arg(identity_kind())
                 .arg("-o")
                 .arg(&path),
             "minting a kept identity",
         );
-        let recipient = capture(Command::new("age-keygen").arg("-y").arg(&path));
+        let recipient = capture(confined("age-keygen").arg("-y").arg(&path));
         (recipient, path)
     }
 }
@@ -4815,7 +4805,7 @@ fn write_lines(path: &Path, lines: &[String]) {
 /// rather than about whichever key happened to be reachable.
 pub fn mint_identity(path: &Path) {
     run_to_success(
-        Command::new("age-keygen")
+        confined("age-keygen")
             .arg(identity_kind())
             .arg("-o")
             .arg(path),
@@ -4836,7 +4826,7 @@ pub fn identity_kind() -> &'static str {
 
 /// The recipient of an identity file.
 pub fn recipient_of(path: &Path) -> String {
-    capture(Command::new("age-keygen").arg("-y").arg(path))
+    capture(confined("age-keygen").arg("-y").arg(path))
 }
 
 /// A mode-700 scratch directory on tmpfs, unique to one fixture.
@@ -4897,6 +4887,77 @@ fn staging_root() -> PathBuf {
     }
     let temporary = std::env::temp_dir();
     std::fs::canonicalize(&temporary).unwrap_or(temporary)
+}
+
+/// Whether a variable names the operator's own directories, stores, agents or
+/// accounts, which no program a test starts may inherit.
+///
+/// A prefix covers a whole tool, so a variable its next release adds is kept
+/// out as well.
+fn is_the_operators(variable: &str) -> bool {
+    const NAMES: [&str; 7] = [
+        "HOME",
+        "GNUPGHOME",
+        "GPG_AGENT_INFO",
+        "SSH_AUTH_SOCK",
+        "SSH_AGENT_PID",
+        "DBUS_SESSION_BUS_ADDRESS",
+        "KUBECONFIG",
+    ];
+    const PREFIXES: [&str; 32] = [
+        "XDG_",
+        "PASSWORD_STORE_",
+        "GOPASS_",
+        "PASSAGE_",
+        "SOPS_",
+        "AGE_",
+        "EJSON_",
+        "AWS_",
+        "AZURE_",
+        "ARM_",
+        "GOOGLE_",
+        "GCLOUD_",
+        "CLOUDSDK_",
+        "SCW_",
+        "VAULT_",
+        "BAO_",
+        "SETEC_",
+        "OP_",
+        "BW_",
+        "BWS_",
+        "LPASS_",
+        "PROTON_PASS_",
+        "DASHLANE_",
+        "DCLI_",
+        "PASSBOLT_",
+        "KEEPER_",
+        "FLY_",
+        "CLOUDFLARE_",
+        "CF_",
+        "DOPPLER_",
+        "INFISICAL_",
+        "GITHUB_TOKEN",
+    ];
+    NAMES.contains(&variable) || PREFIXES.iter().any(|prefix| variable.starts_with(prefix))
+}
+
+/// A command for `program` that inherits none of the operator's own places.
+///
+/// Every program a test starts is built here, safix and the real tools alike:
+/// a tool that takes its store from a variable the test did not think of would
+/// otherwise open the store of whoever is running the suite. `HOME` is a path
+/// under the suite's private root that nothing makes; a test whose tool needs
+/// a home, a store or an agent sets its own afterwards.
+pub fn confined(program: impl AsRef<std::ffi::OsStr>) -> Command {
+    static HOME: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    let mut command = Command::new(program);
+    for (variable, _) in std::env::vars_os() {
+        if variable.to_str().is_some_and(is_the_operators) {
+            command.env_remove(&variable);
+        }
+    }
+    command.env("HOME", HOME.get_or_init(|| staging_root().join("no-home")));
+    command
 }
 
 /// Whether `path` is, or could be made, a real directory owned by this user
@@ -5211,7 +5272,7 @@ fn session_of_its_own() -> String {
 /// runtime puts in front of every card tool, so the suite runs one leader on
 /// every platform rather than a different one per platform.
 fn claiming_the_terminal() -> Command {
-    let mut command = Command::new(safix());
+    let mut command = confined(safix());
     command.arg(safix_core::enroll::pty::SESSION_WORD).arg("--");
     command
 }
@@ -5439,7 +5500,7 @@ pub fn descendants_named(pid: u32, name: &str) -> Vec<u32> {
 /// list; anything else but 0 is a failure to read the table.
 #[cfg(not(target_os = "linux"))]
 fn pgrep(arguments: &[&str]) -> Vec<String> {
-    let listed = Command::new("/usr/bin/pgrep")
+    let listed = confined("/usr/bin/pgrep")
         .args(arguments)
         .stdin(Stdio::null())
         .output()

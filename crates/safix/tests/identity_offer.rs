@@ -20,7 +20,7 @@ mod harness;
 
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use harness::{ALICE_FILE, Fixture, Pick, SHARED_FILE};
 
@@ -245,7 +245,7 @@ const RAW_VALUE: &[u8] = b"CANARY-raw-age-value";
 
 /// What `age` writes for [`RAW_VALUE`] to these recipients.
 fn encrypted(recipients: &[&str]) -> Vec<u8> {
-    let mut age = Command::new("age");
+    let mut age = harness::confined("age");
     age.arg("--encrypt");
     for recipient in recipients {
         age.args(["-r", recipient]);
@@ -278,7 +278,7 @@ fn ssh_key_at(path: &Path) -> String {
         std::fs::Permissions::from_mode(0o700),
     )
     .unwrap();
-    let minted = Command::new("ssh-keygen")
+    let minted = harness::confined("ssh-keygen")
         .args(["-q", "-t", "ed25519", "-N", "", "-C", "fixture", "-f"])
         .arg(path)
         .status()
@@ -367,7 +367,7 @@ const PASSPHRASE: &str = "fixture identity passphrase";
 /// as `age -p` writes one, and remove the plain copy.
 fn encrypt_identity_file(fixture: &Fixture) {
     let encrypted = fixture.scratch("age-key.txt.age");
-    let status = Command::new("age")
+    let status = harness::confined("age")
         .args(["--encrypt", "-j", "batchpass", "-o"])
         .arg(&encrypted)
         .arg(key_file(fixture))
@@ -538,7 +538,7 @@ fn fix_refuses_a_raw_age_audience_mixing_hybrid_and_classic_before_writing() {
     fixture.seed_holder_of_nothing("alice");
     let file = fixture.place_raw_age("alice", "deploy-key");
     let hybrid_key = fixture.scratch("hybrid-key.txt");
-    let minted = Command::new("age-keygen")
+    let minted = harness::confined("age-keygen")
         .arg("-pq=true")
         .arg("-o")
         .arg(&hybrid_key)
@@ -546,7 +546,7 @@ fn fix_refuses_a_raw_age_audience_mixing_hybrid_and_classic_before_writing() {
         .unwrap();
     assert!(minted.success(), "could not mint a hybrid identity");
     let hybrid = String::from_utf8(
-        Command::new("age-keygen")
+        harness::confined("age-keygen")
             .arg("-y")
             .arg(&hybrid_key)
             .output()

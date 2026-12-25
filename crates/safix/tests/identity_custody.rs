@@ -20,7 +20,7 @@ impl Keyring {
     }
 
     fn gpg(&self, arguments: &[&str], input: &[u8]) -> Vec<u8> {
-        let mut child = Command::new("gpg")
+        let mut child = harness::confined("gpg")
             .args(["--no-options", "--homedir"])
             .arg(&self.0)
             .args(["--batch", "--pinentry-mode", "loopback", "--passphrase", ""])
@@ -96,7 +96,7 @@ impl Keyring {
 
 impl Drop for Keyring {
     fn drop(&mut self) {
-        let _ = Command::new("gpgconf")
+        let _ = harness::confined("gpgconf")
             .arg("--homedir")
             .arg(&self.0)
             .args(["--kill", "gpg-agent"])
@@ -211,10 +211,10 @@ fn age_identities(fixture: &Fixture, name: &str, hybrid: &[bool]) -> (PathBuf, V
         let one = directory.join(format!("minted-{index}.txt"));
         // age 1.4 mints a hybrid key unless told otherwise, where 1.3 minted a
         // classic one, so the kind is always named.
-        let mut command = Command::new("age-keygen");
+        let mut command = harness::confined("age-keygen");
         command.arg(format!("-pq={pq}"));
         assert!(command.arg("-o").arg(&one).status().unwrap().success());
-        let derived = Command::new("age-keygen")
+        let derived = harness::confined("age-keygen")
             .arg("-y")
             .arg(&one)
             .output()
@@ -229,7 +229,7 @@ fn age_identities(fixture: &Fixture, name: &str, hybrid: &[bool]) -> (PathBuf, V
 }
 
 fn sops(arguments: &[&str], key_file: &Path) -> Output {
-    Command::new(harness::real_sops())
+    harness::confined(harness::real_sops())
         .args(arguments)
         .env("SOPS_AGE_KEY_FILE", key_file)
         .output()

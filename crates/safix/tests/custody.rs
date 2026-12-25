@@ -23,8 +23,6 @@
 
 mod harness;
 
-use std::process::Command;
-
 use harness::Fixture;
 
 /// The scaffold, the policy regenerated from a tree that includes it, and the
@@ -49,7 +47,7 @@ fn adduser_commits_the_scaffold_and_the_policy_that_saw_it() {
         "the recipient handed in is not the one recorded"
     );
     assert!(
-        Command::new("nix-instantiate")
+        harness::confined("nix-instantiate")
             .arg("--parse")
             .arg(fixture.repo.join("safix/users/carol.nix"))
             .output()
@@ -208,14 +206,14 @@ fn adduser_declares_a_hybrid_recipient_minted_by_the_pinned_age_keygen() {
     let fixture = Fixture::new();
     fixture.seed_declarations();
     let key = fixture.work.join("hybrid-key.txt");
-    let minted = Command::new("age-keygen")
+    let minted = harness::confined("age-keygen")
         .arg("-pq")
         .arg("-o")
         .arg(&key)
         .output()
         .expect("could not run age-keygen");
     assert!(minted.status.success(), "age-keygen -pq failed");
-    let derived = Command::new("age-keygen")
+    let derived = harness::confined("age-keygen")
         .arg("-y")
         .arg(&key)
         .output()

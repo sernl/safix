@@ -328,7 +328,7 @@ fn children_of(pid: u32) -> Vec<u32> {
 }
 
 fn signal(pid: u32, name: &str) {
-    let sent = std::process::Command::new("sh")
+    let sent = harness::confined("sh")
         .arg("-c")
         .arg(format!("kill -{name} {pid}"))
         .status()
@@ -607,7 +607,7 @@ fn an_interrupt_without_a_terminal_is_forwarded() {
     let fixture = canaried();
     let counted = fixture.scratch("interrupts");
     let script = counting("INT", &counted);
-    let mut command = std::process::Command::new("setsid");
+    let mut command = harness::confined("setsid");
     command.arg("-w");
     let inner = fixture.command(&["run", "--only", "api_token", "--", "sh", "-c", &script]);
     command.arg(inner.get_program()).args(inner.get_args());
@@ -662,7 +662,7 @@ fn at_a_terminal(
     arguments.extend_from_slice(words);
     arguments.extend_from_slice(&["--", "sh", "-c", script]);
     let inner = fixture.command(&arguments);
-    let mut command = std::process::Command::new("setsid");
+    let mut command = harness::confined("setsid");
     command
         .args(["-w", "-c"])
         .arg(inner.get_program())

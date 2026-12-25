@@ -19,7 +19,6 @@
 mod harness;
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use harness::{ALICE_FILE, Fixture, real_sops, shim};
 use serde_json::json;
@@ -55,7 +54,7 @@ impl Foreign {
             "stores:\n  yaml:\n    indent: 2\n",
         )
         .unwrap();
-        let encrypted = Command::new("sops")
+        let encrypted = harness::confined("sops")
             .arg("encrypt")
             .arg("--age")
             .arg(format!("{},{recipient}", fixture.alice))
@@ -79,7 +78,7 @@ impl Foreign {
 
     /// The plaintext, as the owner's identity alone decrypts it.
     fn plain(&self) -> String {
-        let decrypted = Command::new("sops")
+        let decrypted = harness::confined("sops")
             .arg("decrypt")
             .arg(&self.path)
             .current_dir(self.path.parent().unwrap())
@@ -96,7 +95,7 @@ impl Foreign {
 
     /// The owner changes one value with their own sops.
     fn owner_sets(&self, index: &str, value: &str) {
-        let set = Command::new("sops")
+        let set = harness::confined("sops")
             .arg("set")
             .arg(&self.path)
             .arg(index)
@@ -448,7 +447,7 @@ fn an_unusable_file_is_refused_naming_what_the_operator_does() {
     assert_eq!(foreign.text(), before);
 
     let (stranger, _) = fixture.new_identity("stranger");
-    let alone = Command::new("sops")
+    let alone = harness::confined("sops")
         .args(["--config", "/dev/null", "encrypt", "--age", &stranger])
         .args([
             "--input-type",

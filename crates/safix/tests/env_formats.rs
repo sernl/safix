@@ -96,7 +96,7 @@ fn shell_output_evaluates_to_the_values() {
         b"printf '%s|%s' \"$API_TOKEN\" \"$DB_PASSWORD\"",
     ]
     .concat();
-    let evaluated = std::process::Command::new("sh")
+    let evaluated = harness::confined("sh")
         .arg("-c")
         .arg(String::from_utf8(script).unwrap())
         .output()
@@ -218,10 +218,7 @@ fn a_terminal_is_refused() {
 fn gha_masks_every_line_before_appending() {
     let fixture = two("first-canary", "two\nlines");
     let runner = fixture.scratch("github-env-fifo");
-    let made = std::process::Command::new("mkfifo")
-        .arg(&runner)
-        .status()
-        .unwrap();
+    let made = harness::confined("mkfifo").arg(&runner).status().unwrap();
     assert!(made.success(), "mkfifo failed");
     let mut safix = fixture
         .command(&["env", "--all", "--format", "gha"])

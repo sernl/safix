@@ -20,7 +20,7 @@
 
 mod harness;
 
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use harness::Fixture;
 
@@ -46,7 +46,7 @@ fn roster() -> (Fixture, String) {
 
 /// The bytes `age` writes for this value to these recipients.
 fn encrypted(recipients: &[&str], armor: bool) -> Vec<u8> {
-    let mut age = Command::new("age");
+    let mut age = harness::confined("age");
     age.arg("--encrypt");
     if armor {
         age.arg("--armor");
@@ -86,7 +86,7 @@ fn opened(fixture: &Fixture, file: &str) -> Vec<u8> {
         .find(|(name, _)| *name == "SOPS_AGE_KEY_FILE")
         .and_then(|(_, value)| value)
         .unwrap();
-    let output = Command::new("age")
+    let output = harness::confined("age")
         .args(["--decrypt", "-i"])
         .arg(identity)
         .arg(fixture.repo.join(file))

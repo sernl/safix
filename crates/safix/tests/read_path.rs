@@ -234,7 +234,7 @@ fn an_identity_present_and_readable_and_not_a_recipient_does_not_decrypt() {
     fixture.make_sops_file(ALICE_FILE, &["api-token"]);
 
     let stranger = fixture.scratch("stranger-identity.txt");
-    let minted = std::process::Command::new("age-keygen")
+    let minted = harness::confined("age-keygen")
         .arg("-pq=false")
         .arg("-o")
         .arg(&stranger)
@@ -244,7 +244,7 @@ fn an_identity_present_and_readable_and_not_a_recipient_does_not_decrypt() {
         minted.status.success(),
         "could not mint a stranger identity"
     );
-    let recipient = std::process::Command::new("age-keygen")
+    let recipient = harness::confined("age-keygen")
         .arg("-y")
         .arg(&stranger)
         .output()
@@ -267,7 +267,7 @@ fn an_identity_present_and_readable_and_not_a_recipient_does_not_decrypt() {
         &[recipient],
         "theirs: \"fixture-value-for-theirs\"\n",
     );
-    let opened = std::process::Command::new("sops")
+    let opened = harness::confined("sops")
         .arg("decrypt")
         .arg(theirs)
         .current_dir(&fixture.repo)

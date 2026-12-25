@@ -36,7 +36,7 @@ mod harness;
 
 use std::io::{BufRead as _, BufReader, Write as _};
 use std::path::PathBuf;
-use std::process::{Child, Command, Output, Stdio};
+use std::process::{Child, Output, Stdio};
 
 use harness::{ALICE_FILE, Fixture};
 use serde_json::json;
@@ -56,7 +56,7 @@ fn installed() -> bool {
     ]
     .into_iter()
     .all(|program| {
-        Command::new(program)
+        harness::confined(program)
             .arg("--version")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -146,7 +146,7 @@ impl Keyring {
             ),
         )
         .unwrap();
-        let mut bus = Command::new("dbus-daemon")
+        let mut bus = harness::confined("dbus-daemon")
             .arg(format!("--config-file={}", config.display()))
             .args(["--nofork", "--print-address=1"])
             .env("HOME", &root)
@@ -182,7 +182,7 @@ impl Keyring {
 
     /// `secret-tool` itself, with a value only ever on standard input.
     fn tool(&self, arguments: &[&str], value: Option<&[u8]>) -> Output {
-        let mut child = Command::new("secret-tool")
+        let mut child = harness::confined("secret-tool")
             .args(arguments)
             .env("DBUS_SESSION_BUS_ADDRESS", self.address())
             .stdin(Stdio::piped())
@@ -230,7 +230,7 @@ impl Keyring {
     }
 
     fn lock(&self) {
-        let locked = Command::new("dbus-send")
+        let locked = harness::confined("dbus-send")
             .args([
                 "--session",
                 "--print-reply",

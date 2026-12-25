@@ -34,7 +34,6 @@ mod harness;
 
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use harness::{ALICE_FILE, Fixture};
 use serde_json::json;
@@ -74,7 +73,7 @@ fn on_path(name: &str) -> PathBuf {
 
 /// The `major.minor` of the age on `PATH`.
 fn age_version() -> (u64, u64) {
-    let output = Command::new("age").arg("--version").output().unwrap();
+    let output = harness::confined("age").arg("--version").output().unwrap();
     let text = String::from_utf8_lossy(&output.stdout);
     let mut parts = text.trim().trim_start_matches('v').split('.');
     let major = parts.next().unwrap().parse().unwrap();
@@ -109,7 +108,7 @@ fn grant_alice(fixture: &Fixture, entry: &str) {
 /// Decrypt alice's file with one identity file and nothing else, as the proof
 /// does, and say whether it opened.
 fn opens_with(fixture: &Fixture, identity: &Path, extra: &[(&str, &str)]) -> bool {
-    let mut command = Command::new("sops");
+    let mut command = harness::confined("sops");
     command
         .args(["-d"])
         .arg(fixture.repo.join(ALICE_FILE))
@@ -149,7 +148,7 @@ mod tpm {
 
     /// What `age-plugin-tpm --generate` prints against the simulator.
     fn generated(arguments: &[&str]) -> String {
-        let output = Command::new("age-plugin-tpm")
+        let output = harness::confined("age-plugin-tpm")
             .args(arguments)
             .env(SIMULATOR.0, SIMULATOR.1)
             .output()
@@ -303,7 +302,7 @@ fn declare_fido2(fixture: &Fixture) {
 
 /// What the stub prints for `-g`, with or without an identity line.
 fn fido2_generated(path: &str, identity: bool) -> String {
-    let mut command = Command::new("age-plugin-fido2-hmac");
+    let mut command = harness::confined("age-plugin-fido2-hmac");
     command.arg("-g").env("PATH", path);
     if !identity {
         command.env("SAFIX_PLUGIN_STUB_NO_IDENTITY", "1");
@@ -462,7 +461,7 @@ fn a_raw_age_file_is_written_to_a_tagged_recipient_only_by_an_age_that_does_not_
     let header = String::from_utf8_lossy(&written);
     assert!(header.contains("-> p256tagv2"), "{header}");
     assert!(!header.contains("-> p256tag "), "{header}");
-    let opened = Command::new("age")
+    let opened = harness::confined("age")
         .args(["-d", "-j", "tagtest"])
         .arg(fixture.repo.join(&file))
         .output()
@@ -522,7 +521,7 @@ fn a_sops_file_is_rewrapped_to_a_tagged_recipient_only_by_a_sops_that_parses_it(
 /// A real RSA key pair of `bits`, and its public line.
 fn rsa_key(fixture: &Fixture, name: &str, bits: u32) -> (PathBuf, String) {
     let private = fixture.work.join(name);
-    let made = Command::new("ssh-keygen")
+    let made = harness::confined("ssh-keygen")
         .args([
             "-q",
             "-t",

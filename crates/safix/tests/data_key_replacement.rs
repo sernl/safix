@@ -31,7 +31,6 @@
 mod harness;
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use harness::{Fixture, SHARED_FILE};
 use serde_json::json;
@@ -155,7 +154,7 @@ fn forge_and_read(
     let forged = fixture.scratch_dir("attack").join("forged.yaml");
     std::fs::write(&forged, format!("{values}{metadata}\n")).unwrap();
 
-    let output = Command::new("sops")
+    let output = harness::confined("sops")
         .env_clear()
         .env("PATH", std::env::var_os("PATH").unwrap())
         .env("HOME", fixture.scratch_dir("attack"))
@@ -203,7 +202,7 @@ fn fix_replaces_the_data_key_when_a_recipient_leaves() {
 
     // A write that does not go through safix keeps the data key it finds,
     // which is the one fix minted.
-    let written = Command::new("sops")
+    let written = harness::confined("sops")
         .current_dir(&fixture.repo)
         .env("SOPS_AGE_KEY_FILE", fixture.work.join("age-key.txt"))
         .args([

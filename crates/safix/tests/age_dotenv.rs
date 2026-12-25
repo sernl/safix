@@ -18,7 +18,7 @@ mod harness;
 
 use std::io::Write as _;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use harness::{ALICE_FILE, Fixture};
 use serde_json::json;
@@ -58,7 +58,7 @@ impl Shared {
 
     /// The text, as one identity alone decrypts it.
     fn read_as(&self, identity: &std::path::Path) -> String {
-        let decrypted = Command::new("age")
+        let decrypted = harness::confined("age")
             .arg("--decrypt")
             .arg("-i")
             .arg(identity)
@@ -76,7 +76,7 @@ impl Shared {
 }
 
 fn encrypt(path: &std::path::Path, text: &str, recipients: &[&str], armored: bool) {
-    let mut command = Command::new("age");
+    let mut command = harness::confined("age");
     command.arg("--encrypt");
     if armored {
         command.arg("--armor");
@@ -204,7 +204,7 @@ fn the_value_is_in_no_argument_vector_or_environment() {
     holds(&fixture, "watched-token");
     let recorder = fixture.scratch("age-recorder");
     let record = fixture.scratch("age-record");
-    let real = Command::new("sh")
+    let real = harness::confined("sh")
         .args(["-c", "command -v age"])
         .output()
         .unwrap();
@@ -305,7 +305,10 @@ fn without_a_recipient_list_only_a_pull_runs() {
 /// age file cannot hold, is refused with the file as it was.
 #[test]
 fn a_list_that_locks_safix_out_or_cannot_be_one_file_is_refused() {
-    let hybrid = Command::new("age-keygen").arg("-pq=true").output().unwrap();
+    let hybrid = harness::confined("age-keygen")
+        .arg("-pq=true")
+        .output()
+        .unwrap();
     assert!(hybrid.status.success());
     let hybrid = String::from_utf8(hybrid.stdout)
         .unwrap()

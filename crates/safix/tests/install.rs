@@ -243,7 +243,7 @@ fn stored_binary_and_intentional_empty_values_install_exactly() {
 fn native_rsa_identity_installs_without_leaking_failed_conversion_input() {
     let store = Store::new("native-rsa");
     let private = store.fixture.tmpdir().join("native-rsa");
-    let generated = std::process::Command::new("ssh-keygen")
+    let generated = harness::confined("ssh-keygen")
         .args(["-q", "-t", "rsa", "-b", "2048", "-N", "", "-f"])
         .arg(&private)
         .output()
@@ -251,7 +251,7 @@ fn native_rsa_identity_installs_without_leaking_failed_conversion_input() {
     assert!(generated.status.success());
     let public = std::fs::read_to_string(private.with_extension("pub")).unwrap();
     let ciphertext = store.fixture.tmpdir().join("native-rsa.age");
-    let mut encrypt = std::process::Command::new("age")
+    let mut encrypt = harness::confined("age")
         .arg("-r")
         .arg(public.trim())
         .arg("-o")
@@ -1119,13 +1119,13 @@ fn a_path_changes_between_link_and_copy_in_either_direction() {
 fn an_ssh_key_printed_by_a_command_decrypts_without_reaching_a_file_or_the_output() {
     let store = Store::new("key-command");
     let private = store.fixture.tmpdir().join("key-command-host");
-    let generated = std::process::Command::new("ssh-keygen")
+    let generated = harness::confined("ssh-keygen")
         .args(["-q", "-t", "ed25519", "-N", "", "-f"])
         .arg(&private)
         .output()
         .unwrap();
     assert!(generated.status.success());
-    let converted = std::process::Command::new("ssh-to-age")
+    let converted = harness::confined("ssh-to-age")
         .arg("-i")
         .arg(private.with_extension("pub"))
         .output()

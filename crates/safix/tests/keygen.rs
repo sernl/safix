@@ -21,7 +21,7 @@ mod harness;
 use std::io::Write as _;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use harness::{Fixture, Run};
 
@@ -44,7 +44,7 @@ fn keygen(fixture: &Fixture, file: &Path, arguments: &[&str]) -> Run {
 
 /// What `age-keygen -y` derives from one private line.
 fn recipient_of_line(line: &str) -> String {
-    let mut child = Command::new("age-keygen")
+    let mut child = harness::confined("age-keygen")
         .arg("-y")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

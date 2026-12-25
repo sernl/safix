@@ -114,7 +114,7 @@ mod linux {
     /// on exactly the defect it exists to catch. This is the same independence
     /// `harness::mounted_filesystem` exists for.
     fn backend_runs() -> bool {
-        Command::new("bwrap")
+        harness::confined("bwrap")
             .args([
                 "--unshare-all",
                 "--tmpfs",
@@ -165,7 +165,7 @@ mod linux {
         // The status is not read. What is being asked is whether the write lands,
         // and a fragment that goes on to reach the network fails here too — this
         // process holds no listener for the unconfined run.
-        let _ = Command::new("bash")
+        let _ = harness::confined("bash")
             .arg("-euo")
             .arg("pipefail")
             .arg("-c")

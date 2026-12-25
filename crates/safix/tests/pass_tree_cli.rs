@@ -27,13 +27,13 @@ mod harness;
 
 use std::io::Write as _;
 use std::os::unix::fs::PermissionsExt as _;
-use std::process::{Command, Output, Stdio};
+use std::process::{Output, Stdio};
 
 use harness::{ALICE_FILE, Fixture, borrowed};
 use serde_json::json;
 
 fn installed(tool: &str) -> bool {
-    let present = Command::new(tool)
+    let present = harness::confined(tool)
         .arg("--version")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -129,7 +129,7 @@ impl Store {
     }
 
     fn run(&self, program: &str, arguments: &[&str], body: Option<&str>) -> Output {
-        let mut child = Command::new(program)
+        let mut child = harness::confined(program)
             .args(arguments)
             .env("HOME", &self.fixture.work)
             .envs(self.env.iter().cloned())
@@ -193,7 +193,7 @@ impl Store {
 impl Drop for Store {
     fn drop(&mut self) {
         if self.tool == "gopass" {
-            let _ = Command::new("gpgconf")
+            let _ = harness::confined("gpgconf")
                 .args(["--kill", "all"])
                 .envs(self.env.iter().cloned())
                 .status();

@@ -47,7 +47,7 @@ fn available(programs: &[&str]) -> bool {
                 return true;
             }
             *program == "bash"
-                && !std::process::Command::new("bash")
+                && !harness::confined("bash")
                     .args(["-c", "type -t complete"])
                     .output()
                     .is_ok_and(|output| output.stdout.starts_with(b"builtin"))
@@ -424,7 +424,7 @@ fn an_interrupt_abandons_a_slow_completion() {
         "source '{}'; complete -C 'safix get alice '",
         script.display()
     );
-    let mut command = std::process::Command::new("fish");
+    let mut command = harness::confined("fish");
     command
         .args(["--no-config", "-c", &program])
         .stdin(std::process::Stdio::null())

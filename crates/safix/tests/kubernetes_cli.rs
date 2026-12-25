@@ -24,7 +24,7 @@ mod harness;
 use std::collections::BTreeMap;
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::net::{TcpListener, TcpStream};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 
 use harness::{ALICE_FILE, Fixture};
@@ -162,7 +162,7 @@ fn respond(
 
 #[test]
 fn kubectl_carries_a_value_both_ways_on_its_standard_streams() {
-    let present = Command::new("kubectl")
+    let present = harness::confined("kubectl")
         .args(["version", "--client"])
         .stdin(Stdio::null())
         .stdout(Stdio::null())

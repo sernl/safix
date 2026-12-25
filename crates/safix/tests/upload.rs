@@ -656,7 +656,7 @@ fn the_tarball_carries_the_declared_modes_and_root_ownership() {
 
     let tarball = fixture.transport_spool().join("ssh-stdin.tar.gz");
     assert!(tarball.exists(), "the ssh stub recorded no tarball");
-    let listing = std::process::Command::new("tar")
+    let listing = harness::confined("tar")
         .arg("-tvzf")
         .arg(&tarball)
         .output()

@@ -19,7 +19,7 @@
 mod harness;
 
 use std::io::Write as _;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use harness::{Fixture, Run};
 use serde_json::{Value, json};
@@ -99,7 +99,7 @@ fn played(
     input: &str,
 ) -> Run {
     let inner = fixture.command(words);
-    let mut command = Command::new(program);
+    let mut command = harness::confined(program);
     command.args(inner.get_args());
     for (variable, value) in inner.get_envs() {
         match value {
@@ -487,7 +487,8 @@ fn cargo_itself_gets_a_registry_token_from_safix() {
     )
     .unwrap();
     let inner = fixture.command(&[]);
-    let mut command = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
+    let mut command =
+        harness::confined(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
     for (variable, value) in inner.get_envs() {
         match value {
             Some(value) => command.env(variable, value),

@@ -56,7 +56,7 @@
 
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 /// The password the scratch database is created with.
 const UNLOCK: &str = "scratch-database-password";
@@ -130,7 +130,7 @@ impl Scratch {
             "an invocation named a database this test did not create: {arguments:?}"
         );
 
-        let mut child = Command::new("keepassxc-cli")
+        let mut child = harness::confined("keepassxc-cli")
             .args(&arguments)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -183,7 +183,7 @@ fn scratch_root() -> PathBuf {
 
 /// Whether the store's own command is on this machine.
 fn installed() -> bool {
-    Command::new("keepassxc-cli")
+    harness::confined("keepassxc-cli")
         .arg("--version")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
