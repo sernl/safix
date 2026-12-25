@@ -173,6 +173,10 @@ let
     SAFIX_TEST_BAO_STUB = "${suite}/libexec/safix-bao-stub";
     # The AWS CLI, held to the real one against moto by `checks.safix-aws-cli`.
     SAFIX_TEST_AWS_STUB = "${suite}/libexec/safix-aws-stub";
+    # Fly.io's and Cloudflare's APIs behind a modelled curl.
+    # `secret_store::create_only`'s own tests hold the configuration safix
+    # writes to the real curl; no check reaches either service.
+    SAFIX_TEST_CURL_STUB = "${suite}/libexec/safix-curl-stub";
   };
 
   # One check that runs one test of the compiled suite, with something on `PATH`

@@ -153,6 +153,7 @@ On those four targets the memory of a two-way agreement is a format tag and a SH
 A secret server or cloud secret store keeps the versions a sync supersedes: after a rotation the old value stays readable there to anyone allowed to read old versions, until the operator destroys them.
 On OpenBao and HashiCorp Vault every write carries KV version 2's `-cas` with the version this run read, so a write never lands on a change another writer made in between; the memory of a two-way agreement sits in a companion secret beside the mapped one, under the same access policy.
 AWS Secrets Manager and Parameter Store offer no check-and-set on a change: safix rechecks the version immediately before writing, and a change another writer makes between that recheck and the write is superseded, though still readable as an older version.
+Fly.io and Cloudflare Secrets Store never return a stored value, so safix only creates a secret there that does not exist, by a request the service refuses where the name is taken, and can never confirm afterwards what the service holds; a rotated value does not reach either until you replace it yourself.
 
 ## Shell completion
 

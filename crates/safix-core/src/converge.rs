@@ -322,6 +322,12 @@ fn compare_one(workspace: &Workspace, endpoint: &dyn Endpoint, link: &Link<'_>) 
         Ok(reading) => reading,
         Err(reason) => return Compared::Unjudgeable(reason),
     };
+    if let Some(present) = &reading
+        && present.record.value.is_none()
+        && let Some(reason) = endpoint.withheld(&link.address)
+    {
+        return Compared::Unjudgeable(reason);
+    }
     let ours = match bridge::held_by_safix(workspace, link.id, &link.safix.user, &link.safix.name) {
         Ok(ours) => ours,
         Err(reason) => return Compared::Unjudgeable(reason),

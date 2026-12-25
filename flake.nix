@@ -175,6 +175,8 @@
         ./modules/flake/checks/vault-projection.nix
         ./modules/flake/checks/vault.nix
         ./modules/flake/checks/secret-stores.nix
+        ./modules/flake/checks/fly.nix
+        ./modules/flake/checks/cloudflare.nix
         ./modules/flake/devshell.nix
         ./modules/flake/fuzz.nix
         ./modules/flake/lib.nix

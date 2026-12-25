@@ -37,5 +37,7 @@
     "hashicorp-vault"
     "aws-secrets-manager"
     "aws-parameter-store"
+    "fly"
+    "cloudflare"
   ];
 }

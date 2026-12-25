@@ -167,7 +167,9 @@
         # so there is no way to point them at a stub instead. `coreutils` is
         # named rather than left to the standard environment because its
         # `sha256sum` and `base64` are the references `safix_core::fuzzing`
-        # compares the hand-written digest and codec against.
+        # compares the hand-written digest and codec against. `curl` is the
+        # real one the Fly.io and Cloudflare configuration is held to, over loopback,
+        # which a darwin sandbox does not open.
         safix-rs-test = craneLib.cargoTest (
           withArtifacts
           // {
@@ -175,7 +177,11 @@
             nativeBuildInputs = [
               pkgs.git
               pkgs.coreutils
-            ];
+            ]
+            ++ pkgs.lib.optional pkgs.stdenv.hostPlatform.isLinux pkgs.curl;
+          }
+          // pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+            SAFIX_TEST_REQUIRE_CURL = "1";
           }
         );
 
@@ -250,7 +256,7 @@
                     install -Dm555 "$executable" "$out/libexec/$target"
                   done
 
-              for required in safix safix-nix-stub safix-test-shim safix-clan-stub safix-card-stub safix-pass-stub safix-op-stub safix-projection-dump safix-bao-stub safix-aws-stub; do
+              for required in safix safix-nix-stub safix-test-shim safix-clan-stub safix-card-stub safix-pass-stub safix-op-stub safix-projection-dump safix-bao-stub safix-aws-stub safix-curl-stub; do
                 [ -x "$out/libexec/$required" ] \
                   || { echo "the suite did not build $required" >&2; exit 1; }
               done

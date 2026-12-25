@@ -213,6 +213,25 @@ pub fn aws_stub() -> &'static str {
         .as_str()
 }
 
+/// The `curl` the Fly.io and Cloudflare tests delegate across, answering as
+/// both services.
+///
+/// No check reaches either. See the head of `tests/support/curl-stub.rs`.
+pub fn curl_stub() -> &'static str {
+    static PATH: OnceLock<String> = OnceLock::new();
+    PATH.get_or_init(|| {
+        located(
+            "SAFIX_TEST_CURL_STUB",
+            env!("CARGO_BIN_EXE_safix-curl-stub"),
+        )
+    })
+    .as_str()
+}
+
+/// The token every Fly.io and Cloudflare run in this suite presents. Plainly
+/// not one.
+pub const CURL_FIXTURE_TOKEN: &str = "FlyV1 fm2_safix-fixture-token";
+
 /// The master password every bitwarden run in this suite unlocks with.
 ///
 /// Plainly not a credential, the way [`OP_FIXTURE_TOKEN`] is plainly not one,
@@ -1876,6 +1895,55 @@ impl Fixture {
             .collect()
     }
 
+    /// Where the `curl` stub keeps what each app and store holds, and records
+    /// its invocations.
+    pub fn curl_spool(&self) -> PathBuf {
+        self.work.join("curl-spool")
+    }
+
+    /// The environment a Fly.io or Cloudflare run needs: `curl` pointed at the
+    /// stub, the spool it keeps its secrets in, and a token that is a fixture
+    /// in the variable the target has curl read.
+    pub fn curl_env(&self, token: &str) -> Vec<(String, String)> {
+        vec![
+            ("SAFIX_CURL".to_owned(), curl_stub().to_owned()),
+            (
+                "SAFIX_CURL_STUB_SPOOL".to_owned(),
+                self.curl_spool().to_string_lossy().into_owned(),
+            ),
+            (token.to_owned(), CURL_FIXTURE_TOKEN.to_owned()),
+        ]
+    }
+
+    /// Give an app or a store in the `curl` stub these secrets, by name, as
+    /// another writer would.
+    pub fn curl_seed(&self, holder: &str, secrets: &Value) {
+        let file = self
+            .curl_spool()
+            .join("held")
+            .join(holder.replace('/', "%"));
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        write_json(&file, secrets);
+    }
+
+    /// Every secret an app or a store in the `curl` stub holds, by name.
+    pub fn curl_holds(&self, holder: &str) -> Value {
+        let file = self
+            .curl_spool()
+            .join("held")
+            .join(holder.replace('/', "%"));
+        serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap()
+    }
+
+    /// One of the `curl` stub's records: `argv`, `requests` or `scopes`.
+    pub fn curl_recorded(&self, name: &str) -> Vec<String> {
+        std::fs::read_to_string(self.curl_spool().join(name))
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    }
+
     /// Declare one bitwarden mapping, as `flake.safix.lib.bitwarden` resolves
     /// it.
     ///
@@ -3337,6 +3405,10 @@ impl Fixture {
             .env_remove("GIT_COMMITTER_NAME")
             .env_remove("GIT_COMMITTER_EMAIL")
             .env_remove("EMAIL")
+            // A token the developer exported would reach the `curl` stub and
+            // decide whether a run without one is refused.
+            .env_remove("FLY_API_TOKEN")
+            .env_remove("CLOUDFLARE_API_TOKEN")
             // The access log's own configuration is the fixture's: no config
             // the developer keeps, no reason they exported, and no coding agent
             // the suite happens to run under deciding whether a run is refused.
@@ -5277,6 +5349,13 @@ fn secret_server_stubs() -> Vec<(&'static str, &'static str, &'static str, &'sta
             "SAFIX_AWS",
             aws_stub(),
             "SAFIX_AWS_STUB_SPOOL",
+        ),
+        ("fly", "SAFIX_CURL", curl_stub(), "SAFIX_CURL_STUB_SPOOL"),
+        (
+            "cloudflare",
+            "SAFIX_CURL",
+            curl_stub(),
+            "SAFIX_CURL_STUB_SPOOL",
         ),
     ]
 }

@@ -315,6 +315,9 @@ No message quotes a `default`: a refusal names the file, the table and the key.
 | `safix::secret_store_value_altered` | The value holds bytes the store's channel would change on the way, such as a carriage return | Keep the entry out of the store, or store an encoding of it in safix; nothing was sent |
 | `safix::secret_store_moved` | The secret changed between this run's read and its write | Run sync again; the next run compares against the new version |
 | `safix::secret_store_address_ambiguous` | One declared address names more than one secret | Give the mapping an address that names exactly one |
+| `safix::secret_store_name_exists` | The name exists in a store that never returns a value, such as Fly.io or Cloudflare Secrets Store, so safix can neither compare it nor replace it | Nothing, if the secret is the one you want; otherwise replace it yourself with the command the refusal prints, which overwrites |
+| `safix::secret_store_mode_refused` | The mapping declares a mode its store cannot serve | Declare `backup`, the mode the refusal names |
+| `safix::secret_store_client_too_old` | The store's client predates an option safix needs to keep the token out of argument vectors | Install the version the refusal names, or point safix at one with the variable it names |
 
 ## One entry across stores
 

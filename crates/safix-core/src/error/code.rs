@@ -312,6 +312,9 @@ refusal_codes! {
     SecretStoreAddressAmbiguous => "safix::secret_store_address_ambiguous",
     SecretStoreSealed => "safix::secret_store_sealed",
     SecretStoreValueAltered => "safix::secret_store_value_altered",
+    SecretStoreNameExists => "safix::secret_store_name_exists",
+    SecretStoreModeRefused => "safix::secret_store_mode_refused",
+    SecretStoreClientTooOld => "safix::secret_store_client_too_old",
 }
 
 /// The namespace shared by every refusal code.

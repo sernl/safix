@@ -145,6 +145,7 @@ Each variable below names the executable to run instead of the one `PATH` finds.
 | `SAFIX_OPENBAO` | `bao`, the OpenBao client |
 | `SAFIX_HASHICORP_VAULT` | `vault`, the HashiCorp Vault client |
 | `SAFIX_AWS` | `aws`, the AWS CLI, for Secrets Manager and Parameter Store |
+| `SAFIX_CURL` | `curl`, 8.3.0 or later, for Fly.io app secrets and Cloudflare Secrets Store |
 | `SAFIX_YKMAN` | `ykman` |
 | `SAFIX_SSH` | `ssh` |
 | `SAFIX_SSH_KEYGEN` | `ssh-keygen` |
@@ -195,6 +196,15 @@ Why a value is being revealed, recorded in the access log where `--reason` is no
 In a coding-agent session it does not satisfy the reason requirement, because an exported variable answers for every later run; only `--reason` does.
 The secretspec provider endpoint reads it after the reason secretspec passes in the session.
 See [The access log](../concepts/access-log.md).
+
+#### `FLY_API_TOKEN`
+
+The Fly.io token `safix sync fly` and `safix audit fly` need.
+safix does not read it: `curl` imports it from the environment it inherits; see [How a value travels](../guides/fly-secrets.md#how-a-value-travels).
+
+#### `CLOUDFLARE_API_TOKEN`
+
+The Cloudflare token `safix sync cloudflare` and `safix audit cloudflare` need, read by `curl` and not by safix in the same way.
 
 #### `GITHUB_ENV`
 

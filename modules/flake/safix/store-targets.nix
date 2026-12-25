@@ -13,4 +13,6 @@
   hashicorpVault = (import ./secret-stores.nix { inherit lib; }).hashicorpVault;
   awsSecretsManager = (import ./secret-stores.nix { inherit lib; }).awsSecretsManager;
   awsParameterStore = (import ./secret-stores.nix { inherit lib; }).awsParameterStore;
+  fly = import ./fly.nix { inherit lib; };
+  cloudflare = import ./cloudflare.nix { inherit lib; };
 }

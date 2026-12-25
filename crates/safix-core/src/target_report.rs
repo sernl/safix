@@ -48,6 +48,10 @@ pub enum StoreTarget {
     AwsSecretsManager,
     /// AWS Systems Manager Parameter Store, through `aws`.
     AwsParameterStore,
+    /// Fly.io app secrets, through `curl` and the Machines API.
+    Fly,
+    /// Cloudflare Secrets Store, through `curl` and Cloudflare's API.
+    Cloudflare,
 }
 
 impl StoreTarget {
@@ -57,6 +61,8 @@ impl StoreTarget {
         Self::HashicorpVault,
         Self::AwsSecretsManager,
         Self::AwsParameterStore,
+        Self::Fly,
+        Self::Cloudflare,
     ];
 
     /// The word the command line, the modes and the reports name this target
@@ -68,6 +74,8 @@ impl StoreTarget {
             Self::HashicorpVault => "hashicorp-vault",
             Self::AwsSecretsManager => "aws-secrets-manager",
             Self::AwsParameterStore => "aws-parameter-store",
+            Self::Fly => "fly",
+            Self::Cloudflare => "cloudflare",
         }
     }
 
@@ -80,6 +88,8 @@ impl StoreTarget {
             Self::HashicorpVault => "flake.safix.hashicorpVault.mappings",
             Self::AwsSecretsManager => "flake.safix.awsSecretsManager.mappings",
             Self::AwsParameterStore => "flake.safix.awsParameterStore.mappings",
+            Self::Fly => "flake.safix.fly.mappings",
+            Self::Cloudflare => "flake.safix.cloudflare.mappings",
         }
     }
 
@@ -91,6 +101,8 @@ impl StoreTarget {
             Self::HashicorpVault => "the hashicorp-vault target",
             Self::AwsSecretsManager => "the aws-secrets-manager target",
             Self::AwsParameterStore => "the aws-parameter-store target",
+            Self::Fly => "the fly target",
+            Self::Cloudflare => "the cloudflare target",
         }
     }
 
@@ -110,6 +122,8 @@ impl StoreTarget {
                 "safix-to-aws-parameter-store",
                 "aws-parameter-store-to-safix",
             ],
+            Self::Fly => ["safix-to-fly", "fly-to-safix"],
+            Self::Cloudflare => ["safix-to-cloudflare", "cloudflare-to-safix"],
         }
     }
 
@@ -261,7 +275,9 @@ pub(crate) fn open<'p>(
         StoreTarget::OpenBao
         | StoreTarget::HashicorpVault
         | StoreTarget::AwsSecretsManager
-        | StoreTarget::AwsParameterStore => crate::secret_store::open(target, declared),
+        | StoreTarget::AwsParameterStore
+        | StoreTarget::Fly
+        | StoreTarget::Cloudflare => crate::secret_store::open(target, declared),
     }
 }
 

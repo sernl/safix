@@ -2871,6 +2871,54 @@ pub enum Error {
         /// How many secrets answer to it.
         matched: usize,
     },
+
+    /// A name exists in a store that never returns a value, so it can be
+    /// neither compared nor replaced.
+    #[error("{}", prose::secret_store_name_exists(target, address, remedy, *.raced))]
+    SecretStoreNameExists {
+        /// The store target's word.
+        target: &'static str,
+        /// The address that exists.
+        address: String,
+        /// The command the operator replaces the value with.
+        remedy: String,
+        /// Whether the store refused the create, the name having been absent
+        /// when this run listed the store.
+        raced: bool,
+    },
+
+    /// A mapping declares a mode its store cannot serve.
+    #[error("{}", prose::secret_store_mode_refused(target, mapping, mode, reason))]
+    SecretStoreModeRefused {
+        /// The store target's word.
+        target: &'static str,
+        /// The mapping declaring it.
+        mapping: String,
+        /// The declared mode.
+        mode: &'static str,
+        /// Why the store cannot serve it.
+        reason: &'static str,
+    },
+
+    /// A store's client is older than the first version safix can use.
+    #[error(
+        "{}",
+        prose::secret_store_client_too_old(target, program, variable, found, needed, reason)
+    )]
+    SecretStoreClientTooOld {
+        /// The store target's word.
+        target: &'static str,
+        /// The program that was run.
+        program: String,
+        /// The variable that names another program.
+        variable: &'static str,
+        /// The version it printed.
+        found: String,
+        /// The first version that serves.
+        needed: &'static str,
+        /// What that version added.
+        reason: &'static str,
+    },
 }
 
 /// The result type this crate returns.
