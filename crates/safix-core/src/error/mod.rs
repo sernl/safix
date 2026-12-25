@@ -100,7 +100,7 @@ pub enum Error {
     /// the nix side reaches here rather than being dropped. It has no
     /// counterpart in the shell runtime, which reads the same JSON through `jq`
     /// expressions that select the fields they know and ignore the rest.
-    #[error("{attribute} evaluated to a shape this runtime does not read: {cause}")]
+    #[error("{}", prose::nix_schema_mismatch(attribute, cause))]
     NixSchemaMismatch {
         /// The attribute as a consumer declares it.
         attribute: &'static str,

@@ -145,9 +145,6 @@ fn help_of(error: &Error) -> Option<&'static str> {
         Error::NixEvalFailed { .. } => {
             Some("nix has already said why on its own standard error, above this.")
         }
-        Error::NixSchemaMismatch { .. } => Some(
-            "the nix half declares a field this runtime does not read. Both halves ship from one repository, so this is a version skew between them rather than a configuration error.",
-        ),
         Error::NotInsideRepository => {
             Some("run this inside the repository holding the declarations, or set SAFIX_REPO_ROOT.")
         }

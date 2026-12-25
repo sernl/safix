@@ -37,6 +37,23 @@ pub(super) fn bulleted_remedy(items: &[String], remedy: &str) -> String {
     format!("\n\nSupplied by {remedy}:{}", bulleted(items))
 }
 
+/// The declarations evaluated to a shape this runtime does not read, which is
+/// what a command and a flake module of two releases look like to each other.
+pub(super) fn nix_schema_mismatch(attribute: &str, cause: &str) -> String {
+    format!(
+        "{attribute} evaluated to a shape this runtime does not read: {cause}\n\
+        \n\
+        This command is safix {version}, and it reads the declarations of that release's\n\
+        flake module alone. Where the flake pins another release, bring both to one:\n\
+        point the safix input at the release this command is from and run\n\
+        \n\
+        \x20   nix flake update safix\n\
+        \n\
+        or install the command of the release the input pins.",
+        version = env!("CARGO_PKG_VERSION"),
+    )
+}
+
 /// The recipient-drift refusal, whose two lists are each present or absent.
 pub(super) fn drifted(file: &str, extra: &[String], missing: &[String]) -> String {
     let mut message = format!("{file} is not encrypted to the audience declared for it.\n\n");
