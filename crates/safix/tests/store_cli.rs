@@ -54,6 +54,8 @@
     clippy::indexing_slicing
 )]
 
+mod harness;
+
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
