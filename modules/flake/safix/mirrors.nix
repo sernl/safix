@@ -301,11 +301,12 @@ let
           rules = targets.${target}.library.violationsOf registry (
             cfg.${target} // { mappings = hand // mirrored; }
           );
-          # A rule's message names each mapping it is about as
-          # `flake.safix.<target>.mappings.<id>`; one naming an expanded id is the
-          # mirror's to answer for.
-          ownMessages = lib.filter (
-            msg: lib.any (id: lib.hasInfix ".${id} " msg || lib.hasInfix " ${id} " msg) (lib.attrNames raw)
+          # What the rules say only once the expanded mappings are there is the
+          # mirror's to answer for: a message naming an expanded id, or a setting
+          # the target needs as soon as it has any mapping. What they say of the
+          # hand-written mappings alone is reported beside those.
+          ownMessages = lib.subtractLists (targets.${target}.library.violationsOf registry
+            cfg.${target}
           ) rules;
         in
         map (

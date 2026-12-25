@@ -49,6 +49,13 @@ enum Holds {
     Names,
     /// A table of further fields, projected as null where it is left out.
     Table(&'static [Field]),
+    /// One of these words, projected as null where the file leaves it out.
+    OneOf(&'static [&'static str]),
+    /// An array of strings, empty where it is left out.
+    Strings,
+    /// A table of tables of further fields, under names of the declaration's
+    /// own choosing, empty where it is left out.
+    Named(&'static [Field]),
 }
 
 /// One field as a declaration file spells it and as the projection does.
@@ -100,6 +107,13 @@ struct Target {
     /// The modes the store cannot honour, each with the reason, completing
     /// "because …".
     refused_modes: &'static [(&'static str, &'static str)],
+    /// Why the target would not take a whole mapping, completing "which …", or
+    /// nothing where it would: from the target's settings, the mapping and the
+    /// roots safix stores under.
+    mapping_refuses: fn(&Map<String, Value>, &Value, &[&str]) -> Option<String>,
+    /// What is wrong with the target's settings, each completing the option's
+    /// name, given whether any mapping is declared.
+    settings_refuse: fn(&Map<String, Value>, bool) -> Vec<String>,
     /// username, url, notes, tags.
     channels: [Channel; 4],
 }
@@ -108,6 +122,23 @@ struct Target {
 fn text<'v>(record: &'v Value, field: &str) -> &'v str {
     record.get(field).and_then(Value::as_str).unwrap_or("")
 }
+
+/// What a target that adds no rule or setting of its own leaves out.
+const PLAIN: Target = Target {
+    table: "",
+    option: "",
+    word: "",
+    side: "",
+    settings: &[],
+    address: &[],
+    names: |_, _| String::new(),
+    companion: None,
+    refuses: |_| None,
+    refused_modes: &[],
+    mapping_refuses: |_, _, _| None,
+    settings_refuse: |_, _| Vec::new(),
+    channels: [Channel::Unsupported; 4],
+};
 
 /// The targets with a projected attribute of their own.
 static FIRST: [Target; 4] = [
@@ -138,14 +169,13 @@ static FIRST: [Target; 4] = [
             format!("{group}/{}", text(side, "path"))
         },
         companion: Some("path"),
-        refuses: |_| None,
-        refused_modes: &[],
         channels: [
             Channel::Argv,
             Channel::Argv,
             Channel::Argv,
             Channel::Unsupported,
         ],
+        ..PLAIN
     },
     Target {
         table: "pass",
@@ -156,9 +186,8 @@ static FIRST: [Target; 4] = [
         address: &[field("path", Holds::Required)],
         names: |_, side| text(side, "path").to_owned(),
         companion: Some("path"),
-        refuses: |_| None,
-        refused_modes: &[],
         channels: [Channel::Stdin; 4],
+        ..PLAIN
     },
     Target {
         table: "bitwarden",
@@ -174,15 +203,13 @@ static FIRST: [Target; 4] = [
             Some(folder) => format!("{folder}/{}", text(side, "item")),
             None => text(side, "item").to_owned(),
         },
-        companion: None,
-        refuses: |_| None,
-        refused_modes: &[],
         channels: [
             Channel::Stdin,
             Channel::Stdin,
             Channel::Stdin,
             Channel::Unsupported,
         ],
+        ..PLAIN
     },
     Target {
         table: "onepassword",
@@ -195,10 +222,8 @@ static FIRST: [Target; 4] = [
             field("item", Holds::Required),
         ],
         names: |_, side| format!("{}/{}", text(side, "vault"), text(side, "item")),
-        companion: None,
-        refuses: |_| None,
-        refused_modes: &[],
         channels: [Channel::Stdin; 4],
+        ..PLAIN
     },
 ];
 
@@ -217,6 +242,14 @@ fn registered(target: StoreTarget) -> &'static Target {
         StoreTarget::Bws => &BWS,
         StoreTarget::Passbolt => &PASSBOLT,
         StoreTarget::Keeper => &KEEPER,
+        StoreTarget::SopsFile => &SOPS_FILE,
+        StoreTarget::AgeDotenv => &AGE_DOTENV,
+        StoreTarget::Gopass => &GOPASS,
+        StoreTarget::Passage => &PASSAGE,
+        StoreTarget::Ejson => &EJSON,
+        StoreTarget::Kubernetes => &KUBERNETES,
+        StoreTarget::MacosKeychain => &MACOS_KEYCHAIN,
+        StoreTarget::Setec => &SETEC,
     }
 }
 
@@ -225,7 +258,6 @@ static SECRET_SERVICE: Target = Target {
     option: "flake.safix.secretService",
     word: StoreTarget::SecretService.word(),
     side: StoreTarget::SecretService.word(),
-    settings: &[],
     address: &[
         field("attributes", Holds::Names),
         field("label", Holds::Optional),
@@ -239,7 +271,6 @@ static SECRET_SERVICE: Target = Target {
             .collect::<Vec<_>>()
             .join(" ")
     },
-    companion: None,
     refuses: |side| {
         let attributes = side.get("attributes").and_then(Value::as_object)?;
         if attributes.is_empty() {
@@ -251,8 +282,8 @@ static SECRET_SERVICE: Target = Target {
             )
         })
     },
-    refused_modes: &[],
     channels: [Channel::Unsupported; 4],
+    ..PLAIN
 };
 
 /// The channels a target's own table names, in [`FIELD_NAMES`]'s order.
@@ -274,7 +305,6 @@ static LASTPASS: Target = Target {
     option: "flake.safix.lastpass",
     word: "lastpass",
     side: "lastpass",
-    settings: &[],
     address: &[field("name", Holds::Required)],
     names: |_, side| text(side, "name").to_owned(),
     companion: Some("name"),
@@ -290,8 +320,8 @@ static LASTPASS: Target = Target {
             None
         }
     },
-    refused_modes: &[],
     channels: channels(&crate::lastpass::CAPABILITIES),
+    ..PLAIN
 };
 
 static PROTONPASS: Target = Target {
@@ -299,13 +329,11 @@ static PROTONPASS: Target = Target {
     option: "flake.safix.protonpass",
     word: "protonpass",
     side: "protonpass",
-    settings: &[],
     address: &[
         field("vault", Holds::Required),
         field("title", Holds::Required),
     ],
     names: |_, side| format!("{}/{}", text(side, "vault"), text(side, "title")),
-    companion: None,
     refuses: |side| {
         let vault = text(side, "vault");
         if vault.is_empty() || text(side, "title").is_empty() {
@@ -321,6 +349,7 @@ static PROTONPASS: Target = Target {
     },
     refused_modes: &[("two-way", crate::protonpass::NO_TWO_WAY)],
     channels: channels(&crate::protonpass::CAPABILITIES),
+    ..PLAIN
 };
 
 static DASHLANE: Target = Target {
@@ -328,10 +357,8 @@ static DASHLANE: Target = Target {
     option: "flake.safix.dashlane",
     word: "dashlane",
     side: "dashlane",
-    settings: &[],
     address: &[field("title", Holds::Required)],
     names: |_, side| text(side, "title").to_owned(),
-    companion: None,
     refuses: |side| {
         text(side, "title")
             .is_empty()
@@ -343,6 +370,7 @@ static DASHLANE: Target = Target {
         ("backup", crate::dashlane::READ_ONLY),
     ],
     channels: channels(&crate::dashlane::CAPABILITIES),
+    ..PLAIN
 };
 
 static BWS: Target = Target {
@@ -350,13 +378,11 @@ static BWS: Target = Target {
     option: "flake.safix.bws",
     word: "bws",
     side: "bws",
-    settings: &[],
     address: &[
         field("project", Holds::Required),
         field("key", Holds::Required),
     ],
     names: |_, side| format!("{}/{}", text(side, "project"), text(side, "key")),
-    companion: None,
     refuses: |side| {
         if !is_uuid(text(side, "project")) {
             Some("does not name its project by UUID".to_owned())
@@ -372,6 +398,7 @@ static BWS: Target = Target {
         ("backup", crate::bws::READ_ONLY),
     ],
     channels: channels(&crate::bws::CAPABILITIES),
+    ..PLAIN
 };
 
 static PASSBOLT: Target = Target {
@@ -379,10 +406,8 @@ static PASSBOLT: Target = Target {
     option: "flake.safix.passbolt",
     word: "passbolt",
     side: "passbolt",
-    settings: &[],
     address: &[field("id", Holds::Required)],
     names: |_, side| text(side, "id").to_owned(),
-    companion: None,
     refuses: |side| {
         (!is_uuid(text(side, "id")))
             .then(|| "is not a UUID, the one thing the client reads a resource by".to_owned())
@@ -393,6 +418,7 @@ static PASSBOLT: Target = Target {
         ("backup", crate::passbolt::READ_ONLY),
     ],
     channels: channels(&crate::passbolt::CAPABILITIES),
+    ..PLAIN
 };
 
 static KEEPER: Target = Target {
@@ -400,10 +426,8 @@ static KEEPER: Target = Target {
     option: "flake.safix.keeper",
     word: "keeper",
     side: "keeper",
-    settings: &[],
     address: &[field("uid", Holds::Required)],
     names: |_, side| text(side, "uid").to_owned(),
-    companion: None,
     refuses: |side| {
         let uid = text(side, "uid");
         let shaped = uid.len() == 22
@@ -418,6 +442,365 @@ static KEEPER: Target = Target {
         ("backup", crate::keeper::READ_ONLY),
     ],
     channels: channels(&crate::keeper::CAPABILITIES),
+    ..PLAIN
+};
+
+/// The path a SOPS or EJSON far side names inside its file.
+fn key_path(side: &Value) -> Vec<&str> {
+    text(side, "key").split('/').collect()
+}
+
+/// The address of a value inside a file, `<file>#<key path>`.
+fn in_file(_: &Map<String, Value>, side: &Value) -> String {
+    format!("{}#{}", text(side, "file"), text(side, "key"))
+}
+
+const SOPS_STATE: &str = crate::sops_file::STATE_KEY;
+
+static SOPS_FILE: Target = Target {
+    table: "sops-file",
+    option: "flake.safix.sopsFile",
+    word: "sops-file",
+    side: "sops-file",
+    address: &[
+        field("file", Holds::Required),
+        field("key", Holds::Required),
+        field("format", Holds::OneOf(&["yaml", "json", "dotenv", "ini"])),
+    ],
+    names: in_file,
+    refuses: |side| {
+        let path = key_path(side);
+        let (first, last) = (path.first()?, path.last()?);
+        let why = if *first == SOPS_STATE
+            || last.starts_with(crate::sops_file::STATE_PREFIX)
+            || last.ends_with(STATE_SUFFIX)
+        {
+            "is the key safix keeps a two-way mapping's last agreement under"
+        } else if text(side, "file").is_empty() {
+            "names no file"
+        } else if text(side, "file").starts_with("/nix/store") {
+            "is in the nix store, which nothing can write"
+        } else if path.contains(&"") {
+            "has an empty part in its key path"
+        } else if *first == "sops" {
+            "is the file's own SOPS metadata"
+        } else {
+            return None;
+        };
+        Some(why.to_owned())
+    },
+    mapping_refuses: |_, mapping, roots| {
+        let file = mapping
+            .pointer("/sops-file/file")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        roots
+            .iter()
+            .any(|root| {
+                file.strip_prefix(root)
+                    .is_some_and(|rest| rest.starts_with('/'))
+            })
+            .then(|| "is a file safix governs itself".to_owned())
+    },
+    ..PLAIN
+};
+
+static AGE_DOTENV: Target = Target {
+    table: "age-dotenv",
+    option: "flake.safix.ageDotenv",
+    word: "age-dotenv",
+    side: "age-dotenv",
+    settings: &[field(
+        "files",
+        Holds::Named(&[
+            field("path", Holds::Required),
+            Field {
+                name: "all_recipients_after_write",
+                projected: "allRecipientsAfterWrite",
+                holds: Holds::Strings,
+            },
+        ]),
+    )],
+    address: &[
+        field("file", Holds::Required),
+        field("key", Holds::Required),
+    ],
+    names: in_file,
+    refuses: |side| {
+        let key = text(side, "key");
+        let sound = !key.starts_with(|first: char| first.is_ascii_digit())
+            && !key.is_empty()
+            && key
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_');
+        (!sound).then(|| "is not a name every dotenv reader accepts".to_owned())
+    },
+    mapping_refuses: |settings, mapping, _| {
+        let name = mapping
+            .pointer("/age-dotenv/file")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let Some(file) = settings.get("files").and_then(|files| files.get(name)) else {
+            return Some("names a file flake.safix.ageDotenv.files does not declare".to_owned());
+        };
+        let unnamed = recipients_after_write(file).next().is_none();
+        (text(mapping, "mode") != "age-dotenv-to-safix" && unnamed).then(|| {
+            format!(
+                "writes the file, and flake.safix.ageDotenv.files.{name}.allRecipientsAfterWrite does not say who it is encrypted to afterwards"
+            )
+        })
+    },
+    settings_refuse: |settings, _| {
+        let mut paths: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+        let mut messages = Vec::new();
+        for (name, file) in settings
+            .get("files")
+            .and_then(Value::as_object)
+            .into_iter()
+            .flatten()
+        {
+            paths.entry(text(file, "path")).or_default().push(name);
+            let hybrid = recipients_after_write(file)
+                .filter(|recipient| crate::ciphertext::is_hybrid_recipient(recipient))
+                .count();
+            if hybrid > 0 && hybrid < recipients_after_write(file).count() {
+                messages.push(format!(
+                    ".files.{name}.allRecipientsAfterWrite mixes post-quantum (age1pq1, age1tagpq1) and classic recipients, which age refuses to encrypt one file to"
+                ));
+            }
+        }
+        messages.extend(
+            paths
+                .into_iter()
+                .filter(|(_, names)| names.len() > 1)
+                .map(|(path, names)| format!(".files {} both name {path}", names.join(" and "))),
+        );
+        messages
+    },
+    ..PLAIN
+};
+
+/// The recipients one projected age-encrypted dotenv file has after a write.
+fn recipients_after_write(file: &Value) -> impl Iterator<Item = &str> {
+    file.get("allRecipientsAfterWrite")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+}
+
+/// Why a `gopass` or `passage` store holds no entry at a path.
+fn no_entry(side: &Value, tool: &str) -> Option<String> {
+    let path = text(side, "path");
+    if path.is_empty() {
+        Some("is no path at all".to_owned())
+    } else if path.starts_with('-') {
+        Some(format!("begins with '-', which {tool} reads as an option"))
+    } else if path.starts_with('/') || path.ends_with('/') {
+        Some("begins or ends with '/', so it names no entry".to_owned())
+    } else if path.split('/').any(|part| matches!(part, "" | "." | "..")) {
+        Some("has a part that names no folder of the store".to_owned())
+    } else {
+        None
+    }
+}
+
+static GOPASS: Target = Target {
+    table: "gopass",
+    option: "flake.safix.gopass",
+    word: "gopass",
+    side: "gopass",
+    address: &[field("path", Holds::Required)],
+    names: |_, side| text(side, "path").to_owned(),
+    companion: Some("path"),
+    refuses: |side| no_entry(side, "gopass"),
+    channels: [Channel::Stdin; 4],
+    ..PLAIN
+};
+
+static PASSAGE: Target = Target {
+    table: "passage",
+    option: "flake.safix.passage",
+    word: "passage",
+    side: "passage",
+    settings: &[field("store", Holds::Default("~/.passage/store"))],
+    address: &[field("path", Holds::Required)],
+    names: |_, side| text(side, "path").to_owned(),
+    companion: Some("path"),
+    refuses: |side| no_entry(side, "passage"),
+    channels: [Channel::Stdin; 4],
+    ..PLAIN
+};
+
+const EJSON_NO_WRITE: &str = "ejson encrypts only what a file already holds in the clear, so there is no way in that keeps the value off the disk";
+
+static EJSON: Target = Target {
+    table: "ejson",
+    option: "flake.safix.ejson",
+    word: "ejson",
+    side: "ejson",
+    settings: &[field("keydir", Holds::Optional)],
+    address: &[
+        field("file", Holds::Required),
+        field("key", Holds::Required),
+    ],
+    names: in_file,
+    refuses: |side| {
+        let path = key_path(side);
+        let why = if text(side, "file").is_empty() {
+            "names no file"
+        } else if path.contains(&"") {
+            "has an empty part in its key path"
+        } else if path.last().is_some_and(|last| last.starts_with('_')) {
+            "is a key ejson leaves readable, because its name begins with '_'"
+        } else {
+            return None;
+        };
+        Some(why.to_owned())
+    },
+    refused_modes: &[
+        ("safix-to-ejson", EJSON_NO_WRITE),
+        ("two-way", EJSON_NO_WRITE),
+        ("backup", EJSON_NO_WRITE),
+    ],
+    ..PLAIN
+};
+
+/// Whether Kubernetes accepts a name as a DNS subdomain.
+fn is_subdomain(name: &str) -> bool {
+    let edge = |byte: &u8| byte.is_ascii_lowercase() || byte.is_ascii_digit();
+    name.len() <= 253
+        && name.split('.').all(|label| {
+            let label = label.as_bytes();
+            label.first().is_some_and(edge)
+                && label.last().is_some_and(edge)
+                && label.iter().all(|byte| edge(byte) || *byte == b'-')
+        })
+}
+
+static KUBERNETES: Target = Target {
+    table: "kubernetes",
+    option: "flake.safix.kubernetes",
+    word: "kubernetes",
+    side: "kubernetes",
+    settings: &[field("context", Holds::Optional)],
+    address: &[
+        field("namespace", Holds::Required),
+        field("secret", Holds::Required),
+        field("key", Holds::Required),
+    ],
+    names: |_, side| {
+        format!(
+            "{}/{}#{}",
+            text(side, "namespace"),
+            text(side, "secret"),
+            text(side, "key")
+        )
+    },
+    companion: Some("secret"),
+    refuses: |side| {
+        let key = text(side, "key");
+        let held = !key.is_empty()
+            && key != "."
+            && !key.starts_with("..")
+            && key
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_'));
+        let why = if !is_subdomain(text(side, "namespace")) {
+            "is in a namespace Kubernetes could not have"
+        } else if !is_subdomain(text(side, "secret")) {
+            "is a Secret name Kubernetes does not accept"
+        } else if !held {
+            "is a key a Secret cannot hold"
+        } else {
+            return None;
+        };
+        Some(why.to_owned())
+    },
+    settings_refuse: |settings, mapped| {
+        let unset = settings.get("context").is_none_or(Value::is_null);
+        (mapped && unset)
+            .then(|| {
+                ".context is not set, and safix never writes to whichever context happens to be current"
+                    .to_owned()
+            })
+            .into_iter()
+            .collect()
+    },
+    ..PLAIN
+};
+
+static MACOS_KEYCHAIN: Target = Target {
+    table: "macos-keychain",
+    option: "flake.safix.macosKeychain",
+    word: "macos-keychain",
+    side: "macos-keychain",
+    settings: &[field(
+        "keychain",
+        Holds::Default("~/Library/Keychains/login.keychain-db"),
+    )],
+    address: &[
+        field("service", Holds::Required),
+        field("account", Holds::Required),
+        field("label", Holds::Optional),
+    ],
+    names: |_, side| {
+        format!(
+            "service={} account={}",
+            text(side, "service"),
+            text(side, "account")
+        )
+    },
+    companion: Some("service"),
+    refuses: |side| {
+        let named: Vec<&str> = ["service", "account", "label"]
+            .into_iter()
+            .filter_map(|name| side.get(name).and_then(Value::as_str))
+            .collect();
+        if named.contains(&"") {
+            Some("has an empty name in it".to_owned())
+        } else if named.iter().any(|name| name.contains('\n')) {
+            Some("holds a line break, which ends the command security reads".to_owned())
+        } else {
+            None
+        }
+    },
+    ..PLAIN
+};
+
+static SETEC: Target = Target {
+    table: "setec",
+    option: "flake.safix.setec",
+    word: "setec",
+    side: "setec",
+    settings: &[field("server", Holds::Optional)],
+    address: &[field("name", Holds::Required)],
+    names: |_, side| text(side, "name").to_owned(),
+    companion: Some("name"),
+    refuses: |side| {
+        let name = text(side, "name");
+        if name.is_empty() {
+            Some("is no name at all".to_owned())
+        } else if name.starts_with('-') {
+            Some("begins with '-', which setec reads as a flag".to_owned())
+        } else {
+            None
+        }
+    },
+    settings_refuse: |settings, mapped| {
+        let private = settings
+            .get("server")
+            .and_then(Value::as_str)
+            .is_some_and(|server| server.starts_with("https://"));
+        (mapped && !private)
+            .then(|| {
+                ".server is not an https:// URL, and a value would cross to it in the clear or not at all"
+                    .to_owned()
+            })
+            .into_iter()
+            .collect()
+    },
+    ..PLAIN
 };
 
 /// Every target a declaration file may name.
@@ -588,20 +971,47 @@ impl Reader<'_> {
                     }
                     Value::Object(names.clone())
                 }
+                Holds::OneOf(words) => match self.string(table, at, field.name)? {
+                    None => Value::Null,
+                    Some(word) if words.contains(&word.as_str()) => Value::String(word),
+                    Some(_) => {
+                        return Err(self.invalid(
+                            at,
+                            format!("`{}` is not one of {}", field.name, words.join(", ")),
+                        ));
+                    }
+                },
+                Holds::Strings => json!(self.strings(table, at, field.name)?),
+                Holds::Named(inner) => {
+                    let mut records = Map::new();
+                    if let Some(named) = table.get(field.name) {
+                        let at = format!("{}.{}", at.trim_end_matches(']'), field.name);
+                        for (name, value) in self.object(named, &format!("{at}]"))? {
+                            let at = format!("{at}.{name}]");
+                            records.insert(name.clone(), self.inner(value, &at, inner)?);
+                        }
+                    }
+                    Value::Object(records)
+                }
                 Holds::Table(inner) => match table.get(field.name) {
                     None => Value::Null,
                     Some(value) => {
                         let at = format!("{}.{}]", at.trim_end_matches(']'), field.name);
-                        let value = self.object(value, &at)?;
-                        let known: Vec<&str> = inner.iter().map(|field| field.name).collect();
-                        self.known(value, &at, &known)?;
-                        Value::Object(self.record(value, &at, inner)?)
+                        self.inner(value, &at, inner)?
                     }
                 },
             };
             record.insert(field.projected.to_owned(), value);
         }
         Ok(record)
+    }
+
+    /// A table inside a record, holding nothing but these fields.
+    fn inner(&self, value: &Value, at: &str, fields: &[Field]) -> Result<Value> {
+        let value = self.object(value, at)?;
+        let known: Vec<&str> = fields.iter().map(|field| field.name).collect();
+        self.known(value, at, &known)?;
+        Ok(Value::Object(self.record(value, at, fields)?))
     }
 
     /// One mapping, in the shape the nix projection gives it.
@@ -698,6 +1108,17 @@ impl Reader<'_> {
                 .unwrap_or("")
                 .to_owned()
         };
+        messages.extend(
+            (target.settings_refuse)(settings, !mappings.is_empty())
+                .into_iter()
+                .map(|problem| format!("{}{problem}", target.option)),
+        );
+        let storage = &self.declarations.storage;
+        let roots = [
+            storage.encrypted.as_str(),
+            storage.plaintext_outputs.as_str(),
+            storage.generator_records.as_str(),
+        ];
         let mut sound = Vec::new();
         for m in mappings {
             let (id, user, name) = (
@@ -767,6 +1188,13 @@ impl Reader<'_> {
                 ));
             }
             let mode = text(m, "/mode");
+            if let Some(why) = (target.mapping_refuses)(settings, m, &roots) {
+                messages.push(format!(
+                    "{} is {mode} for '{}', which {why}",
+                    at(&id),
+                    address(target, settings, m)
+                ));
+            }
             if let Some((_, why)) = target
                 .refused_modes
                 .iter()
@@ -1108,19 +1536,9 @@ fn judge_expansion(
         let Some(settings) = settings.get(target.table) else {
             continue;
         };
-        let ids: Vec<&str> = mirrored
-            .iter()
-            .filter_map(|m| m.get("id").and_then(Value::as_str))
-            .collect();
-        let refused = reader
-            .rules(target, settings, &together)
-            .into_iter()
-            .find(|message| {
-                ids.iter().any(|id| {
-                    message.contains(&format!(".{id} ")) || message.contains(&format!(" {id} "))
-                })
-            });
-        if let Some(message) = refused {
+        // The hand-written mappings passed these rules alone, so whatever is
+        // refused now is the expansion's doing.
+        if let Some(message) = reader.rules(target, settings, &together).into_iter().next() {
             return Err(reader.invalid(
                 "[mirrors]",
                 format!("an expanded mapping is refused: {message}"),
@@ -1152,6 +1570,12 @@ mod tests {
                 Holds::Names => json!({
                     "type": "object",
                     "additionalProperties": { "type": "string" },
+                }),
+                Holds::OneOf(words) => json!({ "enum": words }),
+                Holds::Strings => json!({ "type": "array", "items": { "type": "string" } }),
+                Holds::Named(inner) => json!({
+                    "type": "object",
+                    "additionalProperties": table_schema(inner, &[], &[]),
                 }),
                 _ => json!({ "type": "string" }),
             };

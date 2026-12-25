@@ -90,6 +90,30 @@
     "keeper": {
       "$ref": "#/$defs/keeper"
     },
+    "sops-file": {
+      "$ref": "#/$defs/sops-file"
+    },
+    "age-dotenv": {
+      "$ref": "#/$defs/age-dotenv"
+    },
+    "gopass": {
+      "$ref": "#/$defs/gopass"
+    },
+    "passage": {
+      "$ref": "#/$defs/passage"
+    },
+    "ejson": {
+      "$ref": "#/$defs/ejson"
+    },
+    "kubernetes": {
+      "$ref": "#/$defs/kubernetes"
+    },
+    "macos-keychain": {
+      "$ref": "#/$defs/macos-keychain"
+    },
+    "setec": {
+      "$ref": "#/$defs/setec"
+    },
     "mirrors": {
       "type": "object",
       "additionalProperties": {
@@ -1439,6 +1463,655 @@
         }
       }
     },
+    "sops-fileSide": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "file",
+        "key"
+      ],
+      "properties": {
+        "file": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "format": {
+          "enum": [
+            "yaml",
+            "json",
+            "dotenv",
+            "ini"
+          ]
+        },
+        "fields": {
+          "$ref": "#/$defs/storeFields"
+        }
+      }
+    },
+    "sops-fileMapping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "safix",
+        "sops-file"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "safix-to-sops-file",
+            "sops-file-to-safix",
+            "two-way",
+            "backup"
+          ]
+        },
+        "safix": {
+          "$ref": "#/$defs/storeSafixSide"
+        },
+        "sops-file": {
+          "$ref": "#/$defs/sops-fileSide"
+        }
+      }
+    },
+    "sops-fileMirrorLeg": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "sops-file"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "safix-to-sops-file",
+            "sops-file-to-safix",
+            "two-way",
+            "backup"
+          ]
+        },
+        "sops-file": {
+          "$ref": "#/$defs/sops-fileSide"
+        }
+      }
+    },
+    "sops-file": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mappings": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/sops-fileMapping"
+          }
+        }
+      }
+    },
+    "age-dotenvSide": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "file",
+        "key"
+      ],
+      "properties": {
+        "file": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "fields": {
+          "$ref": "#/$defs/storeFields"
+        }
+      }
+    },
+    "age-dotenvMapping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "safix",
+        "age-dotenv"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "safix-to-age-dotenv",
+            "age-dotenv-to-safix",
+            "two-way",
+            "backup"
+          ]
+        },
+        "safix": {
+          "$ref": "#/$defs/storeSafixSide"
+        },
+        "age-dotenv": {
+          "$ref": "#/$defs/age-dotenvSide"
+        }
+      }
+    },
+    "age-dotenvMirrorLeg": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "age-dotenv"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "safix-to-age-dotenv",
+            "age-dotenv-to-safix",
+            "two-way",
+            "backup"
+          ]
+        },
+        "age-dotenv": {
+          "$ref": "#/$defs/age-dotenvSide"
+        }
+      }
+    },
+    "age-dotenv": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "files": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "path"
+            ],
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "all_recipients_after_write": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "mappings": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/age-dotenvMapping"
+          }
+        }
+      }
+    },
+    "gopassSide": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path"
+      ],
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "fields": {
+          "$ref": "#/$defs/storeFields"
+        }
+      }
+    },
+    "gopassMapping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "safix",
+        "gopass"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "safix-to-gopass",
+            "gopass-to-safix",
+            "two-way",
+            "backup"
+          ]
+        },
+        "safix": {
+          "$ref": "#/$defs/storeSafixSide"
+        },
+        "gopass": {
+          "$ref": "#/$defs/gopassSide"
+        }
+      }
+    },
+    "gopassMirrorLeg": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "gopass"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "safix-to-gopass",
+            "gopass-to-safix",
+            "two-way",
+            "backup"
+          ]
+        },
+        "gopass": {
+          "$ref": "#/$defs/gopassSide"
+        }
+      }
+    },
+    "gopass": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mappings": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/gopassMapping"
+          }
+        }
+      }
+    },
+    "passageSide": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path"
+      ],
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "fields": {
+          "$ref": "#/$defs/storeFields"
+        }
+      }
+    },
+    "passageMapping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "safix",
+        "passage"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "safix-to-passage",
+            "passage-to-safix",
+            "two-way",
+            "backup"
+          ]
+        },
+        "safix": {
+          "$ref": "#/$defs/storeSafixSide"
+        },
+        "passage": {
+          "$ref": "#/$defs/passageSide"
+        }
+      }
+    },
+    "passageMirrorLeg": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "passage"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "safix-to-passage",
+            "passage-to-safix",
+            "two-way",
+            "backup"
+          ]
+        },
+        "passage": {
+          "$ref": "#/$defs/passageSide"
+        }
+      }
+    },
+    "passage": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "store": {
+          "type": "string"
+        },
+        "mappings": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/passageMapping"
+          }
+        }
+      }
+    },
+    "ejsonSide": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "file",
+        "key"
+      ],
+      "properties": {
+        "file": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "fields": {
+          "$ref": "#/$defs/storeFields"
+        }
+      }
+    },
+    "ejsonMapping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "safix",
+        "ejson"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "ejson-to-safix"
+          ]
+        },
+        "safix": {
+          "$ref": "#/$defs/storeSafixSide"
+        },
+        "ejson": {
+          "$ref": "#/$defs/ejsonSide"
+        }
+      }
+    },
+    "ejsonMirrorLeg": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "ejson"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "ejson-to-safix"
+          ]
+        },
+        "ejson": {
+          "$ref": "#/$defs/ejsonSide"
+        }
+      }
+    },
+    "ejson": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "keydir": {
+          "type": "string"
+        },
+        "mappings": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/ejsonMapping"
+          }
+        }
+      }
+    },
+    "kubernetesSide": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "namespace",
+        "secret",
+        "key"
+      ],
+      "properties": {
+        "namespace": {
+          "type": "string"
+        },
+        "secret": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "fields": {
+          "$ref": "#/$defs/storeFields"
+        }
+      }
+    },
+    "kubernetesMapping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "safix",
+        "kubernetes"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "safix-to-kubernetes",
+            "kubernetes-to-safix",
+            "two-way",
+            "backup"
+          ]
+        },
+        "safix": {
+          "$ref": "#/$defs/storeSafixSide"
+        },
+        "kubernetes": {
+          "$ref": "#/$defs/kubernetesSide"
+        }
+      }
+    },
+    "kubernetesMirrorLeg": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "kubernetes"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "safix-to-kubernetes",
+            "kubernetes-to-safix",
+            "two-way",
+            "backup"
+          ]
+        },
+        "kubernetes": {
+          "$ref": "#/$defs/kubernetesSide"
+        }
+      }
+    },
+    "kubernetes": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "context": {
+          "type": "string"
+        },
+        "mappings": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/kubernetesMapping"
+          }
+        }
+      }
+    },
+    "macos-keychainSide": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "service",
+        "account"
+      ],
+      "properties": {
+        "service": {
+          "type": "string"
+        },
+        "account": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "fields": {
+          "$ref": "#/$defs/storeFields"
+        }
+      }
+    },
+    "macos-keychainMapping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "safix",
+        "macos-keychain"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "safix-to-macos-keychain",
+            "macos-keychain-to-safix",
+            "two-way",
+            "backup"
+          ]
+        },
+        "safix": {
+          "$ref": "#/$defs/storeSafixSide"
+        },
+        "macos-keychain": {
+          "$ref": "#/$defs/macos-keychainSide"
+        }
+      }
+    },
+    "macos-keychainMirrorLeg": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "macos-keychain"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "safix-to-macos-keychain",
+            "macos-keychain-to-safix",
+            "two-way",
+            "backup"
+          ]
+        },
+        "macos-keychain": {
+          "$ref": "#/$defs/macos-keychainSide"
+        }
+      }
+    },
+    "macos-keychain": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "keychain": {
+          "type": "string"
+        },
+        "mappings": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/macos-keychainMapping"
+          }
+        }
+      }
+    },
+    "setecSide": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "fields": {
+          "$ref": "#/$defs/storeFields"
+        }
+      }
+    },
+    "setecMapping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "safix",
+        "setec"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "safix-to-setec",
+            "setec-to-safix",
+            "two-way",
+            "backup"
+          ]
+        },
+        "safix": {
+          "$ref": "#/$defs/storeSafixSide"
+        },
+        "setec": {
+          "$ref": "#/$defs/setecSide"
+        }
+      }
+    },
+    "setecMirrorLeg": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "setec"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "safix-to-setec",
+            "setec-to-safix",
+            "two-way",
+            "backup"
+          ]
+        },
+        "setec": {
+          "$ref": "#/$defs/setecSide"
+        }
+      }
+    },
+    "setec": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "server": {
+          "type": "string"
+        },
+        "mappings": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/setecMapping"
+          }
+        }
+      }
+    },
     "mirror": {
       "description": "Mappings expanded for every entry the named users hold whose name matches one of the globs and, with `scopes`, that one of those scopes lists; `{user}` and `{name}` are substituted in the far side's strings.",
       "type": "object",
@@ -1498,6 +2171,30 @@
         },
         "keeper": {
           "$ref": "#/$defs/keeperMirrorLeg"
+        },
+        "sops-file": {
+          "$ref": "#/$defs/sops-fileMirrorLeg"
+        },
+        "age-dotenv": {
+          "$ref": "#/$defs/age-dotenvMirrorLeg"
+        },
+        "gopass": {
+          "$ref": "#/$defs/gopassMirrorLeg"
+        },
+        "passage": {
+          "$ref": "#/$defs/passageMirrorLeg"
+        },
+        "ejson": {
+          "$ref": "#/$defs/ejsonMirrorLeg"
+        },
+        "kubernetes": {
+          "$ref": "#/$defs/kubernetesMirrorLeg"
+        },
+        "macos-keychain": {
+          "$ref": "#/$defs/macos-keychainMirrorLeg"
+        },
+        "setec": {
+          "$ref": "#/$defs/setecMirrorLeg"
         }
       }
     }

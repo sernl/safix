@@ -8,13 +8,13 @@ What every subcommand shares is in [Command reference](../cli.md).
 
 ## Targets and mapping names
 
-Both subcommands take an optional target, `clan`, `keepassxc`, `pass`, `bitwarden` or `1password`, then optional mapping names.
-With no target they act on every mapping of all five targets; naming a target narrows to its mappings, and naming mappings after it narrows to those.
+Both subcommands take an optional target, then optional mapping names; the targets are `clan`, `keepassxc`, `pass`, `bitwarden`, `1password` and each one with a section below.
+With no target they act on every mapping of every target; naming a target narrows to its mappings, and naming mappings after it narrows to those.
 There is no `all` target.
 
 A clan mapping declares a direction: `clan-to-safix`, `safix-to-clan` or `two-way`.
 `--direction` narrows a clan run to the mappings declared with that value, without overriding any mapping's own direction, and is refused on the other targets.
-A mapping on the other four targets declares a mode: `<target>-to-safix`, `safix-to-<target>`, `two-way` or `backup`.
+A mapping on any other target declares a mode: `<target>-to-safix`, `safix-to-<target>`, `two-way` or `backup`.
 
 Each value crosses to and from the other store on standard input and a pipe, never in an argument vector, with one exception: the Bitwarden client's session key travels in the environment of its child processes, because the client offers no other channel, and the same user can read that environment.
 safix decrypts its own side in memory, and the other store's command holds the value while it runs.
@@ -22,7 +22,7 @@ safix decrypts its own side in memory, and the other store's command holds the v
 ## audit
 
 ```text
-safix audit [clan|keepassxc|pass|bitwarden|1password] [<mapping>...] [--direction <value>] [--json]
+safix audit [<target>] [<mapping>...] [--direction <value>] [--json]
 ```
 
 Compares both sides of each selected mapping and writes nothing on either side.
@@ -66,7 +66,7 @@ Each target's own refusals are in [Refusal codes](../refusals.md#the-clan-bridge
 ## sync
 
 ```text
-safix sync [clan|keepassxc|pass|bitwarden|1password] [<mapping>...] [--direction <value>] [--json]
+safix sync [<target>] [<mapping>...] [--direction <value>] [--json]
 ```
 
 Converges each selected mapping in its own direction or mode.
@@ -137,6 +137,7 @@ An address is the mapping's attributes, written `name=value`, sorted and space-s
 
 The run opens with one `secret-tool search` naming no item and refuses with `safix::secret_service_unreachable` if no Secret Service answers within 10 seconds.
 Each mapping is then read with `secret-tool search --all` and `secret-tool lookup`, and written with `secret-tool store`, the value on standard input.
+Every item written is read back.
 A two-way mapping remembers its last agreement in a companion item whose only attribute is `safix-sync-state`, valued the address; it holds a salted hash, never the value.
 No field is carried and nothing is deleted.
 The refusals are under [Secret Service](../refusals.md#secret-service); the guide is [Syncing with the desktop keyring](../../guides/secret-service.md).
@@ -218,3 +219,124 @@ Each record is read with `keeper --skip-scan get --format json --legacy -- <uid>
 An object that is not the record with that UID is refused with `safix::manager_item_ambiguous`, and a password Commander masks because the vault withholds it with `safix::manager_command_failed`.
 No lingering records are reported.
 `SAFIX_KEEPER` names the `keeper` to run; see [Reading from Keeper](../../guides/keeper.md).
+
+## The sops-file target
+
+```text
+safix audit sops-file [<mapping>...] [--json]
+safix sync sops-file [<mapping>...] [--json]
+```
+
+Compares or converges `flake.safix.sopsFile.mappings` with single values in SOPS files safix does not govern, through `sops`.
+An address is `<file>#<key>`, with the key path's parts separated by `/`.
+
+Each file is decrypted once per run, in memory.
+A write runs `sops set --value-stdin` on a copy beside the file, the value on standard input, checks that the value is encrypted, that nothing else changed and that it decrypts to what was written, and then replaces the file.
+The file's recipients and data key are never changed, no key is removed, and nothing is committed.
+A two-way mapping remembers its last agreement encrypted in the same file, under `safix-sync-state`.
+No field is carried.
+The refusals are under [Registered store targets](../refusals.md#registered-store-targets); the guide is [Syncing with a SOPS file safix does not govern](../../guides/sops-files.md).
+
+## The age-dotenv target
+
+```text
+safix audit age-dotenv [<mapping>...] [--json]
+safix sync age-dotenv [<mapping>...] [--json]
+```
+
+Compares or converges `flake.safix.ageDotenv.mappings` with single keys of dotenv files encrypted whole with age, through `age`.
+An address is `<file>#<KEY>`, with the file by its declared name.
+
+A write encrypts the whole file again to exactly the recipients `flake.safix.ageDotenv.files.<name>.allRecipientsAfterWrite` lists; anyone not listed loses access, and safix cannot tell who that is.
+Every mode but `age-dotenv-to-safix` is refused where the list is empty.
+The new file is decrypted with your own identity and compared before it replaces the old one, so a list you are not on is refused with the file as it was.
+Every other line keeps its bytes, no line is removed, and nothing is committed.
+A two-way mapping remembers its last agreement in a comment line inside the file.
+No field is carried.
+The refusals are under [Registered store targets](../refusals.md#registered-store-targets); the guide is [Syncing with an age-encrypted dotenv file](../../guides/age-dotenv.md).
+
+## The gopass and passage targets
+
+```text
+safix audit gopass|passage [<mapping>...] [--json]
+safix sync gopass|passage [<mapping>...] [--json]
+```
+
+Compares or converges `flake.safix.gopass.mappings` with entries of the stores gopass mounts, or `flake.safix.passage.mappings` with entries of the store `flake.safix.passage.store` names, through each tool's own command.
+An address is the entry's path.
+
+A run asks for the list of entries first and refuses where there is no store.
+A value and its fields cross to `insert` on standard input and back from `show` on standard output, and every write is read back.
+All four fields are carried, in the layout [the pass target](#the-pass-target) writes.
+A two-way mapping remembers its last agreement in the entry `<path>.safix-sync-state`.
+No entry is removed, and no recipient of a store is changed.
+The refusals are under [Registered store targets](../refusals.md#registered-store-targets); the guide is [Syncing with gopass and passage](../../guides/gopass-and-passage.md).
+
+## The ejson target
+
+```text
+safix audit ejson [<mapping>...] [--json]
+safix sync ejson [<mapping>...] [--json]
+```
+
+Compares safix's entries with, or pulls them from, single values in EJSON files, as `flake.safix.ejson.mappings` declares them, through `ejson decrypt`.
+An address is `<file>#<key>`, with the key path's parts separated by `/`.
+
+`ejson-to-safix` is the only mode: every mode that writes is refused at evaluation, and again before `ejson` runs.
+`ejson` decrypts every value of a file to reach one; safix reads the output in memory once per run, keeps the values mappings name and wipes the rest.
+No field is carried.
+The refusals are under [Registered store targets](../refusals.md#registered-store-targets); the guide is [Reading an EJSON file](../../guides/ejson.md).
+
+## The kubernetes target
+
+```text
+safix audit kubernetes [<mapping>...] [--json]
+safix sync kubernetes [<mapping>...] [--json]
+```
+
+Compares or converges `flake.safix.kubernetes.mappings` with single keys of Kubernetes Secrets, through `kubectl`.
+An address is `<namespace>/<secret>#<key>`.
+
+Every invocation names the declared context; the current context is never used.
+A run asks the server for its version first and refuses where it does not answer.
+A Secret that is not there is created from a manifest on standard input; one that is there receives a merge patch on standard input naming the one key, so its other keys, labels and type stay.
+Every write is read back, and nothing is deleted.
+A two-way mapping remembers its last agreement in the Secret `<secret>.safix-sync-state`, under the same key.
+No field is carried.
+The refusals are under [Registered store targets](../refusals.md#registered-store-targets); the guide is [Syncing with a Kubernetes Secret](../../guides/kubernetes.md).
+
+## The macos-keychain target
+
+```text
+safix audit macos-keychain [<mapping>...] [--json]
+safix sync macos-keychain [<mapping>...] [--json]
+```
+
+Compares or converges `flake.safix.macosKeychain.mappings` with generic password items of one macOS keychain, through `/usr/bin/security`.
+An address is `service=<service> account=<account>`.
+
+A read is `find-generic-password -g`.
+A write is one command on the standard input of `security -i`, the value in hexadecimal, and is read back; the command's argument vector is `-i`.
+A value longer than about 1900 bytes is refused, because `security` reads a command of at most 4094 bytes there.
+Nothing is unlocked and nothing is deleted.
+A two-way mapping remembers its last agreement in an item whose service is `<service>.safix-sync-state`.
+No field is carried.
+This target was written from Apple's manual and source and has not been run against a real keychain.
+The refusals are under [Registered store targets](../refusals.md#registered-store-targets); the guide is [Syncing with the macOS keychain](../../guides/macos-keychain.md).
+
+## The setec target
+
+```text
+safix audit setec [<mapping>...] [--json]
+safix sync setec [<mapping>...] [--json]
+```
+
+Compares or converges `flake.safix.setec.mappings` with the active versions of secrets on one setec server, through the `setec` command.
+An address is the secret's name.
+
+A write is `setec put --verbatim` with the value on standard input, then `setec activate` for the version it saved, then a read back.
+No version is ever deleted, so the value before a write can still be activated.
+A two-way mapping remembers its last agreement in the secret `<name>.safix-sync-state`.
+No field is carried.
+This target was written from the command's source and has not been run against a real server.
+The refusals are under [Registered store targets](../refusals.md#registered-store-targets); the guide is [Syncing with setec](../../guides/setec.md).

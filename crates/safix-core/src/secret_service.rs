@@ -293,7 +293,7 @@ impl SecretService {
         Ok(value)
     }
 
-    /// Store one value under the attributes, on standard input.
+    /// Store one value under the attributes, on standard input, and read it back.
     fn store(
         &self,
         address: &str,
@@ -339,6 +339,12 @@ impl SecretService {
                 address: address.to_owned(),
                 arguments: arguments.join(" "),
                 output: said,
+            });
+        }
+        if !self.lookup(address, attributes)?.equals(value) {
+            return Err(Error::StoreWriteNotHeld {
+                target: StoreTarget::SecretService.word(),
+                address: address.to_owned(),
             });
         }
         Ok(())

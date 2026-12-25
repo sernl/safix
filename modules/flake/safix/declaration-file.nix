@@ -884,6 +884,9 @@ let
       optionSide = key;
       address = spelled target.sideNames;
       scalars = spelled target.settingNames;
+      records = lib.mapAttrs' (
+        name: fields: lib.nameValuePair (snake name) (spelled fields)
+      ) target.recordNames;
     }
   ) (import ./store-targets.nix { inherit lib; });
 
@@ -976,6 +979,22 @@ let
             "serial"
           ];
         })
+      else if (t.records or { }) ? ${key} then
+        lib.nameValuePair t.scalars.${key} (
+          lib.mapAttrs (
+            name: record:
+            let
+              recordAt = "[${target}.${key}.${name}]";
+              spelling = t.records.${key};
+            in
+            lib.mapAttrs' (field: lib.nameValuePair spelling.${field}) (readFields {
+              inherit file;
+              table = recordAt;
+              attrs = table file recordAt record;
+              known = builtins.attrNames spelling;
+            })
+          ) (table file "[${target}.${key}]" v)
+        )
       else
         lib.nameValuePair t.scalars.${key} (string file at key v)
     ) read;

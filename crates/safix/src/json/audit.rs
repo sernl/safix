@@ -195,59 +195,20 @@ impl Document {
             );
         }
         if let Some(target) = &report.onepassword {
-            targets.insert(
-                "1password",
-                section(
-                    target.account.clone(),
-                    target
-                        .compared
-                        .iter()
-                        .map(|finding| {
-                            compared(
-                                &finding.mapping,
-                                finding.mode.as_str(),
-                                &finding.safix,
-                                &finding.item,
-                                onepassword(&finding.outcome),
-                            )
-                        })
-                        .collect(),
-                    &target.lingering,
-                ),
-            );
+            targets.insert("1password", onepassword_target(target));
         }
-        for target in &report.stores {
-            targets.insert(target.target, adapted(target));
-        }
+        targets.extend(
+            report
+                .stores
+                .iter()
+                .map(|target| (target.target, registered(target))),
+        );
         Self {
             envelope: Envelope::new(SCHEMA, report.is_clean()),
             targets,
             linked: linked(&report.linked),
         }
     }
-}
-
-/// The section of a target that `safix_core::target_report` registers.
-fn adapted(target: &safix_core::target_report::Audit) -> Target {
-    let mappings = target
-        .compared
-        .iter()
-        .map(|finding| {
-            compared(
-                &finding.mapping,
-                finding.mode,
-                &finding.safix,
-                &finding.address,
-                found(&finding.found),
-            )
-        })
-        .collect();
-    let lingering: Vec<String> = target
-        .lingering
-        .iter()
-        .map(|entry| entry.address.clone())
-        .collect();
-    section(target.location.clone(), mappings, &lingering)
 }
 
 /// One store target's section.
@@ -257,6 +218,53 @@ fn section(location: Option<String>, mappings: Vec<Mapping>, lingering: &[String
         examined: None,
         mappings,
         lingering: lingering.to_vec(),
+    }
+}
+
+/// The 1password section.
+fn onepassword_target(target: &audit::OnePasswordReport) -> Target {
+    section(
+        target.account.clone(),
+        target
+            .compared
+            .iter()
+            .map(|finding| {
+                compared(
+                    &finding.mapping,
+                    finding.mode.as_str(),
+                    &finding.safix,
+                    &finding.item,
+                    onepassword(&finding.outcome),
+                )
+            })
+            .collect(),
+        &target.lingering,
+    )
+}
+
+/// The section of one target registered through the core's `target_report`.
+fn registered(target: &safix_core::target_report::Audit) -> Target {
+    Target {
+        location: target.location.clone(),
+        examined: None,
+        mappings: target
+            .compared
+            .iter()
+            .map(|finding| {
+                compared(
+                    &finding.mapping,
+                    finding.mode,
+                    &finding.safix,
+                    &finding.address,
+                    found(&finding.found),
+                )
+            })
+            .collect(),
+        lingering: target
+            .lingering
+            .iter()
+            .map(|entry| entry.address.clone())
+            .collect(),
     }
 }
 

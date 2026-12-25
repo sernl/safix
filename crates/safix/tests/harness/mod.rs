@@ -57,6 +57,8 @@
     clippy::missing_panics_doc
 )]
 
+pub mod stubbed;
+
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::io::{Read as _, Write as _};
@@ -264,6 +266,29 @@ pub fn bw_stub() -> &'static str {
     static PATH: OnceLock<String> = OnceLock::new();
     PATH.get_or_init(|| located("SAFIX_TEST_BW_STUB", env!("CARGO_BIN_EXE_safix-bw-stub")))
         .as_str()
+}
+
+/// The stand-in under `tests/support/` a registered store target's tests run,
+/// by its binary's name.
+pub fn store_stub(name: &str) -> String {
+    let built = match name {
+        "safix-pass-tree-stub" => env!("CARGO_BIN_EXE_safix-pass-tree-stub"),
+        "safix-ejson-stub" => env!("CARGO_BIN_EXE_safix-ejson-stub"),
+        "safix-kubectl-stub" => env!("CARGO_BIN_EXE_safix-kubectl-stub"),
+        "safix-security-stub" => env!("CARGO_BIN_EXE_safix-security-stub"),
+        "safix-setec-stub" => env!("CARGO_BIN_EXE_safix-setec-stub"),
+        other => panic!("no stand-in is named {other}"),
+    };
+    std::env::var("SAFIX_TEST_STORE_STUBS")
+        .map_or_else(|_| built.to_owned(), |suite| format!("{suite}/{name}"))
+}
+
+/// An environment as the run methods take it.
+pub fn borrowed(extra: &[(String, String)]) -> Vec<(&str, &str)> {
+    extra
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .collect()
 }
 
 /// The `secret-tool` the `secret_service` tests delegate across, everywhere but
@@ -2124,8 +2149,8 @@ impl Fixture {
         id: &str,
         mode: &str,
         safix: (&str, &str),
-        store: serde_json::Value,
-        fields: serde_json::Value,
+        store: &serde_json::Value,
+        fields: &serde_json::Value,
     ) {
         let (user, name) = safix;
         let declared = self.stores.as_object_mut().unwrap();
@@ -2140,6 +2165,12 @@ impl Fixture {
         mapping["fields"] = fields;
         mapping["store"] = store;
         entry["mappings"].as_array_mut().unwrap().push(mapping);
+        self.write_fixtures();
+    }
+
+    /// Declare nothing for a store target again.
+    pub fn forget_store(&mut self, target: &str) {
+        self.stores.as_object_mut().unwrap().remove(target);
         self.write_fixtures();
     }
 
@@ -2749,6 +2780,7 @@ impl Fixture {
         refuse_a_real_onepassword(self, arguments, extra);
         refuse_a_real_keyring(self, arguments, extra);
         refuse_a_real_manager(self, arguments, extra);
+        refuse_a_real_tool(self, arguments, extra);
         let master = terminal_master();
         let name = ptsname(&master, Vec::new()).expect("the pair has no name");
         let slave = open_without_claiming(Path::new(&*String::from_utf8_lossy(name.as_bytes())));
@@ -3401,6 +3433,7 @@ impl Fixture {
         refuse_a_real_onepassword(self, arguments, extra);
         refuse_a_real_keyring(self, arguments, extra);
         refuse_a_real_manager(self, arguments, extra);
+        refuse_a_real_tool(self, arguments, extra);
         let mut command = match (stdin, detached()) {
             (Some(_), Some(setsid)) => {
                 let mut command = Command::new(setsid);
@@ -3634,6 +3667,18 @@ impl Fixture {
             .current_dir(&self.repo)
             .env("SOPS_AGE_KEY_FILE", &self.key_file);
         capture(&mut command)
+    }
+
+    /// One key's value to the byte, where [`Fixture::value`] trims a closing
+    /// line break off what `sops` printed.
+    pub fn exact_value(&self, relative: &str, key: &str) -> String {
+        let mut command = Command::new("sops");
+        command
+            .args(["decrypt", "--output-type", "json", relative])
+            .current_dir(&self.repo)
+            .env("SOPS_AGE_KEY_FILE", &self.key_file);
+        let document: Value = serde_json::from_str(&capture(&mut command)).unwrap();
+        document[key].as_str().unwrap().to_owned()
     }
 
     /// One key's value, decrypted from the vault repository with the
@@ -4325,17 +4370,13 @@ fn refuse_a_real_database(fixture: &Fixture, arguments: &[&str], extra: &[(&str,
     // A run narrowed to another target never opens a database, real or fixture,
     // so it is exempt the way `sync clan` always was. The bare form still
     // reaches keepassxc and is still guarded.
-    let touches_keepassxc = match arguments.first() {
-        Some(&("sync" | "audit")) => {
-            !matches!(
-                arguments.get(1),
-                Some(&("clan" | "pass" | "bitwarden" | "1password"))
-            ) && arguments
-                .get(1)
-                .is_none_or(|word| safix_core::target_report::StoreTarget::of(word).is_none())
-        }
-        _ => false,
-    } && !arguments.contains(&"-h")
+    let another_target = arguments.get(1).is_some_and(|word| {
+        matches!(*word, "clan" | "pass" | "bitwarden" | "1password")
+            || safix_core::target_report::StoreTarget::of(word).is_some()
+    });
+    let touches_keepassxc = matches!(arguments.first(), Some(&("sync" | "audit")))
+        && !another_target
+        && !arguments.contains(&"-h")
         && !arguments.contains(&"--help");
     if !touches_keepassxc {
         return;
@@ -5541,5 +5582,32 @@ fn collect(root: &Path, found: &mut Vec<PathBuf>, accept: &dyn Fn(&str) -> bool)
         {
             found.push(path);
         }
+    }
+}
+
+/// Fail a run that reaches a registered store target without naming its tool.
+///
+/// The others are guarded by where they point; a target in
+/// [`stubbed::VARIABLES`] is reached through one command, so naming the command
+/// is what keeps a run off the operator's own store. A bare `sync` or `audit`
+/// over a fixture declaring the target reaches it too.
+fn refuse_a_real_tool(fixture: &Fixture, arguments: &[&str], extra: &[(&str, &str)]) {
+    if !matches!(arguments.first(), Some(&("sync" | "audit")))
+        || arguments.contains(&"-h")
+        || arguments.contains(&"--help")
+    {
+        return;
+    }
+    let declared = std::fs::read_to_string(fixture.work.join("stores.json")).unwrap_or_default();
+    for (target, variable) in stubbed::VARIABLES {
+        let reaches = match arguments.get(1) {
+            Some(word) if !word.starts_with('-') => *word == target,
+            _ => declared.contains(&format!("\"{target}\"")),
+        };
+        assert!(
+            !reaches || extra.iter().any(|(held, _)| *held == variable),
+            "a run reaching the {target} target did not name {variable}, so it would \
+             have run whichever tool the path holds"
+        );
     }
 }

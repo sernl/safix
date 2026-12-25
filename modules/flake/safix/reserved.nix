@@ -40,5 +40,13 @@
     "bws"
     "passbolt"
     "keeper"
+    "sops-file"
+    "age-dotenv"
+    "gopass"
+    "passage"
+    "ejson"
+    "kubernetes"
+    "macos-keychain"
+    "setec"
   ];
 }

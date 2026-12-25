@@ -188,6 +188,12 @@ Each variable below names the executable to run instead of the one `PATH` finds.
 | `SAFIX_BWS` | `bws`, the Bitwarden Secrets Manager client |
 | `SAFIX_PASSBOLT` | `passbolt`, the `go-passbolt-cli` client |
 | `SAFIX_KEEPER` | `keeper`, Keeper Commander |
+| `SAFIX_GOPASS` | `gopass` |
+| `SAFIX_PASSAGE` | `passage`, the password store that encrypts with age |
+| `SAFIX_EJSON` | `ejson` |
+| `SAFIX_KUBECTL` | `kubectl` |
+| `SAFIX_SECURITY` | `security`, macOS's keychain command; unset, `/usr/bin/security` and never one found on `PATH` |
+| `SAFIX_SETEC` | `setec`, the client of Tailscale's secrets server |
 | `SAFIX_YKMAN` | `ykman` |
 | `SAFIX_SSH` | `ssh` |
 | `SAFIX_SSH_KEYGEN` | `ssh-keygen` |

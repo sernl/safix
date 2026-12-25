@@ -55,6 +55,16 @@ let
       # store half to a phrase completing "which ...", such as "begins with
       # '/', so it names a folder".
       sideProblem ? (_: null),
+      # A whole mapping the target would refuse for a reason its store half
+      # alone does not show, or null: a function from the registry, the target's
+      # record and the mapping to a phrase completing "which ...".
+      mappingProblem ? (
+        _: _: _:
+        null
+      ),
+      # Faults in the target's own settings: a function from the record to
+      # sentences, each completing "${option}".
+      settingsProblems ? (_: [ ]),
     }:
     let
       option = "flake.safix.${key}";
@@ -187,6 +197,18 @@ let
             ) "${option}.mappings.${m.id} names '${addressOf m.${key}}', which ${problem}"
           ) declared;
 
+          mappingRefused = lib.concatMap (
+            m:
+            let
+              problem = mappingProblem registry record m;
+            in
+            lib.optional (
+              problem != null
+            ) "${option}.mappings.${m.id} is ${m.mode} for '${addressOf m.${key}}', which ${problem}"
+          ) declared;
+
+          settingsRefused = map (problem: "${option}${problem}") (settingsProblems record);
+
           modeRefused = lib.concatMap (
             m:
             lib.optional (refusedModes ? ${m.mode})
@@ -224,6 +246,8 @@ let
           ++ reservedId
           ++ modeRefused
           ++ sideRefused
+          ++ mappingRefused
+          ++ settingsRefused
           ++ fieldUnsupported
           ++ fieldSourceInArgv;
 
@@ -274,6 +298,14 @@ let
       # ./declaration-file.nix gives a `safix.toml` table of the target's word.
       settingNames = builtins.attrNames settingsOptions;
       sideNames = builtins.attrNames sideOptions;
+      # For a setting that is an attribute set of records, the names of one
+      # record's own options.
+      recordNames = lib.mapAttrs (
+        _: option:
+        lib.filter (name: name != "_module") (
+          builtins.attrNames (option.type.nestedTypes.elemType.getSubOptions [ ])
+        )
+      ) (lib.filterAttrs (_: option: option.type.name == "attrsOf") settingsOptions);
     };
 in
 {

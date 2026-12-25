@@ -170,18 +170,40 @@ declaration and unset SAFIX_VAULT_ROOT yourself once it finishes.
 
 /// `safix audit -h`.
 pub const AUDIT: &str = "\
-safix audit [clan|keepassxc|pass|bitwarden|1password|secret-service|lastpass|protonpass|dashlane|bws|passbolt|keeper] [<mapping>...] [--direction <value>] [--json]
+safix audit [<target>] [<mapping>...] [--direction <value>] [--json]
 
 Compare declared mappings and change nothing. With no target it compares every
 mapping of every target; naming one narrows to that target's own mappings,
 and mapping names after it narrow further, to as many as are named \u{2014} with
 none named it acts on every mapping of the target chosen. --direction narrows
-the clan target to mappings declared with that value; it is refused on the
-other targets, whose mappings declare a mode instead of a direction.
+the clan target to mappings declared with that value; it is refused on every
+other, whose mappings declare a mode instead of a direction.
 
 --json prints the report as one audit/1 document on standard output instead:
 each mapping's outcome word, whether it fails, and the names of diverged fields,
 never their contents. The exit status is the same with or without it.
+
+\u{2500}\u{2500} the targets \u{2500}\u{2500}
+  clan             a clan var
+  keepassxc        an entry of a KeePassXC database
+  pass             an entry of a pass store
+  bitwarden        an item of a Bitwarden vault
+  1password        an item of a 1Password vault
+  secret-service   an item of the desktop keyring
+  lastpass         an account of a LastPass vault
+  protonpass       a login item of a Proton Pass vault
+  dashlane         a credential of a Dashlane vault, read and never written
+  bws              a Bitwarden Secrets Manager secret, read and never written
+  passbolt         a Passbolt resource, read and never written
+  keeper           a Keeper record, read and never written
+  sops-file        a value in a SOPS file safix does not govern
+  age-dotenv       a line of a dotenv file encrypted with age
+  gopass           an entry of a gopass store
+  passage          an entry of a passage store
+  ejson            a value in an EJSON file, read and never written
+  kubernetes       a key of a Kubernetes Secret
+  macos-keychain   an item of a macOS keychain
+  setec            a secret on a setec server
 
 \u{2500}\u{2500} the clan target \u{2500}\u{2500}
 Both sides of each mapping are read and compared, and nothing is written. A
@@ -279,7 +301,7 @@ and why is the access log, which `safix log` prints.
 
 /// `safix sync -h`.
 pub const SYNC: &str = "\
-safix sync [clan|keepassxc|pass|bitwarden|1password|secret-service|lastpass|protonpass|dashlane|bws|passbolt|keeper] [<mapping>...] [--direction <value>] [--json]
+safix sync [<target>] [<mapping>...] [--direction <value>] [--json]
 
 Converge declared relationships. With no target it converges every mapping
 of every target, each in its own declared direction or mode;
@@ -291,6 +313,28 @@ one spelling for everything.
 --json prints what each mapping did as one sync/1 document on standard output
 instead, with the same exit status. A refusal part-way through reports the
 refusal alone, in both modes.
+
+\u{2500}\u{2500} the targets \u{2500}\u{2500}
+  clan             a clan var
+  keepassxc        an entry of a KeePassXC database
+  pass             an entry of a pass store
+  bitwarden        an item of a Bitwarden vault
+  1password        an item of a 1Password vault
+  secret-service   an item of the desktop keyring
+  lastpass         an account of a LastPass vault
+  protonpass       a login item of a Proton Pass vault
+  dashlane         a credential of a Dashlane vault, read and never written
+  bws              a Bitwarden Secrets Manager secret, read and never written
+  passbolt         a Passbolt resource, read and never written
+  keeper           a Keeper record, read and never written
+  sops-file        a value in a SOPS file safix does not govern
+  age-dotenv       a line of a dotenv file encrypted with age
+  gopass           an entry of a gopass store
+  passage          an entry of a passage store
+  ejson            a value in an EJSON file, read and never written
+  kubernetes       a key of a Kubernetes Secret
+  macos-keychain   an item of a macOS keychain
+  setec            a secret on a setec server
 
 \u{2500}\u{2500} the clan target \u{2500}\u{2500}
 Moves values across the boundary to or from clan, one declared mapping at a
@@ -1841,9 +1885,8 @@ safix \u{2014} secrets by declaration name, with explicit migration and key cust
   safix fix      [--yes]                            converge policy and ciphertext
   safix audit    [<target>] [<mapping>...]          report bridge or mirror drift
   safix sync     [<target>] [<mapping>...]          converge declared relationships
-                 <target> is clan, keepassxc, pass, bitwarden, 1password,
-                 secret-service, lastpass, protonpass, dashlane, bws,
-                 passbolt or keeper
+                 <target> is clan, keepassxc, pass, bitwarden, 1password or
+                 another store; safix sync -h lists them
   safix keygen   [--kind age [--classic]|pgp] [...] create a protected local identity
   safix migrate [--abandon] <plan.json>            convert and verify before publishing
   safix migrate plan --from <tool> --out <dir> [...]

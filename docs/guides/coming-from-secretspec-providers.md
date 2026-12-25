@@ -15,13 +15,13 @@ Where a row says secretspec reads through safix, the route is secretspec's `safi
 
 | secretspec provider | What safix offers |
 | --- | --- |
-| `keyring` | On Linux, the `secret-service` sync target, through libsecret's `secret-tool`, in all four modes: [Syncing with the desktop keyring](secret-service.md). The macOS Keychain is not a target yet. |
+| `keyring` | On Linux, the `secret-service` sync target, through libsecret's `secret-tool`: [Syncing with the desktop keyring](secret-service.md). On macOS, the `macos-keychain` sync target, through `security`: [Syncing with the macOS keychain](macos-keychain.md). Both in all four modes. |
 | `kdbx` | The `keepassxc` sync target, through `keepassxc-cli`. |
 | `pass` | The `pass` sync target. |
-| `gopass` | Not a target yet. |
-| `sops` | Not a target yet. A key path in a SOPS file safix does not govern, another project's or a legacy `secrets.yaml`, is a distinct store; safix's own entries are SOPS documents too, which is a different thing. |
-| `age` | Not a target yet. secretspec's age-encrypted dotenv file is a distinct store from the raw `age` format safix can keep an entry in. |
-| `ejson` | Not a target yet. |
+| `gopass` | The `gopass` sync target, through `gopass`, in all four modes with `username`, `url`, `notes` and `tags`: [Syncing with gopass and passage](gopass-and-passage.md). The same page covers `passage`, which secretspec has no provider for. |
+| `sops` | The `sops-file` sync target, through `sops`, in all four modes: a value in a SOPS file safix does not govern, another project's or a legacy `secrets.yaml`, with the file's recipients and data key left as they are: [Syncing with a SOPS file](sops-files.md). safix's own entries are SOPS documents too, which is a different thing. |
+| `age` | The `age-dotenv` sync target, through `age`: pulling needs only your identity, and the modes that write need the file's complete recipient list declared, because a write replaces it: [Syncing with an age-encrypted dotenv file](age-dotenv.md). It is a distinct store from the raw `age` format safix can keep an entry in. |
+| `ejson` | The `ejson` sync target, through `ejson`, reading into safix only (`ejson-to-safix`): [Reading an EJSON file](ejson.md). The modes that write are refused, because ejson's documented way to add a value puts it in the file in the clear first. |
 | `onepassword` | |
 | `bw` | The `bitwarden` sync target. |
 | `bws` | |
@@ -32,13 +32,13 @@ Where a row says secretspec reads through safix, the route is secretspec's `safi
 | `passbolt` | |
 | `vault` | |
 | `openbao` | |
-| `setec` | Not a target yet. |
+| `setec` | The `setec` sync target, through the `setec` command, in all four modes: [Syncing with setec](setec.md). |
 | `infisical` | |
 | `doppler` | |
 | `fly` | |
 | `cloudflare` | |
 | `scaleway` | |
-| `kubernetes` | Not a target yet. |
+| `kubernetes` | The `kubernetes` sync target, through `kubectl`, in all four modes: one key of a Secret, which is secretspec's `k8s+secret`, with the Secret's other keys left as they are: [Syncing with a Kubernetes Secret](kubernetes.md). `k8s+configmap` is not a target: a ConfigMap is not a secret store, and a secret found in one belongs in a Secret, moved once with `kubectl get` and `safix set`. |
 | `awssm` | |
 | `awsps` | |
 | `gcsm` | |

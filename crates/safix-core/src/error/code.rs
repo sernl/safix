@@ -340,6 +340,14 @@ refusal_codes! {
     IdentityPassphraseUnsupported => "safix::identity_passphrase_unsupported",
     IdentityFileEncrypted => "safix::identity_file_encrypted",
     RawAgeRecipientsMixed => "safix::raw_age_recipients_mixed",
+    StoreToolUnavailable => "safix::store_tool_unavailable",
+    StoreUnusable => "safix::store_unusable",
+    StoreAddressAmbiguous => "safix::store_address_ambiguous",
+    StoreItemAbsent => "safix::store_item_absent",
+    StoreModeRefused => "safix::store_mode_refused",
+    StoreWriteRefused => "safix::store_write_refused",
+    StoreWriteNotHeld => "safix::store_write_not_held",
+    StoreToolFailed => "safix::store_tool_failed",
 }
 
 /// The namespace shared by every refusal code.

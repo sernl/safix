@@ -105,16 +105,16 @@ impl Store {
                 entry,
                 "two-way",
                 safix,
-                json!({ "name": "safix/api" }),
-                json!({}),
+                &json!({ "name": "safix/api" }),
+                &json!({}),
             ),
             Self::SecretService => fixture.seed_store_mapping(
                 "secret-service",
                 entry,
                 "two-way",
                 safix,
-                json!({ "attributes": { "service": "api" }, "label": null }),
-                json!({}),
+                &json!({ "attributes": { "service": "api" }, "label": null }),
+                &json!({}),
             ),
         }
     }

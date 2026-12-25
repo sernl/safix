@@ -1,11 +1,12 @@
-# The store targets registered in ../safix/store-targets.nix, as evaluation
-# judges them: which modes each serves, which it refuses and on which address,
-# and which fields it cannot carry, held against literals.
+# The refusals evaluation makes for the store targets registered in
+# ../safix/store-targets.nix, each against a declaration that earns it and beside
+# one that earns none, held against literals.
 #
-# A mode a store's own command cannot serve without exposing a value has to be
-# refused before anything runs. The runtime refuses it as well, and the
-# integration suites hold that half; dropping a line from a target's
-# `refusedModes` turns this red and leaves them green.
+# What every target shares (an unknown entry, two mappings at one address, a
+# generated entry pulled into) comes from ../safix/store-target.nix and is held
+# through one target; what is held per target is what its own module adds.
+# Dropping a rule there empties its field here, and a rule that starts refusing
+# the sound declaration fills `sound`.
 {
   perSystem =
     { pkgs, lib, ... }:
@@ -23,147 +24,335 @@
           ];
         }).config.value;
 
-      registry = {
-        users = typed (lib.types.attrsOf types.profile) {
-          alice = {
-            recipient = "age1fixtureaaa00000000000000000000000000000000000000000000000";
-            private.api-token = { };
-          };
+      registry.users = typed (lib.types.attrsOf types.profile) {
+        alice = {
+          recipient = "age1fixtureaaa00000000000000000000000000000000000000000000000";
+          private.tok = { };
+          private.other = { };
+          private.minted.generator.script = ''printf '%s' x > "$out/minted"'';
         };
-        groups = { };
       };
 
-      # The refusals of one mapping named `m`, its store half `side`.
-      refusalsOf =
-        key: mode: side:
-        targets.${key}.violationsOf registry {
-          mappings.m = typed targets.${key}.mapping {
-            inherit mode;
-            safix = {
-              user = "alice";
-              name = "api-token";
-            };
-            ${key} = side;
-          };
+      mapping = key: mode: name: side: {
+        inherit mode;
+        safix = {
+          user = "alice";
+          inherit name;
         };
-
-      sound = {
-        secretService.attributes.service = "api";
-        lastpass.name = "safix/api";
-        protonpass = {
-          vault = "Work";
-          title = "api";
-        };
-        dashlane.title = "api";
-        bws = {
-          project = "e325ea69-a3ab-4dff-836f-b02e013fe530";
-          key = "team/API";
-        };
-        passbolt.id = "11111111-1111-4111-8111-111111111111";
-        keeper.uid = "-AAAAAAAAAAAAAAAAAAAA_";
+        ${key} = side;
       };
 
-      modesOf =
-        key:
-        let
-          word = targets.${key}.word;
-          names = {
-            push = "safix-to-${word}";
-            pull = "${word}-to-safix";
-            two-way = "two-way";
-            backup = "backup";
-          };
-        in
-        lib.mapAttrs (_: mode: refusalsOf key mode sound.${key} == [ ]) names;
+      violations =
+        key: record: targets.${key}.violationsOf registry (typed targets.${key}.declaration.type record);
 
-      tagged =
-        key:
-        refusalsOf key "${targets.${key}.word}-to-safix" (sound.${key} // { fields.tags = [ "work" ]; });
+      sops = mode: side: violations "sopsFile" { mappings.a = mapping "sopsFile" mode "tok" side; };
+      foreign = "/srv/billing/secrets.yaml";
 
-      pullOnly = {
-        push = false;
-        pull = true;
-        two-way = false;
-        backup = false;
+      classic = "age1fixtureaaa00000000000000000000000000000000000000000000000";
+      team = recipients: {
+        path = "deploy/team.env.age";
+        allRecipientsAfterWrite = recipients;
       };
+      age =
+        files: mode: side:
+        violations "ageDotenv" {
+          inherit files;
+          mappings.a = mapping "ageDotenv" mode "tok" side;
+        };
+      token = {
+        file = "team";
+        key = "TOKEN";
+      };
+
+      one =
+        key: settings: mode: side:
+        violations key (settings // { mappings.a = mapping key mode "tok" side; });
+      entry = key: path: one key { } "backup" { inherit path; };
+      secret =
+        side:
+        one "kubernetes" { context = "fixture"; } "two-way" (
+          {
+            namespace = "app";
+            secret = "web";
+            key = "token";
+          }
+          // side
+        );
+      item =
+        side:
+        one "macosKeychain" { } "two-way" (
+          {
+            service = "web";
+            account = "alice";
+          }
+          // side
+        );
+      setec = server: name: one "setec" { inherit server; } "two-way" { inherit name; };
     in
     {
       checks.safix-store-targets = mkStructuralCheck {
         name = "safix-store-targets";
         actual = {
-          # Every registered target, so one added without a row here is red.
-          served = lib.mapAttrs (key: _: modesOf key) targets;
-          tagless = lib.filter (key: tagged key == [ ]) (lib.attrNames targets);
-
-          refusal = refusalsOf "keeper" "two-way" sound.keeper;
-          addresses = {
-            lastpassFolder = refusalsOf "lastpass" "two-way" { name = "safix/"; };
-            lastpassCompanion = refusalsOf "lastpass" "two-way" { name = "api.safix-sync-state"; };
-            lastpassDigits = refusalsOf "lastpass" "two-way" { name = "1234"; };
-            bwsProject = refusalsOf "bws" "bws-to-safix" {
-              project = "infrastructure";
-              key = "API";
+          sound = violations "sopsFile" {
+            mappings = {
+              push = mapping "sopsFile" "safix-to-sops-file" "minted" {
+                file = foreign;
+                key = "billing/token";
+              };
+              pull = mapping "sopsFile" "sops-file-to-safix" "tok" {
+                file = "legacy/secrets.yaml";
+                key = "hosts/0";
+              };
             };
-            bwsKey = refusalsOf "bws" "bws-to-safix" (sound.bws // { key = ""; });
-            passboltName = refusalsOf "passbolt" "passbolt-to-safix" { id = "grafana"; };
-            secretServiceEverything = refusalsOf "secretService" "backup" { attributes = { }; };
-            keeperTitle = refusalsOf "keeper" "keeper-to-safix" { uid = "grafana"; };
+          };
+          shared = violations "sopsFile" {
+            mappings = {
+              a = mapping "sopsFile" "safix-to-sops-file" "tok" {
+                file = foreign;
+                key = "k";
+              };
+              b = mapping "sopsFile" "safix-to-sops-file" "other" {
+                file = foreign;
+                key = "k";
+              };
+              c = mapping "sopsFile" "two-way" "minted" {
+                file = foreign;
+                key = "l";
+              };
+              d = mapping "sopsFile" "backup" "absent" {
+                file = foreign;
+                key = "m";
+              };
+              sops-file = mapping "sopsFile" "backup" "tok" {
+                file = foreign;
+                key = "n";
+                fields.username = "alice";
+              };
+            };
+          };
+          sopsFile = {
+            governed = sops "sops-file-to-safix" {
+              file = "secrets/safix/users/alice/secrets.yaml";
+              key = "tok";
+            };
+            metadata = sops "sops-file-to-safix" {
+              file = foreign;
+              key = "sops/mac";
+            };
+            emptyPart = sops "sops-file-to-safix" {
+              file = foreign;
+              key = "a//b";
+            };
+            record = sops "safix-to-sops-file" {
+              file = foreign;
+              key = "safix-sync-state/a";
+            };
+            dotenvRecord = sops "safix-to-sops-file" {
+              file = "app.env";
+              key = "SAFIX_SYNC_STATE_A";
+            };
+          };
+          ageDotenv = {
+            sound = age { team = team [ classic ]; } "two-way" token;
+            pullWithoutRecipients = age { team = team [ ]; } "age-dotenv-to-safix" token;
+            writesWithoutRecipients = lib.concatMap (mode: age { team = team [ ]; } mode token) [
+              "safix-to-age-dotenv"
+              "two-way"
+              "backup"
+            ];
+            undeclaredFile = age { } "age-dotenv-to-safix" token;
+            badKey = age { team = team [ ]; } "age-dotenv-to-safix" {
+              file = "team";
+              key = "a-b";
+            };
+            mixed = age {
+              team = team [
+                classic
+                "age1pq1fixture"
+              ];
+            } "backup" token;
+            twoNames = age {
+              team = team [ classic ];
+              again = team [ classic ];
+            } "backup" token;
+          };
+          passTree = {
+            sound = entry "gopass" "team/web" ++ entry "passage" "team/web";
+            option = entry "gopass" "-c";
+            folder = entry "passage" "team/";
+            outside = entry "passage" "team/../../web";
+            record = entry "gopass" "team/web.safix-sync-state";
+          };
+          ejson = {
+            sound = one "ejson" { } "ejson-to-safix" {
+              file = "app.ejson";
+              key = "api/token";
+            };
+            writes =
+              lib.concatMap
+                (
+                  mode:
+                  one "ejson" { } mode {
+                    file = "app.ejson";
+                    key = "api/token";
+                  }
+                )
+                [
+                  "safix-to-ejson"
+                  "two-way"
+                  "backup"
+                ];
+            readable = one "ejson" { } "ejson-to-safix" {
+              file = "app.ejson";
+              key = "api/_note";
+            };
+          };
+          kubernetes = {
+            sound = secret { };
+            noContext = one "kubernetes" { } "backup" {
+              namespace = "app";
+              secret = "web";
+              key = "token";
+            };
+            badName = secret { secret = "Web"; };
+            badKey = secret { key = "a/b"; };
+            record = secret { secret = "web.safix-sync-state"; };
+          };
+          macosKeychain = {
+            sound = item { };
+            lineBreak = item { account = "a\nb"; };
+            record = item { service = "web.safix-sync-state"; };
+          };
+          setec = {
+            sound = setec "https://secrets.example.ts.net" "prod/token";
+            noServer = setec null "prod/token";
+            clear = setec "http://secrets.example.ts.net" "prod/token";
+            flag = setec "https://secrets.example.ts.net" "-json";
+            record = setec "https://secrets.example.ts.net" "prod/token.safix-sync-state";
           };
         };
         expected = {
-          served = {
-            secretService = {
-              push = true;
-              pull = true;
-              two-way = true;
-              backup = true;
-            };
-            lastpass = {
-              push = true;
-              pull = true;
-              two-way = true;
-              backup = true;
-            };
-            protonpass = {
-              push = true;
-              pull = true;
-              two-way = false;
-              backup = true;
-            };
-            dashlane = pullOnly;
-            bws = pullOnly;
-            passbolt = pullOnly;
-            keeper = pullOnly;
-          };
-          tagless = [ ];
-
-          refusal = [
-            "flake.safix.keeper.mappings.m is two-way, which Keeper cannot honour, because Keeper Commander writes a password only in an argument vector, in a file of commands, or on the standard input its own login prompts read"
+          sound = [ ];
+          shared = [
+            "flake.safix.sopsFile.mappings.d names the secret 'absent', which flake.safix.users.alice does not hold"
+            "flake.safix.sopsFile.mappings.c is two-way into flake.safix.users.alice.minted, which a generator also produces — two producers for one value, and the winner is whichever ran last"
+            "flake.safix.sopsFile.mappings a and b both name /srv/billing/secrets.yaml#k"
+            "flake.safix.sopsFile.mappings.sops-file is named 'sops-file', which sync and audit read as a target keyword rather than a mapping name"
+            "flake.safix.sopsFile.mappings.sops-file declares the field 'username', and sops-file cannot carry it: accepting the declaration would mean writing less than it says"
           ];
-          addresses = {
-            lastpassFolder = [
-              "flake.safix.lastpass.mappings.m names 'safix/', which ends with '/', so it names a folder"
+          sopsFile = {
+            governed = [
+              "flake.safix.sopsFile.mappings.a is sops-file-to-safix for 'secrets/safix/users/alice/secrets.yaml#tok', which is a file safix governs itself"
             ];
-            lastpassCompanion = [
-              "flake.safix.lastpass.mappings.m names api.safix-sync-state, and '.safix-sync-state' is the suffix safix reserves for the account a two-way mapping records its last agreement in"
+            metadata = [
+              "flake.safix.sopsFile.mappings.a names '/srv/billing/secrets.yaml#sops/mac', which is the file's own SOPS metadata"
             ];
-            lastpassDigits = [
-              "flake.safix.lastpass.mappings.m names '1234', which is all digits, so lpass reads it as an account id rather than a name"
+            emptyPart = [
+              "flake.safix.sopsFile.mappings.a names '/srv/billing/secrets.yaml#a//b', which has an empty part in its key path"
             ];
-            bwsProject = [
-              "flake.safix.bws.mappings.m names 'infrastructure/API', which does not name its project by UUID"
+            record = [
+              "flake.safix.sopsFile.mappings.a names /srv/billing/secrets.yaml#safix-sync-state/a, and that key is the one safix keeps a two-way mapping's last agreement under"
             ];
-            bwsKey = [
-              "flake.safix.bws.mappings.m names 'e325ea69-a3ab-4dff-836f-b02e013fe530/', which leaves the key empty"
+            dotenvRecord = [
+              "flake.safix.sopsFile.mappings.a names app.env#SAFIX_SYNC_STATE_A, and that key is the one safix keeps a two-way mapping's last agreement under"
             ];
-            passboltName = [
-              "flake.safix.passbolt.mappings.m names 'grafana', which is not a UUID, the one thing the client reads a resource by"
+          };
+          ageDotenv = {
+            sound = [ ];
+            pullWithoutRecipients = [ ];
+            writesWithoutRecipients =
+              map
+                (
+                  mode:
+                  "flake.safix.ageDotenv.mappings.a is ${mode} for 'team#TOKEN', which writes the file, and flake.safix.ageDotenv.files.team.allRecipientsAfterWrite does not say who it is encrypted to afterwards"
+                )
+                [
+                  "safix-to-age-dotenv"
+                  "two-way"
+                  "backup"
+                ];
+            undeclaredFile = [
+              "flake.safix.ageDotenv.mappings.a is age-dotenv-to-safix for 'team#TOKEN', which names a file flake.safix.ageDotenv.files does not declare"
             ];
-            secretServiceEverything = [
-              "flake.safix.secretService.mappings.m names '', which is no attribute at all, so it names every item"
+            badKey = [
+              "flake.safix.ageDotenv.mappings.a names 'team#a-b', which is not a name every dotenv reader accepts"
             ];
-            keeperTitle = [
-              "flake.safix.keeper.mappings.m names 'grafana', which is not a record UID: 22 letters, digits, '-' and '_'"
+            mixed = [
+              "flake.safix.ageDotenv.files.team.allRecipientsAfterWrite mixes post-quantum (age1pq1) and classic recipients, which age refuses to encrypt one file to"
+            ];
+            twoNames = [
+              "flake.safix.ageDotenv.files again and team both name deploy/team.env.age"
+            ];
+          };
+          passTree = {
+            sound = [ ];
+            option = [
+              "flake.safix.gopass.mappings.a names '-c', which begins with '-', which gopass reads as an option"
+            ];
+            folder = [
+              "flake.safix.passage.mappings.a names 'team/', which begins or ends with '/', so it names no entry"
+            ];
+            outside = [
+              "flake.safix.passage.mappings.a names 'team/../../web', which has a part that names no folder of the store"
+            ];
+            record = [
+              "flake.safix.gopass.mappings.a names team/web.safix-sync-state, and an entry whose path ends in '.safix-sync-state' is where safix records a two-way mapping's last agreement"
+            ];
+          };
+          ejson = {
+            sound = [ ];
+            writes =
+              map
+                (
+                  mode:
+                  "flake.safix.ejson.mappings.a is ${mode}, which an EJSON file cannot honour, because ejson encrypts only what a file already holds in the clear, so there is no way in that keeps the value off the disk"
+                )
+                [
+                  "safix-to-ejson"
+                  "two-way"
+                  "backup"
+                ];
+            readable = [
+              "flake.safix.ejson.mappings.a names 'app.ejson#api/_note', which is a key ejson leaves readable, because its name begins with '_'"
+            ];
+          };
+          kubernetes = {
+            sound = [ ];
+            noContext = [
+              "flake.safix.kubernetes.context is not set, and safix never writes to whichever context happens to be current"
+            ];
+            badName = [
+              "flake.safix.kubernetes.mappings.a names 'app/Web#token', which is a Secret name Kubernetes does not accept"
+            ];
+            badKey = [
+              "flake.safix.kubernetes.mappings.a names 'app/web#a/b', which is a key a Secret cannot hold"
+            ];
+            record = [
+              "flake.safix.kubernetes.mappings.a names app/web.safix-sync-state#token, and a Secret whose name ends in '.safix-sync-state' is where safix records a two-way mapping's last agreement"
+            ];
+          };
+          macosKeychain = {
+            sound = [ ];
+            lineBreak = [
+              "flake.safix.macosKeychain.mappings.a names 'service=web account=a\nb', which holds a line break, which ends the command security reads"
+            ];
+            record = [
+              "flake.safix.macosKeychain.mappings.a names service=web.safix-sync-state account=alice, and an item whose service ends in '.safix-sync-state' is where safix records a two-way mapping's last agreement"
+            ];
+          };
+          setec = {
+            sound = [ ];
+            noServer = [
+              "flake.safix.setec.server is not an https:// URL, and a value would cross to it in the clear or not at all"
+            ];
+            clear = [
+              "flake.safix.setec.server is not an https:// URL, and a value would cross to it in the clear or not at all"
+            ];
+            flag = [
+              "flake.safix.setec.mappings.a names '-json', which begins with '-', which setec reads as a flag"
+            ];
+            record = [
+              "flake.safix.setec.mappings.a names prod/token.safix-sync-state, and a secret whose name ends in '.safix-sync-state' is where safix records a two-way mapping's last agreement"
             ];
           };
         };

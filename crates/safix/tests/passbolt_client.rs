@@ -305,8 +305,8 @@ fn safix_reads_a_resource_through_the_real_client_and_tells_its_refusals_apart()
             id,
             "passbolt-to-safix",
             ("alice", name),
-            json!({ "id": resource }),
-            json!({ "username": "alice", "url": "https://grafana.example.invalid" }),
+            &json!({ "id": resource }),
+            &json!({ "username": "alice", "url": "https://grafana.example.invalid" }),
         );
         fixture
             .run_with(&["set", "alice", name], "safix-before")

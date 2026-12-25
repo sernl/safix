@@ -49,6 +49,14 @@ Each is a complete tree under [`examples/`](../examples/README.md) that this rep
 - [Syncing with LastPass](guides/lastpass.md): both directions through `lpass`, and what the two-way companion account gives away.
 - [Syncing with Proton Pass](guides/proton-pass.md): pulling an item and creating an absent one, never changing one that exists.
 - [Reading from Dashlane](guides/dashlane.md), [from Bitwarden Secrets Manager](guides/bitwarden-secrets-manager.md), [from Passbolt](guides/passbolt.md) and [from Keeper](guides/keeper.md): pulls into safix alone, because none of their clients can write a value privately.
+- [Syncing with a SOPS file safix does not govern](guides/sops-files.md): one value in another project's file, and who can read what you write there.
+- [Syncing with an age-encrypted dotenv file](guides/age-dotenv.md): one line of a file encrypted whole, and the recipient list a write needs.
+- [Syncing with gopass and passage](guides/gopass-and-passage.md): one entry of either store, and who decides who can read it.
+- [Reading an EJSON file](guides/ejson.md): one value of the file into safix, and why nothing is written back.
+- [Syncing with a Kubernetes Secret](guides/kubernetes.md): one key of a Secret, and what a cluster does with it.
+- [Syncing with the macOS keychain](guides/macos-keychain.md): one password item through `security`, and what has not been observed.
+- [Syncing with setec](guides/setec.md): a secret on a tailnet's setec server, and how its versions move.
+- [Coming from secretspec providers](guides/coming-from-secretspec-providers.md): what safix offers in place of each store secretspec reaches.
 - [flake-parts](guides/flake-parts.md): the flake module in a dendritic flake, built file by file from the worked example.
 
 ## Concepts

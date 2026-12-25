@@ -24,14 +24,19 @@
 //! does not read is a defect in the projection rather than in a declaration.
 
 use std::collections::BTreeMap;
+use std::io::Write as _;
+use std::process::{Command, Output, Stdio};
 
 use serde::Deserialize;
+use zeroize::Zeroizing;
 
-use crate::endpoint::Endpoint;
+use crate::endpoint::{Endpoint, Existing};
 use crate::error::{Error, Result};
 use crate::model::{Fields, SafixSide};
 use crate::progress::Progress;
+use crate::secret::Secret;
 use crate::sync::{Outcome, Tally};
+use crate::workspace::Workspace;
 
 /// One store target added through this module.
 ///
@@ -54,6 +59,22 @@ pub enum StoreTarget {
     Passbolt,
     /// The operator's Keeper vault, read through Keeper Commander.
     Keeper,
+    /// Keys of SOPS files safix does not govern, through `sops`.
+    SopsFile,
+    /// Lines of dotenv files encrypted whole with age, through `age`.
+    AgeDotenv,
+    /// Entries of the stores gopass mounts, through `gopass`.
+    Gopass,
+    /// Entries of one passage store, through `passage`.
+    Passage,
+    /// Values in EJSON files, read through `ejson` and never written.
+    Ejson,
+    /// Keys of Kubernetes Secrets, through `kubectl`.
+    Kubernetes,
+    /// Generic password items in one macOS keychain, through `security`.
+    MacosKeychain,
+    /// Secrets on a setec server, through `setec`.
+    Setec,
 }
 
 impl StoreTarget {
@@ -66,6 +87,14 @@ impl StoreTarget {
         Self::Bws,
         Self::Passbolt,
         Self::Keeper,
+        Self::SopsFile,
+        Self::AgeDotenv,
+        Self::Gopass,
+        Self::Passage,
+        Self::Ejson,
+        Self::Kubernetes,
+        Self::MacosKeychain,
+        Self::Setec,
     ];
 
     /// The word the command line, the modes and the reports name this target
@@ -80,6 +109,14 @@ impl StoreTarget {
             Self::Bws => "bws",
             Self::Passbolt => "passbolt",
             Self::Keeper => "keeper",
+            Self::SopsFile => "sops-file",
+            Self::AgeDotenv => "age-dotenv",
+            Self::Gopass => "gopass",
+            Self::Passage => "passage",
+            Self::Ejson => "ejson",
+            Self::Kubernetes => "kubernetes",
+            Self::MacosKeychain => "macos-keychain",
+            Self::Setec => "setec",
         }
     }
 
@@ -95,6 +132,14 @@ impl StoreTarget {
             Self::Bws => "flake.safix.bws.mappings",
             Self::Passbolt => "flake.safix.passbolt.mappings",
             Self::Keeper => "flake.safix.keeper.mappings",
+            Self::SopsFile => "flake.safix.sopsFile.mappings",
+            Self::AgeDotenv => "flake.safix.ageDotenv.mappings",
+            Self::Gopass => "flake.safix.gopass.mappings",
+            Self::Passage => "flake.safix.passage.mappings",
+            Self::Ejson => "flake.safix.ejson.mappings",
+            Self::Kubernetes => "flake.safix.kubernetes.mappings",
+            Self::MacosKeychain => "flake.safix.macosKeychain.mappings",
+            Self::Setec => "flake.safix.setec.mappings",
         }
     }
 
@@ -109,6 +154,14 @@ impl StoreTarget {
             Self::Bws => "the bws target",
             Self::Passbolt => "the passbolt target",
             Self::Keeper => "the keeper target",
+            Self::SopsFile => "the SOPS files safix does not govern",
+            Self::AgeDotenv => "the age-encrypted dotenv files",
+            Self::Gopass => "the gopass stores",
+            Self::Passage => "the passage store",
+            Self::Ejson => "the EJSON files",
+            Self::Kubernetes => "the declared Kubernetes cluster",
+            Self::MacosKeychain => "the macOS keychain",
+            Self::Setec => "the setec server",
         }
     }
 
@@ -125,6 +178,14 @@ impl StoreTarget {
             Self::Bws => ["safix-to-bws", "bws-to-safix"],
             Self::Passbolt => ["safix-to-passbolt", "passbolt-to-safix"],
             Self::Keeper => ["safix-to-keeper", "keeper-to-safix"],
+            Self::SopsFile => ["safix-to-sops-file", "sops-file-to-safix"],
+            Self::AgeDotenv => ["safix-to-age-dotenv", "age-dotenv-to-safix"],
+            Self::Gopass => ["safix-to-gopass", "gopass-to-safix"],
+            Self::Passage => ["safix-to-passage", "passage-to-safix"],
+            Self::Ejson => ["safix-to-ejson", "ejson-to-safix"],
+            Self::Kubernetes => ["safix-to-kubernetes", "kubernetes-to-safix"],
+            Self::MacosKeychain => ["safix-to-macos-keychain", "macos-keychain-to-safix"],
+            Self::Setec => ["safix-to-setec", "setec-to-safix"],
         }
     }
 
@@ -268,6 +329,7 @@ pub trait StoreEndpoint: Endpoint {
 /// that is not signed in, a tool that cannot be run.
 pub(crate) fn open<'p>(
     target: StoreTarget,
+    workspace: &Workspace,
     declared: &StoreDeclared,
     progress: &'p dyn Progress,
 ) -> Result<Box<dyn StoreEndpoint + 'p>> {
@@ -281,7 +343,110 @@ pub(crate) fn open<'p>(
         StoreTarget::Bws => crate::bws::open(declared, progress),
         StoreTarget::Passbolt => crate::passbolt::open(declared, progress),
         StoreTarget::Keeper => crate::keeper::open(declared, progress),
+        StoreTarget::SopsFile => Ok(Box::new(crate::sops_file::SopsFile::open(
+            workspace, declared,
+        )?)),
+        StoreTarget::AgeDotenv => Ok(Box::new(crate::age_dotenv::AgeDotenv::open(
+            workspace, declared,
+        )?)),
+        StoreTarget::Gopass => Ok(Box::new(crate::pass_tree::PassTree::gopass(declared)?)),
+        StoreTarget::Passage => Ok(Box::new(crate::pass_tree::PassTree::passage(declared)?)),
+        StoreTarget::Ejson => Ok(Box::new(crate::ejson::Ejson::open(workspace, declared)?)),
+        StoreTarget::Kubernetes => Ok(Box::new(crate::kubernetes::Kubernetes::open(declared)?)),
+        StoreTarget::MacosKeychain => Ok(Box::new(crate::macos_keychain::MacosKeychain::open(
+            workspace, declared,
+        )?)),
+        StoreTarget::Setec => Ok(Box::new(crate::setec::Setec::open(declared)?)),
     }
+}
+
+/// A target's refusal for a pull that met nothing, in the shared wording.
+pub(crate) fn absent(
+    target: &'static str,
+    mapping: &str,
+    address: &str,
+    mode: &'static str,
+    existing: Existing,
+) -> Error {
+    Error::StoreItemAbsent {
+        target,
+        mapping: mapping.to_owned(),
+        address: address.to_owned(),
+        mode,
+        empty: existing == Existing::Present,
+    }
+}
+
+/// Whether a read error in the shared wording asks the operator to change
+/// something, which refuses the mapping rather than leaving it unjudged.
+pub(crate) const fn refuses(error: &Error) -> bool {
+    matches!(
+        error,
+        Error::StoreUnusable { .. } | Error::StoreAddressAmbiguous { .. }
+    )
+}
+
+/// A target's refusal for a pull safix's own write path did not land, in the
+/// shared wording.
+pub(crate) fn failed(target: &'static str, address: &str, output: String) -> Error {
+    Error::StoreToolFailed {
+        target,
+        address: address.to_owned(),
+        command: String::from("<the safix write path>"),
+        output,
+    }
+}
+
+/// One invocation of a target's own command, with `body` on its standard input,
+/// or nothing at all there.
+pub(crate) fn run(
+    target: &'static str,
+    variable: &'static str,
+    command: &mut Command,
+    body: Option<&[u8]>,
+) -> Result<Output> {
+    let program = command.get_program().to_string_lossy().into_owned();
+    let unavailable = |cause| Error::StoreToolUnavailable {
+        target,
+        program: program.clone(),
+        variable,
+        cause,
+    };
+    let mut child = command
+        .stdin(if body.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(unavailable)?;
+    if let (Some(mut stdin), Some(body)) = (child.stdin.take(), body) {
+        // A command that ends before reading says why on its own standard
+        // error, which is the refusal worth showing.
+        match stdin.write_all(body) {
+            Err(cause) if cause.kind() != std::io::ErrorKind::BrokenPipe => {
+                return Err(Error::SecretRead { cause });
+            }
+            _ => {}
+        }
+    }
+    child.wait_with_output().map_err(unavailable)
+}
+
+/// What a finished command said on standard error.
+pub(crate) fn said(finished: &Output) -> String {
+    String::from_utf8_lossy(&finished.stderr).trim().to_owned()
+}
+
+/// A value's bytes, wiped when dropped.
+pub(crate) fn bytes_of(value: &Secret) -> Result<Zeroizing<Vec<u8>>> {
+    let mut bytes = Zeroizing::new(Vec::with_capacity(value.len()));
+    value
+        .write_to(&mut *bytes)
+        .map_err(|cause| Error::SecretRead { cause })?;
+    Ok(bytes)
 }
 
 /// The mappings one run acts on, refusing before any of them is touched.

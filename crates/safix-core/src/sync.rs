@@ -272,6 +272,7 @@ impl Runs {
 /// scoping a comparison and scoping a write cannot answer "which mappings"
 /// differently.
 pub(crate) struct Selection<'a> {
+    pub(crate) workspace: &'a Workspace,
     pub(crate) keepassxc: Option<(&'a Keepassxc, Vec<&'a SyncMapping>)>,
     pub(crate) pass: Option<(&'a Pass, Vec<&'a PassMapping>)>,
     pub(crate) bitwarden: Option<(&'a BitwardenDeclared, Vec<&'a BitwardenMapping>)>,
@@ -298,6 +299,7 @@ impl<'a> Selection<'a> {
             if target == Some(wanted) { only } else { &[] }
         };
         Ok(Self {
+            workspace,
             keepassxc: if wants(Target::Keepassxc) {
                 let declared = workspace.keepassxc()?;
                 Some((declared, selected(declared, names(Target::Keepassxc))?))
@@ -413,7 +415,7 @@ impl<'p> Opened<'p> {
                 stores.push(None);
                 continue;
             }
-            match target_report::open(*store, declared, progress) {
+            match target_report::open(*store, selection.workspace, declared, progress) {
                 Ok(opened) => stores.push(Some(opened)),
                 Err(reason) => {
                     for opened in stores.iter_mut().flatten() {
@@ -794,38 +796,47 @@ fn reports(selection: &Selection<'_>, opened: &Opened<'_>, outcomes: Vec<Outcome
                 account: declared.account.clone(),
                 lingering: survey.onepassword.1.clone(),
             });
-    let bitwarden = selection
-        .bitwarden
-        .as_ref()
-        .map(|(declared, chosen)| bitwarden::Report {
-            converged: lines(
-                opened.vault.is_some(),
-                chosen,
-                &mut next,
-                |mapping, outcome| bitwarden::Converged {
-                    mapping: mapping.id.clone(),
-                    mode: mapping.mode,
-                    safix: format!("{}.{}", mapping.safix.user, mapping.safix.name),
-                    address: declared.address_of(mapping),
-                    outcome,
-                },
-            ),
-            server: survey.bitwarden.0.clone(),
-            lingering: survey.bitwarden.1.clone(),
-        });
-    let stores = store_reports(selection, opened, &survey, &mut next);
+    let bitwarden = bitwarden_report(&selection, &opened, &survey, &mut next);
+    let stores = registered(&selection, &opened, &survey, &mut next);
+    opened.close();
 
-    Runs {
+    Ok(Runs {
         keepassxc,
         pass,
         bitwarden,
         onepassword,
         stores,
-    }
+    })
 }
 
-/// The report of every [`Selection::stores`] entry, in the same order.
-fn store_reports(
+/// The bitwarden target's report, taking each mapping's outcome off `next`.
+fn bitwarden_report(
+    selection: &Selection<'_>,
+    opened: &Opened<'_>,
+    survey: &Survey,
+    next: &mut impl FnMut() -> Outcome,
+) -> Option<bitwarden::Report> {
+    selection
+        .bitwarden
+        .as_ref()
+        .map(|(declared, chosen)| bitwarden::Report {
+            converged: lines(opened.vault.is_some(), chosen, next, |mapping, outcome| {
+                bitwarden::Converged {
+                    mapping: mapping.id.clone(),
+                    mode: mapping.mode,
+                    safix: format!("{}.{}", mapping.safix.user, mapping.safix.name),
+                    address: declared.address_of(mapping),
+                    outcome,
+                }
+            }),
+            server: survey.bitwarden.0.clone(),
+            lingering: survey.bitwarden.1.clone(),
+        })
+}
+
+/// The report of every target registered through [`crate::target_report`],
+/// taking each mapping's outcome off `next` in the same order.
+fn registered(
     selection: &Selection<'_>,
     opened: &Opened<'_>,
     survey: &Survey,

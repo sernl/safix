@@ -16,4 +16,12 @@
   bws = import ./bws.nix { inherit lib; };
   passbolt = import ./passbolt.nix { inherit lib; };
   keeper = import ./keeper.nix { inherit lib; };
+  sopsFile = import ./sops-file.nix { inherit lib; };
+  ageDotenv = import ./age-dotenv.nix { inherit lib; };
+  gopass = import ./gopass.nix { inherit lib; };
+  passage = import ./passage.nix { inherit lib; };
+  ejson = import ./ejson.nix { inherit lib; };
+  kubernetes = import ./kubernetes.nix { inherit lib; };
+  macosKeychain = import ./macos-keychain.nix { inherit lib; };
+  setec = import ./setec.nix { inherit lib; };
 }

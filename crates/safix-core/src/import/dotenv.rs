@@ -27,8 +27,16 @@
 //! text after a closing quote; a line that is not an assignment; bytes that
 //! are not UTF-8.
 //!
-//! There is no encoder: `init` writes names and `import` writes ciphertext, so
-//! nothing in this crate writes a dotenv file.
+//! `init` writes names and `import` writes ciphertext, so neither writes a
+//! dotenv file. [`crate::age_dotenv`] does, one value at a time, and what it
+//! uses is here beside the reader it has to agree with: [`locate`] says where
+//! each value sits, [`encode`] spells a value every convention reads the same
+//! way, and [`replace_value`] and [`append`] leave every other byte alone. That
+//! caller changes one key of a file other tools write, so a construct only a
+//! value's reading depends on is a finding about that value there, and refuses
+//! nothing about the lines around it.
+
+use std::ops::Range;
 
 use zeroize::Zeroizing;
 
@@ -47,6 +55,10 @@ const COMMAND: &str = "the value holds a backtick outside single quotes, which a
      command; write the value in single quotes";
 const ESCAPE: &str = "a double-quoted value holds a backslash escape other than \\\" or \\\\, which \
      dotenv readers disagree on; write the value in single quotes";
+const UNSPELLABLE: &str = "the value holds both a single quote and a `$` or a backtick, which no \
+     dotenv spelling reads alike everywhere";
+const NOT_TEXT_ON_A_LINE: &str = "the value holds a NUL, a carriage return or bytes that are not \
+     UTF-8, which a dotenv file cannot carry";
 const SHELL_CHARACTER: &str = "an unquoted value holds a quote, a backslash, `~` or a shell control \
      character, which a shell interprets; write the value in single quotes";
 
@@ -59,19 +71,15 @@ const SHELL_CHARACTER: &str = "an unquoted value holds a quote, a backslash, `~`
 /// [`Error::SecretRead`] cannot occur in practice: values are handed to
 /// [`Secret`] from memory.
 pub fn parse(bytes: &[u8]) -> Result<Vec<Assignment>> {
-    if let Err(invalid) = std::str::from_utf8(bytes) {
-        let line = bytes
-            .get(..invalid.valid_up_to())
-            .map_or(1, |valid| valid.split(|&byte| byte == b'\n').count());
-        return Err(refused(line, None, NOT_UTF8.to_owned()));
-    }
-    let mut reader = Reader {
-        bytes,
-        at: 0,
-        line: 1,
-    };
     let mut assignments: Vec<Assignment> = Vec::new();
-    while let Some(assignment) = reader.assignment()? {
+    for located in locate(bytes)?.assignments {
+        let assignment = Assignment {
+            value: located.value.map_err(|reason| {
+                refused(located.line, Some(located.key.clone()), reason.to_owned())
+            })?,
+            line: Some(located.line),
+            key: located.key,
+        };
         if let Some(earlier) = assignments.iter().find(|seen| seen.key == assignment.key) {
             return Err(refused(
                 assignment.line.unwrap_or_default(),
@@ -88,6 +96,135 @@ pub fn parse(bytes: &[u8]) -> Result<Vec<Assignment>> {
     Ok(assignments)
 }
 
+/// One assignment, and where its value sits.
+pub(crate) struct Located {
+    pub(crate) key: String,
+    pub(crate) line: usize,
+    /// The value as it is spelled, quotes included.
+    pub(crate) value_span: Range<usize>,
+    /// The value, or why dotenv readers disagree on it.
+    pub(crate) value: std::result::Result<Secret, &'static str>,
+}
+
+/// A dotenv file's assignments, and its whole-line comments without their line
+/// ends, in source order.
+pub(crate) struct File {
+    pub(crate) assignments: Vec<Located>,
+    pub(crate) comments: Vec<Range<usize>>,
+}
+
+/// Every assignment and comment of a dotenv file, and where each sits.
+///
+/// # Errors
+///
+/// [`Error::ImportSourceUnparsable`] where the lines themselves cannot be told
+/// apart: bytes that are not UTF-8, a line that is not an assignment, an
+/// unterminated quote, or text after a closing quote.
+pub(crate) fn locate(bytes: &[u8]) -> Result<File> {
+    if let Err(invalid) = std::str::from_utf8(bytes) {
+        let line = bytes
+            .get(..invalid.valid_up_to())
+            .map_or(1, |valid| valid.split(|&byte| byte == b'\n').count());
+        return Err(refused(line, None, NOT_UTF8.to_owned()));
+    }
+    let mut reader = Reader {
+        bytes,
+        at: 0,
+        line: 1,
+        comments: Vec::new(),
+    };
+    let mut assignments = Vec::new();
+    while let Some(located) = reader.assignment()? {
+        assignments.push(located);
+    }
+    Ok(File {
+        assignments,
+        comments: reader.comments,
+    })
+}
+
+/// A value spelled so that every convention reads these bytes back: bare where
+/// nothing in it means anything to a reader, else in single quotes, else in
+/// double quotes.
+///
+/// # Errors
+///
+/// The reason no spelling carries it.
+pub(crate) fn encode(value: &[u8]) -> std::result::Result<Zeroizing<Vec<u8>>, &'static str> {
+    if std::str::from_utf8(value).is_err() || value.contains(&0) || value.contains(&b'\r') {
+        return Err(NOT_TEXT_ON_A_LINE);
+    }
+    let bare = |byte: &u8| byte.is_ascii_alphanumeric() || b"_-./:@%+,=".contains(byte);
+    if value.iter().all(bare) {
+        return Ok(Zeroizing::new(value.to_vec()));
+    }
+    let quote = if value.contains(&b'\'') { b'"' } else { b'\'' };
+    if quote == b'"' && (value.contains(&b'$') || value.contains(&b'`')) {
+        return Err(UNSPELLABLE);
+    }
+    let room = value.len().saturating_mul(2).saturating_add(2);
+    let mut spelled = Zeroizing::new(Vec::with_capacity(room));
+    spelled.push(quote);
+    for &byte in value {
+        if quote == b'"' && matches!(byte, b'"' | b'\\') {
+            spelled.push(b'\\');
+        }
+        spelled.push(byte);
+    }
+    spelled.push(quote);
+    Ok(spelled)
+}
+
+/// `text` with `replacement` in place of the bytes at `span`.
+pub(crate) fn splice(text: &[u8], span: &Range<usize>, replacement: &[u8]) -> Zeroizing<Vec<u8>> {
+    let mut spliced = Zeroizing::new(Vec::with_capacity(
+        text.len().saturating_add(replacement.len()),
+    ));
+    spliced.extend_from_slice(text.get(..span.start).unwrap_or_default());
+    spliced.extend_from_slice(replacement);
+    spliced.extend_from_slice(text.get(span.end..).unwrap_or_default());
+    spliced
+}
+
+/// `text` with an encoded value in place of the one at `span`, a blank kept
+/// before a comment that follows it.
+pub(crate) fn replace_value(
+    text: &[u8],
+    span: &Range<usize>,
+    encoded: &[u8],
+) -> Zeroizing<Vec<u8>> {
+    if text.get(span.end) != Some(&b'#') {
+        return splice(text, span, encoded);
+    }
+    let mut spaced = Zeroizing::new(Vec::with_capacity(encoded.len().saturating_add(1)));
+    spaced.extend_from_slice(encoded);
+    spaced.push(b' ');
+    splice(text, span, &spaced)
+}
+
+/// `text` with one more line at its end, the last one closed first.
+pub(crate) fn append_line(text: &[u8], line: &[u8]) -> Zeroizing<Vec<u8>> {
+    let room = text.len().saturating_add(line.len()).saturating_add(2);
+    let mut grown = Zeroizing::new(Vec::with_capacity(room));
+    grown.extend_from_slice(text);
+    if !text.is_empty() && !text.ends_with(b"\n") {
+        grown.push(b'\n');
+    }
+    grown.extend_from_slice(line);
+    grown.push(b'\n');
+    grown
+}
+
+/// `text` with an encoded value assigned to a new key at its end.
+pub(crate) fn append(text: &[u8], key: &str, encoded: &[u8]) -> Zeroizing<Vec<u8>> {
+    let room = key.len().saturating_add(encoded.len()).saturating_add(1);
+    let mut line = Zeroizing::new(Vec::with_capacity(room));
+    line.extend_from_slice(key.as_bytes());
+    line.push(b'=');
+    line.extend_from_slice(encoded);
+    append_line(text, &line)
+}
+
 fn refused(line: usize, key: Option<String>, reason: String) -> Error {
     Error::ImportSourceUnparsable {
         line: Some(line),
@@ -100,7 +237,11 @@ struct Reader<'a> {
     bytes: &'a [u8],
     at: usize,
     line: usize,
+    comments: Vec<Range<usize>>,
 }
+
+/// A value read to its end, or why dotenv readers disagree on it.
+type Value = std::result::Result<Zeroizing<Vec<u8>>, &'static str>;
 
 impl Reader<'_> {
     fn peek(&self) -> Option<u8> {
@@ -152,14 +293,16 @@ impl Reader<'_> {
         }
     }
 
-    fn assignment(&mut self) -> Result<Option<Assignment>> {
+    fn assignment(&mut self) -> Result<Option<Located>> {
         loop {
+            let start = self.at;
             self.skip_blanks();
             if self.peek().is_none() {
                 return Ok(None);
             }
             if self.peek() == Some(b'#') {
                 self.skip_comment();
+                self.comments.push(start..self.at);
             } else if self.at_line_end() {
                 self.end_line();
             } else {
@@ -178,15 +321,21 @@ impl Reader<'_> {
         self.advance();
         self.skip_blanks();
         let quoted = matches!(self.peek(), Some(b'\'' | b'"'));
+        let start = self.at;
         let value = match self.peek() {
             Some(b'\'') => self.single_quoted(),
             Some(b'"') => self.double_quoted(),
-            _ => self.unquoted(),
+            _ => Ok(self.unquoted()),
         };
         let value = match value {
             Ok(value) => value,
             Err(reason) => return Err(refused(line, Some(key), reason.to_owned())),
         };
+        let mut value_span = start..self.at;
+        if !quoted {
+            let spelled = self.bytes.get(value_span.clone()).unwrap_or_default();
+            value_span.end = start.saturating_add(spelled.trim_ascii_end().len());
+        }
         if quoted {
             let blank = self.skip_blanks();
             if !self.at_line_end() && (!blank || self.peek() != Some(b'#')) {
@@ -197,10 +346,14 @@ impl Reader<'_> {
             self.skip_comment();
         }
         self.end_line();
-        Ok(Some(Assignment {
+        Ok(Some(Located {
             key,
-            line: Some(line),
-            value: Secret::read_from(&mut value.as_slice())?,
+            line,
+            value_span,
+            value: match value {
+                Ok(value) => Ok(Secret::read_from(&mut value.as_slice())?),
+                Err(reason) => Err(reason),
+            },
         }))
     }
 
@@ -230,39 +383,43 @@ impl Reader<'_> {
         Zeroizing::new(Vec::with_capacity(self.bytes.len().saturating_sub(self.at)))
     }
 
-    fn single_quoted(&mut self) -> std::result::Result<Zeroizing<Vec<u8>>, &'static str> {
+    /// The outer refusal is a quote that never closes, past which no line can be
+    /// told from another; the inner one is about this value alone.
+    fn single_quoted(&mut self) -> std::result::Result<Value, &'static str> {
         let mut value = self.buffer();
         self.advance();
         loop {
             match self.bump() {
                 None => return Err(UNTERMINATED),
-                Some(b'\'') => return Ok(value),
+                Some(b'\'') => return Ok(Ok(value)),
                 Some(byte) => value.push(byte),
             }
         }
     }
 
-    fn double_quoted(&mut self) -> std::result::Result<Zeroizing<Vec<u8>>, &'static str> {
+    fn double_quoted(&mut self) -> std::result::Result<Value, &'static str> {
         let mut value = self.buffer();
+        let mut disputed = None;
         self.advance();
         loop {
             match self.bump() {
                 None => return Err(UNTERMINATED),
-                Some(b'"') => return Ok(value),
+                Some(b'"') => return Ok(disputed.map_or(Ok(value), Err)),
                 Some(b'\\') => match self.bump() {
                     Some(escaped @ (b'"' | b'\\')) => value.push(escaped),
                     None => return Err(UNTERMINATED),
-                    Some(_) => return Err(ESCAPE),
+                    Some(_) => disputed = disputed.or(Some(ESCAPE)),
                 },
-                Some(b'$') => return Err(INTERPOLATION),
-                Some(b'`') => return Err(COMMAND),
+                Some(b'$') => disputed = disputed.or(Some(INTERPOLATION)),
+                Some(b'`') => disputed = disputed.or(Some(COMMAND)),
                 Some(byte) => value.push(byte),
             }
         }
     }
 
-    fn unquoted(&mut self) -> std::result::Result<Zeroizing<Vec<u8>>, &'static str> {
+    fn unquoted(&mut self) -> Value {
         let mut value = self.buffer();
+        let mut disputed = None;
         while !self.at_line_end() {
             let Some(byte) = self.peek() else { break };
             let after_blank = self
@@ -272,10 +429,10 @@ impl Reader<'_> {
                 .is_some_and(|&previous| previous == b' ' || previous == b'\t');
             match byte {
                 b'#' if after_blank => break,
-                b'$' => return Err(INTERPOLATION),
-                b'`' => return Err(COMMAND),
+                b'$' => disputed = disputed.or(Some(INTERPOLATION)),
+                b'`' => disputed = disputed.or(Some(COMMAND)),
                 b'\'' | b'"' | b'\\' | b'~' | b';' | b'&' | b'|' | b'<' | b'>' | b'(' | b')' => {
-                    return Err(SHELL_CHARACTER);
+                    disputed = disputed.or(Some(SHELL_CHARACTER));
                 }
                 _ => value.push(byte),
             }
@@ -287,7 +444,7 @@ impl Reader<'_> {
         {
             value.pop();
         }
-        Ok(value)
+        disputed.map_or(Ok(value), Err)
     }
 }
 
@@ -397,17 +554,52 @@ mod tests {
         assert_eq!(refusal(b"A=1\nK=\xff\n").0, Some(2));
     }
 
+    #[test]
+    fn a_replaced_value_keeps_the_rest_of_its_line_and_the_file() {
+        let text = b"# c\nexport A = old  # note\nB=\"${X}\"\nC= #empty\r\nD='x\ny'\n";
+        let set = |key: &str, value: &[u8]| {
+            let file = locate(text).expect("lines that can be told apart");
+            let held = file
+                .assignments
+                .into_iter()
+                .find(|one| one.key == key)
+                .expect("the key");
+            let encoded = encode(value).expect("a value with a spelling");
+            String::from_utf8(replace_value(text, &held.value_span, &encoded).to_vec())
+                .expect("text")
+        };
+        assert_eq!(
+            set("A", b"new one"),
+            "# c\nexport A = 'new one'  # note\nB=\"${X}\"\nC= #empty\r\nD='x\ny'\n"
+        );
+        assert_eq!(
+            set("C", b"now"),
+            "# c\nexport A = old  # note\nB=\"${X}\"\nC= now #empty\r\nD='x\ny'\n"
+        );
+        assert_eq!(
+            set("D", b"z"),
+            "# c\nexport A = old  # note\nB=\"${X}\"\nC= #empty\r\nD=z\n"
+        );
+    }
+
+    #[test]
+    fn a_value_no_spelling_carries_is_refused() {
+        assert_eq!(encode(b"it's $x").err(), Some(UNSPELLABLE));
+        assert_eq!(encode(b"a\rb").err(), Some(NOT_TEXT_ON_A_LINE));
+        assert_eq!(encode(b"\xff").err(), Some(NOT_TEXT_ON_A_LINE));
+    }
+
     mod properties {
         use proptest::prelude::*;
 
-        use super::super::parse;
+        use super::super::{append, encode, locate, parse, replace_value};
         use super::bytes_of;
         use crate::error::Error;
         use crate::fuzzing::CANARY;
 
         /// The test-only encoder: single quotes when the value holds none,
         /// otherwise double quotes with the two escapes this reader accepts.
-        fn encode(key: &str, value: &str) -> String {
+        fn test_encoded(key: &str, value: &str) -> String {
             if value.contains('\'') {
                 let escaped = value.replace('\\', "\\\\").replace('"', "\\\"");
                 format!("{key}=\"{escaped}\"\n")
@@ -426,9 +618,40 @@ mod tests {
         }
 
         proptest! {
+            /// A value written over one key, or appended, reads back as itself
+            /// and every other assignment reads as it did.
+            #[test]
+            fn a_written_value_reads_back_and_moves_nothing_else(
+                pairs in assignments(),
+                at in 0usize..7,
+                value in "[ -~\t\n]{0,24}",
+            ) {
+                let text: String = pairs.iter().map(|(key, value)| test_encoded(key, value)).collect();
+                let Ok(encoded) = encode(value.as_bytes()) else { return Ok(()) };
+                let mut expected: Vec<(String, Vec<u8>)> = pairs
+                    .into_iter()
+                    .map(|(key, value)| (key, value.into_bytes()))
+                    .collect();
+                let written = if let Some(held) = expected.get_mut(at) {
+                    held.1 = value.into_bytes();
+                    let file = locate(text.as_bytes()).expect("an encoded file is accepted");
+                    let span = file.assignments.get(at).expect("the same key").value_span.clone();
+                    replace_value(text.as_bytes(), &span, &encoded)
+                } else {
+                    expected.push(("APPENDED_KEY".to_owned(), value.into_bytes()));
+                    append(text.as_bytes(), "APPENDED_KEY", &encoded)
+                };
+                let read: Vec<(String, Vec<u8>)> = parse(&written)
+                    .expect("a written file is accepted")
+                    .iter()
+                    .map(|assignment| (assignment.key.clone(), bytes_of(&assignment.value)))
+                    .collect();
+                prop_assert_eq!(read, expected);
+            }
+
             #[test]
             fn an_encoded_file_reads_back_as_written(pairs in assignments()) {
-                let text: String = pairs.iter().map(|(key, value)| encode(key, value)).collect();
+                let text: String = pairs.iter().map(|(key, value)| test_encoded(key, value)).collect();
                 let read: Vec<(String, Vec<u8>)> = parse(text.as_bytes())
                     .expect("an encoded file is accepted")
                     .iter()

@@ -96,6 +96,71 @@ protonpass = { mode = "protonpass-to-safix", protonpass = { vault = "{user}", ti
 dashlane = { mode = "dashlane-to-safix", dashlane = { title = "{name}" } }
 bws = { mode = "bws-to-safix", bws = { project = "e325ea69-a3ab-4dff-836f-b02e013fe530", key = "{name}" } }
 
+[sops-file.mappings.mail]
+mode = "two-way"
+safix = { user = "alice", name = "mail-password" }
+sops-file = { file = "/srv/billing/secrets.yaml", key = "billing/token", format = "yaml" }
+
+[age-dotenv.files.team]
+path = "deploy/team.env.age"
+all_recipients_after_write = ["age1fixturedeclaaa0000000000000000000000000000000000000000000000"]
+
+[age-dotenv.mappings.mail]
+mode = "two-way"
+safix = { user = "alice", name = "mail-password" }
+age-dotenv = { file = "team", key = "API_TOKEN" }
+
+[gopass.mappings.mail]
+mode = "two-way"
+safix = { user = "alice", name = "mail-password" }
+gopass = { path = "team/web", fields = { url = "https://mail.example.org", tags = ["work"] } }
+
+[passage.mappings.mail]
+mode = "two-way"
+safix = { user = "alice", name = "mail-password" }
+passage = { path = "team/web" }
+
+[ejson]
+keydir = "~/.ejson"
+
+[ejson.mappings.mail]
+mode = "ejson-to-safix"
+safix = { user = "alice", name = "mail-password" }
+ejson = { file = "app.ejson", key = "api/token" }
+
+[kubernetes]
+context = "fixture"
+
+[kubernetes.mappings.mail]
+mode = "two-way"
+safix = { user = "alice", name = "mail-password" }
+kubernetes = { namespace = "app", secret = "web.v1", key = "token" }
+
+[macos-keychain.mappings.mail]
+mode = "two-way"
+safix = { user = "alice", name = "mail-password" }
+macos-keychain = { service = "web", account = "alice", label = "Web" }
+
+[setec]
+server = "https://secrets.example.ts.net"
+
+[setec.mappings.mail]
+mode = "two-way"
+safix = { user = "alice", name = "mail-password" }
+setec = { name = "prod/token" }
+
+[age-dotenv.files.read-only]
+path = "deploy/other.env.age"
+
+[mirrors.files]
+users = ["bob"]
+names = ["api-key"]
+sops-file = { mode = "backup", sops-file = { file = "team/{user}.yaml", key = "{name}" } }
+age-dotenv = { mode = "age-dotenv-to-safix", age-dotenv = { file = "read-only", key = "API_KEY" } }
+gopass = { mode = "safix-to-gopass", gopass = { path = "{user}/{name}" } }
+kubernetes = { mode = "backup", kubernetes = { namespace = "{user}", secret = "{name}", key = "value" } }
+setec = { mode = "backup", setec = { name = "{user}/{name}" } }
+
 [mirrors.keyring]
 users = ["alice", "bob"]
 names = ["deploy-*", "mail-*"]

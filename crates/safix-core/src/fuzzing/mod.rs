@@ -29,6 +29,7 @@ pub mod der;
 pub mod dotenv_import;
 pub mod git_ident;
 pub mod gpg_listing;
+pub mod keychain_password;
 pub mod mountinfo;
 pub mod openssh_key;
 pub mod pass_body;
@@ -153,6 +154,12 @@ pub const INVENTORY: &[Target] = &[
         cases: 64,
         replayed: true,
         oracle: Some(gpg_listing::oracle),
+    },
+    Target {
+        name: "keychain_password",
+        cases: 64,
+        replayed: true,
+        oracle: Some(keychain_password::oracle),
     },
     Target {
         name: "git_ident",

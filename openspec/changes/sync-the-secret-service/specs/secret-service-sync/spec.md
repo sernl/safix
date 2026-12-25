@@ -24,6 +24,7 @@ safix SHALL converge each mapping declared under `flake.safix.secretService.mapp
 ### Requirement: A value travels only on standard input and standard output
 
 A value SHALL reach `secret-tool` only on its standard input and leave it only on its standard output, and SHALL NOT appear in any argument vector or environment variable of any process safix starts.
+Every item written SHALL be read back, and refused where the keyring gives back anything else.
 A mapping SHALL NOT carry a field, and a declared field SHALL be refused at evaluation and at run time.
 
 #### Scenario: The value is in no argument vector

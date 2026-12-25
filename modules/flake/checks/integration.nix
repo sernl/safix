@@ -150,6 +150,9 @@ let
   # The programs a test drives, out of the compiled suite.
   programsOf = suite: {
     SAFIX_TEST_BINARY = "${suite}/libexec/safix";
+    # The directory every registered store target's stand-in is in, by name.
+    SAFIX_TEST_STORE_STUBS = "${suite}/libexec";
+    SAFIX_TEST_SECRET_TOOL_STUB = "${suite}/libexec/safix-secret-tool-stub";
     SAFIX_TEST_NIX_STUB = "${suite}/libexec/safix-nix-stub";
     SAFIX_TEST_SHIM = "${suite}/libexec/safix-test-shim";
     SAFIX_TEST_CLAN_STUB = "${suite}/libexec/safix-clan-stub";

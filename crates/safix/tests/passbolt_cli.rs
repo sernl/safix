@@ -38,8 +38,8 @@ fn map(fixture: &mut Fixture, mapping: &str, mode: &str, name: &str, id: &str, f
         mapping,
         mode,
         ("alice", name),
-        json!({ "id": id }),
-        fields,
+        &json!({ "id": id }),
+        &fields,
     );
     fixture
         .run_with(&["set", "alice", name], "safix-before")

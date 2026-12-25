@@ -32,8 +32,8 @@ fn map(fixture: &mut Fixture, id: &str, mode: &str, name: &str, title: &str, fie
         id,
         mode,
         ("alice", name),
-        json!({ "title": title }),
-        fields,
+        &json!({ "title": title }),
+        &fields,
     );
 }
 

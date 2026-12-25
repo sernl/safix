@@ -24,6 +24,7 @@
 mod harness;
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::path::Path;
 
 use harness::{ALICE_FILE, Fixture};
@@ -50,13 +51,17 @@ fn attributes(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
 }
 
 fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    let mut text = String::new();
+    for byte in bytes {
+        write!(text, "{byte:02x}").unwrap();
+    }
+    text
 }
 
 fn unhex(text: &str) -> Vec<u8> {
-    (0..text.len())
-        .step_by(2)
-        .map(|at| u8::from_str_radix(&text[at..at + 2], 16).unwrap())
+    text.as_bytes()
+        .chunks(2)
+        .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
         .collect()
 }
 
@@ -135,8 +140,8 @@ fn declared() -> Fixture {
             id,
             mode,
             ("alice", name),
-            json!({ "attributes": { "service": service, "account": "alice" }, "label": label }),
-            json!({}),
+            &json!({ "attributes": { "service": service, "account": "alice" }, "label": label }),
+            &json!({}),
         );
     }
     fixture
@@ -174,9 +179,17 @@ fn a_push_stores_the_value_on_standard_input() {
         "the keyring does not hold exactly the one item the push declares"
     );
     assert_eq!(
-        recorded(&spool, "argv").last().map(String::as_str),
-        Some("store --label=Grafana (alice) account alice service grafana"),
-        "the value's write was not the one store invocation, attributes as pairs"
+        recorded(&spool, "argv")
+            .iter()
+            .rev()
+            .take(2)
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        [
+            "lookup account alice service grafana",
+            "store --label=Grafana (alice) account alice service grafana",
+        ],
+        "the write was not one store invocation, attributes as pairs, read back once"
     );
 
     let again = fixture
@@ -488,8 +501,8 @@ fn a_declared_field_is_refused_at_run_time() {
         "push",
         "safix-to-secret-service",
         ("alice", "push-me"),
-        json!({ "attributes": { "service": "grafana" }, "label": null }),
-        json!({ "username": "alice@example.com" }),
+        &json!({ "attributes": { "service": "grafana" }, "label": null }),
+        &json!({ "username": "alice@example.com" }),
     );
     let spool = fixture.secret_service_spool();
     let extra = fixture.secret_service_env();

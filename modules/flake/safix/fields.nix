@@ -202,6 +202,72 @@ let
       notes = "stdin";
       tags = "unsupported";
     };
+
+    # A key path names one value and nothing beside it.
+    sops-file = {
+      username = "unsupported";
+      url = "unsupported";
+      notes = "unsupported";
+      tags = "unsupported";
+    };
+
+    # A dotenv line is a key and a value.
+    age-dotenv = {
+      username = "unsupported";
+      url = "unsupported";
+      notes = "unsupported";
+      tags = "unsupported";
+    };
+
+    # The whole entry, fields included, crosses on standard input.
+    gopass = {
+      username = "stdin";
+      url = "stdin";
+      notes = "stdin";
+      tags = "stdin";
+    };
+
+    # The whole entry, fields included, crosses on standard input.
+    passage = {
+      username = "stdin";
+      url = "stdin";
+      notes = "stdin";
+      tags = "stdin";
+    };
+
+    # A key path names one value and nothing beside it.
+    ejson = {
+      username = "unsupported";
+      url = "unsupported";
+      notes = "unsupported";
+      tags = "unsupported";
+    };
+
+    # A Secret's key names bytes; labels and annotations belong to the whole Secret
+    # and to whoever made it.
+    kubernetes = {
+      username = "unsupported";
+      url = "unsupported";
+      notes = "unsupported";
+      tags = "unsupported";
+    };
+
+    # The account is part of the address, and an item's other attributes are
+    # readable without unlocking the keychain.
+    macos-keychain = {
+      username = "unsupported";
+      url = "unsupported";
+      notes = "unsupported";
+      tags = "unsupported";
+    };
+
+    # A setec secret is a name and bytes.
+    setec = {
+      username = "unsupported";
+      url = "unsupported";
+      notes = "unsupported";
+      tags = "unsupported";
+    };
   };
 in
 {

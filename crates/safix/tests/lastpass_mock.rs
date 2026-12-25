@@ -344,8 +344,8 @@ fn safix_writes_and_reads_back_through_the_real_client() {
         "both",
         "two-way",
         ("alice", "both-ways"),
-        serde_json::json!({ "name": "safix/both" }),
-        serde_json::json!({ "username": "alice@example.com", "notes": "line one\nline two" }),
+        &serde_json::json!({ "name": "safix/both" }),
+        &serde_json::json!({ "username": "alice@example.com", "notes": "line one\nline two" }),
     );
     fixture
         .run_with(&["set", "alice", "both-ways"], "first line\nsecond line")

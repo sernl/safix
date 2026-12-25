@@ -104,7 +104,7 @@
           bitwarden = record "bitwarden" { server = str null; } { };
           onepassword = record "onepassword" { account = str null; } { };
         }
-        // lib.mapAttrs (target: _: record target { } { }) (
+        // lib.mapAttrs (_: target: typed target.declaration.type { }) (
           import ../safix/store-targets.nix { inherit lib; }
         );
 
