@@ -223,3 +223,22 @@ Every write is read back, and nothing is deleted.
 A two-way mapping remembers its last agreement in the Secret `<secret>.safix-sync-state`, under the same key.
 No field is carried.
 The refusals are under [Registered store targets](../refusals.md#registered-store-targets); the guide is [Syncing with a Kubernetes Secret](../../guides/kubernetes.md).
+
+## The macos-keychain target
+
+```text
+safix audit macos-keychain [<mapping>...] [--json]
+safix sync macos-keychain [<mapping>...] [--json]
+```
+
+Compares or converges `flake.safix.macosKeychain.mappings` with generic password items of one macOS keychain, through `/usr/bin/security`.
+An address is `service=<service> account=<account>`.
+
+A read is `find-generic-password -g`.
+A write is one command on the standard input of `security -i`, the value in hexadecimal, and is read back; the command's argument vector is `-i`.
+A value longer than about 1900 bytes is refused, because `security` reads a command of at most 4094 bytes there.
+Nothing is unlocked and nothing is deleted.
+A two-way mapping remembers its last agreement in an item whose service is `<service>.safix-sync-state`.
+No field is carried.
+This target was written from Apple's manual and source and has not been run against a real keychain.
+The refusals are under [Registered store targets](../refusals.md#registered-store-targets); the guide is [Syncing with the macOS keychain](../../guides/macos-keychain.md).

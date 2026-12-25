@@ -59,6 +59,8 @@ pub enum StoreTarget {
     Ejson,
     /// Keys of Kubernetes Secrets, through `kubectl`.
     Kubernetes,
+    /// Generic password items in one macOS keychain, through `security`.
+    MacosKeychain,
 }
 
 impl StoreTarget {
@@ -71,6 +73,7 @@ impl StoreTarget {
         Self::Passage,
         Self::Ejson,
         Self::Kubernetes,
+        Self::MacosKeychain,
     ];
 
     /// The word the command line, the modes and the reports name this target
@@ -85,6 +88,7 @@ impl StoreTarget {
             Self::Passage => "passage",
             Self::Ejson => "ejson",
             Self::Kubernetes => "kubernetes",
+            Self::MacosKeychain => "macos-keychain",
         }
     }
 
@@ -100,6 +104,7 @@ impl StoreTarget {
             Self::Passage => "flake.safix.passage",
             Self::Ejson => "flake.safix.ejson",
             Self::Kubernetes => "flake.safix.kubernetes",
+            Self::MacosKeychain => "flake.safix.macosKeychain",
         }
     }
 
@@ -114,6 +119,7 @@ impl StoreTarget {
             Self::Passage => "the passage store",
             Self::Ejson => "the EJSON files",
             Self::Kubernetes => "the declared Kubernetes cluster",
+            Self::MacosKeychain => "the macOS keychain",
         }
     }
 
@@ -130,6 +136,7 @@ impl StoreTarget {
             Self::Passage => ["safix-to-passage", "passage-to-safix"],
             Self::Ejson => ["safix-to-ejson", "ejson-to-safix"],
             Self::Kubernetes => ["safix-to-kubernetes", "kubernetes-to-safix"],
+            Self::MacosKeychain => ["safix-to-macos-keychain", "macos-keychain-to-safix"],
         }
     }
 
@@ -292,6 +299,9 @@ pub(crate) fn open<'p>(
         StoreTarget::Passage => Ok(Box::new(crate::pass_tree::PassTree::passage(declared)?)),
         StoreTarget::Ejson => Ok(Box::new(crate::ejson::Ejson::open(workspace, declared)?)),
         StoreTarget::Kubernetes => Ok(Box::new(crate::kubernetes::Kubernetes::open(declared)?)),
+        StoreTarget::MacosKeychain => Ok(Box::new(crate::macos_keychain::MacosKeychain::open(
+            workspace, declared,
+        )?)),
     }
 }
 

@@ -196,6 +196,7 @@ never their contents. The exit status is the same with or without it.
   passage          an entry of a passage store
   ejson            a value in an EJSON file, read and never written
   kubernetes       a key of a Kubernetes Secret
+  macos-keychain   an item of a macOS keychain
 
 \u{2500}\u{2500} the clan target \u{2500}\u{2500}
 Both sides of each mapping are read and compared, and nothing is written. A
@@ -313,6 +314,7 @@ refusal alone, in both modes.
   passage          an entry of a passage store
   ejson            a value in an EJSON file, read and never written
   kubernetes       a key of a Kubernetes Secret
+  macos-keychain   an item of a macOS keychain
 
 \u{2500}\u{2500} the clan target \u{2500}\u{2500}
 Moves values across the boundary to or from clan, one declared mapping at a

@@ -120,6 +120,12 @@ path = "tests/support/op-stub.rs"
 name = "safix-secret-tool-stub"
 path = "tests/support/secret-tool-stub.rs"
 
+# A macOS `security` written from Apple's manual and source, for the
+# macos_keychain suite: no check of this repository runs the real one.
+[[bin]]
+name = "safix-security-stub"
+path = "tests/support/security-stub.rs"
+
 # A `kubectl` holding Secrets in a directory, for the kubernetes suite. The real
 # command runs in `checks.safix-kubernetes-cli`, against an HTTP double.
 [[bin]]

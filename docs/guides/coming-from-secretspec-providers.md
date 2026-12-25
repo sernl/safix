@@ -15,7 +15,7 @@ Where a row says secretspec reads through safix, the route is secretspec's `safi
 
 | secretspec provider | What safix offers |
 | --- | --- |
-| `keyring` | On Linux, the `secret-service` sync target, through libsecret's `secret-tool`, in all four modes: [Syncing with the desktop keyring](secret-service.md). The macOS Keychain is not a target yet. |
+| `keyring` | On Linux, the `secret-service` sync target, through libsecret's `secret-tool`: [Syncing with the desktop keyring](secret-service.md). On macOS, the `macos-keychain` sync target, through `security`: [Syncing with the macOS keychain](macos-keychain.md). Both in all four modes. |
 | `kdbx` | The `keepassxc` sync target, through `keepassxc-cli`. |
 | `pass` | The `pass` sync target. |
 | `gopass` | The `gopass` sync target, through `gopass`, in all four modes with `username`, `url`, `notes` and `tags`: [Syncing with gopass and passage](gopass-and-passage.md). The same page covers `passage`, which secretspec has no provider for. |

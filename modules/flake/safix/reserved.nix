@@ -40,5 +40,6 @@
     "passage"
     "ejson"
     "kubernetes"
+    "macos-keychain"
   ];
 }

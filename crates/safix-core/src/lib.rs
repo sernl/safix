@@ -108,6 +108,7 @@ mod key_fixtures;
 pub mod keygen;
 pub mod kubernetes;
 mod lock_bump;
+pub mod macos_keychain;
 pub mod migrate;
 pub mod model;
 pub mod nix;

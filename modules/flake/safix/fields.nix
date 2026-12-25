@@ -209,6 +209,15 @@ let
       notes = "unsupported";
       tags = "unsupported";
     };
+
+    # The account is part of the address, and an item's other attributes are
+    # readable without unlocking the keychain.
+    macos-keychain = {
+      username = "unsupported";
+      url = "unsupported";
+      notes = "unsupported";
+      tags = "unsupported";
+    };
   };
 in
 {

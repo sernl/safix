@@ -78,6 +78,15 @@
           }
           // side
         );
+      item =
+        side:
+        one "macosKeychain" { } "two-way" (
+          {
+            service = "web";
+            account = "alice";
+          }
+          // side
+        );
     in
     {
       checks.safix-store-targets = mkStructuralCheck {
@@ -208,6 +217,11 @@
             badKey = secret { key = "a/b"; };
             record = secret { secret = "web.safix-sync-state"; };
           };
+          macosKeychain = {
+            sound = item { };
+            lineBreak = item { account = "a\nb"; };
+            record = item { service = "web.safix-sync-state"; };
+          };
         };
         expected = {
           sound = [ ];
@@ -307,6 +321,15 @@
             ];
             record = [
               "flake.safix.kubernetes.mappings.a names app/web.safix-sync-state#token, and a Secret whose name ends in '.safix-sync-state' is where safix records a two-way mapping's last agreement"
+            ];
+          };
+          macosKeychain = {
+            sound = [ ];
+            lineBreak = [
+              "flake.safix.macosKeychain.mappings.a names 'service=web account=a\nb', which holds a line break, which ends the command security reads"
+            ];
+            record = [
+              "flake.safix.macosKeychain.mappings.a names service=web.safix-sync-state account=alice, and an item whose service ends in '.safix-sync-state' is where safix records a two-way mapping's last agreement"
             ];
           };
         };

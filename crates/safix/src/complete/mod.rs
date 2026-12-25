@@ -588,6 +588,7 @@ mod tests {
                 "passage",
                 "ejson",
                 "kubernetes",
+                "macos-keychain",
             ]
         );
     }

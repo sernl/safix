@@ -146,6 +146,7 @@ Each variable below names the executable to run instead of the one `PATH` finds.
 | `SAFIX_PASSAGE` | `passage`, the password store that encrypts with age |
 | `SAFIX_EJSON` | `ejson` |
 | `SAFIX_KUBECTL` | `kubectl` |
+| `SAFIX_SECURITY` | `security`, macOS's keychain command; unset, `/usr/bin/security` and never one found on `PATH` |
 | `SAFIX_YKMAN` | `ykman` |
 | `SAFIX_SSH` | `ssh` |
 | `SAFIX_SSH_KEYGEN` | `ssh-keygen` |
