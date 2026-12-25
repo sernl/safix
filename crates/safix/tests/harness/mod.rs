@@ -1031,9 +1031,9 @@ impl Fixture {
     /// owner's placement, generator and all, under origin `shared`, and
     /// nothing in the grantee's run plan.
     pub fn grant(&mut self, owner: &str, name: &str, grantee: &str) {
-        let mut granted = self.placements[owner][name].clone();
-        granted["origin"] = json!("shared");
-        self.placements[grantee][name] = granted;
+        let mut placement = self.placements[owner][name].clone();
+        placement["origin"] = json!("shared");
+        self.placements[grantee][name] = placement;
         self.write_fixtures();
     }
 

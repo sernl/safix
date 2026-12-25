@@ -83,10 +83,13 @@ fn countdown_seconds(row: &str) -> u64 {
     let [hours, minutes, seconds] = parts[..] else {
         panic!("the countdown reads HH:MM:SS: {row}");
     };
-    days.parse::<u64>().expect("the days are a number") * 86_400
-        + hours * 3_600
-        + minutes * 60
-        + seconds
+    let days: u64 = days.parse().expect("the days are a number");
+    [(days, 86_400), (hours, 3_600), (minutes, 60), (seconds, 1)]
+        .into_iter()
+        .try_fold(0_u64, |total, (count, unit)| {
+            count.checked_mul(unit)?.checked_add(total)
+        })
+        .expect("a countdown fits in u64")
 }
 
 /// The two remedies, named by what can mint the value and nothing else.
@@ -177,13 +180,17 @@ fn rotate_due_mints_the_generated_value_lists_the_typed_one_and_restarts_the_cou
         .expect("the rotated entry has a row")
         .to_owned();
     let countdown = countdown_seconds(&rotated);
-    let deadline = updated + HOUR;
+    let deadline = updated.checked_add(HOUR).expect("a deadline fits in u64");
+    let earliest = deadline
+        .checked_sub(list_ended)
+        .expect("the listing ends before the deadline");
+    let latest = deadline
+        .checked_sub(list_started)
+        .expect("the listing starts before the deadline");
     assert!(
-        (deadline - list_ended..=deadline - list_started).contains(&countdown),
-        "the rotated value's countdown restarts at its full hour, less the {}..={} seconds \
-         since its write:\n{rotated}",
-        list_started - updated,
-        list_ended - updated
+        (earliest..=latest).contains(&countdown),
+        "the rotated value's countdown restarts at its full hour, read between {earliest} \
+         and {latest} seconds before its deadline:\n{rotated}"
     );
     fixture
         .run(&["check"])
