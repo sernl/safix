@@ -514,7 +514,7 @@ impl Report {
     /// Whether every mapping compared, on every target the run scoped to,
     /// agreed.
     ///
-    /// Findings alone decide this. A `lingering` entry on either target's
+    /// Findings alone decide this. A `lingering` entry on any target's
     /// section never does, for the reason each section's own `is_clean` gives.
     #[must_use]
     pub fn is_clean(&self) -> bool {

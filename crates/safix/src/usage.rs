@@ -241,6 +241,13 @@ never their contents. The exit status is the same with or without it.
   cloudflare       a Cloudflare Secrets Store secret, created where absent and
                    never read
 
+\u{2500}\u{2500} every target \u{2500}\u{2500}
+Both sides of each selected mapping are read and compared, through the store's
+own command where it has one, and neither side is written. Under every target
+but clan a mapping is reported as agreeing, diverged, diverged in named fields,
+or unjudgeable. The sections below say what a target does besides; one with no
+section adds nothing to this.
+
 \u{2500}\u{2500} the clan target \u{2500}\u{2500}
 Both sides of each mapping are read and compared, and nothing is written. A
 mapping agrees when both sides hold the same bytes, and also when neither
@@ -347,18 +354,18 @@ names, are reported as lingering.
 
 \u{2500}\u{2500} why this is a verb of its own and not four more rows in `check` \u{2500}\u{2500}
 `check` decrypts nothing, which is what lets one machine judge files
-belonging to people whose keys it does not have, and it needs no clan and no
-password database. This comparison needs both of those powers on the clan
-target and the database's own password on the keepassxc target. Carrying
-them here is what keeps both of `check`'s properties unconditionally true.
+belonging to people whose keys it does not have, and it needs no other store.
+This comparison needs both: safix's side decrypted, and the store reachable
+and open, with its own password, session or credentials. Carrying them here is
+what keeps both of `check`'s properties unconditionally true.
 
-A mapping this operator cannot decrypt, or a database entry the store's own
-command refuses over, is reported rather than skipped, as one that could not
+A mapping this operator cannot decrypt, or an item the store's own command
+refuses over, is reported rather than skipped, as one that could not
 be judged. A report that dropped it would be a report about who ran it, and
 a clean one would mean `what I could see agrees` while reading as `the
 mappings agree`.
 
-Nothing here writes, on either target. No value, and no digest of one,
+Nothing here writes, on any target. No value, and no digest of one,
 reaches the report.
 
 This compares bridge mappings. The record of which values safix revealed, when
@@ -2117,9 +2124,9 @@ justified it, on a disk \u{2014} the shape this command exists to avoid. There
 is nothing here that writes one.
 
 `safix audit` is the report over the same declarations: it compares both
-sides of every mapping, on either target, and writes nothing. It is separate
+sides of every mapping, on every target, and writes nothing. It is separate
 from `check` because it needs what `check` refuses \u{2014} a decryption of the
-safix side, and either clan or the password database's own password.
+safix side, and the other store's own password, session or credentials.
 
 \u{2500}\u{2500} what sync's keepassxc target is, and how it differs from the clan target \u{2500}\u{2500}
 `sync keepassxc` converges declared safix entries with entries in your

@@ -1299,12 +1299,12 @@ fn parse_dispatch(
     })
 }
 
-/// The bridge report, over the named target or both, narrowed by mapping
+/// The bridge report, over the named target or all of them, narrowed by mapping
 /// names and, for the clan target, `--direction`.
 ///
 /// A verb rather than rows in `check`, and the exit codes are `check`'s: zero
 /// when every compared mapping's two sides agree, one when any of them does
-/// not. `lingering` entries never move the exit status, on either target.
+/// not. `lingering` entries never move the exit status, on any target.
 fn audit_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     const FORM: &str = grammar::AUDIT.form;
     let dispatch = parse_dispatch("audit", FORM, arguments)?;
