@@ -2157,14 +2157,13 @@ impl Fixture {
         let entry = declared
             .entry(target.to_owned())
             .or_insert_with(|| json!({ "settings": {}, "mappings": [] }));
-        let mut mapping = json!({
+        entry["mappings"].as_array_mut().unwrap().push(json!({
             "id": id,
             "mode": mode,
             "safix": { "user": user, "name": name },
-        });
-        mapping["fields"] = fields;
-        mapping["store"] = store;
-        entry["mappings"].as_array_mut().unwrap().push(mapping);
+            "fields": fields,
+            "store": store,
+        }));
         self.write_fixtures();
     }
 
