@@ -187,6 +187,7 @@
         alice = {
           recipient = "age1fixtureaaa00000000000000000000000000000000000000000000000";
           private.seed.intermediary = true;
+          private.pulled.intermediary = true;
         };
       };
 
@@ -270,7 +271,7 @@
             mappings = {
               push = mapping "safix-to-clan" "alice" "seed" "a";
               both = mapping "two-way" "alice" "seed" "b";
-              pull = mapping "clan-to-safix" "alice" "seed" "c";
+              pull = mapping "clan-to-safix" "alice" "pulled" "c";
             };
           };
 
