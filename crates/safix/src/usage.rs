@@ -170,7 +170,7 @@ declaration and unset SAFIX_VAULT_ROOT yourself once it finishes.
 
 /// `safix audit -h`.
 pub const AUDIT: &str = "\
-safix audit [clan|keepassxc|pass|bitwarden|1password|lastpass|protonpass|dashlane|bws|passbolt|keeper] [<mapping>...] [--direction <value>] [--json]
+safix audit [clan|keepassxc|pass|bitwarden|1password|secret-service|lastpass|protonpass|dashlane|bws|passbolt|keeper] [<mapping>...] [--direction <value>] [--json]
 
 Compare declared mappings and change nothing. With no target it compares every
 mapping of every target; naming one narrows to that target's own mappings,
@@ -251,6 +251,12 @@ another entry are themselves secrets. Items in a declared vault that no
 mapping declares are reported alongside as information \u{2014} lingering \u{2014} and
 never move the exit status.
 
+\u{2500}\u{2500} the secret-service target \u{2500}\u{2500}
+Both sides of each mapping are read and compared, and nothing is written. The
+run first asks whether a Secret Service answers on the session bus, and is
+refused where none does within 10 seconds; a locked collection, or attributes
+matching more than one item, leaves that mapping unjudged.
+
 \u{2500}\u{2500} why this is a verb of its own and not four more rows in `check` \u{2500}\u{2500}
 `check` decrypts nothing, which is what lets one machine judge files
 belonging to people whose keys it does not have, and it needs no clan and no
@@ -273,7 +279,7 @@ and why is the access log, which `safix log` prints.
 
 /// `safix sync -h`.
 pub const SYNC: &str = "\
-safix sync [clan|keepassxc|pass|bitwarden|1password|lastpass|protonpass|dashlane|bws|passbolt|keeper] [<mapping>...] [--direction <value>] [--json]
+safix sync [clan|keepassxc|pass|bitwarden|1password|secret-service|lastpass|protonpass|dashlane|bws|passbolt|keeper] [<mapping>...] [--direction <value>] [--json]
 
 Converge declared relationships. With no target it converges every mapping
 of every target, each in its own declared direction or mode;
@@ -654,6 +660,18 @@ No check of this repository runs the real command, and that absence is permanent
 the package is unfree, there is no self-hostable server to point a sandboxed node
 at, and every authentication path needs the network. SAFIX_OP points safix at the
 command to run.
+
+\u{2500}\u{2500} the secret-service target \u{2500}\u{2500}
+A mapping names a keyring item by its attributes and declares one of
+safix-to-secret-service, secret-service-to-safix, two-way or backup. The run
+first asks whether a Secret Service answers on the session bus. Values cross on
+the standard input and output of libsecret's `secret-tool`, never in an argument
+vector; the attributes do, and any client on the bus can read them. Attributes
+matching more than one item are refused, and so is a write to an item carrying
+attributes the mapping does not name. safix never unlocks a keyring. A two-way
+mapping keeps its last agreement, a hash and never the value, in a second item
+whose one attribute is safix-sync-state. No field is carried, and nothing is
+deleted. SAFIX_SECRET_TOOL points safix at the command to run.
 
 \u{2500}\u{2500} the lastpass target \u{2500}\u{2500}
 A mapping names a site account by its full name, <folder>/<name>, and declares
@@ -1824,8 +1842,8 @@ safix \u{2014} secrets by declaration name, with explicit migration and key cust
   safix audit    [<target>] [<mapping>...]          report bridge or mirror drift
   safix sync     [<target>] [<mapping>...]          converge declared relationships
                  <target> is clan, keepassxc, pass, bitwarden, 1password,
-                 lastpass, protonpass, dashlane, bws, passbolt or
-                 keeper
+                 secret-service, lastpass, protonpass, dashlane, bws,
+                 passbolt or keeper
   safix keygen   [--kind age [--classic]|pgp] [...] create a protected local identity
   safix migrate [--abandon] <plan.json>            convert and verify before publishing
   safix migrate plan --from <tool> --out <dir> [...]

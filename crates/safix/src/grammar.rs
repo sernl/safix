@@ -140,6 +140,7 @@ pub(crate) const TARGETS: &[&str] = &[
     "pass",
     "bitwarden",
     "1password",
+    "secret-service",
     "lastpass",
     "protonpass",
     "dashlane",
@@ -346,10 +347,10 @@ pub(crate) const INIT: Grammar = Grammar {
     form: "init [--from <dotenv>] [--user <name>] [--recipient <public-key>] \
            [--project <name>] [--hybrid|--classic] [--yes]",
     summary: "declare a project in safix.toml",
-    forms: &[form(
-        &[FROM, USER, ONE_RECIPIENT, PROJECT, HYBRID, CLASSIC, YES],
-        &[],
-    )],
+    forms: &[
+        form(&[FROM, USER, ONE_RECIPIENT, PROJECT, HYBRID, YES], &[]),
+        form(&[FROM, USER, ONE_RECIPIENT, PROJECT, CLASSIC, YES], &[]),
+    ],
 };
 
 /// `safix set`.
@@ -584,7 +585,7 @@ const DISPATCH: &[Form] = &[Form {
 /// `safix audit`.
 pub(crate) const AUDIT: Grammar = Grammar {
     name: "audit",
-    form: "audit [clan|keepassxc|pass|bitwarden|1password|lastpass|protonpass|dashlane|bws|passbolt|keeper] [<mapping>...] [--direction <value>] [--json]",
+    form: "audit [clan|keepassxc|pass|bitwarden|1password|secret-service|lastpass|protonpass|dashlane|bws|passbolt|keeper] [<mapping>...] [--direction <value>] [--json]",
     summary: "report bridge or mirror drift",
     forms: DISPATCH,
 };
@@ -592,7 +593,7 @@ pub(crate) const AUDIT: Grammar = Grammar {
 /// `safix sync`.
 pub(crate) const SYNC: Grammar = Grammar {
     name: "sync",
-    form: "sync [clan|keepassxc|pass|bitwarden|1password|lastpass|protonpass|dashlane|bws|passbolt|keeper] [<mapping>...] [--direction <value>] [--json]",
+    form: "sync [clan|keepassxc|pass|bitwarden|1password|secret-service|lastpass|protonpass|dashlane|bws|passbolt|keeper] [<mapping>...] [--direction <value>] [--json]",
     summary: "converge declared relationships",
     forms: DISPATCH,
 };
@@ -603,9 +604,11 @@ pub(crate) const KEYGEN: Grammar = Grammar {
     form: "keygen [--for-someone-else] [--hybrid|--classic] [<user>] | keygen --show | keygen --kind age [--hybrid|--classic] | keygen --kind pgp --uid <identity> [--expires <2y>]",
     summary: "create a protected local identity",
     forms: &[
-        leading(&[FOR_SOMEONE_ELSE, HYBRID, CLASSIC], &[Kind::User]),
+        leading(&[FOR_SOMEONE_ELSE, HYBRID], &[Kind::User]),
+        leading(&[FOR_SOMEONE_ELSE, CLASSIC], &[Kind::User]),
         leading(&[SHOW], &[]),
-        leading(&[KIND_AGE, HYBRID, CLASSIC], &[]),
+        leading(&[KIND_AGE, HYBRID], &[]),
+        leading(&[KIND_AGE, CLASSIC], &[]),
         leading(&[KIND_PGP, UID, EXPIRES], &[]),
     ],
 };

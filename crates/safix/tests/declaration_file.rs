@@ -503,7 +503,7 @@ fn an_identity_that_opens_nothing_is_named_in_the_refusal() {
         )
         .expect_refusal("set with an identity that opens nothing");
     wrong.says("sops set exited with status 128");
-    wrong.says(&format!("no identity in {other} opens"));
+    wrong.says(&format!("no identity safix offered opens the document's data key; it offered the age identities in {other}"));
     wrong.silent_about("two-canary-7");
 
     let none = fixture
@@ -518,7 +518,7 @@ fn an_identity_that_opens_nothing_is_named_in_the_refusal() {
         )
         .expect_refusal("set with no identity file");
     none.says("sops set exited with status 128");
-    none.says("no identity file was found");
+    none.says("no identity was found to open the document's data key");
     none.says("$XDG_CONFIG_HOME/sops/age/keys.txt");
     none.silent_about("two-canary-7");
 }
@@ -652,6 +652,8 @@ fn one_run_converges_an_entry_with_the_keyring_and_pass_without_nix() {
 
     let mut extra = fixture.pass_env();
     extra.extend(fixture.secret_service_env());
+    // The bare form could reach a database, so the harness wants the stub named.
+    extra.extend(fixture.store_env());
     extra.push((NO_NIX.0.to_owned(), NO_NIX.1.to_owned()));
     let extra: Vec<(&str, &str)> = extra
         .iter()

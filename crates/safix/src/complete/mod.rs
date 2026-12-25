@@ -581,6 +581,7 @@ mod tests {
                 "pass",
                 "bitwarden",
                 "1password",
+                "secret-service",
                 "lastpass",
                 "protonpass",
                 "dashlane",

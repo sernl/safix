@@ -1523,7 +1523,8 @@ fn migrate_plan(arguments: &[String]) -> Result<i32, Refusal> {
             word if word == grammar::MIGRATE_FROM.spelling => {
                 let named = Tool::named(value).ok_or_else(|| {
                     refused(format!(
-                        "--from takes {}, not {value}",
+                        "{} takes {}, not {value}",
+                        grammar::MIGRATE_FROM.spelling,
                         Tool::NAMES.join(", ")
                     ))
                 })?;
@@ -1558,7 +1559,10 @@ fn migrate_plan(arguments: &[String]) -> Result<i32, Refusal> {
             }
             word if word == grammar::MIGRATE_RENAME.spelling => {
                 let (source, name) = value.rsplit_once('=').ok_or_else(|| {
-                    refused(format!("--rename takes <source>=<name>, not {value}"))
+                    refused(format!(
+                        "{} takes <source>=<name>, not {value}",
+                        grammar::MIGRATE_RENAME.spelling
+                    ))
                 })?;
                 renames.push((source.to_owned(), name.to_owned()));
             }

@@ -7,8 +7,8 @@
 
 ## 2. Verification
 
-- [ ] 2.1 Verify `cargo test -p safix-core --locked --lib agreement`.
-- [ ] 2.2 Verify `cargo test -p safix --locked --test agreement_record`, which makes each claim on KeePassXC, `pass`, Bitwarden, 1Password, LastPass and the Secret Service.
+- [x] 2.1 Verify `cargo test -p safix-core --locked --lib agreement`.
+- [x] 2.2 Verify `cargo test -p safix --locked --test agreement_record`, which makes each claim on KeePassXC, `pass`, Bitwarden, 1Password, LastPass and the Secret Service.
 
 ## 3. Documentation
 

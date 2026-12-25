@@ -784,9 +784,8 @@ fn two_way_converges_toward_the_side_that_moved_and_will_not_guess_when_both_did
     );
     assert_eq!(fixture.value(ALICE_FILE, "agreed"), "safix-moved-too");
 
-    // A memory a person corrupted is treated as absent, which bootstraps
-    // rather than refusing: the two sides here differ, so it is the conflict
-    // above rather than a refusal about the memory itself.
+    // A memory a person corrupted, or another release wrote, is refused by name
+    // where the two sides differ, rather than taken for an absent one.
     let mut corrupted = stored_item(&fixture, VAULT, "both");
     for field in corrupted["fields"].as_array_mut().unwrap() {
         if field["id"] == json!("safix-sync-state") {
@@ -797,8 +796,14 @@ fn two_way_converges_toward_the_side_that_moved_and_will_not_guess_when_both_did
     let after = fixture
         .run_env(&["sync", "1password"], None, &extra)
         .expect_refusal("a memory under a tag this version does not know");
-    after.says("two-way  conflict");
+    after.says("two-way  not judged");
+    after.says("cannot be read: it is not in a format this release of safix reads");
     after.silent_about("safix-sync-v99");
+    assert_eq!(
+        stored_field(&fixture, VAULT, "both", "password").as_deref(),
+        Some("the-item-moved-again")
+    );
+    assert_eq!(fixture.value(ALICE_FILE, "agreed"), "safix-moved-too");
 
     // And with one side empty, an unreadable memory bootstraps rather than
     // refusing.
