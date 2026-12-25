@@ -187,7 +187,7 @@ fn a_run_on_a_terminal_hands_its_programs_no_master() {
 }
 
 /// The operator's own places, each of which some tool the suite starts reads.
-const OPERATORS: [&str; 34] = [
+const OPERATORS: [&str; 57] = [
     "HOME",
     "XDG_CONFIG_HOME",
     "XDG_DATA_HOME",
@@ -219,6 +219,29 @@ const OPERATORS: [&str; 34] = [
     "CLOUDFLARE_API_TOKEN",
     "DOPPLER_TOKEN",
     "INFISICAL_TOKEN",
+    "AWS_CONFIG_FILE",
+    "AWS_SESSION_TOKEN",
+    "AWS_ENDPOINT_URL",
+    "GOOGLE_OAUTH_ACCESS_TOKEN",
+    "GCLOUD_PROJECT",
+    "CLOUDSDK_CONFIG",
+    "CLOUDSDK_CORE_PROJECT",
+    "CLOUDSDK_AUTH_ACCESS_TOKEN_FILE",
+    "AZURE_CONFIG_DIR",
+    "ARM_CLIENT_SECRET",
+    "SCW_ACCESS_KEY",
+    "SCW_CONFIG_PATH",
+    "SCW_PROFILE",
+    "VAULT_ADDR",
+    "VAULT_NAMESPACE",
+    "BAO_ADDR",
+    "DOPPLER_CONFIG_DIR",
+    "DOPPLER_PROJECT",
+    "INFISICAL_UNIVERSAL_AUTH_ACCESS_TOKEN",
+    "INFISICAL_API_URL",
+    "FLY_ACCESS_TOKEN",
+    "CLOUDFLARE_ACCOUNT_ID",
+    "CF_API_TOKEN",
     "SOPS_AGE_KEY_FILE",
     "SOPS_AGE_SSH_PRIVATE_KEY_FILE",
     "AGE_PASSPHRASE",

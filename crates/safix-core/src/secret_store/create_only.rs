@@ -580,18 +580,48 @@ pub(super) mod tests {
         (Box::leak(base.into_boxed_str()), served)
     }
 
-    /// Whether the real curl is here and new enough; a run that requires it
+    /// Whether the real curl is here and new enough, and this process holds no
+    /// variable of the operator's for it to inherit; a run that requires curl
     /// fails without it. Asked before a test opens a socket.
-    fn installed() -> bool {
-        let present = real(Fly, Fly::API).check_version().is_ok();
+    ///
+    /// A test cannot clean its own environment, so outside a clean one this runs
+    /// `test` again with `PATH` alone and holds that run to having passed.
+    fn ready(test: &str) -> bool {
+        let present = std::process::Command::new("curl")
+            .args(["--disable", "--version"])
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap())
+            .output()
+            .is_ok_and(|ran| {
+                let said = String::from_utf8_lossy(&ran.stdout).into_owned();
+                version(said.lines().next().unwrap_or_default()) >= Some(NEEDED)
+            });
         assert!(
             present || std::env::var_os("SAFIX_TEST_REQUIRE_CURL").is_none(),
             "this run requires curl 8.3.0 or later on the path"
         );
         if !present {
             eprintln!("create_only: no curl 8.3.0 or later; nothing was asserted");
+            return false;
         }
-        present
+        if std::env::var_os("SAFIX_TEST_CLEAN").is_some() {
+            return true;
+        }
+        let name = format!("{}::{test}", module_path!().split_once("::").unwrap().1);
+        let ran = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &name])
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap())
+            .env("SAFIX_TEST_CLEAN", "1")
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&ran.stdout);
+        assert!(
+            ran.status.success() && said.contains("1 passed"),
+            "{said}{}",
+            String::from_utf8_lossy(&ran.stderr)
+        );
+        false
     }
 
     /// The real curl over a server of this test's own.
@@ -615,7 +645,7 @@ pub(super) mod tests {
 
     #[test]
     fn a_real_curl_carries_the_value_and_its_own_token_exactly() {
-        if !installed() {
+        if !ready("a_real_curl_carries_the_value_and_its_own_token_exactly") {
             return;
         }
         let (base, served) = answered("201 Created", r#"{"name":"DB","version":3}"#);
@@ -636,7 +666,7 @@ pub(super) mod tests {
 
     #[test]
     fn a_real_curl_carries_a_list_body_and_its_answer() {
-        if !installed() {
+        if !ready("a_real_curl_carries_a_list_body_and_its_answer") {
             return;
         }
         let (base, served) = answered(
