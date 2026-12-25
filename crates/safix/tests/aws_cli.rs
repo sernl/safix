@@ -33,15 +33,19 @@ use safix_core::{Error, Secret};
 /// Whether `aws` and `moto_server` both run here; a run that requires them
 /// fails without them rather than passing having asserted nothing.
 fn installed() -> bool {
-    let present = ["aws", "moto_server"].into_iter().all(|program| {
-        Command::new(program)
-            .arg("--version")
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .is_ok_and(|status| status.success())
-    }) && std::env::var_os("AWS_ACCESS_KEY_ID").is_some();
+    // `moto_server` has no `--version`; its `--help` exits zero.
+    let present = [("aws", "--version"), ("moto_server", "--help")]
+        .into_iter()
+        .all(|(program, probe)| {
+            Command::new(program)
+                .arg(probe)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .is_ok_and(|status| status.success())
+        })
+        && std::env::var_os("AWS_ACCESS_KEY_ID").is_some();
     assert!(
         present || std::env::var_os("SAFIX_TEST_REQUIRE_AWS").is_none(),
         "this run requires aws and moto_server on the path and fixture credentials set"
