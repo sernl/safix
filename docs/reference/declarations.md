@@ -1165,9 +1165,9 @@ A target whose one mode reads the store has its fields compared and never writte
 | `hashicorpVault` | `hashicorp-vault` | all four | none | a `name` ending in `.safix-sync-state` |
 | `awsSecretsManager` | `aws-secrets-manager` | all four | none | a `name` ending in `.safix-sync-state` |
 | `awsParameterStore` | `aws-parameter-store` | all four | none | a `name` ending in `.safix-sync-state` |
-| `googleSecretManager` | `google-secret-manager` | all four | none | a `name` ending in `-safix-sync-state` |
+| `googleSecretManager` | `google-secret-manager` | all four | none | a `name` ending in `-safix-sync-state`, in any case |
 | `azureKeyVault` | `azure-key-vault` | all four | none | a `name` ending in `-safix-sync-state`, in any case |
-| `scalewaySecretManager` | `scaleway-secret-manager` | all four | none | a `name` ending in `-safix-sync-state` |
+| `scalewaySecretManager` | `scaleway-secret-manager` | all four | none | a `name` ending in `-safix-sync-state`, in any case |
 | `doppler` | `doppler` | all four | none | a `name` ending in `_SAFIX_SYNC_STATE` |
 | `infisical` | `infisical` | all four | none | a `name` ending in `_SAFIX_SYNC_STATE` |
 | `fly` | `fly` | `backup` | none | nothing |
