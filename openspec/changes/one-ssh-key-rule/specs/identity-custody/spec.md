@@ -20,3 +20,14 @@ No sops child SHALL find an identity safix did not offer it.
 
 - **WHEN** the key is moved out of `~/.ssh` and `SAFIX_AGE_SSH_KEY_PATHS` names it
 - **THEN** both values are printed
+
+### Requirement: One age identity file is offered, and the default is looked for in a fixed order
+
+The age identity file offered SHALL be the one `SOPS_AGE_KEY_FILE` names, otherwise the one `SAFIX_AGE_KEY_FILE` names, otherwise the first that exists of `sops/age/keys.txt` under `$XDG_CONFIG_HOME` where that is set, and under `~/.config` and then, on macOS, `~/Library/Application Support` where it is not.
+Where `SAFIX_AGE_KEY_FILE` is unset, a minted identity SHALL be appended to that default where one exists, and otherwise written to the first of those places.
+
+#### Scenario: The macOS default of standalone sops
+
+- **GIVEN** macOS, `XDG_CONFIG_HOME` unset, and an identity file under `~/Library/Application Support` alone
+- **WHEN** a file is read or an identity is minted
+- **THEN** that file is offered, and the minted identity is appended to it

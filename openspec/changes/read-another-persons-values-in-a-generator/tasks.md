@@ -17,6 +17,9 @@
 - [x] 2.3 Name another person's dependents after a regenerating run and run none of them; date their staleness off the owner's stamp.
   Verify `cargo test -j 2 -p safix --locked --test derived_values -- a_rotation_names a_dependency_on_another`.
 
+- [x] 2.4 Name the owner's command wherever a granted value has to be minted or rotated.
+  Verify `cargo test -j 2 -p safix --locked --test derived_values -- a_grantee an_overdue_granted`.
+
 ## 3. Documentation
 
 - [x] 3.1 State both forms, the refusal and the cross-person cascade in the declarations reference, the generate reference and the generators guide.

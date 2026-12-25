@@ -3,7 +3,7 @@
 ## Why
 
 agenix-rekey's master identities are often passphrase-protected age files.
-`safix migrate` handed such a file to `age` once per raw age source, so the passphrase was asked for once per file, and `sops` cannot read a passphrase-protected identity file at all, so a SOPS source or destination could not be opened with one.
+`safix migrate` handed such a file to `age` once per raw age source, so the passphrase was asked for once per file, and to `sops` once per SOPS document, which asked for it again through gpg-agent or at the terminal.
 
 ## What Changes
 

@@ -62,3 +62,19 @@ A dependency SHALL name one of the person's own entries, an entry granted to the
 
 - **WHEN** alice grants bob an entry her generator mints and `safix generate bob` runs
 - **THEN** alice's generator does not run and alice's value is unchanged
+
+### Requirement: A command names the person whose generator mints a granted value
+
+Every command safix prints for minting or rotating a value a person was granted SHALL name the owner whose generator mints it, and no refusal or report SHALL suggest that the grantee replace it with `safix set`.
+A `safix set` by the grantee SHALL remain a write of the one value both hold, dated in the stamp record they share.
+
+#### Scenario: A grantee asks for the owner's generator
+
+- **WHEN** bob runs `safix generate` or `safix rotate` for an entry alice generates and granted him
+- **THEN** the refusal is `safix::no_generator`, says alice generates it, and gives `safix generate alice <entry>` and its `--regenerate` form
+
+#### Scenario: A granted value is overdue
+
+- **WHEN** `safix check` or `safix rotate --due` finds the value past its deadline
+- **THEN** it is reported and rotated as alice's, whichever of the two names sorts first
+- **AND** `safix rotate --due bob` lists it with alice's command and mints nothing
