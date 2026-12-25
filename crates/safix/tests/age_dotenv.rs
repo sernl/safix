@@ -327,7 +327,7 @@ fn a_list_that_locks_safix_out_or_cannot_be_one_file_is_refused() {
         ),
         (
             vec![alice.as_str(), hybrid.as_str()],
-            "cannot mix post-quantum and classic recipients",
+            "both hybrid post-quantum (age1pq1…) and classic recipients",
         ),
     ] {
         fixture.forget_store("age-dotenv");

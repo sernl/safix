@@ -80,7 +80,15 @@ impl Store {
             {
                 std::fs::set_permissions(&gnupg, std::fs::Permissions::from_mode(0o700)).unwrap();
             }
+            // gopass takes its store from any of these before GOPASS_HOMEDIR, so
+            // one left to the operator's environment is the operator's store.
+            let inside = |name: &str| text(&fixture.scratch_dir(name));
             vec![
+                ("PASSWORD_STORE_DIR".to_owned(), text(&root)),
+                ("XDG_CONFIG_HOME".to_owned(), inside("xdg-config")),
+                ("XDG_DATA_HOME".to_owned(), inside("xdg-data")),
+                ("XDG_CACHE_HOME".to_owned(), inside("xdg-cache")),
+                ("XDG_STATE_HOME".to_owned(), inside("xdg-state")),
                 ("SAFIX_GOPASS".to_owned(), "gopass".to_owned()),
                 ("GOPASS_HOMEDIR".to_owned(), text(&root)),
                 ("GNUPGHOME".to_owned(), text(&gnupg)),
@@ -124,7 +132,6 @@ impl Store {
         let mut child = Command::new(program)
             .args(arguments)
             .env("HOME", &self.fixture.work)
-            .env_remove("PASSWORD_STORE_DIR")
             .envs(self.env.iter().cloned())
             .stdin(if body.is_some() {
                 Stdio::piped()

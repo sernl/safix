@@ -3577,6 +3577,13 @@ impl Fixture {
             // The access-log tests set what they exercise through `run_env`.
             .env_remove("XDG_CONFIG_HOME")
             .env_remove("XDG_STATE_HOME")
+            // Each names a store of the operator's own, which a run may only
+            // reach through a fixture that sets it again.
+            .env_remove("XDG_DATA_HOME")
+            .env_remove("PASSWORD_STORE_DIR")
+            .env_remove("GOPASS_HOMEDIR")
+            .env_remove("PASSAGE_DIR")
+            .env_remove("PASSAGE_IDENTITIES_FILE")
             .env_remove(safix_core::access::REASON_VARIABLE);
         for variable in safix_core::access::VARIABLES {
             command.env_remove(variable);
