@@ -604,7 +604,9 @@ mod tests {
                 "azure-key-vault",
                 "scaleway-secret-manager",
                 "doppler",
-                "infisical"
+                "infisical",
+                "fly",
+                "cloudflare",
             ]
         );
     }

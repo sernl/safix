@@ -47,6 +47,9 @@ mod cloud;
 pub mod google;
 pub mod doppler;
 pub mod infisical;
+mod cloudflare;
+mod create_only;
+mod fly;
 mod json;
 mod process;
 pub mod scaleway;
@@ -76,6 +79,11 @@ pub(crate) fn open<'p>(
     target: StoreTarget,
     declared: &StoreDeclared,
 ) -> Result<Box<dyn StoreEndpoint + 'p>> {
+    match target {
+        StoreTarget::Fly => return fly::open(declared),
+        StoreTarget::Cloudflare => return cloudflare::open(declared),
+        _ => {}
+    }
     let location: Location = declared.settings(target)?;
     let addresses = declared
         .mappings
@@ -210,6 +218,11 @@ pub(crate) trait Backend {
 
     /// The listed names one address accounts for.
     fn claimed(&self, address: &str) -> Vec<String>;
+
+    /// [`Endpoint::withheld`], for a store that never returns a value.
+    fn withheld(&self, _address: &str) -> Option<Error> {
+        None
+    }
 }
 
 /// One opened store, for the length of one run.
@@ -369,6 +382,10 @@ impl Endpoint for Store {
             mode,
             empty: existing == Existing::Present,
         }
+    }
+
+    fn withheld(&self, address: &str) -> Option<Error> {
+        self.backend.withheld(address)
     }
 
     fn refuses(&self, error: &Error) -> bool {

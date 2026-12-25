@@ -363,6 +363,8 @@ refusal_codes! {
     SecretStoreValueAltered => "safix::secret_store_value_altered",
     SecretStoreValueTooLarge => "safix::secret_store_value_too_large",
     SecretStoreWriteUnverified => "safix::secret_store_write_unverified",
+    SecretStoreNameExists => "safix::secret_store_name_exists",
+    SecretStoreClientTooOld => "safix::secret_store_client_too_old",
 }
 
 /// The namespace shared by every refusal code.

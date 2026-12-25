@@ -57,5 +57,7 @@
     "scaleway-secret-manager"
     "doppler"
     "infisical"
+    "fly"
+    "cloudflare"
   ];
 }

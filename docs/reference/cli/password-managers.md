@@ -399,3 +399,17 @@ No mode deletes a secret, and the values a write replaces stay in the service's 
 `audit` lists the secrets under the declared `prefix` that no mapping declares as lingering, and leaves out the companions named `<NAME>_SAFIX_SYNC_STATE`; on `infisical` that listing makes the client fetch every value in the folder, of which safix reads only the names.
 
 The refusals are in [Refusal codes](../refusals.md#secret-servers-and-cloud-secret-stores).
+
+## Fly.io app secrets and Cloudflare Secrets Store
+
+```text
+safix audit [fly|cloudflare] [<mapping>...] [--json]
+safix sync [fly|cloudflare] [<mapping>...] [--json]
+```
+
+Neither service returns a stored value, so `backup` is the only mode: `sync` creates a name the app or store does not have, by a request the service refuses where the name exists, and refuses a name that is there with `safix::secret_store_name_exists`; any other mode is refused at evaluation and with `safix::store_mode_refused`.
+`audit` lists the names of each app or store a mapping names: a declared name that is absent is `diverged`, one that exists is `unjudgeable` because its value cannot be compared, and a name no mapping declares is lingering.
+Both run `curl` 8.3.0 or later, which reads the token from `FLY_API_TOKEN` or `CLOUDFLARE_API_TOKEN` itself; no token, or one the service refuses, is `safix::secret_store_signed_out`, and an older `curl` is `safix::secret_store_client_too_old`.
+The value is in the request body `curl` reads on standard input.
+After a create that fails for any reason but an existing name, the run sends that service no further create.
+A created secret reaches an app or a Worker with its next deploy; see [Copying a value into Fly.io app secrets](../../guides/fly-secrets.md) and [Copying a value into Cloudflare Secrets Store](../../guides/cloudflare-secrets-store.md).

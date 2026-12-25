@@ -164,6 +164,8 @@ pub(crate) const TARGETS: &[&str] = &[
     "scaleway-secret-manager",
     "doppler",
     "infisical",
+    "fly",
+    "cloudflare",
 ];
 
 /// `--entry <file>`.

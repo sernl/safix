@@ -57,6 +57,8 @@ Each is a complete tree under [`examples/`](../examples/README.md) that this rep
 - [Syncing with the macOS keychain](guides/macos-keychain.md): one password item through `security`, and what has not been observed.
 - [Syncing with setec](guides/setec.md): a secret on a tailnet's setec server, and how its versions move.
 - [Syncing to Doppler and Infisical](guides/doppler-and-infisical.md): one config or folder per target, with the value on standard input.
+- [Copying a value into Fly.io app secrets](guides/fly-secrets.md): creating a secret an app does not have, and replacing one yourself.
+- [Copying a value into Cloudflare Secrets Store](guides/cloudflare-secrets-store.md): creating a secret the store does not have, replacing one yourself, and why a Worker's own secrets have no target.
 - [Coming from secretspec providers](guides/coming-from-secretspec-providers.md): what safix offers in place of each store secretspec reaches.
 - [flake-parts](guides/flake-parts.md): the flake module in a dendritic flake, built file by file from the worked example.
 

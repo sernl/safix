@@ -321,6 +321,14 @@ INFISICAL_TOKEN or INFISICAL_UNIVERSAL_AUTH_ACCESS_TOKEN; safix never logs in.
 Secrets under a declared prefix that no mapping declares are reported as
 lingering, leaving out the companions named <NAME>_SAFIX_SYNC_STATE.
 
+\u{2500}\u{2500} the fly and cloudflare targets \u{2500}\u{2500}
+Fly.io and Cloudflare Secrets Store never return a stored value, so only names
+are read, through curl and the service's API: a declared name that is absent
+is diverged, and one that exists is unjudgeable, because its value cannot be
+compared. curl reads the token from FLY_API_TOKEN or CLOUDFLARE_API_TOKEN;
+safix does not. Names no mapping declares, in an app or store some mapping
+names, are reported as lingering.
+
 \u{2500}\u{2500} why this is a verb of its own and not four more rows in `check` \u{2500}\u{2500}
 `check` decrypts nothing, which is what lets one machine judge files
 belonging to people whose keys it does not have, and it needs no clan and no
@@ -856,6 +864,16 @@ it, which narrows a race with another writer without closing it, and read
 back after it. No mode deletes a secret; the values a write replaces stay in
 the service's version history. A run without a token the service accepts is
 refused before any mapping is read, naming what you run.
+
+\u{2500}\u{2500} the fly and cloudflare targets \u{2500}\u{2500}
+Fly.io and Cloudflare Secrets Store never return a stored value, so backup is
+the only mode: it creates a name that is absent, with a request the service
+refuses where the name exists, and replaces none. A name that exists is
+refused with the command that replaces it. The request goes through curl 8.3.0
+or later, the value in the body curl reads on standard input, and curl reads
+the token from FLY_API_TOKEN or CLOUDFLARE_API_TOKEN itself. A create that
+fails for any other reason ends this run's creates there. A created secret
+reaches an app or a Worker with its next deploy.
 ";
 
 /// `safix get -h`.

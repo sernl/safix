@@ -361,7 +361,7 @@ The targets added since the Secret Service share these codes; each message names
 | `safix::store_unusable` | A store, file or item is in a state safix cannot use: absent, not opened by your identities, locked, or governed by safix itself | What the message says; safix never unlocks a store and never creates one |
 | `safix::store_address_ambiguous` | A mapping's address names more than one item | Tell the items apart as the message says |
 | `safix::store_item_absent` | A pulling mapping's address holds nothing, or an empty value | Store the value there first, or declare the mapping the other way round |
-| `safix::store_mode_refused` | A mapping declares a mode its target cannot honour, or an `age-dotenv` mapping writes a file whose `allRecipientsAfterWrite` is empty | Change the mode, or complete the declaration |
+| `safix::store_mode_refused` | A mapping declares a mode its target cannot honour, or an `age-dotenv` mapping writes a file whose `allRecipientsAfterWrite` is empty | Change the mode, or complete the declaration; `fly` and `cloudflare` serve `backup` alone |
 | `safix::store_write_refused` | safix will not make this write: the value would stay readable, the store cannot carry it, or the write would lock you out | What the message says; the store is as it was |
 | `safix::store_write_not_held` | The store did not give back the value just written | Look at the item with the store's own tool before running safix again |
 | `safix::store_tool_failed` | The target's own command refused over one address | The message shows the command line, which carries no value, and what it said |
@@ -382,6 +382,8 @@ The targets added since the Secret Service share these codes; each message names
 | `safix::secret_store_address_ambiguous` | One declared address names more than one secret | Give the mapping an address that names exactly one |
 | `safix::secret_store_value_too_large` | The value is longer than the store keeps in one secret | Keep the entry out of the store, or split it into entries that fit; nothing was sent |
 | `safix::secret_store_write_unverified` | A write was reported as done and the secret did not read back as the value that was sent | Look at the secret in the store: it was changed on the way or by another writer; the version it superseded is still there; run sync again once you know which value is right |
+| `safix::secret_store_name_exists` | The name exists in a store that never returns a value, such as Fly.io or Cloudflare Secrets Store, so safix can neither compare it nor replace it | Nothing, if the secret is the one you want; otherwise replace it yourself with the command the refusal prints, which overwrites |
+| `safix::secret_store_client_too_old` | The store's client predates an option safix needs to keep the token out of argument vectors | Install the version the refusal names, or point safix at one with the variable it names |
 
 ## One entry across stores
 

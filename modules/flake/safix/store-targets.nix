@@ -33,4 +33,6 @@
   scalewaySecretManager = (import ./cloud-secret-stores.nix { inherit lib; }).scalewaySecretManager;
   doppler = (import ./config-stores.nix { inherit lib; }).doppler;
   infisical = (import ./config-stores.nix { inherit lib; }).infisical;
+  fly = import ./fly.nix { inherit lib; };
+  cloudflare = import ./cloudflare.nix { inherit lib; };
 }

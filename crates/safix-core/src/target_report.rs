@@ -93,6 +93,10 @@ pub enum StoreTarget {
     Doppler,
     /// Infisical, through `infisical`.
     Infisical,
+    /// Fly.io app secrets, through `curl` and the Machines API.
+    Fly,
+    /// Cloudflare Secrets Store, through `curl` and Cloudflare's API.
+    Cloudflare,
 }
 
 impl StoreTarget {
@@ -122,6 +126,8 @@ impl StoreTarget {
         Self::ScalewaySecretManager,
         Self::Doppler,
         Self::Infisical,
+        Self::Fly,
+        Self::Cloudflare,
     ];
 
     /// The word the command line, the modes and the reports name this target
@@ -153,6 +159,8 @@ impl StoreTarget {
             Self::ScalewaySecretManager => "scaleway-secret-manager",
             Self::Doppler => "doppler",
             Self::Infisical => "infisical",
+            Self::Fly => "fly",
+            Self::Cloudflare => "cloudflare",
         }
     }
 
@@ -185,6 +193,8 @@ impl StoreTarget {
             Self::ScalewaySecretManager => "flake.safix.scalewaySecretManager.mappings",
             Self::Doppler => "flake.safix.doppler.mappings",
             Self::Infisical => "flake.safix.infisical.mappings",
+            Self::Fly => "flake.safix.fly.mappings",
+            Self::Cloudflare => "flake.safix.cloudflare.mappings",
         }
     }
 
@@ -216,6 +226,8 @@ impl StoreTarget {
             Self::ScalewaySecretManager => "the scaleway-secret-manager target",
             Self::Doppler => "the doppler target",
             Self::Infisical => "the infisical target",
+            Self::Fly => "the fly target",
+            Self::Cloudflare => "the cloudflare target",
         }
     }
 
@@ -261,6 +273,8 @@ impl StoreTarget {
             ],
             Self::Doppler => ["safix-to-doppler", "doppler-to-safix"],
             Self::Infisical => ["safix-to-infisical", "infisical-to-safix"],
+            Self::Fly => ["safix-to-fly", "fly-to-safix"],
+            Self::Cloudflare => ["safix-to-cloudflare", "cloudflare-to-safix"],
         }
     }
 
@@ -440,7 +454,9 @@ pub(crate) fn open<'p>(
         | StoreTarget::AzureKeyVault
         | StoreTarget::ScalewaySecretManager
         | StoreTarget::Doppler
-        | StoreTarget::Infisical => crate::secret_store::open(target, declared),
+        | StoreTarget::Infisical
+        | StoreTarget::Fly
+        | StoreTarget::Cloudflare => crate::secret_store::open(target, declared),
     }
 }
 

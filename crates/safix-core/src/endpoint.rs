@@ -439,6 +439,12 @@ pub trait Endpoint {
     fn absent(&self, mapping: &str, address: &str, mode: &'static str, existing: Existing)
     -> Error;
 
+    /// Why an entry read without a value cannot be compared, for a store that
+    /// never returns one; none where a missing value means an empty entry.
+    fn withheld(&self, _address: &str) -> Option<Error> {
+        None
+    }
+
     /// Whether a read error refuses the mapping, because the operator has to
     /// change something, rather than leaving it unjudged.
     fn refuses(&self, _error: &Error) -> bool {

@@ -141,6 +141,12 @@
     "infisical": {
       "$ref": "#/$defs/infisical"
     },
+    "fly": {
+      "$ref": "#/$defs/fly"
+    },
+    "cloudflare": {
+      "$ref": "#/$defs/cloudflare"
+    },
     "mirrors": {
       "type": "object",
       "additionalProperties": {
@@ -2921,6 +2927,166 @@
         }
       }
     },
+    "flySide": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "app",
+        "name"
+      ],
+      "properties": {
+        "app": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "fields": {
+          "$ref": "#/$defs/storeFields"
+        }
+      }
+    },
+    "flyMapping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "safix",
+        "fly"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "backup"
+          ]
+        },
+        "safix": {
+          "$ref": "#/$defs/storeSafixSide"
+        },
+        "fly": {
+          "$ref": "#/$defs/flySide"
+        }
+      }
+    },
+    "flyMirrorLeg": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "fly"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "backup"
+          ]
+        },
+        "fly": {
+          "$ref": "#/$defs/flySide"
+        }
+      }
+    },
+    "fly": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mappings": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/flyMapping"
+          }
+        }
+      }
+    },
+    "cloudflareSide": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "account",
+        "store",
+        "name"
+      ],
+      "properties": {
+        "account": {
+          "type": "string"
+        },
+        "store": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "scopes": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "workers",
+              "ai_gateway",
+              "dex",
+              "access",
+              "containers",
+              "websearch",
+              "agents"
+            ]
+          }
+        },
+        "fields": {
+          "$ref": "#/$defs/storeFields"
+        }
+      }
+    },
+    "cloudflareMapping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "safix",
+        "cloudflare"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "backup"
+          ]
+        },
+        "safix": {
+          "$ref": "#/$defs/storeSafixSide"
+        },
+        "cloudflare": {
+          "$ref": "#/$defs/cloudflareSide"
+        }
+      }
+    },
+    "cloudflareMirrorLeg": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "cloudflare"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "backup"
+          ]
+        },
+        "cloudflare": {
+          "$ref": "#/$defs/cloudflareSide"
+        }
+      }
+    },
+    "cloudflare": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mappings": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/cloudflareMapping"
+          }
+        }
+      }
+    },
     "mirror": {
       "description": "Mappings expanded for every entry the named users hold whose name matches one of the globs and, with `scopes`, that one of those scopes lists; `{user}` and `{name}` are substituted in the far side's strings.",
       "type": "object",
@@ -3031,6 +3197,12 @@
         },
         "infisical": {
           "$ref": "#/$defs/infisicalMirrorLeg"
+        },
+        "fly": {
+          "$ref": "#/$defs/flyMirrorLeg"
+        },
+        "cloudflare": {
+          "$ref": "#/$defs/cloudflareMirrorLeg"
         }
       }
     }

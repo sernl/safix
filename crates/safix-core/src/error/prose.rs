@@ -2544,3 +2544,48 @@ pub(super) fn secret_store_write_unverified(target: &str, address: &str) -> Stri
         value is right. The version this write superseded is still in the store."
     )
 }
+
+/// A name that exists in a store that never returns a value.
+pub(super) fn secret_store_name_exists(
+    target: &str,
+    address: &str,
+    remedy: &str,
+    raced: bool,
+) -> String {
+    let raced = if raced {
+        "It was not there when this run listed the store: another writer created it\n\
+         since, and the store refused safix's create and kept theirs.\n\n"
+    } else {
+        ""
+    };
+    format!(
+        "'{address}' exists in {target}, which never returns a stored value, so safix\n\
+        cannot compare it with its own and wrote nothing for it.\n\
+        \n\
+        {raced}\
+        safix creates a name {target} does not have and replaces none. To replace the\n\
+        value yourself, overwriting whatever is there now:\n\
+        \n\
+        \x20   {remedy}"
+    )
+}
+
+/// A client older than the first version safix can use.
+pub(super) fn secret_store_client_too_old(
+    target: &str,
+    program: &str,
+    variable: &str,
+    found: &str,
+    needed: &str,
+    reason: &str,
+) -> String {
+    format!(
+        "the {target} target needs {program} {needed} or later, and this one answered\n\
+        '{found}':\n\
+        {reason}.\n\
+        \n\
+        Nothing was read or written. Point safix at a newer one:\n\
+        \n\
+        \x20   {variable}=/path/to/client safix sync {target}"
+    )
+}

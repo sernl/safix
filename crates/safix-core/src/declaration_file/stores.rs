@@ -53,6 +53,11 @@ enum Holds {
     OneOf(&'static [&'static str]),
     /// An array of strings, empty where it is left out.
     Strings,
+    /// An array of `of`'s words, `unset` where it is left out.
+    SomeOf {
+        of: &'static [&'static str],
+        unset: &'static [&'static str],
+    },
     /// A table of tables of further fields, under names of the declaration's
     /// own choosing, empty where it is left out.
     Named(&'static [Field]),
@@ -265,6 +270,8 @@ fn registered(target: StoreTarget) -> &'static Target {
         StoreTarget::ScalewaySecretManager => &SCALEWAY_SECRET_MANAGER,
         StoreTarget::Doppler => &DOPPLER,
         StoreTarget::Infisical => &INFISICAL,
+        StoreTarget::Fly => &FLY,
+        StoreTarget::Cloudflare => &CLOUDFLARE,
     }
 }
 
@@ -1246,6 +1253,118 @@ static INFISICAL: Target = Target {
     ..PLAIN
 };
 
+static FLY: Target = Target {
+    table: "fly",
+    option: "flake.safix.fly",
+    word: "fly",
+    side: "fly",
+    address: &[
+        field("app", Holds::Required),
+        field("name", Holds::Required),
+    ],
+    names: |_, side| format!("{}/{}", text(side, "app"), text(side, "name")),
+    refuses: |side| {
+        let app = text(side, "app");
+        let sound = !app.is_empty()
+            && !app.starts_with('-')
+            && app
+                .bytes()
+                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-');
+        if !sound {
+            Some("names an app that is not lowercase letters, digits and hyphens".to_owned())
+        } else if !admitted(text(side, "name"), "_", usize::MAX) {
+            Some("names a secret that is not letters, digits and underscores, the only ones Fly admits".to_owned())
+        } else {
+            None
+        }
+    },
+    refused_modes: &[
+        (
+            "safix-to-fly",
+            "Fly never returns a stored value, so safix cannot tell a value it should replace from one that already matches; declare backup, which creates a name the app does not have and replaces none",
+        ),
+        (
+            "fly-to-safix",
+            "Fly never returns a stored value, so there is nothing to pull; declare backup, which creates a name the app does not have",
+        ),
+        (
+            "two-way",
+            "Fly never returns a stored value, so safix cannot tell which side changed; declare backup, which creates a name the app does not have and replaces none",
+        ),
+    ],
+    ..PLAIN
+};
+
+/// Whether an id is 32 lowercase hexadecimal digits, as Cloudflare's are.
+fn is_id(text: &str) -> bool {
+    text.len() == 32
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+static CLOUDFLARE: Target = Target {
+    table: "cloudflare",
+    option: "flake.safix.cloudflare",
+    word: "cloudflare",
+    side: "cloudflare",
+    address: &[
+        field("account", Holds::Required),
+        field("store", Holds::Required),
+        field("name", Holds::Required),
+        field(
+            "scopes",
+            Holds::SomeOf {
+                of: &[
+                    "workers",
+                    "ai_gateway",
+                    "dex",
+                    "access",
+                    "containers",
+                    "websearch",
+                    "agents",
+                ],
+                unset: &["workers"],
+            },
+        ),
+    ],
+    names: |_, side| {
+        format!(
+            "{}/{}/{}",
+            text(side, "account"),
+            text(side, "store"),
+            text(side, "name")
+        )
+    },
+    refuses: |side| {
+        let why = if !is_id(text(side, "account")) {
+            "names an account that is not an id of 32 lowercase hexadecimal digits"
+        } else if !is_id(text(side, "store")) {
+            "names a store that is not an id of 32 lowercase hexadecimal digits"
+        } else if !admitted(text(side, "name"), "_-", usize::MAX) {
+            "names a secret that is not letters, digits, hyphens and underscores"
+        } else {
+            return None;
+        };
+        Some(why.to_owned())
+    },
+    refused_modes: &[
+        (
+            "safix-to-cloudflare",
+            "Cloudflare never returns a stored value, so safix cannot tell a value it should replace from one that already matches; declare backup, which creates a name the store does not have and replaces none",
+        ),
+        (
+            "cloudflare-to-safix",
+            "Cloudflare never returns a stored value, so there is nothing to pull; declare backup, which creates a name the store does not have",
+        ),
+        (
+            "two-way",
+            "Cloudflare never returns a stored value, so safix cannot tell which side changed; declare backup, which creates a name the store does not have and replaces none",
+        ),
+    ],
+    ..PLAIN
+};
+
 /// Every target a declaration file may name.
 fn targets() -> impl Iterator<Item = &'static Target> {
     FIRST
@@ -1425,6 +1544,21 @@ impl Reader<'_> {
                     }
                 },
                 Holds::Strings => json!(self.strings(table, at, field.name)?),
+                Holds::SomeOf { unset, .. } if !table.contains_key(field.name) => json!(unset),
+                Holds::SomeOf { of, .. } => {
+                    let named = self.strings(table, at, field.name)?;
+                    if let Some(other) = named.iter().find(|word| !of.contains(&word.as_str())) {
+                        return Err(self.invalid(
+                            at,
+                            format!(
+                                "`{}` names '{other}', which is not one of {}",
+                                field.name,
+                                of.join(", ")
+                            ),
+                        ));
+                    }
+                    json!(named)
+                }
                 Holds::Named(inner) => {
                     let mut records = Map::new();
                     if let Some(named) = table.get(field.name) {
@@ -2035,6 +2169,9 @@ mod tests {
                 }),
                 Holds::OneOf(words) => json!({ "enum": words }),
                 Holds::Strings => json!({ "type": "array", "items": { "type": "string" } }),
+                Holds::SomeOf { of, .. } => {
+                    json!({ "type": "array", "items": { "enum": of } })
+                }
                 Holds::Named(inner) => json!({
                     "type": "object",
                     "additionalProperties": table_schema(inner, &[], &[]),
