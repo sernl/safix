@@ -330,7 +330,7 @@ agenix-rekey's built-in generators map to typed ones:
 | `base64` (`openssl rand -base64 32`) | `base64`, `bytes = 32` |
 | `hex` (`openssl rand -hex 24`) | `hex`, `bytes = 24` |
 | `passphrase` (`xkcdpass --numwords=6`) | `passphrase`, `words = 6`, `separator = " "`, with words from the BIP-39 English list |
-| `dhparams` (`openssl dhparam 4096`) | `command`, `command = "openssl dhparam 4096"`, `runtimeInputs = [ "openssl" ]` |
+| `dhparams` (`openssl dhparam 4096`) | `dhparams`, `group = "generated"`, `bits = 4096` |
 | `ssh-ed25519` | `ssh_private_key`, `algorithm = "ed25519"`, without the `<host>:<name>` comment |
 
 `declarations.toml` is written only when every audience is people and no entry names a path, because `safix.toml` declares no machine, no group and no path; the report says which entry kept it from being written.
