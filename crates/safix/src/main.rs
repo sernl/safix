@@ -1519,7 +1519,11 @@ fn keygen_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
 
 fn migrate_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     const FORM: &str = grammar::MIGRATE.form;
+    // `plan` was a plan file's name before it was a subcommand.
+    const PLAN_FORM: &str = "migrate plan --from <agenix|agenix-rekey|sops-nix> \
+        --out <directory>, or, to execute a plan file named plan, safix migrate ./plan";
     let status = match arguments {
+        [word] if word == "plan" => return Err(Refusal::Usage { form: PLAN_FORM }),
         [word, rest @ ..] if word == "plan" => migrate_plan(rest)?,
         [plan] if plan != grammar::ABANDON.spelling => {
             safix_core::migrate::run(std::path::Path::new(plan), &Terminal, &|| {

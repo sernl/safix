@@ -1518,3 +1518,24 @@ fn a_flakes_host_configurations_name_the_same_entries_a_hosts_file_does() {
         );
     }
 }
+
+/// `plan` alone is the subcommand, and its refusal says how a plan file of that
+/// name is executed, which it is.
+#[test]
+fn a_plan_file_named_plan_is_executed_by_its_path() {
+    let fixture = Fixture::new();
+    std::fs::write(fixture.repo.join("plan"), "{}").unwrap();
+    let word = fixture
+        .run(&["migrate", "plan"])
+        .expect_refusal("the subcommand without its options");
+    word.says("safix migrate ./plan");
+    let file = fixture
+        .run_graphical_env(&["migrate", "./plan"], &[])
+        .expect_refusal("an empty plan");
+    assert_eq!(
+        file.refusal_code(),
+        "migration_refused",
+        "{}",
+        file.combined()
+    );
+}
