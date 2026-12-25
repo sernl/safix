@@ -815,7 +815,9 @@ mod tests {
             quiet: true,
             deadline: None,
         }
-        .with_deadline(std::time::Instant::now() + std::time::Duration::from_millis(300));
+        // Long enough for the stub to have started on a loaded machine: a
+        // deadline that passes first kills nothing this test could look for.
+        .with_deadline(std::time::Instant::now() + std::time::Duration::from_secs(3));
 
         let started = std::time::Instant::now();
         let failure = nix
