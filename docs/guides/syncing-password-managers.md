@@ -41,7 +41,7 @@ It is the word you pass to narrow a run, and an identifier colliding with a targ
 ## The modes
 
 A mode is written as its two endpoints in the order the value moves, using `safix` and the target's word.
-clan takes the first three; the password managers take all four.
+clan takes the first three; the other targets take all four, except where a store's own command cannot serve one, which is refused at evaluation.
 
 | mode | what it does |
 |---|---|
@@ -61,7 +61,8 @@ A run whose two sides agree does not rewrite it, and it never reaches safix's ow
 Where the two sides differ and the line is damaged, or a newer safix wrote it, the mapping is refused as [`safix::sync_memory_unreadable`](../reference/refusals.md) and nothing is written for it.
 
 Where the target can hold a hidden field on the item itself, that memory lives there.
-Where it cannot, it is a companion entry named for the mapped one plus a reserved suffix.
+On a SOPS or age-encrypted dotenv file it is in the file, encrypted with the rest.
+Elsewhere it is a companion entry named for the mapped one plus a reserved suffix.
 Deleting a companion is safe and returns the mapping to bootstrap.
 
 A conflict is a finding and never a guess.
@@ -69,7 +70,7 @@ Where both sides have moved since the last agreement, nothing is written, and th
 
 ## One entry in several stores
 
-Map the same safix entry to more than one of KeePassXC, `pass`, Bitwarden and 1Password, and safix is the hub between them: one `safix sync` judges every mapping of that entry together.
+Map the same safix entry to more than one store, on any targets but clan, and safix is the hub between them: one `safix sync` judges every mapping of that entry together.
 
 ```nix
 {
@@ -155,24 +156,42 @@ Only entries the mirror's own people hold are selected, so a scope that also lis
 ## In safix.toml
 
 A project without nix declares the same mappings and mirrors in its `safix.toml`, with the option names in snake case.
-This declares one pass mapping and mirrors every `deploy*` entry of alice's into pass:
+This declares one mapping on each of KeePassXC, `pass`, Bitwarden and 1Password, and mirrors every `deploy-*` entry of alice's into `pass`:
 
-```toml
+```toml title="modules/flake/checks/declaration-file/fixtures/guide-stores/safix.toml#first-four"
+[keepassxc]
+database = "/home/alice/passwords.kdbx"
+
+[keepassxc.mappings.grafana]
+mode = "two-way"
+safix = { user = "alice", name = "grafana-password" }
+kdbx = { path = "alice/grafana", fields = { username = "alice@example.com" } }
+
 [pass]
 store = "~/.password-store"
 
 [pass.mappings.api]
 mode = "safix-to-pass"
-safix = { user = "alice", name = "api_token" }
+safix = { user = "alice", name = "api-token" }
 pass = { path = "alice/api" }
+
+[bitwarden.mappings.api-bw]
+mode = "two-way"
+safix = { user = "alice", name = "api-token" }
+bitwarden = { folder = "safix", item = "api" }
+
+[onepassword.mappings.api-op]
+mode = "two-way"
+safix = { user = "alice", name = "api-token" }
+onepassword = { vault = "Private", item = "api" }
 
 [mirrors.deploys]
 users = ["alice"]
-names = ["deploy*"]
+names = ["deploy-*"]
 pass = { mode = "safix-to-pass", pass = { path = "mirrored/{user}/{name}" } }
 ```
 
-`safix sync pass` then pushes `api_token` to `alice/api` and each selected entry to `mirrored/alice/<name>`, and no `nix` program runs.
+`safix sync pass` then pushes `api-token` to `alice/api` and each selected entry to `mirrored/alice/<name>`, and no `nix` program runs.
 A mapping the target's rules refuse, which nix reports in a flake check, is refused when the file is read, with `safix::declaration_invalid`.
 A mirror in `safix.toml` selects by `users`, `names` and `scopes`, and has no `group`, because groups are declared in nix.
 
@@ -394,9 +413,9 @@ An absent item under a mode that needs one.
 
 No verb this target issues deletes anything.
 
-### The other password managers
+### The other targets
 
-Each has a page of its own; the modes, the conflict rule and the shared refusals above hold for all of them.
+Each has a page of its own, and [the table of every target](../reference/cli/password-managers.md#the-targets-at-a-glance) says which tool each runs, how a value travels and what was observed; the modes, the conflict rule and the shared refusals above hold for all of them.
 
 | Target | Modes | Page |
 | --- | --- | --- |
@@ -406,6 +425,19 @@ Each has a page of its own; the modes, the conflict rule and the shared refusals
 | `bws` | `bws-to-safix` | [Reading from Bitwarden Secrets Manager](bitwarden-secrets-manager.md) |
 | `passbolt` | `passbolt-to-safix` | [Reading from Passbolt](passbolt.md) |
 | `keeper` | `keeper-to-safix` | [Reading from Keeper](keeper.md) |
+| `secret-service` | all four | [Syncing with the desktop keyring](secret-service.md) |
+| `macos-keychain` | all four | [Syncing with the macOS keychain](macos-keychain.md) |
+| `gopass`, `passage` | all four | [Syncing with gopass and passage](gopass-and-passage.md) |
+| `sops-file` | all four | [Syncing with a SOPS file safix does not govern](sops-files.md) |
+| `age-dotenv` | all four; the three that write need the file's recipient list | [Syncing with an age-encrypted dotenv file](age-dotenv.md) |
+| `ejson` | `ejson-to-safix` | [Reading an EJSON file](ejson.md) |
+| `kubernetes` | all four | [Syncing with a Kubernetes Secret](kubernetes.md) |
+| `setec` | all four | [Syncing with setec](setec.md) |
+| `openbao`, `hashicorp-vault`, `aws-secrets-manager`, `aws-parameter-store` | all four | [Syncing to secret servers and cloud secret stores](secret-servers.md) |
+| `google-secret-manager`, `azure-key-vault`, `scaleway-secret-manager` | all four | [Syncing to Google, Azure and Scaleway secret stores](cloud-secret-stores.md) |
+| `doppler`, `infisical` | all four | [Syncing to Doppler and Infisical](doppler-and-infisical.md) |
+| `fly` | `backup` | [Copying a value into Fly.io app secrets](fly-secrets.md) |
+| `cloudflare` | `backup` | [Copying a value into Cloudflare Secrets Store](cloudflare-secrets-store.md) |
 
 ## `audit` against `check`
 

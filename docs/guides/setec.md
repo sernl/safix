@@ -39,6 +39,18 @@ A mapping names a secret; the server is named once for all of them.
 }
 ```
 
+In a `safix.toml` the same mapping is:
+
+```toml title="modules/flake/checks/declaration-file/fixtures/guide-stores/safix.toml#setec"
+[setec]
+server = "https://secrets.example.ts.net"
+
+[setec.mappings.grafana]
+mode = "safix-to-setec"
+safix = { user = "alice", name = "grafana-token" }
+setec = { name = "prod/grafana/token" }
+```
+
 `server` has to be an `https://` URL, and `SETEC_SERVER` is not read.
 
 ## Run it

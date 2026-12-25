@@ -58,6 +58,19 @@ If your session is an agent session, safix sets `PROTON_PASS_AGENT_REASON` to `s
 }
 ```
 
+In a `safix.toml` the same mapping is:
+
+```toml title="modules/flake/checks/declaration-file/fixtures/guide-stores/safix.toml#protonpass"
+[protonpass.mappings.grafana]
+mode = "safix-to-protonpass"
+safix = { user = "alice", name = "grafana-password" }
+
+[protonpass.mappings.grafana.protonpass]
+vault = "Infrastructure"
+title = "grafana"
+fields = { username = "alice@example.com", url = "https://grafana.example" }
+```
+
 ## Running it
 
 ```sh

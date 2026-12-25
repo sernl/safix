@@ -50,6 +50,23 @@ A mapping names an entry by its path, as `gopass show` or `passage show` takes i
 }
 ```
 
+In a `safix.toml` the same mappings are:
+
+```toml title="modules/flake/checks/declaration-file/fixtures/guide-stores/safix.toml#gopass-and-passage"
+[gopass.mappings.grafana]
+mode = "safix-to-gopass"
+safix = { user = "alice", name = "grafana-token" }
+gopass = { path = "team/grafana", fields = { username = "alice@example.com" } }
+
+[passage]
+store = "~/.passage/store"
+
+[passage.mappings.router]
+mode = "two-way"
+safix = { user = "alice", name = "router-password" }
+passage = { path = "home/router" }
+```
+
 A gopass path may begin with the name of a mounted store.
 `flake.safix.passage.store` is `~/.passage/store` unless you say otherwise, and safix names it to passage as `PASSAGE_DIR` whatever your environment holds.
 

@@ -38,6 +38,18 @@ A mapping names the file and the path to one value in it.
 }
 ```
 
+In a `safix.toml` the same mapping is:
+
+```toml title="modules/flake/checks/declaration-file/fixtures/guide-stores/safix.toml#ejson"
+[ejson]
+keydir = "~/.ejson/keys"
+
+[ejson.mappings.database-password]
+mode = "ejson-to-safix"
+safix = { user = "alice", name = "database-password" }
+ejson = { file = "/srv/app/secrets.production.ejson", key = "database/password" }
+```
+
 `file` is an absolute path, a path under `~/`, or one relative to your repository root.
 `key` is the path to the value with `/` between its parts, and a list item is named by its number: `hosts/0`.
 

@@ -45,6 +45,15 @@ Every other process you start from that shell inherits it too, so unset it when 
 }
 ```
 
+In a `safix.toml` the same mapping is:
+
+```toml title="modules/flake/checks/declaration-file/fixtures/guide-stores/safix.toml#bws"
+[bws.mappings.grafana]
+mode = "bws-to-safix"
+safix = { user = "alice", name = "grafana-password" }
+bws = { project = "e325ea69-a3ab-4dff-836f-b02e013fe530", key = "GRAFANA_PASSWORD" }
+```
+
 `bws project list` prints each project's UUID.
 `fields` may name `notes`, which is compared with the secret's note; a difference is reported by name, and safix cannot write it.
 

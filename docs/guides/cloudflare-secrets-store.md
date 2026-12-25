@@ -49,6 +49,20 @@ $ wrangler secrets-store store list --remote
 }
 ```
 
+In a `safix.toml` the same mapping is:
+
+```toml title="modules/flake/checks/declaration-file/fixtures/guide-stores/safix.toml#cloudflare"
+[cloudflare.mappings.database]
+mode = "backup"
+safix = { user = "alice", name = "db-password" }
+
+[cloudflare.mappings.database.cloudflare]
+account = "985e105f4ecef8ad9ca31a8372d0c353"
+store = "023e105f4ecef8ad9ca31a8372d0c353"
+name = "DATABASE_PASSWORD"
+scopes = ["workers"]
+```
+
 `scopes` names the Cloudflare services that may use the secret, and is `[ "workers" ]` unless you say otherwise.
 safix sets it when it creates the secret and neither changes nor compares it afterwards.
 

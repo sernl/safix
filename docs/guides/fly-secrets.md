@@ -46,6 +46,15 @@ A mapping names the app and the secret's name, which is the environment variable
 }
 ```
 
+In a `safix.toml` the same mapping is:
+
+```toml title="modules/flake/checks/declaration-file/fixtures/guide-stores/safix.toml#fly"
+[fly.mappings.database]
+mode = "backup"
+safix = { user = "alice", name = "db-password" }
+fly = { app = "web-production", name = "DATABASE_PASSWORD" }
+```
+
 ```console
 $ safix audit fly
 $ safix sync fly database

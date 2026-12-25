@@ -36,6 +36,15 @@ A mapping names the file and the path to one value in it.
 }
 ```
 
+In a `safix.toml` the same mapping is:
+
+```toml title="modules/flake/checks/declaration-file/fixtures/guide-stores/safix.toml#sops-file"
+[sops-file.mappings.billing-token]
+mode = "safix-to-sops-file"
+safix = { user = "alice", name = "billing-token" }
+sops-file = { file = "/srv/billing/secrets.yaml", key = "billing/token" }
+```
+
 `file` is an absolute path, a path under `~/`, or one relative to your repository root.
 `key` is the path to the value with `/` between its parts, and a list item is named by its number: `hosts/0`.
 YAML, JSON, dotenv and INI files are read by their extension; set `format` where the name does not say.

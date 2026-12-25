@@ -43,6 +43,18 @@ Each account safix writes is changed in the local copy and then sent with `lpass
 }
 ```
 
+In a `safix.toml` the same mapping is:
+
+```toml title="modules/flake/checks/declaration-file/fixtures/guide-stores/safix.toml#lastpass"
+[lastpass.mappings.grafana]
+mode = "two-way"
+safix = { user = "alice", name = "grafana-password" }
+
+[lastpass.mappings.grafana.lastpass]
+name = "Infrastructure/grafana"
+fields = { username = "alice@example.com", url = "https://grafana.example" }
+```
+
 `lastpass.name` is the account's full name, `<folder>/<name>`, as `lpass show` prints it.
 `mode` is one of `safix-to-lastpass`, `lastpass-to-safix`, `two-way` and `backup`.
 `fields` may name `username`, `url` and `notes`, each a literal or `{ entry = "<name>"; }` to read it from another of your entries.

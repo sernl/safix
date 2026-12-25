@@ -33,6 +33,20 @@ A target is one config of one project, and a mapping names one secret in it.
 }
 ```
 
+In a `safix.toml` the same mapping is:
+
+```toml title="modules/flake/checks/declaration-file/fixtures/guide-stores/safix.toml#doppler"
+[doppler]
+project = "backend"
+config = "prd"
+prefix = "DB_"
+
+[doppler.mappings.db]
+mode = "safix-to-doppler"
+safix = { user = "alice", name = "db-password" }
+doppler = { name = "DB_PASSWORD" }
+```
+
 `project` is the project's identifier and `config` the config's name; both are required once a mapping is declared and are passed on every run, so neither a directory's `doppler setup` nor `DOPPLER_PROJECT` and `DOPPLER_CONFIG` decide where a value goes.
 `prefix` is where `safix audit` looks for secrets no mapping declares: the empty string looks at every name, and null lists nothing.
 One flake reaches one config; to keep two configs in step with safix, declare the second in a flake of its own.
@@ -86,6 +100,21 @@ A target is one folder of one environment of one project, on one instance, and a
     };
   };
 }
+```
+
+In a `safix.toml` the same mapping is:
+
+```toml title="modules/flake/checks/declaration-file/fixtures/guide-stores/safix.toml#infisical"
+[infisical]
+address = "https://infisical.example.com"
+project = "3c90c3cc-0d44-4b50-8888-8dd25736052a"
+environment = "prod"
+path = "/backend"
+
+[infisical.mappings.db]
+mode = "two-way"
+safix = { user = "alice", name = "db-password" }
+infisical = { name = "DB_PASSWORD" }
 ```
 
 `address` defaults to `https://app.infisical.com` and is always passed, so a repository's `.infisical.yaml` cannot send the token or a value to another instance.

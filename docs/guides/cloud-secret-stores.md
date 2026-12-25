@@ -77,6 +77,19 @@ The command for it is in each store's section.
 }
 ```
 
+In a `safix.toml` the same mapping is:
+
+```toml title="modules/flake/checks/declaration-file/fixtures/guide-stores/safix.toml#google-secret-manager"
+[google-secret-manager]
+project = "example-production"
+prefix = "app-"
+
+[google-secret-manager.mappings.db]
+mode = "safix-to-google-secret-manager"
+safix = { user = "alice", name = "db-password" }
+google-secret-manager = { name = "app-db" }
+```
+
 ```console
 $ gcloud auth login
 $ safix audit google-secret-manager
@@ -121,6 +134,19 @@ safix asks for every answer in a format marked `private`, which `gcloud` leaves 
     };
   };
 }
+```
+
+In a `safix.toml` the same mapping is:
+
+```toml title="modules/flake/checks/declaration-file/fixtures/guide-stores/safix.toml#azure-key-vault"
+[azure-key-vault]
+vault = "example-production"
+prefix = "app-"
+
+[azure-key-vault.mappings.db]
+mode = "safix-to-azure-key-vault"
+safix = { user = "alice", name = "db-password" }
+azure-key-vault = { name = "app-db" }
 ```
 
 ```console
@@ -177,6 +203,20 @@ safix turns that off for the processes it runs, and your own `az` commands still
     };
   };
 }
+```
+
+In a `safix.toml` the same mapping is:
+
+```toml title="modules/flake/checks/declaration-file/fixtures/guide-stores/safix.toml#scaleway-secret-manager"
+[scaleway-secret-manager]
+project = "11111111-2222-3333-4444-555555555555"
+region = "fr-par"
+prefix = "/app/"
+
+[scaleway-secret-manager.mappings.db]
+mode = "safix-to-scaleway-secret-manager"
+safix = { user = "alice", name = "db-password" }
+scaleway-secret-manager = { path = "/app", name = "db" }
 ```
 
 ```console

@@ -5,6 +5,12 @@
 #
 # A tutorial or guide whose blocks are all quoted from a sample is listed here,
 # so a sample changed without its document, or the reverse, fails naming both.
+#
+# `storeGuides` are the guides of the sync targets. Each titled block there is a
+# region of the `guide-stores` fixture, which ./declaration-file.nix resolves
+# with both resolvers and ./json.nix holds to the published schema. Their nix
+# blocks carry no title and are evaluated nowhere, so the fixture is what a
+# `safix.toml` sample rests on and the nix blocks are not.
 {
   perSystem =
     { lib, pkgs, ... }:
@@ -16,18 +22,62 @@
         safix-guide-onboarding-snippets = "docs/guides/onboarding-an-existing-project.md";
         safix-guide-migrating-snippets = "docs/guides/migrating-from-sops-nix-and-agenix.md";
       };
+
+      storeGuides = [
+        "age-dotenv"
+        "bitwarden-secrets-manager"
+        "cloud-secret-stores"
+        "cloudflare-secrets-store"
+        "dashlane"
+        "doppler-and-infisical"
+        "ejson"
+        "fly-secrets"
+        "gopass-and-passage"
+        "keeper"
+        "kubernetes"
+        "lastpass"
+        "macos-keychain"
+        "passbolt"
+        "proton-pass"
+        "secret-servers"
+        "secret-service"
+        "setec"
+        "sops-files"
+        "syncing-password-managers"
+      ];
+      fixtures = "modules/flake/checks/declaration-file/fixtures";
     in
     {
-      checks = lib.mapAttrs (
-        name: document:
-        import ./mk-snippets-check.nix pkgs {
-          name = lib.removePrefix "safix-" name;
-          document = ../../.. + "/${document}";
-          documentName = document;
-          examples = ../../../examples;
-          examplesName = "examples";
-          description = "every titled block of ${document} matches the example file it names";
-        }
-      ) documents;
+      checks =
+        lib.mapAttrs (
+          name: document:
+          import ./mk-snippets-check.nix pkgs {
+            name = lib.removePrefix "safix-" name;
+            document = ../../.. + "/${document}";
+            documentName = document;
+            examples = ../../../examples;
+            examplesName = "examples";
+            description = "every titled block of ${document} matches the example file it names";
+          }
+        ) documents
+        // lib.listToAttrs (
+          map (
+            guide:
+            let
+              document = "docs/guides/${guide}.md";
+            in
+            lib.nameValuePair "safix-guide-${guide}-snippets" (
+              import ./mk-snippets-check.nix pkgs {
+                name = "guide-${guide}-snippets";
+                document = ../../.. + "/${document}";
+                documentName = document;
+                examples = ./declaration-file/fixtures;
+                examplesName = fixtures;
+                description = "every titled block of ${document} matches the fixture region it names";
+                untitledNix = true;
+              }
+            )
+          ) storeGuides
+        );
     };
 }

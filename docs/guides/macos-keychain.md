@@ -38,6 +38,15 @@ A mapping names an item by its service and its account, which Keychain Access sh
 }
 ```
 
+In a `safix.toml` the same mapping is:
+
+```toml title="modules/flake/checks/declaration-file/fixtures/guide-stores/safix.toml#macos-keychain"
+[macos-keychain.mappings.grafana]
+mode = "safix-to-macos-keychain"
+safix = { user = "alice", name = "grafana-token" }
+macos-keychain = { service = "grafana", account = "alice" }
+```
+
 The keychain is your login keychain unless `flake.safix.macosKeychain.keychain` names another file.
 It is always one file, because `security` would otherwise answer with the first item it finds in any keychain of your session.
 

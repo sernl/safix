@@ -69,6 +69,7 @@
         typed-profile = "typed-profile";
         guide-password = "guide-password";
         guide-keypairs = "guide-keypairs";
+        guide-stores = "guide-stores";
         stores = "stores";
         delivery = "delivery";
         age-plugins = "age-plugins";
