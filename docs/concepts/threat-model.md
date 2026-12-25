@@ -205,10 +205,10 @@ The claim `safix provider register` writes names the executable and the variable
 
 ## Values copied into another store
 
-`safix sync` copies a mapped value into clan, a KeePassXC database, a `pass` store, a Bitwarden vault or 1Password, and from there it is that store's: its encryption, its sharing, its backups, its devices and its own history decide who can read it, and nothing safix records reaches it.
+`safix sync` copies a mapped value into another store, one of [31 targets](../reference/cli/password-managers.md#the-targets-at-a-glance) from clan and password managers to a cluster or a cloud secret store, and from there it is that store's: its encryption, its sharing, its backups, its devices and its own history decide who can read it, and nothing safix records reaches it.
 Removing a person from a safix audience does not remove them from a store they can read, and a new value written in safix reaches a store only on the next `sync`.
-On the way, a value travels on the store command's standard input or a pipe, never in an argument vector, and is held in memory by safix and by that command while it runs; the Bitwarden client's session key is in the environment of its child processes, where the same user can read it.
-One run judges every KeePassXC, `pass`, Bitwarden and 1Password mapping of one entry together, so a value moved in one of those stores reaches the others mapped to the same entry in that run; with safix as the hub, each store mapped to an entry can read what any other store mapped to it last changed.
+On the way, a value travels on the store command's standard streams, never in an argument vector, and is held in memory by safix and by that command while it runs; the Bitwarden client's session key is in the environment of its child processes, where the same user can read it.
+One run judges the mappings of one entry together on every target but clan, so a value moved in one of those stores reaches the others mapped to the same entry in that run; with safix as the hub, each store mapped to an entry can read what any other store mapped to it last changed.
 A two-way mapping keeps the memory of its last agreement in the store, beside the value it is about, and never in the repository: a line naming its format, the cost of the hash, a random salt of its own, and an Argon2id hash of the agreed value.
 Someone who can read that record and not the value, as where a store shares the companion entry and not the entry it is about, or keeps an old copy of the record after the value changed, can test guesses of the value against it.
 Each guess costs a hash over 19 MiB of memory, for that one record, so a random password is out of reach and a weak one is only slower to find.
