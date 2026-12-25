@@ -143,6 +143,8 @@ pub(crate) const TARGETS: &[&str] = &[
     "secret-service",
     "sops-file",
     "age-dotenv",
+    "gopass",
+    "passage",
 ];
 
 /// `--entry <file>`.

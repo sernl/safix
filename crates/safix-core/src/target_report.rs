@@ -24,13 +24,17 @@
 //! does not read is a defect in the projection rather than in a declaration.
 
 use std::collections::BTreeMap;
+use std::io::Write as _;
+use std::process::{Command, Output, Stdio};
 
 use serde::Deserialize;
+use zeroize::Zeroizing;
 
 use crate::endpoint::{Endpoint, Existing};
 use crate::error::{Error, Result};
 use crate::model::{Fields, SafixSide};
 use crate::progress::Progress;
+use crate::secret::Secret;
 use crate::sync::{Outcome, Tally};
 use crate::workspace::Workspace;
 
@@ -47,11 +51,21 @@ pub enum StoreTarget {
     SopsFile,
     /// Lines of dotenv files encrypted whole with age, through `age`.
     AgeDotenv,
+    /// Entries of the stores gopass mounts, through `gopass`.
+    Gopass,
+    /// Entries of one passage store, through `passage`.
+    Passage,
 }
 
 impl StoreTarget {
     /// Every target, in the order a bare run reaches them.
-    pub const ALL: &'static [Self] = &[Self::SecretService, Self::SopsFile, Self::AgeDotenv];
+    pub const ALL: &'static [Self] = &[
+        Self::SecretService,
+        Self::SopsFile,
+        Self::AgeDotenv,
+        Self::Gopass,
+        Self::Passage,
+    ];
 
     /// The word the command line, the modes and the reports name this target
     /// by, and the key `flake.safix.lib.stores` projects it under.
@@ -61,6 +75,8 @@ impl StoreTarget {
             Self::SecretService => "secret-service",
             Self::SopsFile => "sops-file",
             Self::AgeDotenv => "age-dotenv",
+            Self::Gopass => "gopass",
+            Self::Passage => "passage",
         }
     }
 
@@ -72,6 +88,8 @@ impl StoreTarget {
             Self::SecretService => "flake.safix.secretService",
             Self::SopsFile => "flake.safix.sopsFile",
             Self::AgeDotenv => "flake.safix.ageDotenv",
+            Self::Gopass => "flake.safix.gopass",
+            Self::Passage => "flake.safix.passage",
         }
     }
 
@@ -82,6 +100,8 @@ impl StoreTarget {
             Self::SecretService => "the Secret Service",
             Self::SopsFile => "the SOPS files safix does not govern",
             Self::AgeDotenv => "the age-encrypted dotenv files",
+            Self::Gopass => "the gopass stores",
+            Self::Passage => "the passage store",
         }
     }
 
@@ -94,6 +114,8 @@ impl StoreTarget {
             Self::SecretService => ["safix-to-secret-service", "secret-service-to-safix"],
             Self::SopsFile => ["safix-to-sops-file", "sops-file-to-safix"],
             Self::AgeDotenv => ["safix-to-age-dotenv", "age-dotenv-to-safix"],
+            Self::Gopass => ["safix-to-gopass", "gopass-to-safix"],
+            Self::Passage => ["safix-to-passage", "passage-to-safix"],
         }
     }
 
@@ -252,6 +274,8 @@ pub(crate) fn open<'p>(
         StoreTarget::AgeDotenv => Ok(Box::new(crate::age_dotenv::AgeDotenv::open(
             workspace, declared,
         )?)),
+        StoreTarget::Gopass => Ok(Box::new(crate::pass_tree::PassTree::gopass(declared)?)),
+        StoreTarget::Passage => Ok(Box::new(crate::pass_tree::PassTree::passage(declared)?)),
     }
 }
 
@@ -290,6 +314,58 @@ pub(crate) fn failed(target: &'static str, address: &str, output: String) -> Err
         command: String::from("<the safix write path>"),
         output,
     }
+}
+
+/// One invocation of a target's own command, with `body` on its standard input,
+/// or nothing at all there.
+pub(crate) fn run(
+    target: &'static str,
+    variable: &'static str,
+    command: &mut Command,
+    body: Option<&[u8]>,
+) -> Result<Output> {
+    let program = command.get_program().to_string_lossy().into_owned();
+    let unavailable = |cause| Error::StoreToolUnavailable {
+        target,
+        program: program.clone(),
+        variable,
+        cause,
+    };
+    let mut child = command
+        .stdin(if body.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(unavailable)?;
+    if let (Some(mut stdin), Some(body)) = (child.stdin.take(), body) {
+        // A command that ends before reading says why on its own standard
+        // error, which is the refusal worth showing.
+        match stdin.write_all(body) {
+            Err(cause) if cause.kind() != std::io::ErrorKind::BrokenPipe => {
+                return Err(Error::SecretRead { cause });
+            }
+            _ => {}
+        }
+    }
+    child.wait_with_output().map_err(unavailable)
+}
+
+/// What a finished command said on standard error.
+pub(crate) fn said(finished: &Output) -> String {
+    String::from_utf8_lossy(&finished.stderr).trim().to_owned()
+}
+
+/// A value's bytes, wiped when dropped.
+pub(crate) fn bytes_of(value: &Secret) -> Result<Zeroizing<Vec<u8>>> {
+    let mut bytes = Zeroizing::new(Vec::with_capacity(value.len()));
+    value
+        .write_to(&mut *bytes)
+        .map_err(|cause| Error::SecretRead { cause })?;
+    Ok(bytes)
 }
 
 /// The mappings one run acts on, refusing before any of them is touched.

@@ -60,6 +60,7 @@
         "safix-installer-vm"
         "safix-memory-backing"
         "safix-pass-cli"
+        "safix-pass-tree-cli"
         "safix-secret-service-cli"
         "safix-portability-system"
         # Declared linux-only in the release module: static linkage is a

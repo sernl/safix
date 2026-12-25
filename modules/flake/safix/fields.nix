@@ -176,6 +176,22 @@ let
       notes = "unsupported";
       tags = "unsupported";
     };
+
+    # The whole entry, fields included, crosses on standard input.
+    gopass = {
+      username = "stdin";
+      url = "stdin";
+      notes = "stdin";
+      tags = "stdin";
+    };
+
+    # The whole entry, fields included, crosses on standard input.
+    passage = {
+      username = "stdin";
+      url = "stdin";
+      notes = "stdin";
+      tags = "stdin";
+    };
   };
 in
 {

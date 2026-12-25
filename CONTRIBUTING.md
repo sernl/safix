@@ -175,15 +175,23 @@ The rules an adapter keeps, each of which a test must be able to fail on:
 - The adapter never authenticates: it checks the session the operator established, in a preflight before any side is read, and refuses naming what the operator does.
 - Nothing is deleted. A store whose only way to change an existing item's value is to delete and recreate it writes a new item and refuses an existing one, with a refusal saying what the operator does instead.
 - An address that matches more than one item is refused, not resolved.
+- Every write is read back through the tool, and a store that gives back anything else is a refusal.
+- A mode the tool can serve only by exposing the value is refused at evaluation and again when the target opens.
 - A refresh the tool needs before a read either succeeds or refuses the run.
 
 keepassxc, pass, bitwarden and 1password are wired by hand through `sync.rs`, `audit.rs`, `render.rs` and `json/{sync,audit}.rs`, each with its own declaration, report and renderer.
 Every target added since registers instead through one shared layer, `crates/safix-core/src/target_report.rs`, and touches, besides its own adapter module:
 
-- `target_report.rs`: one `StoreTarget` variant, appended to `StoreTarget::ALL`, with its arm in `word`, `option`, `phrase` and `directed`, and one arm in `open` that reads its settings and store halves (`StoreDeclared::settings`, `StoreMapping::side`), runs its preflight and returns its adapter boxed as a `StoreEndpoint`;
+- `target_report.rs`: one `StoreTarget` variant, appended to `StoreTarget::ALL`, with its arm in `word`, `option`, `phrase` and `directed`, and one arm in `open`, which is handed the workspace a relative path resolves against, reads its settings and store halves (`StoreDeclared::settings`, `StoreMapping::side`), runs its preflight and returns its adapter boxed as a `StoreEndpoint`;
 - its adapter, which implements `Endpoint` and `StoreEndpoint` (`address_of`, `location`, `is_companion`, `close`);
 - `bridge::RESERVED_MAPPING_WORDS`, `modules/flake/safix/reserved.nix` and both JSON schemas' `propertyNames`, with its word appended;
 - `modules/flake/safix/fields.nix`'s `channels`, with its row appended, and its nix module, a call to `modules/flake/safix/store-target.nix`'s `make`, registered by one line in `modules/flake/safix/store-targets.nix`.
+
+- `grammar::TARGETS` in `crates/safix/src/grammar.rs`, which shell completion offers;
+- a `[[bin]]` in `crates/safix/Cargo.toml` and an arm in the harness's `store_stub` for its stand-in, which takes its records and switches from `tests/support/spool.rs`, and a row in `harness::stubbed::VARIABLES`, which refuses a test run that names no tool.
+
+`target_report::run` starts a target's command with a value on its standard input, and `absent`, `refuses` and `failed` there give the shared refusals, `safix::store_*`, so a new target seldom needs a code of its own.
+In nix, `sideProblem` refuses a store half, `mappingProblem` a mapping that contradicts the registry or the target's settings, `settingsProblems` the settings alone, and `refusedModes` a mode with no private channel; `checks.safix-store-targets` holds each refusal against a literal.
 
 Nothing else names it: the option `flake.safix.<key>`, the projection `flake.safix.lib.stores.<word>`, the mirrors leg, the refusal check `safix-<word>-refusals`, `safix sync <word>` and `safix audit <word>`, the report, its rendering and its JSON section all follow from that registration.
 Its links and results come after the first four targets', in `StoreTarget::ALL` order, in `links`, `run` and `findings` alike.

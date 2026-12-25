@@ -12,4 +12,6 @@
   secretService = import ./secret-service.nix { inherit lib; };
   sopsFile = import ./sops-file.nix { inherit lib; };
   ageDotenv = import ./age-dotenv.nix { inherit lib; };
+  gopass = import ./gopass.nix { inherit lib; };
+  passage = import ./passage.nix { inherit lib; };
 }

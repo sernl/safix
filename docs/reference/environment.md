@@ -142,6 +142,8 @@ Each variable below names the executable to run instead of the one `PATH` finds.
 | `SAFIX_PASS` | `pass` |
 | `SAFIX_BW` | `bw`, the Bitwarden client |
 | `SAFIX_OP` | `op`, the 1Password client |
+| `SAFIX_GOPASS` | `gopass` |
+| `SAFIX_PASSAGE` | `passage`, the password store that encrypts with age |
 | `SAFIX_YKMAN` | `ykman` |
 | `SAFIX_SSH` | `ssh` |
 | `SAFIX_SSH_KEYGEN` | `ssh-keygen` |

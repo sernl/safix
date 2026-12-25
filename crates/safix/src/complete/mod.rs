@@ -584,6 +584,8 @@ mod tests {
                 "secret-service",
                 "sops-file",
                 "age-dotenv",
+                "gopass",
+                "passage",
             ]
         );
     }

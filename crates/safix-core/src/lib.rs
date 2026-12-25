@@ -112,6 +112,7 @@ pub mod nix;
 pub mod onepassword;
 mod openssh_key;
 pub mod pass;
+pub mod pass_tree;
 mod probe;
 pub mod progress;
 pub mod provider;

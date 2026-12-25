@@ -120,6 +120,12 @@ path = "tests/support/op-stub.rs"
 name = "safix-secret-tool-stub"
 path = "tests/support/secret-tool-stub.rs"
 
+# A `gopass` and a `passage` over a directory, for the pass_tree suite. The real
+# tools run in `checks.safix-pass-tree-cli`.
+[[bin]]
+name = "safix-pass-tree-stub"
+path = "tests/support/pass-tree-stub.rs"
+
 # The Rust half of `checks.safix-declaration-file-agreement`: every attribute
 # the declaration-file resolver computes, written in one canonical form beside
 # the nix resolver's own for the same file. It lives here because the check is

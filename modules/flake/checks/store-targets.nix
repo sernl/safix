@@ -63,6 +63,11 @@
         file = "team";
         key = "TOKEN";
       };
+
+      one =
+        key: settings: mode: side:
+        violations key (settings // { mappings.a = mapping key mode "tok" side; });
+      entry = key: path: one key { } "backup" { inherit path; };
     in
     {
       checks.safix-store-targets = mkStructuralCheck {
@@ -151,6 +156,13 @@
               again = team [ classic ];
             } "backup" token;
           };
+          passTree = {
+            sound = entry "gopass" "team/web" ++ entry "passage" "team/web";
+            option = entry "gopass" "-c";
+            folder = entry "passage" "team/";
+            outside = entry "passage" "team/../../web";
+            record = entry "gopass" "team/web.safix-sync-state";
+          };
         };
         expected = {
           sound = [ ];
@@ -203,6 +215,21 @@
             ];
             twoNames = [
               "flake.safix.ageDotenv.files again and team both name deploy/team.env.age"
+            ];
+          };
+          passTree = {
+            sound = [ ];
+            option = [
+              "flake.safix.gopass.mappings.a names '-c', which begins with '-', which gopass reads as an option"
+            ];
+            folder = [
+              "flake.safix.passage.mappings.a names 'team/', which begins or ends with '/', so it names no entry"
+            ];
+            outside = [
+              "flake.safix.passage.mappings.a names 'team/../../web', which has a part that names no folder of the store"
+            ];
+            record = [
+              "flake.safix.gopass.mappings.a names team/web.safix-sync-state, and an entry whose path ends in '.safix-sync-state' is where safix records a two-way mapping's last agreement"
             ];
           };
         };

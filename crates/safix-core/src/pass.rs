@@ -442,7 +442,7 @@ impl Store {
             });
         }
         let mut names = BTreeSet::new();
-        collect_names(&root, &root, &mut names);
+        collect_names(&root, &root, ".gpg", &mut names);
         Ok(Self {
             program: pass_cli(),
             root,
@@ -714,7 +714,7 @@ impl Endpoint for Store {
 /// Expanded by the runtime rather than by nix, because evaluation has no home
 /// to expand against — which is what `modules/flake/safix/options.nix` states
 /// about this option.
-fn expanded(store: &str) -> PathBuf {
+pub(crate) fn expanded(store: &str) -> PathBuf {
     let Some(rest) = store.strip_prefix("~/") else {
         return PathBuf::from(store);
     };
@@ -750,7 +750,7 @@ fn holds_recipients(root: &Path) -> bool {
 ///
 /// Names and never content: no file here is opened. That is the coupling the
 /// module doc records, and it is one direction wide.
-fn collect_names(root: &Path, here: &Path, names: &mut BTreeSet<String>) {
+pub(crate) fn collect_names(root: &Path, here: &Path, suffix: &str, names: &mut BTreeSet<String>) {
     let Ok(entries) = std::fs::read_dir(here) else {
         return;
     };
@@ -766,10 +766,10 @@ fn collect_names(root: &Path, here: &Path, names: &mut BTreeSet<String>) {
             if name.starts_with('.') {
                 continue;
             }
-            collect_names(root, &path, names);
+            collect_names(root, &path, suffix, names);
             continue;
         }
-        let Some(stem) = name.strip_suffix(".gpg") else {
+        let Some(stem) = name.strip_suffix(suffix) else {
             continue;
         };
         let Ok(relative) = path.parent().unwrap_or(root).strip_prefix(root) else {

@@ -18,7 +18,7 @@ Where a row says secretspec reads through safix, the route is secretspec's `safi
 | `keyring` | On Linux, the `secret-service` sync target, through libsecret's `secret-tool`, in all four modes: [Syncing with the desktop keyring](secret-service.md). The macOS Keychain is not a target yet. |
 | `kdbx` | The `keepassxc` sync target, through `keepassxc-cli`. |
 | `pass` | The `pass` sync target. |
-| `gopass` | Not a target yet. |
+| `gopass` | The `gopass` sync target, through `gopass`, in all four modes with `username`, `url`, `notes` and `tags`: [Syncing with gopass and passage](gopass-and-passage.md). The same page covers `passage`, which secretspec has no provider for. |
 | `sops` | The `sops-file` sync target, through `sops`, in all four modes: a value in a SOPS file safix does not govern, another project's or a legacy `secrets.yaml`, with the file's recipients and data key left as they are: [Syncing with a SOPS file](sops-files.md). safix's own entries are SOPS documents too, which is a different thing. |
 | `age` | The `age-dotenv` sync target, through `age`: pulling needs only your identity, and the modes that write need the file's complete recipient list declared, because a write replaces it: [Syncing with an age-encrypted dotenv file](age-dotenv.md). It is a distinct store from the raw `age` format safix can keep an entry in. |
 | `ejson` | Not a target yet. |

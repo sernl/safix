@@ -192,6 +192,8 @@ never their contents. The exit status is the same with or without it.
   secret-service   an item of the desktop keyring
   sops-file        a value in a SOPS file safix does not govern
   age-dotenv       a line of a dotenv file encrypted with age
+  gopass           an entry of a gopass store
+  passage          an entry of a passage store
 
 \u{2500}\u{2500} the clan target \u{2500}\u{2500}
 Both sides of each mapping are read and compared, and nothing is written. A
@@ -305,6 +307,8 @@ refusal alone, in both modes.
   secret-service   an item of the desktop keyring
   sops-file        a value in a SOPS file safix does not govern
   age-dotenv       a line of a dotenv file encrypted with age
+  gopass           an entry of a gopass store
+  passage          an entry of a passage store
 
 \u{2500}\u{2500} the clan target \u{2500}\u{2500}
 Moves values across the boundary to or from clan, one declared mapping at a

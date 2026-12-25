@@ -173,3 +173,20 @@ Every other line keeps its bytes, no line is removed, and nothing is committed.
 A two-way mapping remembers its last agreement in a comment line inside the file.
 No field is carried.
 The refusals are under [Registered store targets](../refusals.md#registered-store-targets); the guide is [Syncing with an age-encrypted dotenv file](../../guides/age-dotenv.md).
+
+## The gopass and passage targets
+
+```text
+safix audit gopass|passage [<mapping>...] [--json]
+safix sync gopass|passage [<mapping>...] [--json]
+```
+
+Compares or converges `flake.safix.gopass.mappings` with entries of the stores gopass mounts, or `flake.safix.passage.mappings` with entries of the store `flake.safix.passage.store` names, through each tool's own command.
+An address is the entry's path.
+
+A run asks for the list of entries first and refuses where there is no store.
+A value and its fields cross to `insert` on standard input and back from `show` on standard output, and every write is read back.
+All four fields are carried, in the layout [the pass target](#the-pass-target) writes.
+A two-way mapping remembers its last agreement in the entry `<path>.safix-sync-state`.
+No entry is removed, and no recipient of a store is changed.
+The refusals are under [Registered store targets](../refusals.md#registered-store-targets); the guide is [Syncing with gopass and passage](../../guides/gopass-and-passage.md).

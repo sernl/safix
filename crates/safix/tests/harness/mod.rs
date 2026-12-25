@@ -57,6 +57,8 @@
     clippy::missing_panics_doc
 )]
 
+pub mod stubbed;
+
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::io::{Read as _, Write as _};
@@ -188,6 +190,25 @@ pub fn bw_stub() -> &'static str {
     static PATH: OnceLock<String> = OnceLock::new();
     PATH.get_or_init(|| located("SAFIX_TEST_BW_STUB", env!("CARGO_BIN_EXE_safix-bw-stub")))
         .as_str()
+}
+
+/// The stand-in under `tests/support/` a registered store target's tests run,
+/// by its binary's name.
+pub fn store_stub(name: &str) -> String {
+    let built = match name {
+        "safix-pass-tree-stub" => env!("CARGO_BIN_EXE_safix-pass-tree-stub"),
+        other => panic!("no stand-in is named {other}"),
+    };
+    std::env::var("SAFIX_TEST_STORE_STUBS")
+        .map_or_else(|_| built.to_owned(), |suite| format!("{suite}/{name}"))
+}
+
+/// An environment as the run methods take it.
+pub fn borrowed(extra: &[(String, String)]) -> Vec<(&str, &str)> {
+    extra
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .collect()
 }
 
 /// The `secret-tool` the `secret_service` tests delegate across, everywhere but
@@ -2479,6 +2500,7 @@ impl Fixture {
         refuse_a_real_vault(self, arguments, extra);
         refuse_a_real_onepassword(self, arguments, extra);
         refuse_a_real_keyring(self, arguments, extra);
+        refuse_a_real_tool(self, arguments, extra);
         let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).expect("no pseudo-terminal");
         grantpt(&master).expect("could not grant the pseudo-terminal");
         unlockpt(&master).expect("could not unlock the pseudo-terminal");
@@ -3134,6 +3156,7 @@ impl Fixture {
         refuse_a_real_vault(self, arguments, extra);
         refuse_a_real_onepassword(self, arguments, extra);
         refuse_a_real_keyring(self, arguments, extra);
+        refuse_a_real_tool(self, arguments, extra);
         let mut command = match (stdin, detached()) {
             (Some(_), Some(setsid)) => {
                 let mut command = Command::new(setsid);
@@ -3359,6 +3382,18 @@ impl Fixture {
             .current_dir(&self.repo)
             .env("SOPS_AGE_KEY_FILE", &self.key_file);
         capture(&mut command)
+    }
+
+    /// One key's value to the byte, where [`Fixture::value`] trims a closing
+    /// line break off what `sops` printed.
+    pub fn exact_value(&self, relative: &str, key: &str) -> String {
+        let mut command = Command::new("sops");
+        command
+            .args(["decrypt", "--output-type", "json", relative])
+            .current_dir(&self.repo)
+            .env("SOPS_AGE_KEY_FILE", &self.key_file);
+        let document: Value = serde_json::from_str(&capture(&mut command)).unwrap();
+        document[key].as_str().unwrap().to_owned()
     }
 
     /// One key's value, decrypted from the vault repository with the
@@ -5151,5 +5186,32 @@ fn collect(root: &Path, found: &mut Vec<PathBuf>, accept: &dyn Fn(&str) -> bool)
         {
             found.push(path);
         }
+    }
+}
+
+/// Fail a run that reaches a registered store target without naming its tool.
+///
+/// The others are guarded by where they point; a target in
+/// [`stubbed::VARIABLES`] is reached through one command, so naming the command
+/// is what keeps a run off the operator's own store. A bare `sync` or `audit`
+/// over a fixture declaring the target reaches it too.
+fn refuse_a_real_tool(fixture: &Fixture, arguments: &[&str], extra: &[(&str, &str)]) {
+    if !matches!(arguments.first(), Some(&("sync" | "audit")))
+        || arguments.contains(&"-h")
+        || arguments.contains(&"--help")
+    {
+        return;
+    }
+    let declared = std::fs::read_to_string(fixture.work.join("stores.json")).unwrap_or_default();
+    for (target, variable) in stubbed::VARIABLES {
+        let reaches = match arguments.get(1) {
+            Some(word) if !word.starts_with('-') => *word == target,
+            _ => declared.contains(&format!("\"{target}\"")),
+        };
+        assert!(
+            !reaches || extra.iter().any(|(held, _)| *held == variable),
+            "a run reaching the {target} target did not name {variable}, so it would \
+             have run whichever tool the path holds"
+        );
     }
 }

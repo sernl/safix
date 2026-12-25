@@ -2209,6 +2209,14 @@
           pkgs.gnome-keyring
           pkgs.dbus
         ] config.checks.safix-integration "safix-secret-service-cli" "secret_service_cli" "";
+
+        # gopass over gpg and passage over age, each the real tool with a store
+        # and a key the test makes. Linux only, as `safix-pass-cli` is.
+        checks.safix-pass-tree-cli = integration.runOneWith [
+          pkgs.gopass
+          pkgs.passage
+          pkgs.gnupg
+        ] config.checks.safix-integration "safix-pass-tree-cli" "pass_tree_cli" "";
       })
       {
         # Every secret-service mapping behaviour against the stub
@@ -2219,6 +2227,9 @@
         # other check here runs.
         checks.safix-sops-file = mode "safix-sops-file" "sops_file" "";
         checks.safix-age-dotenv = mode "safix-age-dotenv" "age_dotenv" "";
+
+        # gopass and passage against `crates/safix/tests/support/pass-tree-stub.rs`.
+        checks.safix-pass-tree = mode "safix-pass-tree" "pass_tree" "";
       }
     ];
 }
