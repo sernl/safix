@@ -52,7 +52,6 @@ use crate::model::{
 use crate::onepassword::{self, OnePassword as Service};
 use crate::pass::{self, Store as PassStore};
 use crate::progress::Progress;
-use crate::secret::Secret;
 use crate::store::Database;
 use crate::target_report::{
     self, Lingering, StoreDeclared, StoreEndpoint, StoreMapping, StoreTarget,
