@@ -73,7 +73,7 @@ fn no_flag_suspends_the_envelope() {
 mod linux {
     use std::io::Read as _;
     use std::net::TcpListener;
-    use std::process::{Command, Stdio};
+    use std::process::Stdio;
 
     use serde_json::{Value, json};
 
@@ -114,7 +114,7 @@ mod linux {
     /// on exactly the defect it exists to catch. This is the same independence
     /// `harness::mounted_filesystem` exists for.
     fn backend_runs() -> bool {
-        harness::confined("bwrap")
+        crate::harness::confined("bwrap")
             .args([
                 "--unshare-all",
                 "--tmpfs",
@@ -165,7 +165,7 @@ mod linux {
         // The status is not read. What is being asked is whether the write lands,
         // and a fragment that goes on to reach the network fails here too — this
         // process holds no listener for the unconfined run.
-        let _ = harness::confined("bash")
+        let _ = crate::harness::confined("bash")
             .arg("-euo")
             .arg("pipefail")
             .arg("-c")
