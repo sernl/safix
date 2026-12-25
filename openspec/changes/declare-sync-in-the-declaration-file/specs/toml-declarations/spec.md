@@ -4,8 +4,6 @@
 
 `safix.toml` SHALL accept `[keepassxc]`, `[pass]`, `[bitwarden]` and `[onepassword]` with `[<target>.mappings.<id>]`, and `[mirrors.<name>]`, with the fields of `flake.safix.<target>` and `flake.safix.mirrors` in snake case, except a mirror's `group`.
 It SHALL accept a table under the word of every other registered store target, with that target's settings and mappings, the far side under the same word, and a leg of that word in `[mirrors.<name>]`.
-Both resolvers SHALL project them into the same records the runtime reads, with every mirror expanded.
-A mapping or an expansion a target's rules refuse SHALL be refused with `safix::declaration_invalid` when the file is resolved.
 
 #### Scenario: A project without nix syncs to pass
 
@@ -16,6 +14,11 @@ A mapping or an expansion a target's rules refuse SHALL be refused with `safix::
 
 - **WHEN** a `safix.toml` maps one entry to `[secret-service]` and to `[pass]`, a mirror has a leg on each, and `safix sync` runs with no `nix` program
 - **THEN** one run writes the entry and the mirrored entries to both stores, and the next run reports them unchanged
+
+### Requirement: Both resolvers project declared store targets alike
+
+Both resolvers SHALL project them into the same records the runtime reads, with every mirror expanded.
+A mapping or an expansion a target's rules refuse SHALL be refused with `safix::declaration_invalid` when the file is resolved.
 
 #### Scenario: Two mappings at one address
 
