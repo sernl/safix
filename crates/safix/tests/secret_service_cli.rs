@@ -264,7 +264,7 @@ fn borrowed(extra: &[(String, String)]) -> Vec<(&str, &str)> {
         .collect()
 }
 
-fn declared(mode: &str, name: &str, attributes: serde_json::Value) -> Fixture {
+fn declared(mode: &str, name: &str, attributes: &serde_json::Value) -> Fixture {
     let mut fixture = Fixture::new();
     fixture.seed_output(name, ALICE_FILE);
     fixture.seed_store_mapping(
@@ -288,7 +288,7 @@ fn a_push_round_trips_and_updates_in_place() {
     let fixture = declared(
         "safix-to-secret-service",
         "push-me",
-        json!({ "service": "grafana", "account": "alice" }),
+        &json!({ "service": "grafana", "account": "alice" }),
     );
     let keyring = Keyring::start(&fixture, true);
     let extra = keyring.env();
@@ -324,7 +324,7 @@ fn a_pull_reads_the_item_into_safix() {
     let fixture = declared(
         "secret-service-to-safix",
         "pull-me",
-        json!({ "service": "smtp", "account": "alice" }),
+        &json!({ "service": "smtp", "account": "alice" }),
     );
     let keyring = Keyring::start(&fixture, true);
     keyring.store(
@@ -349,7 +349,7 @@ fn a_two_way_memory_is_a_companion_item() {
     if !present("a_two_way_memory_is_a_companion_item") {
         return;
     }
-    let fixture = declared("two-way", "both-ways", json!({ "service": "matrix" }));
+    let fixture = declared("two-way", "both-ways", &json!({ "service": "matrix" }));
     let keyring = Keyring::start(&fixture, true);
     let extra = keyring.env();
     let extra = borrowed(&extra);
@@ -384,7 +384,7 @@ fn a_locked_keyring_is_refused() {
     let fixture = declared(
         "safix-to-secret-service",
         "push-me",
-        json!({ "service": "grafana" }),
+        &json!({ "service": "grafana" }),
     );
     let keyring = Keyring::start(&fixture, true);
     keyring.store("grafana", &["service", "grafana"], b"held-before");
@@ -416,7 +416,7 @@ fn ambiguous_and_wider_items_are_refused() {
     let fixture = declared(
         "safix-to-secret-service",
         "push-me",
-        json!({ "service": "smtp" }),
+        &json!({ "service": "smtp" }),
     );
     let keyring = Keyring::start(&fixture, true);
     keyring.store("one", &["service", "smtp", "host", "a"], b"first");
@@ -457,7 +457,7 @@ fn a_bus_with_no_secret_service_is_refused() {
     let fixture = declared(
         "safix-to-secret-service",
         "push-me",
-        json!({ "service": "grafana" }),
+        &json!({ "service": "grafana" }),
     );
     let keyring = Keyring::start(&fixture, false);
     let extra = keyring.env();

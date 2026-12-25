@@ -134,6 +134,7 @@ An address is the mapping's attributes, written `name=value`, sorted and space-s
 
 The run opens with one `secret-tool search` naming no item and refuses with `safix::secret_service_unreachable` if no Secret Service answers within 10 seconds.
 Each mapping is then read with `secret-tool search --all` and `secret-tool lookup`, and written with `secret-tool store`, the value on standard input.
+Every item written is read back.
 A two-way mapping remembers its last agreement in a companion item whose only attribute is `safix-sync-state`, valued the address; it holds a digest, never the value.
 No field is carried and nothing is deleted.
 The refusals are under [Secret Service](../refusals.md#secret-service); the guide is [Syncing with the desktop keyring](../../guides/secret-service.md).

@@ -88,7 +88,7 @@ fn main() {
         }
         ["lookup", rest @ ..] => lookup(rest),
         ["search", "--all", rest @ ..] => search(rest),
-        ["clear", ..] | ["lock", ..] => fail(2, "safix ran a verb it never runs"),
+        ["clear" | "lock", ..] => fail(2, "safix ran a verb it never runs"),
         _ => fail(
             2,
             "usage: secret-tool store --label='label' attribute value ...",
@@ -112,7 +112,7 @@ fn save(items: &[Item]) {
 }
 
 fn attributes(rest: &[&str]) -> BTreeMap<String, String> {
-    if rest.is_empty() || rest.len() % 2 != 0 {
+    if rest.is_empty() || !rest.len().is_multiple_of(2) {
         fail(2, "secret-tool: must specify attribute and value pairs");
     }
     rest.chunks(2)
@@ -149,7 +149,7 @@ fn store(label: &str, rest: &[&str]) {
     let encoded = hex(&value);
     match items.iter_mut().find(|item| item.1 == wanted) {
         Some(item) => {
-            item.0 = label.to_owned();
+            label.clone_into(&mut item.0);
             item.2 = encoded;
         }
         None => items.push((label.to_owned(), wanted.clone(), encoded)),
@@ -179,7 +179,7 @@ fn search(rest: &[&str]) {
         if !matches(item, &wanted) {
             continue;
         }
-        let _ = writeln!(out, "[/{}]", at + 1);
+        let _ = writeln!(out, "[/{}]", at.saturating_add(1));
         let _ = writeln!(out, "label = {}", item.0);
         if locked {
             let _ = writeln!(err, "secret-tool: Cannot get secret of a locked object");
@@ -235,14 +235,17 @@ fn append(name: &str, line: &str) {
 }
 
 fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    let mut text = String::with_capacity(bytes.len().saturating_mul(2));
+    for byte in bytes {
+        let _ = std::fmt::Write::write_fmt(&mut text, format_args!("{byte:02x}"));
+    }
+    text
 }
 
 fn unhex(text: &str) -> Vec<u8> {
-    (0..text.len())
-        .step_by(2)
-        .filter_map(|at| text.get(at..at + 2))
-        .filter_map(|pair| u8::from_str_radix(pair, 16).ok())
+    text.as_bytes()
+        .chunks(2)
+        .filter_map(|pair| u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok())
         .collect()
 }
 
