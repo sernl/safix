@@ -40,9 +40,9 @@ use crate::sync::{Outcome, Tally};
 /// and reports them in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum StoreTarget {
-    /// OpenBao's KV version 2 engine, through `bao`.
+    /// `OpenBao`'s KV version 2 engine, through `bao`.
     OpenBao,
-    /// HashiCorp Vault's KV version 2 engine, through `vault`.
+    /// `HashiCorp` Vault's KV version 2 engine, through `vault`.
     HashicorpVault,
     /// AWS Secrets Manager, through `aws`.
     AwsSecretsManager,

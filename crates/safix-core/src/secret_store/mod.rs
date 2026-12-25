@@ -1,7 +1,7 @@
 //! Secret servers and cloud secret stores, as sync targets.
 //!
 //! A secret store here is a service that holds named secret values for
-//! programs rather than for people: OpenBao and HashiCorp Vault's KV version 2
+//! programs rather than for people: `OpenBao` and `HashiCorp` Vault's KV version 2
 //! engine, and the managed stores of the cloud providers. Each is reached
 //! through its own command-line client, the one an operator already
 //! authenticated, and each is one [`Backend`]: how an address is read, how a

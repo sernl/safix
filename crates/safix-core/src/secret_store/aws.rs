@@ -28,7 +28,7 @@
 //! # The value channel
 //!
 //! The AWS CLI loads any parameter from a file named with `file://`
-//! (https://docs.aws.amazon.com/cli/latest/userguide/cli-usage-parameters-file.html,
+//! (<https://docs.aws.amazon.com/cli/latest/userguide/cli-usage-parameters-file.html>,
 //! AWS CLI version 2, fetched 2026-12-24). The file named here is
 //! `/dev/stdin`, so the value travels the child's standard input, a pipe only
 //! this process holds, and the argument vector carries the literal
@@ -38,7 +38,7 @@
 //! carriage return, alone or before a newline, into a newline. So the child
 //! runs with `PYTHONUTF8=1`, and a value holding a carriage return is refused
 //! before anything is sent. The CLI documents no `-` for standard input (the
-//! request is open as https://github.com/aws/aws-cli/issues/5982), which is
+//! request is open as <https://github.com/aws/aws-cli/issues/5982>), which is
 //! why the device path is used. Measured against `awscli2` 2.36.31 and `moto`
 //! 5.2.3: the bytes arrive as given, a trailing newline included. A platform
 //! without `/dev/stdin` cannot run this backend.
@@ -207,6 +207,26 @@ impl Aws {
         }
     }
 
+    /// Refuse a value the CLI's `file://` reader would not carry exactly:
+    /// bytes that are not UTF-8, and a carriage return it turns into a newline.
+    fn carried_exactly(&self, name: &str, value: &Secret) -> Result<()> {
+        if !value.is_utf8() {
+            return Err(Error::SecretStoreValueNotText {
+                target: self.kind.word(),
+                address: name.to_owned(),
+            });
+        }
+        if value.contains_byte(b'\r') {
+            return Err(Error::SecretStoreValueAltered {
+                target: self.kind.word(),
+                address: name.to_owned(),
+                channel: "the AWS CLI's file:// parameter, read in text mode with newline translation,",
+                bytes: "a carriage return",
+            });
+        }
+        Ok(())
+    }
+
     /// The current version as the service names it now, or none where the
     /// name is gone.
     fn current(&self, name: &str) -> Result<Option<String>> {
@@ -253,7 +273,7 @@ impl Backend for Aws {
             Service::ParameterStore => format!("AWS Parameter Store in {region}"),
         };
         if let Some(profile) = &self.profile {
-            location.push_str(&format!(", profile {profile}"));
+            location = format!("{location}, profile {profile}");
         }
         location
     }
@@ -329,31 +349,17 @@ impl Backend for Aws {
     }
 
     fn write(&mut self, name: &str, value: &Secret) -> Result<()> {
-        if !value.is_utf8() {
-            return Err(Error::SecretStoreValueNotText {
-                target: self.kind.word(),
-                address: name.to_owned(),
-            });
-        }
-        if value.contains_byte(b'\r') {
-            return Err(Error::SecretStoreValueAltered {
-                target: self.kind.word(),
-                address: name.to_owned(),
-                channel: "the AWS CLI's file:// parameter, read in text mode with newline translation,",
-                bytes: "a carriage return",
-            });
-        }
+        self.carried_exactly(name, value)?;
         let observed = self.observed.borrow().get(name).cloned();
-        let observed = match observed {
-            Some(observed) => observed,
-            None => {
-                self.read(name)?;
-                self.observed
-                    .borrow()
-                    .get(name)
-                    .cloned()
-                    .unwrap_or(Observed::Absent)
-            }
+        let observed = if let Some(observed) = observed {
+            observed
+        } else {
+            self.read(name)?;
+            self.observed
+                .borrow()
+                .get(name)
+                .cloned()
+                .unwrap_or(Observed::Absent)
         };
         let (arguments, exists) = match (&observed, self.service) {
             (Observed::Absent, Service::SecretsManager) => (

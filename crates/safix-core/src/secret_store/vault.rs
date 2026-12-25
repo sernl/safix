@@ -1,6 +1,6 @@
-//! OpenBao and HashiCorp Vault, through their KV version 2 engine.
+//! `OpenBao` and `HashiCorp` Vault, through their KV version 2 engine.
 //!
-//! One backend for two kinds: OpenBao is a fork of Vault that kept the KV
+//! One backend for two kinds: `OpenBao` is a fork of Vault that kept the KV
 //! version 2 engine and its client's `kv` commands, so the two differ here in
 //! the program run and the word the operator types, and in nothing a write or
 //! a read does. Five invocations and no others:
@@ -25,8 +25,8 @@
 //!
 //! `<key>=-` makes the client read that key's value from standard input: the
 //! `kv put` and `kv patch` pages of both projects document it
-//! (https://openbao.org/docs/commands/kv/put/ and
-//! https://developer.hashicorp.com/vault/docs/commands/kv/patch for Vault 2.x,
+//! (<https://openbao.org/docs/commands/kv/put/> and
+//! <https://developer.hashicorp.com/vault/docs/commands/kv/patch> for Vault 2.x,
 //! fetched 2026-12-24). The key's name is in the argument vector and the value
 //! is not. Measured against `bao` 2.7.2: the bytes are stored as given, a
 //! trailing newline included.
@@ -70,10 +70,10 @@ pub const DEFAULT_KEY: &str = "value";
 /// The same string `modules/flake/safix/secret-stores.nix` reserves.
 pub const STATE_SUFFIX: &str = ".safix-sync-state";
 
-/// The environment variable naming OpenBao's client.
+/// The environment variable naming `OpenBao`'s client.
 pub const OPENBAO_OVERRIDE: &str = "SAFIX_OPENBAO";
 
-/// The environment variable naming HashiCorp Vault's client.
+/// The environment variable naming `HashiCorp` Vault's client.
 pub const HASHICORP_VAULT_OVERRIDE: &str = "SAFIX_HASHICORP_VAULT";
 
 /// How an address spells a path and a key.
@@ -373,16 +373,15 @@ impl Backend for Kv {
         }
         let (path, key) = self.split(address)?;
         let observed = self.observed.borrow().get(path).copied();
-        let observed = match observed {
-            Some(observed) => observed,
-            None => {
-                self.read(address)?;
-                self.observed
-                    .borrow()
-                    .get(path)
-                    .copied()
-                    .unwrap_or(Observed::Absent)
-            }
+        let observed = if let Some(observed) = observed {
+            observed
+        } else {
+            self.read(address)?;
+            self.observed
+                .borrow()
+                .get(path)
+                .copied()
+                .unwrap_or(Observed::Absent)
         };
         let (verb, version) = match observed {
             Observed::Absent => ("put", 0),
