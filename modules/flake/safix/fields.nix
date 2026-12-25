@@ -218,6 +218,14 @@ let
       notes = "unsupported";
       tags = "unsupported";
     };
+
+    # A setec secret is a name and bytes.
+    setec = {
+      username = "unsupported";
+      url = "unsupported";
+      notes = "unsupported";
+      tags = "unsupported";
+    };
   };
 in
 {

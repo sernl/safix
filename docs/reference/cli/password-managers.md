@@ -242,3 +242,20 @@ A two-way mapping remembers its last agreement in an item whose service is `<ser
 No field is carried.
 This target was written from Apple's manual and source and has not been run against a real keychain.
 The refusals are under [Registered store targets](../refusals.md#registered-store-targets); the guide is [Syncing with the macOS keychain](../../guides/macos-keychain.md).
+
+## The setec target
+
+```text
+safix audit setec [<mapping>...] [--json]
+safix sync setec [<mapping>...] [--json]
+```
+
+Compares or converges `flake.safix.setec.mappings` with the active versions of secrets on one setec server, through the `setec` command.
+An address is the secret's name.
+
+A write is `setec put --verbatim` with the value on standard input, then `setec activate` for the version it saved, then a read back.
+No version is ever deleted, so the value before a write can still be activated.
+A two-way mapping remembers its last agreement in the secret `<name>.safix-sync-state`.
+No field is carried.
+This target was written from the command's source and has not been run against a real server.
+The refusals are under [Registered store targets](../refusals.md#registered-store-targets); the guide is [Syncing with setec](../../guides/setec.md).

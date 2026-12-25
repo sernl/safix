@@ -589,6 +589,7 @@ mod tests {
                 "ejson",
                 "kubernetes",
                 "macos-keychain",
+                "setec",
             ]
         );
     }

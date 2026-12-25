@@ -200,6 +200,7 @@ pub fn store_stub(name: &str) -> String {
         "safix-ejson-stub" => env!("CARGO_BIN_EXE_safix-ejson-stub"),
         "safix-kubectl-stub" => env!("CARGO_BIN_EXE_safix-kubectl-stub"),
         "safix-security-stub" => env!("CARGO_BIN_EXE_safix-security-stub"),
+        "safix-setec-stub" => env!("CARGO_BIN_EXE_safix-setec-stub"),
         other => panic!("no stand-in is named {other}"),
     };
     std::env::var("SAFIX_TEST_STORE_STUBS")

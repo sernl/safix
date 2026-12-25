@@ -148,6 +148,7 @@ pub(crate) const TARGETS: &[&str] = &[
     "ejson",
     "kubernetes",
     "macos-keychain",
+    "setec",
 ];
 
 /// `--entry <file>`.

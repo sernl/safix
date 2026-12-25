@@ -61,6 +61,8 @@ pub enum StoreTarget {
     Kubernetes,
     /// Generic password items in one macOS keychain, through `security`.
     MacosKeychain,
+    /// Secrets on a setec server, through `setec`.
+    Setec,
 }
 
 impl StoreTarget {
@@ -74,6 +76,7 @@ impl StoreTarget {
         Self::Ejson,
         Self::Kubernetes,
         Self::MacosKeychain,
+        Self::Setec,
     ];
 
     /// The word the command line, the modes and the reports name this target
@@ -89,6 +92,7 @@ impl StoreTarget {
             Self::Ejson => "ejson",
             Self::Kubernetes => "kubernetes",
             Self::MacosKeychain => "macos-keychain",
+            Self::Setec => "setec",
         }
     }
 
@@ -105,6 +109,7 @@ impl StoreTarget {
             Self::Ejson => "flake.safix.ejson",
             Self::Kubernetes => "flake.safix.kubernetes",
             Self::MacosKeychain => "flake.safix.macosKeychain",
+            Self::Setec => "flake.safix.setec",
         }
     }
 
@@ -120,6 +125,7 @@ impl StoreTarget {
             Self::Ejson => "the EJSON files",
             Self::Kubernetes => "the declared Kubernetes cluster",
             Self::MacosKeychain => "the macOS keychain",
+            Self::Setec => "the setec server",
         }
     }
 
@@ -137,6 +143,7 @@ impl StoreTarget {
             Self::Ejson => ["safix-to-ejson", "ejson-to-safix"],
             Self::Kubernetes => ["safix-to-kubernetes", "kubernetes-to-safix"],
             Self::MacosKeychain => ["safix-to-macos-keychain", "macos-keychain-to-safix"],
+            Self::Setec => ["safix-to-setec", "setec-to-safix"],
         }
     }
 
@@ -302,6 +309,7 @@ pub(crate) fn open<'p>(
         StoreTarget::MacosKeychain => Ok(Box::new(crate::macos_keychain::MacosKeychain::open(
             workspace, declared,
         )?)),
+        StoreTarget::Setec => Ok(Box::new(crate::setec::Setec::open(declared)?)),
     }
 }
 

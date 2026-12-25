@@ -41,5 +41,6 @@
     "ejson"
     "kubernetes"
     "macos-keychain"
+    "setec"
   ];
 }

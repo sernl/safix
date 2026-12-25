@@ -120,6 +120,12 @@ path = "tests/support/op-stub.rs"
 name = "safix-secret-tool-stub"
 path = "tests/support/secret-tool-stub.rs"
 
+# A `setec` client and the server behind it, written from its source, for the
+# setec suite: the real server needs a tailnet.
+[[bin]]
+name = "safix-setec-stub"
+path = "tests/support/setec-stub.rs"
+
 # A macOS `security` written from Apple's manual and source, for the
 # macos_keychain suite: no check of this repository runs the real one.
 [[bin]]

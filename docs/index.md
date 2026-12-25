@@ -52,6 +52,7 @@ Each is a complete tree under [`examples/`](../examples/README.md) that this rep
 - [Reading an EJSON file](guides/ejson.md): one value of the file into safix, and why nothing is written back.
 - [Syncing with a Kubernetes Secret](guides/kubernetes.md): one key of a Secret, and what a cluster does with it.
 - [Syncing with the macOS keychain](guides/macos-keychain.md): one password item through `security`, and what has not been observed.
+- [Syncing with setec](guides/setec.md): a secret on a tailnet's setec server, and how its versions move.
 - [Coming from secretspec providers](guides/coming-from-secretspec-providers.md): what safix offers in place of each store secretspec reaches.
 - [flake-parts](guides/flake-parts.md): the flake module in a dendritic flake, built file by file from the worked example.
 

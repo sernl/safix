@@ -32,7 +32,7 @@ Where a row says secretspec reads through safix, the route is secretspec's `safi
 | `passbolt` | |
 | `vault` | |
 | `openbao` | |
-| `setec` | Not a target yet. |
+| `setec` | The `setec` sync target, through the `setec` command, in all four modes: [Syncing with setec](setec.md). |
 | `infisical` | |
 | `doppler` | |
 | `fly` | |

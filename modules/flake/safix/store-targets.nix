@@ -17,4 +17,5 @@
   ejson = import ./ejson.nix { inherit lib; };
   kubernetes = import ./kubernetes.nix { inherit lib; };
   macosKeychain = import ./macos-keychain.nix { inherit lib; };
+  setec = import ./setec.nix { inherit lib; };
 }

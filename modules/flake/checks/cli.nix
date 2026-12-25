@@ -2228,6 +2228,10 @@
         checks.safix-sops-file = mode "safix-sops-file" "sops_file" "";
         checks.safix-age-dotenv = mode "safix-age-dotenv" "age_dotenv" "";
 
+        # setec against `crates/safix/tests/support/setec-stub.rs`, written from the
+        # command's source: the real server needs a tailnet.
+        checks.safix-setec = mode "safix-setec" "setec" "";
+
         # The macOS keychain against `crates/safix/tests/support/security-stub.rs`,
         # written from Apple's manual and source: no check runs the real command.
         checks.safix-macos-keychain = mode "safix-macos-keychain" "macos_keychain" "";

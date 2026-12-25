@@ -87,6 +87,7 @@
           }
           // side
         );
+      setec = server: name: one "setec" { inherit server; } "two-way" { inherit name; };
     in
     {
       checks.safix-store-targets = mkStructuralCheck {
@@ -222,6 +223,13 @@
             lineBreak = item { account = "a\nb"; };
             record = item { service = "web.safix-sync-state"; };
           };
+          setec = {
+            sound = setec "https://secrets.example.ts.net" "prod/token";
+            noServer = setec null "prod/token";
+            clear = setec "http://secrets.example.ts.net" "prod/token";
+            flag = setec "https://secrets.example.ts.net" "-json";
+            record = setec "https://secrets.example.ts.net" "prod/token.safix-sync-state";
+          };
         };
         expected = {
           sound = [ ];
@@ -330,6 +338,21 @@
             ];
             record = [
               "flake.safix.macosKeychain.mappings.a names service=web.safix-sync-state account=alice, and an item whose service ends in '.safix-sync-state' is where safix records a two-way mapping's last agreement"
+            ];
+          };
+          setec = {
+            sound = [ ];
+            noServer = [
+              "flake.safix.setec.server is not an https:// URL, and a value would cross to it in the clear or not at all"
+            ];
+            clear = [
+              "flake.safix.setec.server is not an https:// URL, and a value would cross to it in the clear or not at all"
+            ];
+            flag = [
+              "flake.safix.setec.mappings.a names '-json', which begins with '-', which setec reads as a flag"
+            ];
+            record = [
+              "flake.safix.setec.mappings.a names prod/token.safix-sync-state, and a secret whose name ends in '.safix-sync-state' is where safix records a two-way mapping's last agreement"
             ];
           };
         };

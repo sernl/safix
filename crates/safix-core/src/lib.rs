@@ -128,6 +128,7 @@ pub mod scratch;
 mod secret;
 pub mod secret_service;
 pub mod set;
+pub mod setec;
 pub mod sops;
 pub mod sops_file;
 pub mod staging;
