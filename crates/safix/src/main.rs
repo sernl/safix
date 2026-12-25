@@ -2632,4 +2632,31 @@ mod tests {
             assert!(inert(target), "`{target}` is not inert");
         }
     }
+
+    /// Completion offers, and both helps list, every target the command line
+    /// reads, in the order a bare run reaches them.
+    #[test]
+    fn every_registered_target_is_offered_and_documented() {
+        let registered: Vec<&str> = ["clan", "keepassxc", "pass", "bitwarden", "1password"]
+            .into_iter()
+            .chain(
+                safix_core::target_report::StoreTarget::ALL
+                    .iter()
+                    .map(|target| target.word()),
+            )
+            .collect();
+        assert_eq!(grammar::TARGETS, registered);
+        for (verb, help) in [("sync", usage::SYNC), ("audit", usage::AUDIT)] {
+            let listed: Vec<&str> = help
+                .split_once("the targets \u{2500}\u{2500}\n")
+                .unwrap()
+                .1
+                .lines()
+                .take_while(|line| !line.is_empty())
+                .filter_map(|line| line.strip_prefix("  ")?.split(' ').next())
+                .filter(|word| !word.is_empty())
+                .collect();
+            assert_eq!(listed, registered, "safix {verb} -h");
+        }
+    }
 }

@@ -187,13 +187,15 @@ Every target added since registers instead through one shared layer, `crates/saf
 - `bridge::RESERVED_MAPPING_WORDS`, `modules/flake/safix/reserved.nix` and both JSON schemas' `propertyNames`, with its word appended;
 - `modules/flake/safix/fields.nix`'s `channels`, with its row appended, and its nix module, a call to `modules/flake/safix/store-target.nix`'s `make`, registered by one line in `modules/flake/safix/store-targets.nix`.
 
-- `grammar::TARGETS` in `crates/safix/src/grammar.rs`, which shell completion offers;
+- `grammar::TARGETS` in `crates/safix/src/grammar.rs`, which shell completion offers, and the target list of `safix sync -h` and `safix audit -h` in `crates/safix/src/usage.rs`;
+- a `Target` in `crates/safix-core/src/declaration_file/stores.rs` and its tables in `schema/declaration-file.schema.json`, which make it declarable in a `safix.toml`, with a mapping in `modules/flake/checks/declaration-file/fixtures/stores` and a fixture under `refused` for each rule of its own;
+- a row in `modules/flake/checks/store-target-modes.nix`, which says which modes it serves and holds it to offering no intermediary;
 - a `[[bin]]` in `crates/safix/Cargo.toml` and an arm in the harness's `store_stub` for its stand-in, which takes its records and switches from `tests/support/spool.rs`, and a row in `harness::stubbed::VARIABLES`, which refuses a test run that names no tool.
 
 `target_report::run` starts a target's command with a value on its standard input, and `absent`, `refuses` and `failed` there give the shared refusals, `safix::store_*`, so a new target seldom needs a code of its own.
 In nix, `sideProblem` refuses a store half, `mappingProblem` a mapping that contradicts the registry or the target's settings, `settingsProblems` the settings alone, and `refusedModes` a mode with no private channel; `checks.safix-store-targets` holds each refusal against a literal.
 
-Nothing else names it: the option `flake.safix.<key>`, the projection `flake.safix.lib.stores.<word>`, the mirrors leg, the refusal check `safix-<word>-refusals`, `safix sync <word>` and `safix audit <word>`, the report, its rendering and its JSON section all follow from that registration.
+Nothing else names it: completion of its mappings' names, the option `flake.safix.<key>`, the projection `flake.safix.lib.stores.<word>`, the mirrors leg, the refusal check `safix-<word>-refusals`, `safix sync <word>` and `safix audit <word>`, the report, its rendering and its JSON section all follow from that registration.
 Its links and results come after the first four targets', in `StoreTarget::ALL` order, in `links`, `run` and `findings` alike.
 Tests declare its mappings with `Fixture::seed_store_mapping` and its settings with `Fixture::store_settings_are`.
 

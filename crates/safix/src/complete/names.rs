@@ -11,6 +11,7 @@ use std::path::Path;
 use safix_core::declaration_file::{self, Projection, Resolver};
 use safix_core::git::Git;
 use safix_core::nix::{Attribute, Nix};
+use safix_core::target_report::StoreTarget;
 use serde_json::Value;
 
 use super::cache::Cache;
@@ -28,22 +29,32 @@ enum Source {
     Nix(Nix),
 }
 
+/// Where one target's mappings are declared: the attribute, and the group its
+/// names are kept under, which is the target's word on the one attribute every
+/// registered store target shares.
+fn mappings_of(target: &'static str) -> Option<(Attribute, &'static str)> {
+    match target {
+        "clan" => Some((Attribute::Bridge, "")),
+        "keepassxc" => Some((Attribute::Keepassxc, "")),
+        "pass" => Some((Attribute::Pass, "")),
+        "bitwarden" => Some((Attribute::Bitwarden, "")),
+        "1password" => Some((Attribute::OnePassword, "")),
+        word => StoreTarget::of(word).map(|target| (Attribute::Stores, target.word())),
+    }
+}
+
 /// The attributes one need reads.
-fn attributes(need: &Need) -> &'static [Attribute] {
+fn attributes(need: &Need) -> Vec<Attribute> {
     match need {
-        Need::Users | Need::Entries(_) => &[Attribute::Placements],
-        Need::Mappings(target) => match *target {
-            "clan" => &[Attribute::Bridge],
-            "keepassxc" => &[Attribute::Keepassxc],
-            "pass" => &[Attribute::Pass],
-            "bitwarden" => &[Attribute::Bitwarden],
-            "1password" => &[Attribute::OnePassword],
-            _ => &[],
-        },
-        Need::Policies => &[Attribute::Rotation],
-        Need::Machines | Need::Groups => &[Attribute::Subjects],
-        Need::Subjects => &[Attribute::Placements, Attribute::Subjects],
-        Need::Profiles | Need::Scopes => &[Attribute::Contract],
+        Need::Users | Need::Entries(_) => vec![Attribute::Placements],
+        Need::Mappings(target) => mappings_of(target)
+            .map(|(attribute, _)| attribute)
+            .into_iter()
+            .collect(),
+        Need::Policies => vec![Attribute::Rotation],
+        Need::Machines | Need::Groups => vec![Attribute::Subjects],
+        Need::Subjects => vec![Attribute::Placements, Attribute::Subjects],
+        Need::Profiles | Need::Scopes => vec![Attribute::Contract],
     }
 }
 
@@ -53,6 +64,19 @@ fn keys(value: Option<&Value>) -> Vec<String> {
         .and_then(Value::as_object)
         .map(|object| object.keys().filter(|key| inert(key)).cloned().collect())
         .unwrap_or_default()
+}
+
+/// The identifiers of the mappings one target's declaration holds.
+fn identifiers(declared: &Value) -> Vec<String> {
+    declared
+        .get("mappings")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|mapping| mapping.get("id").and_then(Value::as_str))
+        .filter(|id| inert(id))
+        .map(str::to_owned)
+        .collect()
 }
 
 /// The names an attribute's value carries, already held to the alphabet.
@@ -78,17 +102,13 @@ fn extract(attribute: Attribute, value: &Value) -> Names {
             names.insert(String::new(), keys(value.get("profiles")));
             names.insert("scopes".to_owned(), keys(value.get("scopes")));
         }
+        Attribute::Stores => {
+            for (word, declared) in value.as_object().into_iter().flatten() {
+                names.insert(word.clone(), identifiers(declared));
+            }
+        }
         _ => {
-            let identifiers = value
-                .get("mappings")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .filter_map(|mapping| mapping.get("id").and_then(Value::as_str))
-                .filter(|id| inert(id))
-                .map(str::to_owned)
-                .collect();
-            names.insert(String::new(), identifiers);
+            names.insert(String::new(), identifiers(value));
         }
     }
     names
@@ -170,10 +190,9 @@ fn select(need: &Need, read: &[(Attribute, Names)]) -> Vec<String> {
             };
             placements.get(&user).cloned().unwrap_or_default()
         }
-        Need::Mappings(_) => attributes(need)
-            .iter()
-            .flat_map(|attribute| flat(*attribute, ""))
-            .collect(),
+        Need::Mappings(target) => mappings_of(target)
+            .map(|(attribute, group)| flat(attribute, group))
+            .unwrap_or_default(),
         Need::Policies => flat(Attribute::Rotation, ""),
         Need::Profiles => flat(Attribute::Contract, ""),
         Need::Scopes => flat(Attribute::Contract, "scopes"),
@@ -234,25 +253,25 @@ pub(super) fn resolve(needs: &[Need], entry: Option<&Path>, nixpkgs: Option<&str
 
     let mut read: Vec<(Attribute, Names)> = Vec::new();
     for attribute in needs.iter().flat_map(attributes) {
-        if read.iter().any(|(held, _)| held == attribute) {
+        if read.iter().any(|(held, _)| *held == attribute) {
             continue;
         }
         let held = cache
             .as_ref()
-            .and_then(|cache| cache.get(*attribute))
+            .and_then(|cache| cache.get(attribute))
             .cloned();
         let names = if let Some(names) = held {
             names
         } else {
-            let Some(names) = evaluate(&source, &root, *attribute) else {
+            let Some(names) = evaluate(&source, &root, attribute) else {
                 continue;
             };
             if let Some(cache) = cache.as_mut() {
-                cache.put(*attribute, names.clone());
+                cache.put(attribute, names.clone());
             }
             names
         };
-        read.push((*attribute, names));
+        read.push((attribute, names));
     }
     if let Some(cache) = cache {
         cache.store();

@@ -224,6 +224,22 @@ never their contents. The exit status is the same with or without it.
   kubernetes       a key of a Kubernetes Secret
   macos-keychain   an item of a macOS keychain
   setec            a secret on a setec server
+  openbao          a key of a secret on an OpenBao server
+  hashicorp-vault  a key of a secret on a HashiCorp Vault server
+  aws-secrets-manager
+                   a secret in AWS Secrets Manager
+  aws-parameter-store
+                   a parameter in AWS Systems Manager Parameter Store
+  google-secret-manager
+                   a secret in Google Secret Manager
+  azure-key-vault  a secret in an Azure key vault
+  scaleway-secret-manager
+                   a secret in Scaleway Secret Manager
+  doppler          a secret of a Doppler config
+  infisical        a secret of an Infisical folder
+  fly              a Fly.io app secret, created where absent and never read
+  cloudflare       a Cloudflare Secrets Store secret, created where absent and
+                   never read
 
 \u{2500}\u{2500} the clan target \u{2500}\u{2500}
 Both sides of each mapping are read and compared, and nothing is written. A
@@ -385,6 +401,22 @@ refusal alone, in both modes.
   kubernetes       a key of a Kubernetes Secret
   macos-keychain   an item of a macOS keychain
   setec            a secret on a setec server
+  openbao          a key of a secret on an OpenBao server
+  hashicorp-vault  a key of a secret on a HashiCorp Vault server
+  aws-secrets-manager
+                   a secret in AWS Secrets Manager
+  aws-parameter-store
+                   a parameter in AWS Systems Manager Parameter Store
+  google-secret-manager
+                   a secret in Google Secret Manager
+  azure-key-vault  a secret in an Azure key vault
+  scaleway-secret-manager
+                   a secret in Scaleway Secret Manager
+  doppler          a secret of a Doppler config
+  infisical        a secret of an Infisical folder
+  fly              a Fly.io app secret, created where absent and never read
+  cloudflare       a Cloudflare Secrets Store secret, created where absent and
+                   never read
 
 \u{2500}\u{2500} the clan target \u{2500}\u{2500}
 Moves values across the boundary to or from clan, one declared mapping at a
