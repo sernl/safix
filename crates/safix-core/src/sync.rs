@@ -800,13 +800,13 @@ fn reports(selection: &Selection<'_>, opened: &Opened<'_>, outcomes: Vec<Outcome
     let stores = registered(&selection, &opened, &survey, &mut next);
     opened.close();
 
-    Ok(Runs {
+    Runs {
         keepassxc,
         pass,
         bitwarden,
         onepassword,
         stores,
-    })
+    }
 }
 
 /// The bitwarden target's report, taking each mapping's outcome off `next`.
