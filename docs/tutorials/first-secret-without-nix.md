@@ -104,7 +104,7 @@ name = "myapp"
 revision = "1.0"
 
 [users.alice]
-recipient = "age1ju4npzg9q76y4cwsgztrgl7vth4dpvlnyjjya5v8lxrt84sxhatsxd4t3y"
+recipient = "age1pq1…"
 
 [profiles.default]
 DATABASE_URL = {}

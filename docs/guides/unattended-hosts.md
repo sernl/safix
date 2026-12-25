@@ -127,8 +127,11 @@ Nothing is encrypted to it until its real recipient is declared: the first deplo
 
    ```console
    $ ssh root@web cat /var/lib/safix/identity.txt.pub
-   age1...
+   age1pq1…
    ```
+
+   The recipient is a hybrid one of about 2,000 characters; copy it whole.
+   A host that is to share a raw age file with an SSH-derived recipient sets [`safix.identity.generateKeyKind`](../reference/profile-options.md#safixidentitygeneratekeykind) to `"classic"` before this first activation.
 
    Set `flake.safix.machines.web.recipient` to it, add the grants, run `safix fix` to encrypt to the new audience, and deploy again.
 

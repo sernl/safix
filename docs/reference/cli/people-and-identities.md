@@ -27,6 +27,7 @@ safix keygen --kind pgp --uid <identity> [--expires <2y>]
 ```
 
 Mints an age identity with `age-keygen` and appends it to the managed identity file, `SAFIX_AGE_KEY_FILE` or `$XDG_CONFIG_HOME/sops/age/keys.txt`, then prints the public recipient and what to do with it.
+On macOS, where `XDG_CONFIG_HOME` is unset and an identity file exists under `~/Library/Application Support` and none under `~/.config`, it appends to that one, because safix reads one identity file and a new one would hide the identities already held.
 The private half is never printed.
 It appends and never truncates: sops tries every identity in the file, so a second identity beside a first works, and overwriting would lose the key to everything the first opens.
 The identity is in that file unencrypted, protected by its mode `0600`.

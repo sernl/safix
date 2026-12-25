@@ -21,10 +21,10 @@ Its `code` is the code below; see [JSON output](json-output.md#the-refusal-docum
 
 | Code | What it means | Remedy |
 | --- | --- | --- |
-| `safix::document_operation` | A ciphertext format or cryptographic subprocess operation failed | It names the operation, the path and a diagnostic carrying no plaintext |
+| `safix::document_operation` | A ciphertext format or cryptographic subprocess operation failed | It names the operation, the path and a diagnostic carrying no plaintext; where no identity opened the file, it names each place safix looked for one and the variables that name one, as [Which identity decrypts](environment.md#which-identity-decrypts) states |
 | `safix::not_a_repository` | Nothing here is a repository, so no path resolves against one | Run inside the repository holding the declarations, or set `SAFIX_REPO_ROOT` |
 | `safix::nix_eval_failed` | The nix half could not be evaluated | It names the attribute and the root; a nix that ran and refused has already said why on its own stderr |
-| `safix::nix_schema_mismatch` | The nix half evaluated to a shape this runtime does not read | It names the attribute and what the deserializer objected to; every schema denies unknown fields, so a new field on the nix side arrives here rather than being dropped |
+| `safix::nix_schema_mismatch` | The nix half evaluated to a shape this runtime does not read | It names the attribute, what the deserializer objected to and the version of the command; bring the command and the flake input to one release, because every schema denies unknown fields and a field one of them does not know arrives here rather than being dropped |
 | `safix::file_unreadable` | A file could not be read | It names the path |
 | `safix::file_unwritable` | A file could not be written | It names the path |
 | `safix::storage_path_unwalkable` | A path under the repository or vault root that safix was about to read or write passes through a symbolic link, a `.git` directory, or a component that is not a plain name, or the root `SAFIX_REPO_ROOT` or `SAFIX_VAULT_ROOT` names is reached through a symbolic link, so safix did not open the path | It names the root, the path and the component, or the root as given and the path it resolves to; replace that component with a plain directory or file, correct the declaration that names the path, or set the variable that named the root to the resolved path |
@@ -105,7 +105,7 @@ No message quotes a `default`: a refusal names the file, the table and the key.
 
 | Code | What it means | Remedy |
 | --- | --- | --- |
-| `safix::no_generator` | The entry has no generator, so there is nothing to run | Declare one on the entry, or set the value by hand with `safix set <user> <name>` |
+| `safix::no_generator` | The entry has no generator, so there is nothing to run, or it was granted to this person and its owner's generator mints it | Declare one on the entry, or set the value by hand with `safix set <user> <name>`; for a granted entry, run the `safix generate <owner> <name>` the message names |
 | `safix::unknown_tag` | `generate --tag` named a tag none of the person's generators carries, so nothing ran | It lists the tags their generators do carry; check the spelling or declare the tag in `generator.tags` |
 | `safix::generator_cycle` | The run order carries a cycle of generators, so nothing can run first | It prints the cycle; a cycle is refused at evaluation, so an order carrying one did not come from that refusal |
 | `safix::dependency_has_no_value` | A declared dependency has no value yet, so its file cannot be written into `$in` | Give the dependency a value first |
@@ -265,7 +265,7 @@ No message quotes a `default`: a refusal names the file, the table and the key.
 | `safix::clan_address_unresolved` | No machine in clan's fleet resolves a shared mapping's generator and file | Check them against every var of the clan with `clan vars list`, which lists shared vars under Shared; clan releases up to 26.05 require a machine, `clan vars list <machine>` |
 | `safix::generator_definition_drifted` | clan already considers the mapping's generator outdated | Either run clan's generation now and accept the value it mints, or declare the mapping `clan-to-safix`; there is no option that exports anyway |
 | `safix::source_has_no_value` | An export's source entry holds no value | Put a value there first: `safix generate` where a generator mints it, `safix set` where it is typed |
-| `safix::source_unreadable` | An export's source did not decrypt for whoever is running | The tool has said why; a value that cannot be read cannot be verified |
+| `safix::source_unreadable` | An export's source did not decrypt, for a reason other than that no identity opens it, which is `safix::document_operation` | The tool has said why; a value that cannot be read cannot be verified |
 
 ## Selecting a mapping
 
@@ -357,6 +357,7 @@ The targets added since the Secret Service share these codes; each message names
 
 | Code | What it means | Remedy |
 | --- | --- | --- |
+| `safix::store_declaration_unreadable` | A target's settings or a mapping's store half evaluated to something this command does not read | It names the option, the mapping and what did not read; bring the command and the flake input to one release |
 | `safix::store_tool_unavailable` | The target's own command could not be run | Install it, or name the one you have with the variable the message gives |
 | `safix::store_unusable` | A store, file or item is in a state safix cannot use: absent, not opened by your identities, locked, or governed by safix itself | What the message says; safix never unlocks a store and never creates one |
 | `safix::store_address_ambiguous` | A mapping's address names more than one item | Tell the items apart as the message says |
