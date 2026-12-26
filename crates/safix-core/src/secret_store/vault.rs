@@ -3,7 +3,7 @@
 //! One backend for two kinds: `OpenBao` is a fork of Vault that kept the KV
 //! version 2 engine and its client's `kv` commands, so the two differ here in
 //! the program run and the word the operator types, and in nothing a write or
-//! a read does. Five invocations and no others:
+//! a read does. Six invocations and no others:
 //!
 //! - preflight: `<client> token lookup -format=json`, which answers only for an
 //!   authenticated client.
@@ -15,6 +15,8 @@
 //!   other keys by the server; or, where the secret's newest version was
 //!   deleted and so holds no data to merge into, `kv put` with the same
 //!   check-and-set version.
+//! - read back: `<client> kv get -format=json -version=<version>
+//!   -mount=<mount> <path>`, for the version the write answered with.
 //! - list: `<client> kv list -format=json -mount=<mount> <prefix>`, recursively,
 //!   only where a prefix is declared.
 //!
@@ -46,6 +48,14 @@
 //! secret's data path, which the documented `-method=rw` fallback would avoid
 //! only by reading and rewriting every key; that fallback ignores `-cas`, so it
 //! is not used.
+//!
+//! # Every write is read back
+//!
+//! The version a write answers with is read again by its number, and a version
+//! that does not hold the value sent is [`Error::SecretStoreWriteUnverified`].
+//! Reading by number keeps another writer's later version out of the
+//! comparison. Check-and-set says which version a write landed on, and not
+//! what that version holds.
 //!
 //! # Old versions stay readable
 //!
@@ -270,18 +280,39 @@ impl Kv {
         }
     }
 
-    /// Record the version a write's answer names.
-    fn settle(&self, address: &str, path: &str, answer: &[u8]) -> Result<()> {
+    /// Record the version a write's answer names, and return it.
+    fn settle(&self, address: &str, path: &str, answer: &[u8]) -> Result<u64> {
         match json::leaf(answer, &["data", "version"]) {
             Ok(json::Leaf::Number(version)) => {
                 self.observed
                     .borrow_mut()
                     .insert(path.to_owned(), Observed::Live(version));
-                Ok(())
+                Ok(version)
             }
             Ok(_) => Err(self.unreadable(address, "the write's answer names no version")),
             Err(reason) => Err(self.unreadable(address, reason)),
         }
+    }
+
+    /// What one version of a secret holds under `key`, or none where the
+    /// server has no such version or it holds no such key.
+    fn held_at(
+        &self,
+        address: &str,
+        path: &str,
+        key: &str,
+        version: u64,
+    ) -> Result<Option<Secret>> {
+        let arguments = self.kv("get", &[format!("-version={version}")], path);
+        let answer = self.run(&arguments, None)?;
+        if !answer.success {
+            if answer.stderr.contains("No value found at") {
+                return Ok(None);
+            }
+            return Err(self.failed(address, &arguments, answer.stderr));
+        }
+        json::text(&answer.stdout, &["data", "data", key])
+            .map_err(|reason| self.unreadable(address, reason))
     }
 
     fn list_under(&self, prefix: &str, found: &mut Vec<String>) -> Result<()> {
@@ -407,7 +438,9 @@ impl Backend for Kv {
             }
             return Err(self.failed(address, &arguments, answer.stderr));
         }
-        self.settle(address, path, &answer.stdout)
+        let version = self.settle(address, path, &answer.stdout)?;
+        let held = self.held_at(address, path, key, version)?;
+        super::confirm(self.kind, address, value, held.as_ref())
     }
 
     fn companion(&self, address: &str) -> String {

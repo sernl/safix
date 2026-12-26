@@ -169,6 +169,44 @@ fn a_secret_changed_after_the_read_is_refused_and_kept() {
     );
 }
 
+/// A server that keeps something other than the value sent fails the run on
+/// both targets, saying so, and no agreement is remembered for it.
+#[test]
+fn a_write_that_reads_back_differently_is_reported() {
+    for target in ["openbao", "hashicorp-vault"] {
+        let fixture = declared(target, "two-way", "sent-value");
+        let mut environment = if target == "openbao" {
+            fixture.openbao_env()
+        } else {
+            fixture.hashicorp_vault_env()
+        };
+        environment.push((String::from("SAFIX_BAO_STUB_GARBLES"), String::from("1")));
+        let borrowed: Vec<(&str, &str)> = environment
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.as_str()))
+            .collect();
+
+        fixture
+            .run_sync(&["sync", target], NOTHING_TO_FEED, &borrowed)
+            .expect_refusal("a write the server changed")
+            .says("did not return the value that was sent")
+            .silent_about("sent-value");
+
+        assert_eq!(
+            fixture.bao_holds("apps/db").unwrap()["data"],
+            json!({ "password": "sent-value!" })
+        );
+        assert!(fixture.bao_holds("apps/db.safix-sync-state").is_none());
+        assert!(
+            fixture
+                .bao_recorded("argv")
+                .iter()
+                .any(|vector| vector.starts_with("kv get ") && vector.contains("-version=1")),
+            "the write was not read back by its version"
+        );
+    }
+}
+
 /// A pull copies the store's value into safix and writes nothing to the store.
 #[test]
 fn a_pull_writes_the_stores_value_into_safix() {

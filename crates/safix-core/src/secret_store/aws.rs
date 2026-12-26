@@ -13,14 +13,16 @@
 //!   <name> --secret-string file:///dev/stdin` to create;
 //!   `secretsmanager put-secret-value --secret-id <name> --secret-string
 //!   file:///dev/stdin` to change; `secretsmanager list-secrets` with a name
-//!   filter to list.
+//!   filter to list; `secretsmanager get-secret-value --secret-id <name>
+//!   --version-id <version>` to read a write back.
 //! - Parameter Store: `ssm get-parameter --name <name> --with-decryption` to
 //!   read; `ssm get-parameter --name <name>` without decryption to recheck the
 //!   version; `ssm put-parameter --name <name> --type SecureString --value
 //!   file:///dev/stdin` to create; `ssm put-parameter --name <name> --overwrite
 //!   --value file:///dev/stdin` to change, keeping the parameter's own type;
 //!   `ssm describe-parameters` with a path filter to list, which returns names
-//!   and never values.
+//!   and never values; `ssm get-parameter --name <name>:<version>
+//!   --with-decryption` to read a write back.
 //!
 //! `delete-secret`, `delete-parameter`, `delete-parameters` and every
 //! `restore`/`rotate` verb are never run.
@@ -53,6 +55,25 @@
 //! documentation says so. A create cannot overwrite: `create-secret` refuses an
 //! existing name, and `put-parameter` without `--overwrite` refuses an existing
 //! parameter, both reported as moved.
+//!
+//! # A write is sent once, or repeated without a second effect
+//!
+//! The CLI repeats a request whose answer it did not get, up to three times in
+//! all, and a request it gave up waiting for may still have landed. For Secrets
+//! Manager that is harmless: the API marks `ClientRequestToken` an idempotency
+//! token on `CreateSecret` and `PutSecretValue`, and the CLI sends one token on
+//! every repeat of a call, so the service answers a repeat with the version the
+//! first one made. `PutParameter` has no such token: a repeated create meets the
+//! parameter the first one made and reads as another writer's, and a repeated
+//! change lands a second time, past the recheck. So a write to Parameter Store
+//! runs with `AWS_MAX_ATTEMPTS=1`, which the CLI documents as counting the
+//! first attempt. A write whose answer is lost is then reported as failed, and
+//! the next run reads what the store holds.
+//!
+//! # Every write is read back
+//!
+//! The version a write answers with is read again by that version, and one that
+//! does not hold the value sent is [`Error::SecretStoreWriteUnverified`].
 //!
 //! # Old versions stay readable
 //!
@@ -158,16 +179,20 @@ impl Aws {
         // mode: the CLI decodes a `file://` parameter and encodes its answer in
         // the locale's encoding otherwise. The locale as well, for a CLI whose
         // Python is started with `-I` and so reads no `PYTHON*` variable.
+        let mut environment = vec![
+            ("AWS_PAGER", ""),
+            ("PYTHONUTF8", "1"),
+            ("LC_ALL", "C.UTF-8"),
+        ];
+        if self.service == Service::ParameterStore && body.is_some() {
+            environment.push(("AWS_MAX_ATTEMPTS", "1"));
+        }
         process::run(
             self.kind.word(),
             AWS_OVERRIDE,
             &self.program,
             arguments,
-            &[
-                ("AWS_PAGER", ""),
-                ("PYTHONUTF8", "1"),
-                ("LC_ALL", "C.UTF-8"),
-            ],
+            &environment,
             body,
         )
     }
@@ -264,6 +289,50 @@ impl Aws {
                 Err(reason) => Err(self.unreadable(name, reason)),
             },
         }
+    }
+
+    /// What one version of a name holds, or none where the service has no such
+    /// version or it holds no text.
+    fn held_at(&self, name: &str, version: &str) -> Result<Option<Secret>> {
+        let selected = format!("{name}:{version}");
+        let (arguments, pointer): (Vec<String>, &[&str]) = match self.service {
+            Service::SecretsManager => (
+                self.arguments(&[
+                    "secretsmanager",
+                    "get-secret-value",
+                    "--secret-id",
+                    name,
+                    "--version-id",
+                    version,
+                ]),
+                &["SecretString"],
+            ),
+            Service::ParameterStore => (
+                self.arguments(&[
+                    "ssm",
+                    "get-parameter",
+                    "--name",
+                    &selected,
+                    "--with-decryption",
+                ]),
+                &["Parameter", "Value"],
+            ),
+        };
+        let answer = self.run(&arguments, None)?;
+        if !answer.success {
+            if [
+                "ResourceNotFoundException",
+                "ParameterNotFound",
+                "ParameterVersionNotFound",
+            ]
+            .iter()
+            .any(|absent| answer.stderr.contains(absent))
+            {
+                return Ok(None);
+            }
+            return Err(self.failed(name, &arguments, answer.stderr));
+        }
+        json::text(&answer.stdout, pointer).map_err(|reason| self.unreadable(name, reason))
     }
 }
 
@@ -444,8 +513,9 @@ impl Backend for Aws {
             version.ok_or_else(|| self.unreadable(name, "the write's answer names no version"))?;
         self.observed
             .borrow_mut()
-            .insert(name.to_owned(), Observed::Current(version));
-        Ok(())
+            .insert(name.to_owned(), Observed::Current(version.clone()));
+        let held = self.held_at(name, &version)?;
+        super::confirm(self.kind, name, value, held.as_ref())
     }
 
     fn companion(&self, name: &str) -> String {

@@ -37,6 +37,24 @@ A change SHALL be preceded by a recheck of the version this run read, and refuse
 - **WHEN** the secret gains a version after this run read it
 - **THEN** the write is refused at the recheck and nothing is written
 
+### Requirement: A write is read back
+
+After a write safix SHALL read the new version by the version id or number the write answered with, and SHALL refuse with `safix::secret_store_write_unverified` where it does not hold the value that was sent.
+
+#### Scenario: The service changed the value
+
+- **WHEN** the new version holds another value than the one sent
+- **THEN** the run fails saying so, and the superseded version is kept
+
+### Requirement: A repeated request adds no second write
+
+Every write to Parameter Store SHALL run with `AWS_MAX_ATTEMPTS=1`, because `PutParameter` carries no idempotency token.
+
+#### Scenario: A write to Parameter Store
+
+- **WHEN** safix creates or changes a parameter
+- **THEN** the CLI is run with `AWS_MAX_ATTEMPTS=1`
+
 ### Requirement: A CLI without credentials is refused before any mapping is read
 
 The run SHALL check the CLI's credentials with `aws sts get-caller-identity` before reading any mapping, and refuse with `safix::secret_store_signed_out` naming `aws login`.

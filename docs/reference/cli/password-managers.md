@@ -407,6 +407,8 @@ A value reaches the client on standard input as `kv put` or `kv patch` with `<ke
 A change patches the mapped key and keeps the secret's other keys.
 No mode deletes, destroys or rolls back a version; the versions a write supersedes stay readable in the store.
 On the two AWS targets a value reaches `aws` as `file:///dev/stdin`, a value holding a carriage return is refused with `safix::secret_store_value_altered` because the CLI's text-mode reader would turn it into a newline, a create fails where the name exists, and a change is preceded by a recheck of the version this run read, which narrows a race with another writer without closing it.
+On all four targets every write is read back by the version it made, and one that does not return the value sent is refused with `safix::secret_store_write_unverified`.
+A write to Parameter Store runs with `AWS_MAX_ATTEMPTS=1`, because the service cannot tell a request the CLI repeats from a second write.
 `audit` lists the secrets under the declared `prefix` that no mapping declares as lingering, and leaves out the companion secrets named `<path>.safix-sync-state`, where a two-way mapping keeps its last agreement.
 
 The refusals are in [Refusal codes](../refusals.md#secret-servers-and-cloud-secret-stores).

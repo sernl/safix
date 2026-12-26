@@ -116,10 +116,24 @@ impl Server {
             }
         }
         std::thread::spawn(move || for _ in lines {});
-        Self {
+        let server = Self {
             child,
             endpoint: format!("http://127.0.0.1:{port}"),
+        };
+        // The emulator loads each service it models on the first request for
+        // it, which on a loaded machine outlasts the client's read timeout. A
+        // request to each here, the writes in a region no test reads, ends
+        // once that is done, so no run of safix's meets it.
+        server.aws(&["sts", "get-caller-identity"], None);
+        for write in [
+            ["secretsmanager", "create-secret", "--secret-string"].as_slice(),
+            &["ssm", "put-parameter", "--type", "SecureString", "--value"],
+        ] {
+            let mut arguments = write.to_vec();
+            arguments.extend(["x", "--name", "warm", "--region", "eu-west-1"]);
+            server.aws(&arguments, None);
         }
+        server
     }
 
     fn location(&self, prefix: &str) -> Location {
@@ -130,14 +144,17 @@ impl Server {
         }
     }
 
-    /// The real client, as another writer than safix.
+    /// The real client, as another writer than safix. It waits for its answer
+    /// however long that takes and asks once, so a slow emulator never makes
+    /// it repeat a write that landed.
     fn aws(&self, arguments: &[&str], input: Option<&str>) -> serde_json::Value {
         let mut child = Command::new("aws")
             .arg("--endpoint-url")
             .arg(&self.endpoint)
-            .args(["--output", "json"])
+            .args(["--output", "json", "--cli-read-timeout", "0"])
             .args(arguments)
             .env("AWS_PAGER", "")
+            .env("AWS_MAX_ATTEMPTS", "1")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

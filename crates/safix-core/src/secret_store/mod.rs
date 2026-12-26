@@ -412,6 +412,22 @@ pub(crate) fn program(variable: &str, default: &str) -> PathBuf {
     crate::enroll::custody::named(variable, default)
 }
 
+/// Refuse a write whose read-back did not answer with the value sent.
+///
+/// # Errors
+///
+/// [`Error::SecretStoreWriteUnverified`] where `held` is anything else, or
+/// nothing.
+fn confirm(kind: StoreTarget, address: &str, sent: &Secret, held: Option<&Secret>) -> Result<()> {
+    if held.is_some_and(|held| held.equals(sent)) {
+        return Ok(());
+    }
+    Err(Error::SecretStoreWriteUnverified {
+        target: kind.word(),
+        address: address.to_owned(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

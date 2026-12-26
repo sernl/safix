@@ -91,6 +91,7 @@ $ safix sync openbao db
 The value reaches the client on standard input, through `kv put` or `kv patch` with `<key>=-`; the key's name is in the argument vector and the value is not.
 Both projects document `<key>=-` as reading standard input.
 The bytes are stored as given, a trailing newline and a carriage return included, and a value that is not UTF-8 is refused before anything is sent, because the engine stores a key's value as a JSON string.
+After a write safix reads the version it made by its number, and refuses with `safix::secret_store_write_unverified` where that version does not hold the value sent.
 
 ### Another writer between the read and the write
 
@@ -190,6 +191,7 @@ The CLI reads that file in Python's text mode, which turns a carriage return, al
 So a value holding a carriage return is refused with `safix::secret_store_value_altered` before anything is sent, and a value that is not UTF-8 with `safix::secret_store_value_not_text`; the CLI runs with `PYTHONUTF8=1` and `LC_ALL=C.UTF-8`, so it decodes and prints UTF-8 whatever the locale.
 A trailing newline arrives as given.
 A new parameter is created as a `SecureString`, and a change keeps the parameter's own type.
+After a write safix reads the version it made by its own identifier, and refuses with `safix::secret_store_write_unverified` where that version does not hold the value sent.
 
 ### Another writer between the read and the write
 
@@ -201,6 +203,10 @@ So safix rechecks the version this run read immediately before the write (`descr
 That narrows the window to the time between the recheck and the write; it does not close it.
 A write another writer makes inside that window is superseded by safix's, and stays readable as an older version.
 If several writers change one name, give only one of them the change.
+
+The CLI repeats a request whose answer it did not get.
+On Secrets Manager a repeat carries the same `ClientRequestToken`, so it adds no second version.
+Parameter Store has no such token, so safix runs its writes there with `AWS_MAX_ATTEMPTS=1`: a write whose answer is lost is reported as failed, and the next run reads what the store holds.
 
 ### Old versions stay readable
 
@@ -233,5 +239,6 @@ The store keeps the companion's superseded versions too, each a hash of an earli
 | `safix::secret_store_value_not_text` | The value is not UTF-8 |
 | `safix::secret_store_value_altered` | The value holds bytes the client's channel would change, such as a carriage return on the AWS CLI's `file://` |
 | `safix::secret_store_answer_unreadable` | The store answered in a shape safix does not read, such as a KV version 1 mount |
+| `safix::secret_store_write_unverified` | A write was answered as done and the version it made does not hold the value sent |
 
 [Refusal codes](../reference/refusals.md#secret-servers-and-cloud-secret-stores) has the remedies.

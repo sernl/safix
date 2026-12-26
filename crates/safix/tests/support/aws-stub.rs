@@ -27,6 +27,8 @@
 //!   JSON and a profile may default to text.
 //! - The environment has to pin UTF-8, for a Python that reads `PYTHONUTF8` and
 //!   for one started with `-I`, which reads the locale instead.
+//! - `put-parameter` fails unless `AWS_MAX_ATTEMPTS` is 1: the operation has no
+//!   idempotency token, so a repeat of one that landed is a second write.
 //!
 //! # Switches
 //!
@@ -39,6 +41,8 @@
 //!   absent, another writer creates it with that value.
 //! - `SAFIX_AWS_STUB_ANSWERS_AS=<name>=<other>`: `--secret-id <name>` answers
 //!   with the secret named `<other>`, the way a partial ARN resolves.
+//! - `SAFIX_AWS_STUB_GARBLES`: a write is answered as done and keeps the value
+//!   sent with a `!` after it.
 
 use std::collections::BTreeMap;
 use std::io::{Read as _, Write as _};
@@ -176,7 +180,13 @@ fn get_secret_value(flags: &Flags) -> ! {
     let Some(secret) = load::<SecretRecord>("sm", &name) else {
         absent_secret(&name, "GetSecretValue");
     };
-    let Some((version, value)) = secret.versions.last() else {
+    let asked = flags.value("--version-id");
+    let Some((version, value)) = secret
+        .versions
+        .iter()
+        .rev()
+        .find(|(version, _)| asked.is_none_or(|asked| asked == version))
+    else {
         absent_secret(&name, "GetSecretValue");
     };
     println!(
@@ -190,7 +200,7 @@ fn get_secret_value(flags: &Flags) -> ! {
             "CreatedDate": "2026-12-24T09:00:00+13:00",
         })
     );
-    if named("SAFIX_AWS_STUB_MOVES").as_deref() == Some(name.as_str()) {
+    if asked.is_none() && named("SAFIX_AWS_STUB_MOVES").as_deref() == Some(name.as_str()) {
         let mut moved = secret;
         let value = moved
             .versions
@@ -237,7 +247,7 @@ fn describe_secret(flags: &Flags) -> ! {
 
 fn create_secret(flags: &Flags) -> ! {
     let name = flags.required("--name");
-    let value = flags.body("--secret-string");
+    let value = garbled(flags.body("--secret-string"));
     if load::<SecretRecord>("sm", &name).is_some() {
         fail(
             254,
@@ -268,7 +278,7 @@ fn create_secret(flags: &Flags) -> ! {
 
 fn put_secret_value(flags: &Flags) -> ! {
     let name = secret_id(flags);
-    let value = flags.body("--secret-string");
+    let value = garbled(flags.body("--secret-string"));
     let Some(mut secret) = load::<SecretRecord>("sm", &name) else {
         absent_secret(&name, "PutSecretValue");
     };
@@ -298,7 +308,11 @@ fn list_secrets() -> ! {
 }
 
 fn get_parameter(flags: &Flags) -> ! {
-    let name = flags.required("--name");
+    let asked = flags.required("--name");
+    let (name, selected) = match asked.split_once(':') {
+        Some((name, version)) => (name.to_owned(), version.parse::<usize>().ok()),
+        None => (asked, None),
+    };
     let Some(parameter) = load::<Parameter>("ssm", &name) else {
         if let Some(rule) = named("SAFIX_AWS_STUB_APPEARS")
             && let Some((appearing, value)) = rule.split_once('=')
@@ -318,9 +332,19 @@ fn get_parameter(flags: &Flags) -> ! {
             "\nAn error occurred (ParameterNotFound) when calling the GetParameter operation: ",
         );
     };
+    let version = selected.unwrap_or(parameter.history.len());
+    let Some(stored) = version
+        .checked_sub(1)
+        .and_then(|index| parameter.history.get(index))
+    else {
+        fail(
+            254,
+            "\nAn error occurred (ParameterVersionNotFound) when calling the GetParameter operation: ",
+        );
+    };
     let decrypted = flags.has("--with-decryption") || parameter.kind != "SecureString";
     let value = if decrypted {
-        parameter.history.last().cloned().unwrap_or_default()
+        stored.clone()
     } else {
         String::from("AQICAHstubciphertext")
     };
@@ -331,14 +355,17 @@ fn get_parameter(flags: &Flags) -> ! {
                 "Name": name,
                 "Type": parameter.kind,
                 "Value": value,
-                "Version": parameter.history.len(),
+                "Version": version,
                 "LastModifiedDate": "2026-12-24T09:00:00+13:00",
                 "ARN": format!("arn:aws:ssm:us-east-1:123456789012:parameter{name}"),
                 "DataType": "text",
             }
         })
     );
-    if decrypted && named("SAFIX_AWS_STUB_MOVES").as_deref() == Some(name.as_str()) {
+    if decrypted
+        && selected.is_none()
+        && named("SAFIX_AWS_STUB_MOVES").as_deref() == Some(name.as_str())
+    {
         let mut moved = parameter;
         let value = moved.history.last().cloned().unwrap_or_default();
         moved.history.push(value);
@@ -349,7 +376,13 @@ fn get_parameter(flags: &Flags) -> ! {
 
 fn put_parameter(flags: &Flags) -> ! {
     let name = flags.required("--name");
-    let value = flags.body("--value");
+    let value = garbled(flags.body("--value"));
+    if std::env::var("AWS_MAX_ATTEMPTS").as_deref() != Ok("1") {
+        fail(
+            2,
+            "(stub) a repeated put-parameter is a second write, so safix runs it with AWS_MAX_ATTEMPTS=1",
+        );
+    }
     let existing = load::<Parameter>("ssm", &name);
     let parameter = match existing {
         Some(_) if !flags.has("--overwrite") => fail(
@@ -389,6 +422,15 @@ fn describe_parameters() -> ! {
         .collect();
     println!("{}", serde_json::json!({ "Parameters": list }));
     std::process::exit(0);
+}
+
+/// The value a write keeps: what was sent, or with the switch something else.
+fn garbled(value: String) -> String {
+    if named("SAFIX_AWS_STUB_GARBLES").is_some() {
+        format!("{value}!")
+    } else {
+        value
+    }
 }
 
 fn absent_secret(name: &str, operation: &str) -> ! {

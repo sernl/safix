@@ -173,13 +173,7 @@ impl Client {
         sent: &Secret,
         held: Option<&Secret>,
     ) -> Result<()> {
-        if held.is_some_and(|held| held.equals(sent)) {
-            return Ok(());
-        }
-        Err(Error::SecretStoreWriteUnverified {
-            target: self.kind.word(),
-            address: address.to_owned(),
-        })
+        super::confirm(self.kind, address, sent, held)
     }
 
     /// A string member that is not a value, such as a version's name.

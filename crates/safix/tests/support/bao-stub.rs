@@ -40,6 +40,11 @@
 //!   secret gains a version, as if another writer had written it.
 //! - `SAFIX_BAO_STUB_KV1`: the mount answers the way a KV version 1 engine
 //!   does.
+//! - `SAFIX_BAO_STUB_GARBLES`: a write is answered as done and keeps the value
+//!   sent with a `!` after it.
+//!
+//! Only a secret's newest version is kept, so `-version` names that one or
+//! finds nothing.
 
 use std::collections::BTreeMap;
 use std::io::{Read as _, Write as _};
@@ -82,11 +87,14 @@ fn kv(verb: &str, rest: &[&str]) -> ! {
     let mut mount = None;
     let mut cas = None;
     let mut positional = Vec::new();
+    let mut version = None;
     for word in rest {
         if let Some(value) = word.strip_prefix("-mount=") {
             mount = Some(value.to_owned());
         } else if let Some(value) = word.strip_prefix("-cas=") {
             cas = value.parse::<u64>().ok();
+        } else if let Some(value) = word.strip_prefix("-version=") {
+            version = value.parse::<u64>().ok();
         } else if !word.starts_with('-') {
             positional.push(*word);
         }
@@ -101,7 +109,7 @@ fn kv(verb: &str, rest: &[&str]) -> ! {
         forbidden(&format!("{mount}/data/{path}"));
     }
     match verb {
-        "get" => get(&mount, path),
+        "get" => get(&mount, path, version),
         "put" | "patch" => write(verb, &mount, path, cas, positional.get(1).copied()),
         "list" => list(&mount, path),
         other => refuse(&format!(
@@ -110,8 +118,10 @@ fn kv(verb: &str, rest: &[&str]) -> ! {
     }
 }
 
-fn get(mount: &str, path: &str) -> ! {
-    let Some(secret) = load(path) else {
+fn get(mount: &str, path: &str, version: Option<u64>) -> ! {
+    let Some(secret) =
+        load(path).filter(|secret| version.is_none_or(|version| version == secret.version))
+    else {
         refuse(&format!("No value found at {mount}/data/{path}"));
     };
     let data = secret
@@ -128,7 +138,7 @@ fn get(mount: &str, path: &str) -> ! {
             secret.version
         );
     }
-    if named("SAFIX_BAO_STUB_MOVES").as_deref() == Some(path) {
+    if version.is_none() && named("SAFIX_BAO_STUB_MOVES").as_deref() == Some(path) {
         let mut moved = secret;
         moved.version = moved.version.saturating_add(1);
         store(path, &moved);
@@ -160,9 +170,12 @@ fn write(verb: &str, mount: &str, path: &str, cas: Option<u64>, assignment: Opti
     if std::io::stdin().lock().read_to_end(&mut value).is_err() {
         refuse("(stub) the value could not be read from standard input");
     }
-    let Ok(value) = String::from_utf8(value) else {
+    let Ok(mut value) = String::from_utf8(value) else {
         refuse("(stub) the value is not UTF-8");
     };
+    if named("SAFIX_BAO_STUB_GARBLES").is_some() {
+        value.push('!');
+    }
     let mut data = match (verb, existing) {
         (
             "patch",

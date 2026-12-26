@@ -65,12 +65,7 @@ impl Seen {
         }
         send()?;
         let after = look()?.and_then(|held| held.value);
-        if !same(after.as_ref(), Some(value)) {
-            return Err(Error::SecretStoreWriteUnverified {
-                target: self.kind.word(),
-                address: name.to_owned(),
-            });
-        }
+        super::confirm(self.kind, name, value, after.as_ref())?;
         self.note(name, Some(value));
         Ok(())
     }

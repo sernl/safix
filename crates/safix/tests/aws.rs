@@ -215,6 +215,56 @@ fn a_parameter_created_after_the_read_is_refused_by_the_create() {
     );
 }
 
+/// A service that keeps something other than the value sent fails the run on
+/// both targets, saying so, and the version the write superseded is kept.
+#[test]
+fn a_write_that_reads_back_differently_is_reported() {
+    for (target, mode, kind, name, read_back) in [
+        (
+            SECRETS,
+            "safix-to-aws-secrets-manager",
+            "sm",
+            "app/db",
+            "--version-id 00000000-0000-4000-8000-000000000001",
+        ),
+        (
+            PARAMETERS,
+            "safix-to-aws-parameter-store",
+            "ssm",
+            "/app/db",
+            "get-parameter --name /app/db:2 --with-decryption",
+        ),
+    ] {
+        let fixture = declared(target, mode, name, "sent-value");
+        if target == SECRETS {
+            fixture.aws_seed_secret(name, &["first-value"]);
+        } else {
+            fixture.aws_seed_parameter(name, "SecureString", &["first-value"]);
+        }
+
+        run(
+            &fixture,
+            &["sync", target],
+            &[("SAFIX_AWS_STUB_GARBLES", "1")],
+        )
+        .expect_refusal("a write the service changed")
+        .says("did not return the value that was sent")
+        .silent_about("sent-value");
+
+        assert_eq!(
+            fixture.aws_holds(kind, name),
+            ["first-value", "sent-value!"]
+        );
+        assert!(
+            fixture
+                .aws_recorded("argv")
+                .iter()
+                .any(|vector| vector.contains(read_back)),
+            "the write was not read back by its version"
+        );
+    }
+}
+
 /// A parameter is created as a `SecureString`, and a change keeps its history.
 #[test]
 fn a_parameter_is_created_secure_and_a_change_keeps_its_history() {

@@ -67,3 +67,13 @@ No mode SHALL run `kv delete`, `kv destroy`, `kv metadata delete` or `kv rollbac
 - **WHEN** a `backup` mapping finds a secret holding a different value
 - **THEN** nothing is written
 - **AND** the secret holds its own value
+
+### Requirement: A write is read back
+
+After a write safix SHALL read the version the server answered with by its number, and SHALL refuse with `safix::secret_store_write_unverified` where it does not hold the value that was sent under the mapped key.
+
+#### Scenario: The server changed the value
+
+- **WHEN** the new version holds another value than the one sent
+- **THEN** the run fails saying so
+- **AND** a two-way mapping remembers no agreement for it

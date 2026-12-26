@@ -167,15 +167,17 @@ struct Session<O> {
 
 /// The deadline a request carries, on the monotonic clock, or `None` when it
 /// has passed.
+///
+/// The monotonic clock is read first: a thread held between the two readings
+/// then ends a write that much early, and never lets one start late.
 fn deadline(unix_ms: u64) -> Option<Instant> {
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
+    let now = Instant::now();
+    let remaining = UNIX_EPOCH
+        .checked_add(Duration::from_millis(unix_ms))?
+        .duration_since(SystemTime::now())
         .ok()
-        .and_then(|now| u64::try_from(now.as_millis()).ok())?;
-    let remaining = unix_ms
-        .checked_sub(now)
-        .filter(|remaining| *remaining > 0)?;
-    Instant::now().checked_add(Duration::from_millis(remaining).min(HORIZON))
+        .filter(|remaining| !remaining.is_zero())?;
+    now.checked_add(remaining.min(HORIZON))
 }
 
 const EXPIRED: ProtocolError =
