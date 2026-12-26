@@ -1220,29 +1220,46 @@ mod tests {
         Cut,
     }
 
+    /// The write end of a pipe nobody can read, proved by a write it refused.
+    ///
+    /// A process another test is starting holds a copy of the read end until
+    /// its exec, and a write that succeeds means one still does: that pipe now
+    /// holds a byte, so it is discarded and a fresh one tried. Rust's runtime
+    /// ignores `SIGPIPE` in a test binary, so the refused write is an error.
+    fn unread_pipe() -> std::io::PipeWriter {
+        const DEADLINE: Duration = Duration::from_secs(30);
+        let started = Instant::now();
+        loop {
+            let (reader, writer) = std::io::pipe().unwrap();
+            drop(reader);
+            let written = rustix::io::write(&writer, b"x");
+            if written == Err(rustix::io::Errno::PIPE) {
+                return writer;
+            }
+            written.unwrap();
+            assert!(
+                started.elapsed() < DEADLINE,
+                "no closed pipe could be made in {DEADLINE:?}: another process held every read end"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
     /// `serve` over a borrowed pipe end that starts with the non-blocking
     /// flag at `starting`: whether it succeeded, and whether a duplicate of
     /// that end sees the flag set once it has returned.
     fn served(starting: bool, end: End) -> (bool, bool) {
-        let (reader, writer) = std::io::pipe().unwrap();
+        let (reader, writer) = if end == End::Failure {
+            (None, unread_pipe())
+        } else {
+            let (reader, writer) = std::io::pipe().unwrap();
+            (Some(reader), writer)
+        };
         let duplicate = writer.try_clone().unwrap();
         let discover = request(1, "rpc.discover", &json!({}));
-        let (input, reader) = match end {
-            End::Disconnect => (String::new(), Some(reader)),
-            End::Failure => {
-                drop(reader);
-                // A process another test is starting holds a copy of the read
-                // end until its exec, so wait for the last one to close.
-                rustix::event::poll(
-                    &mut [rustix::event::PollFd::new(
-                        &writer,
-                        rustix::event::PollFlags::empty(),
-                    )],
-                    None,
-                )
-                .unwrap();
-                (discover, None)
-            }
+        let input = match end {
+            End::Disconnect => String::new(),
+            End::Failure => discover,
             End::Cut => {
                 set_nonblocking(&writer, true);
                 for chunk in [4096, 1] {
@@ -1250,8 +1267,8 @@ mod tests {
                     while rustix::io::write(&writer, &filler).is_ok() {}
                 }
                 let mut page = [0_u8; 4096];
-                rustix::io::read(&reader, &mut page).unwrap();
-                (discover, Some(reader))
+                rustix::io::read(reader.as_ref().unwrap(), &mut page).unwrap();
+                discover
             }
         };
         set_nonblocking(&writer, starting);

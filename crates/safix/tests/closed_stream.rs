@@ -18,12 +18,12 @@
 
 mod harness;
 
+use std::io::{ErrorKind, Write as _};
 use std::os::fd::OwnedFd;
 use std::process::{Output, Stdio};
 use std::time::{Duration, Instant};
 
 use harness::Fixture;
-use rustix::event::{PollFd, PollFlags, Timespec};
 
 /// No program by this name exists, so a run that evaluates anything fails.
 const NO_NIX: (&str, &str) = ("SAFIX_NIX", "/nonexistent/safix-test/nix");
@@ -31,38 +31,31 @@ const NO_NIX: (&str, &str) = ("SAFIX_NIX", "/nonexistent/safix-test/nix");
 /// The status a shell reports for a process ended by `SIGPIPE`.
 const CLOSED: i32 = 141;
 
-/// The write end of a pipe nobody will ever read.
+/// The write end of a pipe nobody can read, proved by a write it refused.
 ///
 /// The tests here run at once, and a process another test is starting holds a
-/// copy of the read end until its exec closes it. So the pipe is handed over
-/// once the kernel reports on the write end that no read end is left, or after
-/// `SETTLE`. Linux reports it as an error whatever was asked for. With a wait
-/// that asked for nothing and had no limit, these tests hung on a macOS
-/// runner, so the pipe is also asked whether it is writable, and a kernel that
-/// answers neither question costs `SETTLE` and leaves the pipe as it was
-/// before any wait existed.
+/// copy of the read end until its exec closes it. So one byte is written after
+/// the read end is dropped: `BrokenPipe` means no read end is left in any
+/// process, on every platform, and that nothing was written. A write that
+/// succeeds means some process still held one, so that pipe, which now holds
+/// the byte, is discarded and a fresh one tried, until `DEADLINE`.
+///
+/// The write returns an error rather than ending this process because Rust's
+/// runtime ignores `SIGPIPE` in a test binary, and `Command` gives a child the
+/// default action back.
 fn closed_pipe() -> OwnedFd {
-    const SETTLE: Duration = Duration::from_secs(2);
-    let pause = Timespec::try_from(Duration::from_millis(10)).unwrap();
-    let at_once = Timespec::try_from(Duration::ZERO).unwrap();
-
-    let (read, write) = std::io::pipe().unwrap();
-    drop(read);
+    const DEADLINE: Duration = Duration::from_secs(30);
     let started = Instant::now();
-    while started.elapsed() < SETTLE {
-        let gone = PollFlags::ERR | PollFlags::HUP;
-        let mut quiet = [PollFd::new(&write, PollFlags::empty())];
-        rustix::event::poll(&mut quiet, Some(&pause)).unwrap();
-        if quiet[0].revents().intersects(gone) {
-            break;
-        }
-        let mut writable = [PollFd::new(&write, PollFlags::OUT)];
-        rustix::event::poll(&mut writable, Some(&at_once)).unwrap();
-        if writable[0].revents().intersects(gone) {
-            break;
+    while started.elapsed() < DEADLINE {
+        let (read, mut write) = std::io::pipe().unwrap();
+        drop(read);
+        match write.write(b"x") {
+            Err(refused) if refused.kind() == ErrorKind::BrokenPipe => return write.into(),
+            Err(other) => panic!("writing to a pipe with no reader failed otherwise: {other}"),
+            Ok(_) => std::thread::sleep(Duration::from_millis(1)),
         }
     }
-    write.into()
+    panic!("no closed pipe could be made in {DEADLINE:?}: another process held every read end");
 }
 
 /// A repository declaring alice and the given `[profiles.default]` lines, with
