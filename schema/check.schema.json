@@ -33,6 +33,7 @@
           { "$ref": "#/$defs/unclaimedValue" },
           { "$ref": "#/$defs/strandedValue" },
           { "$ref": "#/$defs/storageRootUnwalkable" },
+          { "$ref": "#/$defs/generatedOrphan" },
           { "$ref": "#/$defs/definitionDrift" },
           { "$ref": "#/$defs/derivedValueStale" },
           { "$ref": "#/$defs/rotationDue" },
@@ -327,6 +328,19 @@
         "inVault": { "type": "boolean" }
       }
     },
+    "generatedOrphan": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "fails", "remedies", "file", "inVault"],
+      "description": "A public output or a generator record under its root that no placement names. It holds no secret, and `safix prune` removes it.",
+      "properties": {
+        "code": { "const": "safix::check::generated_orphan" },
+        "fails": { "const": true },
+        "remedies": { "$ref": "#/$defs/remedies" },
+        "file": { "type": "string", "description": "Relative to the vault root when `inVault`, and to the declaration root otherwise." },
+        "inVault": { "type": "boolean" }
+      }
+    },
     "definitionDrift": {
       "type": "object",
       "additionalProperties": false,
@@ -416,6 +430,7 @@
               "safix::check::unclaimed_value",
               "safix::check::stranded_value",
               "safix::check::storage_root_unwalkable",
+              "safix::check::generated_orphan",
               "safix::check::definition_drift",
               "safix::check::derived_value_stale",
               "safix::check::rotation_due",
