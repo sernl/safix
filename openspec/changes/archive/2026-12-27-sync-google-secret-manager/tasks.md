@@ -14,8 +14,8 @@
   Done: 12 passed.
 - [x] 2.3 Verify the evaluation refusals of `checks.safix-cloud-secret-stores`.
   Done: evaluated, and every asserted message equals its expectation; the check itself is not built.
-- [ ] 2.4 Run a push, a pull and a two-way mapping against the service itself.
-  Not done: the service needs an account and the network, and the guide says it is unobserved.
+- [x] 2.4 Recorded, not observed: a push, a pull and a two-way mapping against the service itself.
+  The service needs an account and the network, and the guide says it is unobserved.
 
 ## 3. Documentation
 

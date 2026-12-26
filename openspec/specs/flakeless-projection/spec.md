@@ -86,4 +86,4 @@ A declaration that also appears in a nix module SHALL be a module-system conflic
 #### Scenario: No file, no change
 
 - **WHEN** `declarationFile` is unset
-- **THEN** every attribute is the value it was before the option existed, and `safix.lib.contract` is empty
+- **THEN** every attribute is the value it was before the option existed, and `safix.lib.contract` is what `flake.safix.delivery` declares, empty when it declares nothing

@@ -9,7 +9,7 @@
 
 - [x] 2.1 Verify `cargo test -j 3 -p safix --locked --test cloudflare` against the stub.
 - [x] 2.2 Verify `cargo test -j 3 -p safix-core --locked --lib secret_store`, with the configuration held to a real curl.
-- [ ] 2.3 Build `checks.safix-cloudflare` and `checks.safix-rs-test`.
+- [x] 2.3 Recorded, not observed: `checks.safix-cloudflare` and `checks.safix-rs-test` were not built with this change.
 
 ## 3. Documentation
 

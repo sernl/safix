@@ -223,6 +223,8 @@ The causes that come from the upgrade are these:
   A file under `~/Library/Application Support` alone is still found and needs nothing.
 - Your identity file is encrypted with `age -p`, and the run has no terminal.
   The refusal is `safix::identity_passphrase_needs_terminal`; give that run an unencrypted identity file through `SAFIX_AGE_KEY_FILE`.
+- The refusal names another failure than an identity that does not open the file, such as a damaged file.
+  safix stops there instead of trying the identities after it, as 0.6.2 did with several SSH keys; correct what it names.
 
 At a terminal, safix asks for the passphrase of an encrypted identity file once per run.
 In 0.6.2 sops asked, through gpg-agent where one answered, and gpg-agent no longer remembers the passphrase between runs.
@@ -239,13 +241,15 @@ Go through each script and CI job that runs `safix`:
 | If it | Do this |
 | --- | --- |
 | mints an identity with `safix keygen` or `safix init` and needs a classic `age1…` recipient | Add `--classic` |
+| opens files encrypted to a hybrid recipient with sops older than 3.12.0 or age older than 1.3.0 | Update them, or keep the identity classic |
 | mints one with an `age-keygen` older than 1.3.0 | Update age, or add `--classic` |
 | sets the home-manager option `safix.identity.generateKey` for new profiles that share raw age files with machines | Set `safix.identity.generateKeyKind = "classic"` |
 | types an answer to a yes/no question before the question appears | Pass `--yes`, or wait for the question |
+| types a value for a `line` or `multiline` prompt before the prompt appears | Wait for the prompt |
 | runs `safix generate` or `safix rotate` with `<person> <entry>` for an entry someone else granted that person | Name the owner, as the refusal does: `safix generate <owner> <entry>` |
-| branches on `safix get` exiting 128 when no identity opens a file | Branch on a non-zero status, or on `safix::document_operation`; the run exits 1 |
-| passes `safix adduser` a recipient copied by hand | Copy it whole from `safix keygen --show`, because its checksum is checked |
-| branches on `safix::document_operation` for a raw age file that mixes hybrid and classic recipients | Branch on `safix::raw_age_recipients_mixed` |
+| branches on `safix get` or `safix view` exiting 128 when no identity opens a file | Branch on a non-zero status, or on `safix::document_operation`; the run exits 1 |
+| passes `safix adduser` or `safix init --recipient` a recipient copied by hand | Copy it whole from `safix keygen --show`, because its checksum is checked |
+| branches on `safix::document_operation` for a raw age file that mixes hybrid and classic recipients | Branch on `safix::raw_age_recipients_mixed`, which `safix fix` now reports too, before it writes |
 | migrates from a plan file named `plan` | Write `safix migrate ./plan` |
 | checks `--json` output against a saved copy of a schema | Save the schemas again with `safix schema <name>` |
 
@@ -298,10 +302,13 @@ This step is for a program that depends on the `safix-core` library.
 Set the dependency to the 0.7.0 tag and follow the compiler:
 
 - Add a wildcard arm to a match on `PromptKind`, `TypedKind`, `ciphertext::Format`, `deliver::format::Format`, `import::Format`, `access::Verb`, `sandbox::Backend`, `enroll::custody::Transport`, `provider::request::Call` or `nix::Attribute`.
-- Add arms for the new variants to a match on `Code`, `FindingCode` or `bridge::Target`.
-- Replace `pass::run`, `bitwarden::run` and `onepassword::run` with `sync::run`, given the target; it returns `sync::Runs`.
-- Pass `generate::Select` to `generate::run`, the identity kind to `keygen::run`, and a function that finds the workspace to `migrate::run`.
+- Add arms for the new variants to a match on `Code`, `FindingCode`, `bridge::Target` or `sync::Outcome`.
+- Replace `pass::run`, `bitwarden::run` and `onepassword::run` with `sync::run`, given the target; it returns `sync::Runs`, whose reports use `sync::Outcome` where `pass::Outcome` and `onepassword::Outcome` were.
+- Drop uses of `sync::FORMAT`, `pass::FORMAT`, `bitwarden::memory_of`, `bitwarden::Bitwarden::recorded`, `Sops::update_keys_command`, `Sops::rotate_command` and the sync modules' `commit_subject`, which are no longer public and have no replacement.
+- Adapt an implementation of `endpoint::Endpoint`, a call of `endpoint::judge` and a reader of `audit::Report` to their new shapes.
+- Pass `generate::Select` to `generate::run`, the identity kind to `keygen::run`, a function that finds the workspace to `migrate::run`, the identities to `Sops::decrypt_document_json`, and the directories to place a dependency under to `inputs::Tree::add_dependency`; take the question to write in `adduser::Confirm::scaffold`.
 - Handle the `Result` of `Identities::from_environment`.
+- Fill in the new public fields where you build an `Identities`, `Placement`, `Prompt`, `Generator`, `GovernedFiles`, `Contract`, `ContractEntry`, `deliver::Delivery`, `enroll::Options` or a type of the `install` manifest.
 - Fill in `minted_by` in place of `generated` where you build or match `Error::SourceHasNoValue` or `Error::SyncSourceEmpty`, and `minted_by` in `Error::NoGenerator` and `rotate::Due`.
 - Rename `needed_for_users` to `needed_for`, and `init::Request`'s `hybrid` to `classic` with the opposite meaning.
 

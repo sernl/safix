@@ -289,3 +289,36 @@ Firmware before 5.3 answers no such query, and its slot SHALL be treated as the 
 - **WHEN** `--slot` names that slot
 - **THEN** enrollment refuses with `safix::card_slot_holds_key` before changing the card
 - **AND** the refusal names `ykman --device <serial> piv keys delete <slot> -P <PIN>`
+
+### Requirement: A tagged plugin key is enrolled only where its plugin opens what safix writes
+
+`safix enroll --plugin` SHALL refuse a key whose recipient is tagged with `safix::tag_recipient_plugin_unsupported` when the plugin release on `PATH` is not known to decrypt `p256tagv2` stanzas, before anything is appended, declared, re-wrapped or committed.
+
+#### Scenario: A tagged TPM key is refused
+
+- **WHEN** `safix enroll alice --plugin tpm --identity <file>` names an identity whose recipient is `age1tag1…`, with age-plugin-tpm 1.0.1 on `PATH`
+- **THEN** it is refused with `safix::tag_recipient_plugin_unsupported`, the message names `--tpm-recipient`, and the head commit, the declaration and the identity file are unchanged
+
+### Requirement: A declared plugin's key is enrolled as a proven recovery recipient
+
+`safix enroll <user> --plugin <name>` SHALL enroll a declared plugin's key from `--identity <file>`, from `--recipient <age1…>` as the plugin's default identity, or from the plugin's declared generator, whose output is printed nowhere.
+It SHALL append the identity line, add the recipient to the person's `recoveryRecipients`, re-wrap, commit, and prove the key with that identity line alone.
+
+#### Scenario: A TPM key enrolls through its generator
+
+- **WHEN** `tpm` is declared with `generate = ["--generate", "--tpm-recipient"]` and `safix enroll alice --plugin tpm` runs against a software TPM
+- **THEN** the proof passes with the appended identity line alone, alice's declaration carries the `age1tpm1` recipient under its `tpm-` anchor, and the identity line reaches neither output stream
+
+#### Scenario: A FIDO2 key with no identity file enrolls its default identity
+
+- **WHEN** `safix enroll alice --plugin fido2-hmac --recipient <age1fido2-hmac1…>` runs
+- **THEN** the identity line appended is the plugin's name with no data, as `age -j fido2-hmac` builds it, and the proof passes
+
+### Requirement: A plugin enrollment that cannot name one key changes nothing
+
+`safix enroll --plugin` SHALL refuse before appending, declaring or re-wrapping anything when the plugin is the card, is undeclared, has neither a generator nor a given identity, or gives no identity for exactly one recipient, or when the anchor is unusable.
+
+#### Scenario: The card and an undeclared plugin are refused
+
+- **WHEN** `safix enroll alice --plugin yubikey`, or `--plugin` naming an undeclared plugin, runs
+- **THEN** it is refused with `safix::plugin_is_the_card` or `safix::recipient_kind_undeclared` and nothing is committed

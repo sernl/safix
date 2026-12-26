@@ -303,3 +303,33 @@ When the store cannot be unmounted, it SHALL be left empty and the command that 
 
 - **WHEN** the module is enabled
 - **THEN** its activation contains none of the removal
+
+### Requirement: Finix hosts consume safix at system scope
+
+The package SHALL publish a Finix consumption module under both `finixModules.safix` and `finixModules.default`, installing through activation steps alone, and SHALL refuse at evaluation what Finix cannot honour: service hooks and the initrd phase.
+
+#### Scenario: A Finix host installs its phases in order
+
+- **WHEN** a Finix host boots with a users-phase entry read as an account's password, an activation-phase entry read by an activation step, and a services-phase entry with an owner
+- **THEN** the account's password is the users-phase value, the step read the activation-phase value, and the services-phase value is installed with its owner
+
+#### Scenario: A hook is refused
+
+- **WHEN** a Finix configuration names `restartUnits` on an entry
+- **THEN** evaluation fails naming the entry
+
+### Requirement: A host may mint its own identity before it is enrolled
+
+Every scope SHALL accept `safix.identity.generateKey`, which mints the configured `keyFile` where it is absent, never replaces an existing one, and publishes its recipient beside it as `<keyFile>.pub`.
+At system scope the generation SHALL run whether or not the module is enabled, before every installation step.
+No value SHALL be encrypted to a machine before its real recipient is declared.
+
+#### Scenario: A host with nothing granted mints its identity
+
+- **WHEN** a host declared with no recipient and no grants activates with `generateKey`
+- **THEN** its key file exists, and `<keyFile>.pub` holds the recipient of that key
+
+#### Scenario: A grant before enrolment is refused
+
+- **WHEN** a value is granted to a machine whose recipient is null
+- **THEN** evaluation refuses, stating that no copy can be encrypted to it

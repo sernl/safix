@@ -12,6 +12,10 @@
   Done: 10 passed, including a name another writer created between the read and the create, on both services.
 - [x] 2.2 Verify `cargo test -j 3 -p safix --locked --test aws_cli` against moto 5.2.3, and build `checks.safix-aws-cli`.
   Done: the check built, 7 passed, including the CLI turning a carriage return into a newline and safix refusing such a value.
+- [x] 2.3 Read every write back by the version it made, and run a write to Parameter Store with `AWS_MAX_ATTEMPTS=1`.
+  Verify `cargo test -j 8 -p safix --locked --test aws --test aws_cli`.
+  Done: 11 and 7 passed, including a service that keeps another value than the one sent, on both services.
+  Recorded, not observed: `checks.safix-aws-cli` was not built again after this task.
 
 ## 3. Documentation
 

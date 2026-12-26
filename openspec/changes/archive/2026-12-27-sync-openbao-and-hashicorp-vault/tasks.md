@@ -12,6 +12,10 @@
   Done: 11 passed.
 - [x] 2.2 Verify `cargo test -j 3 -p safix --locked --test openbao_cli` against `bao server -dev` 2.7.2, and build `checks.safix-openbao-cli`.
   The cargo run passed, 7 tests, including the sealed server and a carriage return stored exactly; `checks.safix-openbao-cli` built, 7 passed.
+- [x] 2.3 Read every write back by the version it made.
+  Verify `cargo test -j 8 -p safix --locked --test openbao --test openbao_cli`.
+  Done: 12 and 7 passed, including a server that keeps another value than the one sent, on both targets.
+  Recorded, not observed: `checks.safix-openbao-cli` was not built again after this task.
 
 ## 3. Documentation
 
