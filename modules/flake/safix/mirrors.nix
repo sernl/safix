@@ -277,16 +277,20 @@ let
   # defaults are the ones a hand-written mapping gets.
   typed =
     target: raw:
-    (lib.evalModules {
-      modules = [
-        {
-          options.mappings = lib.mkOption {
-            type = lib.types.attrsOf targets.${target}.library.mapping;
-          };
-          config.mappings = lib.mapAttrs (_: e: e.value) raw;
-        }
-      ];
-    }).config.mappings;
+    let
+      evaluated = lib.evalModules {
+        modules = [
+          {
+            options.mappings = lib.mkOption {
+              type = lib.types.attrsOf targets.${target}.library.mapping;
+            };
+          }
+          { mappings = lib.mapAttrs (_: e: e.value) raw; }
+        ];
+      };
+      inherit (evaluated.config) mappings;
+    in
+    mappings;
 
   # Every refusal the expansion meets, as messages naming the mirror.
   expansionViolations =
