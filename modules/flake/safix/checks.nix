@@ -577,7 +577,7 @@ let
     // lib.mapAttrs' (
       key: target:
       lib.nameValuePair "safix-${target.word}-refusals" (
-        mkStoreTargetCheck pkgs registry target (stores.${key} or { mappings = { }; })
+        mkStoreTargetCheck pkgs registry target (stores.${key} or target.undeclared)
       )
     ) storeTargets
     // lib.optionalAttrs (committedPolicy != null) {
