@@ -1224,7 +1224,7 @@ mod tests {
     /// flag at `starting`: whether it succeeded, and whether a duplicate of
     /// that end sees the flag set once it has returned.
     fn served(starting: bool, end: End) -> (bool, bool) {
-        let (reader, writer) = rustix::pipe::pipe().unwrap();
+        let (reader, writer) = std::io::pipe().unwrap();
         let duplicate = writer.try_clone().unwrap();
         let discover = request(1, "rpc.discover", &json!({}));
         let (input, reader) = match end {

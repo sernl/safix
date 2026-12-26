@@ -133,9 +133,15 @@ mod tests {
 
     use super::*;
 
+    /// A pipe no process another test starts meanwhile inherits an end of.
+    fn pipe() -> (OwnedFd, OwnedFd) {
+        let (reader, writer) = std::io::pipe().unwrap();
+        (reader.into(), writer.into())
+    }
+
     /// A pipe whose write end has no room left.
     fn full_pipe() -> (OwnedFd, Pipe<OwnedFd>) {
-        let (reader, writer) = rustix::pipe::pipe().unwrap();
+        let (reader, writer) = pipe();
         let writer = Pipe::new(writer).unwrap();
         for chunk in [4096, 1] {
             let filler = vec![b'x'; chunk];
@@ -204,7 +210,7 @@ mod tests {
     /// slow reads gets all of it while the bound holds.
     #[test]
     fn a_slow_reader_within_the_bound_gets_the_whole_frame() {
-        let (reader, writer) = rustix::pipe::pipe().unwrap();
+        let (reader, writer) = pipe();
         let mut writer = Pipe::new(writer).unwrap();
         let len = 512 * 1024;
         let drained = std::thread::spawn(move || {

@@ -3377,7 +3377,7 @@ impl Fixture {
     ) -> Run {
         use std::os::unix::process::CommandExt as _;
 
-        let (reader, writer) = rustix::pipe::pipe().expect("could not open a pipe");
+        let (reader, writer) = std::io::pipe().expect("could not open a pipe");
         let unread = reader.try_clone().expect("the pipe cannot be duplicated");
         let mut command = if let Some(setsid) = detached() {
             // Spawned as no group's leader, so `setsid` makes the session in
@@ -3401,7 +3401,7 @@ impl Fixture {
         let mut child = command.spawn().expect("could not spawn the command");
         drop(command);
 
-        let mut held = std::fs::File::from(writer);
+        let mut held = writer;
         if !feed.is_empty() {
             held.write_all(feed.as_bytes()).unwrap();
             held.flush().unwrap();

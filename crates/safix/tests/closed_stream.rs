@@ -30,10 +30,13 @@ const NO_NIX: (&str, &str) = ("SAFIX_NIX", "/nonexistent/safix-test/nix");
 const CLOSED: i32 = 141;
 
 /// The write end of a pipe nobody will ever read.
+///
+/// Close-on-exec, because the tests here run at once: a run another test starts
+/// before the read end is dropped would otherwise inherit it and hold it open.
 fn closed_pipe() -> OwnedFd {
-    let (read, write) = rustix::pipe::pipe().unwrap();
+    let (read, write) = std::io::pipe().unwrap();
     drop(read);
-    write
+    write.into()
 }
 
 /// A repository declaring alice and the given `[profiles.default]` lines, with
