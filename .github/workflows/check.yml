@@ -93,7 +93,11 @@ jobs:
   build:
     name: build (${{ matrix.system }})
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 90
+    # About twice the longest cold build observed. In run 51974650845, with nothing of
+    # that commit cached, x86_64-linux finished every check but one 84 minutes
+    # after the job started and aarch64-linux 47 minutes after. The remaining
+    # check had hung, which is what used up the 90 minutes allowed then.
+    timeout-minutes: 180
     env:
       # Hoisted to job scope because a step `if` cannot read the secrets
       # context; the cachix step and the build step both condition on this.
@@ -154,6 +158,11 @@ jobs:
       # evaluating a single check, and the darwin runners died more often than the
       # linux ones. The job's own token raises that ceiling and is scoped to
       # reading this repository.
+      #
+      # `max-silent-time` ends a builder that has printed nothing for half an
+      # hour. A hung test then fails under its own name, and the rest of the
+      # surface is still built and reported, rather than the job running into
+      # its limit with neither.
       - uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31.11.1
         with:
           extra_nix_config: |
@@ -162,6 +171,7 @@ jobs:
             keep-going = true
             access-tokens = github.com=${{ secrets.GITHUB_TOKEN }}
             download-attempts = 10
+            max-silent-time = 1800
             extra-substituters = https://sernl-safix.cachix.org
             extra-trusted-public-keys = sernl-safix.cachix.org-1:1AR/W7vHqw4fOVvY9lr79O4N2JigaPTf2sJSUEVXoZQ=
 
