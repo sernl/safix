@@ -73,8 +73,10 @@ A run killed with `SIGKILL` leaves its root behind; the next run on the same mou
 safix looks for an age identity file, SSH private keys and a GnuPG keyring, and offers what it finds to the sops or age it runs, one kind at a time.
 Neither sops nor age looks for an identity on its own: every sops child runs with `HOME` and `XDG_CONFIG_HOME` set to `/var/empty`, so it reads no `~/.ssh` key and no default `keys.txt` that safix did not choose.
 
-The age identity file is `SOPS_AGE_KEY_FILE`, then `SAFIX_AGE_KEY_FILE`, then `$XDG_CONFIG_HOME/sops/age/keys.txt`, with `$HOME/.config` where `XDG_CONFIG_HOME` is unset.
-The last of these is used only where the file exists.
+The age identity file is `SOPS_AGE_KEY_FILE`, then `SAFIX_AGE_KEY_FILE`, then a default: `$XDG_CONFIG_HOME/sops/age/keys.txt`, or `~/.config/sops/age/keys.txt` where `XDG_CONFIG_HOME` is unset.
+On macOS with `XDG_CONFIG_HOME` unset, `~/Library/Application Support/sops/age/keys.txt`, where standalone sops keeps it, is the default looked for after `~/.config`.
+A default is used only where the file exists.
+One file is offered, the first of these, so an identity in a later one does not open a file while an earlier one is there.
 A file encrypted with a passphrase, as `age -p` writes one, is unlocked once per run; see [Passphrase-encrypted identity files](#passphrase-encrypted-identity-files).
 
 One rule decides which SSH private keys are offered, for a SOPS file and a raw age file alike.
@@ -86,16 +88,18 @@ The NixOS installer never uses this rule: it offers the keys its manifest names 
 
 The kinds are offered in the order `SAFIX_IDENTITY_ORDER` names, by default the identity file's software identities (`file`), then the identities in it a plugin answers for, such as a hardware key (`plugin`), then each SSH key (`ssh`), then the GnuPG keyring (`pgp`).
 Each kind is a separate sops or age child, and the first that opens the file ends the search, so a hardware key is not touched when a file identity opens the file, and a kind left out of the order is never offered.
-A write that no offered identity can open is refused naming what was offered; a read reports the sops or age failure as it did.
+A read or a write that no offered identity opens is refused, naming what was offered, where each kind was looked for and found, any default a variable replaced, and the variables that name an identity.
+A child that fails for another reason, such as a damaged file, ends the search, and that failure is the one reported.
 `safix fix` follows the same order for its `sops updatekeys` re-wrap and for the `sops rotate` that replaces a narrowed file's data key: it runs each with one kind, and runs it again with the next kind only where sops exits with status 128, which sops 3.13.3 gives when no identity it was offered opens the data key.
 Without `--yes`, a re-wrap that the next kind runs again asks for its confirmation again.
 A mixed identity file, holding both software identities and plugin identities, reaches a sops child as text through `SOPS_AGE_KEY` rather than as a path, so that each kind can be offered alone.
 
-The GnuPG keyring is `GNUPGHOME`, then `SAFIX_GNUPGHOME`, then `$XDG_DATA_HOME/safix/gnupg`, with `$HOME/.local/share` where `XDG_DATA_HOME` is unset.
-The last of these is used only where the directory exists.
+The GnuPG keyring is `GNUPGHOME`, then `SAFIX_GNUPGHOME`, then `$XDG_DATA_HOME/safix/gnupg`, with `$HOME/.local/share` where `XDG_DATA_HOME` is unset, then `~/.gnupg`.
+The last two are used only where they are directories rather than links to one.
 
 Standalone sops and clan's sops backend on macOS read `~/Library/Application Support/sops/age/keys.txt` by default where `XDG_CONFIG_HOME` is unset.
-safix keeps `~/.config` on every platform and passes the file it chose to its own sops children through `SOPS_AGE_KEY_FILE`.
+safix looks there after `~/.config`, appends to that file where it is the only one of the two, and otherwise writes under `~/.config` on every platform.
+This order is tested as a rule on Linux and was not observed on a Mac.
 On macOS, when the file `safix keygen` appended to is not the one standalone sops reads and `SOPS_AGE_KEY_FILE` does not already name it, `keygen` prints an `export SOPS_AGE_KEY_FILE=` line naming that file for those two.
 clan's age backend reads none of these: it takes `AGE_KEY`, then `AGE_KEYFILE`, then each of `~/.config/age/identities`, `sops/age/keys.txt` under `$XDG_CONFIG_HOME` (`~/Library/Application Support` on macOS where it is unset) and `~/.age/key.txt` that exists.
 On macOS with `XDG_CONFIG_HOME` unset, a clan using that backend finds the file `safix keygen` wrote only through `AGE_KEYFILE`.
@@ -103,6 +107,7 @@ On macOS with `XDG_CONFIG_HOME` unset, a clan using that backend finds the file 
 #### `SOPS_AGE_KEY_FILE`
 
 The first source of the age identity file.
+safix passes the file it chose to sops in this variable.
 `safix keygen` reads it only to decide whether to print the macOS line above.
 
 #### `SOPS_AGE_KEY`
@@ -119,6 +124,7 @@ safix passes it to the sops child that is offered the `file` kind; `age` does no
 #### `SAFIX_AGE_KEY_FILE`
 
 The second source of the age identity file, and the file `safix keygen` and `safix init` append a minted identity to.
+Unset, they append to the default file that [the rule above](#which-identity-decrypts) names.
 
 #### `SAFIX_AGE_SSH_KEY_PATHS`
 
@@ -177,6 +183,7 @@ Each variable below names the executable to run instead of the one `PATH` finds.
 | `SAFIX_GPGCONF` | `gpgconf`; unset, the `gpgconf` beside `SAFIX_GPG` |
 | `SAFIX_GIT` | `git` |
 | `SAFIX_NIX` | `nix` |
+| `SAFIX_NIX_INSTANTIATE` | `nix-instantiate`, which `safix migrate plan` evaluates a rules file or a hosts file with |
 | `SAFIX_CLAN` | `clan` |
 | `SAFIX_KEEPASSXC_CLI` | `keepassxc-cli` |
 | `SAFIX_SECRET_TOOL` | `secret-tool`, the session secret service's client |
@@ -342,7 +349,7 @@ Detection reads only; a caller can unset any of them, which is why `[reason] req
 
 #### `XDG_CONFIG_HOME`
 
-The root of the default age identity file (`sops/age/keys.txt`), the [user config](#user-config) (`safix/config.toml`), the [provider-roots list](#provider-roots) (`safix/provider-roots`) and, on Linux, secretspec's `providers.d` directory that `safix provider register` writes into.
+The root of the default age identity file (`sops/age/keys.txt`), the only place one is looked for where this is set, the [user config](#user-config) (`safix/config.toml`), the [provider-roots list](#provider-roots) (`safix/provider-roots`) and, on Linux, secretspec's `providers.d` directory that `safix provider register` writes into.
 Unset, or for the user config and the provider-roots list not absolute, it is `$HOME/.config`.
 
 #### `XDG_DATA_HOME`
@@ -416,6 +423,8 @@ safix does not read the variables in this section; it sets or removes them in th
 #### Identity material withheld from sops
 
 Every sops child is started without the identity material of the environment it inherits: safix removes `SOPS_AGE_KEY`, `SOPS_AGE_KEY_CMD`, `SOPS_AGE_KEY_FILE`, `SOPS_AGE_SSH_PRIVATE_KEY_FILE`, `SOPS_AGE_SSH_PRIVATE_KEY_CMD` and `GNUPGHOME`, sets `HOME` and `XDG_CONFIG_HOME` to `/var/empty`, `SOPS_AGE_KEY_FILE` to `/dev/null` and `GNUPGHOME` to `/var/empty/.gnupg`, and then sets the identities of the one kind that child is offered.
+An age plugin that sops runs inherits that environment, so one that keeps a file of its own under `HOME` does not find it there; whether any plugin does was not established.
+`age` keeps the `HOME` safix was started with, so a plugin it runs for a raw age file sees yours.
 `SOPS_AGE_KEY_FILE` or `SOPS_AGE_KEY` carries age identities, `SOPS_AGE_SSH_PRIVATE_KEY_FILE` one SSH key, and `GNUPGHOME` the keyring.
 Where a sops child must not use ambient identity material at all, such as when a migration verifies its output against the plan's own identities, safix also removes `SSH_AUTH_SOCK`, `GPG_AGENT_INFO`, `VAULT_TOKEN` and `VAULT_ADDR`, and does not pass on `SOPS_AGE_KEY` or `SOPS_AGE_KEY_CMD`.
 

@@ -821,7 +821,6 @@ struct Placement {
 struct Generator {
     kind: &'static str,
     options: Vec<(&'static str, Value)>,
-    runtime_inputs: Vec<&'static str>,
     tags: Vec<String>,
 }
 
@@ -864,19 +863,16 @@ fn rekey_generator(generator: &GeneratorView, name: &str) -> (Option<Generator>,
         Some("alnum") => Some(Generator {
             kind: "password",
             options: vec![("length", json!(48)), ("charset", json!("alphanumeric"))],
-            runtime_inputs: Vec::new(),
             tags: Vec::new(),
         }),
         Some("base64") => Some(Generator {
             kind: "base64",
             options: vec![("bytes", json!(32))],
-            runtime_inputs: Vec::new(),
             tags: Vec::new(),
         }),
         Some("hex") => Some(Generator {
             kind: "hex",
             options: vec![("bytes", json!(24))],
-            runtime_inputs: Vec::new(),
             tags: Vec::new(),
         }),
         Some("passphrase") => {
@@ -887,14 +883,12 @@ fn rekey_generator(generator: &GeneratorView, name: &str) -> (Option<Generator>,
             Some(Generator {
                 kind: "passphrase",
                 options: vec![("words", json!(6)), ("separator", json!(" "))],
-                runtime_inputs: Vec::new(),
                 tags: Vec::new(),
             })
         }
         Some("dhparams") => Some(Generator {
-            kind: "command",
-            options: vec![("command", json!("openssl dhparam 4096"))],
-            runtime_inputs: vec!["openssl"],
+            kind: "dhparams",
+            options: vec![("group", json!("generated")), ("bits", json!(4096))],
             tags: Vec::new(),
         }),
         Some("ssh-ed25519") => {
@@ -904,7 +898,6 @@ fn rekey_generator(generator: &GeneratorView, name: &str) -> (Option<Generator>,
             Some(Generator {
                 kind: "ssh_private_key",
                 options: vec![("algorithm", json!("ed25519"))],
-                runtime_inputs: Vec::new(),
                 tags: Vec::new(),
             })
         }
@@ -1847,14 +1840,6 @@ fn nix_entry(text: &mut String, item: &Item) {
         for (option, value) in &generator.options {
             let _ = writeln!(text, "        options.{option} = {};", nix_value(value));
         }
-        if !generator.runtime_inputs.is_empty() {
-            let listed: Vec<String> = generator
-                .runtime_inputs
-                .iter()
-                .map(|input| nix_quote(input))
-                .collect();
-            let _ = writeln!(text, "        runtimeInputs = [ {} ];", listed.join(" "));
-        }
         if let Some(tags) = generator_tags(&generator.tags, nix_quote, true) {
             let _ = writeln!(text, "        {tags}");
         }
@@ -2092,14 +2077,6 @@ fn toml_declarations(
                 .iter()
                 .map(|(option, value)| format!("{option} = {}", toml_value(value)))
                 .collect();
-            if !generator.runtime_inputs.is_empty() {
-                let listed: Vec<String> = generator
-                    .runtime_inputs
-                    .iter()
-                    .map(|input| toml_quote(input))
-                    .collect();
-                options.push(format!("runtime_inputs = [{}]", listed.join(", ")));
-            }
             options.extend(generator_tags(&generator.tags, toml_quote, false));
             fields.push(if options.is_empty() {
                 "generate = true".to_owned()
@@ -2487,5 +2464,26 @@ mod tests {
             "{:?}",
             refusal.as_ref().err()
         );
+    }
+
+    /// agenix-rekey's `dhparams` asks openssl for a fresh prime of 4096 bits,
+    /// and so does the type it maps to.
+    #[test]
+    fn dhparams_maps_to_the_type_that_generates_a_fresh_prime() {
+        let (mapped, notes) = rekey_generator(
+            &GeneratorView {
+                script: Some("dhparams".to_owned()),
+                dependencies: Vec::new(),
+                tags: Vec::new(),
+            },
+            "dh",
+        );
+        let mapped = mapped.unwrap();
+        assert_eq!(mapped.kind, "dhparams");
+        assert_eq!(
+            mapped.options,
+            [("group", json!("generated")), ("bits", json!(4096))]
+        );
+        assert_eq!(notes, Vec::<String>::new());
     }
 }

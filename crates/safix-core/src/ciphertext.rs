@@ -1,7 +1,7 @@
 //! Explicit ciphertext formats, recipients and isolated identity selection.
 
 use crate::Secret;
-use crate::offer::Attempt;
+use crate::offer::{Attempt, Offered};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::ffi::OsString;
@@ -112,39 +112,11 @@ impl Identities {
     /// [`crate::Error::IdentityOrderInvalid`] when `SAFIX_IDENTITY_ORDER` is
     /// not an order.
     pub fn from_environment() -> crate::Result<Self> {
-        let home = nonempty_environment("HOME").map(PathBuf::from);
-        let age_key_file = nonempty_environment("SOPS_AGE_KEY_FILE")
-            .or_else(|| nonempty_environment("SAFIX_AGE_KEY_FILE"))
-            .map(PathBuf::from)
-            .or_else(|| {
-                let root = nonempty_environment("XDG_CONFIG_HOME")
-                    .map(PathBuf::from)
-                    .or_else(|| home.as_ref().map(|home| home.join(".config")))?;
-                let key = root.join("sops/age/keys.txt");
-                key.is_file().then_some(key)
-            });
-
-        let directory = |path: PathBuf| {
-            fs::symlink_metadata(&path)
-                .ok()
-                .filter(|metadata| metadata.file_type().is_dir())
-                .map(|_| path)
-        };
-        let gnupg_home = nonempty_environment("GNUPGHOME")
-            .or_else(|| nonempty_environment("SAFIX_GNUPGHOME"))
-            .map(PathBuf::from)
-            .or_else(|| {
-                let data_home = nonempty_environment("XDG_DATA_HOME")
-                    .map(PathBuf::from)
-                    .or_else(|| home.as_ref().map(|home| home.join(".local/share")))?;
-                directory(data_home.join("safix/gnupg"))
-            })
-            .or_else(|| directory(home.as_ref()?.join(".gnupg")));
-
+        let surroundings = crate::offer::Surroundings::process();
         Ok(Self {
-            age_key_file,
+            age_key_file: surroundings.identity_file(),
             age_ssh_key_paths: crate::offer::ssh_keys_from_environment(),
-            gnupg_home,
+            gnupg_home: surroundings.keyring(),
             order: crate::offer::order_from_environment()?,
             inherit_environment: true,
         })
@@ -302,7 +274,12 @@ fn age_command(attempt: Option<&Attempt>) -> (Command, Option<&[u8]>) {
     (command, input)
 }
 
-/// The first attempt that succeeds, or the last refusal.
+/// The first attempt that succeeds, or the refusal that ends the search.
+///
+/// Only a child whose identities did not open the document leaves something for
+/// the next kind to try. One that opened it and then failed, over a document
+/// that is damaged or a tool that did not start, would fail the same way again,
+/// after asking a hardware key for nothing.
 fn first_success<T>(
     attempts: &[Attempt],
     path: &Path,
@@ -313,24 +290,30 @@ fn first_success<T>(
     for attempt in attempts {
         match run(attempt) {
             Ok(value) => return Ok(value),
-            Err(error) => refusal = Some(error),
+            Err(error) => {
+                let unopened = crate::offer::is_unopened(&error);
+                refusal = Some(error);
+                if !unopened {
+                    break;
+                }
+            }
         }
     }
-    Err(refusal.unwrap_or_else(|| document_error(operation, path, "no identity source configured")))
+    Err(refusal.unwrap_or_else(|| document_error(operation, path, "nothing was tried")))
 }
 
 /// Run a filter without retaining diagnostics that could contain decrypted data.
 /// The feeder and reader run concurrently to avoid pipe-capacity deadlocks.
 ///
-/// `offered` names every identity the operation offered, for the refusal sops
-/// ends with when none of them opens the document.
+/// `offered` is what the operation offered, for the refusal it ends with when
+/// none of it opens the document.
 fn filter(
     command: &mut Command,
     input: Option<&[u8]>,
     source: &Source,
     operation: &'static str,
     limit: Option<u64>,
-    offered: Option<&str>,
+    offered: Option<Offered<'_>>,
 ) -> crate::Result<PrivateBytes> {
     command
         .stdin(if input.is_some() {
@@ -422,7 +405,7 @@ fn failure_cause(
     command: &Command,
     status: Option<std::process::ExitStatus>,
     piped: bool,
-    offered: Option<&str>,
+    offered: Option<Offered<'_>>,
 ) -> String {
     let program = command.get_program();
     let name = Path::new(program)
@@ -434,39 +417,37 @@ fn failure_cause(
         |first| format!("{name} {}", first.to_string_lossy()),
     );
     let code = status.and_then(|status| status.code());
-    let ended = match (piped, code) {
+    let sops = program == executable("SAFIX_SOPS", "sops").as_os_str();
+    let age = program == executable("SAFIX_AGE", "age").as_os_str();
+    // Judged by the status alone: a child that ends for want of an identity can
+    // do so before it has read what it was being sent.
+    let unopened = offered.filter(|_| {
+        (sops && code == Some(SOPS_NO_IDENTITY_OPENS)) || (age && !sops && code == Some(1))
+    });
+    let ended = match (piped || unopened.is_some(), code) {
         (false, _) => "stopped exchanging data with safix".to_owned(),
         (true, Some(code)) => format!("exited with status {code}"),
         (true, None) => "ended without an exit status".to_owned(),
     };
     let mut cause = format!("{invocation} {ended}");
-    if piped
-        && code == Some(SOPS_NO_IDENTITY_OPENS)
-        && program == executable("SAFIX_SOPS", "sops").as_os_str()
-    {
-        match offered {
-            Some(offered) => {
-                let _ = write!(
-                    cause,
-                    ": no identity safix offered opens the document's data key; it offered {offered}"
-                );
-            }
-            None => cause.push_str(
-                ": no identity was found to open the document's data key; safix reads \
-                 SOPS_AGE_KEY_FILE, else SAFIX_AGE_KEY_FILE, else \
-                 $XDG_CONFIG_HOME/sops/age/keys.txt, else $HOME/.config/sops/age/keys.txt, \
-                 and the SSH keys and GnuPG keyring the environment reference names",
-            ),
-        }
+    if let Some(offered) = &unopened {
+        let what = if sops {
+            "the document's data key"
+        } else {
+            "the file"
+        };
+        let _ = write!(cause, ": {}", offered.sentence(what));
     }
-    if piped
+    if age
         && code == Some(1)
-        && program == executable("SAFIX_AGE", "age").as_os_str()
         && let Some(policy) = post_quantum_policy(command)
     {
         cause.push_str(&policy);
     }
     cause.push_str(" (its standard error is not shown, because it can quote a value)");
+    if let Some(offered) = &unopened {
+        cause.push_str(&offered.detail());
+    }
     cause
 }
 
@@ -624,18 +605,16 @@ fn decrypt(
     if !identities.inherit_environment {
         require_local_recipients(source)?;
     }
-    let attempts = crate::offer::attempts(identities, source.format != Format::Age)?;
-    let offered = crate::offer::describe(&attempts);
+    let sops = source.format != Format::Age;
+    let attempts = crate::offer::attempts(identities, sops)?;
+    let offered = Some(Offered {
+        identities,
+        attempts: &attempts,
+        sops,
+    });
     first_success(&attempts, &source.path, "decrypt", |attempt| {
         let (mut command, input) = decrypt_command(source, identities, json, attempt);
-        filter(
-            &mut command,
-            input,
-            source,
-            "decrypt",
-            limit,
-            offered.as_deref(),
-        )
+        filter(&mut command, input, source, "decrypt", limit, offered)
     })
 }
 
@@ -1287,7 +1266,7 @@ fn set_encoded(
         require_local_recipients(destination)?;
     }
     let attempts = crate::offer::attempts(identities, true)?;
-    let offered = crate::offer::describe(&attempts);
+    let offered = Some(Offered::to_sops(identities, &attempts));
     first_success(&attempts, &destination.path, "update", |attempt| {
         let mut command = sops_command(identities, Some(attempt));
         command
@@ -1306,7 +1285,7 @@ fn set_encoded(
             destination,
             "update",
             None,
-            offered.as_deref(),
+            offered,
         )
         .map(drop)
     })
@@ -1325,7 +1304,7 @@ pub(crate) fn replace_data_key(destination: &Source, identities: &Identities) ->
         require_local_recipients(destination)?;
     }
     let attempts = crate::offer::attempts(identities, true)?;
-    let offered = crate::offer::describe(&attempts);
+    let offered = Some(Offered::to_sops(identities, &attempts));
     let rotated = first_success(
         &attempts,
         &destination.path,
@@ -1344,7 +1323,7 @@ pub(crate) fn replace_data_key(destination: &Source, identities: &Identities) ->
                 destination,
                 "replace data key",
                 None,
-                offered.as_deref(),
+                offered,
             )
         },
     )?;

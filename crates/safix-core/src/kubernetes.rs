@@ -1,7 +1,7 @@
 //! One key of a Kubernetes Secret, through `kubectl`.
 //!
 //! Four invocations and no others, each naming the declared context, and all
-//! but the first the mapping's namespace. Measured with kubectl 1.37.4 against
+//! but the first the mapping's namespace. Held with kubectl 1.37.2 against
 //! an API double by `crates/safix/tests/kubernetes_cli.rs`:
 //!
 //! - `kubectl get --raw=/version`, once, so a context that is not there or a

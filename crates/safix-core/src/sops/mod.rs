@@ -119,16 +119,18 @@ impl Sops {
     /// One subprocess per distinct document rather than one per entry, with
     /// the `/`-nested key lookup done afterwards. Where `identities` offers a
     /// single attempt, sops runs once with the operator's standard error, and a
-    /// sops that refuses comes back in [`Decrypted::status`]. Where it offers
-    /// several, each is tried in order as [`crate::ciphertext`] tries them, and
-    /// a refusal is an error.
+    /// sops that refuses comes back in [`Decrypted::status`], except that one no
+    /// identity of the attempt's opens is an error naming where safix looked.
+    /// Where it offers several, each is tried in order as [`crate::ciphertext`]
+    /// tries them, and a refusal is an error.
     ///
     /// # Errors
     ///
     /// [`Error::SopsUnavailable`] when the binary cannot be run,
     /// [`Error::SecretRead`] when its output cannot be read, what reading the
-    /// identities refuses with, and, for several attempts, the refusal of the
-    /// last.
+    /// identities refuses with, [`Error::DocumentOperation`] when no identity
+    /// opens the document, and, for several attempts, the refusal that ended
+    /// them.
     pub fn decrypt_document_json(
         &self,
         file: &Path,
@@ -163,12 +165,25 @@ impl Sops {
             Secret::read_from(&mut stdout)?
         };
 
-        let status = child.wait().map_err(|cause| self.unavailable(cause))?;
+        let status = child
+            .wait()
+            .map_err(|cause| self.unavailable(cause))?
+            .code()
+            .unwrap_or(1);
+        if status == crate::ciphertext::SOPS_NO_IDENTITY_OPENS {
+            let offered = crate::offer::Offered::to_sops(identities, &attempts);
+            return Err(Error::DocumentOperation {
+                operation: "decrypt",
+                path: file.display().to_string(),
+                cause: format!(
+                    "sops decrypt exited with status {status}: {}{}",
+                    offered.sentence("the document's data key"),
+                    offered.detail()
+                ),
+            });
+        }
 
-        Ok(Decrypted {
-            value,
-            status: status.code().unwrap_or(1),
-        })
+        Ok(Decrypted { value, status })
     }
 
     /// Create a document at `destination` holding one empty key, encrypted as

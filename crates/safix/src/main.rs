@@ -1299,12 +1299,12 @@ fn parse_dispatch(
     })
 }
 
-/// The bridge report, over the named target or both, narrowed by mapping
+/// The bridge report, over the named target or all of them, narrowed by mapping
 /// names and, for the clan target, `--direction`.
 ///
 /// A verb rather than rows in `check`, and the exit codes are `check`'s: zero
 /// when every compared mapping's two sides agree, one when any of them does
-/// not. `lingering` entries never move the exit status, on either target.
+/// not. `lingering` entries never move the exit status, on any target.
 fn audit_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     const FORM: &str = grammar::AUDIT.form;
     let dispatch = parse_dispatch("audit", FORM, arguments)?;
@@ -1519,7 +1519,11 @@ fn keygen_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
 
 fn migrate_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     const FORM: &str = grammar::MIGRATE.form;
+    // `plan` was a plan file's name before it was a subcommand.
+    const PLAN_FORM: &str = "migrate plan --from <agenix|agenix-rekey|sops-nix> \
+        --out <directory>, or, to execute a plan file named plan, safix migrate ./plan";
     let status = match arguments {
+        [word] if word == "plan" => return Err(Refusal::Usage { form: PLAN_FORM }),
         [word, rest @ ..] if word == "plan" => migrate_plan(rest)?,
         [plan] if plan != grammar::ABANDON.spelling => {
             safix_core::migrate::run(std::path::Path::new(plan), &Terminal, &|| {

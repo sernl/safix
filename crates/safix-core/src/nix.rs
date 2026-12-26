@@ -29,6 +29,7 @@ use crate::sandbox::{self, Confinement};
 /// in order to rebuild a string the runtime was handed, and would put the
 /// layout back in two languages.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Attribute {
     /// `user -> name -> placement`.
     Placements,

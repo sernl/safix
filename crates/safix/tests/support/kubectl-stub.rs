@@ -1,7 +1,7 @@
 //! A `kubectl` holding Secrets in a scratch directory.
 //!
-//! Its answers were measured with kubectl 1.37.4 on 2026-12-25, against an HTTP
-//! double of the API server: an absent Secret with `--ignore-not-found` prints
+//! Its answers are those of kubectl 1.37.2, the version this flake pins, against
+//! an HTTP double of the API server: an absent Secret with `--ignore-not-found` prints
 //! nothing and exits 0; a context that is not there exits 1 saying `error:
 //! context "x" does not exist`; a server that is not there exits 1 saying `The
 //! connection to the server … was refused`; `create` and `patch` with

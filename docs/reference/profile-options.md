@@ -350,10 +350,17 @@ Its recipient is read back before the file is installed, and an `age-keygen` tha
 
 #### `safix.identity.generateKeyKind`
 
-*Type:* `"hybrid"` or `"classic"`. *Default:* `"hybrid"`. **Home only.**
+*Type:* `"hybrid"` or `"classic"`. *Default:* `"hybrid"`.
 
-The kind of identity `safix.identity.generateKey` mints: `hybrid`, X25519 combined with ML-KEM-768, whose recipient begins `age1pq1`, or `classic`, X25519 alone.
-A raw age file cannot be encrypted to both kinds, so a person who shares one with a machine or holds a hardware recovery key needs `classic`; see `safix::raw_age_recipients_mixed` in [Refusal codes](refusals.md).
+The kind of identity [`safix.identity.generateKey`](#safixidentitygeneratekey) mints, at user and at system scope: `hybrid`, X25519 combined with ML-KEM-768, whose recipient begins `age1pq1`, or `classic`, X25519 alone, whose recipient begins `age1`.
+It applies only when a key file is minted; an existing one is kept whatever its kind.
+
+A host that mints its own key is declared with the recipient that key has, so this option decides the kind of `flake.safix.machines.<name>.recipient`.
+A host declared by its SSH host key has a classic recipient whatever this says, because `ssh-to-age` derives an X25519 one.
+
+A SOPS file may name both kinds.
+A raw age file (`format = "age"`) cannot, and safix refuses to write one whose audience mixes them, with `safix::raw_age_recipients_mixed`; see [Refusal codes](refusals.md).
+So every subject of a raw age file needs one kind: set `classic` on a host or a profile that shares such a file with a machine declared by its SSH host key, with an SSH recipient, or with a holder of a hardware recovery key.
 
 #### `safix.identity.order`
 

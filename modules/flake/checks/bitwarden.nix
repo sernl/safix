@@ -61,56 +61,15 @@
 # `rootFolderTypechecks` false, which is how "null means the vault's root" is
 # evaluated against the option tree rather than asserted in prose.
 #
-# ── the recorded absence ──
-# No check in this repository runs a real `bw`, and this paragraph is where that
-# is written down rather than left to be noticed. `bw` cannot authenticate
-# without a network — `login` registers a device against an account, and every
-# path to a session goes through it — and a `nix build` has no network. So the
-# stand-in `crates/safix/tests/support/bw-stub.rs` is the only client any check
-# of this repository drives, and what it cannot establish is stated in its own
-# header: that the argument vector means to the real client what safix thinks it
-# means.
-#
-# The doctrine for writing this down rather than leaving it silent is
-# ./integration.nix's own comment on `runOneWith`'s `extra`: leaving a needed
-# input out entirely "would make that check state an absence and pass — which is
-# how a claim stops being made without anybody deciding to stop making it". An
-# absence that is recorded is a decision; an absence that is silent is a claim
-# nobody is making any more.
-#
-# The deferred alternative is a NixOS VM check against `services.vaultwarden`,
-# beside ./installer-vm.nix, with a `bitwarden-cli` client node. The machinery
-# exists and nixpkgs ships `nixos/tests/vaultwarden.nix` in that shape, which is
-# why this is recorded as deferred rather than as impossible. It is not minted
-# here because that upstream test's own `bw login`/`sync`/`list` assertions are
-# commented out, so adopting its shape would produce a check whose green means
-# nothing was measured — the exact failure ./integration.nix names.
-#
-# What would unblock it, and what was measured toward it on 2026-09-16 against
-# `bitwarden-cli` 2026.8.0. This flake's pin is now 2026.10.1, and the
-# measurements below were not repeated against it:
-#
-#   - Measured, out of the shipped bundle at
-#     `lib/node_modules/@bitwarden/clients/build/bw.js`: the client does carry
-#     `login --apikey`, and it reads the pair `BW_CLIENTID`/`BW_CLIENTSECRET`
-#     from its environment. So the credential channel a VM node would need
-#     exists in the pinned client, and an API-key login is not a capability that
-#     would have to be added.
-#   - Measured, the same way: the bundle carries no `rejectUnauthorized` and no
-#     TLS-trust override of its own, so a snakeoil certificate would have to be
-#     trusted through node's own environment rather than through a client flag.
-#     That is one more thing a VM node has to get right, and it is not settled
-#     here.
-#   - **Not measured**: that `bw login --apikey` followed by `bw unlock`
-#     completes against a local `services.vaultwarden` with snakeoil
-#     certificates. That is the measurement 9.4 names, and it needs a booted VM
-#     node rather than a bundle read — a device registration against a running
-#     server. It was not performed in this change, and this paragraph says so
-#     rather than implying the two reads above stand in for it.
-#
-# Per 9.4, no VM check is minted here whatever that measurement would say: the
-# scope of this change is the target, and a VM check is its own change with its
-# own runtime budget.
+# ── where the real client is driven ──
+# Not here. This file is evaluation alone, and the runtime checks beside it
+# drive the stand-in `crates/safix/tests/support/bw-stub.rs`, because `bw`
+# reaches a session only through a server and a `nix build` has no network. What
+# a stand-in cannot establish, that the argument vector means to the real client
+# what safix thinks it means, is what ./bitwarden-vaultwarden.nix asks: its
+# `safix-bitwarden-vaultwarden` runs the pinned `bitwarden-cli` against a
+# Vaultwarden server on virtual machines of its own. The claims it makes are in
+# its header, and passing this file says nothing about them.
 {
   perSystem =
     {

@@ -344,7 +344,8 @@ flake.safix.users.bob.private.known-hosts-line.generator = {
 
 Naming another person's secret as `<owner>/<name>` is refused at evaluation, with the `sharedWith` line that would put it in your audience.
 
-bob never runs alice's generator: `safix generate bob` runs bob's generators alone, and `safix generate bob db-password` is refused with `safix::no_generator`.
+bob never runs alice's generator: `safix generate bob` runs bob's generators alone, and `safix generate bob db-password` is refused with `safix::no_generator`, naming `safix generate alice db-password`.
+`safix set bob db-password` is a write of the one value both hold, as it is from alice: it is dated in the same record, `safix check` reports what was derived from the value it replaced, and alice's next `--regenerate` replaces it.
 When alice regenerates `db-password`, her run ends by naming `safix generate --regenerate bob db-password-hash` and does not run it, because that write is bob's and is verified with bob's identity.
 Until bob runs it, `safix check` reports bob's hash as derived from a value written since.
 
@@ -475,7 +476,7 @@ None of these files holds a secret, and a ciphertext document is never among the
 
 ## What can go wrong
 
-- `safix::no_generator` — the name you asked to regenerate has no generator declared on it.
+- `safix::no_generator` — the name you asked to regenerate has no generator declared on it, or its owner's generator mints it, and the message names the owner's command.
 - `safix::unknown_tag` — `--tag` named a tag none of the person's generators carries; the message lists the tags that are carried.
 - `safix::intermediary_not_delivered` — `run` or `env` named an intermediary entry, which only generators and composed values read.
 - `safix::prune_declined` — `safix prune`'s removal was declined, and nothing was removed.

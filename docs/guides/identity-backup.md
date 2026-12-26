@@ -79,15 +79,18 @@ An offline master key or a hardware token the person holds is the mitigation tha
 
 ## Where the private material lives
 
-The managed age file is the one the encryption tool reads by default, and `SAFIX_AGE_KEY_FILE` overrides it.
+The managed age file is `SAFIX_AGE_KEY_FILE`, or `sops/age/keys.txt` under `$XDG_CONFIG_HOME` or `~/.config`.
+On macOS it is `~/Library/Application Support/sops/age/keys.txt` instead where `XDG_CONFIG_HOME` is unset and only that file exists.
 The managed keyring is `SAFIX_GNUPGHOME`, or a path under the user's data directory.
 Both are listed in [Environment](../reference/environment.md).
 
 Private files use mode `0600` and private directories `0700`.
 Private custody paths have to lie outside repositories and outside the Nix store, with no symlinked ancestor.
 
-Ordinary reads honour the native `SOPS_AGE_KEY_FILE` and `GNUPGHOME` before the managed defaults, along with the encryption tool's own identity settings.
-`SAFIX_AGE_SSH_KEY_PATHS` supplies further SSH identities.
+An ordinary read offers one age identity file, the SSH private keys and one GnuPG keyring that safix finds, one kind at a time, and sops finds none by itself.
+`SOPS_AGE_KEY_FILE` and `GNUPGHOME` come before the managed file and keyring.
+`SAFIX_AGE_SSH_KEY_PATHS` names the SSH keys in place of `~/.ssh/id_ed25519` and `~/.ssh/id_rsa`, and set to the empty string it offers none.
+[Which identity decrypts](../reference/environment.md#which-identity-decrypts) states the whole rule, and a read that no identity opens prints where each kind was looked for.
 
 Migration, installation and recovery verification use their explicitly configured identities instead.
 An ambient key cannot rescue an incorrect target credential.
@@ -96,7 +99,8 @@ Output from these verbs contains public recipients and custody instructions, nev
 
 ## Moving to a hybrid identity
 
-An identity minted before 0.7.0 is classic X25519 and keeps working; nothing replaces it for you.
+A classic X25519 identity, which `safix keygen` minted by default before 0.7.0, keeps working; nothing replaces it for you.
+`safix keygen --show` prints the recipient you hold, and a hybrid one begins `age1pq1`.
 To move to a hybrid one:
 
 1. Mint it beside the old one:

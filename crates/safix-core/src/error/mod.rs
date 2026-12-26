@@ -100,7 +100,7 @@ pub enum Error {
     /// the nix side reaches here rather than being dropped. It has no
     /// counterpart in the shell runtime, which reads the same JSON through `jq`
     /// expressions that select the fields they know and ignore the rest.
-    #[error("{attribute} evaluated to a shape this runtime does not read: {cause}")]
+    #[error("{}", prose::nix_schema_mismatch(attribute, cause))]
     NixSchemaMismatch {
         /// The attribute as a consumer declares it.
         attribute: &'static str,
@@ -369,7 +369,7 @@ pub enum Error {
     /// The runtime sibling of a refusal evaluation cannot make. An entry
     /// declares where a value lives rather than that one is there, and the two
     /// are indistinguishable until something reads the file.
-    #[error("{}", prose::source_has_no_value(mapping, user, name, file, *generated))]
+    #[error("{}", prose::source_has_no_value(mapping, user, name, file, minted_by.as_deref()))]
     SourceHasNoValue {
         /// The mapping being exported.
         mapping: String,
@@ -379,8 +379,9 @@ pub enum Error {
         name: String,
         /// The file that would have held the value.
         file: String,
-        /// Whether a generator mints it, which decides which remedy leads.
-        generated: bool,
+        /// The person whose generator mints the entry, when one does: `user`, or
+        /// the owner who granted it to them.
+        minted_by: Option<Box<str>>,
     },
 
     /// An export's source could not be decrypted by whoever is running.
@@ -638,12 +639,15 @@ pub enum Error {
     },
 
     /// The name resolves to an entry nothing mints.
-    #[error("{}", no_generator(.user, .name))]
+    #[error("{}", no_generator(.user, .name, .minted_by.as_deref()))]
     NoGenerator {
         /// The user whose custody it is in.
         user: String,
         /// The name that was asked for.
         name: String,
+        /// The person whose generator mints it, where they granted it to
+        /// `user` and `user` has none for it.
+        minted_by: Option<String>,
     },
 
     /// `generate --tag` named a tag none of the person's generators carries.
@@ -1463,7 +1467,7 @@ pub enum Error {
     },
 
     /// A mirror mapping whose safix side holds nothing to mirror.
-    #[error("{}", prose::sync_source_empty(mapping, user, name, file, *.generated))]
+    #[error("{}", prose::sync_source_empty(mapping, user, name, file, .minted_by.as_deref()))]
     SyncSourceEmpty {
         /// The mapping being converged.
         mapping: String,
@@ -1473,8 +1477,9 @@ pub enum Error {
         name: String,
         /// The file that does not carry the key.
         file: String,
-        /// Whether a generator would mint it, which decides the remedy.
-        generated: bool,
+        /// The person whose generator mints the entry, when one does: `user`, or
+        /// the owner who granted it to them.
+        minted_by: Option<Box<str>>,
     },
 
     /// A mirror mapping whose database side holds no entry to read.

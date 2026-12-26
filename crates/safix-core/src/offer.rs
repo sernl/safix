@@ -35,6 +35,13 @@ pub const ORDER_VARIABLE: &str = "SAFIX_IDENTITY_ORDER";
 /// The environment variable naming the SSH private keys offered.
 pub const SSH_KEY_PATHS_VARIABLE: &str = "SAFIX_AGE_SSH_KEY_PATHS";
 
+/// How a refusal begins when identities were offered and none opened the
+/// document. [`opened_nothing`] recognises it.
+const NONE_OPENS: &str = "no identity safix offered opens";
+
+/// How a refusal begins when there was no identity to offer.
+const NONE_FOUND: &str = "no identity was found to open";
+
 /// The directory a sops child is given as `HOME` and `XDG_CONFIG_HOME`, so it
 /// finds no identity by itself.
 const EMPTY_HOME: &str = "/var/empty";
@@ -42,6 +49,7 @@ const EMPTY_HOME: &str = "/var/empty";
 /// One kind of identity a person can hold.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[non_exhaustive]
 pub enum IdentityKind {
     /// X25519 and hybrid post-quantum age identities, the `AGE-SECRET-KEY-`
     /// lines of the identity file and of `SOPS_AGE_KEY`.
@@ -142,22 +150,359 @@ pub fn default_ssh_keys(home: Option<&Path>) -> Vec<PathBuf> {
 /// names; else [`default_ssh_keys`].
 #[must_use]
 pub fn ssh_keys_from_environment() -> Vec<PathBuf> {
-    if let Some(paths) = std::env::var_os(SSH_KEY_PATHS_VARIABLE) {
-        return std::env::split_paths(&paths)
-            .filter(|path| !path.as_os_str().is_empty())
-            .collect();
+    Surroundings::process().ssh_keys()
+}
+
+fn process_variable(name: &str) -> Option<OsString> {
+    std::env::var_os(name)
+}
+
+/// The environment and the platform the discovery rule reads, as values, so
+/// the macOS answer is testable off macOS and no test sets a process variable.
+pub(crate) struct Surroundings<'a> {
+    variable: &'a dyn Fn(&str) -> Option<OsString>,
+    macos: bool,
+}
+
+impl Surroundings<'static> {
+    /// This process's.
+    pub(crate) fn process() -> Self {
+        Self {
+            variable: &process_variable,
+            macos: cfg!(target_os = "macos"),
+        }
     }
-    if let Some(path) =
-        std::env::var_os("SOPS_AGE_SSH_PRIVATE_KEY_FILE").filter(|value| !value.is_empty())
-    {
-        return vec![PathBuf::from(path)];
+}
+
+impl Surroundings<'_> {
+    fn nonempty(&self, name: &str) -> Option<OsString> {
+        (self.variable)(name).filter(|value| !value.is_empty())
     }
-    default_ssh_keys(
-        std::env::var_os("HOME")
-            .filter(|value| !value.is_empty())
+
+    fn home(&self) -> Option<PathBuf> {
+        self.nonempty("HOME").map(PathBuf::from)
+    }
+
+    /// Where the age identity file is looked for when no variable names one,
+    /// in order: under `XDG_CONFIG_HOME` alone where it is set, and otherwise
+    /// under `~/.config`, then on macOS under `~/Library/Application Support`,
+    /// which is where standalone sops keeps it there.
+    fn default_identity_files(&self) -> Vec<PathBuf> {
+        let mut roots = Vec::new();
+        if let Some(root) = self.nonempty("XDG_CONFIG_HOME") {
+            roots.push(PathBuf::from(root));
+        } else if let Some(home) = self.home() {
+            roots.push(home.join(".config"));
+            if self.macos {
+                roots.push(home.join("Library/Application Support"));
+            }
+        }
+        for root in &mut roots {
+            root.push("sops/age/keys.txt");
+        }
+        roots
+    }
+
+    /// Every age identity file there is, in the order they are looked for,
+    /// each with the variable that names it. The first is the one offered.
+    fn identity_files(&self) -> Vec<(Option<&'static str>, PathBuf)> {
+        ["SOPS_AGE_KEY_FILE", "SAFIX_AGE_KEY_FILE"]
+            .into_iter()
+            .filter_map(|name| Some((Some(name), PathBuf::from(self.nonempty(name)?))))
+            .chain(
+                self.default_identity_files()
+                    .into_iter()
+                    .filter(|path| path.is_file())
+                    .map(|path| (None, path)),
+            )
+            .collect()
+    }
+
+    /// The age identity file a run offers.
+    pub(crate) fn identity_file(&self) -> Option<PathBuf> {
+        self.identity_files()
+            .into_iter()
+            .next()
+            .map(|(_, path)| path)
+    }
+
+    /// The default identity file an identity is appended to: the one a run
+    /// reads where there is one, so a new file never hides the identities of
+    /// an older one, and otherwise the first place looked in.
+    pub(crate) fn default_identity_file(&self) -> PathBuf {
+        let places = self.default_identity_files();
+        places
+            .iter()
+            .find(|path| path.is_file())
+            .or_else(|| places.first())
+            .cloned()
+            .unwrap_or_else(|| PathBuf::from(".config/sops/age/keys.txt"))
+    }
+
+    fn ssh_keys(&self) -> Vec<PathBuf> {
+        if let Some(paths) = (self.variable)(SSH_KEY_PATHS_VARIABLE) {
+            return std::env::split_paths(&paths)
+                .filter(|path| !path.as_os_str().is_empty())
+                .collect();
+        }
+        if let Some(path) = self.nonempty("SOPS_AGE_SSH_PRIVATE_KEY_FILE") {
+            return vec![PathBuf::from(path)];
+        }
+        default_ssh_keys(self.home().as_deref())
+    }
+
+    /// The keyrings looked for when no variable names one, in order.
+    fn default_keyrings(&self) -> Vec<PathBuf> {
+        let home = self.home();
+        self.nonempty("XDG_DATA_HOME")
             .map(PathBuf::from)
-            .as_deref(),
-    )
+            .or_else(|| home.as_ref().map(|home| home.join(".local/share")))
+            .map(|data| data.join("safix/gnupg"))
+            .into_iter()
+            .chain(home.map(|home| home.join(".gnupg")))
+            .collect()
+    }
+
+    /// The `GnuPG` keyring a run offers. A default one counts only where it is
+    /// a directory and not a link to one.
+    pub(crate) fn keyring(&self) -> Option<PathBuf> {
+        self.nonempty("GNUPGHOME")
+            .or_else(|| self.nonempty("SAFIX_GNUPGHOME"))
+            .map(PathBuf::from)
+            .or_else(|| {
+                self.default_keyrings().into_iter().find(|path| {
+                    std::fs::symlink_metadata(path)
+                        .is_ok_and(|metadata| metadata.file_type().is_dir())
+                })
+            })
+    }
+
+    /// Where each kind was looked for and what was found there, one line each,
+    /// then what to set.
+    fn searched(&self, order: &[IdentityKind], attempts: &[Attempt], sops: bool) -> String {
+        let mut text = format!(
+            "\n\nsafix looked for an identity in the order {}, which {}:\n",
+            order
+                .iter()
+                .map(|kind| kind.name())
+                .collect::<Vec<_>>()
+                .join(","),
+            if self.nonempty(ORDER_VARIABLE).is_some() {
+                "SAFIX_IDENTITY_ORDER names"
+            } else {
+                "is the default"
+            }
+        );
+        for kind in order {
+            let found = match kind {
+                IdentityKind::File => self.searched_file(),
+                IdentityKind::Plugin => {
+                    let held = attempts
+                        .iter()
+                        .any(|attempt| attempt.kind == Some(IdentityKind::Plugin));
+                    let found = if held {
+                        "the ones offered above"
+                    } else {
+                        "none in the identity file or SOPS_AGE_KEY"
+                    };
+                    found.to_owned()
+                }
+                IdentityKind::Ssh => self.searched_ssh(),
+                IdentityKind::Pgp if !sops => {
+                    String::from("not offered, because age opens nothing with a GnuPG key")
+                }
+                IdentityKind::Pgp => self.searched_keyring(),
+            };
+            let _ = write!(text, "\n  {}: {found}", kind.name());
+        }
+        let left_out: Vec<&str> = IdentityKind::DEFAULT_ORDER
+            .into_iter()
+            .filter(|kind| !order.contains(kind))
+            .map(IdentityKind::name)
+            .collect();
+        if !left_out.is_empty() {
+            let _ = write!(
+                text,
+                "\n  not offered, because {ORDER_VARIABLE} leaves it out: {}",
+                left_out.join(", ")
+            );
+        }
+        text.push_str(
+            "\n\nName an identity file in SOPS_AGE_KEY_FILE or SAFIX_AGE_KEY_FILE, SSH private \
+             keys in SAFIX_AGE_SSH_KEY_PATHS with ':' between them, or a GnuPG keyring in \
+             GNUPGHOME or SAFIX_GNUPGHOME. Where you hold no identity that opens it, someone \
+             who does has to add your recipient to its audience and run safix fix.",
+        );
+        text
+    }
+
+    fn searched_file(&self) -> String {
+        let files = self.identity_files();
+        let mut found = if let Some((named_by, path)) = files.first() {
+            let mut found = path.display().to_string();
+            if let Some(name) = named_by {
+                let _ = write!(found, ", which {name} names");
+                if !path.exists() {
+                    found.push_str(" and which does not exist");
+                }
+            }
+            found
+        } else {
+            let places: Vec<String> = self
+                .default_identity_files()
+                .iter()
+                .map(|path| path.display().to_string())
+                .collect();
+            let mut found =
+                String::from("none; SOPS_AGE_KEY_FILE and SAFIX_AGE_KEY_FILE are unset");
+            if !places.is_empty() {
+                let _ = write!(found, ", and there is no {}", places.join(" and no "));
+            }
+            found
+        };
+        for (_, path) in files.iter().skip(1) {
+            if files.first().is_some_and(|(_, first)| first != path) {
+                let _ = write!(
+                    found,
+                    "; not {}, because only the first identity file found is offered",
+                    path.display()
+                );
+            }
+        }
+        if self.nonempty("SOPS_AGE_KEY").is_some() {
+            found.push_str("; and the text of SOPS_AGE_KEY");
+        }
+        found
+    }
+
+    fn searched_ssh(&self) -> String {
+        let keys = self.ssh_keys();
+        let named_by = if (self.variable)(SSH_KEY_PATHS_VARIABLE).is_some() {
+            Some(SSH_KEY_PATHS_VARIABLE)
+        } else if self.nonempty("SOPS_AGE_SSH_PRIVATE_KEY_FILE").is_some() {
+            Some("SOPS_AGE_SSH_PRIVATE_KEY_FILE")
+        } else {
+            None
+        };
+        let mut found = if keys.is_empty() {
+            match named_by {
+                Some(name) => format!("none, because {name} is set and empty"),
+                None => String::from(
+                    "none; SAFIX_AGE_SSH_KEY_PATHS and SOPS_AGE_SSH_PRIVATE_KEY_FILE are unset, \
+                     and there is no ~/.ssh/id_ed25519 and no ~/.ssh/id_rsa",
+                ),
+            }
+        } else {
+            let shown: Vec<String> = keys
+                .iter()
+                .map(|path| {
+                    let missing = if path.exists() {
+                        ""
+                    } else {
+                        " (which does not exist)"
+                    };
+                    format!("{}{missing}", path.display())
+                })
+                .collect();
+            let mut found = shown.join(", ");
+            if let Some(name) = named_by {
+                let _ = write!(found, ", which {name} names");
+            }
+            found
+        };
+        if let Some(name) = named_by {
+            for path in default_ssh_keys(self.home().as_deref()) {
+                if !keys.contains(&path) {
+                    let _ = write!(
+                        found,
+                        "; not {}, because {name} replaces the default keys",
+                        path.display()
+                    );
+                }
+            }
+        }
+        if self.nonempty("SOPS_AGE_SSH_PRIVATE_KEY_CMD").is_some() {
+            found.push_str(
+                "; SOPS_AGE_SSH_PRIVATE_KEY_CMD is set and safix does not run it, so name the \
+                 key's file in SAFIX_AGE_SSH_KEY_PATHS",
+            );
+        }
+        found
+    }
+
+    fn searched_keyring(&self) -> String {
+        for name in ["GNUPGHOME", "SAFIX_GNUPGHOME"] {
+            if let Some(path) = self.nonempty(name) {
+                return format!("{}, which {name} names", PathBuf::from(path).display());
+            }
+        }
+        if let Some(path) = self.keyring() {
+            return path.display().to_string();
+        }
+        let places: Vec<String> = self
+            .default_keyrings()
+            .iter()
+            .map(|path| path.display().to_string())
+            .collect();
+        let mut found = String::from("none; GNUPGHOME and SAFIX_GNUPGHOME are unset");
+        if !places.is_empty() {
+            let _ = write!(found, ", and there is no {}", places.join(" and no "));
+        }
+        found
+    }
+}
+
+/// What one operation offered, kept so that its refusal can say so. Nothing is
+/// looked up until a refusal asks.
+#[derive(Clone, Copy)]
+pub(crate) struct Offered<'a> {
+    pub(crate) identities: &'a Identities,
+    pub(crate) attempts: &'a [Attempt],
+    /// Whether the children are sops rather than age.
+    pub(crate) sops: bool,
+}
+
+impl<'a> Offered<'a> {
+    /// What a run of sops children offered.
+    pub(crate) const fn to_sops(identities: &'a Identities, attempts: &'a [Attempt]) -> Self {
+        Self {
+            identities,
+            attempts,
+            sops: true,
+        }
+    }
+
+    /// That none of the identities opened `what`, and what they were.
+    pub(crate) fn sentence(&self, what: &str) -> String {
+        match describe(self.attempts) {
+            Some(offered) => format!("{NONE_OPENS} {what}; it offered {offered}"),
+            None => format!("{NONE_FOUND} {what}"),
+        }
+    }
+
+    /// Where the identities came from and what to set, for the end of the
+    /// refusal [`Self::sentence`] begins.
+    pub(crate) fn detail(&self) -> String {
+        if self.identities.inherit_environment {
+            Surroundings::process().searched(&self.identities.order, self.attempts, self.sops)
+        } else {
+            String::from(
+                "\n\nOnly the identities this run was given are offered; none is taken from \
+                 the environment.",
+            )
+        }
+    }
+}
+
+/// Whether a refusal's cause says no identity opened the document, rather than
+/// that something else went wrong with it.
+pub(crate) fn opened_nothing(cause: &str) -> bool {
+    cause.contains(NONE_OPENS) || cause.contains(NONE_FOUND)
+}
+
+/// Whether `error` is the refusal of a document no identity opened.
+pub(crate) fn is_unopened(error: &crate::Error) -> bool {
+    matches!(error, crate::Error::DocumentOperation { cause, .. } if opened_nothing(cause))
 }
 
 /// Age identity text classified by kind, from the identity file and from
@@ -169,6 +514,11 @@ struct AgeLines {
 }
 
 impl AgeLines {
+    /// The lines of plugin identities, or of the others.
+    fn of(&self, plugin: bool) -> &[u8] {
+        if plugin { &self.plugin } else { &self.file }
+    }
+
     fn add(&mut self, words: &[u8]) {
         for word in words
             .split(u8::is_ascii_whitespace)
@@ -202,6 +552,8 @@ struct AgeOffer {
     /// Identities handed over as text: to sops in `SOPS_AGE_KEY`, to age on
     /// its standard input.
     text: Zeroizing<Vec<u8>>,
+    /// Where they came from, as a refusal names it.
+    places: Vec<String>,
 }
 
 /// One child's worth of identities.
@@ -357,6 +709,18 @@ fn read_identity_file(path: &Path, needed: bool) -> Result<Option<IdentityFile>>
     }))
 }
 
+/// The identities `SOPS_AGE_KEY` holds, where the run takes any from the
+/// environment.
+fn ambient_lines(identities: &Identities) -> AgeLines {
+    let mut ambient = AgeLines::default();
+    if identities.inherit_environment
+        && let Some(text) = nonempty("SOPS_AGE_KEY")
+    {
+        ambient.add(text.to_string_lossy().as_bytes());
+    }
+    ambient
+}
+
 /// The attempts a decryption makes, in order, one per kind present and one per
 /// SSH key.
 ///
@@ -375,12 +739,7 @@ pub(crate) fn attempts(identities: &Identities, sops: bool) -> Result<Vec<Attemp
         Some(path) => read_identity_file(path, wants_age)?,
         None => None,
     };
-    let mut ambient = AgeLines::default();
-    if identities.inherit_environment
-        && let Some(text) = nonempty("SOPS_AGE_KEY")
-    {
-        ambient.add(text.to_string_lossy().as_bytes());
-    }
+    let ambient = ambient_lines(identities);
     let key_command =
         sops && identities.inherit_environment && nonempty("SOPS_AGE_KEY_CMD").is_some();
 
@@ -388,41 +747,46 @@ pub(crate) fn attempts(identities: &Identities, sops: bool) -> Result<Vec<Attemp
     for kind in order {
         match kind {
             IdentityKind::File | IdentityKind::Plugin => {
-                let pick = |lines: &AgeLines| -> Zeroizing<Vec<u8>> {
-                    Zeroizing::new(if *kind == IdentityKind::File {
-                        lines.file.to_vec()
-                    } else {
-                        lines.plugin.to_vec()
-                    })
-                };
+                let plugin = *kind == IdentityKind::Plugin;
                 let mut text = Zeroizing::new(Vec::new());
                 let mut named = None;
+                let mut places = Vec::new();
                 if let Some(file) = &file {
-                    let other = if *kind == IdentityKind::File {
-                        &file.lines.plugin
-                    } else {
-                        &file.lines.file
-                    };
-                    let own = pick(&file.lines);
-                    if file.plain && other.is_empty() {
+                    let own = file.lines.of(plugin);
+                    if file.plain && file.lines.of(!plugin).is_empty() {
                         // The whole file is of this kind, or unreadable: the
                         // child reads it by path rather than safix handing its
                         // contents over.
-                        if !own.is_empty() || *kind == IdentityKind::File {
+                        if !own.is_empty() || !plugin {
                             named = Some(file.path.clone());
                         }
                     } else {
-                        text.extend_from_slice(&own);
+                        text.extend_from_slice(own);
+                    }
+                    if named.is_some() || !text.is_empty() {
+                        places.push(file.path.display().to_string());
                     }
                 }
-                text.extend_from_slice(&pick(&ambient));
-                let commanded = key_command && *kind == IdentityKind::File;
+                let given = ambient.of(plugin);
+                if !given.is_empty() {
+                    text.extend_from_slice(given);
+                    places.push(String::from("SOPS_AGE_KEY"));
+                }
+                let commanded = key_command && !plugin;
+                if commanded {
+                    places.push(String::from("what SOPS_AGE_KEY_CMD prints"));
+                }
                 if named.is_none() && text.is_empty() && !commanded {
                     continue;
                 }
+                let age = AgeOffer {
+                    file: named,
+                    text,
+                    places,
+                };
                 attempts.push(Attempt {
                     kind: Some(*kind),
-                    age: Some(AgeOffer { file: named, text }),
+                    age: Some(age),
                     ssh: None,
                     gnupg: None,
                     key_command: commanded,
@@ -480,18 +844,7 @@ pub(crate) fn describe(attempts: &[Attempt]) -> Option<String> {
                 };
                 let _ = write!(part, "the {what}");
                 if let Some(age) = &attempt.age {
-                    match (&age.file, age.text.is_empty()) {
-                        (Some(file), true) => {
-                            let _ = write!(part, " in {}", file.display());
-                        }
-                        (Some(file), false) => {
-                            let _ = write!(part, " in {} and SOPS_AGE_KEY", file.display());
-                        }
-                        (None, _) => {}
-                    }
-                }
-                if attempt.key_command {
-                    part.push_str(" and SOPS_AGE_KEY_CMD");
+                    let _ = write!(part, " in {}", age.places.join(" and "));
                 }
             }
             Some(IdentityKind::Ssh) => {
@@ -512,9 +865,10 @@ pub(crate) fn describe(attempts: &[Attempt]) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{IdentityKind, attempts, describe, parse_order};
+    use super::{IdentityKind, Surroundings, attempts, describe, parse_order};
     use crate::ciphertext::Identities;
-    use std::path::PathBuf;
+    use std::ffi::OsString;
+    use std::path::{Path, PathBuf};
 
     const SOFTWARE: &str =
         "AGE-SECRET-KEY-1QQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQ";
@@ -643,6 +997,156 @@ mod tests {
         assert_eq!(
             describe(&found).unwrap(),
             "the SSH key /a/id_ed25519, then the GnuPG keyring /keyring"
+        );
+    }
+
+    /// A home of its own, removed when the test ends.
+    struct Home(PathBuf);
+
+    impl Home {
+        fn new(name: &str) -> Self {
+            let path =
+                std::env::temp_dir().join(format!("safix-home-{name}-{}", std::process::id()));
+            std::fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+
+        fn holds(&self, relative: &str) -> PathBuf {
+            let path = self.0.join(relative);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, "").unwrap();
+            path
+        }
+    }
+
+    impl Drop for Home {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// An environment holding `HOME` and `set`.
+    fn environment(home: &Path, set: &'static [(&str, &str)]) -> impl Fn(&str) -> Option<OsString> {
+        let home = home.as_os_str().to_owned();
+        move |name| {
+            if name == "HOME" {
+                return Some(home.clone());
+            }
+            set.iter()
+                .find(|(variable, _)| *variable == name)
+                .map(|(_, value)| OsString::from(value))
+        }
+    }
+
+    const CONFIG: &str = ".config/sops/age/keys.txt";
+    const LIBRARY: &str = "Library/Application Support/sops/age/keys.txt";
+
+    /// On macOS an identity file only where standalone sops keeps it is found,
+    /// as the sops of 0.6.2 found it, and appended to rather than hidden by a
+    /// new one; elsewhere, and under `XDG_CONFIG_HOME`, it is not looked for.
+    #[test]
+    fn the_macos_default_of_standalone_sops_is_found_after_the_config_directory() {
+        let home = Home::new("macos");
+        let config = home.0.join(CONFIG);
+        let plain = environment(&home.0, &[]);
+        let mac = Surroundings {
+            variable: &plain,
+            macos: true,
+        };
+        assert_eq!(
+            mac.default_identity_file(),
+            config,
+            "an identity minted where there is none goes under ~/.config"
+        );
+
+        let library = home.holds(LIBRARY);
+        assert_eq!(mac.identity_file(), Some(library.clone()));
+        assert_eq!(mac.default_identity_file(), library);
+        let linux = Surroundings {
+            variable: &plain,
+            macos: false,
+        };
+        assert_eq!(linux.identity_file(), None);
+        let xdg = environment(&home.0, &[("XDG_CONFIG_HOME", "/nonexistent")]);
+        let elsewhere = Surroundings {
+            variable: &xdg,
+            macos: true,
+        };
+        assert_eq!(elsewhere.identity_file(), None);
+
+        home.holds(CONFIG);
+        assert_eq!(mac.identity_file(), Some(config));
+        let said = mac.searched_file();
+        assert!(
+            said.contains(&format!("; not {}", library.display())),
+            "{said}"
+        );
+    }
+
+    #[test]
+    fn a_search_that_found_nothing_names_every_place_and_variable() {
+        let home = Home::new("nothing");
+        let plain = environment(&home.0, &[]);
+        let said = Surroundings {
+            variable: &plain,
+            macos: true,
+        }
+        .searched(&IdentityKind::DEFAULT_ORDER, &[], true);
+        let at = home.0.display();
+        for expected in [
+            String::from("in the order file,plugin,ssh,pgp, which is the default"),
+            format!("there is no {at}/{CONFIG} and no {at}/{LIBRARY}"),
+            String::from("SAFIX_AGE_SSH_KEY_PATHS and SOPS_AGE_SSH_PRIVATE_KEY_FILE are unset"),
+            format!("there is no {at}/.local/share/safix/gnupg and no {at}/.gnupg"),
+        ] {
+            assert!(said.contains(&expected), "no {expected:?} in:\n{said}");
+        }
+    }
+
+    /// A variable that takes a default key out of the offer, or that safix does
+    /// not read, is named as the reason.
+    #[test]
+    fn a_variable_that_withholds_an_identity_is_named() {
+        let home = Home::new("withheld");
+        let default = home.holds(".ssh/id_ed25519");
+        let set = environment(
+            &home.0,
+            &[
+                ("SAFIX_AGE_SSH_KEY_PATHS", "/elsewhere/key"),
+                ("SOPS_AGE_SSH_PRIVATE_KEY_CMD", "print-a-key"),
+                ("SAFIX_IDENTITY_ORDER", "ssh"),
+            ],
+        );
+        let replaced = Surroundings {
+            variable: &set,
+            macos: false,
+        }
+        .searched(&[IdentityKind::Ssh], &[], true);
+        for expected in [
+            String::from("/elsewhere/key (which does not exist)"),
+            format!(
+                "not {}, because SAFIX_AGE_SSH_KEY_PATHS replaces the default keys",
+                default.display()
+            ),
+            String::from("SOPS_AGE_SSH_PRIVATE_KEY_CMD is set and safix does not run it"),
+            String::from("SAFIX_IDENTITY_ORDER leaves it out: file, plugin, pgp"),
+        ] {
+            assert!(
+                replaced.contains(&expected),
+                "no {expected:?} in:\n{replaced}"
+            );
+        }
+        assert!(!replaced.contains("print-a-key"), "{replaced}");
+
+        let empty = environment(&home.0, &[("SAFIX_AGE_SSH_KEY_PATHS", "")]);
+        let emptied = Surroundings {
+            variable: &empty,
+            macos: false,
+        }
+        .searched_ssh();
+        assert!(
+            emptied.contains("none, because SAFIX_AGE_SSH_KEY_PATHS is set and empty"),
+            "{emptied}"
         );
     }
 }

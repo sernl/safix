@@ -127,6 +127,7 @@ enum Step<T> {
 
 /// Which of one person's generators a run is asked for.
 #[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
 pub enum Select<'a> {
     /// Every generator, in the plan's order.
     All,
@@ -190,6 +191,7 @@ pub fn run(
                 .ok_or_else(|| Error::NoGenerator {
                     user: user.to_owned(),
                     name: want.to_owned(),
+                    minted_by: placements.minted_by(user, want).map(str::to_owned),
                 })?
                 .to_owned();
 
@@ -677,6 +679,7 @@ fn run_one(
     let mine = plan.for_user(user).ok_or_else(|| Error::NoGenerator {
         user: user.to_owned(),
         name: generator.to_owned(),
+        minted_by: None,
     })?;
     let outputs = mine.outputs.get(generator).cloned().unwrap_or_default();
 
@@ -687,6 +690,7 @@ fn run_one(
         .ok_or_else(|| Error::NoGenerator {
             user: user.to_owned(),
             name: generator.to_owned(),
+            minted_by: None,
         })?;
 
     let mut targets = Vec::with_capacity(outputs.len());

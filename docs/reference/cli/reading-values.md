@@ -47,7 +47,7 @@ One access-log record.
 | Code | When |
 | --- | --- |
 | `safix::no_value_yet` | The file the name resolves to does not exist |
-| `safix::document_operation` | sops could not decrypt the value, typically because no identity here opens the file |
+| `safix::document_operation` | sops or age could not decrypt the value; where no identity here opens the file, the message names where safix looked for one and what to set |
 
 ## view
 

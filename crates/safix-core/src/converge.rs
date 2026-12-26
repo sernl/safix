@@ -815,18 +815,20 @@ fn duplicate(value: &Secret) -> Result<Secret> {
 
 /// safix holds nothing for this mapping, and its mode makes safix the source.
 fn empty_source(workspace: &Workspace, link: &Link<'_>) -> Error {
-    let (file, generated) = workspace
+    let file = workspace
         .resolve(&link.safix.user, &link.safix.name)
-        .map_or_else(
-            |_| (String::new(), false),
-            |placement| (placement.file.clone(), placement.generator.is_some()),
-        );
+        .map_or_else(|_| String::new(), |placement| placement.file.clone());
+    let minted_by = workspace.placements().ok().and_then(|placements| {
+        placements
+            .minted_by(&link.safix.user, &link.safix.name)
+            .map(Box::from)
+    });
     Error::SyncSourceEmpty {
         mapping: link.id.to_owned(),
         user: link.safix.user.clone(),
         name: link.safix.name.clone(),
         file,
-        generated,
+        minted_by,
     }
 }
 

@@ -110,12 +110,7 @@ fn config_path(variable: &str, base: &str, fallback: &str, suffix: &str) -> Resu
 }
 
 fn age_identity_path() -> Result<PathBuf> {
-    config_path(
-        "SAFIX_AGE_KEY_FILE",
-        "XDG_CONFIG_HOME",
-        ".config",
-        "sops/age/keys.txt",
-    )
+    absolute(&crate::keygen::identity_file())
 }
 
 /// Resolve and protect safix's `GnuPG` home.

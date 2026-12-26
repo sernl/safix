@@ -62,7 +62,7 @@ Each existing SOPS file a generator writes into gets a new data key with its fir
 
 | Code | When |
 | --- | --- |
-| `safix::no_generator` | The named entry has no generator, including an entry another person granted, whose generator is theirs |
+| `safix::no_generator` | The named entry has no generator, or another person granted it and their generator mints it; the message then names their `safix generate <owner> <name>` |
 | `safix::unknown_tag` | `--tag` named a tag none of the person's generators carries |
 | `safix::generator_cycle` | The run order holds a cycle |
 | `safix::dependency_has_no_value` | A declared dependency holds no value yet |
@@ -91,6 +91,7 @@ Every generator reading a rotated value re-runs in the plan's order, and `--due`
 
 A value no generator declares is not minted.
 The named form refuses and names `safix set`; `--due` lists every due typed entry with the `safix set` each needs, and exits 0.
+A value a person was granted is rotated in its owner's run; narrowed to the person it was granted to, `--due` lists it with the owner's `safix generate --regenerate <owner> <name>` and mints nothing.
 Nothing due is reported and exits 0.
 
 `--due --dry-run` lists the entries past their deadline, the generators a rotation would run for each person in the order it would run them, and the typed entries with the `safix set` each needs.
@@ -122,7 +123,7 @@ What `generate` writes, for each generator the rotation runs.
 
 | Code | When |
 | --- | --- |
-| `safix::no_generator` | The named entry has no generator; set it with `safix set` |
+| `safix::no_generator` | The named entry has no generator, so `safix set` replaces it; or another person granted it, and the message names their command |
 | `safix::usage` | `--dry-run` was given with a named entry, `--yes` or `--allow-disk-staging`, or `--json` without `--dry-run` |
 
 The refusals of `generate` apply.

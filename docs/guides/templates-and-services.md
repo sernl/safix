@@ -159,6 +159,16 @@ The boot loader must be one that supports `boot.initrd.secrets`, such as systemd
 
 A disk that must be partitioned and encrypted before the machine first boots, which clan calls the partitioning phase, is not a phase here, because the machine has no identity yet: the operator decrypts the key and hands it to the installer, for example `nixos-anywhere --disk-encryption-keys /tmp/disk.key <(safix get disk-key) ...`.
 
+## What was observed
+
+The NixOS phases are checked on virtual machines booted by the repository's own tests.
+`safix-installer-phases-vm` boots a machine from a disk with a boot loader and finds the activation value read by a later activation step, a copy placed on `/run/keys` and removed by a switch to a configuration without it, and an initrd value read by a unit in the systemd initrd from an embedded identity.
+After the switch to the root filesystem it finds neither the initrd store nor the initrd identity.
+`safix-finix-vm` boots a Finix machine and finds a users-phase, an activation-phase and an ordinary entry installed by activation steps.
+
+No physical machine was used for either, and unlocking a real encrypted disk with an initrd value was not observed.
+GRUB and an initrd identity placed by a unit of your own are not covered by these tests.
+
 ## Which platform has which feature
 
 | | NixOS | home-manager | nix-darwin | Finix |

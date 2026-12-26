@@ -89,8 +89,7 @@ pub enum Disagreement {
     /// that the mapping was refused rather than transferred. Neither is true
     /// here — the safix side of a `clan-to-safix` mapping is the destination,
     /// and a report transfers nothing — so what the report says about this is
-    /// the report's own, and sops has said why on its own standard error either
-    /// way.
+    /// the report's own, naming `safix get`, whose refusal says why.
     SafixSideUnreadable,
 
     /// The two sides could not be compared for a reason of clan's, and these
@@ -515,7 +514,7 @@ impl Report {
     /// Whether every mapping compared, on every target the run scoped to,
     /// agreed.
     ///
-    /// Findings alone decide this. A `lingering` entry on either target's
+    /// Findings alone decide this. A `lingering` entry on any target's
     /// section never does, for the reason each section's own `is_clean` gives.
     #[must_use]
     pub fn is_clean(&self) -> bool {
@@ -982,6 +981,9 @@ fn compare(
     let ours = match bridge::held_for(workspace, mapping) {
         Ok(held) => held,
         Err(Error::SourceUnreadable { .. }) => return Some(Disagreement::SafixSideUnreadable),
+        Err(reason) if crate::offer::is_unopened(&reason) => {
+            return Some(Disagreement::SafixSideUnreadable);
+        }
         Err(reason) => return Some(Disagreement::Unjudgeable(reason)),
     };
 

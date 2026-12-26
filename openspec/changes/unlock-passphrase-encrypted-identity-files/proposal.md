@@ -3,7 +3,7 @@
 ## Why
 
 An age identity file encrypted with `age -p` keeps the identity unreadable to anyone who copies the file.
-safix 0.6.1 handed such a file to sops, which asks per document through gpg-agent and caches the passphrase there, and to age, which cannot read it as an identity file at all.
+safix 0.6.2 handed such a file to sops, which asks once per document, through gpg-agent where one answers and otherwise at the terminal, and to age, which asks at the terminal once per file it decrypts.
 
 ## What Changes
 

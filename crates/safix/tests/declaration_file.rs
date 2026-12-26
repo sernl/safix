@@ -505,6 +505,7 @@ fn an_identity_that_opens_nothing_is_named_in_the_refusal() {
         .expect_refusal("set with an identity that opens nothing");
     wrong.says("sops set exited with status 128");
     wrong.says(&format!("no identity safix offered opens the document's data key; it offered the age identities in {other}"));
+    wrong.says(&format!("file: {other}, which SOPS_AGE_KEY_FILE names"));
     wrong.silent_about("two-canary-7");
 
     let none = fixture
@@ -520,7 +521,9 @@ fn an_identity_that_opens_nothing_is_named_in_the_refusal() {
         .expect_refusal("set with no identity file");
     none.says("sops set exited with status 128");
     none.says("no identity was found to open the document's data key");
-    none.says("$XDG_CONFIG_HOME/sops/age/keys.txt");
+    none.says(&format!(
+        "file: none; SOPS_AGE_KEY_FILE and SAFIX_AGE_KEY_FILE are unset, and there is no {config}/sops/age/keys.txt"
+    ));
     none.silent_about("two-canary-7");
 }
 

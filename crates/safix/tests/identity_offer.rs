@@ -354,6 +354,55 @@ fn one_ssh_rule_opens_sops_and_raw_age_files_alike() {
     );
 }
 
+/// A read no identity opens says where each kind was looked for and what to
+/// set, for a SOPS file and a raw age file, whether something was offered or
+/// nothing was found.
+#[test]
+fn a_read_no_identity_opens_names_where_safix_looked() {
+    let mut fixture = Fixture::new();
+    let stranger = fixture.new_identity("stranger").1.display().to_string();
+    fixture.make_sops_file(ALICE_FILE, &["api-token"]);
+    let alice = fixture.alice.clone();
+    let file = fixture.place_raw_age("alice", "deploy-key");
+    fixture.set_audience(&file, &["alice"], &[&alice]);
+    commit(&fixture, &file, &encrypted(&[&alice]));
+    let home = fixture.work.display().to_string();
+    let default = ssh_key_at(&fixture.work.join(".ssh/id_ed25519"));
+    assert!(default.starts_with("ssh-ed25519 "));
+
+    for entry in ["api-token", "deploy-key"] {
+        let offered = fixture
+            .run_env(
+                &["get", "alice", entry],
+                None,
+                &[
+                    ("SOPS_AGE_KEY_FILE", stranger.as_str()),
+                    ("SAFIX_AGE_SSH_KEY_PATHS", ""),
+                ],
+            )
+            .expect_refusal("a read with another person's identity");
+        assert!(offered.stdout.is_empty(), "{entry}: a refused read wrote");
+        offered.says("no identity safix offered opens");
+        offered.says(&format!("file: {stranger}, which SOPS_AGE_KEY_FILE names"));
+        offered.says("in the order file,plugin,ssh,pgp");
+        offered.says(&format!(
+            "not {home}/.ssh/id_ed25519, because SAFIX_AGE_SSH_KEY_PATHS replaces the default keys"
+        ));
+
+        let nothing = fixture
+            .run_env(
+                &["get", "alice", entry],
+                None,
+                &[("SOPS_AGE_KEY_FILE", ""), ("SAFIX_AGE_SSH_KEY_PATHS", "")],
+            )
+            .expect_refusal("a read with no identity at all");
+        nothing.says("no identity was found to open");
+        nothing.says(&format!("there is no {home}/.config/sops/age/keys.txt"));
+        nothing.says("SAFIX_AGE_KEY_FILE");
+        nothing.says("SAFIX_GNUPGHOME");
+    }
+}
+
 /// How long a run that unlocks the identity file is given before it is ended:
 /// age's passphrase decryption is an scrypt of work factor 18, about a second
 /// on an idle machine and many times that on a loaded one, which the picker's

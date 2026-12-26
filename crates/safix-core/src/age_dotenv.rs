@@ -191,9 +191,8 @@ impl AgeDotenv {
                 place: name.to_owned(),
                 reason: format!("age did not decrypt it: {cause}"),
                 remedy: String::from(
-                    "safix reads it with your own age identity, the file SOPS_AGE_KEY_FILE or \
-                     SAFIX_AGE_KEY_FILE names, else sops/age/keys.txt in your configuration \
-                     directory. Ask the file's owner to add you if it is no recipient.",
+                    "safix reads it with your own identities; ask the file's owner to add you \
+                     if none of them is a recipient.",
                 ),
             })?;
         let mut text = Zeroizing::new(Vec::with_capacity(value.len()));

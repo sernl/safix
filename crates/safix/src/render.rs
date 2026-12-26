@@ -1729,7 +1729,10 @@ fn push_disagreement(out: &mut String, finding: &audit::Finding) {
             );
             detail(
                 out,
-                "sops has said why on its own standard error, above this.",
+                &format!(
+                    "safix get {} says why.",
+                    finding.safix.replacen('.', " ", 1)
+                ),
             );
             detail(
                 out,

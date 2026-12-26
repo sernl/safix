@@ -98,7 +98,7 @@ fn respond(
 ) -> (u16, Value) {
     const SECRETS: &str = "/api/v1/namespaces/app/secrets";
     match (method, path) {
-        ("GET", "/version") => return (200, json!({ "gitVersion": "v1.37.4" })),
+        ("GET", "/version") => return (200, json!({ "gitVersion": "v1.37.2" })),
         ("GET", "/api") => {
             return (200, json!({ "kind": "APIVersions", "versions": ["v1"] }));
         }

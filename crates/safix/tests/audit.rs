@@ -294,6 +294,7 @@ fn a_mapping_the_operator_cannot_decrypt_is_reported_rather_than_skipped() {
     report.says("ntfy-token");
     report.says("could not be judged");
     report.says("rather than left out");
+    report.says("safix get alice api-token says why");
     report.silent_about("CANARY-held-by-clan");
     report.silent_about("CANARY-alice-cannot-read");
     report.silent_about("no disagreement");
