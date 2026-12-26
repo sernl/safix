@@ -391,10 +391,24 @@ fn a_signal_during_an_infisical_write_leaves_no_link() {
             "1".to_owned(),
         ));
 
+        // The client is ended only once the run is, or once it has had its
+        // time to: a client that died first is one the run reports as a refusal.
+        let writing = || {
+            std::fs::read_to_string(&holding)
+                .ok()
+                .and_then(|line| line.trim_end().parse::<u32>().ok())
+        };
+        let release = || {
+            let grace = std::time::Instant::now() + SWEEP_GRACE;
+            while !fixture.staging_roots().is_empty() && std::time::Instant::now() < grace {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            kill_processes(writing().as_slice());
+        };
         let run = fixture.interrupt_when(
-            &|_| holding.exists() && !fixture.staging_roots().is_empty(),
+            &|_| writing().is_some() && !fixture.staging_roots().is_empty(),
             signal,
-            Addressee::Group,
+            Addressee::CommandThen(&release),
             &["sync", "infisical"],
             "",
             &harness::borrowed(&environment),

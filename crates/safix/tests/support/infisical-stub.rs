@@ -34,8 +34,8 @@
 //! - `SAFIX_INFISICAL_STUB_MOVES=<name>=<value>`: after the first read of the
 //!   name, another writer sets it to that value.
 //! - `SAFIX_INFISICAL_STUB_REFUSES_WRITES`: the identity may only read.
-//! - `SAFIX_INFISICAL_STUB_HOLDS_A_WRITE`: a write says it began, in the
-//!   spool's `holding`, and then waits to be killed.
+//! - `SAFIX_INFISICAL_STUB_HOLDS_A_WRITE`: a write puts its process id in
+//!   the spool's `holding`, and then waits to be killed.
 //! - `SAFIX_INFISICAL_STUB_UPPERCASES`: the server stores a value changed.
 
 use std::collections::BTreeMap;
@@ -195,7 +195,7 @@ fn set(flags: &Flags) {
         fail("(stub) the link --file names is in a directory others can enter");
     }
     if named("SAFIX_INFISICAL_STUB_HOLDS_A_WRITE").is_some() {
-        record("holding", &file.to_string_lossy());
+        record("holding", &std::process::id().to_string());
         std::thread::sleep(std::time::Duration::from_secs(300));
     }
     let Ok(text) = std::fs::read_to_string(file) else {
