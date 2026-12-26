@@ -322,6 +322,8 @@ fn a_list_that_locks_safix_out_or_cannot_be_one_file_is_refused() {
     let mut fixture = Fixture::new();
     let shared = Shared::new(&fixture, TEXT, false);
     let alice = fixture.alice.clone();
+    // Both kinds are named, so the list is mixed whichever kind alice holds.
+    let classic = fixture.new_classic_recipient();
     let before = shared.bytes();
     for (recipients, reason) in [
         (
@@ -329,7 +331,7 @@ fn a_list_that_locks_safix_out_or_cannot_be_one_file_is_refused() {
             "none of allRecipientsAfterWrite is an identity safix reads with",
         ),
         (
-            vec![alice.as_str(), hybrid.as_str()],
+            vec![alice.as_str(), hybrid.as_str(), classic.as_str()],
             "both hybrid post-quantum (age1pq1…) and classic recipients",
         ),
     ] {

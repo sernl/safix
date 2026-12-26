@@ -760,6 +760,17 @@ impl Fixture {
     /// A repository with the fixture policy committed, two people declared in
     /// the placements, and nothing minted.
     pub fn new() -> Self {
+        Self::with_identities(identity_kind())
+    }
+
+    /// [`Fixture::new`] with alice and bob holding classic X25519 identities,
+    /// whatever kind the run's fixture identities are: for a claim about a raw
+    /// age file they share with a recipient that is always classic.
+    pub fn with_classic_identities() -> Self {
+        Self::with_identities(CLASSIC)
+    }
+
+    fn with_identities(kind: &str) -> Self {
         let work = scratch();
         let repo = work.join("repo");
         std::fs::create_dir_all(&repo).unwrap();
@@ -787,7 +798,6 @@ impl Fixture {
         // mint would make a fixture's recipients depend on which age is on
         // PATH. Classic X25519 unless `SAFIX_TEST_IDENTITY_KIND=hybrid`, which
         // runs a suite with every person holding a hybrid identity.
-        let kind = identity_kind();
         let key_file = work.join("age-key.txt");
         run_to_success(
             confined("age-keygen").arg(kind).arg("-o").arg(&key_file),
@@ -4335,7 +4345,7 @@ impl Fixture {
     /// identities are: for a claim about a classic stanza, which a hybrid
     /// fixture recipient cannot stand in for.
     pub fn new_classic_recipient(&self) -> String {
-        self.recipient_minted_with("-pq=false")
+        self.recipient_minted_with(CLASSIC)
     }
 
     fn recipient_minted_with(&self, kind: &str) -> String {
@@ -5167,14 +5177,24 @@ fn write_lines(path: &Path, lines: &[String]) {
 /// that "the isolated source is what opened this" is a claim about one identity
 /// rather than about whichever key happened to be reachable.
 pub fn mint_identity(path: &Path) {
+    mint_identity_of(identity_kind(), path);
+}
+
+/// [`mint_identity`], classic X25519 whatever kind the run's fixture identities
+/// are: for a key that shares a raw age file with a classic recipient.
+pub fn mint_classic_identity(path: &Path) {
+    mint_identity_of(CLASSIC, path);
+}
+
+fn mint_identity_of(kind: &str, path: &Path) {
     run_to_success(
-        confined("age-keygen")
-            .arg(identity_kind())
-            .arg("-o")
-            .arg(path),
+        confined("age-keygen").arg(kind).arg("-o").arg(path),
         "minting a stand-in identity",
     );
 }
+
+/// The `age-keygen` flag that mints a classic X25519 identity.
+const CLASSIC: &str = "-pq=false";
 
 /// The `age-keygen` flag naming the kind of identity every person in a fixture
 /// holds: classic X25519, or hybrid post-quantum under
@@ -5182,7 +5202,7 @@ pub fn mint_identity(path: &Path) {
 pub fn identity_kind() -> &'static str {
     match std::env::var("SAFIX_TEST_IDENTITY_KIND").as_deref() {
         Ok("hybrid") => "-pq=true",
-        Ok("classic") | Err(_) => "-pq=false",
+        Ok("classic") | Err(_) => CLASSIC,
         Ok(other) => panic!("SAFIX_TEST_IDENTITY_KIND is {other}, not hybrid or classic"),
     }
 }

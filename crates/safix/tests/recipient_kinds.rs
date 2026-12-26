@@ -439,7 +439,10 @@ fn the_card_and_an_undeclared_plugin_are_refused_by_enroll_plugin() {
 
 #[test]
 fn a_raw_age_file_is_written_to_a_tagged_recipient_only_by_an_age_that_does_not_link_it() {
-    let mut fixture = Fixture::new();
+    // The tag is a classic recipient, which a raw age file cannot mix with a
+    // hybrid one, so what the age release decides is reached only by a classic
+    // alice.
+    let mut fixture = Fixture::with_classic_identities();
     fixture.seed_declarations();
     let file = fixture.place_raw_age("alice", "deploy-token");
     let alice = fixture.alice.clone();
