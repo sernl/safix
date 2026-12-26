@@ -20,9 +20,10 @@ mod harness;
 
 use std::os::fd::OwnedFd;
 use std::process::{Output, Stdio};
+use std::time::{Duration, Instant};
 
 use harness::Fixture;
-use rustix::event::{PollFd, PollFlags};
+use rustix::event::{PollFd, PollFlags, Timespec};
 
 /// No program by this name exists, so a run that evaluates anything fails.
 const NO_NIX: (&str, &str) = ("SAFIX_NIX", "/nonexistent/safix-test/nix");
@@ -34,12 +35,33 @@ const CLOSED: i32 = 141;
 ///
 /// The tests here run at once, and a process another test is starting holds a
 /// copy of the read end until its exec closes it. So the pipe is handed over
-/// only once the kernel reports, as an error on the write end, that no read end
-/// is left.
+/// once the kernel reports on the write end that no read end is left, or after
+/// `SETTLE`. Linux reports it as an error whatever was asked for. With a wait
+/// that asked for nothing and had no limit, these tests hung on a macOS
+/// runner, so the pipe is also asked whether it is writable, and a kernel that
+/// answers neither question costs `SETTLE` and leaves the pipe as it was
+/// before any wait existed.
 fn closed_pipe() -> OwnedFd {
+    const SETTLE: Duration = Duration::from_secs(2);
+    let pause = Timespec::try_from(Duration::from_millis(10)).unwrap();
+    let at_once = Timespec::try_from(Duration::ZERO).unwrap();
+
     let (read, write) = std::io::pipe().unwrap();
     drop(read);
-    rustix::event::poll(&mut [PollFd::new(&write, PollFlags::empty())], None).unwrap();
+    let started = Instant::now();
+    while started.elapsed() < SETTLE {
+        let gone = PollFlags::ERR | PollFlags::HUP;
+        let mut quiet = [PollFd::new(&write, PollFlags::empty())];
+        rustix::event::poll(&mut quiet, Some(&pause)).unwrap();
+        if quiet[0].revents().intersects(gone) {
+            break;
+        }
+        let mut writable = [PollFd::new(&write, PollFlags::OUT)];
+        rustix::event::poll(&mut writable, Some(&at_once)).unwrap();
+        if writable[0].revents().intersects(gone) {
+            break;
+        }
+    }
     write.into()
 }
 
