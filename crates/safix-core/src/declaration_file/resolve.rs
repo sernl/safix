@@ -458,6 +458,34 @@ fn recipient_violations(refuse: &Refuse<'_>, registry: &Registry) -> Result<()> 
             ));
         }
     }
+    // recipientKindErrors
+    for (user, person) in &registry.users {
+        let recipients = person.recipient.iter().map(|key| (key, true)).chain(
+            person
+                .recovery
+                .values()
+                .map(|recovery| (&recovery.key, false)),
+        );
+        for (key, primary) in recipients {
+            match crate::recipient::declaration_rule(key, &registry.age_plugins, primary) {
+                Some(crate::recipient::DeclarationRule::Undeclared(plugin)) => {
+                    return Err(refuse.at(
+                        format!("[users.{user}]"),
+                        format!(
+                            "names a recipient of the age plugin '{plugin}', which [age_plugins] does not declare"
+                        ),
+                    ));
+                }
+                Some(crate::recipient::DeclarationRule::InteractivePrimary) => {
+                    return Err(refuse.at(
+                        format!("[users.{user}]"),
+                        "declares as its own recipient one that needs a person present to decrypt; it belongs among its recovery recipients",
+                    ));
+                }
+                None => {}
+            }
+        }
+    }
     Ok(())
 }
 
@@ -525,6 +553,13 @@ fn typed_shape(refuse: &Refuse<'_>, name: &str, generator: &Generator) -> Result
     let command = generator.kind == TypedKind::Command;
     if !command && generator.network {
         return Err(refuse.at(&at, format!("is a typed {kind} generator and takes no network grant; only command runs a fragment of its own")));
+    }
+    if let Some(tag) = generator
+        .tags
+        .iter()
+        .find(|tag| !super::names::is_name(tag))
+    {
+        return Err(refuse.at(&at, format!("carries the tag '{tag}', which is not [a-z0-9][a-z0-9_-]* and so cannot be named on the command line")));
     }
     if !command && generator.runtime_inputs != ["coreutils"] {
         return Err(refuse.at(&at, format!("is a typed {kind} generator and takes no runtime_inputs; only command runs a fragment of its own")));
@@ -730,6 +765,7 @@ impl Resolved<'_> {
             "description": null,
             "files": files,
             "network": generator.network,
+            "tags": generator.tags,
             "options": self.options.get(name).map_or(Value::Null, options_json),
             "prompts": {},
             "runtimeInputs": runtime_inputs,
@@ -784,7 +820,9 @@ impl Resolved<'_> {
             "file": entry_file(&registry.audience_file(&audience), entry, name),
             "shared": shared,
             "format": entry.format,
-            "neededForUsers": entry.needed_for_users,
+            "neededFor": entry.needed_for,
+            "delivery": entry.delivery,
+            "intermediary": entry.intermediary,
             "restartUnits": entry.restart_units,
             "reloadUnits": entry.reload_units,
             "key": entry_key(entry, name),
@@ -835,6 +873,8 @@ impl Resolved<'_> {
             "managed": files,
             "readableRoot": null,
             "required": files,
+            "publicRoot": self.registry.storage.plaintext_outputs,
+            "recordsRoot": self.registry.storage.generator_records,
         })
     }
 
@@ -856,7 +896,9 @@ impl Resolved<'_> {
     }
 
     /// `generatorPlanIn`: a typed generator reads nothing, so every round of
-    /// the order is one, in name order, and no generator has inputs.
+    /// the order is one, in name order, and no generator has inputs. A
+    /// grantee reads a granted value and never runs its owner's generator,
+    /// so a person's plan holds the generators they own and no other.
     pub(crate) fn generator_plan(&self) -> Value {
         let registry = self.registry;
         Value::Object(
@@ -867,6 +909,7 @@ impl Resolved<'_> {
                     let sources = registry.sources(user);
                     let generating: Vec<(&String, &Generator)> = sources
                         .iter()
+                        .filter(|(_, (_, owner))| *owner == user)
                         .filter_map(|(name, (_, owner))| {
                             registry
                                 .own_entry(owner, name)
@@ -919,16 +962,6 @@ pub(crate) fn fixed(attribute: &str) -> Option<Value> {
     Some(match attribute {
         "nameRegex" => json!(NAME_PATTERN),
         "bridge" => json!({ "clanFlake": null, "mappings": [] }),
-        "keepassxc" => json!({
-            "database": null,
-            "group": "safix",
-            "keyFile": null,
-            "mappings": [],
-            "yubikey": null,
-        }),
-        "pass" => json!({ "mappings": [], "store": "~/.password-store" }),
-        "bitwarden" => json!({ "mappings": [], "server": null }),
-        "onepassword" => json!({ "account": null, "mappings": [] }),
         "subjects" => json!({ "groups": {}, "machines": {}, "services": {} }),
         "vaultDeclared" => json!(false),
         "onboardingHook" | "enrollHook" | "vaultCreationRulesText" => Value::Null,
@@ -1031,6 +1064,23 @@ mod tests {
                 kind.as_str()
             );
         }
+    }
+
+    /// A grantee holds the granted value without running its generator: the
+    /// owner's plan mints it and bob's names nothing, as `generatorPlanIn`
+    /// says, so `safix generate bob` cannot replace alice's value.
+    #[test]
+    fn a_granted_generated_entry_is_planned_for_its_owner_alone() {
+        let projection = projection(
+            "[profiles.default]\n\
+             TOKEN = { held_by = \"alice\", shared_with = [\"bob\"], type = \"hex\", generate = { bytes = 16 } }\n",
+        )
+        .unwrap();
+        assert!(placement(&projection, "bob", "token").generator.is_some());
+        let plan = projection.json(crate::nix::Attribute::GeneratorPlan);
+        assert_eq!(plan.pointer("/alice/order"), Some(&json!(["token"])));
+        assert_eq!(plan.pointer("/bob/order"), Some(&json!([])));
+        assert_eq!(plan.pointer("/bob/outputs"), Some(&json!({})));
     }
 
     #[test]
@@ -1241,6 +1291,8 @@ mod tests {
                 Attribute::Rotation => read::<RotationPolicies>(value, attribute),
                 Attribute::Contract => read::<Contract>(value, attribute),
                 Attribute::RequireReason => read::<crate::access::Level>(value, attribute),
+                Attribute::AgePlugins => read::<crate::recipient::Plugins>(value, attribute),
+                Attribute::Stores => read::<crate::target_report::Stores>(value, attribute),
                 Attribute::VaultDeclared => read::<bool>(value, attribute),
                 Attribute::PolicyText | Attribute::NameRegex => read::<String>(value, attribute),
                 Attribute::OnboardingHook

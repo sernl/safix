@@ -155,6 +155,18 @@ impl Git {
         self.run(root, &arguments, None)
     }
 
+    /// Return these paths' index entries to `HEAD`'s, leaving the working tree
+    /// alone.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::GitCommandFailed`] when git refuses.
+    pub fn unstage(&self, root: &Path, paths: &[String]) -> Result<()> {
+        let mut arguments: Vec<OsString> = vec!["reset".into(), "-q".into(), "--".into()];
+        arguments.extend(paths.iter().map(OsString::from));
+        self.run(root, &arguments, None)
+    }
+
     /// Whether anything is staged for these paths.
     ///
     /// # Errors

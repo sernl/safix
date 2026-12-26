@@ -21,6 +21,8 @@ let
   passLib = import ./pass.nix { inherit lib; };
   bitwardenLib = import ./bitwarden.nix { inherit lib; };
   onepasswordLib = import ./onepassword.nix { inherit lib; };
+  mirrorsLib = import ./mirrors.nix { inherit lib; };
+  storeTargets = import ./store-targets.nix { inherit lib; };
 
   cfg = config.flake.safix;
 
@@ -33,6 +35,33 @@ let
   };
 
   sortNames = lib.sort (a: b: a < b);
+
+  # One option of a store table the declaration file declares, defined only
+  # when the file sets it, so the option's own default stands otherwise.
+  fromFile =
+    table: field:
+    lib.mkIf (
+      declared && (declarationFile.stores.${table} or { }) ? ${field}
+    ) declarationFile.stores.${table}.${field};
+
+  # Every store target's mappings, hand-written and expanded from
+  # `flake.safix.mirrors`; a refused expansion throws here, naming the mirror.
+  #
+  # With a declaration file, a mapping a target's rules refuse throws here as
+  # well: no flake check reads a declaration file under the Rust resolver, so
+  # evaluation is the one place both resolvers can refuse it.
+  storeMappings =
+    let
+      refused = lib.concatLists (
+        lib.mapAttrsToList (
+          target: t: map (message: "[${target}]: ${message}") (t.library.violationsOf registry cfg.${target})
+        ) mirrorsLib.targets
+      );
+    in
+    if declared && refused != [ ] then
+      throw "safix::declaration_invalid: ${declarationFileLib.fileName}: ${builtins.head refused}"
+    else
+      mirrorsLib.mappingsOf registry config.flake.safix.lib.contract cfg;
 
   # The records the resolver reads, as one value. Named once so that a record
   # added to the namespace reaches every projection below rather than whichever
@@ -66,6 +95,10 @@ let
     # policies have to reach `placementsIn` through the registry rather than
     # being read anywhere else.
     inherit (cfg) rotation;
+
+    # The declared age plugins, threaded the same way: the recipient rules
+    # read them, and nothing else does.
+    inherit (cfg) agePlugins;
   };
 
   # The registry the policy is rendered from, which also says whether a
@@ -105,7 +138,19 @@ in
         storage = lib.mkIf declared declarationFile.storage;
         rotation = lib.mkIf declared declarationFile.rotation;
         requireReason = lib.mkIf declared declarationFile.requireReason;
-      };
+        mirrors = lib.mkIf declared (declarationFile.stores.mirrors or { });
+        agePlugins = lib.mkIf declared declarationFile.agePlugins;
+      }
+      # Every store table a declaration file may name, per option rather than
+      # per table: each is an option set, and a condition over a whole set
+      # would be pushed down through the set's content, forcing the file before
+      # knowing it exists.
+      // lib.mapAttrs' (
+        table: target:
+        lib.nameValuePair target.option (
+          lib.genAttrs (builtins.attrValues target.scalars ++ [ "mappings" ]) (fromFile table)
+        )
+      ) declarationFileLib.storeTargets;
     }
   ];
 
@@ -199,6 +244,57 @@ in
 
         Unset is a supported configuration: `enroll` succeeds without it,
         having done less, and says so.
+      '';
+    };
+
+    agePlugins = lib.mkOption {
+      type = lib.types.attrsOf (
+        lib.types.submodule {
+          options = {
+            interactive = lib.mkOption {
+              type = lib.types.bool;
+              default = true;
+              description = ''
+                Whether decrypting with this plugin's keys needs a person
+                present: a touch, a PIN, a fingerprint. An interactive
+                plugin's recipient is refused as a person's or a machine's own
+                recipient, because activation decrypts with that one unattended,
+                and belongs among recovery recipients.
+              '';
+            };
+            generate = lib.mkOption {
+              type = lib.types.nullOr (lib.types.listOf lib.types.str);
+              default = null;
+              example = [
+                "--generate"
+                "--tpm-recipient"
+              ];
+              description = ''
+                The arguments `age-plugin-<name>` is run with to make a new
+                identity, which it prints on standard output; what
+                `safix enroll --plugin <name>` runs when it is given neither
+                `--identity` nor `--recipient`. `null` when the plugin makes
+                identities some other way.
+              '';
+            };
+          };
+        }
+      );
+      default = { };
+      example = lib.literalExpression ''
+        {
+          tpm = { interactive = false; generate = [ "--generate" "--tpm-recipient" ]; };
+          fido2-hmac = { generate = [ "-g" ]; };
+        }
+      '';
+      description = ''
+        The age plugins a recipient here may name, by the name its recipients
+        carry: `age1<name>1…`, decrypted by `age-plugin-<name>` from `PATH`.
+        A plugin is code that runs with your identity on every write to every
+        audience naming it, so the set is declared here rather than found, and
+        a recipient of a plugin not named here is refused. The card plugin,
+        `yubikey`, is built in and cannot be redeclared; nor can `pq`, `tag`
+        and `tagpq`, which age implements itself.
       '';
     };
 
@@ -389,7 +485,7 @@ in
         yubikey
         keyFile
         ;
-      mappings = keepassxcLib.mappingsOf cfg.keepassxc;
+      mappings = storeMappings.keepassxc;
     };
 
     # The declared pass store, flattened into what `safix sync` reads: the store
@@ -403,7 +499,7 @@ in
     # make this value root-dependent, which `safix-examples` compares.
     pass = {
       inherit (cfg.pass) store;
-      mappings = passLib.mappingsOf cfg.pass;
+      mappings = storeMappings.pass;
     };
 
     # The declared vault, flattened into what `safix sync` reads: the optional
@@ -416,7 +512,7 @@ in
     # so nothing is copied into the store by naming it at all.
     bitwarden = {
       inherit (cfg.bitwarden) server;
-      mappings = bitwardenLib.mappingsOf cfg.bitwarden;
+      mappings = storeMappings.bitwarden;
     };
 
     # The declared 1Password mirror, flattened into what `safix sync` reads: the
@@ -431,8 +527,15 @@ in
     # value resolves to two different strings for those two consumers.
     onepassword = {
       inherit (cfg.onepassword) account;
-      mappings = onepasswordLib.mappingsOf cfg.onepassword;
+      mappings = storeMappings.onepassword;
     };
+
+    # Every store target added since the first four, keyed by its word: its
+    # settings and its mappings, hand-written and expanded from a mirror, in
+    # the one shape `crates/safix-core/src/target_report.rs` reads.
+    stores = lib.mapAttrs' (
+      key: target: lib.nameValuePair target.word (target.projectionOf cfg.${key} storeMappings.${key})
+    ) storeTargets;
 
     # The alphabet a user, anchor or secret name must be drawn from, as the
     # unanchored pattern resolve.nix matches with. `safix adduser` reads it to
@@ -494,6 +597,12 @@ in
               resolve.vaultFile cfg.storage cfg.vault.namingKey "${cfg.storage.encrypted}/root" "yaml"
             );
         readableRoot = if cfg.vault == null then null else cfg.storage.encrypted;
+        # The trees `safix check` walks for generated files no placement names:
+        # public outputs and generator records left by a removed declaration.
+        # The vault's buckets are literal in `resolve.nix` for the reason
+        # `secrets/` is.
+        publicRoot = if cfg.vault == null then cfg.storage.plaintextOutputs else "public";
+        recordsRoot = if cfg.vault == null then cfg.storage.generatorRecords else "state";
       };
 
     # The recipient policy these declarations imply, as text and as the
@@ -503,13 +612,30 @@ in
     policyText = policy.render policyRegistry;
     policyPlan = policy.plan registry;
 
-    # What each declaration of `flake.safix.declarationFile` promises its
-    # consumer, per profile; empty without one.
-    contract = if declared then declarationFile.contract else declarationFileLib.emptyContract;
+    # What each declaration promises its consumer, per profile: the
+    # declaration file's when one is set, `flake.safix.delivery`'s otherwise,
+    # and empty when neither declares anything.
+    contract =
+      if declared then
+        if cfg.delivery.entries != { } || cfg.delivery.scopes != { } then
+          throw "safix delivery: a declaration file declares delivery in its own [profiles] and [scopes]; declare it there rather than in flake.safix.delivery"
+        else
+          declarationFile.contract
+      else
+        declarationFileLib.moduleContract {
+          inherit (cfg) delivery;
+          holders = lib.zipAttrsWith (_: sortNames) (
+            lib.mapAttrsToList (user: lib.mapAttrs (_: _: user)) config.flake.safix.lib.placements
+          );
+        };
 
     # How strictly the repository asks for a reason before a value is
     # revealed; the runtime takes the stricter of this and the user's own.
     inherit (cfg) requireReason;
+
+    # The age plugins recipients may name, with the card plugin beside the
+    # declared ones; the runtime reads this to judge a recipient it is given.
+    agePlugins = resolve.agePluginsOf registry;
 
     # A disposable rendering of the same `policyPlan` for the two sops
     # invocations that need creation rules to reach a vault-rooted document

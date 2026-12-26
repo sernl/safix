@@ -196,7 +196,7 @@
                 safix.importedSecrets.account-password = {
                   sopsFile = "${fixture}/second.yaml";
                   key = "account-password";
-                  neededForUsers = true;
+                  neededFor = "users";
                 };
                 users.users.late-user = {
                   isNormalUser = name != "systemdMachine";
@@ -237,7 +237,7 @@
                   safix.importedSecrets.account-password = {
                     sopsFile = "${fixture}/second.yaml";
                     key = "account-password";
-                    neededForUsers = true;
+                    neededFor = "users";
                   };
                   users.users.mounted-user = {
                     isNormalUser = true;

@@ -40,11 +40,29 @@ Each is a complete tree under [`examples/`](../examples/README.md) that this rep
 - [Templates and services](guides/templates-and-services.md): handing values to a systemd service, templates, `restartUnits` and `reloadUnits`, and values needed before accounts exist.
 - [Migrating from sops-nix and agenix](guides/migrating-from-sops-nix-and-agenix.md): a plan walked end to end, with recovery.
 - [Hardware keys](guides/hardware-keys.md): enrolling a token, uploading it, and the proof it carries.
+- [Upgrading to 0.7](guides/upgrading-to-0-7.md): from 0.6.2 in order, with the edit or command of each step and what to expect.
 - [Runbooks](guides/runbooks/index.md): procedures for exercising the nix-darwin module and hardware enrollment on real hardware, with what to observe and when to stop.
 - [Verifying a release download](guides/verifying-a-release.md): the release archives, checking a checksum and a provenance attestation, and what the archives are not.
 - [Identity backup](guides/identity-backup.md): minting, backing up and restoring an identity, and the independence rule.
 - [Vaults](guides/vault.md): opaque names, the two roots and the commit order.
-- [Syncing to password managers](guides/syncing-password-managers.md): clan, KeePassXC, pass, Bitwarden and 1Password, one section per target.
+- [Syncing to password managers](guides/syncing-password-managers.md): mappings, modes, conflicts, one entry in several stores and mirrors, with a section each for clan, KeePassXC, pass, Bitwarden and 1Password and a table of the other targets.
+- [Syncing with the desktop keyring](guides/secret-service.md): the Secret Service through `secret-tool`, and what it refuses.
+- [Syncing with LastPass](guides/lastpass.md): both directions through `lpass`, and what the two-way companion account gives away.
+- [Syncing with Proton Pass](guides/proton-pass.md): pulling an item and creating an absent one, never changing one that exists.
+- [Reading from Dashlane](guides/dashlane.md), [from Bitwarden Secrets Manager](guides/bitwarden-secrets-manager.md), [from Passbolt](guides/passbolt.md) and [from Keeper](guides/keeper.md): pulls into safix alone, because none of their clients can write a value privately.
+- [Syncing with a SOPS file safix does not govern](guides/sops-files.md): one value in another project's file, and who can read what you write there.
+- [Syncing with an age-encrypted dotenv file](guides/age-dotenv.md): one line of a file encrypted whole, and the recipient list a write needs.
+- [Syncing with gopass and passage](guides/gopass-and-passage.md): one entry of either store, and who decides who can read it.
+- [Reading an EJSON file](guides/ejson.md): one value of the file into safix, and why nothing is written back.
+- [Syncing with a Kubernetes Secret](guides/kubernetes.md): one key of a Secret, and what a cluster does with it.
+- [Syncing with the macOS keychain](guides/macos-keychain.md): one password item through `security`, and what has not been observed.
+- [Syncing with setec](guides/setec.md): a secret on a tailnet's setec server, and how its versions move.
+- [Syncing to secret servers and cloud secret stores](guides/secret-servers.md): OpenBao, HashiCorp Vault, AWS Secrets Manager and Parameter Store, and what happens to a change another writer makes.
+- [Syncing to Google, Azure and Scaleway secret stores](guides/cloud-secret-stores.md): one secret in Google Secret Manager, an Azure key vault or Scaleway Secret Manager.
+- [Syncing to Doppler and Infisical](guides/doppler-and-infisical.md): one config or folder per target, with the value on standard input.
+- [Copying a value into Fly.io app secrets](guides/fly-secrets.md): creating a secret an app does not have, and replacing one yourself.
+- [Copying a value into Cloudflare Secrets Store](guides/cloudflare-secrets-store.md): creating a secret the store does not have, replacing one yourself, and why a Worker's own secrets have no target.
+- [Coming from secretspec providers](guides/coming-from-secretspec-providers.md): what safix offers in place of each store secretspec reaches.
 - [flake-parts](guides/flake-parts.md): the flake module in a dendritic flake, built file by file from the worked example.
 
 ## Concepts
@@ -62,7 +80,7 @@ Each is a complete tree under [`examples/`](../examples/README.md) that this rep
   - [Reading and delivering values](reference/cli/reading-values.md)
   - [Generating and rotating values](reference/cli/generating-and-rotating.md)
   - [Drift and convergence](reference/cli/drift-and-convergence.md)
-  - [Password managers and the clan bridge](reference/cli/password-managers.md)
+  - [Password managers and the clan bridge](reference/cli/password-managers.md), with a table of every sync target: its tool, its modes and what was observed
   - [People and identities](reference/cli/people-and-identities.md)
   - [Migration and installation](reference/cli/migration-and-installation.md)
   - [Completions, schemas and the secretspec provider](reference/cli/tooling.md)

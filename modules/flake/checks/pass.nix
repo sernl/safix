@@ -274,9 +274,15 @@
             bitwarden = reservedIdMessagesFor "bitwarden";
             onepassword = reservedIdMessagesFor "1password";
             all = reservedIdMessagesFor "all";
+            lastpass = reservedIdMessagesFor "lastpass";
+            protonpass = reservedIdMessagesFor "protonpass";
+            dashlane = reservedIdMessagesFor "dashlane";
+            bws = reservedIdMessagesFor "bws";
+            passbolt = reservedIdMessagesFor "passbolt";
+            keeper = reservedIdMessagesFor "keeper";
           };
 
-          # The six words asserted above are the whole of the shared list rather
+          # The words asserted above are the whole of the shared list rather
           # than a sample of it, so a word added there without a field here is a
           # failure rather than an untested refusal.
           reservedWords = reserved.ids;
@@ -400,6 +406,24 @@
             all = [
               "flake.safix.pass.mappings.all is named 'all', which sync and audit read as a target keyword rather than a mapping name"
             ];
+            lastpass = [
+              "flake.safix.pass.mappings.lastpass is named 'lastpass', which sync and audit read as a target keyword rather than a mapping name"
+            ];
+            protonpass = [
+              "flake.safix.pass.mappings.protonpass is named 'protonpass', which sync and audit read as a target keyword rather than a mapping name"
+            ];
+            dashlane = [
+              "flake.safix.pass.mappings.dashlane is named 'dashlane', which sync and audit read as a target keyword rather than a mapping name"
+            ];
+            bws = [
+              "flake.safix.pass.mappings.bws is named 'bws', which sync and audit read as a target keyword rather than a mapping name"
+            ];
+            passbolt = [
+              "flake.safix.pass.mappings.passbolt is named 'passbolt', which sync and audit read as a target keyword rather than a mapping name"
+            ];
+            keeper = [
+              "flake.safix.pass.mappings.keeper is named 'keeper', which sync and audit read as a target keyword rather than a mapping name"
+            ];
           };
 
           reservedWords = [
@@ -409,6 +433,32 @@
             "bitwarden"
             "1password"
             "all"
+            "secret-service"
+            "lastpass"
+            "protonpass"
+            "dashlane"
+            "bws"
+            "passbolt"
+            "keeper"
+            "sops-file"
+            "age-dotenv"
+            "gopass"
+            "passage"
+            "ejson"
+            "kubernetes"
+            "macos-keychain"
+            "setec"
+            "openbao"
+            "hashicorp-vault"
+            "aws-secrets-manager"
+            "aws-parameter-store"
+            "google-secret-manager"
+            "azure-key-vault"
+            "scaleway-secret-manager"
+            "doppler"
+            "infisical"
+            "fly"
+            "cloudflare"
           ];
 
           bothFaultsMessages = [

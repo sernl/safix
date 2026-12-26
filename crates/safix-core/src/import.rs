@@ -43,6 +43,7 @@ pub struct Assignment {
 
 /// How a source is read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Format {
     /// `KEY=value` lines, read by [`dotenv::parse`].
     Dotenv,
@@ -430,7 +431,7 @@ pub fn plan(workspace: &Workspace, user: &str, source: Source, only: &[String]) 
         .collect();
     set::refuse_bad_repository_state(workspace, &touches)?;
 
-    let identities = Identities::from_environment();
+    let identities = Identities::from_environment()?;
     for item in &mut items {
         let Some(assignment) = source.assignments.get(item.index) else {
             continue;
@@ -822,7 +823,7 @@ pub fn delete_source(
         });
     }
 
-    let identities = Identities::from_environment();
+    let identities = Identities::from_environment()?;
     for item in &plan.items {
         if !matches!(item.outcome, Outcome::Import | Outcome::HeldEqual) {
             continue;

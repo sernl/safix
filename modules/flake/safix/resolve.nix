@@ -136,6 +136,9 @@ let
       # an entry naming none carries no deadline, so every existing caller
       # resolves exactly today's placements.
       rotation ? { },
+      # The declared age plugins, defaulted the same way: a registry that
+      # declares none may name the card plugin's recipients and no other's.
+      agePlugins ? { },
     }:
     {
       inherit
@@ -149,6 +152,7 @@ let
         namingKey
         storage
         rotation
+        agePlugins
         ;
     };
 
@@ -679,6 +683,49 @@ let
   ];
 
   isPgp = key: lib.hasPrefix "pgp:" key;
+  # The type an `age1<type>1…` recipient names, by its shape alone: everything
+  # between `age1` and the last `1`, followed by bech32 characters and nothing
+  # else. `recipient::declared_type` reads it the same way; a pattern cannot
+  # check a checksum, so neither side does here.
+  declaredRecipientType =
+    key:
+    let
+      found = builtins.match "age1(.+)1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]+" key;
+    in
+    if found == null then null else builtins.head found;
+
+  # The age plugins a registry may encrypt to: the declared ones and the card
+  # plugin, which no declaration redefines.
+  agePluginsOf =
+    r:
+    (r.agePlugins or { })
+    // {
+      yubikey = {
+        interactive = true;
+        generate = null;
+      };
+    };
+
+  # What a declared recipient breaks: `null`, `"interactive"` for one that
+  # needs a person present declared as its holder's own, or the name of an
+  # undeclared plugin it belongs to.
+  recipientKindRule =
+    r: primary: key:
+    let
+      type = declaredRecipientType key;
+      plugins = agePluginsOf r;
+      interactive =
+        if type == "tag" || type == "tagpq" then true else plugins.${type}.interactive or false;
+    in
+    if type == null || type == "pq" then
+      null
+    else if type != "tag" && type != "tagpq" && !(plugins ? ${type}) then
+      type
+    else if primary && interactive then
+      "interactive"
+    else
+      null;
+
   validRecipient =
     key:
     if isPgp key then
@@ -935,7 +982,9 @@ let
           file =
             if r.namingKey != null then vaultFile r.storage r.namingKey logicalFile format else logicalFile;
           inherit shared format;
-          neededForUsers = entry.neededForUsers or false;
+          neededFor = entry.neededFor or "services";
+          delivery = entry.delivery or "link";
+          intermediary = entry.intermediary or false;
           restartUnits = entry.restartUnits or [ ];
           reloadUnits = entry.reloadUnits or [ ];
           key =
@@ -1124,18 +1173,25 @@ let
   # itself, and every name in that generator's `files` is produced by it too, so
   # a dependency on either kind of output resolves to the one generator that has
   # to run first.
+  #
+  # Only the user's own generators count. An entry another person's grant
+  # reaches carries its owner's generator, and that generator is the owner's to
+  # run: the grantee reads the value, and a run of theirs minting it would
+  # replace another person's value under their own name.
+  ownGenerator =
+    placements: n: placements.${n}.generator != null && placements.${n}.origin != "shared";
+
   producersOf =
     placements:
     lib.foldl' (
       acc: name:
-      let
-        g = placements.${name}.generator;
-      in
-      if g == null then acc else acc // lib.genAttrs ([ name ] ++ builtins.attrNames g.files) (_: name)
+      if !(ownGenerator placements name) then
+        acc
+      else
+        acc // lib.genAttrs ([ name ] ++ builtins.attrNames placements.${name}.generator.files) (_: name)
     ) { } (builtins.attrNames placements);
 
-  generatorsIn =
-    placements: lib.filter (n: placements.${n}.generator != null) (builtins.attrNames placements);
+  generatorsIn = placements: lib.filter (ownGenerator placements) (builtins.attrNames placements);
 
   # Generator name -> the generators it must run after. A dependency on a secret
   # nobody generates contributes no edge: its value is already in the file, and a
@@ -1261,6 +1317,10 @@ let
             files = n: builtins.attrNames p.${n}.generator.files;
             promptNames = n: builtins.attrNames p.${n}.generator.prompts;
             script = n: p.${n}.generator.script;
+            persisted = n: lib.filter (q: p.${n}.generator.prompts.${q}.persist) (promptNames n);
+            # Every output is a persisted prompt, so the script, if any, has
+            # nothing left that it must write.
+            allPersisted = n: lib.all (o: lib.elem o (persisted n)) (outputsOf n);
             validationOf = n: p.${n}.generator.validation;
             outputsOf = n: [ n ] ++ files n;
 
@@ -1279,7 +1339,7 @@ let
             scriptShape = lib.concatMap (
               n:
               lib.optional (
-                script n == ""
+                script n == "" && !(allPersisted n)
               ) "${at n} declares neither a script nor a type, so it would mint nothing"
               ++ map (
                 f:
@@ -1344,19 +1404,76 @@ let
               ) (lib.filter (f: builtins.elem (roleOf f) typed.privateRoles && !(fileRecord n f).secret) claimed)
             ) typedGens;
 
+            # `<owner>/<name>` reads another person's public output, which is
+            # in the repository in the clear and so crosses people without an
+            # audience decision. Another person's secret is read only through
+            # a grant, which puts it in this user's own set under its bare
+            # name: the refusal names that grant rather than implying it.
+            crossParts = d: lib.splitString "/" d;
+            crossOwner = d: builtins.head (crossParts d);
+            crossName = d: lib.last (crossParts d);
+            grantHint =
+              owner: name:
+              "flake.safix.users.${owner}.sharedWith.${user}.${name} = { }; would put it in ${user}'s audience, after which the generator depends on '${name}'";
             crossUser = lib.concatMap (
               n:
-              map (
+              lib.concatMap (
                 d:
-                "${at n} depends on '${d}', which names another person's secret. Custody here is independent: the machine running the generator holds no identity that opens another person's file, so there is no plaintext for the script to read. Give this user their own entry for that value instead."
+                let
+                  owner = crossOwner d;
+                  name = crossName d;
+                  theirs = placements.${owner} or { };
+                  bareKeys = map (b: producers.${b} or b) (lib.filter (b: !(lib.hasInfix "/" b)) (deps n));
+                in
+                if builtins.length (crossParts d) != 2 || owner == "" || name == "" then
+                  [ "${at n} depends on '${d}', which is neither a name nor <owner>/<name>" ]
+                else if !(r.users ? ${owner}) then
+                  [ "${at n} depends on '${d}', but '${owner}' is not a declared person of flake.safix.users" ]
+                else if owner == user then
+                  [ "${at n} depends on '${d}', which names ${user}'s own entry; write '${name}'" ]
+                else if !(theirs ? ${name}) || theirs.${name}.origin == "shared" then
+                  [ "${at n} depends on '${d}', which flake.safix.users.${owner} does not hold" ]
+                else if theirs.${name}.public == null then
+                  [
+                    "${at n} depends on '${d}', which is a secret of ${owner}'s. Another person's secret is read only when its audience includes this user, and the dependency does not decide that: ${grantHint owner name}."
+                  ]
+                else if builtins.elem owner bareKeys then
+                  [
+                    "${at n} depends on '${d}' and on a value staged under $in/${owner}, so both would be staged at one path; rename one of them"
+                  ]
+                else
+                  [ ]
               ) (lib.filter (d: lib.hasInfix "/" d) (deps n))
             ) gens;
 
+            # Who else holds a name this user does not, so the refusal can say
+            # which grant would make it readable.
+            ownersOf =
+              d:
+              lib.filter (u: u != user && (placements.${u} ? ${d}) && placements.${u}.${d}.origin != "shared") (
+                builtins.attrNames r.users
+              );
             unknownDependency = lib.concatMap (
               n:
-              map (d: "${at n} depends on '${d}', which flake.safix.users.${user} does not hold") (
-                lib.filter (d: !(lib.hasInfix "/" d) && !(p ? ${d})) (deps n)
-              )
+              map (
+                d:
+                "${at n} depends on '${d}', which flake.safix.users.${user} does not hold"
+                + lib.concatMapStrings (
+                  owner:
+                  if placements.${owner}.${d}.public != null then
+                    "; ${owner} publishes it, so write '${owner}/${d}'"
+                  else
+                    "; ${owner} holds it, and ${grantHint owner d}"
+                ) (ownersOf d)
+              ) (lib.filter (d: !(lib.hasInfix "/" d) && !(p ? ${d})) (deps n))
+            ) gens;
+
+            unsafeTag = lib.concatMap (
+              n:
+              map (
+                t:
+                "${at n} carries the tag '${t}', which is not [a-z0-9][a-z0-9_-]* and so cannot be named on the command line"
+              ) (lib.filter (t: !(wellFormedName t)) p.${n}.generator.tags)
             ) gens;
 
             # A dependency this same generator produces — the entry it is
@@ -1492,7 +1609,35 @@ let
               lib.optional (!(lib.hasInfix "$out" (script n) || lib.hasInfix "\${out}" (script n))) (
                 "${at n} never references $out, so it would write no output file and be refused at run time with \"did not write a file for '${n}'\" — a message naming the symptom rather than the cause. Under the 0.2 contract (openspec change 'clan-generator-contract') a script writes each declared output to $out/<name>; standard output is no longer the value."
               )
-            ) (lib.filter (n: script n != "") scriptGens);
+            ) (lib.filter (n: script n != "" && !(allPersisted n)) scriptGens);
+
+            # A persisted prompt is stored as the output of its own name, so that
+            # name has to be one; and an answer read without echo is not
+            # published into the plaintext tree.
+            persistShape = lib.concatMap (
+              n:
+              lib.concatMap (
+                q:
+                let
+                  prompt = p.${n}.generator.prompts.${q};
+                in
+                if !(lib.elem q (outputsOf n)) then
+                  [
+                    "${at n} persists the prompt '${q}', which names no output of this generator; a persisted prompt is stored as the output of the same name, so name it after the entry or one of its files"
+                  ]
+                else
+                  lib.optional
+                    (
+                      q != n
+                      && !(fileRecord n q).secret
+                      && lib.elem prompt.type [
+                        "hidden"
+                        "multiline-hidden"
+                      ]
+                    )
+                    "${at n} persists the ${prompt.type} prompt '${q}' into '${q}', whose secret is false; an answer read without echo is not published in the plaintext tree"
+              ) (persisted n)
+            ) scriptGens;
 
             unsafePromptName = lib.concatMap (
               n:
@@ -1511,6 +1656,7 @@ let
             structural =
               crossUser
               ++ unknownDependency
+              ++ unsafeTag
               ++ selfDependency
               ++ unknownFile
               ++ selfFile
@@ -1523,6 +1669,7 @@ let
               ++ noOutputReference
               ++ unsafePromptName
               ++ scriptShape
+              ++ persistShape
               ++ typedShape;
 
             cyclic =
@@ -1861,6 +2008,72 @@ let
             "machines"
             "organizations"
           ];
+      # recipientKindErrors: a plugin recipient whose plugin is not declared,
+      # and a recipient that needs a person present as a person's or a
+      # machine's own. `recipient::declaration_rule` is the Rust half.
+      recipientKindErrors =
+        let
+          judged =
+            where: primary: key:
+            let
+              rule = recipientKindRule r primary key;
+            in
+            if rule == null then
+              [ ]
+            else if rule == "interactive" then
+              [
+                "${where} declares as its own recipient one that needs a person present to decrypt; it belongs among its recovery recipients"
+              ]
+            else
+              [
+                "${where} names a recipient of the age plugin '${rule}', which flake.safix.agePlugins does not declare"
+              ];
+        in
+        lib.concatMap (
+          user:
+          let
+            userRec = r.users.${user};
+            where = "flake.safix.users.${user}";
+          in
+          lib.concatMap (judged where true) (lib.optional (userRec.recipient != null) userRec.recipient)
+          ++ lib.concatMap (judged where false) (
+            map (recovery: recovery.key) (lib.attrValues userRec.recoveryRecipients)
+          )
+        ) (builtins.attrNames r.users)
+        ++ lib.concatMap (
+          machine:
+          lib.concatMap (judged "flake.safix.machines.${machine}" true) (
+            lib.optional (r.machines.${machine}.recipient != null) r.machines.${machine}.recipient
+          )
+        ) (builtins.attrNames r.machines)
+        ++ lib.concatMap (
+          organization:
+          lib.concatMap (judged "flake.safix.organizations.${organization}" false) (
+            custodyOf r.organizations.${organization}
+          )
+        ) (builtins.attrNames r.organizations);
+      # agePluginNameErrors: `recipient::undeclarable_plugin` is the Rust half.
+      agePluginNameErrors = lib.concatMap (
+        name:
+        if builtins.match "[a-z0-9+._-]+" name == null then
+          [
+            "flake.safix.agePlugins.${name} is not a plugin name age runs: lower-case letters, digits, +, ., _ and -"
+          ]
+        else if
+          builtins.elem name [
+            "pq"
+            "tag"
+            "tagpq"
+          ]
+        then
+          [ "flake.safix.agePlugins.${name} is a recipient type age implements itself, not a plugin" ]
+        else if name == "yubikey" then
+          [
+            "flake.safix.agePlugins.yubikey is the card plugin, which is built in and cannot be redeclared"
+          ]
+        else
+          [ ]
+      ) (builtins.attrNames (r.agePlugins or { }));
       formatAudienceErrors =
         if baseErrors != [ ] || entryErrors != [ ] then
           [ ]
@@ -2419,6 +2632,36 @@ let
           )
         ) (ownedNames r.users.${owner})
       ) names;
+
+      # An intermediary is never installed, and an audience naming a machine
+      # would hand that machine's host key a value nothing on it is meant to
+      # read: installing nothing does not take the decryption away.
+      #
+      # A carried name the catalogue does not have is no custody violation: looking
+      # the entry up is what refuses it, so it is left to that refusal.
+      intermediaryReachesMachine =
+        let
+          declared = owner: name: r.users.${owner}.private ? ${name} || r.catalogue ? ${name};
+        in
+        lib.concatMap (
+          owner:
+          lib.concatMap (
+            name:
+            let
+              entry = ownEntry r owner name;
+              machinesIn = lib.unique (
+                lib.filter (isMachine r) (lib.concatMap (e: leavesOf r (refOfElement e)) (audienceOf r owner name))
+              );
+            in
+            lib.optional ((entry.intermediary or false) && machinesIn != [ ]) (
+              "flake.safix.users.${owner}'s '${name}' is intermediary, but its audience reaches the machine${
+                lib.optionalString (builtins.length machinesIn > 1) "s"
+              } ${lib.concatMapStringsSep ", " (m: "'${m}'") (sortNames machinesIn)}. "
+              + "An intermediary is never installed, and a machine in its audience could still decrypt it with its host key; "
+              + "drop the grant, or drop `intermediary` if the machine is meant to receive it."
+            )
+          ) (lib.filter (declared owner) (ownedNames r.users.${owner}))
+        ) names;
       baseErrors =
         unsafeUserName
         ++ unsafeSubjectName
@@ -2452,12 +2695,36 @@ let
         ++ sharedTwice
         ++ sharedAndGranted
         ++ sharedPrivateEntry
-        ++ crossSiloAudience;
+        ++ crossSiloAudience
+        ++ intermediaryReachesMachine;
+
+      # sops-nix's name for the users phase, and safix's up to 0.6.x, named
+      # with its replacement rather than accepted and dropped.
+      retiredNeededForUsers =
+        let
+          retired =
+            path: entries:
+            map
+              (
+                name:
+                "${path}.${name}.neededForUsers was replaced in safix 0.7.0: write neededFor = \"users\" for an entry installed before user creation, and remove neededForUsers = false, which is the default"
+              )
+              (
+                sortNames (builtins.attrNames (lib.filterAttrs (_: e: (e.neededForUsers or null) != null) entries))
+              );
+        in
+        retired "flake.safix.catalogue" r.catalogue
+        ++ lib.concatMap (user: retired "flake.safix.users.${user}.private" r.users.${user}.private) (
+          sortNames (builtins.attrNames r.users)
+        );
     in
-    baseErrors
+    retiredNeededForUsers
+    ++ baseErrors
     ++ entryErrors
     ++ undefinedRotationPolicy
     ++ recipientErrors
+    ++ agePluginNameErrors
+    ++ recipientKindErrors
     ++ formatAudienceErrors
     ++ fileCollisions;
 
@@ -2644,6 +2911,9 @@ let
       # deadline: the entry type a provisioner receives has no rotation field,
       # and a deadline decides nothing about where a value is written.
       rotation ? { },
+      # Accepted and forwarded for `rotation`'s reason: the registry `bound`
+      # hands over carries the declared plugins the recipient rules read.
+      agePlugins ? { },
       root,
       user ? null,
       machine ? null,
@@ -2662,6 +2932,7 @@ let
           silos
           storage
           rotation
+          agePlugins
           ;
       };
 
@@ -2670,6 +2941,7 @@ let
       # dropped from a person's: there is no ciphertext, no key and no creation
       # rule for the provisioner to decrypt.
       publicOwned = src: (placementsIn r).${src.owner}.${src.name}.public != null;
+      intermediaryOwned = src: (placementsIn r).${src.owner}.${src.name}.intermediary;
 
       forMachine =
         let
@@ -2711,7 +2983,7 @@ let
                 else
                   logicalKey;
             }
-        ) (lib.filterAttrs (_key: src: !(publicOwned src)) sources);
+        ) (lib.filterAttrs (_key: src: !(publicOwned src) && !(intermediaryOwned src)) sources);
 
       forUser =
         let
@@ -2732,9 +3004,9 @@ let
 
           forceSet = mergeSets ([ (profile.perHost.${hostname}.force or { }) ] ++ perTagSets "force");
 
-          selected = removeAttrs (
-            (removeAttrs addSet (builtins.attrNames omitSet)) // forceSet
-          ) publicOutputs;
+          selected = removeAttrs ((removeAttrs addSet (builtins.attrNames omitSet)) // forceSet) (
+            publicOutputs ++ intermediaries
+          );
 
           # A public output is dropped from the selection, and this is the one
           # place it is dropped, so that `resolveSet`, `resolveNames` and
@@ -2752,6 +3024,12 @@ let
           # A module reads its bytes with `flake.safix.lib.publicValue` at
           # evaluation, or its path with `outputPath`.
           publicOutputs = lib.filter (name: (placementsIn r).${user}.${name}.public != null) (
+            builtins.attrNames (placementsIn r).${user}
+          );
+
+          # An intermediary is dropped here too, for its own reason: it exists
+          # as an input to other generators and is never installed anywhere.
+          intermediaries = lib.filter (name: (placementsIn r).${user}.${name}.intermediary) (
             builtins.attrNames (placementsIn r).${user}
           );
         in
@@ -2952,7 +3230,8 @@ let
           {
             inherit (secret) mode sopsFile;
             format = secret.format or "yaml";
-            neededForUsers = secret.neededForUsers or false;
+            neededFor = secret.neededFor or "services";
+            delivery = secret.delivery or "link";
             restartUnits = secret.restartUnits or [ ];
             reloadUnits = secret.reloadUnits or [ ];
           }
@@ -2975,6 +3254,7 @@ in
 {
   inherit
     nameRegex
+    agePluginsOf
     audienceFileOf
     audienceMarkers
     audienceSeparator
@@ -3002,6 +3282,7 @@ in
     wellFormedStorageRoot
     storageOverlap
     storageViolations
+    expandGroups
     ;
 
   violations = entryPoint violationsIn;

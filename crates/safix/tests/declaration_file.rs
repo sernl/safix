@@ -17,6 +17,7 @@
 mod harness;
 
 use harness::{Fixture, Run};
+use std::fmt::Write as _;
 
 /// No program by this name exists, so a run that evaluates anything fails.
 const NO_NIX: (&str, &str) = ("SAFIX_NIX", "/nonexistent/safix-test/nix");
@@ -503,7 +504,8 @@ fn an_identity_that_opens_nothing_is_named_in_the_refusal() {
         )
         .expect_refusal("set with an identity that opens nothing");
     wrong.says("sops set exited with status 128");
-    wrong.says(&format!("no identity in {other} opens"));
+    wrong.says(&format!("no identity safix offered opens the document's data key; it offered the age identities in {other}"));
+    wrong.says(&format!("file: {other}, which SOPS_AGE_KEY_FILE names"));
     wrong.silent_about("two-canary-7");
 
     let none = fixture
@@ -518,9 +520,181 @@ fn an_identity_that_opens_nothing_is_named_in_the_refusal() {
         )
         .expect_refusal("set with no identity file");
     none.says("sops set exited with status 128");
-    none.says("no identity file was found");
-    none.says("$XDG_CONFIG_HOME/sops/age/keys.txt");
+    none.says("no identity was found to open the document's data key");
+    none.says(&format!(
+        "file: none; SOPS_AGE_KEY_FILE and SAFIX_AGE_KEY_FILE are unset, and there is no {config}/sops/age/keys.txt"
+    ));
     none.silent_about("two-canary-7");
+}
+
+// ── store mappings and mirrors ──────────────────────────────────────────────
+
+/// A mapping and a mirror written in `safix.toml` reach `safix sync` through
+/// the built-in resolver: the hand-written mapping and the one entry the
+/// mirror's glob selects are pushed, and the entry the glob leaves out is not.
+#[test]
+fn a_mapping_and_a_mirror_in_the_file_are_converged_without_nix() {
+    let fixture = Fixture::new();
+    let declarations = format!(
+        "[project]\n\
+         name = \"demo\"\n\
+         revision = \"1.0\"\n\
+         \n\
+         [users.alice]\n\
+         recipient = \"{alice}\"\n\
+         \n\
+         [profiles.default]\n\
+         API_TOKEN = {{ held_by = \"alice\" }}\n\
+         DEPLOY_KEY = {{ held_by = \"alice\" }}\n\
+         MAIL_PASSWORD = {{ held_by = \"alice\" }}\n\
+         \n\
+         [pass]\n\
+         store = \"{store}\"\n\
+         \n\
+         [pass.mappings.api]\n\
+         mode = \"safix-to-pass\"\n\
+         safix = {{ user = \"alice\", name = \"api_token\" }}\n\
+         pass = {{ path = \"alice/api\" }}\n\
+         \n\
+         [mirrors.everyone]\n\
+         users = [\"alice\"]\n\
+         names = [\"deploy*\"]\n\
+         pass = {{ mode = \"safix-to-pass\", pass = {{ path = \"mirrored/{{user}}/{{name}}\", fields = {{ username = \"{{user}}\" }} }} }}\n",
+        alice = fixture.alice,
+        store = fixture.pass_store().display(),
+    );
+    std::fs::write(fixture.repo.join("safix.toml"), declarations).unwrap();
+    commit(&fixture, "declare in safix.toml");
+    run(&fixture, &["fix", "--yes"], None).expect_success("fix writes the policy");
+    commit(&fixture, "policy");
+    for (name, value) in [
+        ("api_token", "toml-api-canary"),
+        ("deploy_key", "toml-deploy-canary"),
+        ("mail_password", "toml-mail-canary"),
+    ] {
+        run(&fixture, &["set", "alice", name], Some(value)).expect_success("seeding");
+    }
+    fixture.pass_store_exists();
+
+    let mut extra = fixture.pass_env();
+    extra.push((NO_NIX.0.to_owned(), NO_NIX.1.to_owned()));
+    let extra: Vec<(&str, &str)> = extra
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .collect();
+    let synced = fixture
+        .run_sync(&["sync", "pass"], "", &extra)
+        .expect_success("a sync of the file's own mappings");
+    synced.says("api  alice.api_token -> alice/api  safix-to-pass  updated");
+    synced.says(
+        "everyone.alice.deploy_key  alice.deploy_key -> mirrored/alice/deploy_key  safix-to-pass  updated",
+    );
+    synced.silent_about("mail_password");
+
+    assert_eq!(
+        fixture.pass_holds("alice/api").as_deref(),
+        Some("toml-api-canary")
+    );
+    assert_eq!(
+        fixture.pass_holds("mirrored/alice/deploy_key").as_deref(),
+        Some("toml-deploy-canary\n\nlogin: alice\n"),
+        "the mirror's substituted field did not reach the record"
+    );
+    assert_eq!(fixture.pass_holds("mirrored/alice/mail_password"), None);
+}
+
+/// One entry mapped to a registered target and to pass, and a mirror with a leg
+/// on each, written in `safix.toml`: one `safix sync` converges all of them,
+/// and no `nix` program runs.
+#[test]
+fn one_run_converges_an_entry_with_the_keyring_and_pass_without_nix() {
+    let fixture = Fixture::new();
+    let declarations = format!(
+        "[project]\n\
+         name = \"demo\"\n\
+         revision = \"1.0\"\n\
+         \n\
+         [users.alice]\n\
+         recipient = \"{alice}\"\n\
+         \n\
+         [profiles.default]\n\
+         API_TOKEN = {{ held_by = \"alice\" }}\n\
+         DEPLOY_KEY = {{ held_by = \"alice\" }}\n\
+         \n\
+         [pass]\n\
+         store = \"{store}\"\n\
+         \n\
+         [pass.mappings.api]\n\
+         mode = \"two-way\"\n\
+         safix = {{ user = \"alice\", name = \"api_token\" }}\n\
+         pass = {{ path = \"alice/api\" }}\n\
+         \n\
+         [secret-service.mappings.api-keyring]\n\
+         mode = \"two-way\"\n\
+         safix = {{ user = \"alice\", name = \"api_token\" }}\n\
+         secret-service = {{ attributes = {{ service = \"api\", account = \"alice\" }} }}\n\
+         \n\
+         [mirrors.deploys]\n\
+         users = [\"alice\"]\n\
+         names = [\"deploy*\"]\n\
+         pass = {{ mode = \"safix-to-pass\", pass = {{ path = \"mirrored/{{name}}\" }} }}\n\
+         secret-service = {{ mode = \"safix-to-secret-service\", secret-service = {{ attributes = {{ service = \"{{name}}\", account = \"{{user}}\" }} }} }}\n",
+        alice = fixture.alice,
+        store = fixture.pass_store().display(),
+    );
+    std::fs::write(fixture.repo.join("safix.toml"), declarations).unwrap();
+    commit(&fixture, "declare in safix.toml");
+    run(&fixture, &["fix", "--yes"], None).expect_success("fix writes the policy");
+    commit(&fixture, "policy");
+    for (name, value) in [
+        ("api_token", "toml-api-canary"),
+        ("deploy_key", "toml-deploy-canary"),
+    ] {
+        run(&fixture, &["set", "alice", name], Some(value)).expect_success("seeding");
+    }
+    fixture.pass_store_exists();
+
+    let mut extra = fixture.pass_env();
+    extra.extend(fixture.secret_service_env());
+    // The bare form could reach a database, so the harness wants the stub named.
+    extra.extend(fixture.store_env());
+    extra.push((NO_NIX.0.to_owned(), NO_NIX.1.to_owned()));
+    let extra: Vec<(&str, &str)> = extra
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .collect();
+    let synced = fixture
+        .run_sync(&["sync"], "", &extra)
+        .expect_success("one run over both stores");
+    synced.says("api  alice.api_token -> alice/api  two-way  updated");
+    synced.says("api-keyring  alice.api_token -> account=alice service=api  two-way  updated");
+    synced.says(
+        "deploys.alice.deploy_key  alice.deploy_key -> account=alice service=deploy_key  safix-to-secret-service  updated",
+    );
+
+    assert_eq!(
+        fixture.pass_holds("alice/api").as_deref(),
+        Some("toml-api-canary")
+    );
+    assert_eq!(
+        fixture.pass_holds("mirrored/deploy_key").as_deref(),
+        Some("toml-deploy-canary")
+    );
+    let keyring =
+        std::fs::read_to_string(fixture.secret_service_spool().join("keyring.json")).unwrap();
+    // The stand-in keeps each value as hexadecimal.
+    for value in ["toml-api-canary", "toml-deploy-canary"] {
+        let held = value.bytes().fold(String::new(), |mut held, byte| {
+            write!(held, "{byte:02x}").unwrap();
+            held
+        });
+        assert!(keyring.contains(&held), "{value} did not reach the keyring");
+    }
+
+    let again = fixture
+        .run_sync(&["sync"], "", &extra)
+        .expect_success("a second run");
+    again.says("api-keyring  alice.api_token <-> account=alice service=api  two-way  unchanged");
 }
 
 // ── the editor schema and the parser ───────────────────────────────────────
@@ -570,6 +744,7 @@ fn levels() -> Vec<Level> {
     let users = format!("{PROJECT}[users.alice]\n");
     let recovery = format!("{PROJECT}[users.alice.recovery_recipients.paper]\nkey = \"k\"\n");
     let storage = format!("{PROJECT}[storage]\n");
+    let plugin = format!("{PROJECT}[age_plugins.tpm]\n");
     let rotation = format!("{PROJECT}[rotation.weekly]\nevery = \"1w\"\n");
     let scope = format!("{PROJECT}[scopes.db]\nsecrets = [\"TOKEN\"]\n");
     let defaults = format!("{PROJECT}[profiles.default.defaults]\n");
@@ -581,10 +756,54 @@ fn levels() -> Vec<Level> {
             read: vec![
                 ("project", PROJECT.to_owned()),
                 ("users", users.clone()),
+                ("age_plugins", plugin.clone()),
                 ("storage", storage.clone()),
                 ("rotation", rotation.clone()),
                 ("profiles", format!("{PROJECT}[profiles.default]\n")),
                 ("scopes", scope.clone()),
+                ("keepassxc", format!("{PROJECT}[keepassxc]\n")),
+                ("pass", format!("{PROJECT}[pass]\n")),
+                ("secret-service", format!("{PROJECT}[secret-service]\n")),
+                ("lastpass", format!("{PROJECT}[lastpass]\n")),
+                ("protonpass", format!("{PROJECT}[protonpass]\n")),
+                ("dashlane", format!("{PROJECT}[dashlane]\n")),
+                ("bws", format!("{PROJECT}[bws]\n")),
+                ("passbolt", format!("{PROJECT}[passbolt]\n")),
+                ("keeper", format!("{PROJECT}[keeper]\n")),
+                ("sops-file", format!("{PROJECT}[sops-file]\n")),
+                ("age-dotenv", format!("{PROJECT}[age-dotenv]\n")),
+                ("gopass", format!("{PROJECT}[gopass]\n")),
+                ("passage", format!("{PROJECT}[passage]\n")),
+                ("ejson", format!("{PROJECT}[ejson]\n")),
+                ("kubernetes", format!("{PROJECT}[kubernetes]\n")),
+                ("macos-keychain", format!("{PROJECT}[macos-keychain]\n")),
+                ("setec", format!("{PROJECT}[setec]\n")),
+                ("openbao", format!("{PROJECT}[openbao]\n")),
+                ("hashicorp-vault", format!("{PROJECT}[hashicorp-vault]\n")),
+                (
+                    "aws-secrets-manager",
+                    format!("{PROJECT}[aws-secrets-manager]\n"),
+                ),
+                (
+                    "aws-parameter-store",
+                    format!("{PROJECT}[aws-parameter-store]\n"),
+                ),
+                (
+                    "google-secret-manager",
+                    format!("{PROJECT}[google-secret-manager]\n"),
+                ),
+                ("azure-key-vault", format!("{PROJECT}[azure-key-vault]\n")),
+                (
+                    "scaleway-secret-manager",
+                    format!("{PROJECT}[scaleway-secret-manager]\n"),
+                ),
+                ("doppler", format!("{PROJECT}[doppler]\n")),
+                ("infisical", format!("{PROJECT}[infisical]\n")),
+                ("fly", format!("{PROJECT}[fly]\n")),
+                ("cloudflare", format!("{PROJECT}[cloudflare]\n")),
+                ("bitwarden", format!("{PROJECT}[bitwarden]\n")),
+                ("onepassword", format!("{PROJECT}[onepassword]\n")),
+                ("mirrors", format!("{PROJECT}[mirrors]\n")),
             ],
             refused: [
                 "providers",
@@ -596,10 +815,6 @@ fn levels() -> Vec<Level> {
                 "silos",
                 "vault",
                 "bridge",
-                "keepassxc",
-                "pass",
-                "bitwarden",
-                "onepassword",
                 "onboarding_hook",
                 "enroll_hook",
                 "extra_governed_files",
@@ -685,9 +900,25 @@ fn levels() -> Vec<Level> {
             unknown: format!("{rotation}nonesuch = \"x\"\n"),
         },
         Level {
+            name: "age-plugin",
+            properties: "/$defs/agePlugin/properties",
+            read: each(
+                &plugin,
+                &[
+                    ("interactive", "interactive = false"),
+                    ("generate", "generate = [\"--generate\"]"),
+                ],
+            ),
+            refused: Vec::new(),
+            unknown: format!("{plugin}nonesuch = \"x\"\n"),
+        },
+        Level {
             name: "scope",
             properties: "/$defs/scope/properties",
-            read: vec![("secrets", scope.clone())],
+            read: vec![
+                ("secrets", scope.clone()),
+                ("redact", format!("{scope}redact = true\n")),
+            ],
             refused: Vec::new(),
             unknown: format!("{scope}nonesuch = \"x\"\n"),
         },
@@ -715,6 +946,7 @@ fn levels() -> Vec<Level> {
                 ("type", "type = \"password\"".to_owned()),
                 ("generate", "generate = true".to_owned()),
                 ("as_path", "as_path = true".to_owned()),
+                ("redact", "redact = true".to_owned()),
                 ("composed", "composed = \"x\"".to_owned()),
                 ("encoding", "encoding = \"hex\"".to_owned()),
                 ("extract", format!("{extract} }}")),
@@ -730,7 +962,9 @@ fn levels() -> Vec<Level> {
                 ("mode", "mode = \"0400\"".to_owned()),
                 ("owner", "owner = \"root\"".to_owned()),
                 ("group", "group = \"root\"".to_owned()),
-                ("needed_for_users", "needed_for_users = true".to_owned()),
+                ("needed_for", "needed_for = \"users\"".to_owned()),
+                ("delivery", "delivery = \"copy\"".to_owned()),
+                ("intermediary", "intermediary = true".to_owned()),
                 ("restart_units", "restart_units = []".to_owned()),
                 ("reload_units", "reload_units = []".to_owned()),
             ]
@@ -745,6 +979,7 @@ fn levels() -> Vec<Level> {
                 "credentials",
                 "path",
                 "generator",
+                "needed_for_users",
             ]
             .into_iter()
             .map(|field| (field, declaring(&format!("{field} = \"x\""))))
@@ -790,6 +1025,7 @@ fn levels() -> Vec<Level> {
                     declaring("generate = { runtime_inputs = [] }"),
                 ),
                 ("network", declaring("generate = { network = false }")),
+                ("tags", declaring("generate = { tags = [\"tls\"] }")),
             ],
             refused: ["script", "prompts", "dependencies", "validation"]
                 .into_iter()
@@ -951,7 +1187,7 @@ fn the_editor_schema_enumerates_the_values_the_parser_reads() {
         .iter()
         .map(|kind| kind.as_str().to_owned())
         .collect();
-    assert_eq!(types, known, "the schema's types are not the fourteen");
+    assert_eq!(types, known, "the schema's types are not the fifteen");
 
     for format in schema_enum(&schema, &format!("{declaration}/format/enum")) {
         serde_json::from_value::<safix_core::ciphertext::Format>(serde_json::Value::String(

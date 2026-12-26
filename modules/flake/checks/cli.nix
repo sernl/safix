@@ -1297,6 +1297,44 @@
           mode "safix-onepassword-audit" "onepassword_path"
             "audit_compares_without_writing_and_names_a_field_without_printing_it";
 
+        # ── one entry across stores ──
+        #
+        # The KeePassXC, Bitwarden and 1Password stand-ins together, one entry
+        # mapped two-way to all three.
+
+        # A value changed in one store reaches safix and the other two in the
+        # same run, and the run after it writes nothing. Reddened by converging
+        # the targets one after another, each alone.
+        checks.safix-hub-one-mover =
+          mode "safix-hub-one-mover" "hub"
+            "one_store_that_moved_carries_every_other_store_in_one_run";
+
+        # Two stores moved to different values: every mapping reports the
+        # conflict and nothing is written anywhere for the entry.
+        checks.safix-hub-contest =
+          mode "safix-hub-contest" "hub"
+            "two_stores_that_moved_differently_are_reported_and_left_alone";
+
+        # Two stores moved to the same value: the third converges to it.
+        checks.safix-hub-equal-movers =
+          mode "safix-hub-equal-movers" "hub"
+            "two_stores_that_moved_to_the_same_value_converge_the_third";
+
+        # A store that cannot be read withholds the whole entry.
+        checks.safix-hub-unread =
+          mode "safix-hub-unread" "hub"
+            "an_unreadable_store_withholds_the_whole_entry";
+
+        # A pull-only store the mover would leave behind contests the entry.
+        checks.safix-hub-stranded =
+          mode "safix-hub-stranded" "hub"
+            "a_pull_only_store_left_behind_contests_the_entry";
+
+        # audit's cross-store table names every store of the entry.
+        checks.safix-hub-audit =
+          mode "safix-hub-audit" "hub"
+            "audit_shows_one_entry_in_every_store_at_once";
+
         # ── the bitwarden target ──
         #
         # None of these uses `runOneWith`, and this is the one target where that
@@ -2162,6 +2200,59 @@
       )
       (lib.mkIf pkgs.stdenv.hostPlatform.isLinux {
         checks.safix-pass-cli = withPass "safix-pass-cli" "pass_cli" "";
+
+        # libsecret's real `secret-tool` against a real gnome-keyring that
+        # D-Bus starts on demand on a bus inside the test's scratch directory.
+        # Linux only: the Secret Service is a freedesktop.org session service.
+        checks.safix-secret-service-cli = integration.runOneWith [
+          pkgs.libsecret
+          pkgs.gnome-keyring
+          pkgs.dbus
+        ] config.checks.safix-integration "safix-secret-service-cli" "secret_service_cli" "";
+
+        # gopass over gpg and passage over age, each the real tool with a store
+        # and a key the test makes. Linux only, as `safix-pass-cli` is.
+        checks.safix-pass-tree-cli = integration.runOneWith [
+          pkgs.gopass
+          pkgs.passage
+          pkgs.gnupg
+        ] config.checks.safix-integration "safix-pass-tree-cli" "pass_tree_cli" "";
       })
+      {
+        # Every secret-service mapping behaviour against the stub
+        # `crates/safix/tests/support/secret-tool-stub.rs`.
+        checks.safix-secret-service = mode "safix-secret-service" "secret_service" "";
+
+        # Files safix does not govern, against the real sops and age every
+        # other check here runs.
+        checks.safix-sops-file = mode "safix-sops-file" "sops_file" "";
+        checks.safix-age-dotenv = mode "safix-age-dotenv" "age_dotenv" "";
+
+        # setec against `crates/safix/tests/support/setec-stub.rs`, written from the
+        # command's source: the real server needs a tailnet.
+        checks.safix-setec = mode "safix-setec" "setec" "";
+
+        # The macOS keychain against `crates/safix/tests/support/security-stub.rs`,
+        # written from Apple's manual and source: no check runs the real command.
+        checks.safix-macos-keychain = mode "safix-macos-keychain" "macos_keychain" "";
+
+        # Kubernetes Secrets against `crates/safix/tests/support/kubectl-stub.rs`,
+        # and through the real `kubectl` against an HTTP double of the API server
+        # the test runs on a loopback port. No check runs a cluster.
+        checks.safix-kubernetes = mode "safix-kubernetes" "kubernetes" "";
+        checks.safix-kubernetes-cli = integration.runOneWith [
+          pkgs.kubectl
+        ] config.checks.safix-integration "safix-kubernetes-cli" "kubernetes_cli" "";
+
+        # EJSON files against `crates/safix/tests/support/ejson-stub.rs`, and
+        # through the real `ejson`.
+        checks.safix-ejson = mode "safix-ejson" "ejson" "";
+        checks.safix-ejson-cli = integration.runOneWith [
+          pkgs.ejson
+        ] config.checks.safix-integration "safix-ejson-cli" "ejson_cli" "";
+
+        # gopass and passage against `crates/safix/tests/support/pass-tree-stub.rs`.
+        checks.safix-pass-tree = mode "safix-pass-tree" "pass_tree" "";
+      }
     ];
 }

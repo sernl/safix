@@ -19,10 +19,11 @@ mod contract;
 pub mod edit;
 mod expand;
 mod merge;
-mod names;
+pub(crate) mod names;
 mod parse;
 mod policy;
 mod resolve;
+mod stores;
 
 use std::path::{Path, PathBuf};
 
@@ -152,10 +153,12 @@ fn short_name(attribute: Attribute) -> &'static str {
 pub fn resolve(declarations: &Declarations) -> Result<Projection> {
     let registry = expand::registry(declarations);
     let resolved = resolve::resolve(&declarations.file, &registry)?;
+    let placements = resolved.placements();
+    let mut stores = stores::project(declarations, &placements)?;
     let mut values = Vec::new();
     for attribute in Attribute::ALL {
         let value = match attribute {
-            Attribute::Placements => resolved.placements(),
+            Attribute::Placements => placements.clone(),
             Attribute::Audiences => resolved.audiences(),
             Attribute::GovernedFiles => resolved.governed_files(),
             Attribute::Recipients => resolved.recipients(),
@@ -166,7 +169,13 @@ pub fn resolve(declarations: &Declarations) -> Result<Projection> {
             Attribute::RequireReason => {
                 Value::String(declarations.project.require_reason.as_str().to_owned())
             }
+            Attribute::AgePlugins => registry.age_plugins.to_json(),
             Attribute::PolicyText => continue,
+            Attribute::Keepassxc
+            | Attribute::Pass
+            | Attribute::Bitwarden
+            | Attribute::OnePassword
+            | Attribute::Stores => stores.remove(short_name(attribute)).unwrap_or(Value::Null),
             other => resolve::fixed(short_name(other)).unwrap_or(Value::Null),
         };
         values.push((attribute, value));

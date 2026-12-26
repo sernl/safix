@@ -146,7 +146,29 @@ impl Tree {
         Ok(())
     }
 
-    /// One dependency's plaintext, at `$in/<producer>/<name>`.
+    /// One persisted prompt's answer, at `$out/<key>`, where the script would
+    /// have written the output of that name.
+    ///
+    /// clan's `cat "$prompts/<name>" > "$out/<name>"`, done here rather than in
+    /// the script so it needs no tool on the script's `PATH` and no script at
+    /// all: the bytes are the answer's, with nothing added and nothing removed.
+    /// Written before the script runs, so a script that has one can read it
+    /// and derive the rest from it.
+    ///
+    /// # Errors
+    ///
+    /// As [`Tree::add_prompt`].
+    pub fn persist_prompt(&self, key: &str, value: &Secret) -> Result<()> {
+        refuse_traversal(key)?;
+        self.staging.write(&Path::new(OUTPUT).join(key), value)?;
+        Ok(())
+    }
+
+    /// One dependency's plaintext, at `$in/<under…>/<name>`, decrypted by sops.
+    ///
+    /// `under` is the entry the producer is declared on, preceded by its owner
+    /// for another person's public output; see
+    /// [`crate::model::Placements::staged_under`].
     ///
     /// The producing `sops` writes to a pipe this reads into a value that zeroes
     /// itself, which is then written to the staged file. The intermediate copy
@@ -160,20 +182,19 @@ impl Tree {
     /// [`Error::StagingUnusable`] when the staged file cannot be written.
     pub fn add_dependency(
         &self,
-        producer: &str,
+        under: &[String],
         name: &str,
         sops: &Sops,
         relative: &str,
         absolute: &Path,
         key: &str,
     ) -> Result<()> {
-        refuse_traversal(producer)?;
-        refuse_traversal(name)?;
+        let staged = staged_path(under, name)?;
 
         if !absolute.exists() {
             return Err(Error::DependencyHasNoValue {
                 name: name.to_owned(),
-                producer: producer.to_owned(),
+                producer: under.join("/"),
                 file: relative.to_owned(),
             });
         }
@@ -187,10 +208,38 @@ impl Tree {
             });
         }
 
-        self.staging.write(
-            &Path::new(INPUT).join(producer).join(name),
-            &decrypted.value,
-        )?;
+        self.staging.write(&staged, &decrypted.value)?;
+        Ok(())
+    }
+
+    /// One public dependency, at `$in/<under…>/<name>`, read from the file the
+    /// repository holds it in the clear.
+    ///
+    /// A public output has no ciphertext, so there is nothing to decrypt and
+    /// no identity is needed; it is staged beside the decrypted ones so the
+    /// script addresses every input the same way.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::DependencyHasNoValue`] when the file is absent or empty, and
+    /// [`Error::StagingUnusable`] when it cannot be read or staged.
+    pub fn add_public_dependency(
+        &self,
+        under: &[String],
+        name: &str,
+        relative: &str,
+        absolute: &Path,
+    ) -> Result<()> {
+        let staged = staged_path(under, name)?;
+        if !crate::public::holds_a_value(absolute) {
+            return Err(Error::DependencyHasNoValue {
+                name: name.to_owned(),
+                producer: under.join("/"),
+                file: relative.to_owned(),
+            });
+        }
+        let value = self.staging.read(absolute)?;
+        self.staging.write(&staged, &value)?;
         Ok(())
     }
 
@@ -255,6 +304,19 @@ impl Tree {
             .map(|path| self.staging.read(path))
             .collect::<Result<Vec<Secret>>>()
     }
+}
+
+/// The path under the staging root one dependency is placed at, every
+/// component refused if it is not one path component.
+fn staged_path(under: &[String], name: &str) -> Result<PathBuf> {
+    let mut path = PathBuf::from(INPUT);
+    for component in under {
+        refuse_traversal(component)?;
+        path.push(component);
+    }
+    refuse_traversal(name)?;
+    path.push(name);
+    Ok(path)
 }
 
 /// Refuse a name that would reach outside the staging root.

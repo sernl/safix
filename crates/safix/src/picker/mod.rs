@@ -495,7 +495,14 @@ impl<'a> Session<'a> {
                     decrypted.status
                 ));
             }
-            Err(cause) => self.note = Some(format!("this entry did not decrypt: {cause}")),
+            Err(cause) => {
+                // One line, because the pane draws the note on one.
+                let cause = cause.to_string();
+                self.note = Some(format!(
+                    "this entry did not decrypt: {}",
+                    cause.lines().next().unwrap_or_default()
+                ));
+            }
         }
     }
 
@@ -1040,7 +1047,9 @@ mod tests {
             audience_record: None,
             logical_audience: None,
             rotation: None,
-            needed_for_users: false,
+            needed_for: safix_core::install::Phase::Services,
+            delivery: safix_core::install::Delivery::Link,
+            intermediary: false,
             restart_units: Vec::new(),
             reload_units: Vec::new(),
         }

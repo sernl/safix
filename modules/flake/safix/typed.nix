@@ -60,6 +60,10 @@ let
       "issuer"
       "algorithm"
     ];
+    dhparams = [
+      "group"
+      "bits"
+    ];
   };
 
   # type -> the roles a further output may name, beyond the primary value.
@@ -415,6 +419,22 @@ let
           )
         )
       );
+
+    # A named group is written `ffdhe<size>`; `bits` belongs to a generated
+    # one, and is read after the group as the Rust reader reads it.
+    dhparams =
+      d:
+      oneOf "dhparams" d "group" "ffdhe4096"
+        [ "ffdhe2048" "ffdhe3072" "ffdhe4096" "ffdhe6144" "ffdhe8192" "generated" ]
+        (
+          group:
+          if group != "generated" && d ? bits then
+            fail "dhparams.bits is valid only with group = \"generated\""
+          else
+            bounded "dhparams" d "bits" 4096 2048 8192 (
+              bits: ok ({ inherit group; } // lib.optionalAttrs (group == "generated") { inherit bits; })
+            )
+        );
 
     age_identity = d: boolean "age_identity" d "hybrid" false (hybrid: ok { inherit hybrid; });
 

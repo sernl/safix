@@ -45,6 +45,7 @@
 mod abort;
 mod access_log;
 mod complete;
+mod credential;
 mod delivery;
 mod grammar;
 mod json;
@@ -66,9 +67,8 @@ use std::sync::OnceLock;
 
 use safix_core::access::{self, Access, Supplied};
 use safix_core::{
-    Error, Progress, Workspace, adduser, audit, bitwarden, bridge, check, edit, enroll, fix,
-    generate, group, install, keygen, model::Direction, nix::Nix, onepassword, pass, rotate, set,
-    sync, upload,
+    Error, Progress, Workspace, adduser, audit, bridge, check, edit, enroll, fix, generate, group,
+    install, keygen, model::Direction, nix::Nix, rotate, set, sync, upload,
 };
 
 use reporter::Refusal;
@@ -97,7 +97,14 @@ fn main() -> ExitCode {
         return ExitCode::from(status);
     }
     abort::catch_signals();
-    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    safix_core::passphrase::install(Box::new(prompt::IdentityPassphrase));
+    let mut arguments: Vec<String> = std::env::args().skip(1).collect();
+    if arguments == [credential::CARGO_PLUGIN] {
+        return credential::cargo_plugin();
+    }
+    if invoked_as(credential::TERRAFORM_HELPER) {
+        arguments.splice(0..0, ["credential".to_owned(), "terraform".to_owned()]);
+    }
     match run(&arguments) {
         Ok(code) => code,
         Err(refusal) => {
@@ -118,6 +125,14 @@ fn main() -> ExitCode {
             ExitCode::from(1)
         }
     }
+}
+
+/// Whether this executable was started under `name`, as a link of that name.
+fn invoked_as(name: &str) -> bool {
+    std::env::args_os()
+        .next()
+        .map(std::path::PathBuf::from)
+        .is_some_and(|invoked| invoked.file_name() == Some(std::ffi::OsStr::new(name)))
 }
 
 /// The internal `__card-session` entry point, before anything else runs.
@@ -211,6 +226,11 @@ const VERBS: &[Verb] = &[
         run: delivery::env_command,
     },
     Verb {
+        grammar: &grammar::CREDENTIAL,
+        help: usage::CREDENTIAL,
+        run: credential::command,
+    },
+    Verb {
         grammar: &grammar::LIST,
         help: usage::LIST,
         run: list,
@@ -234,6 +254,11 @@ const VERBS: &[Verb] = &[
         grammar: &grammar::FIX,
         help: usage::FIX,
         run: fix_command,
+    },
+    Verb {
+        grammar: &grammar::PRUNE,
+        help: usage::PRUNE,
+        run: prune_command,
     },
     Verb {
         grammar: &grammar::AUDIT,
@@ -456,6 +481,16 @@ fn parse_globals(arguments: &[String]) -> Result<(Nix, Option<String>, &[String]
             _ => return Ok((nix, profile, rest)),
         }
     }
+}
+
+/// Read the leading global options of `arguments` as [`run`] does, for a
+/// command line that arrives other than in the argument vector, and return the
+/// words after them.
+fn apply_globals(arguments: &[String]) -> Result<&[String], Refusal> {
+    let (nix, profile, rest) = parse_globals(arguments)?;
+    let _ = NIX.set(nix);
+    let _ = PROFILE.set(profile);
+    Ok(rest)
 }
 
 /// The nix driver [`parse_globals`] built in [`run`], read by every
@@ -819,7 +854,7 @@ fn set_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     }
     // A run that will prompt takes echo off before it evaluates anything, so a
     // value typed meanwhile is never echoed; the prompt discards it unread.
-    let _hushed = stream::stdin_is_a_terminal().then(tty::hush).flatten();
+    let _held = hold_terminal();
     let workspace = workspace()?;
     let (user, name) = match arguments {
         [name] => (workspace.default_user()?, name.clone()),
@@ -841,7 +876,7 @@ fn set_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
 fn set_missing(arguments: &[String]) -> Result<ExitCode, Refusal> {
     // As `set` does: echo is off before the evaluation and stays off between
     // one entry's prompts and the next's.
-    let _hushed = stream::stdin_is_a_terminal().then(tty::hush).flatten();
+    let _held = hold_terminal();
     let workspace = workspace()?;
     let user = match arguments {
         [] => workspace.default_user()?,
@@ -857,6 +892,24 @@ fn set_missing(arguments: &[String]) -> Result<ExitCode, Refusal> {
     }
     let status = set::run_missing(&workspace, &Terminal, &mut prompt::Prompted, &user)?;
     Ok(abort::exit_code(status))
+}
+
+/// Echo held off for the whole of a run that may ask for a hidden value at the
+/// terminal, taken before anything slow; see [`tty::Hold`].
+///
+/// Taken only when standard input is a terminal, which is the fork `set` reads
+/// its value by, so a run fed from a pipe leaves the terminal alone.
+fn hold_terminal() -> Option<tty::Hold> {
+    stream::stdin_is_a_terminal().then(tty::hold).flatten()
+}
+
+/// Whether a `sync` or `audit` over `target` may ask for a database or master
+/// password: the keepassxc and bitwarden targets do, and the others never ask.
+const fn may_ask_a_password(target: Option<bridge::Target>) -> bool {
+    matches!(
+        target,
+        None | Some(bridge::Target::Keepassxc | bridge::Target::Bitwarden)
+    )
 }
 
 /// Where `set` reads its value from: the person when one is typing, the stream
@@ -983,6 +1036,24 @@ fn fix_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     Ok(abort::exit_code(status))
 }
 
+/// Remove the generated files no declaration names, asked once.
+fn prune_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
+    let mut assume_yes = false;
+    for argument in arguments {
+        match argument.as_str() {
+            word if word == grammar::YES.spelling => assume_yes = true,
+            _ => {
+                return Err(Refusal::Usage {
+                    form: grammar::PRUNE.form,
+                });
+            }
+        }
+    }
+    let workspace = workspace()?;
+    safix_core::prune::run(&workspace, &Terminal, &mut prompt::Prompted, assume_yes)?;
+    Ok(ExitCode::SUCCESS)
+}
+
 /// The drift report.
 fn check_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     let mut explain = false;
@@ -1060,6 +1131,7 @@ fn check_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
 fn generate_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     const FORM: &str = grammar::GENERATE.form;
     let mut options = generate::Options::default();
+    let mut tags: Vec<String> = Vec::new();
     let mut rest = arguments;
     while let Some((first, tail)) = rest.split_first() {
         match first.as_str() {
@@ -1068,15 +1140,31 @@ fn generate_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
             word if word == grammar::ALLOW_DISK_STAGING.spelling => {
                 options.allow_disk_staging = true;
             }
+            word if word == grammar::TAG.spelling => {
+                let Some((tag, after)) = tail.split_first() else {
+                    return Err(Refusal::Usage { form: FORM });
+                };
+                tags.push(tag.clone());
+                rest = after;
+                continue;
+            }
             flag if flag.starts_with("--") => return Err(Refusal::Usage { form: FORM }),
             _ => break,
         }
         rest = tail;
     }
 
+    // A generator's hidden prompts come after the evaluation and the runs before
+    // them, so echo is held off from here.
+    let _held = hold_terminal();
     let workspace = workspace()?;
+    // A tag selects among one person's generators, so it takes a person and
+    // no name: naming a value as well would be two selections of which one
+    // has to lose.
     let (user, name) = match rest {
         [] => (workspace.default_user()?, None),
+        [only] if !tags.is_empty() => (only.clone(), None),
+        _ if !tags.is_empty() => return Err(Refusal::Usage { form: FORM }),
         // The one argument is a user when the declarations declare a user by
         // that name, and a secret's name otherwise. `generate`, `view` and the
         // nameless `edit` share the rule, because all three mean something with
@@ -1087,13 +1175,18 @@ fn generate_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
         [user, name] => (user.clone(), Some(name.clone())),
         _ => return Err(Refusal::Usage { form: FORM }),
     };
+    let select = match (&name, tags.is_empty()) {
+        (Some(name), _) => generate::Select::Name(name),
+        (None, false) => generate::Select::Tags(&tags),
+        (None, true) => generate::Select::All,
+    };
 
     let status = generate::run(
         &workspace,
         &Terminal,
         &mut prompt::Prompted,
         &user,
-        name.as_deref(),
+        select,
         options,
     )?;
     Ok(abort::exit_code(status))
@@ -1131,7 +1224,8 @@ fn parse_dispatch(
         // `1password` and never `op`: one spelling per target, and `op` is the
         // name of the program the transport invokes.
         Some("1password") => Some(bridge::Target::OnePassword),
-        _ => None,
+        Some(word) => safix_core::target_report::StoreTarget::of(word).map(bridge::Target::Store),
+        None => None,
     };
     if target.is_some()
         && let Some((_, tail)) = rest.split_first()
@@ -1169,7 +1263,9 @@ fn parse_dispatch(
                 }
                 .into());
             }
-            name if bridge::RESERVED_MAPPING_WORDS.contains(&name) => {
+            name if bridge::RESERVED_MAPPING_WORDS.contains(&name)
+                || safix_core::target_report::StoreTarget::of(name).is_some() =>
+            {
                 return Err(Error::ReservedMappingWord {
                     word: name.to_owned(),
                 }
@@ -1189,6 +1285,7 @@ fn parse_dispatch(
                 Some(bridge::Target::Pass) => "the pass target",
                 Some(bridge::Target::Bitwarden) => "the bitwarden target",
                 Some(bridge::Target::OnePassword) => "the 1password target",
+                Some(bridge::Target::Store(store)) => store.phrase(),
                 _ => "every target, with none named",
             },
         }
@@ -1202,16 +1299,19 @@ fn parse_dispatch(
     })
 }
 
-/// The bridge report, over the named target or both, narrowed by mapping
+/// The bridge report, over the named target or all of them, narrowed by mapping
 /// names and, for the clan target, `--direction`.
 ///
 /// A verb rather than rows in `check`, and the exit codes are `check`'s: zero
 /// when every compared mapping's two sides agree, one when any of them does
-/// not. `lingering` entries never move the exit status, on either target.
+/// not. `lingering` entries never move the exit status, on any target.
 fn audit_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     const FORM: &str = grammar::AUDIT.form;
     let dispatch = parse_dispatch("audit", FORM, arguments)?;
 
+    let _held = may_ask_a_password(dispatch.target)
+        .then(hold_terminal)
+        .flatten();
     let workspace = workspace()?;
     let report = audit::run(
         &workspace,
@@ -1242,6 +1342,9 @@ fn sync_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     const FORM: &str = grammar::SYNC.form;
     let dispatch = parse_dispatch("sync", FORM, arguments)?;
 
+    let _held = may_ask_a_password(dispatch.target)
+        .then(hold_terminal)
+        .flatten();
     let workspace = workspace()?;
     let progress: &dyn Progress = if json::requested() {
         &json::JsonTerminal
@@ -1267,29 +1370,35 @@ fn sync_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
         out.push_str(&render::bridge_sync(&converged));
         document.clan(&run, &converged);
     }
-    if matches!(dispatch.target, None | Some(bridge::Target::Keepassxc)) {
-        let report = sync::run(&workspace, progress, &mut prompt::Prompted, &dispatch.names)?;
-        refused |= !report.is_clean();
-        out.push_str(&render::sync(&report));
-        document.keepassxc(&report);
-    }
-    if matches!(dispatch.target, None | Some(bridge::Target::Pass)) {
-        let report = pass::run(&workspace, progress, &dispatch.names)?;
-        refused |= !report.is_clean();
-        out.push_str(&render::pass(&report));
-        document.pass(&report);
-    }
-    if matches!(dispatch.target, None | Some(bridge::Target::Bitwarden)) {
-        let report = bitwarden::run(&workspace, progress, &mut prompt::Prompted, &dispatch.names)?;
-        refused |= !report.is_clean();
-        out.push_str(&render::bitwarden(&report));
-        document.bitwarden(&report);
-    }
-    if matches!(dispatch.target, None | Some(bridge::Target::OnePassword)) {
-        let report = onepassword::run(&workspace, progress, &dispatch.names)?;
-        refused |= !report.is_clean();
-        out.push_str(&render::onepassword(&report));
-        document.onepassword(&report);
+    if dispatch.target != Some(bridge::Target::Clan) {
+        let runs = sync::run(
+            &workspace,
+            progress,
+            &mut prompt::Prompted,
+            dispatch.target,
+            &dispatch.names,
+        )?;
+        refused |= !runs.is_clean();
+        if let Some(report) = &runs.keepassxc {
+            out.push_str(&render::sync(report));
+            document.keepassxc(report);
+        }
+        if let Some(report) = &runs.pass {
+            out.push_str(&render::pass(report));
+            document.pass(report);
+        }
+        if let Some(report) = &runs.bitwarden {
+            out.push_str(&render::bitwarden(report));
+            document.bitwarden(report);
+        }
+        if let Some(report) = &runs.onepassword {
+            out.push_str(&render::onepassword(report));
+            document.onepassword(report);
+        }
+        for report in &runs.stores {
+            out.push_str(&render::store_target(report));
+            document.store_target(report);
+        }
     }
 
     if json::requested() {
@@ -1304,6 +1413,17 @@ fn sync_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     })
 }
 
+/// Whether the words after a kind ask for a hybrid identity: nothing and
+/// `--hybrid` do, `--classic` does not, and anything else is not a request.
+fn hybrid_requested(words: &[String]) -> Option<bool> {
+    match words {
+        [] => Some(true),
+        [only] if only == grammar::HYBRID.spelling => Some(true),
+        [only] if only == grammar::CLASSIC.spelling => Some(false),
+        _ => None,
+    }
+}
+
 /// An age identity for a person who has none, or their own public recipient
 /// with `--show`.
 fn keygen_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
@@ -1312,11 +1432,9 @@ fn keygen_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
         && kind_flag == grammar::KIND_AGE.spelling
     {
         match kind.as_str() {
-            "age"
-                if rest.is_empty()
-                    || matches!(rest, [only] if only == grammar::HYBRID.spelling) =>
-            {
-                let recipient = safix_core::identity::generate_age(!rest.is_empty())?;
+            "age" => {
+                let hybrid = hybrid_requested(rest).ok_or(Refusal::Usage { form: FORM })?;
+                let recipient = safix_core::identity::generate_age(hybrid)?;
                 Terminal.write(&format!("Public recipient: {recipient}\nPrivate identity: {}\nDeclare the public recipient for your safix user; keep an independently verified encrypted backup.\n", keygen::identity_file().display()));
                 if let Some(notice) = keygen::standalone_sops_notice(
                     cfg!(target_os = "macos"),
@@ -1367,34 +1485,53 @@ fn keygen_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
         return Ok(ExitCode::SUCCESS);
     }
 
-    if arguments
-        .iter()
-        .any(|argument| argument == grammar::HYBRID.spelling)
-    {
-        return Err(Refusal::Usage { form: FORM });
+    let mut for_someone_else = false;
+    let mut hybrid = None;
+    let mut rest = arguments;
+    while let Some((first, tail)) = rest.split_first() {
+        if first == grammar::FOR_SOMEONE_ELSE.spelling && !for_someone_else {
+            for_someone_else = true;
+        } else if hybrid.is_none()
+            && let Some(kind) = hybrid_requested(std::slice::from_ref(first))
+        {
+            hybrid = Some(kind);
+        } else {
+            break;
+        }
+        rest = tail;
     }
+    let hybrid = hybrid.unwrap_or(true);
 
-    let (for_someone_else, rest) = match arguments.split_first() {
-        Some((first, tail)) if first == grammar::FOR_SOMEONE_ELSE.spelling => (true, tail),
-        _ => (false, arguments),
-    };
-
-    let workspace = workspace()?;
-    let user = match rest {
-        [] => workspace.default_user()?,
-        [user] => user.clone(),
+    let named = match rest {
+        [] => None,
+        [user] if !user.starts_with('-') => Some(user.clone()),
         _ => return Err(Refusal::Usage { form: FORM }),
     };
+    let workspace = workspace()?;
+    let user = match named {
+        Some(user) => user,
+        None => workspace.default_user()?,
+    };
 
-    keygen::run(&workspace, &Terminal, &user, for_someone_else)?;
+    keygen::run(&workspace, &Terminal, &user, for_someone_else, hybrid)?;
     Ok(ExitCode::SUCCESS)
 }
 
 fn migrate_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     const FORM: &str = grammar::MIGRATE.form;
+    // `plan` was a plan file's name before it was a subcommand.
+    const PLAN_FORM: &str = "migrate plan --from <agenix|agenix-rekey|sops-nix> \
+        --out <directory>, or, to execute a plan file named plan, safix migrate ./plan";
     let status = match arguments {
+        [word] if word == "plan" => return Err(Refusal::Usage { form: PLAN_FORM }),
+        [word, rest @ ..] if word == "plan" => migrate_plan(rest)?,
         [plan] if plan != grammar::ABANDON.spelling => {
-            safix_core::migrate::run(std::path::Path::new(plan), &Terminal)?
+            safix_core::migrate::run(std::path::Path::new(plan), &Terminal, &|| {
+                Ok(
+                    Workspace::discover_with(NIX.get().cloned().unwrap_or_default())?
+                        .with_profile(PROFILE.get().cloned().flatten()),
+                )
+            })?
         }
         [flag, plan] if flag == grammar::ABANDON.spelling => {
             safix_core::migrate::abandon(std::path::Path::new(plan), &Terminal)?
@@ -1402,6 +1539,108 @@ fn migrate_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
         _ => return Err(Refusal::Usage { form: FORM }),
     };
     Ok(abort::exit_code(status))
+}
+
+/// `safix migrate plan`: read another tool's configuration and write a plan.
+fn migrate_plan(arguments: &[String]) -> Result<i32, Refusal> {
+    use safix_core::migrate::generate::{Hosts, Request, Tool};
+    const FORM: &str = grammar::MIGRATE.form;
+    let refused = |reason: String| Refusal::from(safix_core::Error::MigrationRefused { reason });
+    let mut tool = None;
+    let mut out = None;
+    let mut rules = None;
+    let mut hosts = None;
+    let mut sops_config = None;
+    let mut subjects = None;
+    let mut holder = None;
+    let mut renames = Vec::new();
+    let mut source_identities = Vec::new();
+    let mut target_identities = Vec::new();
+    let mut words = arguments.iter();
+    while let Some(flag) = words.next() {
+        let value = words.next().ok_or(Refusal::Usage { form: FORM })?;
+        let once = |slot: &mut Option<std::path::PathBuf>| {
+            if slot.replace(std::path::PathBuf::from(value)).is_some() {
+                return Err(Refusal::Usage { form: FORM });
+            }
+            Ok(())
+        };
+        match flag.as_str() {
+            word if word == grammar::MIGRATE_FROM.spelling => {
+                let named = Tool::named(value).ok_or_else(|| {
+                    refused(format!(
+                        "{} takes {}, not {value}",
+                        grammar::MIGRATE_FROM.spelling,
+                        Tool::NAMES.join(", ")
+                    ))
+                })?;
+                if tool.replace(named).is_some() {
+                    return Err(Refusal::Usage { form: FORM });
+                }
+            }
+            word if word == grammar::MIGRATE_OUT.spelling => once(&mut out)?,
+            word if word == grammar::MIGRATE_RULES.spelling => once(&mut rules)?,
+            word if word == grammar::MIGRATE_SOPS_CONFIG.spelling => once(&mut sops_config)?,
+            word if word == grammar::MIGRATE_SUBJECTS.spelling => once(&mut subjects)?,
+            word if word == grammar::MIGRATE_HOSTS.spelling
+                || word == grammar::MIGRATE_FLAKE.spelling =>
+            {
+                let path = std::path::PathBuf::from(value);
+                let given = if word == grammar::MIGRATE_HOSTS.spelling {
+                    Hosts::File(path)
+                } else {
+                    Hosts::Flake(path)
+                };
+                if hosts.replace(given).is_some() {
+                    return Err(refused(
+                        "host configurations come from one --hosts file or one --flake, not several"
+                            .to_owned(),
+                    ));
+                }
+            }
+            word if word == grammar::MIGRATE_HOLDER.spelling => {
+                if holder.replace(value.clone()).is_some() {
+                    return Err(Refusal::Usage { form: FORM });
+                }
+            }
+            word if word == grammar::MIGRATE_RENAME.spelling => {
+                let (source, name) = value.rsplit_once('=').ok_or_else(|| {
+                    refused(format!(
+                        "{} takes <source>=<name>, not {value}",
+                        grammar::MIGRATE_RENAME.spelling
+                    ))
+                })?;
+                renames.push((source.to_owned(), name.to_owned()));
+            }
+            word if word == grammar::MIGRATE_SOURCE_IDENTITY.spelling => {
+                source_identities.push(std::path::PathBuf::from(value));
+            }
+            word if word == grammar::MIGRATE_TARGET_IDENTITY.spelling => {
+                target_identities.push(std::path::PathBuf::from(value));
+            }
+            _ => return Err(Refusal::Usage { form: FORM }),
+        }
+    }
+    let (Some(tool), Some(out)) = (tool, out) else {
+        return Err(Refusal::Usage { form: FORM });
+    };
+    let request = Request {
+        tool,
+        rules,
+        sops_config,
+        hosts,
+        subjects,
+        holder,
+        renames,
+        source_identities,
+        target_identities,
+        out,
+    };
+    Ok(safix_core::migrate::generate::run(
+        &request,
+        &NIX.get().cloned().unwrap_or_default(),
+        &Terminal,
+    )?)
 }
 
 fn identity_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
@@ -1542,7 +1781,6 @@ fn adduser_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
 /// [`Error::OtpRefused`]. The list is the spellings somebody would plausibly
 /// reach for, and it is a refusal rather than a silent ignore.
 fn enroll_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
-    const FORM: &str = grammar::ENROLL.form;
     const OTP_SPELLINGS: [&str; 5] = [
         grammar::OTP.spelling,
         grammar::OTP_SLOT.spelling,
@@ -1552,6 +1790,8 @@ fn enroll_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     ];
 
     let mut options = enroll::Options::default();
+    let mut plugin = enroll::plugin::Request::default();
+    let mut plugin_flags = false;
     let mut positional: Vec<String> = Vec::new();
     let mut rest = arguments;
 
@@ -1602,6 +1842,12 @@ fn enroll_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
                 options.allow_disk_staging = true;
                 rest = tail;
             }
+            word if PLUGIN_FLAGS.contains(&word) => {
+                let mut held = String::new();
+                rest = valued(&mut held)?;
+                plugin_flag(&mut plugin, word, &held);
+                plugin_flags = true;
+            }
             "--" => {
                 positional.extend(tail.iter().cloned());
                 rest = &[];
@@ -1618,6 +1864,18 @@ fn enroll_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
         }
     }
 
+    if plugin_flags {
+        options.plugin = Some(enroll_plugin_form(&options, plugin)?);
+    }
+
+    run_enroll(options, &positional)
+}
+
+/// Run the enrollment an `enroll` invocation parsed to.
+fn run_enroll(mut options: enroll::Options, positional: &[String]) -> Result<ExitCode, Refusal> {
+    // The card's PIN, the database password and whatever a plugin asks come
+    // after the slow work has started, so echo is held off from here.
+    let _held = hold_terminal();
     let workspace = workspace()?;
     // `--store-database` names a database independently of
     // `flake.safix.keepassxc.database`, on the same file by a different route,
@@ -1628,10 +1886,14 @@ fn enroll_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
         options.mirror.yubikey.clone_from(&mirror.yubikey);
         options.mirror.key_file.clone_from(&mirror.key_file);
     }
-    let user = match positional.as_slice() {
+    let user = match positional {
         [] => workspace.default_user()?,
         [user] => user.clone(),
-        _ => return Err(Refusal::Usage { form: FORM }),
+        _ => {
+            return Err(Refusal::Usage {
+                form: grammar::ENROLL.form,
+            });
+        }
     };
     options.session_leader = card_session_leader();
 
@@ -1650,6 +1912,49 @@ fn enroll_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     } else {
         ExitCode::from(1)
     })
+}
+
+/// The plugin form's request, refused when the card's flags came with it or
+/// `--plugin` did not.
+///
+/// The two forms share nothing but the person and the two acknowledgements.
+fn enroll_plugin_form(
+    options: &enroll::Options,
+    plugin: enroll::plugin::Request,
+) -> Result<enroll::plugin::Request, Refusal> {
+    let defaults = enroll::Options::default();
+    let card_flags = options.serial.is_some()
+        || options.slot.is_some()
+        || options.mirror.database.is_some()
+        || !options.store_pin
+        || options.mirror.mirror
+        || options.pin_policy != defaults.pin_policy
+        || options.touch_policy != defaults.touch_policy;
+    if plugin.plugin.is_empty() || card_flags {
+        return Err(Refusal::Usage {
+            form: grammar::ENROLL.form,
+        });
+    }
+    Ok(plugin)
+}
+
+/// The plugin form's valued flags.
+const PLUGIN_FLAGS: [&str; 4] = [
+    grammar::PLUGIN.spelling,
+    grammar::IDENTITY.spelling,
+    grammar::PLUGIN_RECIPIENT.spelling,
+    grammar::ANCHOR.spelling,
+];
+
+/// Record one of [`PLUGIN_FLAGS`].
+fn plugin_flag(plugin: &mut enroll::plugin::Request, word: &str, value: &str) {
+    let value = value.to_owned();
+    match word {
+        word if word == grammar::PLUGIN.spelling => plugin.plugin = value,
+        word if word == grammar::IDENTITY.spelling => plugin.identity = Some(value.into()),
+        word if word == grammar::PLUGIN_RECIPIENT.spelling => plugin.recipient = Some(value),
+        _ => plugin.anchor = Some(value),
+    }
 }
 
 /// One subject into or out of one group's declared membership.
@@ -1723,6 +2028,9 @@ fn rotate_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
         return Err(Refusal::Usage { form: FORM });
     }
 
+    // A re-minted generator's hidden prompts come after the evaluation, so echo
+    // is held off from here.
+    let _held = hold_terminal();
     let workspace = workspace()?;
     if bulk {
         let only = match rest {
@@ -2040,7 +2348,9 @@ mod tests {
             audience_record: None,
             logical_audience: None,
             rotation: None,
-            needed_for_users: false,
+            needed_for: safix_core::install::Phase::Services,
+            delivery: safix_core::install::Delivery::Link,
+            intermediary: false,
             restart_units: Vec::new(),
             reload_units: Vec::new(),
         };
@@ -2324,6 +2634,33 @@ mod tests {
         }
         for target in grammar::TARGETS {
             assert!(inert(target), "`{target}` is not inert");
+        }
+    }
+
+    /// Completion offers, and both helps list, every target the command line
+    /// reads, in the order a bare run reaches them.
+    #[test]
+    fn every_registered_target_is_offered_and_documented() {
+        let registered: Vec<&str> = ["clan", "keepassxc", "pass", "bitwarden", "1password"]
+            .into_iter()
+            .chain(
+                safix_core::target_report::StoreTarget::ALL
+                    .iter()
+                    .map(|target| target.word()),
+            )
+            .collect();
+        assert_eq!(grammar::TARGETS, registered);
+        for (verb, help) in [("sync", usage::SYNC), ("audit", usage::AUDIT)] {
+            let listed: Vec<&str> = help
+                .split_once("the targets \u{2500}\u{2500}\n")
+                .unwrap()
+                .1
+                .lines()
+                .take_while(|line| !line.is_empty())
+                .filter_map(|line| line.strip_prefix("  ")?.split(' ').next())
+                .filter(|word| !word.is_empty())
+                .collect();
+            assert_eq!(listed, registered, "safix {verb} -h");
         }
     }
 }

@@ -45,7 +45,10 @@ pub fn oracle(input: &[u8]) {
             "an SSH recipient carries a control character"
         );
     }
-    assert_eq!(is_hybrid_recipient(text), text.starts_with("age1pq1"));
+    assert_eq!(
+        is_hybrid_recipient(text),
+        text.starts_with("age1pq1") || text.starts_with("age1tagpq1")
+    );
 }
 
 #[cfg(test)]

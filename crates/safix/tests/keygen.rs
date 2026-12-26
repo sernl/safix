@@ -1,5 +1,5 @@
-//! `keygen --kind age [--hybrid]`, over the real `age-keygen` and over stand-ins
-//! for one that cannot honour the kind asked for.
+//! `keygen --kind age [--hybrid|--classic]`, over the real `age-keygen` and over
+//! stand-ins for one that cannot honour the kind asked for.
 //!
 //! What is asserted is what an operator cannot check by reading the output: that
 //! the identity file still holds the first identity byte for byte, that exactly
@@ -21,7 +21,7 @@ mod harness;
 use std::io::Write as _;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use harness::{Fixture, Run};
 
@@ -44,7 +44,7 @@ fn keygen(fixture: &Fixture, file: &Path, arguments: &[&str]) -> Run {
 
 /// What `age-keygen -y` derives from one private line.
 fn recipient_of_line(line: &str) -> String {
-    let mut child = Command::new("age-keygen")
+    let mut child = harness::confined("age-keygen")
         .arg("-y")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -66,10 +66,10 @@ fn keygen_hybrid_appends_beside_an_existing_identity_and_prints_only_the_recipie
     let fixture = Fixture::new();
     let file = identity_file(&fixture);
 
-    let plain = keygen(&fixture, &file, &["--kind", "age"]).expect_success("plain keygen");
+    let plain =
+        keygen(&fixture, &file, &["--kind", "age", "--classic"]).expect_success("classic keygen");
     let first = std::fs::read(&file).unwrap();
-    let hybrid =
-        keygen(&fixture, &file, &["--kind", "age", "--hybrid"]).expect_success("hybrid keygen");
+    let hybrid = keygen(&fixture, &file, &["--kind", "age"]).expect_success("default keygen");
     let after = std::fs::read(&file).unwrap();
 
     assert!(
@@ -110,14 +110,20 @@ fn keygen_hybrid_outside_the_age_profile_is_a_usage_error() {
     keygen(&fixture, &file, &["--kind", "age"]).expect_success("plain keygen");
     let before = std::fs::read(&file).unwrap();
 
-    for arguments in [&["--kind", "pgp", "--hybrid"][..], &["--hybrid"][..]] {
+    for arguments in [
+        &["--kind", "pgp", "--hybrid"][..],
+        &["--kind", "pgp", "--classic"][..],
+        &["--show", "--classic"][..],
+        &["--kind", "age", "--hybrid", "--classic"][..],
+        &["--classic", "--hybrid"][..],
+    ] {
         keygen(&fixture, &file, arguments)
-            .expect_refusal("--hybrid outside --kind age")
-            .says("keygen --kind age [--hybrid]");
+            .expect_refusal("a kind flag outside an age mint, or two of them")
+            .says("keygen --kind age [--hybrid|--classic]");
         assert_eq!(
             std::fs::read(&file).unwrap(),
             before,
-            "a refused --hybrid changed the identity file"
+            "a refused kind flag changed the identity file"
         );
     }
 }
@@ -127,6 +133,7 @@ fn keygen_help_states_the_hybrid_cost_and_reader_floor() {
     let fixture = Fixture::new();
     let help = fixture.run(&["keygen", "-h"]).expect_success("keygen -h");
     help.says("--hybrid");
+    help.says("--classic");
     help.says("3.12.0");
     help.says("1.3.0");
 }
@@ -151,7 +158,7 @@ fn keygen_stand_in(fixture: &Fixture, name: &str, body: &str) -> PathBuf {
     program
 }
 
-/// Plain `--kind age` mints a classic X25519 identity and `--hybrid` a hybrid
+/// Plain `--kind age` mints a hybrid identity and `--classic` a classic X25519
 /// one, each asked for by name, so the kind does not follow the default of the
 /// age that happens to be on `PATH`: age 1.3 mints classic unflagged and age
 /// 1.4 mints hybrid.
@@ -181,22 +188,22 @@ fn the_kind_minted_is_the_kind_asked_for_by_name() {
         )
     };
 
-    run(&["--kind", "age"]).expect_success("plain keygen");
-    run(&["--kind", "age", "--hybrid"]).expect_success("hybrid keygen");
+    run(&["--kind", "age", "--classic"]).expect_success("classic keygen");
+    run(&["--kind", "age"]).expect_success("default keygen");
 
     let identities = identities_in(&file);
     assert_eq!(identities.len(), 2, "not one identity per mint");
     assert!(
         identities[0].starts_with("AGE-SECRET-KEY-1"),
-        "plain keygen minted something other than a classic identity"
+        "--classic minted something other than a classic identity"
     );
     assert!(
         !recipient_of_line(&identities[0]).starts_with("age1pq1"),
-        "plain keygen's recipient is a hybrid one"
+        "--classic keygen's recipient is a hybrid one"
     );
     assert!(
         identities[1].starts_with("AGE-SECRET-KEY-PQ-1"),
-        "--hybrid minted something other than a hybrid identity"
+        "plain keygen minted something other than a hybrid identity"
     );
     let mints: Vec<String> = std::fs::read_to_string(&calls)
         .unwrap()
@@ -241,13 +248,13 @@ fn an_age_keygen_that_cannot_honour_the_kind_is_refused_and_appends_nothing() {
     for (program, arguments, requested, minted) in [
         (
             &classic_only,
-            &["keygen", "--kind", "age", "--hybrid"][..],
+            &["keygen", "--kind", "age"][..],
             "hybrid post-quantum",
             "classic X25519",
         ),
         (
             &hybrid_only,
-            &["keygen", "--kind", "age"][..],
+            &["keygen", "--kind", "age", "--classic"][..],
             "classic X25519",
             "hybrid post-quantum",
         ),

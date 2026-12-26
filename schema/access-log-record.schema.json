@@ -22,7 +22,7 @@
       "minimum": 0,
       "description": "The record's position within its invocation, from 0."
     },
-    "verb": { "enum": ["get", "view", "edit", "run", "env", "provider", "identity-backup"] },
+    "verb": { "enum": ["get", "view", "edit", "run", "env", "provider", "identity-backup", "credential"] },
     "mode": { "enum": ["named", "preview", "chosen"] },
     "holder": {
       "type": "string",
@@ -34,12 +34,12 @@
     },
     "entries": {
       "type": "array",
-      "description": "The entries, for run and env, which deliver several in one record.",
+      "description": "The entries, for run, env and credential, which deliver several in one record.",
       "items": { "type": "string" }
     },
     "command": {
       "type": "string",
-      "description": "The first word of the command `safix run` started, and nothing after it."
+      "description": "The first word of the command `safix run` started, and nothing after it; for credential, the protocol: aws, cargo or terraform."
     },
     "outcome": { "enum": ["allowed", "refused"] },
     "code": {
@@ -93,12 +93,12 @@
       "not": { "required": ["entry", "entries"] }
     },
     {
-      "if": { "properties": { "verb": { "enum": ["run", "env"] } } },
+      "if": { "properties": { "verb": { "enum": ["run", "env", "credential"] } } },
       "then": { "not": { "required": ["entry"] } },
       "else": { "not": { "required": ["entries"] } }
     },
     {
-      "if": { "properties": { "verb": { "not": { "const": "run" } } } },
+      "if": { "properties": { "verb": { "not": { "enum": ["run", "credential"] } } } },
       "then": { "not": { "required": ["command"] } }
     }
   ]

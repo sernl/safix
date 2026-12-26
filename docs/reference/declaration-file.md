@@ -34,6 +34,24 @@ One person.
 `[users.<name>.recovery_recipients.<anchor>]` adds a recovery identity, with `key` (string, required) and `note` (string).
 A user name and an anchor match `[a-z0-9][a-z0-9_-]*`.
 
+#### `[age_plugins.<name>]`
+
+One age plugin a recipient here may name, by the name its recipients carry (`age1<name>1…`); the same record as [`flake.safix.agePlugins.<name>`](declarations.md#flakesafixageplugins).
+`interactive` (boolean, default `true`) says whether decrypting with its keys needs a person present; an interactive plugin's recipient is never anyone's primary recipient.
+`generate` (array of strings) is the argument vector `safix enroll --plugin <name>` runs `age-plugin-<name>` with to print a new identity.
+A plugin name is lower-case letters, digits, `+`, `.`, `_` and `-`; `yubikey`, the built-in card plugin, and `pq`, `tag` and `tagpq`, which age implements itself, are refused with `safix::declaration_invalid`.
+A recipient of a plugin no table names is refused with `safix::recipient_kind_undeclared`.
+
+```toml
+[project]
+name = "web"
+revision = "1.0"
+
+[age_plugins.tpm]
+interactive = false
+generate = ["--generate", "--tpm-recipient"]
+```
+
 #### `[storage]`
 
 `encrypted`, `plaintext_outputs` and `generator_records` (strings) are the three storage roots, defaulting to `secrets/safix`, `public/safix` and `state/safix/definitions`.
@@ -51,6 +69,7 @@ Every key of the table is one declaration, written as an inline table or as its 
 #### `[scopes.<scope>]`
 
 `secrets` (a non-empty array of keys, none twice) names the declarations a scope selects; `safix run --scope` and `safix env --scope` deliver those alone.
+`redact` (boolean) set to `true` masks the scope's values in the output of every `safix run --scope` of it, as `--redact` does; a scope of an extending file replaces the setting of the scope it extends.
 
 ## A declaration
 
@@ -59,9 +78,10 @@ Every key of the table is one declaration, written as an inline table or as its 
 | `description` | string | What the value is. Optional, unlike in secretspec. |
 | `required` | boolean or table | `true` by default, `false` when a `default` is given; the table form `{ at_least_one = …, exactly_one = … }` makes the declaration a member of presence groups. |
 | `default` | string | The value delivered when none is stored. It is committed plaintext. |
-| `type` | string | One of the fourteen secret types in [Typed generators](declarations.md#typed-generators). With `generate` it is what is minted; without it, nothing is minted. A conversion type is refused, and any other string is refused with `safix::declaration_invalid`. |
-| `generate` | boolean or table | `false`, the default, mints nothing. `true` mints the `type` with its default options. A table holds the type's options beside `files`, `runtime_inputs` and `network`; see [In `safix.toml`](declarations.md#in-safixtoml). `generate` without `type` is refused. |
+| `type` | string | One of the fifteen secret types in [Typed generators](declarations.md#typed-generators). With `generate` it is what is minted; without it, nothing is minted. A conversion type is refused, and any other string is refused with `safix::declaration_invalid`. |
+| `generate` | boolean or table | `false`, the default, mints nothing. `true` mints the `type` with its default options. A table holds the type's options beside `files`, `runtime_inputs`, `network` and `tags`; see [In `safix.toml`](declarations.md#in-safixtoml). `generate` without `type` is refused, and a tag that is not a name is refused with `safix::declaration_invalid`. |
 | `as_path` | boolean | Deliver a path to a file holding the value rather than the value. |
+| `redact` | boolean | `true` masks the value in the output of a `safix run` that decrypts it; `false` never masks it, even under `--redact` or a scope's `redact = true`. Unset follows the scope and the flag. |
 | `composed` | string | A value built from others: `${NAME}` is the value of the declaration whose variable is `NAME`, and `$$` is a literal `$`. |
 | `encoding` | string | `base64`, `base64url` or `hex`: how the stored value is decoded before delivery. |
 | `extract` | table | `{ format = "json" \| "ini", pointer = … }`: one field of a structured value, read from this declaration's own stored value or, with `from`, from another declaration's. |
@@ -75,7 +95,9 @@ Every key of the table is one declaration, written as an inline table or as its 
 | `sops_key` | string | The key inside the encrypted file; empty selects the whole document. |
 | `rotation` | string | A policy of `[rotation]`. |
 | `mode`, `owner`, `group` | string | How the installed file lands on a host. |
-| `needed_for_users` | boolean | Install before user creation. |
+| `needed_for` | string | The phase a system scope installs the value in: `services` (default), `users`, `activation` or `initrd`. |
+| `delivery` | string | `link` (default) for a link into the current generation, or `copy` for a regular file. |
+| `intermediary` | boolean | Generated for other generators and `composed` values, and delivered to nothing; see [`intermediary`](declarations.md#flakesafixcataloguenameintermediary). |
 | `restart_units`, `reload_units` | array | Units to restart or reload when the value changes. |
 
 A declaration that is `composed`, or that reads `from` another, is derived: nothing is stored for it, and it takes no custody or storage field.
@@ -100,10 +122,95 @@ A profile other than `default` inherits every declaration of `default`, field by
 A field is taken from the declaration itself, then from the declaration it inherits, then from the profile's `defaults`.
 `--profile` or `SAFIX_PROFILE` selects the profile a run reads names in; with one selected, `list` and `check` report that profile alone.
 
+#### `[<target>]` and `[<target>.mappings.<id>]`
+
+One table per store `safix sync` and `safix audit` converge against, holding the target's settings and its mappings.
+The keys are those of `flake.safix.<target>` in snake case, with the same defaults and refusals; [Declaration options](declarations.md#keepassxc) describes each.
+The table is named by the word `safix sync` takes, except 1Password's, which is `[onepassword]` here and `1password` on the command line.
+
+`[<target>.mappings.<id>]` declares one mapping: `mode`, `safix = { user = …, name = … }`, and the far side under the table's own name, or under `kdbx` in `[keepassxc]`.
+The far side holds the address keys below and an optional `fields = { username, url, notes, tags }`, each value a string or `{ entry = "<name>" }`; which fields a target carries is in [Declaration options](declarations.md#the-other-store-targets).
+`name` is the entry name a user holds, which for a declaration in a profile other than `default` carries the profile's suffix.
+
+```toml
+[project]
+name = "web"
+revision = "1.0"
+
+[google-secret-manager]
+project = "example-production"
+
+[google-secret-manager.mappings.db]
+mode = "safix-to-google-secret-manager"
+safix = { user = "alice", name = "db-password" }
+google-secret-manager = { name = "app-db" }
+```
+
+A key in parentheses may be left out.
+A setting marked "once mapped" is needed as soon as the target has a mapping, a mirrored one included.
+
+| Table | Settings | Far side | Sample |
+| --- | --- | --- | --- |
+| `[keepassxc]` | `database`, once mapped; (`group`), (`key_file`), (`yubikey = { slot = …, serial = … }`, whose `serial` may be left out) | `path` | [KeePassXC, pass, Bitwarden and 1Password](../guides/syncing-password-managers.md#in-safixtoml) |
+| `[pass]` | (`store`) | `path` | the same |
+| `[bitwarden]` | (`server`) | `item`, (`folder`) | the same |
+| `[onepassword]` | (`account`) | `vault`, `item` | the same |
+| `[secret-service]` | none | `attributes = { … }`, (`label`) | [Secret Service](../guides/secret-service.md#declare-a-mapping) |
+| `[lastpass]` | none | `name` | [LastPass](../guides/lastpass.md#a-mapping) |
+| `[protonpass]` | none | `vault`, `title` | [Proton Pass](../guides/proton-pass.md#a-mapping) |
+| `[dashlane]` | none | `title` | [Dashlane](../guides/dashlane.md#a-mapping) |
+| `[bws]` | none | `project`, `key` | [Bitwarden Secrets Manager](../guides/bitwarden-secrets-manager.md#a-mapping) |
+| `[passbolt]` | none | `id` | [Passbolt](../guides/passbolt.md#a-mapping) |
+| `[keeper]` | none | `uid` | [Keeper](../guides/keeper.md#a-mapping) |
+| `[sops-file]` | none | `file`, `key`, (`format`) | [SOPS files](../guides/sops-files.md#declare-a-mapping) |
+| `[age-dotenv]` | `[age-dotenv.files.<name>]` with `path` and (`all_recipients_after_write`) | `file`, `key` | [Age-encrypted dotenv files](../guides/age-dotenv.md#declare-the-file-and-a-mapping) |
+| `[gopass]` | none | `path` | [gopass and passage](../guides/gopass-and-passage.md#declare-a-mapping) |
+| `[passage]` | (`store`) | `path` | the same |
+| `[ejson]` | (`keydir`) | `file`, `key` | [EJSON files](../guides/ejson.md#declare-a-mapping) |
+| `[kubernetes]` | `context`, once mapped | `namespace`, `secret`, `key` | [Kubernetes Secrets](../guides/kubernetes.md#declare-a-mapping) |
+| `[macos-keychain]` | (`keychain`) | `service`, `account`, (`label`) | [macOS keychain](../guides/macos-keychain.md#declare-a-mapping) |
+| `[setec]` | `server`, once mapped | `name` | [setec](../guides/setec.md#declare-a-mapping) |
+| `[openbao]` | (`address`), (`namespace`), (`mount`), (`prefix`) | `name`, (`key`) | [OpenBao and HashiCorp Vault](../guides/secret-servers.md#openbao-and-hashicorp-vault) |
+| `[hashicorp-vault]` | (`address`), (`namespace`), (`mount`), (`prefix`) | `name`, (`key`) | the same |
+| `[aws-secrets-manager]` | (`region`), (`profile`), (`endpoint`), (`prefix`) | `name` | [AWS](../guides/secret-servers.md#aws-secrets-manager-and-parameter-store) |
+| `[aws-parameter-store]` | (`region`), (`profile`), (`endpoint`), (`prefix`) | `name` | the same |
+| `[google-secret-manager]` | `project`, once mapped; (`location`), (`account`), (`prefix`) | `name` | [Google Secret Manager](../guides/cloud-secret-stores.md#google-secret-manager) |
+| `[azure-key-vault]` | `vault`, once mapped; (`subscription`), (`prefix`) | `name` | [Azure Key Vault](../guides/cloud-secret-stores.md#azure-key-vault) |
+| `[scaleway-secret-manager]` | `project` and `region`, once mapped; (`profile`), (`prefix`) | `name`, (`path`) | [Scaleway Secret Manager](../guides/cloud-secret-stores.md#scaleway-secret-manager) |
+| `[doppler]` | `project` and `config`, once mapped; (`prefix`) | `name` | [Doppler](../guides/doppler-and-infisical.md#doppler) |
+| `[infisical]` | `project` and `environment`, once mapped; (`address`), (`path`), (`prefix`) | `name` | [Infisical](../guides/doppler-and-infisical.md#infisical) |
+| `[fly]` | none | `app`, `name` | [Fly.io](../guides/fly-secrets.md#declare-a-mapping) |
+| `[cloudflare]` | none | `account`, `store`, `name`, (`scopes`) | [Cloudflare Secrets Store](../guides/cloudflare-secrets-store.md#declare-a-mapping) |
+
+A mode a store cannot serve, such as `backup` into `dashlane` or `two-way` with `fly`, is refused by both resolvers.
+`[bridge]`, the clan target, is declared in nix alone.
+
+#### `[mirrors.<name>]`
+
+One mirror, as in [Mirrors](declarations.md#mirrors): `users` (array of user names), `names` (array of globs, `["*"]` by default), `scopes` (array of `[scopes]` names narrowing the selection, absent for no narrowing) and one table per target.
+Every target above can have one, named as its own table is, holding `mode` and the far side with `{user}` and `{name}` in its strings.
+`group` is not read here, because groups are declared in nix.
+
+```toml
+[project]
+name = "web"
+revision = "1.0"
+
+[mirrors.team]
+users = ["alice", "bob"]
+names = ["api-*"]
+gopass = { mode = "safix-to-gopass", gopass = { path = "team/{user}/{name}" } }
+keepassxc = { mode = "backup", kdbx = { path = "{user}/{name}" } }
+```
+
+A mapping or an expanded mirror that a target's rules refuse is refused with `safix::declaration_invalid` when the file is resolved: an undeclared user or a name the user does not hold, a pull or two-way mapping onto a generated entry, two mappings at one address, an address ending in the suffix its target reserves for a companion, such as `.safix-sync-state`, an id that is a target keyword, a field the target cannot carry, and a field sourced from another entry on a target that carries it in an argument vector.
+A mirror is refused as well when it names an undeclared user or scope, covers nobody, names no target, or expands to an id a hand-written mapping already has.
+In nix the same rules are flake checks; a declaration file has no flake check under its own resolver, so both resolvers refuse at resolution, and with a declaration file in a flake the nix resolver also refuses a nix-declared mapping those rules report.
+
 ## Extends
 
 `extends` merges the named files in order, a later one winning and a shared ancestor applied once.
-A child's declaration replaces the parent's for the same entry and profile, and a child's scope replaces the parent's of the same name; profile `defaults` merge field by field, `[users]` and `[rotation]` replace per name, `[storage]` merges per field, and `[project]` is never inherited.
+A child's declaration replaces the parent's for the same entry and profile, and a child's scope replaces the parent's of the same name; profile `defaults` merge field by field, `[users]` and `[rotation]` replace per name, a store target's fields and mappings replace per name, a mirror is replaced whole, `[storage]` merges per field, and `[project]` is never inherited.
 A target that is missing, resolves outside the repository after symbolic links are followed, or forms a cycle is refused with `safix::declaration_extends_unresolvable`.
 
 ## What is refused
@@ -114,7 +221,8 @@ Each of these is refused with `safix::declaration_field_refused`, naming the fie
 | --- | --- |
 | `providers`, `ref`, `refs`, `[providers]`, `[defaults]`, a profile's `defaults.providers` | safix is the store, so a declaration names no provider |
 | `[machines]`, `[services]`, `[groups]`, `[organizations]`, `[silos]` | declared in nix, beside the hosts that consume them |
-| `[vault]`, `[bridge]`, `[keepassxc]`, `[pass]`, `[bitwarden]`, `[onepassword]`, `onboarding_hook`, `enroll_hook`, `extra_governed_files` | declared in nix only |
+| `[vault]`, `onboarding_hook`, `enroll_hook`, `extra_governed_files` | declared in nix only |
+| `[bridge]` | the clan bridge reads a clan flake, which only a nix evaluation can open |
 | a user's `escrowed_to`, `managed_by` | reach organizations, declared in nix only |
 | a user's `carries`, `private`, `shared_with` | custody is declared on each secret |
 | a user's `per_host`, `per_tag` | reach hosts, declared in nix only |

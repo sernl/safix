@@ -37,7 +37,8 @@ A `safix.toml` at the repository root that is a symbolic link is refused the sam
 What a clone can still do:
 
 - a flake's declarations are code that nix evaluates, and a declared vault root names a repository safix writes into, so evaluating a clone's flake trusts its author as far as nix's own evaluation does;
-- `safix migrate` writes where the plan you pass it says, which may be outside the repository by design, and refuses to overwrite anything already there.
+- `safix migrate` writes where the plan you pass it says, which may be outside the repository by design, and refuses to overwrite anything already there;
+- `safix migrate plan` evaluates the rules file, hosts file or flake you name for public metadata alone: the rules file under `restrict-eval` confined to its own repository, a hosts file with nix's defaults, and a flake in pure flake mode, so naming a hosts file or a flake trusts its author as far as `nixos-rebuild` on it would.
 
 The walk and the read or write after it are two steps, and the read or write opens its path again.
 A process that replaces a component with a link between the two can still redirect it, and safix makes no attempt to close that window: such a process runs as you or as root with write access to your working tree, and this page already excludes both from what safix protects against.
@@ -91,9 +92,24 @@ Each installed file has the mode, owner and group its entry declares, and is rea
 On nix-darwin the store is tmpfs, which macOS can page out to swap files it encrypts; [nix-darwin](../guides/nix-darwin.md) states what follows.
 A host's own identity is unattended by construction, so whoever takes its disk takes every value granted to the machine and to the services on it.
 
+An entry delivered as a copy is a regular file at its path rather than a link into the store.
+Its directory must be on a filesystem no weaker than the store: on NixOS, ramfs or tmpfs mounted `noswap`, so a copy is never written to a disk or to swap either; at home scope on linux, any tmpfs or ramfs; on nix-darwin, a tmpfs, or at home scope the store's own filesystem.
+The store records the copies it placed, by path and with no value, and deletes a copy whose entry is gone after it publishes the next generation; a copy left by a module that was disabled stays until reboot, on NixOS, or until the module's removal, on nix-darwin.
+A copy is not inside the store, so a program running as its owner that can write its directory can replace it, as it can replace a link.
+
+A value installed in the activation phase is in its own root-only store, `<mount>-for-activation`, from the activation that installs it until the next reboot.
+
+A value installed in the initrd phase is decrypted inside the initrd, into a ramfs store that is emptied and unmounted before the switch to the root filesystem, so it never reaches the running system.
+The initrd decrypts with its own identity, at `safix.initrd.identity.keyFile`.
+Where that identity is embedded with `safix.initrd.identity.embedFrom`, the boot loader writes it into the initrd image on the boot partition, which on most machines is not encrypted: whoever reads the boot partition, or the disk while the machine is off, has that identity and every value encrypted to it.
+Evaluation refuses an embedded identity unless `safix.initrd.acceptUnencryptedIdentity` is set, and refuses one in the Nix store in every case; granting the initrd identity only the values the initrd needs bounds what it exposes.
+
+An identity printed by `safix.identity.sshKeyCommand` reaches the installer through a pipe and the converter through another, and is in no file and no argument vector; its age form is written to the identity file on the store, as a converted key file's is.
+Whatever the command reads the key from is the command's.
+
 ## Staging while a run is in progress
 
-`edit`, script generators, the key-pair typed generators that call `ssh-keygen` or `gpg`, `enroll`'s proof, `upload`, and `run` for an entry delivered as a file write plaintext into a staging root of mode `0700`, with files of mode `0600`, or `0400` for a file `run` delivers.
+`edit`, script generators, the key-pair typed generators that call `ssh-keygen` or `gpg`, `enroll`'s proof, `upload` and `run` for an entry delivered as a file write plaintext into a staging root of mode `0700`, with files of mode `0600`, or `0400` for a file `run` delivers.
 safix asks the kernel whether the mount is tmpfs or ramfs and refuses any other unless `--allow-disk-staging` is given; it never falls back to `/tmp`.
 The root is overwritten and removed on return, on error and on interrupt.
 
@@ -139,6 +155,17 @@ The command, every process it starts, every process of the same user through `/p
 The command inherits safix's own environment less the variables naming the identity safix decrypted with, unless `--inherit-identity` is given, and less the variables of held entries the selection leaves out; a value composed into another is not delivered on its own.
 safix writes no value to its own output, its argument vector or its refusals; what the command does with a value is the command's.
 
+Under masking (`--redact`, or a scope or entry declared `redact = true`), safix reads the command's standard output and standard error through pipes and replaces each masked value, and its base64, percent-encoded and JSON-escaped spellings, with `[REDACTED]` before copying them on.
+The masked values sit in safix's memory for the command's lifetime, in buffers wiped when the run ends, beside the decrypted values `run` already held.
+Masking is a filter over two streams, not containment: the command still holds every value and can write it to a file, a socket or another process, a spelling not listed is in the clear, a value shorter than 6 bytes is never masked, and when the command's write stops after the first three bytes or fewer of a value for 100 ms, those bytes are printed before the rest is matched and masked; a longer start of a value is printed as the mask.
+
+## Credential helpers
+
+`safix credential aws`, `cargo` and `terraform` print one credential on standard output for the tool that started them, and refuse a terminal there.
+The tool keeps the credential as it keeps any other credential from a helper: AWS's SDKs in their credential cache, Cargo for its session, Terraform for one command.
+A helper decrypts only the entry delivered under the variable the tool asked for, writes an access record first, and stores nothing the tool sends it; `terraform login` and `terraform logout` are refused, and `cargo login` and `cargo logout` are answered as not supported.
+A Cargo request's `args` are words from Cargo's own configuration, read as a command line; a configuration you did not write can select any entry you hold, as a command line can.
+
 ## Values printed by `safix env`, `get` and `view`
 
 `env` prints every selected value on standard output, for whatever reads it: the next program in a pipe, a file you redirect into, a shell that evaluates it.
@@ -151,10 +178,17 @@ The runner hides a masked value in the job's log and hands it to every later ste
 A value composed into a delivered one is masked on its own as well as part of the whole.
 Masking is GitHub's best-effort filter over the job's log, not containment: a value a step transforms before printing is in the clear; [Using safix in CI](../guides/ci.md#what-the-runner-exposes) shows the case.
 
+## Values typed at a terminal
+
+A value typed at a hidden prompt reaches neither the screen nor anything safix writes but the file it is stored in.
+A run that may ask for one holds the terminal's echo off from its start, and every prompt and every question discards what was typed before it appeared, so a value or an answer typed early is neither shown nor read; see [What a run does to the terminal](../reference/cli.md#what-a-run-does-to-the-terminal).
+What the terminal echoed before safix started, and what a tool safix starts reads at its own prompt, are outside that.
+A visible prompt, `line` or `multiline`, shows its answer on the screen and in its scrollback, which is what the visible types are for.
+
 ## The access log
 
-Every `get`, `view`, `edit`, `run`, `env`, provider read and `identity backup` writes a record before anything is decrypted, to `$XDG_STATE_HOME/safix/access.jsonl`, mode `0600` in a `0700` directory.
-A record holds the time, the verb, the holder, the entry names, the outcome, the reason, the uid and login name, the coding agent detected, the parent process id, the repository path, and for `run` the first word of the command.
+Every `get`, `view`, `edit`, `run`, `env`, `credential`, provider read and `identity backup` writes a record before anything is decrypted, to `$XDG_STATE_HOME/safix/access.jsonl`, mode `0600` in a `0700` directory.
+A record holds the time, the verb, the holder, the entry names, the outcome, the reason, the uid and login name, the coding agent detected, the parent process id, the repository path, and for `run` the first word of the command, for `credential` the protocol.
 It never holds a value, nor a digest or encoding of one.
 Entry names, reasons and repository paths are themselves sensitive, and anyone who can read your files can read them.
 
@@ -168,6 +202,24 @@ It serves only repositories whose root is listed in `$XDG_CONFIG_HOME/safix/prov
 A value it serves leaves safix's custody: secretspec holds it in memory, may cache it, and hands it to the command it runs.
 Each value served is recorded in the access log with the reason secretspec passes.
 The claim `safix provider register` writes names the executable and the variables the endpoint may read, so secretspec passes it those and not your whole environment; [Reading safix entries from secretspec](../guides/secretspec.md) has the details.
+
+## Values copied into another store
+
+`safix sync` copies a mapped value into another store, one of [31 targets](../reference/cli/password-managers.md#the-targets-at-a-glance) from clan and password managers to a cluster or a cloud secret store, and from there it is that store's: its encryption, its sharing, its backups, its devices and its own history decide who can read it, and nothing safix records reaches it.
+Removing a person from a safix audience does not remove them from a store they can read, and a new value written in safix reaches a store only on the next `sync`.
+On the way, a value travels on the store command's standard streams, never in an argument vector, and is held in memory by safix and by that command while it runs; the Bitwarden client's session key is in the environment of its child processes, where the same user can read it.
+One run judges the mappings of one entry together on every target but clan, so a value moved in one of those stores reaches the others mapped to the same entry in that run; with safix as the hub, each store mapped to an entry can read what any other store mapped to it last changed.
+A two-way mapping keeps the memory of its last agreement in the store, beside the value it is about, and never in the repository: a line naming its format, the cost of the hash, a random salt of its own, and an Argon2id hash of the agreed value.
+Someone who can read that record and not the value, as where a store shares the companion entry and not the entry it is about, or keeps an old copy of the record after the value changed, can test guesses of the value against it.
+Each guess costs a hash over 19 MiB of memory, for that one record, so a random password is out of reach and a weak one is only slower to find.
+A release before 0.7.0 wrote an unsalted SHA-256 digest there, which costs almost nothing to test guesses against; such a record is replaced the next time its mapping writes an agreement, and deleting it removes it sooner.
+A secret server or cloud secret store keeps the versions a sync supersedes: after a rotation the old value stays readable there to anyone allowed to read old versions, until the operator destroys them.
+On OpenBao and HashiCorp Vault every write carries KV version 2's `-cas` with the version this run read, so a write never lands on a change another writer made in between, and is read back by the version it made; the memory of a two-way agreement sits in a companion secret beside the mapped one, under the same access policy.
+AWS Secrets Manager and Parameter Store offer no check-and-set on a change: safix rechecks the version immediately before writing and reads the new version back, and a change another writer makes between that recheck and the write is superseded, though still readable as an older version.
+Google Secret Manager, Azure Key Vault and Scaleway Secret Manager offer none either and are rechecked and read back the same way; none of the three has been observed, because they do not run offline.
+Doppler and Infisical offer no condition on a write either: safix reads the secret again immediately before writing and reads it back after, and a change another writer makes between that second read and the write is replaced, remaining only in the service's version history.
+On both, the companion secret of a two-way mapping is handed to every program the service injects its secrets into.
+Fly.io and Cloudflare Secrets Store never return a stored value, so safix only creates a secret there that does not exist, by a request the service refuses where the name is taken, and can never confirm afterwards what the service holds; a rotated value does not reach either until you replace it yourself.
 
 ## Shell completion
 

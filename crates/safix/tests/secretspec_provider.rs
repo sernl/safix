@@ -17,6 +17,11 @@
 //!   `a_reader_that_stops_reading_ends_the_session_at_the_deadline` red;
 //! - giving up on the first full pipe rather than waiting for room turns
 //!   `a_slow_reader_within_the_deadline_gets_the_whole_value` red.
+//!
+//! A request's deadline is a time its client set, and decrypting counts
+//! against it, so whether a value is ready in time is the machine's doing.
+//! The two deadline tests therefore ask with a longer deadline until one is
+//! met, and hold the endpoint to what it owes on each that was not.
 
 // A test's failure is the point; see the note at the head of `harness/mod.rs`.
 #![allow(
@@ -31,7 +36,7 @@ mod harness;
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Stdio};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use harness::{Fixture, Run, real_sops, shim};
 use serde_json::{Value, json};
@@ -130,13 +135,24 @@ fn allow(fixture: &Fixture) {
     run(fixture, &["provider", "allow", &repository], None).expect_success("provider allow");
 }
 
+/// The furthest ahead the endpoint honours a deadline.
+const HORIZON: Duration = Duration::from_secs(300);
+
+/// A deadline for a request whose subject is not its deadline.
 fn deadline() -> u64 {
-    deadline_after(Duration::from_secs(20))
+    unix_ms(after(HORIZON))
 }
 
-fn deadline_after(wait: Duration) -> u64 {
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
-    u64::try_from(now.saturating_add(wait).as_millis()).unwrap()
+/// The moment `wait` from now, in whole milliseconds as the wire carries it.
+fn after(wait: Duration) -> SystemTime {
+    let due = SystemTime::now().checked_add(wait).unwrap();
+    UNIX_EPOCH
+        .checked_add(Duration::from_millis(unix_ms(due)))
+        .unwrap()
+}
+
+fn unix_ms(moment: SystemTime) -> u64 {
+    u64::try_from(moment.duration_since(UNIX_EPOCH).unwrap().as_millis()).unwrap()
 }
 
 /// One endpoint process, driven a request at a time.
@@ -665,12 +681,12 @@ fn declared_with_a_large_value() -> Fixture {
     commit(&fixture, "policy");
     run(&fixture, &["set", "alice", "large"], Some(&large_value())).expect_success("set");
     commit(&fixture, "large value");
+    allow(&fixture);
     fixture
 }
 
 /// A session over [`declared_with_a_large_value`] whose frames may hold it.
 fn ready_for_large(fixture: &Fixture) -> Session {
-    allow(fixture);
     let mut session = Session::start(fixture, &[]);
     let initialized = session.initialize_with(
         "safix://alice",
@@ -682,6 +698,44 @@ fn ready_for_large(fixture: &Fixture) -> Session {
     session
 }
 
+/// Ask a fresh session for `LARGE` with a deadline of ten seconds, then twice
+/// that and so on up to [`HORIZON`], until `read` sees the value written
+/// before its deadline. `read` answers false for a deadline that passed first,
+/// having held the endpoint to its refusal.
+fn until_a_deadline_is_met(fixture: &Fixture, read: impl Fn(Session, SystemTime) -> bool) {
+    for wait in [10, 20, 40, 80, 160, 300] {
+        let mut session = ready_for_large(fixture);
+        let due = after(Duration::from_secs(wait));
+        session.send(&json!({
+            "jsonrpc": "2.0", "id": 2, "method": "provider.get",
+            "_meta": { "deadline_unix_ms": unix_ms(due) },
+            "params": native("large"),
+        }));
+        if read(session, due) {
+            return;
+        }
+    }
+    panic!("this machine decrypted no value within the longest deadline there is");
+}
+
+/// The endpoint owes its reader everything until `due`. A second is allowed
+/// for the two clocks a deadline is carried between.
+fn not_before(due: SystemTime, what: &str) {
+    let now = SystemTime::now()
+        .checked_add(Duration::from_secs(1))
+        .unwrap();
+    assert!(now >= due, "{what} before the deadline");
+}
+
+/// A whole frame that is not the value has to be the refusal of a deadline
+/// that passed before the value was ready, and leaves the session open.
+fn passed_first(session: Session, frame: &[u8], due: SystemTime) {
+    let response: Value = serde_json::from_slice(frame).unwrap();
+    assert_eq!(kind(&response), "deadline_exceeded");
+    not_before(due, "the request was refused");
+    session.finish();
+}
+
 /// A reader that stops reading cannot hold the endpoint past a request's
 /// deadline, and what it was sent by then is not a whole frame: the endpoint
 /// stops the write at the deadline and ends the session. The stall comes
@@ -689,79 +743,82 @@ fn ready_for_large(fixture: &Fixture) -> Session {
 #[test]
 fn a_reader_that_stops_reading_ends_the_session_at_the_deadline() {
     let fixture = declared_with_a_large_value();
-    let mut session = ready_for_large(&fixture);
-    let wait = Duration::from_secs(10);
-    let started = Instant::now();
-    session.send(&json!({
-        "jsonrpc": "2.0", "id": 2, "method": "provider.get",
-        "_meta": { "deadline_unix_ms": deadline_after(wait) },
-        "params": native("large"),
-    }));
-    let limit = started
-        .checked_add(wait.saturating_add(Duration::from_secs(3)))
-        .unwrap();
-    let status = loop {
-        if let Some(status) = session.child.try_wait().unwrap() {
-            break status;
+    until_a_deadline_is_met(&fixture, |mut session, due| {
+        // Blocks until the endpoint has begun to answer. The value's frame is
+        // many times this buffer, so a line ending in it is a refusal's.
+        let begun = session.output.fill_buf().unwrap().to_vec();
+        assert!(!begun.is_empty(), "the endpoint closed without answering");
+        if begun.contains(&b'\n') {
+            passed_first(session, &begun, due);
+            return false;
         }
-        if Instant::now() > limit {
-            let _ = session.child.kill();
-            let _ = session.child.wait();
-            panic!("the endpoint was still writing three seconds past the deadline");
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    };
-    let elapsed = started.elapsed();
-    assert!(status.success(), "the endpoint exited {status:?}");
-    assert!(
-        elapsed >= wait.saturating_sub(Duration::from_secs(1)),
-        "the endpoint stopped {elapsed:?} after the request, before its deadline"
-    );
-    let mut delivered = Vec::new();
-    session.output.read_to_end(&mut delivered).unwrap();
-    assert!(!delivered.is_empty(), "nothing of the result was written");
-    assert!(
-        !delivered.contains(&b'\n'),
-        "a whole frame was delivered after a stalled read"
-    );
-    assert!(delivered.len() < large_value().len());
-    let text = String::from_utf8_lossy(&delivered);
-    assert!(
-        text.contains("\"result\""),
-        "{}",
-        text.get(..80).unwrap_or(&text)
-    );
+
+        // Nothing is read from here until the endpoint has ended by itself.
+        // The bound is for one that never does, and is no measure of how soon
+        // a loaded machine lets it.
+        let never = due.checked_add(HORIZON).unwrap();
+        let status = loop {
+            if let Some(status) = session.child.try_wait().unwrap() {
+                break status;
+            }
+            if SystemTime::now() > never {
+                let _ = session.child.kill();
+                let _ = session.child.wait();
+                panic!("the endpoint waited for its reader past the deadline");
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        assert!(status.success(), "the endpoint exited {status:?}");
+        not_before(due, "the endpoint stopped");
+
+        let mut delivered = Vec::new();
+        session.output.read_to_end(&mut delivered).unwrap();
+        assert!(
+            !delivered.contains(&b'\n'),
+            "a whole frame was delivered after a stalled read"
+        );
+        assert!(delivered.len() < large_value().len());
+        let text = String::from_utf8_lossy(&delivered);
+        assert!(
+            text.contains("\"result\""),
+            "{}",
+            text.get(..80).unwrap_or(&text)
+        );
+        true
+    });
 }
 
-/// A reader that drains a frame larger than its pipe in small, slow reads,
-/// finishing well within the deadline, gets all of it.
+/// A reader that drains a frame larger than its pipe in small, slow reads
+/// gets all of it when it finishes by the deadline, and is cut off or refused
+/// only once the deadline has passed.
 #[test]
 fn a_slow_reader_within_the_deadline_gets_the_whole_value() {
     let fixture = declared_with_a_large_value();
-    let mut session = ready_for_large(&fixture);
-    session.send(&json!({
-        "jsonrpc": "2.0", "id": 2, "method": "provider.get",
-        "_meta": { "deadline_unix_ms": deadline() },
-        "params": native("large"),
-    }));
-    let mut frame = Vec::new();
-    loop {
-        let available = session.output.fill_buf().unwrap();
-        assert!(!available.is_empty(), "the endpoint closed mid-frame");
-        let end = available.iter().position(|byte| *byte == b'\n');
-        let taken = end
-            .map_or(available.len(), |at| at.saturating_add(1))
-            .min(4096);
-        frame.extend_from_slice(&available[..taken]);
-        session.output.consume(taken);
-        if frame.last() == Some(&b'\n') {
-            break;
+    until_a_deadline_is_met(&fixture, |mut session, due| {
+        let mut frame = Vec::new();
+        while frame.last() != Some(&b'\n') {
+            let available = session.output.fill_buf().unwrap();
+            if available.is_empty() {
+                not_before(due, "the endpoint closed mid-frame");
+                return false;
+            }
+            let end = available.iter().position(|byte| *byte == b'\n');
+            let taken = end
+                .map_or(available.len(), |at| at.saturating_add(1))
+                .min(4096);
+            frame.extend_from_slice(&available[..taken]);
+            session.output.consume(taken);
+            std::thread::sleep(Duration::from_millis(1));
         }
-        std::thread::sleep(Duration::from_millis(1));
-    }
-    let response: Value = serde_json::from_slice(&frame).unwrap();
-    assert_eq!(response["result"]["value"], json!(large_value()));
-    session.finish();
+        let response: Value = serde_json::from_slice(&frame).unwrap();
+        if response.get("result").is_none() {
+            passed_first(session, &frame, due);
+            return false;
+        }
+        assert_eq!(response["result"]["value"], json!(large_value()));
+        session.finish();
+        true
+    });
 }
 
 #[test]

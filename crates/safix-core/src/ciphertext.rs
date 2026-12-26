@@ -1,6 +1,7 @@
 //! Explicit ciphertext formats, recipients and isolated identity selection.
 
 use crate::Secret;
+use crate::offer::{Attempt, Offered};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::ffi::OsString;
@@ -18,6 +19,7 @@ use std::os::unix::fs::OpenOptionsExt;
 /// A supported ciphertext container, independently of its recipient type.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[non_exhaustive]
 pub enum Format {
     #[default]
     /// SOPS YAML.
@@ -72,64 +74,52 @@ impl Format {
 }
 
 /// Identity locations used by a single cryptographic operation.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
 pub struct Identities {
-    /// Native age identities in a protected file.
+    /// Native age identities in a protected file, which may be
+    /// passphrase-encrypted.
     pub age_key_file: Option<PathBuf>,
-    /// SSH private keys accepted directly by native age.
+    /// SSH private keys, offered to sops and to age alike.
     pub age_ssh_key_paths: Vec<PathBuf>,
     /// An explicitly selected `GnuPG` keyring.
     pub gnupg_home: Option<PathBuf>,
+    /// The kinds of identity offered, each in a child of its own, in this
+    /// order; a kind left out is not offered.
+    pub order: Vec<crate::offer::IdentityKind>,
     /// Only process-level CLI discovery may inherit ambient identity sources.
     #[serde(skip)]
     pub inherit_environment: bool,
 }
 
+impl Default for Identities {
+    fn default() -> Self {
+        Self {
+            age_key_file: None,
+            age_ssh_key_paths: Vec::new(),
+            gnupg_home: None,
+            order: crate::offer::IdentityKind::default_order(),
+            inherit_environment: false,
+        }
+    }
+}
+
 impl Identities {
     /// Discover the current CLI's configured identities without reading their contents.
-    #[must_use]
-    pub fn from_environment() -> Self {
-        let age_key_file = nonempty_environment("SOPS_AGE_KEY_FILE")
-            .or_else(|| nonempty_environment("SAFIX_AGE_KEY_FILE"))
-            .map(PathBuf::from)
-            .or_else(|| {
-                let root = nonempty_environment("XDG_CONFIG_HOME")
-                    .map(PathBuf::from)
-                    .or_else(|| {
-                        nonempty_environment("HOME").map(|home| PathBuf::from(home).join(".config"))
-                    })?;
-                let key = root.join("sops/age/keys.txt");
-                key.is_file().then_some(key)
-            });
-
-        let age_ssh_key_paths = nonempty_environment("SAFIX_AGE_SSH_KEY_PATHS")
-            .map(|paths| std::env::split_paths(&paths).collect())
-            .unwrap_or_default();
-
-        let gnupg_home = nonempty_environment("GNUPGHOME")
-            .or_else(|| nonempty_environment("SAFIX_GNUPGHOME"))
-            .map(PathBuf::from)
-            .or_else(|| {
-                let data_home = nonempty_environment("XDG_DATA_HOME")
-                    .map(PathBuf::from)
-                    .or_else(|| {
-                        nonempty_environment("HOME")
-                            .map(|home| PathBuf::from(home).join(".local/share"))
-                    })?;
-                let home = data_home.join("safix/gnupg");
-                fs::symlink_metadata(&home)
-                    .ok()
-                    .filter(|metadata| metadata.file_type().is_dir())
-                    .map(|_| home)
-            });
-
-        Self {
-            age_key_file,
-            age_ssh_key_paths,
-            gnupg_home,
+    ///
+    /// # Errors
+    ///
+    /// [`crate::Error::IdentityOrderInvalid`] when `SAFIX_IDENTITY_ORDER` is
+    /// not an order.
+    pub fn from_environment() -> crate::Result<Self> {
+        let surroundings = crate::offer::Surroundings::process();
+        Ok(Self {
+            age_key_file: surroundings.identity_file(),
+            age_ssh_key_paths: crate::offer::ssh_keys_from_environment(),
+            gnupg_home: surroundings.keyring(),
+            order: crate::offer::order_from_environment()?,
             inherit_environment: true,
-        }
+        })
     }
 }
 
@@ -246,38 +236,22 @@ impl Drop for PrivateJson {
     }
 }
 
-fn executable(variable: &str, fallback: &str) -> OsString {
+pub(crate) fn executable(variable: &str, fallback: &str) -> OsString {
     nonempty_environment(variable).unwrap_or_else(|| fallback.into())
 }
 
-fn sops_command(identities: &Identities) -> Command {
+/// A sops child offered `attempt`'s identities, or, with none, only the
+/// keyring an encryption to `pgp:` recipients reads public keys from.
+pub(crate) fn sops_command(identities: &Identities, attempt: Option<&Attempt>) -> Command {
     let mut command = Command::new(executable("SAFIX_SOPS", "sops"));
     crate::identity::configure_pinentry(&mut command);
-    if !identities.inherit_environment {
-        for variable in [
-            "SOPS_AGE_KEY",
-            "SOPS_AGE_KEY_CMD",
-            "SOPS_AGE_KEY_FILE",
-            "SOPS_AGE_SSH_PRIVATE_KEY_FILE",
-            "SSH_AUTH_SOCK",
-            "GNUPGHOME",
-            "GPG_AGENT_INFO",
-            "VAULT_TOKEN",
-            "VAULT_ADDR",
-        ] {
-            command.env_remove(variable);
+    if let Some(attempt) = attempt {
+        attempt.apply_to_sops(&mut command);
+    } else {
+        crate::offer::withhold_from_sops(&mut command, identities.inherit_environment);
+        if let Some(home) = &identities.gnupg_home {
+            command.env("GNUPGHOME", home);
         }
-        command
-            .env("HOME", "/var/empty")
-            .env("XDG_CONFIG_HOME", "/var/empty")
-            .env("SOPS_AGE_KEY_FILE", "/dev/null")
-            .env("GNUPGHOME", "/var/empty/.gnupg");
-    }
-    if let Some(home) = &identities.gnupg_home {
-        command.env("GNUPGHOME", home);
-    }
-    if let Some(path) = &identities.age_key_file {
-        command.env("SOPS_AGE_KEY_FILE", path);
     }
     if nonempty_environment("SOPS_GPG_EXEC").is_none()
         && let Some(program) = nonempty_environment("SAFIX_GPG")
@@ -288,28 +262,58 @@ fn sops_command(identities: &Identities) -> Command {
     command
 }
 
-fn age_command(identities: &Identities, decrypt: bool) -> Command {
+/// An age child, decrypting with `attempt`'s identities when one is given, and
+/// what it reads on its standard input to get them.
+fn age_command(attempt: Option<&Attempt>) -> (Command, Option<&[u8]>) {
     let mut command = Command::new(executable("SAFIX_AGE", "age"));
-    if decrypt {
+    let mut input = None;
+    if let Some(attempt) = attempt {
         command.arg("--decrypt");
-        if let Some(path) = &identities.age_key_file {
-            command.arg("-i").arg(path);
-        }
-        for path in &identities.age_ssh_key_paths {
-            command.arg("-i").arg(path);
+        input = attempt.apply_to_age(&mut command);
+    }
+    (command, input)
+}
+
+/// The first attempt that succeeds, or the refusal that ends the search.
+///
+/// Only a child whose identities did not open the document leaves something for
+/// the next kind to try. One that opened it and then failed, over a document
+/// that is damaged or a tool that did not start, would fail the same way again,
+/// after asking a hardware key for nothing.
+fn first_success<T>(
+    attempts: &[Attempt],
+    path: &Path,
+    operation: &'static str,
+    mut run: impl FnMut(&Attempt) -> crate::Result<T>,
+) -> crate::Result<T> {
+    let mut refusal = None;
+    for attempt in attempts {
+        match run(attempt) {
+            Ok(value) => return Ok(value),
+            Err(error) => {
+                let unopened = crate::offer::is_unopened(&error);
+                refusal = Some(error);
+                if !unopened {
+                    break;
+                }
+            }
         }
     }
-    command
+    Err(refusal.unwrap_or_else(|| document_error(operation, path, "nothing was tried")))
 }
 
 /// Run a filter without retaining diagnostics that could contain decrypted data.
 /// The feeder and reader run concurrently to avoid pipe-capacity deadlocks.
+///
+/// `offered` is what the operation offered, for the refusal it ends with when
+/// none of it opens the document.
 fn filter(
     command: &mut Command,
     input: Option<&[u8]>,
     source: &Source,
     operation: &'static str,
     limit: Option<u64>,
+    offered: Option<Offered<'_>>,
 ) -> crate::Result<PrivateBytes> {
     command
         .stdin(if input.is_some() {
@@ -383,7 +387,7 @@ fn filter(
         return Err(crate::Error::DocumentOperation {
             operation,
             path: source.path.to_string_lossy().into_owned(),
-            cause: failure_cause(command, status, writer_ok && reader_ok),
+            cause: failure_cause(command, status, writer_ok && reader_ok, offered),
         });
     }
     Ok(output)
@@ -391,7 +395,7 @@ fn filter(
 
 /// The exit status sops gives when no identity it holds opens a document's
 /// data key.
-const SOPS_NO_IDENTITY_OPENS: i32 = 128;
+pub(crate) const SOPS_NO_IDENTITY_OPENS: i32 = 128;
 
 /// Which subprocess failed and how it ended, without its standard error.
 ///
@@ -401,6 +405,7 @@ fn failure_cause(
     command: &Command,
     status: Option<std::process::ExitStatus>,
     piped: bool,
+    offered: Option<Offered<'_>>,
 ) -> String {
     let program = command.get_program();
     let name = Path::new(program)
@@ -412,43 +417,37 @@ fn failure_cause(
         |first| format!("{name} {}", first.to_string_lossy()),
     );
     let code = status.and_then(|status| status.code());
-    let ended = match (piped, code) {
+    let sops = program == executable("SAFIX_SOPS", "sops").as_os_str();
+    let age = program == executable("SAFIX_AGE", "age").as_os_str();
+    // Judged by the status alone: a child that ends for want of an identity can
+    // do so before it has read what it was being sent.
+    let unopened = offered.filter(|_| {
+        (sops && code == Some(SOPS_NO_IDENTITY_OPENS)) || (age && !sops && code == Some(1))
+    });
+    let ended = match (piped || unopened.is_some(), code) {
         (false, _) => "stopped exchanging data with safix".to_owned(),
         (true, Some(code)) => format!("exited with status {code}"),
         (true, None) => "ended without an exit status".to_owned(),
     };
     let mut cause = format!("{invocation} {ended}");
-    if piped
-        && code == Some(SOPS_NO_IDENTITY_OPENS)
-        && program == executable("SAFIX_SOPS", "sops").as_os_str()
-    {
-        let given = command
-            .get_envs()
-            .find(|(variable, _)| *variable == "SOPS_AGE_KEY_FILE")
-            .and_then(|(_, value)| value);
-        match given {
-            Some(path) => {
-                let _ = write!(
-                    cause,
-                    ": no identity in {} opens the document's data key",
-                    path.to_string_lossy()
-                );
-            }
-            None => cause.push_str(
-                ": no identity file was found to open the document's data key; safix reads \
-                 SOPS_AGE_KEY_FILE, else $XDG_CONFIG_HOME/sops/age/keys.txt, else \
-                 $HOME/.config/sops/age/keys.txt",
-            ),
-        }
+    if let Some(offered) = &unopened {
+        let what = if sops {
+            "the document's data key"
+        } else {
+            "the file"
+        };
+        let _ = write!(cause, ": {}", offered.sentence(what));
     }
-    if piped
+    if age
         && code == Some(1)
-        && program == executable("SAFIX_AGE", "age").as_os_str()
         && let Some(policy) = post_quantum_policy(command)
     {
         cause.push_str(&policy);
     }
     cause.push_str(" (its standard error is not shown, because it can quote a value)");
+    if let Some(offered) = &unopened {
+        cause.push_str(&offered.detail());
+    }
     cause
 }
 
@@ -504,21 +503,19 @@ fn check_key(source: &Source, operation: &'static str) -> crate::Result<()> {
     Ok(())
 }
 
-fn decrypt_command(
+/// The decrypting child for one attempt, and what it reads on standard input.
+fn decrypt_command<'a>(
     source: &Source,
     identities: &Identities,
     json: bool,
-    ssh: Option<&Path>,
-) -> Command {
+    attempt: &'a Attempt,
+) -> (Command, Option<&'a [u8]>) {
     if source.format == Format::Age {
-        let mut command = age_command(identities, true);
+        let (mut command, input) = age_command(Some(attempt));
         command.arg("--").arg(&source.path);
-        return command;
+        return (command, input);
     }
-    let mut command = sops_command(identities);
-    if let Some(path) = ssh {
-        command.env("SOPS_AGE_SSH_PRIVATE_KEY_FILE", path);
-    }
+    let mut command = sops_command(identities, Some(attempt));
     command
         .arg("decrypt")
         .arg("--input-type")
@@ -527,7 +524,7 @@ fn decrypt_command(
         .arg(if json { "json" } else { source.format.as_str() })
         .arg("--")
         .arg(&source.path);
-    command
+    (command, None)
 }
 
 fn require_local_recipients(source: &Source) -> crate::Result<()> {
@@ -563,19 +560,40 @@ pub(crate) fn prove_with_age_identity(source: &Source, identity_file: &Path) -> 
         age_key_file: Some(identity_file.into()),
         ..Identities::default()
     };
-    decrypt_command(source, &identities, false, None)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::inherit())
-        .status()
-        .map(|status| status.code().unwrap_or(1))
-        .map_err(|_| {
-            document_error(
-                "prove identity",
-                &source.path,
-                "could not run cryptographic tool",
-            )
-        })
+    let attempts = crate::offer::attempts(&identities, source.format != Format::Age)?;
+    let could_not_run = || {
+        document_error(
+            "prove identity",
+            &source.path,
+            "could not run cryptographic tool",
+        )
+    };
+    let mut code = 1;
+    for attempt in &attempts {
+        let (mut command, input) = decrypt_command(source, &identities, false, attempt);
+        let mut child = command
+            .stdin(if input.is_some() {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
+            .stdout(Stdio::null())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .map_err(|_| could_not_run())?;
+        if let (Some(bytes), Some(mut stdin)) = (input, child.stdin.take()) {
+            let _ = stdin.write_all(bytes);
+        }
+        code = child
+            .wait()
+            .map_err(|_| could_not_run())?
+            .code()
+            .unwrap_or(1);
+        if code == 0 {
+            break;
+        }
+    }
+    Ok(code)
 }
 
 fn decrypt(
@@ -587,26 +605,17 @@ fn decrypt(
     if !identities.inherit_environment {
         require_local_recipients(source)?;
     }
-    if source.format == Format::Age {
-        let mut command = decrypt_command(source, identities, json, None);
-        return filter(&mut command, None, source, "decrypt", limit);
-    }
-    let attempts = identities
-        .age_ssh_key_paths
-        .iter()
-        .map(Some)
-        .chain(std::iter::once(None).filter(|_| identities.age_ssh_key_paths.is_empty()));
-    let mut refusal = None;
-    for ssh in attempts {
-        let mut command = decrypt_command(source, identities, json, ssh.map(PathBuf::as_path));
-        match filter(&mut command, None, source, "decrypt", limit) {
-            Ok(value) => return Ok(value),
-            Err(error) => refusal = Some(error),
-        }
-    }
-    Err(refusal.unwrap_or_else(|| {
-        document_error("decrypt", &source.path, "no identity source configured")
-    }))
+    let sops = source.format != Format::Age;
+    let attempts = crate::offer::attempts(identities, sops)?;
+    let offered = Some(Offered {
+        identities,
+        attempts: &attempts,
+        sops,
+    });
+    first_success(&attempts, &source.path, "decrypt", |attempt| {
+        let (mut command, input) = decrypt_command(source, identities, json, attempt);
+        filter(&mut command, input, source, "decrypt", limit, offered)
+    })
 }
 
 fn parse_document(bytes: &[u8], source: &Source) -> crate::Result<PrivateJson> {
@@ -684,6 +693,46 @@ pub(crate) fn extract_json(bytes: &[u8], source: &Source) -> crate::Result<Secre
             "document value is not a supported secret",
         )
     })
+}
+
+/// What a key path selects out of a decrypted document.
+pub(crate) enum Selected {
+    /// The document has no such key.
+    Absent,
+    /// One value; empty for a null.
+    Value(Secret),
+    /// A map or a list, or a path going through a single value.
+    NotOneValue,
+}
+
+/// What `key` selects out of a decrypted JSON document, told apart where
+/// [`extract_json`] refuses.
+///
+/// The parsed document is wiped when this returns, as [`extract_json`]'s is.
+pub(crate) fn select(bytes: &[u8], key: &[String]) -> Selected {
+    let Ok(document) = serde_json::from_slice(bytes).map(PrivateJson) else {
+        return Selected::NotOneValue;
+    };
+    let mut selected = &document.0;
+    for component in key {
+        let next = match selected {
+            Value::Object(values) => values.get(component),
+            Value::Array(values) => component
+                .parse::<usize>()
+                .ok()
+                .and_then(|index| values.get(index)),
+            _ => return Selected::NotOneValue,
+        };
+        let Some(next) = next else {
+            return Selected::Absent;
+        };
+        selected = next;
+    }
+    match selected {
+        Value::Null => Selected::Value(Secret::empty()),
+        Value::Object(_) | Value::Array(_) => Selected::NotOneValue,
+        scalar => Secret::from_storage_json(scalar).map_or(Selected::NotOneValue, Selected::Value),
+    }
 }
 
 /// The scalar an RFC 6901 pointer selects out of a JSON document, or nothing
@@ -781,10 +830,84 @@ pub(crate) fn is_ssh_recipient(recipient: &str) -> bool {
         && !recipient.chars().any(char::is_control)
 }
 
-/// Hybrid X25519 + ML-KEM-768 recipients are `age1pq1` and bech32; age refuses
-/// to encrypt one file to such a recipient beside a classic one.
+/// Hybrid X25519 + ML-KEM-768 recipients are `age1pq1` and bech32, and a
+/// post-quantum tagged recipient is `age1tagpq1`; age refuses to encrypt one
+/// file to such a recipient beside a classic one.
 pub(crate) fn is_hybrid_recipient(recipient: &str) -> bool {
-    recipient.starts_with("age1pq1")
+    recipient.starts_with("age1pq1") || recipient.starts_with("age1tagpq1")
+}
+
+/// A tagged recipient, `age1tag1…` or `age1tagpq1…`.
+pub(crate) fn is_tagged_recipient(recipient: &str) -> bool {
+    recipient.starts_with("age1tag1") || recipient.starts_with("age1tagpq1")
+}
+
+/// What a tool prints for its version, or nothing when it cannot be run.
+fn version_report(program: OsString, arguments: &[&str]) -> String {
+    Command::new(program)
+        .args(arguments)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
+        .unwrap_or_default()
+}
+
+/// Refuse writing a tagged recipient with a tool that would write it in the
+/// stanza form linking every file to its recipient, by the version the tool
+/// reports. Nothing is asked of either tool when no recipient is tagged.
+///
+/// # Errors
+///
+/// [`crate::Error::TagRecipientNeedsAge`] for a raw age file and
+/// [`crate::Error::TagRecipientNeedsSops`] for a SOPS one.
+pub(crate) fn refuse_unsupported_tags<R: AsRef<str>>(
+    format: Format,
+    path: &Path,
+    recipients: &[R],
+) -> crate::Result<()> {
+    if !recipients
+        .iter()
+        .any(|recipient| is_tagged_recipient(recipient.as_ref()))
+    {
+        return Ok(());
+    }
+    let path = path.display().to_string();
+    if format == Format::Age {
+        let report = version_report(executable("SAFIX_AGE", "age"), &["--version"]);
+        return match crate::recipient::age_tag_support(&report) {
+            crate::recipient::TagSupport::Native => Ok(()),
+            crate::recipient::TagSupport::Missing { found } => {
+                Err(crate::Error::TagRecipientNeedsAge { path, found })
+            }
+        };
+    }
+    let report = version_report(
+        executable("SAFIX_SOPS", "sops"),
+        &["--version", "--disable-version-check"],
+    );
+    match crate::recipient::sops_tag_support(&report) {
+        crate::recipient::TagSupport::Native => Ok(()),
+        crate::recipient::TagSupport::Missing { found } => {
+            Err(crate::Error::TagRecipientNeedsSops { path, found })
+        }
+    }
+}
+
+/// Refuse a raw age file whose audience holds both hybrid and classic
+/// recipients, which age cannot encrypt one file to, before anything is
+/// written.
+pub(crate) fn refuse_mixed_raw_age(file: &str, recipients: &[String]) -> crate::Result<()> {
+    let hybrid = recipients
+        .iter()
+        .filter(|recipient| is_hybrid_recipient(recipient))
+        .count();
+    if hybrid > 0 && hybrid < recipients.len() {
+        return Err(crate::Error::RawAgeRecipientsMixed {
+            file: file.to_owned(),
+        });
+    }
+    Ok(())
 }
 
 fn recipient_sets<'a>(
@@ -818,9 +941,9 @@ fn recipient_sets<'a>(
         } else {
             let native = recipient.starts_with("age1")
                 && recipient.len() > 4
-                && recipient
-                    .bytes()
-                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit());
+                && recipient.bytes().all(|byte| {
+                    byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"+._-".contains(&byte)
+                });
             let ssh = is_ssh_recipient(recipient)
                 && (destination.format == Format::Age || !recipient.contains(','));
             if !native && !ssh {
@@ -830,6 +953,15 @@ fn recipient_sets<'a>(
                     "invalid age recipient",
                 ));
             }
+            if let Some(crate::recipient::Kind::Ssh(crate::recipient::SshKey::Rsa { bits })) =
+                ssh.then(|| crate::recipient::classify(recipient)).flatten()
+                && bits < crate::recipient::RSA_MINIMUM_BITS
+            {
+                return Err(crate::Error::RsaRecipientTooSmall {
+                    recipient: recipient.clone(),
+                    bits,
+                });
+            }
             age.push(recipient.as_str());
         }
     }
@@ -837,11 +969,9 @@ fn recipient_sets<'a>(
         && age.iter().any(|recipient| is_hybrid_recipient(recipient))
         && !age.iter().all(|recipient| is_hybrid_recipient(recipient))
     {
-        return Err(document_error(
-            "encrypt",
-            &destination.path,
-            "native age cannot mix post-quantum and classic recipients",
-        ));
+        return Err(crate::Error::RawAgeRecipientsMixed {
+            file: destination.path.display().to_string(),
+        });
     }
     if age.is_empty() && pgp.is_empty() {
         return Err(document_error(
@@ -850,6 +980,7 @@ fn recipient_sets<'a>(
             "at least one explicit recipient is required",
         ));
     }
+    refuse_unsupported_tags(destination.format, &destination.path, &age)?;
     Ok((age, pgp))
 }
 
@@ -1085,6 +1216,43 @@ pub(crate) fn set_value(
         return Ok(false);
     };
     let encoded = encode_value(destination, value)?;
+    set_encoded(destination, &index, &encoded, identities, None)?;
+    Ok(true)
+}
+
+/// Set one text value at `index` of a document safix does not govern, running
+/// sops in `directory` so the layout its configuration asks for is kept.
+///
+/// The value is written as plain text and never in safix's own byte envelope,
+/// which no other reader of the file knows.
+///
+/// # Errors
+///
+/// Refuses a value that is not text or that the format has no line for, and
+/// failed cryptographic operations.
+pub(crate) fn set_text(
+    destination: &Source,
+    index: &str,
+    value: &Secret,
+    identities: &Identities,
+    directory: Option<&Path>,
+) -> crate::Result<()> {
+    let mut encoded = PrivateBytes::default();
+    value
+        .write_json_to(&mut encoded)
+        .map_err(|_| document_error("encode", &destination.path, "the value is not UTF-8 text"))?;
+    set_encoded(destination, index, &encoded, identities, directory)
+}
+
+/// Run `sops set` with an encoded value on its standard input, keeping the
+/// document's recipients, data key and unrelated ciphertext.
+fn set_encoded(
+    destination: &Source,
+    index: &str,
+    encoded: &PrivateBytes,
+    identities: &Identities,
+    directory: Option<&Path>,
+) -> crate::Result<()> {
     if matches!(destination.format, Format::Ini | Format::Dotenv) {
         let mut replacement = parse_document(encoded.as_slice(), destination)?;
         let mut shape = PrivateJson(Value::Object(Map::new()));
@@ -1097,38 +1265,30 @@ pub(crate) fn set_value(
     if !identities.inherit_environment {
         require_local_recipients(destination)?;
     }
-    let attempts = identities
-        .age_ssh_key_paths
-        .iter()
-        .map(Some)
-        .chain(std::iter::once(None).filter(|_| identities.age_ssh_key_paths.is_empty()));
-    let mut refusal = None;
-    for ssh in attempts {
-        let mut command = sops_command(identities);
-        if let Some(path) = ssh {
-            command.env("SOPS_AGE_SSH_PRIVATE_KEY_FILE", path);
-        }
+    let attempts = crate::offer::attempts(identities, true)?;
+    let offered = Some(Offered::to_sops(identities, &attempts));
+    first_success(&attempts, &destination.path, "update", |attempt| {
+        let mut command = sops_command(identities, Some(attempt));
         command
             .args(["set", "--value-stdin", "--idempotent", "--input-type"])
             .arg(destination.format.as_str())
             .arg("--output-type")
             .arg(destination.format.as_str())
             .arg(&destination.path)
-            .arg(&index);
-        match filter(
+            .arg(index);
+        if let Some(directory) = directory {
+            command.current_dir(directory);
+        }
+        filter(
             &mut command,
             Some(encoded.as_slice()),
             destination,
             "update",
             None,
-        ) {
-            Ok(_) => return Ok(true),
-            Err(error) => refusal = Some(error),
-        }
-    }
-    Err(refusal.unwrap_or_else(|| {
-        document_error("update", &destination.path, "no identity source configured")
-    }))
+            offered,
+        )
+        .map(drop)
+    })
 }
 
 /// Re-encrypt every value of a sops candidate under a newly drawn data key,
@@ -1143,35 +1303,69 @@ pub(crate) fn replace_data_key(destination: &Source, identities: &Identities) ->
     if !identities.inherit_environment {
         require_local_recipients(destination)?;
     }
-    let attempts = identities
-        .age_ssh_key_paths
-        .iter()
-        .map(Some)
-        .chain(std::iter::once(None).filter(|_| identities.age_ssh_key_paths.is_empty()));
-    let mut refusal = None;
-    for ssh in attempts {
-        let mut command = sops_command(identities);
-        if let Some(path) = ssh {
-            command.env("SOPS_AGE_SSH_PRIVATE_KEY_FILE", path);
-        }
-        command
-            .args(["--config", "/dev/null", "rotate", "--input-type"])
-            .arg(destination.format.as_str())
-            .arg("--output-type")
-            .arg(destination.format.as_str())
-            .arg(&destination.path);
-        match filter(&mut command, None, destination, "replace data key", None) {
-            Ok(rotated) => return atomic_replace(destination, rotated.as_slice()),
-            Err(error) => refusal = Some(error),
-        }
+    let attempts = crate::offer::attempts(identities, true)?;
+    let offered = Some(Offered::to_sops(identities, &attempts));
+    let rotated = first_success(
+        &attempts,
+        &destination.path,
+        "replace data key",
+        |attempt| {
+            let mut command = sops_command(identities, Some(attempt));
+            command
+                .args(["--config", "/dev/null", "rotate", "--input-type"])
+                .arg(destination.format.as_str())
+                .arg("--output-type")
+                .arg(destination.format.as_str())
+                .arg(&destination.path);
+            filter(
+                &mut command,
+                None,
+                destination,
+                "replace data key",
+                None,
+                offered,
+            )
+        },
+    )?;
+    atomic_replace(destination, rotated.as_slice())
+}
+
+/// Encrypt text to exactly these recipients as one native age file, returning
+/// the ciphertext. `path` only names the file in a refusal.
+///
+/// # Errors
+///
+/// Refuses invalid recipients, a set one age file cannot hold, and a failed age.
+pub(crate) fn encrypt_age(
+    path: &Path,
+    plaintext: &[u8],
+    recipients: &[String],
+    armored: bool,
+) -> crate::Result<Vec<u8>> {
+    let destination = Source {
+        path: path.to_path_buf(),
+        format: Format::Age,
+        key: String::new(),
+    };
+    let (age, _) = recipient_sets(&destination, recipients)?;
+    let (mut command, _) = age_command(None);
+    command.arg("--encrypt");
+    if armored {
+        command.arg("--armor");
     }
-    Err(refusal.unwrap_or_else(|| {
-        document_error(
-            "replace data key",
-            &destination.path,
-            "no identity source configured",
-        )
-    }))
+    for recipient in age {
+        command.arg("--recipient").arg(recipient);
+    }
+    command.arg("-");
+    filter(
+        &mut command,
+        Some(plaintext),
+        &destination,
+        "encrypt",
+        None,
+        None,
+    )
+    .map(|ciphertext| ciphertext.as_slice().to_vec())
 }
 
 /// Encrypt a candidate to the supplied recipients. The caller must verify its
@@ -1192,7 +1386,7 @@ pub(crate) fn write(
     let plaintext = prepare_plaintext(destination, value, identities, exists)?;
 
     let mut command = if destination.format == Format::Age {
-        let mut command = age_command(identities, false);
+        let (mut command, _) = age_command(None);
         command.arg("--encrypt");
         for recipient in &age {
             command.arg("--recipient").arg(recipient);
@@ -1200,7 +1394,7 @@ pub(crate) fn write(
         command.arg("-");
         command
     } else {
-        let mut command = sops_command(identities);
+        let mut command = sops_command(identities, None);
         // Explicit recipient arguments and an empty configuration isolate writes
         // from repository creation rules and ambient recipient environment.
         for name in [
@@ -1245,6 +1439,7 @@ pub(crate) fn write(
         destination,
         "encrypt",
         None,
+        None,
     )?;
     atomic_replace(destination, ciphertext.as_slice())
 }
@@ -1274,12 +1469,8 @@ mod tests {
         }
     }
 
-    fn refused_for_mixing(result: crate::Result<(Vec<&str>, Vec<&str>)>) -> bool {
-        matches!(
-            result,
-            Err(crate::Error::DocumentOperation { cause, .. })
-                if cause == "native age cannot mix post-quantum and classic recipients"
-        )
+    fn refused_for_mixing(result: &crate::Result<(Vec<&str>, Vec<&str>)>) -> bool {
+        matches!(result, Err(crate::Error::RawAgeRecipientsMixed { .. }))
     }
 
     #[test]
@@ -1300,7 +1491,7 @@ mod tests {
         for classic in [CLASSIC, "ssh-ed25519 AAAA"] {
             let recipients = [hybrid('q'), classic.to_owned()];
             assert!(
-                refused_for_mixing(recipient_sets(&destination(Format::Age), &recipients)),
+                refused_for_mixing(&recipient_sets(&destination(Format::Age), &recipients)),
                 "a native age set mixing a hybrid recipient and {classic} was not refused"
             );
         }
@@ -1358,7 +1549,7 @@ mod tests {
     fn age_failure(operation: &str, required: &str) -> String {
         let mut command = Command::new(executable("SAFIX_AGE", "age"));
         command.arg(operation).env("AGE_PQC_REQUIRED", required);
-        failure_cause(&command, Some(ExitStatus::from_raw(1 << 8)), true)
+        failure_cause(&command, Some(ExitStatus::from_raw(1 << 8)), true, None)
     }
 
     #[test]

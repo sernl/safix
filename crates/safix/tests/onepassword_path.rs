@@ -222,7 +222,7 @@ fn each_mode_converges_exactly_as_its_name_says() {
     let memory = stored_field(&fixture, VAULT, "both", "safix-sync-state")
         .expect("a two-way mapping recorded no agreement");
     assert!(
-        memory.starts_with("safix-sync-v1 "),
+        memory.starts_with("safix-sync-v2 "),
         "the recorded agreement carries no format tag: {memory}"
     );
     assert_eq!(
@@ -784,9 +784,8 @@ fn two_way_converges_toward_the_side_that_moved_and_will_not_guess_when_both_did
     );
     assert_eq!(fixture.value(ALICE_FILE, "agreed"), "safix-moved-too");
 
-    // A memory a person corrupted is treated as absent, which bootstraps
-    // rather than refusing: the two sides here differ, so it is the conflict
-    // above rather than a refusal about the memory itself.
+    // A memory a person corrupted, or another release wrote, is refused by name
+    // where the two sides differ, rather than taken for an absent one.
     let mut corrupted = stored_item(&fixture, VAULT, "both");
     for field in corrupted["fields"].as_array_mut().unwrap() {
         if field["id"] == json!("safix-sync-state") {
@@ -797,8 +796,14 @@ fn two_way_converges_toward_the_side_that_moved_and_will_not_guess_when_both_did
     let after = fixture
         .run_env(&["sync", "1password"], None, &extra)
         .expect_refusal("a memory under a tag this version does not know");
-    after.says("two-way  conflict");
+    after.says("two-way  not judged");
+    after.says("cannot be read: it is not in a format this release of safix reads");
     after.silent_about("safix-sync-v99");
+    assert_eq!(
+        stored_field(&fixture, VAULT, "both", "password").as_deref(),
+        Some("the-item-moved-again")
+    );
+    assert_eq!(fixture.value(ALICE_FILE, "agreed"), "safix-moved-too");
 
     // And with one side empty, an unreadable memory bootstraps rather than
     // refusing.
@@ -995,6 +1000,93 @@ fn audit_compares_without_writing_and_names_a_field_without_printing_it() {
     );
 }
 
+/// The variables that point `op` at a Connect server, added to a run's
+/// environment.
+fn under_connect(fixture: &Fixture) -> Vec<(String, String)> {
+    let mut extra = fixture.onepassword_env();
+    extra.push((
+        "OP_CONNECT_HOST".to_owned(),
+        "http://connect.example.invalid:8080".to_owned(),
+    ));
+    extra.push((
+        "OP_CONNECT_TOKEN".to_owned(),
+        "fixture-connect-token".to_owned(),
+    ));
+    extra
+}
+
+/// Under a Connect server the one command that works is `item get`, so a pull
+/// and an audit ask nothing else: no `whoami`, and no listing for the report.
+#[test]
+fn under_a_connect_server_a_pull_and_an_audit_ask_op_for_items_alone() {
+    let fixture = declared();
+    for name in ["pull-me", "both-ways"] {
+        fixture
+            .run_with(&["set", "alice", name], "safix-value")
+            .expect_success("seeding the safix side");
+    }
+    fixture.onepassword_seed_item(VAULT, "pulled", &item("pulled", "vault-pulled"));
+    fixture.onepassword_seed_item(VAULT, "both", &item("both", "safix-value"));
+    let extra = under_connect(&fixture);
+    let extra = borrowed(&extra);
+
+    fixture
+        .run_env(&["sync", "1password", "pull"], None, &extra)
+        .expect_success("a pull, beside declared mappings that write and are not chosen")
+        .says("pulled");
+    assert_eq!(fixture.value(ALICE_FILE, "pull-me"), "vault-pulled");
+    fixture
+        .run_env(&["audit", "1password", "both"], None, &extra)
+        .expect_success("an audit of a mapping that writes, which only reads");
+
+    let argv = fixture.onepassword_recorded("argv");
+    assert!(argv.len() > 1, "op was run {} times", argv.len());
+    for line in &argv {
+        assert!(line.contains("item get "), "safix ran `op {line}`");
+    }
+    assert!(
+        argv.iter().all(|line| !line.contains("connect")),
+        "a Connect setting reached an argument vector"
+    );
+}
+
+#[test]
+fn under_a_connect_server_every_mode_that_writes_is_refused_before_op_is_run() {
+    for mapping in ["push", "both", "copy"] {
+        let fixture = declared();
+        let extra = under_connect(&fixture);
+        let refused = fixture
+            .run_graphical_env(&["sync", "1password", mapping], &borrowed(&extra))
+            .expect_refusal(mapping);
+        assert_eq!(refused.refusal_code(), "manager_mode_refused");
+        refused.says("OP_CONNECT_HOST");
+        assert!(
+            fixture.onepassword_recorded("argv").is_empty(),
+            "op was run for the mapping {mapping}"
+        );
+    }
+}
+
+/// `op` needs both variables to talk to a Connect server, so one of them alone
+/// leaves the ordinary session check in place.
+#[test]
+fn one_connect_variable_alone_is_an_ordinary_session() {
+    let fixture = declared();
+    for (name, value) in under_connect(&fixture).into_iter().skip(3) {
+        let mut extra = fixture.onepassword_env();
+        extra.push((name.clone(), value));
+        extra.push(("SAFIX_OP_STUB_SIGNED_OUT".to_owned(), "1".to_owned()));
+        let refused = fixture
+            .run_graphical_env(&["sync", "1password", "push"], &borrowed(&extra))
+            .expect_refusal(&name);
+        assert_eq!(
+            refused.refusal_code(),
+            "onepassword_signed_out",
+            "with {name}"
+        );
+    }
+}
+
 /// Neither a value nor a derivative of one reaches the repository.
 fn assert_no_oracle(fixture: &Fixture, values: &[&str]) {
     for value in values {
@@ -1010,7 +1102,7 @@ fn assert_no_oracle(fixture: &Fixture, values: &[&str]) {
         );
     }
     assert!(
-        fixture.holds_anywhere("safix-sync-v1").is_none(),
+        fixture.holds_anywhere("safix-sync-v").is_none(),
         "the recorded agreement's own tag reached the tree, so the memory is in the \
          repository rather than in the item"
     );
@@ -1024,7 +1116,7 @@ fn assert_no_oracle(fixture: &Fixture, values: &[&str]) {
 fn sha256_hex(fixture: &Fixture, bytes: &[u8]) -> String {
     let path = fixture.work.join("oracle-input");
     std::fs::write(&path, bytes).expect("could not write the oracle's input");
-    let finished = std::process::Command::new("sha256sum")
+    let finished = harness::confined("sha256sum")
         .arg(&path)
         .output()
         .expect("could not run sha256sum");

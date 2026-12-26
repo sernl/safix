@@ -29,9 +29,10 @@
 # key moved inside safix's own store is excluded.
 #
 # ── what is refused ──
-# `neededForUsers` and `reloadUnits`, on an entry and on a template, are each
-# refused by an evaluation assertion naming the entry and the remedy, because
-# nix-darwin reads no early secret and launchd has no reload verb.
+# `neededFor` naming any phase but services, and `reloadUnits` on an entry
+# and on a template, are each refused by an evaluation assertion naming the
+# entry and the remedy, because nix-darwin reads no early secret, has no
+# initrd and no orderable activation step, and launchd has no reload verb.
 #
 # ── a host with nothing to install ──
 # Importing the module and declaring nothing installs nothing: no daemon, no
@@ -59,7 +60,7 @@
 #
 # ── severity, each drill observed red ──
 # Moving the activation call into `postActivation` reddens the order rows;
-# dropping `RunAtLoad` reddens the daemon row; deleting the `neededForUsers`
+# dropping `RunAtLoad` reddens the daemon row; deleting either `neededFor`
 # refusal reddens the refusal row; deleting the identity copy's line reddens
 # the removal row; unquoting `$safixReal` in the `rmdir` reddens
 # `safix-darwin-removal` with SC2086; a bare `timeout` in `boundedInstall`
@@ -156,11 +157,15 @@
       refused = failedMessages (evaluate {
         imports = [ withSecrets ];
         safix.importedSecrets.token = {
-          neededForUsers = true;
+          neededFor = "users";
           owner = lib.mkForce null;
           reloadUnits = [ "org.nixos.web" ];
         };
         safix.importedSecrets.other.sopsFile = document;
+        safix.importedSecrets.boot = {
+          sopsFile = document;
+          neededFor = "initrd";
+        };
         safix.templates."app.env" = {
           content = lib.mkForce "OTHER=<safix:other>\n";
           reloadUnits = [ "org.nixos.web" ];
@@ -287,7 +292,8 @@
                 name
                 owner
                 restartUnits
-                neededForUsers
+                neededFor
+                delivery
                 ;
             }) manifest.secrets;
             templates = map (t: t.name) manifest.templates;
@@ -396,7 +402,8 @@
                 name = "token";
                 owner = "alice";
                 restartUnits = [ "org.nixos.web" ];
-                neededForUsers = false;
+                neededFor = "services";
+                delivery = "link";
               }
             ];
             templates = [ "app.env" ];
@@ -428,7 +435,8 @@
           };
 
           refusals = [
-            "safix: secret 'token' sets neededForUsers, which nix-darwin has no use for: it sets no user password from a file, so nothing reads a secret before user creation. Remove neededForUsers."
+            "safix: secret 'token' sets neededFor = \"users\", which nix-darwin has no use for: it sets no user password from a file, so nothing reads a secret before user creation. Remove neededFor."
+            "safix: secret 'boot' sets neededFor = \"initrd\", which nix-darwin does not have: it has no initrd, and its activation is a fixed sequence of fragments no step can be ordered against. Remove neededFor."
             "safix: 'token' names reloadUnits, which launchd has no verb for. Name the job's label in restartUnits instead, or deliver the signal the program expects from a script of your own."
             "safix: 'app.env' names reloadUnits, which launchd has no verb for. Name the job's label in restartUnits instead, or deliver the signal the program expects from a script of your own."
           ];

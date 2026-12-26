@@ -26,6 +26,8 @@ let
   pass = import ./pass.nix { inherit lib; };
   bitwarden = import ./bitwarden.nix { inherit lib; };
   onepassword = import ./onepassword.nix { inherit lib; };
+  mirrors = import ./mirrors.nix { inherit lib; };
+  storeTargets = import ./store-targets.nix { inherit lib; };
 
   # The declared factors that unlock a database whose own composite key needs
   # more than a password. Local to this file rather than exported from
@@ -298,6 +300,144 @@ in
         themselves: the level in force is the stricter of the two, so
         `"never"` here lowers nothing. A `safix.toml` sets it with
         `[project] require_reason`.
+      '';
+    };
+
+    delivery = lib.mkOption {
+      default = { };
+      type = lib.types.submodule {
+        options = {
+          entries = lib.mkOption {
+            default = { };
+            type = lib.types.attrsOf (
+              lib.types.submodule {
+                options = {
+                  variable = lib.mkOption {
+                    type = lib.types.nullOr lib.types.str;
+                    default = null;
+                    description = "The environment variable the value is delivered as; null for the one the entry name yields.";
+                  };
+                  description = lib.mkOption {
+                    type = lib.types.nullOr lib.types.str;
+                    default = null;
+                    description = "What the value is, for a reader of `safix list` and `safix check`.";
+                  };
+                  required = lib.mkOption {
+                    type = lib.types.nullOr (
+                      lib.types.either lib.types.bool (
+                        lib.types.submodule {
+                          options = {
+                            atLeastOne = lib.mkOption {
+                              type = lib.types.listOf lib.types.str;
+                              default = [ ];
+                              description = "Presence groups at least one member of which must hold a value.";
+                            };
+                            exactlyOne = lib.mkOption {
+                              type = lib.types.listOf lib.types.str;
+                              default = [ ];
+                              description = "Presence groups exactly one member of which must hold a value.";
+                            };
+                          };
+                        }
+                      )
+                    );
+                    default = null;
+                    description = "Whether a delivery selecting the entry is refused when it holds no value, or the presence groups it belongs to; null for required.";
+                  };
+                  asPath = lib.mkOption {
+                    type = lib.types.nullOr lib.types.bool;
+                    default = null;
+                    description = "Whether the value is delivered as the path of a file holding it rather than as itself.";
+                  };
+                  redact = lib.mkOption {
+                    type = lib.types.nullOr lib.types.bool;
+                    default = null;
+                    description = "Whether `safix run` masks the value in its command's standard output and standard error: true always, false never, null as the run and its scope ask.";
+                  };
+                  composed = lib.mkOption {
+                    type = lib.types.nullOr lib.types.str;
+                    default = null;
+                    description = "A template of `\${VARIABLE}` references the value is composed from, which makes the entry derived rather than stored.";
+                  };
+                  encoding = lib.mkOption {
+                    type = lib.types.nullOr lib.types.str;
+                    default = null;
+                    description = ''How the stored value is decoded before delivery: "base64", "base64url" or "hex".'';
+                  };
+                  extract = lib.mkOption {
+                    type = lib.types.nullOr (
+                      lib.types.submodule {
+                        options = {
+                          format = lib.mkOption {
+                            type = lib.types.str;
+                            description = ''"json" or "ini".'';
+                          };
+                          pointer = lib.mkOption {
+                            type = lib.types.str;
+                            description = "The JSON pointer or `section.key` naming the field.";
+                          };
+                          from = lib.mkOption {
+                            type = lib.types.nullOr lib.types.str;
+                            default = null;
+                            description = "The entry whose value the field is read from, which makes this entry derived; null for its own value.";
+                          };
+                        };
+                      }
+                    );
+                    default = null;
+                    description = "The field of a structured value that is delivered instead of the whole value.";
+                  };
+                };
+              }
+            );
+            example = lib.literalExpression ''
+              {
+                api-token = {
+                  description = "Token for the deploy API";
+                  redact = true;
+                };
+                DATABASE_URL.composed = "postgres://app:''${DB_PASSWORD}@db/app";
+              }
+            '';
+            description = ''
+              How each entry of the default profile is delivered to a process,
+              keyed by its entry name or its variable, as `[profiles.default]`
+              of a `safix.toml` declares it. An entry stored here names a
+              placement some user holds; a `composed` entry or one that
+              extracts `from` another is derived and is stored nowhere.
+            '';
+          };
+          scopes = lib.mkOption {
+            default = { };
+            type = lib.types.attrsOf (
+              lib.types.submodule {
+                options = {
+                  secrets = lib.mkOption {
+                    type = lib.types.listOf lib.types.str;
+                    description = "The entries the scope delivers, by entry name or variable.";
+                  };
+                  redact = lib.mkOption {
+                    type = lib.types.bool;
+                    default = false;
+                    description = "Whether `safix run --scope` with this scope masks the values it delivers.";
+                  };
+                };
+              }
+            );
+            example = lib.literalExpression ''{ deploy.secrets = [ "api-token" ]; }'';
+            description = "Named sets of entries `safix run --scope`, `env --scope` and the credential helpers deliver, as `[scopes]` of a `safix.toml` declares them.";
+          };
+        };
+      };
+      description = ''
+        What this flake's declarations promise the process they are delivered
+        to: the delivery fields of the default profile and the scopes, with
+        the meaning and the refusals of the same tables in a `safix.toml`.
+
+        Declaring nothing here leaves `flake.safix.lib.contract` empty, so
+        every entry is required, has no description and no scope, and takes
+        the variable its name yields. Refused beside `declarationFile`, whose
+        file declares these itself.
       '';
     };
 
@@ -925,5 +1065,48 @@ in
         '';
       };
     };
-  };
+
+    mirrors = lib.mkOption {
+      default = { };
+      type = lib.types.attrsOf mirrors.mirror;
+      example = lib.literalExpression ''
+        {
+          work = {
+            users = [ "alice" ];
+            names = [ "api-*" ];
+            keepassxc = {
+              mode = "two-way";
+              kdbx.path = "{user}/{name}";
+            };
+            bitwarden = {
+              mode = "two-way";
+              bitwarden = {
+                folder = "safix";
+                item = "{name}";
+              };
+            };
+          };
+        }
+      '';
+      description = ''
+        Mirrors between stores for many entries at once, each expanded at
+        evaluation into one ordinary mapping per selected entry on every target
+        it names, named `<mirror>.<user>.<name>`.
+
+        A mirror selects the entries its users, and the people of its group,
+        hold whose names match one of its glob patterns and, when it names
+        delivery scopes, that one of those scopes lists. Each leg names a mode
+        and the far side in the target's own shape, with `{user}` and `{name}`
+        replaced in every string.
+
+        Evaluation refuses a mirror naming an undeclared user, group or scope, one
+        covering nobody or naming no target, an expanded id a hand-written
+        mapping already has, and an expanded mapping any rule of its target
+        refuses, such as two mappings naming one address.
+      '';
+    };
+  }
+  # One option per store target added since the first four, each declared by
+  # its own module through ./store-target.nix.
+  // lib.mapAttrs (_: target: target.declaration) storeTargets;
 }

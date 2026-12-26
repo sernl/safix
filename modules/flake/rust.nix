@@ -135,6 +135,7 @@
                   pkgs.sops
                   gnupg
                   pkgs.openssh
+                  pkgs.openssl
                   pkgs.ssh-to-age
                   pkgs.gitMinimal
                   pkgs.nix
@@ -146,8 +147,29 @@
               --set-default SAFIX_GPG ${gnupg}/bin/gpg \
               --set-default SAFIX_GPGCONF ${gnupg}/bin/gpgconf \
               --set-default SAFIX_SSH_TO_AGE ${pkgs.ssh-to-age}/bin/ssh-to-age \
+              --set-default SAFIX_OPENSSL ${pkgs.openssl.bin}/bin/openssl \
               ${pkgs.lib.optionalString (plugins != [ ]) "--suffix PATH : ${pkgs.lib.makeBinPath plugins}"}
           '';
+
+          # The command with further age plugins on its `PATH`, for a
+          # repository whose `flake.safix.agePlugins` names plugins nixpkgs
+          # packages: `packages.safix.withAgePlugins [ pkgs.age-plugin-tpm ]`.
+          # A recipient of a plugin is decrypted and encrypted to by running
+          # `age-plugin-<name>` from `PATH`, so this is where the declared set
+          # meets the binaries; the set itself stays in the declarations.
+          passthru.withAgePlugins =
+            extra:
+            pkgs.symlinkJoin {
+              name = "safix-with-age-plugins";
+              paths = [ config.packages.safix ];
+              nativeBuildInputs = [ pkgs.makeWrapper ];
+              postBuild = ''
+                rm "$out/bin/safix"
+                makeWrapper ${config.packages.safix}/bin/safix "$out/bin/safix" \
+                  --suffix PATH : ${pkgs.lib.makeBinPath extra}
+              '';
+              meta.mainProgram = "safix";
+            };
 
           meta.description = "Declaration-driven secrets, protected identity custody and verified encrypted migration";
           meta.mainProgram = "safix";
@@ -167,7 +189,9 @@
         # so there is no way to point them at a stub instead. `coreutils` is
         # named rather than left to the standard environment because its
         # `sha256sum` and `base64` are the references `safix_core::fuzzing`
-        # compares the hand-written digest and codec against.
+        # compares the hand-written digest and codec against. `curl` is the
+        # real one the Fly.io and Cloudflare configuration is held to, over loopback,
+        # which a darwin sandbox does not open.
         safix-rs-test = craneLib.cargoTest (
           withArtifacts
           // {
@@ -175,7 +199,11 @@
             nativeBuildInputs = [
               pkgs.git
               pkgs.coreutils
-            ];
+            ]
+            ++ pkgs.lib.optional pkgs.stdenv.hostPlatform.isLinux pkgs.curl;
+          }
+          // pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+            SAFIX_TEST_REQUIRE_CURL = "1";
           }
         );
 
@@ -250,7 +278,7 @@
                     install -Dm555 "$executable" "$out/libexec/$target"
                   done
 
-              for required in safix safix-nix-stub safix-test-shim safix-clan-stub safix-card-stub safix-pass-stub safix-op-stub safix-projection-dump; do
+              for required in safix safix-nix-stub safix-test-shim safix-clan-stub safix-card-stub safix-age-plugin-stub safix-pass-stub safix-op-stub safix-lpass-stub safix-protonpass-stub safix-dcli-stub safix-bws-stub safix-passbolt-stub safix-keeper-stub safix-projection-dump safix-bao-stub safix-aws-stub safix-gcloud-stub safix-az-stub safix-scw-stub safix-doppler-stub safix-infisical-stub safix-curl-stub; do
                 [ -x "$out/libexec/$required" ] \
                   || { echo "the suite did not build $required" >&2; exit 1; }
               done
@@ -265,6 +293,19 @@
         safix-integration-age-1-4-0 =
           integration.runSuiteWithAge integration.age_1_4_0 config.checks.safix-integration
             "safix-integration-age-1-4-0";
+
+        # The same compiled suite again, with every person the harness mints
+        # holding a hybrid post-quantum identity, the kind `safix keygen`
+        # mints by default, against each age.
+        safix-integration-hybrid = integration.runSuiteWith {
+          age = pkgs.age;
+          identityKind = "hybrid";
+        } config.checks.safix-integration "safix-integration-hybrid";
+
+        safix-integration-hybrid-age-1-4-0 = integration.runSuiteWith {
+          age = integration.age_1_4_0;
+          identityKind = "hybrid";
+        } config.checks.safix-integration "safix-integration-hybrid-age-1-4-0";
 
         safix-rs-clippy = craneLib.cargoClippy (
           withArtifacts

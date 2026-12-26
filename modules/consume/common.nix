@@ -15,10 +15,10 @@ let
     + lib.concatMapStrings (v: "  - ${v}\n") cfg.lib.violations;
   noIdentityMessage =
     { cfg, resolved }:
-    "safix: this home-manager profile has ${toString (builtins.length (builtins.attrNames resolved))} secrets but no decryption identity. Set safix.identity.keyFile, safix.identity.sshKeyPaths or safix.identity.gnupgHome.";
+    "safix: this home-manager profile has ${toString (builtins.length (builtins.attrNames resolved))} secrets but no decryption identity. Set safix.identity.keyFile, safix.identity.sshKeyPaths, safix.identity.sshKeyCommand or safix.identity.gnupgHome.";
   noSystemIdentityMessage =
     { cfg, resolved }:
-    "safix: this system has ${toString (builtins.length (builtins.attrNames resolved))} secrets but no configured or derivable decryption identity. Set safix.identity.keyFile, safix.identity.sshKeyPaths or safix.identity.gnupgHome, or enable host key derivation.";
+    "safix: this system has ${toString (builtins.length (builtins.attrNames resolved))} secrets but no configured or derivable decryption identity. Set safix.identity.keyFile, safix.identity.sshKeyPaths, safix.identity.sshKeyCommand or safix.identity.gnupgHome, or enable host key derivation.";
   installerPackageMessage = "safix: safix.installer.package is unset and pkgs.safix does not exist. Set the package explicitly; under cross compilation also set validationPackage.";
   # launchd has no reload verb, so on darwin a reload hook is refused by name
   # at either scope rather than accepted and dropped.
@@ -78,7 +78,48 @@ let
       default = [ ];
       description = "Units reloaded when the installed value changes; user installations use systemctl --user. Refused at evaluation on darwin, where launchd has no reload verb.";
     };
+    delivery = mkOption {
+      type = types.enum [
+        "link"
+        "copy"
+      ];
+      default = "link";
+      description = "How the value reaches its path: a symbolic link into the current generation, or a copy, a regular file for a program that refuses links. A copy is replaced by a rename on every installation and removed by the first one that no longer names it; outside the store it must be on a filesystem that keeps it as the store does.";
+    };
   };
+
+  # Each phase but services installs into a store of its own, named by
+  # suffixing both roots.
+  phaseSuffix = {
+    services = "";
+    users = "-for-users";
+    activation = "-for-activation";
+    initrd = "-for-initrd";
+  };
+  defaultPath =
+    {
+      cfg,
+      name,
+      delivery,
+      neededFor ? "services",
+    }:
+    if delivery == "copy" then
+      "${cfg.installer.secretsMountPoint}${phaseSuffix.${neededFor}}/copy/${name}"
+    else
+      "${cfg.installer.symlinkPath}${phaseSuffix.${neededFor}}/${name}";
+  # sops-nix's name, and safix's up to 0.6.x: declared so that a
+  # configuration still setting it is told the replacement rather than
+  # refused as an unknown option.
+  retiredNeededForUsers = mkOption {
+    type = types.nullOr types.bool;
+    default = null;
+    visible = false;
+    description = "Replaced by neededFor; setting it fails evaluation naming the replacement.";
+  };
+  retiredNeededForUsersMessage =
+    at:
+    "safix: ${at} sets neededForUsers, which safix 0.7.0 replaced: write neededFor = \"users\" for an entry installed before user creation, and remove neededForUsers = false, which is the default.";
+
   secretEntryType =
     { cfg }:
     types.submodule (
@@ -96,8 +137,11 @@ let
           };
           path = mkOption {
             type = types.str;
-            default = "${cfg.installer.symlinkPath}${lib.optionalString config.neededForUsers "-for-users"}/${config.name}";
-            defaultText = lib.literalMD "the entry name below symlinkPath, or symlinkPath-for-users for early entries";
+            default = defaultPath {
+              inherit cfg;
+              inherit (config) name delivery neededFor;
+            };
+            defaultText = lib.literalMD "the entry name below symlinkPath, suffixed by the phase for an entry installed before services; for a copy, below `copy` under secretsMountPoint instead";
             description = "Installed path. Explicit paths are preserved.";
           };
           sopsFile = mkOption {
@@ -116,26 +160,48 @@ let
             default = "yaml";
             description = "Explicit ciphertext format; age selects a raw age document.";
           };
-          neededForUsers = mkOption {
-            type = types.bool;
-            default = false;
-            description = "Install before user creation in an independent root-only store. Unsupported at home scope, and refused on nix-darwin, which sets no user password from a file.";
+          neededFor = mkOption {
+            type = types.enum [
+              "services"
+              "users"
+              "activation"
+              "initrd"
+            ];
+            default = "services";
+            description = "When the value is installed. services: after users exist, before services start. users: before user creation, for a password file. activation: during activation, for another activation step that names safixInstallActivationSecrets among its deps. initrd: in a systemd initrd, removed before it hands over to the root filesystem. Every phase but services installs into a root-only store of its own, so its entries are root-owned with owner-only permission bits. Every phase but services is refused at home scope and on nix-darwin, and initrd on Finix.";
           };
+          neededForUsers = retiredNeededForUsers;
         };
       }
     );
   templateType =
     { cfg }:
     types.submodule (
-      { name, ... }: {
+      { config, name, ... }: {
         options = deploymentOptions // {
+          name = mkOption {
+            type = types.str;
+            default = name;
+            description = "The rendered output's name inside the generation.";
+          };
+          file = mkOption {
+            type = types.nullOr types.path;
+            default = null;
+            description = "A file holding the public template text, read at evaluation, instead of content. Like content, it enters the Nix store.";
+          };
           content = mkOption {
             type = types.lines;
+            default = if config.file == null then "" else builtins.readFile config.file;
+            defaultText = lib.literalMD "the text of `file`";
             description = "Public template text containing safix.placeholder tokens. Never put plaintext secrets here: this text enters the Nix store. Substitution happens only at runtime.";
           };
           path = mkOption {
             type = types.str;
-            default = "${cfg.installer.symlinkPath}/${name}";
+            default = defaultPath {
+              inherit cfg;
+              inherit (config) name delivery;
+            };
+            defaultText = lib.literalMD "the template name below symlinkPath; for a copy, below `copy` under secretsMountPoint instead";
             description = "Installed rendered-template path.";
           };
         };
@@ -155,14 +221,15 @@ let
       format
       restartUnits
       reloadUnits
-      neededForUsers
+      neededFor
+      delivery
       ;
   };
   templateManifests =
     cfg:
-    lib.mapAttrsToList (name: t: {
-      inherit name;
+    map (t: {
       inherit (t)
+        name
         content
         path
         mode
@@ -172,8 +239,19 @@ let
         gid
         restartUnits
         reloadUnits
+        delivery
         ;
-    }) cfg.templates;
+    }) (builtins.attrValues cfg.templates);
+  templateSourceErrors =
+    cfg:
+    lib.mapAttrsToList (
+      name: _:
+      "safix: template '${name}' sets both file and content. Keep the text in one of them; file is read into content."
+    ) (lib.filterAttrs (_: t: t.file != null && t.content != builtins.readFile t.file) cfg.templates)
+    ++ lib.mapAttrsToList (
+      name: _:
+      "safix: template '${name}' sets neither file nor content, so it would render an empty file."
+    ) (lib.filterAttrs (_: t: t.file == null && t.content == "") cfg.templates);
   noOwnership = e: e.owner == null && e.group == null && e.uid == 0 && e.gid == 0;
   rootOnly =
     e:
@@ -189,32 +267,50 @@ let
     let
       entries = builtins.attrValues cfg.secrets;
       templates = templateManifests cfg;
-      early = lib.filter (e: e.neededForUsers) entries;
+      early = lib.filter (e: e.neededFor != "services") entries;
       earlyReferences = lib.concatMap (
         t:
         lib.map (
           e:
-          "safix: template '${t.name}' references early secret '${e.name}'. Templates may reference only normal secrets; early and normal stores cannot be mixed."
+          "safix: template '${t.name}' references '${e.name}', which is installed in the ${e.neededFor} phase. Templates are rendered with the services phase and may reference only its secrets; stores of different phases cannot be mixed."
         ) (lib.filter (e: lib.hasInfix "<safix:${e.name}>" t.content) early)
       ) templates;
       names = map (e: e.name) entries;
+      templateNames = map (t: t.name) templates;
+      copiesIntoTheLink = lib.filter (
+        e:
+        e.delivery == "copy"
+        && lib.hasPrefix "${cfg.installer.symlinkPath}${phaseSuffix.${e.neededFor or "services"}}/" e.path
+      ) (entries ++ templates);
     in
     lib.optional (
       builtins.length names != builtins.length (lib.unique names)
     ) "safix: resolved secret names must be unique."
+    ++ lib.optional (
+      builtins.length templateNames != builtins.length (lib.unique templateNames)
+    ) "safix: template names must be unique."
     ++ lib.optional (lib.any (
       t: builtins.elem t.name names
     ) templates) "safix: secret and template names must not collide."
     ++ earlyReferences
+    ++ templateSourceErrors cfg
+    ++ map (e: retiredNeededForUsersMessage "safix.secrets.${e.name}") (
+      lib.filter (e: e.neededForUsers != null) entries
+    )
+    ++ map (
+      e:
+      "safix: '${e.name}' is delivered as a copy to ${e.path}, inside the current-generation link, which would write it into the generation. Leave path at its default, below copy under the mount point, or name a path outside the store."
+    ) copiesIntoTheLink
     ++ (
       if scope == "system" then
         lib.map (
-          e: "safix: early secret '${e.name}' must be root-owned with no group or other permission bits."
+          e:
+          "safix: secret '${e.name}' is installed in the ${e.neededFor} phase, before services, so it must be root-owned with no group or other permission bits."
         ) (lib.filter (e: !rootOnly e) early)
       else
-        lib.map (e: "safix: home secret '${e.name}' cannot request neededForUsers or ownership.") (
-          lib.filter (e: e.neededForUsers || !noOwnership e) entries
-        )
+        lib.map (
+          e: "safix: home secret '${e.name}' cannot request a phase before services (neededFor) or ownership."
+        ) (lib.filter (e: e.neededFor != "services" || !noOwnership e) entries)
         ++ lib.map (t: "safix: home template '${t.name}' cannot request ownership.") (
           lib.filter (t: !noOwnership t) templates
         )
@@ -321,6 +417,40 @@ let
           default = null;
           description = "Private GnuPG home directory, outside the Nix store. If set, it must be a readable directory at activation.";
         };
+        sshKeyCommand = mkOption {
+          type = types.nullOr (types.nonEmptyListOf types.str);
+          default = null;
+          example = lib.literalExpression ''[ "''${pkgs.tpm2-ssh-key}/bin/print-host-key" ]'';
+          description = "A program, named by absolute path, and its arguments, run without a shell at every installation; whatever it prints on standard output is an ed25519 SSH private key, converted to its age form in memory and never written to a disk or placed in an argument vector. For a host whose key is held by a TPM or an agent rather than in a file. A failure of the command refuses the installation. The arguments are in the Nix store, so they must name no secret.";
+        };
+        generateKey = mkOption {
+          type = types.bool;
+          default = false;
+          description = "Generate the configured age keyFile at activation where it is absent, of the kind `safix.identity.generateKeyKind` names, asked of age-keygen by name whichever version it is; an age-keygen that mints another kind fails the step, naming itself and the kind, and installs nothing. Its public recipient is printed and written beside it as keyFile.pub, and must be declared before anything can be encrypted to it. Existing private identities are not overwritten. At system scope it runs whether or not any secret is installed, so a host can be brought up with no secrets and enrolled afterwards.";
+        };
+
+        generateKeyKind = mkOption {
+          type = types.enum [
+            "hybrid"
+            "classic"
+          ];
+          default = "hybrid";
+          description = ''
+            The kind of identity `safix.identity.generateKey` mints, at user and
+            at system scope: `hybrid`, X25519 combined with ML-KEM-768, whose
+            recipient begins `age1pq1`, or `classic`, X25519 alone, whose
+            recipient begins `age1`.
+
+            A machine that generates its key is declared with that recipient, so
+            its kind is this one; a machine declared by its SSH host key has a
+            classic recipient whatever this says.
+
+            A raw age file (`format = "age"`) cannot be encrypted to both kinds
+            at once, and safix refuses to write one whose audience mixes them.
+            Whoever shares such a file with a machine declared by its SSH host
+            key, or holds a hardware recovery key, needs `classic`.
+          '';
+        };
       };
     };
 
@@ -380,7 +510,85 @@ let
       );
       message = "safix: private identity paths must be absolute and must never be in the Nix store.";
     }
+    {
+      assertion =
+        cfg.identity.sshKeyCommand == null || lib.hasPrefix "/" (lib.head cfg.identity.sshKeyCommand);
+      message = "safix: safix.identity.sshKeyCommand must name its program by an absolute path, such as a store path; a bare name would be looked up on whatever PATH the installer runs under.";
+    }
+    {
+      assertion = !cfg.identity.generateKey || cfg.identity.keyFile != null;
+      message = "safix: safix.identity.generateKey is set, but safix.identity.keyFile names no file to generate.";
+    }
   ];
+
+  # The identity is the kind `safix.identity.generateKeyKind` names, asked of
+  # age-keygen by name wherever its help names `-pq` (age 1.3.0 and later),
+  # because the unflagged default differs between versions: age 1.3 mints a
+  # classic one and age 1.4 a hybrid one. It is minted into a private directory
+  # beside the key file, its recipient read back, and linked into place only
+  # when that recipient is of the kind asked for, so an age-keygen that cannot
+  # honour the request fails the step and installs nothing. The link fails
+  # rather than replaces when a key file has appeared meanwhile. The
+  # recipient of whatever the key file holds is then written beside it as
+  # `<keyFile>.pub`, by a rename, so the operator can read it without the key.
+  keyGeneration =
+    { cfg, pkgs }:
+    let
+      hybrid = cfg.identity.generateKeyKind == "hybrid";
+    in
+    lib.optionalString (cfg.identity.generateKey && cfg.identity.keyFile != null) ''
+      export SAFIX_AGE_KEYGEN="''${SAFIX_AGE_KEYGEN:-${pkgs.age}/bin/age-keygen}"
+      key_file=${lib.escapeShellArg (toString cfg.identity.keyFile)}
+      if [ -L "$key_file" ]; then
+        echo 'safix: refusing to generate an identity through a symlink' >&2
+        exit 1
+      fi
+      if [ ! -e "$key_file" ]; then
+        (
+          umask 077
+          key_directory=${lib.escapeShellArg (builtins.dirOf (toString cfg.identity.keyFile))}
+          ${pkgs.coreutils}/bin/mkdir -p "$key_directory"
+          minting="$(${pkgs.coreutils}/bin/mktemp -d "$key_directory/.safix-keygen.XXXXXX")"
+          trap '${pkgs.coreutils}/bin/rm -rf "$minting"' EXIT
+          help="$("$SAFIX_AGE_KEYGEN" --help 2>&1 || true)"
+          kind=()
+          case "$help" in
+            *-pq*) kind=(${if hybrid then "-pq=true" else "-pq=false"}) ;;
+          esac
+          "$SAFIX_AGE_KEYGEN" "''${kind[@]}" -o "$minting/key" 2>/dev/null
+          recipient="$("$SAFIX_AGE_KEYGEN" -y "$minting/key")"
+          case "$recipient" in
+            age1pq1*) minted=hybrid ;;
+            age1*) minted=classic ;;
+            *)
+              echo "safix: $SAFIX_AGE_KEYGEN minted an identity whose recipient is not a native age one; nothing was installed at $key_file" >&2
+              exit 1
+              ;;
+          esac
+          if [ "$minted" != ${cfg.identity.generateKeyKind} ]; then
+            echo "safix: $SAFIX_AGE_KEYGEN minted a ${
+              if hybrid then "classic X25519" else "hybrid post-quantum"
+            } identity where a ${
+              if hybrid then "hybrid post-quantum" else "classic X25519"
+            } one was asked for; nothing was installed at $key_file" >&2
+            exit 1
+          fi
+          ${pkgs.coreutils}/bin/ln "$minting/key" "$key_file"
+          echo "safix: minted an identity at $key_file; declare its recipient $recipient to enrol it" >&2
+        )
+      fi
+      (
+        recipients="$("$SAFIX_AGE_KEYGEN" -y "$key_file")"
+        published="$key_file.pub"
+        if [ ! -f "$published" ] || [ -L "$published" ] || [ "$(${pkgs.coreutils}/bin/cat "$published")" != "$recipients" ]; then
+          umask 022
+          staged="$(${pkgs.coreutils}/bin/mktemp "$published.XXXXXX")"
+          printf '%s\n' "$recipients" > "$staged"
+          ${pkgs.coreutils}/bin/chmod 0444 "$staged"
+          ${pkgs.coreutils}/bin/mv -f "$staged" "$published"
+        fi
+      )
+    '';
 
   # What the refusal says is fixed by both scopes' own requirements: every
   # path it looked at and how that path failed, then — at system scope, where
@@ -410,10 +618,13 @@ let
       cfg,
       sshKeyPaths,
       generateKey ? false,
+      identity ? cfg.identity,
+      remedy ? lib.optionalString (scope == "system") preflightOrderingRemedy,
     }:
     let
-      key = cfg.identity.keyFile;
-      gpg = cfg.identity.gnupgHome;
+      key = identity.keyFile;
+      gpg = identity.gnupgHome or null;
+      command = identity.sshKeyCommand or null;
       q = lib.escapeShellArg;
     in
     ''
@@ -430,7 +641,13 @@ let
           safixIdentityFailed=1
         fi
       ''}
-      ${lib.optionalString (key == null && gpg == null) ''
+      ${lib.optionalString (command != null) ''
+        if [ ! -x ${q (lib.head command)} ]; then
+          printf '%s\n' ${q "safix: safix.identity.sshKeyCommand names a program that is not executable: ${lib.head command}"} >&2
+          safixIdentityFailed=1
+        fi
+      ''}
+      ${lib.optionalString (key == null && gpg == null && command == null) ''
         safixIdentityUsable=0
         ${lib.concatMapStrings (p: ''
           if [ -f ${q p} ] && [ -r ${q p} ]; then safixIdentityUsable=1; fi
@@ -443,7 +660,7 @@ let
       ''}
       if [ "$safixIdentityFailed" != 0 ]; then
         echo 'safix: secret installation refused.' >&2
-        ${lib.optionalString (scope == "system") "printf '%s\\n' ${q preflightOrderingRemedy} >&2"}
+        ${lib.optionalString (remedy != "") "printf '%s\\n' ${q remedy} >&2"}
         printf '%s\n' ${q preflightLimit} >&2
         exit 1
       fi
@@ -603,7 +820,10 @@ let
       entries,
       templates,
       sshKeyPaths,
-      early ? false,
+      phase ? "services",
+      # The identity the manifest names. The initrd store decrypts with an
+      # identity of its own, inside the initrd.
+      identity ? cfg.identity,
       # The store type the manifest declares. The NixOS installer reads its
       # own option; the nix-darwin module, whose store is always a tmpfs and
       # which declares no such option, states it.
@@ -627,7 +847,7 @@ let
             })
       ) entries;
       failures = errors ++ lib.optionals cfg.installer.validate fileErrors;
-      suffix = lib.optionalString early "-for-users";
+      suffix = phaseSuffix.${phase};
     in
     if failures != [ ] then
       throw "safix deployment refused:\n${lib.concatStringsSep "\n" failures}"
@@ -642,8 +862,9 @@ let
             secretsMountPoint = "${cfg.installer.secretsMountPoint}${suffix}";
             symlinkPath = "${cfg.installer.symlinkPath}${suffix}";
             keepGenerations = cfg.installer.keepGenerations;
-            ageKeyFile = if cfg.identity.keyFile == null then null else toString cfg.identity.keyFile;
+            ageKeyFile = if identity.keyFile == null then null else toString identity.keyFile;
             ageSshKeyPaths = sshKeyPaths;
+            ageSshKeyCommand = identity.sshKeyCommand or null;
             inherit useTmpfs;
             userMode = scope != "system";
             logging = {
@@ -656,8 +877,8 @@ let
               else
                 null;
           }
-          // lib.optionalAttrs (cfg.identity.gnupgHome != null) {
-            gnupgHome = toString cfg.identity.gnupgHome;
+          // lib.optionalAttrs ((identity.gnupgHome or null) != null) {
+            gnupgHome = toString identity.gnupgHome;
           }
         );
         checkPhase = ''
@@ -694,5 +915,10 @@ in
     makeManifest
     privatePath
     darwinReloadRefusals
+    phaseSuffix
+    keyGeneration
+    templateSourceErrors
+    retiredNeededForUsers
+    retiredNeededForUsersMessage
     ;
 }

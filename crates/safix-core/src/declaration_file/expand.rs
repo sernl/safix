@@ -29,6 +29,7 @@ pub(crate) struct Generator {
     pub(crate) files: BTreeMap<String, GeneratorFile>,
     pub(crate) runtime_inputs: Vec<String>,
     pub(crate) network: bool,
+    pub(crate) tags: Vec<String>,
 }
 
 /// What a placement carries about the entry it places.
@@ -38,7 +39,9 @@ pub(crate) struct Entry {
     pub(crate) sops_key: Option<String>,
     pub(crate) rotation: Option<String>,
     pub(crate) shared: bool,
-    pub(crate) needed_for_users: bool,
+    pub(crate) needed_for: String,
+    pub(crate) delivery: String,
+    pub(crate) intermediary: bool,
     pub(crate) restart_units: Vec<String>,
     pub(crate) reload_units: Vec<String>,
     pub(crate) generator: Option<Generator>,
@@ -63,6 +66,8 @@ pub(crate) struct Registry {
     pub(crate) catalogue: BTreeMap<String, Entry>,
     pub(crate) storage: Storage,
     pub(crate) rotation: BTreeMap<String, String>,
+    /// `[age_plugins]` and the card plugin.
+    pub(crate) age_plugins: crate::recipient::Plugins,
 }
 
 fn entry_of(storing: &Storing, shared: bool, generator: Option<Generator>) -> Entry {
@@ -71,7 +76,9 @@ fn entry_of(storing: &Storing, shared: bool, generator: Option<Generator>) -> En
         sops_key: storing.sops_key.clone(),
         rotation: storing.rotation.clone(),
         shared,
-        needed_for_users: storing.needed_for_users,
+        needed_for: storing.needed_for.clone(),
+        delivery: storing.delivery.clone(),
+        intermediary: storing.intermediary,
         restart_units: storing.restart_units.clone(),
         reload_units: storing.reload_units.clone(),
         generator,
@@ -102,6 +109,7 @@ fn generator_of(generating: &Generating, profile: &str) -> Generator {
             .clone()
             .unwrap_or_else(|| vec!["coreutils".to_owned()]),
         network: written.network.unwrap_or(false),
+        tags: written.tags.clone().unwrap_or_default(),
     }
 }
 
@@ -167,6 +175,7 @@ pub(crate) fn registry(declarations: &Declarations) -> Registry {
         catalogue,
         storage: declarations.storage.clone(),
         rotation: declarations.rotation.clone(),
+        age_plugins: crate::recipient::Plugins::with_declared(&declarations.age_plugins),
     }
 }
 

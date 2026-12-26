@@ -19,6 +19,8 @@ secrecy.workspace = true
 zeroize.workspace = true
 # Random bytes for the typed generators; see the workspace manifest.
 getrandom.workspace = true
+# The slow hash an agreement record holds; see the workspace manifest.
+argon2.workspace = true
 # `derive` because the schemas this reads are the nix half's output and are
 # declared as types here; the probe asserting `Secret` is not serializable needs
 # the trait in scope besides, and an absence probe against a trait no crate in

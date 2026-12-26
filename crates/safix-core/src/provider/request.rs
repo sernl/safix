@@ -92,6 +92,7 @@ pub struct Initialize {
 
 /// An advertised provider method and its parameters.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Call {
     /// `provider.resolve_address`.
     ResolveAddress(Address),

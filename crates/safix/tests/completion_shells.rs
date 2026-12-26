@@ -16,6 +16,14 @@ use std::time::Duration;
 
 use completion::{Project, found};
 
+/// How long a shell may take to draw the prompt its setup line sets.
+///
+/// An upper bound and not an expectation: the wait ends at the prompt. A
+/// zsh running `compinit` on a machine many builds are sharing has been
+/// observed taking more than twenty seconds to get there, and a shorter
+/// bound fails that run without saying anything about completion.
+const SHELL_START: Duration = Duration::from_secs(180);
+
 /// The entries alice holds, as each shell's answer is compared with.
 const ALICE: [&str; 2] = ["api-token", "db-password"];
 
@@ -39,7 +47,7 @@ fn available(programs: &[&str]) -> bool {
                 return true;
             }
             *program == "bash"
-                && !std::process::Command::new("bash")
+                && !harness::confined("bash")
                     .args(["-c", "type -t complete"])
                     .output()
                     .is_ok_and(|output| output.stdout.starts_with(b"builtin"))
@@ -185,12 +193,15 @@ fn zsh_inserts_through_compsys() {
     std::fs::copy(&script, functions.join("_safix")).expect("the script cannot be copied");
 
     let mut session = project.session("zsh", &["-f", "-i"]);
+    // The marker is spelled in halves so that the echo of this line cannot
+    // be mistaken for the prompt it sets: a Tab typed while zsh is still
+    // starting reaches no completion system.
     session.send(&format!(
-        "PS1='READY> '; fpath=('{}' $fpath); autoload -Uz compinit; compinit -u -D\n",
+        "PS1='READ''Y> '; fpath=('{}' $fpath); autoload -Uz compinit; compinit -u -D\n",
         functions.display()
     ));
     assert!(
-        session.wait_for("READY> ", 0, Duration::from_secs(20)),
+        session.wait_for("READY> ", 0, SHELL_START),
         "zsh never prompted:\n{}",
         session.shown()
     );
@@ -325,11 +336,12 @@ fn an_interrupt_abandons_a_slow_completion() {
     if !available(&["bash", "zsh", "fish", "setsid"]) {
         return;
     }
+    // Each marker is spelled in halves, as in `zsh_inserts_through_compsys`.
     for (shell, setup) in [
-        ("bash", "PS1='READY> '; source '{script}'\n"),
+        ("bash", "PS1='READ''Y> '; source '{script}'\n"),
         (
             "zsh",
-            "PS1='READY> '; fpath=('{functions}' $fpath); autoload -Uz compinit; compinit -u -D\n",
+            "PS1='READ''Y> '; fpath=('{functions}' $fpath); autoload -Uz compinit; compinit -u -D\n",
         ),
     ] {
         let project =
@@ -359,7 +371,7 @@ fn an_interrupt_abandons_a_slow_completion() {
                 .replace("{functions}", &functions.display().to_string()),
         );
         assert!(
-            session.wait_for("READY> ", 0, Duration::from_secs(20)),
+            session.wait_for("READY> ", 0, SHELL_START),
             "{shell} never prompted:\n{}",
             session.shown()
         );
@@ -412,7 +424,7 @@ fn an_interrupt_abandons_a_slow_completion() {
         "source '{}'; complete -C 'safix get alice '",
         script.display()
     );
-    let mut command = std::process::Command::new("fish");
+    let mut command = harness::confined("fish");
     command
         .args(["--no-config", "-c", &program])
         .stdin(std::process::Stdio::null())
@@ -469,7 +481,7 @@ fn nushell_bounds_a_slow_completion() {
     // be mistaken for the prompt it sets.
     session.send("$env.PROMPT_COMMAND = {|| 'RE' + 'ADY' }; $env.PROMPT_COMMAND_RIGHT = ''\r");
     assert!(
-        session.wait_for("READY", 0, Duration::from_secs(20)),
+        session.wait_for("READY", 0, SHELL_START),
         "nu never prompted:\n{}",
         session.shown()
     );

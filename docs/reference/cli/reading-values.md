@@ -2,13 +2,13 @@
 title: "Commands: reading and delivering values"
 ---
 
-This page describes `get`, `view`, `run`, `env`, `list` and `log`.
-The first four reveal values, and each of them appends a record to the [access log](../../concepts/access-log.md) before it decrypts anything; `list` and `log` decrypt nothing.
+This page describes `get`, `view`, `run`, `env`, `credential`, `list` and `log`.
+The first five reveal values, and each of them appends a record to the [access log](../../concepts/access-log.md) before it decrypts anything; `list` and `log` decrypt nothing.
 What every subcommand shares is in [Command reference](../cli.md).
 
 ## Revealing a value
 
-`get`, `view`, `edit`, `run`, `env`, `identity backup` and the secretspec provider endpoint each take `--reason <text>`, or read `SAFIX_REASON` where the flag is absent, and record it beside the access.
+`get`, `view`, `edit`, `run`, `env`, `credential`, `identity backup` and the secretspec provider endpoint each take `--reason <text>`, or read `SAFIX_REASON` where the flag is absent, and record it beside the access.
 A reason is one line of printable text of at most 512 bytes.
 Where your config, the repository, or a detected coding-agent session requires a reason and none is given, the run refuses before decrypting; in a coding-agent session only the flag counts.
 The record is written before the decryption, and where it cannot be written the run refuses unless your config sets `on_failure = "warn"`.
@@ -47,7 +47,7 @@ One access-log record.
 | Code | When |
 | --- | --- |
 | `safix::no_value_yet` | The file the name resolves to does not exist |
-| `safix::document_operation` | sops could not decrypt the value, typically because no identity here opens the file |
+| `safix::document_operation` | sops or age could not decrypt the value; where no identity here opens the file, the message names where safix looked for one and what to set |
 
 ## view
 
@@ -119,7 +119,8 @@ One access-log record for each preview decryption and one for the value shown; a
 safix run --scope <scope> [<user>] -- <command> [<argument>...]
 safix run --only <name>... [<user>] -- <command> [<argument>...]
 safix run --all [<user>] -- <command> [<argument>...]
-  [--inherit-identity] [--allow-disk-staging] [--reason <text>]
+  [--redact | --no-redact] [--set-missing] [--inherit-identity] [--allow-disk-staging]
+  [--reason <text>]
 ```
 
 Starts `<command>` with the selected entries in its environment and exits with its status.
@@ -132,12 +133,22 @@ An entry declared `as_path`, and an `age` or `binary` entry, is written to a fil
 What the command inherits and what it does not is in [Environment variables](../environment.md#what-safix-run-hands-its-command).
 
 The selection is judged before anything is decrypted: a refused variable, two entries under one variable, a required entry holding no value and an unsatisfied presence group each stop the run before the command starts.
+With `--set-missing`, a selected required entry that holds no value and has no generator is first asked for at the terminal, written and committed as [`set --missing`](writing-values.md#set) does, and the selection is judged again; an answer left empty leaves the entry missing, and a selection missing a generated entry is refused before anything is asked.
+Without a terminal on standard input, `--set-missing` is refused with `safix::missing_needs_terminal`.
 
 `SIGTERM` sent to safix is forwarded to the command, and an interrupt typed at the terminal reaches the command directly.
 
 The values are in the command's environment for its lifetime, where any process of the same user can read them through `/proc/<pid>/environ`, and every process the command starts inherits them.
 A file-delivered value is in plaintext in the staging root until the command exits.
 safix writes no value to its own output.
+
+Under masking, every value the run masks is replaced with `[REDACTED]` in the command's standard output and standard error, which safix then reads through pipes and copies to its own.
+Masking applies with `--redact`, for a scope declared `redact = true`, and for an entry declared `redact = true`; it covers the delivered values, the values they are composed or extracted from, and each file-delivered value's contents, but no entry declared `redact = false`, and `--no-redact` turns it off.
+Each value is matched as its bytes, without one trailing line break, in standard and URL-safe base64 with and without padding, percent-encoded with either case of hex, and JSON-escaped, wherever it falls across the command's writes; a spelling shorter than 6 bytes is not matched.
+Output that may begin a value is held back at most 100 ms; then a run of four or more bytes that begins a value is copied as `[REDACTED]`, with the rest of that value masked as it arrives, and a shorter run is copied as it is, so up to three leading bytes of a value can appear where the command's write splits there and stalls. A run of four or more bytes that begins a value at the end of the output is masked, whether or not it was one.
+The command sees pipes rather than a terminal on standard output and standard error, keeps its standard input, its process group and its signals, and its exit status is the run's.
+Once it exits, what it has written is copied and the pipes are closed.
+Masking is not containment: what the command writes anywhere else is not masked.
 
 ### Options
 
@@ -149,6 +160,9 @@ safix writes no value to its own output.
 --allow-disk-staging  stage file-delivered entries on a disk-backed root where no
                       memory-backed one exists
 --reason <text>       why the values are revealed, for the access log
+--redact              mask every delivered value in the command's output
+--no-redact           mask nothing, whatever the declarations say
+--set-missing         ask for each selected required entry holding no value first
 ```
 
 ### What it writes
@@ -174,6 +188,7 @@ The command's own status; `128 + n` for a command ended by signal `n`; 127 for a
 | `safix::value_not_environment_safe` | A value holds a NUL byte; declare the entry `as_path` |
 | `safix::staging_not_memory_backed`, `safix::staging_unusable` | A file-delivered entry has nowhere safe to be staged |
 | `safix::command_unavailable` | The command was not found or could not be executed |
+| `safix::redaction_too_large` | Under masking, the values' spellings hold more than 1 MiB together; nothing was started |
 
 ## env
 
@@ -228,6 +243,59 @@ Under `gha`, the variables appended to the `GITHUB_ENV` file.
 | `safix::value_not_representable` | The format cannot spell a value |
 | `safix::github_env_unset` | `--format gha` ran without `GITHUB_ENV` |
 | `safix::variable_refused` | As for `run`; under `gha`, a variable beginning `GITHUB_` too |
+
+The selection refusals of `run` apply.
+
+## credential
+
+```text
+safix credential aws|cargo --scope <scope> | --only <name>... | --all [<user>]
+safix credential terraform --scope <scope> | --only <name>... | --all get|store|forget <host>
+  [--repository <dir>] [--reason <text>]
+safix --cargo-plugin
+terraform-credentials-safix <the words after "credential terraform">
+```
+
+Answers a tool's credential helper protocol on standard output, from the selected entries.
+Each tool's credential is the entry delivered under the variable the tool itself reads, by `run`'s rule for variables, and only that entry is judged and decrypted, after the access is recorded with the verb `credential` and the protocol as its command.
+Nothing is stored or removed.
+
+| Protocol | What is answered |
+| --- | --- |
+| `aws` | AWS `credential_process` version 1 JSON from `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, with `SessionToken` when `AWS_SESSION_TOKEN` is delivered |
+| `cargo` | Cargo's credential provider protocol v1 on standard input and output: a `get` answers `CARGO_REGISTRY_TOKEN` for crates.io and `CARGO_REGISTRIES_<NAME>_TOKEN` for the registry Cargo names `<name>`, with `cache` `session`, or `not-found`; `login`, `logout` and any other request are answered `operation-not-supported`; a refusal is answered as an `other` failure carrying its code |
+| `terraform` | Terraform's credentials helper: `get <host>` answers `{"token":…}` from `TF_TOKEN_<host>`, with each `.` written `_` and each `-` written `__`, or `{}`; a host with a port or outside ASCII is answered `{}`; `store` reads its input through and refuses, and `forget` refuses |
+
+`safix --cargo-plugin`, with no other argument, is how Cargo starts a provider; it serves `cargo` with the words of each request's `args`, which may begin with the global options.
+Started through a link named `terraform-credentials-safix`, safix is `credential terraform` with the link's arguments.
+These answers follow each tool's documented protocol and are tested by playing the tool's side; the tools themselves have not been run against them.
+
+### Options
+
+```text
+--scope <scope>     the entries a declared scope lists
+--only <name>       this entry; repeat for more
+--all               every entry the person holds
+--repository <dir>  find the repository from <dir> rather than the working directory
+--reason <text>     why the value is revealed, for the access log
+```
+
+### What it writes
+
+One access-log record naming the entries answered, when the selection holds one the tool asked for.
+
+### Exit status
+
+0 once the answer is printed, including `not-found` and `{}`.
+
+### Refusals
+
+| Code | When |
+| --- | --- |
+| `safix::credential_to_terminal` | Standard output is a terminal; nothing was decrypted |
+| `safix::credential_variable_missing` | `aws` found neither, or only one, of `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` |
+| `safix::credential_write_refused` | Terraform asked to `store` or `forget` a token |
+| `safix::value_not_representable` | The credential is not UTF-8 |
 
 The selection refusals of `run` apply.
 
@@ -289,8 +357,8 @@ You own the file and can edit or delete it, and anything running as you can decr
 
 ```text
 --name <name>   only records naming this entry
---verb <verb>   only records of this verb: get, view, edit, run, env, provider
-                or identity-backup
+--verb <verb>   only records of this verb: get, view, edit, run, env, provider,
+                identity-backup or credential
 -n <count>      only the newest <count> records
 --json          the stored lines byte for byte, each one access-log-record/1
 ```

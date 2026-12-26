@@ -35,7 +35,7 @@ The refused set SHALL include secretspec's provider vocabulary and the surfaces 
 
 #### Scenario: A nix-only surface is refused
 
-- **WHEN** the file declares machines, services, groups, organizations, silos, `escrowed_to`, `managed_by`, `per_host`, `per_tag`, `vault`, a bridge or mirror, a hook, `extra_governed_files`, a declaration's `path`, or a script `generator`
+- **WHEN** the file declares machines, services, groups, organizations, silos, `escrowed_to`, `managed_by`, `per_host`, `per_tag`, `vault`, a bridge, a hook, `extra_governed_files`, a declaration's `path`, or a script `generator`
 - **THEN** the file is refused, naming the field and the reason it belongs to the nix half
 
 #### Scenario: A field not built yet is refused
@@ -151,7 +151,7 @@ Every `extends` target SHALL resolve, after symlinks, inside the repository; a m
 
 The projection SHALL carry `safix.lib.contract`: the project, and per profile and entry the placement, holders, variable, description, effective requiredness, presence groups, default, type, generate, `as_path`, `composed`, `encoding` and `extract`, plus the named scopes.
 A declaration whose value is derived (`composed`, or `extract` with `from`) SHALL have no placement.
-With no declaration file in play, the contract SHALL be empty.
+Without a declaration file it SHALL be what `flake.safix.delivery` declares.
 
 #### Scenario: Requiredness follows secretspec
 
@@ -217,3 +217,88 @@ The scaffolding verbs SHALL print the `safix.toml` lines that declare the same t
 
 - **WHEN** `set`, `get`, `edit`, `view`, `list`, `check`, `fix`, `keygen`, `identity`, `sync` or `audit` runs against a declaration file with `SAFIX_NIX` pointing at a program that fails on any invocation
 - **THEN** the verb behaves as it does under a Nix source, and the failing program is never run
+
+### Requirement: A declaration file declares the age plugins its recipients may name
+
+A `safix.toml` SHALL accept `[age_plugins.<name>]` tables with `interactive` (boolean, default true) and `generate` (array of strings), and both resolvers SHALL publish the same plugin set from it as `flake.safix.agePlugins` does.
+A plugin name outside lower-case letters, digits, `+`, `.`, `_` and `-`, and the names `yubikey`, `pq`, `tag` and `tagpq`, SHALL be refused naming the table, never a value.
+The editor schema SHALL describe the table and its two fields, and nothing the parser refuses.
+
+#### Scenario: Both resolvers read the plugin table alike
+
+- **WHEN** a `safix.toml` declares `[age_plugins.tpm]` with `interactive = false` and `generate = ["--generate", "--tpm-recipient"]`
+- **THEN** the Rust resolver and the Nix resolver publish the same `agePlugins` record for `tpm`
+
+#### Scenario: The card plugin cannot be redeclared
+
+- **WHEN** a `safix.toml` declares `[age_plugins.yubikey]`
+- **THEN** it is refused with `safix::declaration_invalid` naming `[age_plugins]`
+
+### Requirement: The nix form declares delivery
+
+`flake.safix.delivery.entries.<name>` SHALL accept `variable`, `description`, `required` (null, a boolean, or `{ atLeastOne; exactlyOne; }`), `asPath`, `redact`, `composed`, `encoding` and `extract` (`{ format; pointer; from; }`), and `flake.safix.delivery.scopes.<name>` SHALL accept `secrets` and `redact`.
+The nix form SHALL be read and judged as `[profiles.default]` and `[scopes]` of a declaration file are, with a null project and each stored entry's holders the users who hold its placement.
+
+#### Scenario: The two forms project one contract
+
+- **WHEN** the `delivery` fixture's `module.nix` and its `safix.toml` declare the same users, custody, entries and scopes in the two forms
+- **THEN** their contracts are byte for byte equal apart from `project`, and the Rust resolver's contract for the file equals the nix translator's
+
+#### Scenario: Nothing declared, nothing projected
+
+- **WHEN** a nix-form repository declares users and entries and nothing under `flake.safix.delivery`
+- **THEN** its contract is the empty contract
+
+#### Scenario: The nix form is refused where the file is
+
+- **WHEN** a nix-form entry composes an undeclared variable, sets `composed` with `encoding`, names an unknown `encoding` or an `extract` with a bad format or pointer, reads `from` an undeclared entry, forms a cycle, declares a presence group of one member or of two modes, a malformed or colliding `variable` or key, or a scope that is empty or names an undeclared entry
+- **THEN** evaluating the contract fails
+
+#### Scenario: A flake's delivery reaches run
+
+- **WHEN** the contract declares `mail-password` with `variable = "MAIL_SECRET"` and `redact = true`, and `safix run --only mail-password -- <command>` prints `$MAIL_SECRET`
+- **THEN** the output shows `[REDACTED]`; with `redact = false` a `--redact --scope` run shows the value; and with `redact` unset a run of a scope declared `redact = true` shows `[REDACTED]`
+
+### Requirement: The nix form refuses what has no declaration-file meaning
+
+A stored entry of `flake.safix.delivery` that no user holds a placement of SHALL be refused, an entry named `defaults` SHALL be refused, and any delivery declaration beside `flake.safix.declarationFile` SHALL be refused.
+
+#### Scenario: A stored entry nobody holds
+
+- **WHEN** `flake.safix.delivery.entries.unheld.description` is set and no user holds a placement named `unheld`
+- **THEN** evaluating the contract fails
+
+### Requirement: A declaration file declares store targets and mirrors
+
+`safix.toml` SHALL accept `[keepassxc]`, `[pass]`, `[bitwarden]` and `[onepassword]` with `[<target>.mappings.<id>]`, and `[mirrors.<name>]`, with the fields of `flake.safix.<target>` and `flake.safix.mirrors` in snake case, except a mirror's `group`.
+It SHALL accept a table under the word of every other registered store target, with that target's settings and mappings, the far side under the same word, and a leg of that word in `[mirrors.<name>]`.
+
+#### Scenario: A project without nix syncs to pass
+
+- **WHEN** a `safix.toml` declares `[pass]` with one mapping and a mirror selecting `deploy*` for alice, and `safix sync pass` runs with no `nix` program
+- **THEN** the mapped entry and the selected entry are written to pass, the entry the glob leaves out is not, and no `nix` program is invoked
+
+#### Scenario: An entry in the keyring and in pass
+
+- **WHEN** a `safix.toml` maps one entry to `[secret-service]` and to `[pass]`, a mirror has a leg on each, and `safix sync` runs with no `nix` program
+- **THEN** one run writes the entry and the mirrored entries to both stores, and the next run reports them unchanged
+
+### Requirement: Both resolvers project declared store targets alike
+
+Both resolvers SHALL project them into the same records the runtime reads, with every mirror expanded.
+A mapping or an expansion a target's rules refuse SHALL be refused with `safix::declaration_invalid` when the file is resolved.
+
+#### Scenario: Two mappings at one address
+
+- **WHEN** two `[onepassword.mappings]` name the same vault and item
+- **THEN** both resolvers refuse the file, and the built-in one with `safix::declaration_invalid`
+
+### Requirement: Masking is declared on scopes and entries
+
+A scope SHALL accept `redact` (boolean) and an entry SHALL accept `redact` (boolean), both resolvers SHALL read them, and the contract SHALL carry each entry's `redact`, `null` when unset, and the set of scopes declared `redact = true` as `redactedScopes`.
+A profile's declaration SHALL inherit `redact` from the default profile's, and a scope of an extending file SHALL replace the setting of the scope it extends.
+
+#### Scenario: The two resolvers agree on redact
+
+- **WHEN** the `contract` fixture, which declares `redact` on an entry, overrides it in a profile and on two scopes, is resolved by the Rust and the nix resolver
+- **THEN** both contracts carry the same `redact` per entry and the same `redactedScopes`

@@ -7,6 +7,10 @@
 # nothing resolves is a snippet nothing evaluated, which is the state this
 # check exists to make impossible.
 #
+# A caller whose document has its nix blocks evaluated nowhere passes
+# `untitledNix = true`, and only the titled blocks are held; a document with no
+# titled block at all still fails.
+#
 # A `console`, `toml` or `sh` block is held the same way when it carries a
 # title, and is left alone when it does not. A titled `console` block is a
 # command sequence with its output: its `$ ` lines, with the prompt removed,
@@ -39,7 +43,11 @@ pkgs:
   examples,
   examplesName,
   description,
+  untitledNix ? false,
 }:
+let
+  inherit (pkgs) lib;
+in
 pkgs.runCommand "safix-${name}"
   {
     inherit document examples;
@@ -84,6 +92,12 @@ pkgs.runCommand "safix-${name}"
       exit 1
     fi
 
+    ${lib.optionalString untitledNix ''
+      if ! grep -q 'title="' index; then
+        echo "${name}: ${documentName} titles no block; the check would hold nothing."
+        exit 1
+      fi
+    ''}
     extract() {
       local file="$1" region="$2"
       if [ -z "$region" ]; then
@@ -106,7 +120,7 @@ pkgs.runCommand "safix-${name}"
       kind=''${info%%[ \{]*}
 
       if [ -z "$title" ]; then
-        if [ "$kind" = nix ]; then
+        if [ "$kind" = nix ] && [ -z "${lib.optionalString untitledNix "1"}" ]; then
           echo "${documentName}:$lineno: nix block carries no title=\"${examplesName}/<path>\"."
           status=1
         fi

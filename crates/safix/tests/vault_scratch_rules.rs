@@ -203,7 +203,7 @@ fn rules_staged_outside_the_vault_root_do_not_match() {
     )
     .unwrap();
 
-    let mut command = std::process::Command::new("sops");
+    let mut command = harness::confined("sops");
     command
         .arg("--config")
         .arg(&rules)

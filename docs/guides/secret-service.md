@@ -1,0 +1,122 @@
+---
+title: "Syncing with the desktop keyring (Secret Service)"
+---
+
+## What you will have
+
+This page shows you how to keep a safix entry and an item in your Linux desktop keyring from drifting apart.
+The keyring is whatever serves the freedesktop.org Secret Service on your session bus: GNOME Keyring, KeePassXC with its Secret Service integration turned on, or oo7.
+At the end one mapping names both sides, `safix audit secret-service` says whether they agree, and `safix sync secret-service` converges the side that has not moved.
+
+What every target shares, the modes, the conflict rule and the cross-store hub, is in [Syncing to password managers](syncing-password-managers.md).
+
+## What you need
+
+- `secret-tool`, from libsecret, on your `PATH`, or named by `SAFIX_SECRET_TOOL`.
+  On NixOS it is in the `libsecret` package.
+- A desktop session whose keyring is running and unlocked.
+  safix never unlocks a keyring and never asks for its password.
+
+## Declare a mapping
+
+An item in the keyring is named by its attributes, so a mapping declares the attributes that name one item.
+
+```nix
+{
+  flake.safix.secretService.mappings.grafana = {
+    mode = "safix-to-secret-service";
+    safix = {
+      user = "alice";
+      name = "grafana-password";
+    };
+    secretService = {
+      attributes = {
+        service = "grafana";
+        account = "alice";
+      };
+      label = "Grafana (alice)";
+    };
+  };
+}
+```
+
+In a `safix.toml` the same mapping is:
+
+```toml title="modules/flake/checks/declaration-file/fixtures/guide-stores/safix.toml#secret-service"
+[secret-service.mappings.grafana]
+mode = "safix-to-secret-service"
+safix = { user = "alice", name = "grafana-password" }
+
+[secret-service.mappings.grafana.secret-service]
+attributes = { service = "grafana", account = "alice" }
+label = "Grafana (alice)"
+```
+
+`label` is what the keyring's own window shows for an item safix writes; leave it out and the label is the address, `account=alice service=grafana`.
+
+## Run it
+
+```console
+$ safix audit secret-service
+safix: grafana  alice.grafana-password <-> account=alice service=grafana safix-to-secret-service  diverged
+  safix sync secret-service grafana
+$ safix sync secret-service
+safix: grafana  alice.grafana-password -> account=alice service=grafana  safix-to-secret-service  updated
+$ secret-tool lookup service grafana account alice
+```
+
+The last command prints the value safix wrote, which shows that any program using the keyring, a browser or a mail client, now reads safix's value.
+
+## The four modes here
+
+| mode | what it does |
+|---|---|
+| `safix-to-secret-service` | the keyring item follows safix |
+| `secret-service-to-safix` | safix follows the keyring item, through the write path a hand-set value takes |
+| `two-way` | whichever side changed since the last agreement wins; both changed is a conflict that writes nothing |
+| `backup` | safix's value is written where the keyring holds no item, and an item that differs is reported, never overwritten |
+
+A two-way mapping remembers its last agreement in a second keyring item whose only attribute is `safix-sync-state`, valued the address it is about.
+It holds a salted, slow hash of the agreed value, not the value, and only an unlocked keyring reveals it.
+A declaration naming the attribute `safix-sync-state` is refused at evaluation.
+
+## What crosses where
+
+The value crosses to `secret-tool store` on standard input and back from `secret-tool lookup` on standard output.
+It never travels an argument vector.
+The attributes and the label do travel the argument vector: they come from your declaration, which nix already places in the world-readable store, and the keyring itself shows them to every program on your session bus without unlocking.
+So never put a secret in an attribute or a label.
+
+No field is carried: a keyring item has a label, attributes and one secret, and every attribute is readable without unlocking.
+A mapping declaring `username`, `url`, `notes` or `tags` is refused at evaluation.
+
+Nothing is ever deleted: `secret-tool clear` is never run, and removing a mapping leaves its item in the keyring.
+
+## What it refuses
+
+- A locked keyring.
+  The refusal names the command that asks your keyring to unlock, such as `secret-tool search --unlock service grafana account alice`; unlocking from your desktop's keyring window works as well.
+- Attributes that match more than one item.
+  The Secret Service matches every item carrying at least the declared attributes, so declare the attribute that tells your item apart.
+- A write over an item that carries more attributes than the mapping declares.
+  `secret-tool store` updates an item only when its attributes equal the given ones; over such an item it would add a second item instead, leaving two items at one address.
+  Declare the item's full attribute set, which `secret-tool search --all <attribute> <value>` lists.
+- A pulling mapping whose item is absent or empty.
+- A session with no Secret Service.
+  `secret-tool` reports a bus where nothing provides one; in case it does not exit, every run opens with one question that names no item and refuses the run if no Secret Service has answered within 10 seconds.
+
+The refusal codes are under [Secret Service](../reference/refusals.md#secret-service).
+
+## What was observed and what was not
+
+safix's behaviour against `secret-tool` 0.21.7 and GNOME Keyring 50.0 is checked on every build by `checks.safix-secret-service-cli`, which starts its own session bus and keyring.
+KeePassXC's and oo7's Secret Service were not run: that `store` updates their items in place rather than adding one is unobserved, and the refusal of a write over an item carrying more attributes is what keeps a difference there from leaving two items.
+
+On a bus with no Secret Service, the real `secret-tool` was observed reporting it and exiting, and once, in an earlier probe, reporting it and not exiting within 5 seconds; the 10-second bound is driven through the stub only, and that a slow desktop starting its keyring on demand always answers within it is unobserved.
+
+## Environment
+
+| variable | what it does |
+|---|---|
+| `SAFIX_SECRET_TOOL` | the `secret-tool` to run, where it is not on `PATH` |
+| `DBUS_SESSION_BUS_ADDRESS` | read by `secret-tool`, not by safix: the session bus whose keyring is used |

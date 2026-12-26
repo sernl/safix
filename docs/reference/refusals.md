@@ -21,10 +21,10 @@ Its `code` is the code below; see [JSON output](json-output.md#the-refusal-docum
 
 | Code | What it means | Remedy |
 | --- | --- | --- |
-| `safix::document_operation` | A ciphertext format or cryptographic subprocess operation failed | It names the operation, the path and a diagnostic carrying no plaintext |
+| `safix::document_operation` | A ciphertext format or cryptographic subprocess operation failed | It names the operation, the path and a diagnostic carrying no plaintext; where no identity opened the file, it names each place safix looked for one and the variables that name one, as [Which identity decrypts](environment.md#which-identity-decrypts) states |
 | `safix::not_a_repository` | Nothing here is a repository, so no path resolves against one | Run inside the repository holding the declarations, or set `SAFIX_REPO_ROOT` |
 | `safix::nix_eval_failed` | The nix half could not be evaluated | It names the attribute and the root; a nix that ran and refused has already said why on its own stderr |
-| `safix::nix_schema_mismatch` | The nix half evaluated to a shape this runtime does not read | It names the attribute and what the deserializer objected to; every schema denies unknown fields, so a new field on the nix side arrives here rather than being dropped |
+| `safix::nix_schema_mismatch` | The nix half evaluated to a shape this runtime does not read | It names the attribute, what the deserializer objected to and the version of the command; bring the command and the flake input to one release, because every schema denies unknown fields and a field one of them does not know arrives here rather than being dropped |
 | `safix::file_unreadable` | A file could not be read | It names the path |
 | `safix::file_unwritable` | A file could not be written | It names the path |
 | `safix::storage_path_unwalkable` | A path under the repository or vault root that safix was about to read or write passes through a symbolic link, a `.git` directory, or a component that is not a plain name, or the root `SAFIX_REPO_ROOT` or `SAFIX_VAULT_ROOT` names is reached through a symbolic link, so safix did not open the path | It names the root, the path and the component, or the root as given and the path it resolves to; replace that component with a plain directory or file, correct the declaration that names the path, or set the variable that named the root to the resolved path |
@@ -98,12 +98,15 @@ No message quotes a `default`: a refusal names the file, the table and the key.
 | `safix::no_creation_rule` | The committed policy has no creation rule for that file | Regenerate the policy, review the diff, then re-run; there is deliberately no catch-all rule to fall back on |
 | `safix::rewrap_unschedulable` | A governed file's re-wrap could not be run | It names the cause |
 | `safix::sops_create_failed` | The tool could not create the file | It names the file and carries the tool's own output |
+| `safix::tag_recipient_needs_age` | A raw age file would be written to a tagged recipient (`age1tag1`, `age1tagpq1`) by an age before 1.4.0, which writes the `p256tag` stanza that lets anyone holding the files tell which were written to the same key; nothing was written | Point `SAFIX_AGE` at age 1.4.0 or later |
+| `safix::tag_recipient_needs_sops` | A SOPS file would be written to a tagged recipient by a sops that does not parse tagged recipients itself (3.13.3 and earlier), which reaches one only through whichever `age-plugin-tag` is on `PATH`; nothing was written | It lifts when `SAFIX_SOPS` reports a later release; until then keep tagged recipients to raw age files (`format = "age"`) |
 
 ## Generators
 
 | Code | What it means | Remedy |
 | --- | --- | --- |
-| `safix::no_generator` | The entry has no generator, so there is nothing to run | Declare one on the entry, or set the value by hand with `safix set <user> <name>` |
+| `safix::no_generator` | The entry has no generator, so there is nothing to run, or it was granted to this person and its owner's generator mints it | Declare one on the entry, or set the value by hand with `safix set <user> <name>`; for a granted entry, run the `safix generate <owner> <name>` the message names |
+| `safix::unknown_tag` | `generate --tag` named a tag none of the person's generators carries, so nothing ran | It lists the tags their generators do carry; check the spelling or declare the tag in `generator.tags` |
 | `safix::generator_cycle` | The run order carries a cycle of generators, so nothing can run first | It prints the cycle; a cycle is refused at evaluation, so an order carrying one did not come from that refusal |
 | `safix::dependency_has_no_value` | A declared dependency has no value yet, so its file cannot be written into `$in` | Give the dependency a value first |
 | `safix::generate_needs_nixpkgs` | A generator's sandbox resolves its tools through a flake-only operation, this run named `--entry`, and neither `--nixpkgs` nor `SAFIX_NIXPKGS` is set | Drop `--entry` and run against the declaring flake, or pass `--nixpkgs <flake-ref>` or set `SAFIX_NIXPKGS` |
@@ -119,6 +122,7 @@ No message quotes a `default`: a refusal names the file, the table and the key.
 | `safix::typed_generator_mismatch` | A typed generator's public half did not belong to its private half | It names the generator and the role; nothing was written |
 | `safix::validation_rejected` | The generator's validation rejected the candidate value | Fix the script or the validation; nothing was written |
 | `safix::cascade_declined` | The regeneration cascade was declined | Pass `--yes` to answer that confirmation in advance |
+| `safix::prune_declined` | `safix prune`'s removal of generated files no declaration names was declined | Nothing was removed; pass `--yes` to answer that confirmation in advance |
 
 ## Staging plaintext
 
@@ -135,6 +139,7 @@ No message quotes a `default`: a refusal names the file, the table and the key.
 | --- | --- | --- |
 | `safix::selection_required` | None of `--scope`, `--only` and `--all` was given, or more than one of them was | It lists the three; nothing is delivered by default |
 | `safix::unknown_scope` | The scope is not declared under `[scopes]` | It lists the declared scopes |
+| `safix::intermediary_not_delivered` | `--only` or a scope named an entry declared `intermediary`, which is generated for other generators and composed values and delivered to nothing | Read it with `safix get`, or drop `intermediary` if a process is meant to receive it |
 | `safix::variable_refused` | An entry would be delivered under a variable the loader, the shell, the runtime or safix itself reads, such as `PATH`, `LD_PRELOAD` or `BASH_ENV` | Declare the entry under another name; under `--format gha`, a name beginning `GITHUB_` is refused too |
 | `safix::variable_collision` | Two selected entries would be delivered under one variable | It names both entries; rename one or select one |
 | `safix::value_missing` | A selected required entry holds no value | It lists the entries to `safix set` and those to `safix generate` |
@@ -146,6 +151,10 @@ No message quotes a `default`: a refusal names the file, the table and the key.
 | `safix::value_not_representable` | `env` was asked for a format that cannot spell the value | It names the entry, the format and why; `shell` spells every byte but NUL |
 | `safix::path_not_deliverable` | `env` was asked for an entry delivered as a file | Use `safix run`, which removes the file when the command exits |
 | `safix::env_to_terminal` | `env`'s standard output is a terminal | Redirect it, or pass `--allow-terminal` to print the values on screen |
+| `safix::redaction_too_large` | `run` was to mask values whose forms, with their encoded spellings, hold more than 1 MiB together; nothing was started | It names the largest entries; declare them `redact = false`, leave them out of the selection, or run without `--redact` |
+| `safix::credential_variable_missing` | `credential aws` found neither `AWS_ACCESS_KEY_ID` nor `AWS_SECRET_ACCESS_KEY`, or only one of them, among the selected entries | Declare both, by those names or with `variable = "..."`, and select them |
+| `safix::credential_to_terminal` | A `credential` command's standard output is a terminal; nothing was decrypted | Run it as the tool's helper, or redirect its output |
+| `safix::credential_write_refused` | Terraform asked its helper to `store` or `forget` a token | safix writes values with `safix set`; declare the token as `TF_TOKEN_<host>` and set it there |
 | `safix::github_env_unset` | `--format gha` ran without `GITHUB_ENV` | Run it in a GitHub Actions step, where the runner sets it |
 | `safix::command_unavailable` | `run`'s command was not found or could not be executed | The run exits 127 or 126, as a shell does |
 
@@ -174,6 +183,12 @@ No message quotes a `default`: a refusal names the file, the table and the key.
 | `safix::keygen_failed` | The key generator failed | Nothing was appended |
 | `safix::keygen_no_public_key` | The key generator wrote no public key | Check the identity file before re-running |
 | `safix::keygen_kind_mismatch` | The key generator minted a classic identity where a hybrid one was asked for, or the reverse; nothing was appended | Point `SAFIX_AGE_KEYGEN` at the `age-keygen` of age 1.3.0 or later, which mints either kind on request |
+| `safix::identity_order_invalid` | `SAFIX_IDENTITY_ORDER` is not a comma-separated list of `file`, `plugin`, `ssh` and `pgp`, each named at most once; nothing was decrypted | It names the value and what is wrong with it; correct or unset the variable, or `safix.identity.order` in a home-manager profile |
+| `safix::identity_passphrase_needs_terminal` | The age identity file is encrypted with a passphrase, and there is no terminal to read it from; nothing was decrypted | It names the file; run at a terminal, or point `SAFIX_AGE_KEY_FILE` at an identity file that is not encrypted for a run with no terminal |
+| `safix::identity_passphrase_rejected` | The passphrase typed did not decrypt the identity file to an age identity; nothing was decrypted | It names the file; run again and type the passphrase it was encrypted with by `age -p` |
+| `safix::identity_passphrase_unsupported` | The age identity file is encrypted with a passphrase, and no `age-plugin-batchpass` is beside `age` or on `PATH` to decrypt it | It names the `age`; point `SAFIX_AGE` at the `age` of release 1.3.1 or later, which ships the plugin |
+| `safix::identity_file_encrypted` | `safix keygen`, `safix init` or enrolment was about to append an identity to an identity file encrypted with a passphrase; nothing was minted or appended | It names the file; point `SAFIX_AGE_KEY_FILE` at a plain identity file, or decrypt, append and re-encrypt the file yourself |
+| `safix::raw_age_recipients_mixed` | A raw age file's audience holds both hybrid (`age1pq1…`) and classic recipients, such as a hybrid person beside a machine or a hardware key, which age cannot encrypt one file to; nothing was written | It names the file; give the hybrid person a classic identity with `safix keygen --kind age --classic` and declare its recipient, or keep the value in a SOPS format, which may mix them |
 | `safix::keygen_no_identity_yet` | `--show` was asked and no identity has been minted here | Mint one first with `safix keygen` |
 | `safix::identity_key_file_unreadable` | The age key file could not be read | It names the path |
 
@@ -182,8 +197,10 @@ No message quotes a `default`: a refusal names the file, the table and the key.
 | Code | What it means | Remedy |
 | --- | --- | --- |
 | `safix::bad_user_name` | The name is outside the alphabet a path and a rule pattern are built from | It prints the anchored pattern: lowercase letters and digits, then any of those plus underscore and hyphen |
-| `safix::bad_recipient` | The recipient is not a well-formed age recipient: an X25519 one is `age1` followed by 58 bech32 characters, and a hybrid post-quantum one is `age1pq1` followed by 1952; or it is an `age1<type>1…` recipient of an age plugin or hardware key safix does not enrol, such as `age1fido2-hmac1`, `age1tpm1` or `age1se1`, which the message names by type | They mint one with `safix keygen` (or `safix keygen --kind age --hybrid`), or convert an ed25519 ssh key with `ssh-to-age` |
-| `safix::hardware_recipient` | A recipient needing a physical interaction cannot be the primary one | Pass their software recipient, then add the card to their `recoveryRecipients`, which is additive |
+| `safix::bad_recipient` | The recipient is not well-formed: safix encrypts to an X25519 recipient (`age1` and 58 bech32 characters), a hybrid one (`age1pq1` and 1952), a tagged one (`age1tag1`, `age1tagpq1`), a declared plugin's (`age1<plugin>1…`), an `ssh-ed25519` or `ssh-rsa` key, or a PGP fingerprint; every age form is checked down to its bech32 checksum | They mint one with `safix keygen` (or `safix keygen --kind age --hybrid`), or convert an ed25519 ssh key with `ssh-to-age` |
+| `safix::hardware_recipient` | A recipient needing a person present cannot be the primary one: the card, a tagged recipient, or a declared plugin whose declaration does not say `interactive = false` | Pass their software recipient, then enroll the key into their `recoveryRecipients` with `safix enroll` or `safix enroll --plugin <name>`, which is additive |
+| `safix::recipient_kind_undeclared` | The recipient is an `age1<plugin>1…` one whose plugin is not declared, and encrypting to it would run `age-plugin-<plugin>` from `PATH` on every write | It names the plugin and the declared ones; declare it under `flake.safix.agePlugins.<plugin>` or `[age_plugins.<plugin>]`, saying whether it is `interactive` |
+| `safix::rsa_recipient_too_small` | An `ssh-rsa` recipient smaller than 2048 bits, which age and sops refuse to encrypt to | Generate a larger key (`ssh-keygen -t rsa -b 4096`), or use the host's ed25519 key |
 | `safix::already_declared` | The declarations already name that person | `safix list <user>` shows what they hold; changing their recipient is an edit to their declaration followed by `safix fix` |
 | `safix::scaffold_exists` | The file exists and declares no person | Resolve that by hand before scaffolding over it |
 | `safix::host_without_hook` | `--host` was given and no onboarding hook is set | Set the hook, which receives the name, the recipient and every `--host`; or drop `--host` |
@@ -227,6 +244,12 @@ No message quotes a `default`: a refusal names the file, the table and the key.
 | `safix::store_mirror_failed` | The mirror transport exited non-zero, so the credentials are not there | The card is enrolled and everything else is committed: this is a copy that was not made, not a step that failed halfway |
 | `safix::clan_user_registration_failed` | clan would not register the card as that person's key | The safix side is committed; clan owns its own store, so the registration is clan's to accept |
 | `safix::enroll_hook_failed` | The enrollment hook exited non-zero | The identity, the recipient and the policy are committed; whatever the hook left behind is yours to review |
+| `safix::plugin_is_the_card` | `--plugin yubikey` names the card, which the card ceremony enrolls; nothing was touched | Run `safix enroll` without `--plugin` |
+| `safix::plugin_no_generator` | The declared plugin has no generator, and neither `--identity` nor `--recipient` was given; nothing was touched | Pass the identity file the plugin wrote with `--identity <file>`, its recipient with `--recipient <age1...>` for a plugin whose default identity decrypts, or declare `generate` for it |
+| `safix::plugin_generate_failed` | The plugin's declared generator exited non-zero or could not be run; nothing was appended, declared or re-wrapped | It names the command and its status; the plugin's own messages are on your terminal |
+| `safix::plugin_identity_unreadable` | The identity file or the generator's output holds no recipient the plugin decrypts for, or more than one identity line for it; nothing was appended, declared or re-wrapped | It names where it read; pass the file the plugin wrote for this one key |
+| `safix::plugin_anchor_unusable` | The recovery anchor is not a name, or the person's declaration already gives it another recipient; nothing was appended, declared or re-wrapped | Name another with `--anchor <name>` |
+| `safix::tag_recipient_plugin_unsupported` | The key is a tagged recipient and the plugin on `PATH` is a release that cannot open the `p256tagv2` stanzas safix writes tagged recipients in, so the key would be enrolled to open nothing; nothing was appended, declared or re-wrapped | It names the release that reads them where one exists (`age-plugin-se` 0.3.0); otherwise enroll the plugin's own recipient type, such as `age1tpm1` from `age-plugin-tpm --generate --tpm-recipient` |
 
 ## The clan bridge
 
@@ -242,7 +265,7 @@ No message quotes a `default`: a refusal names the file, the table and the key.
 | `safix::clan_address_unresolved` | No machine in clan's fleet resolves a shared mapping's generator and file | Check them against every var of the clan with `clan vars list`, which lists shared vars under Shared; clan releases up to 26.05 require a machine, `clan vars list <machine>` |
 | `safix::generator_definition_drifted` | clan already considers the mapping's generator outdated | Either run clan's generation now and accept the value it mints, or declare the mapping `clan-to-safix`; there is no option that exports anyway |
 | `safix::source_has_no_value` | An export's source entry holds no value | Put a value there first: `safix generate` where a generator mints it, `safix set` where it is typed |
-| `safix::source_unreadable` | An export's source did not decrypt for whoever is running | The tool has said why; a value that cannot be read cannot be verified |
+| `safix::source_unreadable` | An export's source did not decrypt, for a reason other than that no identity opens it, which is `safix::document_operation` | The tool has said why; a value that cannot be read cannot be verified |
 
 ## Selecting a mapping
 
@@ -300,6 +323,76 @@ No message quotes a `default`: a refusal names the file, the table and the key.
 | `safix::onepassword_item_absent` | A pulling mapping's vault holds no item under its title | Create the item, and the next run converges safix onto it; or declare the mapping the other way round |
 | `safix::onepassword_item_empty` | A pulling mapping's item exists and holds no value | Give the item its value, and the next run converges safix onto it; or declare the mapping the other way round |
 | `safix::onepassword_vault_absent` | This session cannot see a vault by the declared name | Grant the session that vault or name one it already has; a service account cannot reach a built-in vault at all |
+
+## Secret Service
+
+| Code | What it means | Remedy |
+| --- | --- | --- |
+| `safix::secret_service_unavailable` | `secret-tool` could not be run | Install libsecret, or point safix at the `secret-tool` you have with `SAFIX_SECRET_TOOL` |
+| `safix::secret_service_unreachable` | `secret-tool` reached no Secret Service: no session bus, or none answered within 10 seconds | Run from a session whose keyring is running; the bus is the one `DBUS_SESSION_BUS_ADDRESS` names |
+| `safix::secret_service_locked` | The collection holding a mapped item is locked | Unlock it from the desktop's keyring window, or run the `secret-tool search --unlock ...` command the refusal names; safix never unlocks a keyring |
+| `safix::secret_service_ambiguous` | A mapping's attributes match more than one item | Declare the attribute that tells the item apart; `secret-tool search --all` lists every match with its attributes |
+| `safix::secret_service_not_exact` | The item at the address carries attributes the mapping does not declare, so a write would add a second item | Declare the item's full attribute set |
+| `safix::secret_service_command_failed` | `secret-tool` refused over one address | It prints the arguments it ran, which carry no value, and the command's own output |
+| `safix::secret_service_item_absent` | A pulling mapping's address holds no item, or an empty one | Store the value in the keyring, and the next run converges safix onto it; or declare the mapping the other way round |
+
+## LastPass, Proton Pass, Dashlane, Bitwarden Secrets Manager, Passbolt and Keeper
+
+These targets share one set of codes; each refusal names the store, and a remedy names that store's own command.
+
+| Code | What it means | Remedy |
+| --- | --- | --- |
+| `safix::manager_unavailable` | The store's own command could not be run | Install it, or point safix at the one you have with the variable the message names: `SAFIX_LPASS`, `SAFIX_PROTON_PASS`, `SAFIX_DCLI`, `SAFIX_BWS`, `SAFIX_PASSBOLT` or `SAFIX_KEEPER` |
+| `safix::manager_signed_out` | The store would not answer for a session, a Dashlane vault is locked, or a Passbolt or Keeper client could not log in without asking | Run the command the message names, such as `lpass login`, `pass-cli login`, `dcli sync` or `export BWS_ACCESS_TOKEN=...`; safix never signs in, and refuses before decrypting anything of its own |
+| `safix::manager_refresh_failed` | The store could not refresh its local copy | Its own message is carried; every mapping is refused rather than compared against a copy that may predate another device's change |
+| `safix::manager_item_ambiguous` | One declared address matches more than one item, or matches one under another name | Rename one of the items so the address names exactly one; for Keeper, declare the record's own UID |
+| `safix::manager_item_absent` | A pulling mapping's store holds no item at its address, or one with no value | Create the item or give it its value, and the next run converges safix onto it; or declare the mapping the other way round |
+| `safix::manager_change_refused` | The store has no private way to change an item that already exists | Change the item in the store's own app, as the message says; for Proton Pass, removing it there lets the next run create it; for LastPass, a value or field holding a NUL byte, which `lpass edit` would cut short, or a `url` without a scheme, which it would change, is refused the same way |
+| `safix::manager_mode_refused` | A mapping's mode would write a store safix only reads, or needs a change the store cannot make privately | Declare the mode the message names as possible, such as `dashlane-to-safix`, `bws-to-safix`, `passbolt-to-safix` or `keeper-to-safix`; under a 1Password Connect server, only `1password-to-safix` |
+| `safix::manager_command_failed` | The store's command refused over one item | It prints the arguments it ran, which carry no value, and the command's own output |
+
+## Registered store targets
+
+The targets added since the Secret Service share these codes; each message names the target.
+
+| Code | What it means | Remedy |
+| --- | --- | --- |
+| `safix::store_declaration_unreadable` | A target's settings or a mapping's store half evaluated to something this command does not read | It names the option, the mapping and what did not read; bring the command and the flake input to one release |
+| `safix::store_tool_unavailable` | The target's own command could not be run | Install it, or name the one you have with the variable the message gives |
+| `safix::store_unusable` | A store, file or item is in a state safix cannot use: absent, not opened by your identities, locked, or governed by safix itself | What the message says; safix never unlocks a store and never creates one |
+| `safix::store_address_ambiguous` | A mapping's address names more than one item | Tell the items apart as the message says |
+| `safix::store_item_absent` | A pulling mapping's address holds nothing, or an empty value | Store the value there first, or declare the mapping the other way round |
+| `safix::store_mode_refused` | A mapping declares a mode its target cannot honour, or an `age-dotenv` mapping writes a file whose `allRecipientsAfterWrite` is empty | Change the mode, or complete the declaration; `fly` and `cloudflare` serve `backup` alone |
+| `safix::store_write_refused` | safix will not make this write: the value would stay readable, the store cannot carry it, or the write would lock you out | What the message says; the store is as it was |
+| `safix::store_write_not_held` | The store did not give back the value just written | Look at the item with the store's own tool before running safix again |
+| `safix::store_tool_failed` | The target's own command refused over one address | The message shows the command line, which carries no value, and what it said |
+
+## Secret servers and cloud secret stores
+
+| Code | What it means | Remedy |
+| --- | --- | --- |
+| `safix::secret_store_unavailable` | The store's client could not be run | Install it, or point safix at the one you have with the variable the refusal names |
+| `safix::secret_store_signed_out` | The client holds no credential the store accepts | Authenticate the client yourself, with the command the refusal names; safix never logs in |
+| `safix::secret_store_sealed` | The secret server is sealed | Unseal it yourself, with the command the refusal names; safix never holds an unseal key |
+| `safix::secret_store_command_failed` | The client refused over one address | It prints the arguments it ran, which carry no value, and the client's own output |
+| `safix::secret_store_entry_absent` | A pulling mapping's store holds no secret, or a secret without a value, at its address | Create it, and the next run converges safix onto it; or declare the mapping the other way round |
+| `safix::secret_store_answer_unreadable` | The store answered in a shape safix does not read, such as a KV version 1 mount | Point the mapping at a KV version 2 mount, or at a secret holding a text value |
+| `safix::secret_store_value_not_text` | The value is not UTF-8, and the store keeps text | Keep the entry out of the store, or store an encoding of it in safix |
+| `safix::secret_store_value_altered` | The value holds bytes the store's channel would change on the way, such as a carriage return | Keep the entry out of the store, or store an encoding of it in safix; nothing was sent |
+| `safix::secret_store_moved` | The secret changed between this run's read and its write | Run sync again; the next run compares against the new version |
+| `safix::secret_store_address_ambiguous` | One declared address names more than one secret | Give the mapping an address that names exactly one |
+| `safix::secret_store_value_too_large` | The value is longer than the store keeps in one secret | Keep the entry out of the store, or split it into entries that fit; nothing was sent |
+| `safix::secret_store_write_unverified` | A write was reported as done and the secret did not read back as the value that was sent | Look at the secret in the store: it was changed on the way or by another writer; the version it superseded is still there; run sync again once you know which value is right |
+| `safix::secret_store_name_exists` | The name exists in a store that never returns a value, such as Fly.io or Cloudflare Secrets Store, so safix can neither compare it nor replace it | Nothing, if the secret is the one you want; otherwise replace it yourself with the command the refusal prints, which overwrites |
+| `safix::secret_store_client_too_old` | The store's client predates an option safix needs to keep the token out of argument vectors | Install the version the refusal names, or point safix at one with the variable it names |
+
+## One entry across stores
+
+| Code | What it means | Remedy |
+| --- | --- | --- |
+| `safix::sync_group_incomplete` | Another store moved the value of a safix entry, and a mapping of the same entry could not be read, so this mapping was not written | It names the mappings that could not be read; make them readable and run sync again, or run sync naming only the mappings you mean to converge |
+| `safix::sync_group_pull_refused` | This mapping would have carried the value another mapping of the same entry pulled into safix, and safix's write path refused that value | It names the pulling mapping, whose own refusal says why; a store is never given a value safix did not take |
+| `safix::sync_memory_unreadable` | The two sides of a two-way mapping differ, and the record of their last agreement is damaged, or in a format a newer safix wrote | Run the newer release if there is one; otherwise delete the companion or the `safix-sync-state` field and settle the two sides with a one-way mode |
 
 ## Mapped fields
 
@@ -359,6 +452,8 @@ No message quotes a `default`: a refusal names the file, the table and the key.
 | `safix::install_document_unparsable` | A document decrypted to something this runtime does not read | It names the document and what the parser objected to |
 | `safix::install_mount_failed` | A secret store's filesystem could not be mounted | It names the filesystem and the path |
 | `safix::install_runtime_dir_unknown` | The variable a user-mode manifest's `%r` expands from names no runtime directory | It names the variable |
+| `safix::install_ssh_key_command_failed` | The command `identity.sshKeyCommand` names could not be run, exited non-zero, printed nothing, or printed a key that does not convert | It names the program and how it failed; its own error output is above |
+| `safix::install_copy_destination_unsafe` | A copy is declared at a path whose filesystem keeps a value less well than the store does | It names the entry, the path and the filesystem; place the copy at its default path, or on ramfs or a `noswap` tmpfs |
 
 ## Migration
 

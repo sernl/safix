@@ -134,7 +134,39 @@ pub(crate) struct Grammar {
 }
 
 /// The target keywords `sync` and `audit` read as their first argument.
-pub(crate) const TARGETS: &[&str] = &["clan", "keepassxc", "pass", "bitwarden", "1password"];
+pub(crate) const TARGETS: &[&str] = &[
+    "clan",
+    "keepassxc",
+    "pass",
+    "bitwarden",
+    "1password",
+    "secret-service",
+    "lastpass",
+    "protonpass",
+    "dashlane",
+    "bws",
+    "passbolt",
+    "keeper",
+    "sops-file",
+    "age-dotenv",
+    "gopass",
+    "passage",
+    "ejson",
+    "kubernetes",
+    "macos-keychain",
+    "setec",
+    "openbao",
+    "hashicorp-vault",
+    "aws-secrets-manager",
+    "aws-parameter-store",
+    "google-secret-manager",
+    "azure-key-vault",
+    "scaleway-secret-manager",
+    "doppler",
+    "infisical",
+    "fly",
+    "cloudflare",
+];
 
 /// `--entry <file>`.
 pub(crate) const ENTRY: Flag = Flag::valued("--entry", Kind::Path);
@@ -168,6 +200,8 @@ pub(crate) const YES: Flag = Flag::switch("--yes");
 pub(crate) const NO_PREVIEW: Flag = Flag::switch("--no-preview");
 /// `--regenerate`.
 pub(crate) const REGENERATE: Flag = Flag::switch("--regenerate");
+/// `--tag <tag>`, once per tag.
+pub(crate) const TAG: Flag = Flag::repeated("--tag", Kind::Free);
 /// `--vault-rollback`.
 pub(crate) const VAULT_ROLLBACK: Flag = Flag::switch("--vault-rollback");
 /// `--direction <value>`.
@@ -185,6 +219,8 @@ pub(crate) const KIND_AGE: Flag = Flag::valued("--kind", Kind::Words(&["age"]));
 pub(crate) const KIND_PGP: Flag = Flag::valued("--kind", Kind::Words(&["pgp"]));
 /// `--hybrid`.
 pub(crate) const HYBRID: Flag = Flag::switch("--hybrid");
+/// `--classic`.
+pub(crate) const CLASSIC: Flag = Flag::switch("--classic");
 /// `--uid <identity>`.
 pub(crate) const UID: Flag = Flag::valued("--uid", Kind::Free);
 /// `--expires <duration>`.
@@ -225,6 +261,12 @@ pub(crate) const CHALLENGE_RESPONSE: Flag = Flag::refused("--challenge-response"
 pub(crate) const PROGRAM_OTP: Flag = Flag::refused("--program-otp");
 /// `--hmac-sha1`, refused by name.
 pub(crate) const HMAC_SHA1: Flag = Flag::refused("--hmac-sha1");
+/// `--plugin <name>`.
+pub(crate) const PLUGIN: Flag = Flag::valued("--plugin", Kind::Free);
+/// `--recipient <age1...>`, once, for `enroll --plugin`.
+pub(crate) const PLUGIN_RECIPIENT: Flag = Flag::valued("--recipient", Kind::Free);
+/// `--anchor <name>`.
+pub(crate) const ANCHOR: Flag = Flag::valued("--anchor", Kind::Free);
 /// `--due`.
 pub(crate) const DUE: Flag = Flag::switch("--due");
 /// `--directory <dir>`.
@@ -259,6 +301,15 @@ pub(crate) const ONLY: Flag = Flag::repeated("--only", Kind::Entry);
 pub(crate) const ALL_ENTRIES: Flag = Flag::switch("--all");
 /// `--inherit-identity`.
 pub(crate) const INHERIT_IDENTITY: Flag = Flag::switch("--inherit-identity");
+/// `--redact`: mask every delivered value in the command's output.
+pub(crate) const REDACT: Flag = Flag::switch("--redact");
+/// `--no-redact`: mask nothing in the command's output.
+pub(crate) const NO_REDACT: Flag = Flag::switch("--no-redact");
+/// `--repository <dir>`: the directory a credential command finds its
+/// repository from.
+pub(crate) const REPOSITORY: Flag = Flag::valued("--repository", Kind::Path);
+/// `--set-missing`: `run` asks for the selected entries that hold no value.
+pub(crate) const SET_MISSING: Flag = Flag::switch("--set-missing");
 /// `--format <shell|dotenv|json|gha>`.
 pub(crate) const FORMAT: Flag = Flag::valued(
     "--format",
@@ -315,12 +366,12 @@ const USER_ENTRY: &[Kind] = &[Kind::UserOrEntry, Kind::Entry];
 pub(crate) const INIT: Grammar = Grammar {
     name: "init",
     form: "init [--from <dotenv>] [--user <name>] [--recipient <public-key>] \
-           [--project <name>] [--hybrid] [--yes]",
+           [--project <name>] [--hybrid|--classic] [--yes]",
     summary: "declare a project in safix.toml",
-    forms: &[form(
-        &[FROM, USER, ONE_RECIPIENT, PROJECT, HYBRID, YES],
-        &[],
-    )],
+    forms: &[
+        form(&[FROM, USER, ONE_RECIPIENT, PROJECT, HYBRID, YES], &[]),
+        form(&[FROM, USER, ONE_RECIPIENT, PROJECT, CLASSIC, YES], &[]),
+    ],
 };
 
 /// `safix set`.
@@ -371,12 +422,60 @@ pub(crate) const VIEW: Grammar = Grammar {
 pub(crate) const RUN: Grammar = Grammar {
     name: "run",
     form: "run --scope <scope> | --only <name>... | --all [--inherit-identity] \
-           [--allow-disk-staging] [--reason <text>] [<user>] -- <command> [<argument>...]",
+           [--allow-disk-staging] [--redact | --no-redact] [--set-missing] [--reason <text>] \
+           [<user>] -- <command> [<argument>...]",
     summary: "start a command with entries in its environment",
+    // `--redact` and `--no-redact` exclude each other, so each selection has
+    // one form with either.
     forms: &[
-        run_form(&[SCOPE, INHERIT_IDENTITY, ALLOW_DISK_STAGING, REASON]),
-        run_form(&[ONLY, INHERIT_IDENTITY, ALLOW_DISK_STAGING, REASON]),
-        run_form(&[ALL_ENTRIES, INHERIT_IDENTITY, ALLOW_DISK_STAGING, REASON]),
+        run_form(&[
+            SCOPE,
+            INHERIT_IDENTITY,
+            ALLOW_DISK_STAGING,
+            REDACT,
+            SET_MISSING,
+            REASON,
+        ]),
+        run_form(&[
+            SCOPE,
+            INHERIT_IDENTITY,
+            ALLOW_DISK_STAGING,
+            NO_REDACT,
+            SET_MISSING,
+            REASON,
+        ]),
+        run_form(&[
+            ONLY,
+            INHERIT_IDENTITY,
+            ALLOW_DISK_STAGING,
+            REDACT,
+            SET_MISSING,
+            REASON,
+        ]),
+        run_form(&[
+            ONLY,
+            INHERIT_IDENTITY,
+            ALLOW_DISK_STAGING,
+            NO_REDACT,
+            SET_MISSING,
+            REASON,
+        ]),
+        run_form(&[
+            ALL_ENTRIES,
+            INHERIT_IDENTITY,
+            ALLOW_DISK_STAGING,
+            REDACT,
+            SET_MISSING,
+            REASON,
+        ]),
+        run_form(&[
+            ALL_ENTRIES,
+            INHERIT_IDENTITY,
+            ALLOW_DISK_STAGING,
+            NO_REDACT,
+            SET_MISSING,
+            REASON,
+        ]),
     ],
 };
 
@@ -389,6 +488,34 @@ const fn run_form(flags: &'static [Flag]) -> Form {
         flags_first: true,
     }
 }
+
+/// `safix credential`, one form per protocol shape and way of selecting.
+pub(crate) const CREDENTIAL: Grammar = Grammar {
+    name: "credential",
+    form: "credential aws|cargo --scope <scope> | --only <name>... | --all \
+           [--repository <dir>] [--reason <text>] [<user>] | credential terraform \
+           --scope <scope> | --only <name>... | --all [--repository <dir>] \
+           [--reason <text>] get|store|forget <host>",
+    summary: "answer a tool's credential helper protocol",
+    forms: &[
+        form(&[SCOPE, REPOSITORY, REASON], CREDENTIAL_TOOL),
+        form(&[ONLY, REPOSITORY, REASON], CREDENTIAL_TOOL),
+        form(&[ALL_ENTRIES, REPOSITORY, REASON], CREDENTIAL_TOOL),
+        form(&[SCOPE, REPOSITORY, REASON], CREDENTIAL_HOST),
+        form(&[ONLY, REPOSITORY, REASON], CREDENTIAL_HOST),
+        form(&[ALL_ENTRIES, REPOSITORY, REASON], CREDENTIAL_HOST),
+    ],
+};
+
+/// `aws|cargo [<user>]`.
+const CREDENTIAL_TOOL: &[Kind] = &[Kind::Words(&["aws", "cargo"]), Kind::User];
+
+/// `terraform get|store|forget <host>`.
+const CREDENTIAL_HOST: &[Kind] = &[
+    Kind::Words(&["terraform"]),
+    Kind::Words(&["get", "store", "forget"]),
+    Kind::Free,
+];
 
 /// `safix env`, one form per way of selecting.
 pub(crate) const ENV: Grammar = Grammar {
@@ -427,6 +554,7 @@ pub(crate) const LOG_VERB: Flag = Flag::valued(
         "env",
         "provider",
         "identity-backup",
+        "credential",
     ]),
 );
 /// `-n <count>`: `log`'s newest records only.
@@ -443,9 +571,13 @@ pub(crate) const LOG: Grammar = Grammar {
 /// `safix generate`.
 pub(crate) const GENERATE: Grammar = Grammar {
     name: "generate",
-    form: "generate [--regenerate] [--yes] [--allow-disk-staging] [<user>] [<name>]",
+    form: "generate [--regenerate] [--yes] [--allow-disk-staging] [<user>] [<name>] | \
+           generate --tag <tag>... [--regenerate] [--yes] [--allow-disk-staging] [<user>]",
     summary: "mint values from generators",
-    forms: &[leading(&[REGENERATE, YES, ALLOW_DISK_STAGING], USER_ENTRY)],
+    forms: &[
+        leading(&[REGENERATE, YES, ALLOW_DISK_STAGING], USER_ENTRY),
+        leading(&[TAG, REGENERATE, YES, ALLOW_DISK_STAGING], &[Kind::User]),
+    ],
 };
 
 /// `safix check`.
@@ -467,6 +599,14 @@ pub(crate) const FIX: Grammar = Grammar {
     forms: &[form(&[YES, VAULT_ROLLBACK], &[])],
 };
 
+/// `safix prune`.
+pub(crate) const PRUNE: Grammar = Grammar {
+    name: "prune",
+    form: "prune [--yes]",
+    summary: "remove generated files no declaration names",
+    forms: &[form(&[YES], &[])],
+};
+
 /// The dispatch grammar `audit` and `sync` share.
 const DISPATCH: &[Form] = &[Form {
     flags: &[DIRECTION, JSON],
@@ -478,7 +618,7 @@ const DISPATCH: &[Form] = &[Form {
 /// `safix audit`.
 pub(crate) const AUDIT: Grammar = Grammar {
     name: "audit",
-    form: "audit [clan|keepassxc|pass|bitwarden|1password] [<mapping>...] [--direction <value>] [--json]",
+    form: "audit [<target>] [<mapping>...] [--direction <value>] [--json]",
     summary: "report bridge or mirror drift",
     forms: DISPATCH,
 };
@@ -486,7 +626,7 @@ pub(crate) const AUDIT: Grammar = Grammar {
 /// `safix sync`.
 pub(crate) const SYNC: Grammar = Grammar {
     name: "sync",
-    form: "sync [clan|keepassxc|pass|bitwarden|1password] [<mapping>...] [--direction <value>] [--json]",
+    form: "sync [<target>] [<mapping>...] [--direction <value>] [--json]",
     summary: "converge declared relationships",
     forms: DISPATCH,
 };
@@ -494,12 +634,14 @@ pub(crate) const SYNC: Grammar = Grammar {
 /// `safix keygen`.
 pub(crate) const KEYGEN: Grammar = Grammar {
     name: "keygen",
-    form: "keygen [--for-someone-else] [<user>] | keygen --show | keygen --kind age [--hybrid] | keygen --kind pgp --uid <identity> [--expires <2y>]",
+    form: "keygen [--for-someone-else] [--hybrid|--classic] [<user>] | keygen --show | keygen --kind age [--hybrid|--classic] | keygen --kind pgp --uid <identity> [--expires <2y>]",
     summary: "create a protected local identity",
     forms: &[
-        leading(&[FOR_SOMEONE_ELSE], &[Kind::User]),
+        leading(&[FOR_SOMEONE_ELSE, HYBRID], &[Kind::User]),
+        leading(&[FOR_SOMEONE_ELSE, CLASSIC], &[Kind::User]),
         leading(&[SHOW], &[]),
         leading(&[KIND_AGE, HYBRID], &[]),
+        leading(&[KIND_AGE, CLASSIC], &[]),
         leading(&[KIND_PGP, UID, EXPIRES], &[]),
     ],
 };
@@ -507,10 +649,55 @@ pub(crate) const KEYGEN: Grammar = Grammar {
 /// `safix migrate`.
 pub(crate) const MIGRATE: Grammar = Grammar {
     name: "migrate",
-    form: "migrate <plan.json> | migrate --abandon <plan.json>",
+    form: "migrate <plan.json> | migrate --abandon <plan.json> | migrate plan --from <agenix|agenix-rekey|sops-nix> --out <directory> [--rules <file>] [--hosts <file>|--flake <directory>] [--sops-config <file>] [--subjects <file>] [--holder <user>] [--rename <source>=<name>]... [--source-identity <file>]... [--target-identity <file>]...",
     summary: "convert and verify before publishing",
-    forms: &[form(&[], &[Kind::Path]), leading(&[ABANDON], &[Kind::Path])],
+    forms: &[
+        form(&[], &[Kind::Path]),
+        leading(&[ABANDON], &[Kind::Path]),
+        form(
+            &[
+                MIGRATE_FROM,
+                MIGRATE_OUT,
+                MIGRATE_RULES,
+                MIGRATE_HOSTS,
+                MIGRATE_FLAKE,
+                MIGRATE_SOPS_CONFIG,
+                MIGRATE_SUBJECTS,
+                MIGRATE_HOLDER,
+                MIGRATE_RENAME,
+                MIGRATE_SOURCE_IDENTITY,
+                MIGRATE_TARGET_IDENTITY,
+            ],
+            &[Kind::Words(&["plan"])],
+        ),
+    ],
 };
+
+/// `--from <tool>`, the tool `migrate plan` reads.
+pub(crate) const MIGRATE_FROM: Flag = Flag::valued(
+    "--from",
+    Kind::Words(&["agenix", "agenix-rekey", "sops-nix"]),
+);
+/// `--out <directory>`, where `migrate plan` writes.
+pub(crate) const MIGRATE_OUT: Flag = Flag::valued("--out", Kind::Path);
+/// `--rules <file>`, agenix's rules file.
+pub(crate) const MIGRATE_RULES: Flag = Flag::valued("--rules", Kind::Path);
+/// `--hosts <file>`, a Nix file of host configurations.
+pub(crate) const MIGRATE_HOSTS: Flag = Flag::valued("--hosts", Kind::Path);
+/// `--flake <directory>`, a local flake of host configurations.
+pub(crate) const MIGRATE_FLAKE: Flag = Flag::valued("--flake", Kind::Path);
+/// `--sops-config <file>`, sops's `.sops.yaml`.
+pub(crate) const MIGRATE_SOPS_CONFIG: Flag = Flag::valued("--sops-config", Kind::Path);
+/// `--subjects <file>`, the file naming each public key.
+pub(crate) const MIGRATE_SUBJECTS: Flag = Flag::valued("--subjects", Kind::Path);
+/// `--holder <user>`, who holds what several people or nobody can open.
+pub(crate) const MIGRATE_HOLDER: Flag = Flag::valued("--holder", Kind::Free);
+/// `--rename <source>=<name>`, once per renamed source.
+pub(crate) const MIGRATE_RENAME: Flag = Flag::repeated("--rename", Kind::Free);
+/// `--source-identity <file>`, once per identity the sources open with.
+pub(crate) const MIGRATE_SOURCE_IDENTITY: Flag = Flag::repeated("--source-identity", Kind::Path);
+/// `--target-identity <file>`, once per identity the outputs verify with.
+pub(crate) const MIGRATE_TARGET_IDENTITY: Flag = Flag::repeated("--target-identity", Kind::Path);
 
 /// `safix identity`.
 pub(crate) const IDENTITY_VERB: Grammar = Grammar {
@@ -546,27 +733,42 @@ pub(crate) const ENROLL: Grammar = Grammar {
     name: "enroll",
     form: "enroll [<user>] [--serial <n>] [--slot <n>] [--no-store-pin] \
            [--mirror-to-store] [--store-database <path>] [--pin-policy <p>] \
-           [--touch-policy <p>] [--allow-disk-staging] [--trust-declared-recipients]",
+           [--touch-policy <p>] [--allow-disk-staging] [--trust-declared-recipients] \
+           | enroll [<user>] --plugin <name> [--identity <file>] [--recipient <age1...>] \
+           [--anchor <name>] [--allow-disk-staging] [--trust-declared-recipients]",
     summary: "a hardware key, proven",
-    forms: &[form(
-        &[
-            SERIAL,
-            SLOT,
-            NO_STORE_PIN,
-            MIRROR_TO_STORE,
-            STORE_DATABASE,
-            PIN_POLICY,
-            TOUCH_POLICY,
-            ALLOW_DISK_STAGING,
-            TRUST_DECLARED_RECIPIENTS,
-            OTP,
-            OTP_SLOT,
-            CHALLENGE_RESPONSE,
-            PROGRAM_OTP,
-            HMAC_SHA1,
-        ],
-        &[Kind::User],
-    )],
+    forms: &[
+        form(
+            &[
+                SERIAL,
+                SLOT,
+                NO_STORE_PIN,
+                MIRROR_TO_STORE,
+                STORE_DATABASE,
+                PIN_POLICY,
+                TOUCH_POLICY,
+                ALLOW_DISK_STAGING,
+                TRUST_DECLARED_RECIPIENTS,
+                OTP,
+                OTP_SLOT,
+                CHALLENGE_RESPONSE,
+                PROGRAM_OTP,
+                HMAC_SHA1,
+            ],
+            &[Kind::User],
+        ),
+        form(
+            &[
+                PLUGIN,
+                IDENTITY,
+                PLUGIN_RECIPIENT,
+                ANCHOR,
+                ALLOW_DISK_STAGING,
+                TRUST_DECLARED_RECIPIENTS,
+            ],
+            &[Kind::User],
+        ),
+    ],
 };
 
 /// `safix group`.
@@ -680,11 +882,13 @@ pub(crate) const ALL: &[&Grammar] = &[
     &VIEW,
     &RUN,
     &ENV,
+    &CREDENTIAL,
     &LIST,
     &LOG,
     &GENERATE,
     &CHECK,
     &FIX,
+    &PRUNE,
     &AUDIT,
     &SYNC,
     &KEYGEN,

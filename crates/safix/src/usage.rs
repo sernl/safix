@@ -51,7 +51,7 @@ are safix import -.
 /// `safix init -h`.
 pub const INIT: &str = "\
 safix init [--from <dotenv>] [--user <name>] [--recipient <public-key>]
-           [--project <name>] [--hybrid] [--yes]
+           [--project <name>] [--hybrid|--classic] [--yes]
 
 Write safix.toml and .sops.yaml at the repository root and commit them, for a
 project that declares nothing yet. The file names the project (--project, else
@@ -63,10 +63,10 @@ file, the output or a commit.
 
 The recipient is --recipient when given; else that of the identity this machine
 already holds; else an identity is minted and appended to the identity file,
-which is never replaced or truncated. The identity is classic X25519, or with
---hybrid a post-quantum hybrid, asked of age-keygen by name whatever its own
-default; an age-keygen that mints the other kind is refused before anything is
-appended.
+which is never replaced or truncated. The identity is a post-quantum hybrid, or
+with --classic a classic X25519 one, asked of age-keygen by name whatever its
+own default; an age-keygen that mints the other kind is refused before anything
+is appended.
 
 It refuses when safix.toml or .sops.yaml already exists, or when --entry names
 a nix file. It edits no nix file: beside a flake.nix it prints the line that
@@ -110,6 +110,26 @@ committed ciphertext and the file is unchanged since it was read; it asks first
 on a terminal, and --yes answers. It unlinks and does not overwrite. A source
 committed to git is still in its history and in every clone: the run says so,
 and each of its values is to be replaced at its issuer and set again.
+";
+
+/// `safix prune -h`.
+pub const PRUNE: &str = "\
+safix prune [--yes]
+
+Remove every generated file no declaration names: a public output, a
+definition record, a .stamps record or an .audience record under the
+public-output root or the generator-records root, left behind when a
+declaration was removed or renamed. `safix check` reports each one.
+
+The files are listed first and the removal is asked once; --yes answers in
+advance. Without a terminal the answer is read from standard input, and
+anything but yes, including end of input, declines and removes nothing. The
+removal is one commit. A file git does not track is removed and named, with
+nothing to commit for it.
+
+None of these files holds a secret. A ciphertext document is never removed
+here: a stranded one may hold the only copy of a value, so it stays check's
+report and your `git rm`.
 ";
 
 /// `safix fix -h`.
@@ -170,18 +190,63 @@ declaration and unset SAFIX_VAULT_ROOT yourself once it finishes.
 
 /// `safix audit -h`.
 pub const AUDIT: &str = "\
-safix audit [clan|keepassxc|pass|bitwarden|1password] [<mapping>...] [--direction <value>] [--json]
+safix audit [<target>] [<mapping>...] [--direction <value>] [--json]
 
 Compare declared mappings and change nothing. With no target it compares every
-mapping of all five targets; naming one narrows to that target's own mappings,
+mapping of every target; naming one narrows to that target's own mappings,
 and mapping names after it narrow further, to as many as are named \u{2014} with
 none named it acts on every mapping of the target chosen. --direction narrows
-the clan target to mappings declared with that value; it is refused on the
-other four, whose mappings declare a mode instead of a direction.
+the clan target to mappings declared with that value; it is refused on every
+other, whose mappings declare a mode instead of a direction.
 
 --json prints the report as one audit/1 document on standard output instead:
 each mapping's outcome word, whether it fails, and the names of diverged fields,
 never their contents. The exit status is the same with or without it.
+
+\u{2500}\u{2500} the targets \u{2500}\u{2500}
+  clan             a clan var
+  keepassxc        an entry of a KeePassXC database
+  pass             an entry of a pass store
+  bitwarden        an item of a Bitwarden vault
+  1password        an item of a 1Password vault
+  secret-service   an item of the desktop keyring
+  lastpass         an account of a LastPass vault
+  protonpass       a login item of a Proton Pass vault
+  dashlane         a credential of a Dashlane vault, read and never written
+  bws              a Bitwarden Secrets Manager secret, read and never written
+  passbolt         a Passbolt resource, read and never written
+  keeper           a Keeper record, read and never written
+  sops-file        a value in a SOPS file safix does not govern
+  age-dotenv       a line of a dotenv file encrypted with age
+  gopass           an entry of a gopass store
+  passage          an entry of a passage store
+  ejson            a value in an EJSON file, read and never written
+  kubernetes       a key of a Kubernetes Secret
+  macos-keychain   an item of a macOS keychain
+  setec            a secret on a setec server
+  openbao          a key of a secret on an OpenBao server
+  hashicorp-vault  a key of a secret on a HashiCorp Vault server
+  aws-secrets-manager
+                   a secret in AWS Secrets Manager
+  aws-parameter-store
+                   a parameter in AWS Systems Manager Parameter Store
+  google-secret-manager
+                   a secret in Google Secret Manager
+  azure-key-vault  a secret in an Azure key vault
+  scaleway-secret-manager
+                   a secret in Scaleway Secret Manager
+  doppler          a secret of a Doppler config
+  infisical        a secret of an Infisical folder
+  fly              a Fly.io app secret, created where absent and never read
+  cloudflare       a Cloudflare Secrets Store secret, created where absent and
+                   never read
+
+\u{2500}\u{2500} every target \u{2500}\u{2500}
+Both sides of each selected mapping are read and compared, through the store's
+own command where it has one, and neither side is written. Under every target
+but clan a mapping is reported as agreeing, diverged, diverged in named fields,
+or unjudgeable. The sections below say what a target does besides; one with no
+section adds nothing to this.
 
 \u{2500}\u{2500} the clan target \u{2500}\u{2500}
 Both sides of each mapping are read and compared, and nothing is written. A
@@ -251,20 +316,56 @@ another entry are themselves secrets. Items in a declared vault that no
 mapping declares are reported alongside as information \u{2014} lingering \u{2014} and
 never move the exit status.
 
+\u{2500}\u{2500} the secret-service target \u{2500}\u{2500}
+Both sides of each mapping are read and compared, and nothing is written. The
+run first asks whether a Secret Service answers on the session bus, and is
+refused where none does within 10 seconds; a locked collection, or attributes
+matching more than one item, leaves that mapping unjudged.
+
+\u{2500}\u{2500} the secret-store targets \u{2500}\u{2500}
+openbao, hashicorp-vault, aws-secrets-manager and aws-parameter-store.
+Both sides of each mapping are read and compared through the store's own
+client (bao, vault or aws), which must already be authenticated; safix never
+logs in. Secrets under a declared prefix that no mapping declares are
+reported as lingering, leaving out the companion secrets named
+<name>.safix-sync-state where a two-way mapping keeps its last agreement.
+
+\u{2500}\u{2500} the Google, Azure and Scaleway targets \u{2500}\u{2500}
+google-secret-manager, azure-key-vault and scaleway-secret-manager.
+Compared the same way through gcloud, az and scw, which must already be
+authenticated. The companion secrets left out are named
+<name>-safix-sync-state.
+
+\u{2500}\u{2500} the doppler and infisical targets \u{2500}\u{2500}
+Both sides of each mapping are read and compared as stored text, references
+such as ${OTHER} unexpanded, in the project and config or environment and
+folder the declaration names. infisical needs a machine identity's token in
+INFISICAL_TOKEN or INFISICAL_UNIVERSAL_AUTH_ACCESS_TOKEN; safix never logs in.
+Secrets under a declared prefix that no mapping declares are reported as
+lingering, leaving out the companions named <NAME>_SAFIX_SYNC_STATE.
+
+\u{2500}\u{2500} the fly and cloudflare targets \u{2500}\u{2500}
+Fly.io and Cloudflare Secrets Store never return a stored value, so only names
+are read, through curl and the service's API: a declared name that is absent
+is diverged, and one that exists is unjudgeable, because its value cannot be
+compared. curl reads the token from FLY_API_TOKEN or CLOUDFLARE_API_TOKEN;
+safix does not. Names no mapping declares, in an app or store some mapping
+names, are reported as lingering.
+
 \u{2500}\u{2500} why this is a verb of its own and not four more rows in `check` \u{2500}\u{2500}
 `check` decrypts nothing, which is what lets one machine judge files
-belonging to people whose keys it does not have, and it needs no clan and no
-password database. This comparison needs both of those powers on the clan
-target and the database's own password on the keepassxc target. Carrying
-them here is what keeps both of `check`'s properties unconditionally true.
+belonging to people whose keys it does not have, and it needs no other store.
+This comparison needs both: safix's side decrypted, and the store reachable
+and open, with its own password, session or credentials. Carrying them here is
+what keeps both of `check`'s properties unconditionally true.
 
-A mapping this operator cannot decrypt, or a database entry the store's own
-command refuses over, is reported rather than skipped, as one that could not
+A mapping this operator cannot decrypt, or an item the store's own command
+refuses over, is reported rather than skipped, as one that could not
 be judged. A report that dropped it would be a report about who ran it, and
 a clean one would mean `what I could see agrees` while reading as `the
 mappings agree`.
 
-Nothing here writes, on either target. No value, and no digest of one,
+Nothing here writes, on any target. No value, and no digest of one,
 reaches the report.
 
 This compares bridge mappings. The record of which values safix revealed, when
@@ -273,10 +374,10 @@ and why is the access log, which `safix log` prints.
 
 /// `safix sync -h`.
 pub const SYNC: &str = "\
-safix sync [clan|keepassxc|pass|bitwarden|1password] [<mapping>...] [--direction <value>] [--json]
+safix sync [<target>] [<mapping>...] [--direction <value>] [--json]
 
 Converge declared relationships. With no target it converges every mapping
-of all five targets, each in its own declared direction or mode;
+of every target, each in its own declared direction or mode;
 naming one target narrows to its own mappings, and mapping names after it
 narrow further, to as many as are named \u{2014} with none named it acts on every
 mapping of the target chosen. There is no all target: the bare form is the
@@ -285,6 +386,44 @@ one spelling for everything.
 --json prints what each mapping did as one sync/1 document on standard output
 instead, with the same exit status. A refusal part-way through reports the
 refusal alone, in both modes.
+
+\u{2500}\u{2500} the targets \u{2500}\u{2500}
+  clan             a clan var
+  keepassxc        an entry of a KeePassXC database
+  pass             an entry of a pass store
+  bitwarden        an item of a Bitwarden vault
+  1password        an item of a 1Password vault
+  secret-service   an item of the desktop keyring
+  lastpass         an account of a LastPass vault
+  protonpass       a login item of a Proton Pass vault
+  dashlane         a credential of a Dashlane vault, read and never written
+  bws              a Bitwarden Secrets Manager secret, read and never written
+  passbolt         a Passbolt resource, read and never written
+  keeper           a Keeper record, read and never written
+  sops-file        a value in a SOPS file safix does not govern
+  age-dotenv       a line of a dotenv file encrypted with age
+  gopass           an entry of a gopass store
+  passage          an entry of a passage store
+  ejson            a value in an EJSON file, read and never written
+  kubernetes       a key of a Kubernetes Secret
+  macos-keychain   an item of a macOS keychain
+  setec            a secret on a setec server
+  openbao          a key of a secret on an OpenBao server
+  hashicorp-vault  a key of a secret on a HashiCorp Vault server
+  aws-secrets-manager
+                   a secret in AWS Secrets Manager
+  aws-parameter-store
+                   a parameter in AWS Systems Manager Parameter Store
+  google-secret-manager
+                   a secret in Google Secret Manager
+  azure-key-vault  a secret in an Azure key vault
+  scaleway-secret-manager
+                   a secret in Scaleway Secret Manager
+  doppler          a secret of a Doppler config
+  infisical        a secret of an Infisical folder
+  fly              a Fly.io app secret, created where absent and never read
+  cloudflare       a Cloudflare Secrets Store secret, created where absent and
+                   never read
 
 \u{2500}\u{2500} the clan target \u{2500}\u{2500}
 Moves values across the boundary to or from clan, one declared mapping at a
@@ -380,7 +519,7 @@ written and the finding names the two one-way modes that each resolve it \u{2014
 is never resolved by a heuristic, because last-writer-wins over secrets rewards
 whichever clock lied best.
 
-That memory is a digest of the agreed value, and it lives in a companion entry
+That memory is a salted hash of the agreed value, and it lives in a companion entry
 beside the mapped one, inside the encrypted database. It is never in the
 repository, and that is a security decision rather than a filing one: a committed
 digest of a secret is an oracle for confirming a guessed value offline. The
@@ -654,6 +793,126 @@ No check of this repository runs the real command, and that absence is permanent
 the package is unfree, there is no self-hostable server to point a sandboxed node
 at, and every authentication path needs the network. SAFIX_OP points safix at the
 command to run.
+
+\u{2500}\u{2500} the secret-service target \u{2500}\u{2500}
+A mapping names a keyring item by its attributes and declares one of
+safix-to-secret-service, secret-service-to-safix, two-way or backup. The run
+first asks whether a Secret Service answers on the session bus. Values cross on
+the standard input and output of libsecret's `secret-tool`, never in an argument
+vector; the attributes do, and any client on the bus can read them. Attributes
+matching more than one item are refused, and so is a write to an item carrying
+attributes the mapping does not name. safix never unlocks a keyring. A two-way
+mapping keeps its last agreement, a hash and never the value, in a second item
+whose one attribute is safix-sync-state. No field is carried, and nothing is
+deleted. SAFIX_SECRET_TOOL points safix at the command to run.
+
+\u{2500}\u{2500} the lastpass target \u{2500}\u{2500}
+A mapping names a site account by its full name, <folder>/<name>, and declares
+one of safix-to-lastpass, lastpass-to-safix, two-way or backup. Before any side
+is read, `lpass sync` must find the key without asking and `lpass ls
+--sync=now` must refresh the local copy; a signed-out client is refused,
+naming `lpass login`, and safix never logs in. The value, the username, the url and
+the notes each cross on the standard input of their own `lpass edit
+--non-interactive` call, never in an argument vector or the environment, and
+every call sets LPASS_ASKPASS=false so a client that lost its key fails rather
+than reading the value as a master password. A name that matches several
+accounts, or one account under another full name, is refused. A two-way
+mapping keeps its last agreement, a hash and never the value, as the password
+of the account <name>.safix-sync-state beside it. No mode deletes, moves or
+renames an account. SAFIX_LPASS points safix at the command to run.
+
+\u{2500}\u{2500} the protonpass target \u{2500}\u{2500}
+A mapping names a login item by vault and title and declares one of
+safix-to-protonpass, protonpass-to-safix or backup; two-way is refused, because
+pass-cli changes an existing item only with the value in an argument vector.
+For the same reason safix creates an absent item from a template on standard
+input and refuses to change an item that exists, telling you to change it in a
+Proton Pass app. `pass-cli info` must answer for a session before any side is
+read; safix never signs in. A title several active items share is refused.
+Nothing is changed or deleted. SAFIX_PROTON_PASS points safix at the command.
+
+\u{2500}\u{2500} the dashlane target \u{2500}\u{2500}
+Read into safix only: dcli has no command that creates or changes a
+credential, so dashlane-to-safix is the one mode, and every other is refused
+before anything is read. A mapping names a credential by its exact title.
+`dcli status` must say Logged in: Yes and Locked: No, and `dcli sync` must
+succeed, before any side is read; safix never logs in. Undeclared credentials
+are not listed. SAFIX_DCLI points safix at the command to run.
+
+\u{2500}\u{2500} the bws target \u{2500}\u{2500}
+Bitwarden Secrets Manager, read into safix only: bws writes a secret only with
+its value in an argument vector, so bws-to-safix is the one mode, and every
+other is refused before anything is read. A mapping names a secret by project,
+a UUID, and key; a key two secrets of the project share is refused.
+BWS_ACCESS_TOKEN must be set and bws must accept it before any side is read;
+bws inherits it, and safix neither reads nor stores it. SAFIX_BWS points safix
+at the command to run.
+
+\u{2500}\u{2500} the passbolt target \u{2500}\u{2500}
+Read into safix only: go-passbolt-cli writes a password only as --password
+<value>, an argument vector, so passbolt-to-safix is the one mode, and every
+other is refused before anything is read. A mapping names a resource by its
+UUID. The client logs in on every call from its own configuration; safix closes
+its standard input, so a passphrase or a TOTP code it would ask for is refused.
+Undeclared resources are not listed. SAFIX_PASSBOLT points safix at the command
+to run.
+
+\u{2500}\u{2500} the keeper target \u{2500}\u{2500}
+Read into safix only, through Keeper Commander, which has no private way to
+write a password, so keeper-to-safix is the one mode, and every other is
+refused before anything is read. A mapping names a record by its UID. Commander
+must hold a persistent login, which you set up in its shell; safix closes its
+standard input and runs it from /, because it runs a file named like its command
+as a script. A password the vault does not let you view is refused rather than
+read as its mask. Undeclared records are not listed. SAFIX_KEEPER points safix
+at the command to run.
+
+\u{2500}\u{2500} the secret-store targets \u{2500}\u{2500}
+openbao, hashicorp-vault, aws-secrets-manager and aws-parameter-store.
+The value reaches the client on standard input only: bao and vault read it as
+kv put or kv patch with <key>=-, and aws reads it as file:///dev/stdin. Every
+bao and vault write carries -cas with the version this run read, so a secret
+another writer changed in between is refused and kept. aws offers no such
+condition on a change: the version is rechecked just before the write, which
+narrows that race without closing it, and a value holding a carriage return
+is refused because the CLI would turn it into a newline. No mode deletes a
+secret or a version; the versions a write supersedes stay readable in the
+store. A signed-out client or a sealed server is refused before any mapping
+is read, naming what you run.
+
+\u{2500}\u{2500} the Google, Azure and Scaleway targets \u{2500}\u{2500}
+google-secret-manager, azure-key-vault and scaleway-secret-manager.
+The value reaches the client on standard input only: gcloud reads it as
+--data-file=-, az as --file /dev/stdin and scw as data=@/dev/stdin. None of
+the three services accepts a condition on a new version, so the version this
+run read is rechecked just before the write, which narrows the race with
+another writer without closing it, and every write is read back. A value
+holding a carriage return is refused on azure-key-vault, because az would turn
+it into a newline. No mode deletes, disables, recovers or purges anything; the
+versions a write supersedes stay readable in the store. A signed-out client is
+refused before any mapping is read, naming what you run.
+
+\u{2500}\u{2500} the doppler and infisical targets \u{2500}\u{2500}
+The value reaches the client on standard input only: doppler secrets set reads
+it, and infisical secrets set reads it through a --file that links to it. What
+the client or the server would change is refused before it is sent: on doppler
+a carriage return at the end of a line or a line over 65535 bytes, on
+infisical leading or trailing white space beyond one final newline. Neither
+client offers a condition on a write: the secret is read again just before
+it, which narrows a race with another writer without closing it, and read
+back after it. No mode deletes a secret; the values a write replaces stay in
+the service's version history. A run without a token the service accepts is
+refused before any mapping is read, naming what you run.
+
+\u{2500}\u{2500} the fly and cloudflare targets \u{2500}\u{2500}
+Fly.io and Cloudflare Secrets Store never return a stored value, so backup is
+the only mode: it creates a name that is absent, with a request the service
+refuses where the name exists, and replaces none. A name that exists is
+refused with the command that replaces it. The request goes through curl 8.3.0
+or later, the value in the body curl reads on standard input, and curl reads
+the token from FLY_API_TOKEN or CLOUDFLARE_API_TOKEN itself. A create that
+fails for any other reason ends this run's creates there. A created secret
+reaches an app or a Worker with its next deploy.
 ";
 
 /// `safix get -h`.
@@ -785,7 +1044,8 @@ pub const RUN: &str = "\
 safix run --scope <scope> [<user>] -- <command> [<argument>...]
 safix run --only <name>... [<user>] -- <command> [<argument>...]
 safix run --all [<user>] -- <command> [<argument>...]
-  [--inherit-identity] [--allow-disk-staging] [--reason <text>]
+  [--inherit-identity] [--allow-disk-staging] [--redact | --no-redact]
+  [--set-missing] [--reason <text>]
 
 Start <command> with the selected entries in its environment and exit with its
 status. Exactly one of --scope, --only or --all is given: a scope the
@@ -804,6 +1064,10 @@ Refused before anything is decrypted: a variable the loader or the shell reads
 entries under one variable, a required entry that holds no value, and an
 unsatisfied presence group.
 
+--set-missing asks, at a terminal, for each selected required entry that holds
+no value and has no generator, as set --missing does, committing each value,
+and then starts the command; an entry left empty is still refused.
+
 The command inherits the environment safix was started with, less the
 variables of held entries the selection leaves out and, unless
 --inherit-identity, the variables naming the identity safix decrypted with
@@ -814,6 +1078,15 @@ exits 128 + n.
 
 --reason states why the values are being revealed; the access is recorded with
 it, before anything is decrypted, wherever the access log is enabled.
+
+--redact replaces every delivered value, and every value one is built from, with
+[REDACTED] where the command writes it to standard output or standard error;
+entries declared redact = true, and every entry of a scope declared redact =
+true, are masked without it, and --no-redact masks nothing. A masked run pipes
+both streams, so the command no longer sees a terminal there. Exact bytes and
+their base64, percent-encoded and JSON-escaped forms are masked; a value
+shorter than 6 bytes is not. Masking does not stop the command from sending a
+value anywhere else.
 
 The values are in the command's environment for its lifetime, readable by the
 same user through /proc/<pid>/environ and by every process it starts. safix
@@ -839,6 +1112,40 @@ nothing would remove the file. A value a format cannot spell is refused naming
 the entry and before anything is printed: dotenv takes no quote, line break or
 byte that is not UTF-8, json and gha no byte that is not UTF-8. --reason is
 run's.
+";
+
+/// `safix credential -h`.
+pub const CREDENTIAL: &str = "\
+safix credential aws|cargo --scope <scope> | --only <name>... | --all [<user>]
+safix credential terraform --scope <scope> | --only <name>... | --all
+  get|store|forget <host>
+  [--repository <dir>] [--reason <text>]
+
+Answer a tool's credential helper protocol from the selected entries, each
+found by the environment variable the tool itself reads, so the declaration
+that serves safix run -- <tool> serves the helper too. Only the entry the tool
+asked for is decrypted, after the access is recorded, and nothing is stored or
+removed.
+
+aws prints the JSON credential_process reads, from AWS_ACCESS_KEY_ID,
+AWS_SECRET_ACCESS_KEY and, when one is delivered, AWS_SESSION_TOKEN.
+
+cargo serves Cargo's credential provider protocol on standard input and output:
+a get answers CARGO_REGISTRY_TOKEN for crates.io and CARGO_REGISTRIES_<NAME>_TOKEN
+for the registry configured as <name>, or not-found; login and logout are
+answered as not supported. Cargo starts a provider as <program> --cargo-plugin
+with the configured words in the request, and safix --cargo-plugin is this
+command with its words taken from there.
+
+terraform is Terraform's credentials helper, which Terraform runs as
+terraform-credentials-safix: a link of that name to safix runs this command.
+get <host> answers the token delivered as TF_TOKEN_<host>, each . in the host
+written _ and each - written __, or {} when there is none; store and forget are
+refused.
+
+--repository finds the repository from <dir> rather than the working
+directory, for a tool that starts its helper elsewhere. --reason is run's.
+A standard output that is a terminal is refused.
 ";
 
 /// `safix list -h`.
@@ -932,6 +1239,7 @@ flag changes the exit status, and the two are refused together.
 /// `safix generate -h`.
 pub const GENERATE: &str = "\
 safix generate [--regenerate] [--yes] [--allow-disk-staging] [<user>] [<name>]
+safix generate --tag <tag>... [--regenerate] [--yes] [--allow-disk-staging] [<user>]
 
 Run <user>'s generators, in the dependency order the declarations compute, for
 every declared secret with no value yet. --regenerate re-runs over values that
@@ -944,6 +1252,10 @@ generator runs the generator that mints both, and both land in one commit.
 A single argument that names a declared user selects that user and runs all of
 their generators; anything else is read as a secret's name.
 
+--tag runs every generator carrying the tag, in the same order; give it more
+than once for any of several. A tag none of the person's generators carries is
+refused rather than read as nothing to do. A tag takes a person and no name.
+
 \u{2500}\u{2500} --regenerate cascades \u{2500}\u{2500}
 Rotating a named generator also re-runs every generator that reads what it
 writes, transitively, in the same dependency order. Otherwise a rotation would
@@ -954,7 +1266,12 @@ no run that a value came from.
 The set is listed before anything runs and confirmed, because each re-run
 commits as it goes and declining afterwards takes nothing back out of history.
 --yes answers that confirmation in advance. A generator nothing reads is not a
-cascade and asks nothing.
+cascade and asks nothing. With --tag, the set is every tagged generator and
+everything derived from one, confirmed once.
+
+A generator of another person that reads a replaced value, through a grant or
+as <owner>/<name>, is named after the run with the command that re-derives it,
+and not run: its writes are its owner's, under its owner's identity.
 
 \u{2500}\u{2500} what a generator script sees \u{2500}\u{2500}
 A staging directory, with the script's working directory at its root:
@@ -962,6 +1279,8 @@ A staging directory, with the script's working directory at its root:
   $out/<name>              write each declared output here
   $prompts/<name>          one answered prompt per file, when any are declared
   $in/<generator>/<name>   a dependency's plaintext, keyed by its producer
+  $in/<owner>/<generator>/<name>
+                           another person's public output, as <owner>/<name>
 
 This is the interface clan's own generators are written against, so a script
 written for either system runs under the other. Only the dependencies a
@@ -1034,9 +1353,9 @@ neither is a value.
 ";
 
 pub const KEYGEN: &str = "\
-safix keygen [--for-someone-else] [<user>]
+safix keygen [--for-someone-else] [--hybrid|--classic] [<user>]
 safix keygen --show
-safix keygen --kind age [--hybrid]
+safix keygen --kind age [--hybrid|--classic]
 safix keygen --kind pgp --uid <identity> [--expires <2y>]
 
 Mint an age identity and append it to ${XDG_CONFIG_HOME:-$HOME/.config}/sops/age/keys.txt,
@@ -1055,11 +1374,12 @@ An existing ssh key works instead: `ssh-to-age < ~/.ssh/id_ed25519.pub` prints
 the age recipient for it, and safix.identity.sshKeyPaths names the private half.
 
 The standalone --kind forms need no repository. Native age is the default key
-profile, and an age identity is classic X25519 unless --hybrid is given. The
-kind is asked of age-keygen by name, -pq=false or -pq=true, because its own
-default differs between versions (age 1.4 mints hybrid), and the recipient it
-mints is read back: an identity of the other kind is refused, naming both
-kinds, and nothing is appended. The GnuPG profile uses an expiring Ed25519 certification primary and
+profile, and an age identity is a hybrid post-quantum one unless --classic is
+given. The kind is asked of age-keygen by name, -pq=true or -pq=false, because
+its own default differs between versions (age 1.3 mints classic), and the
+recipient it mints is read back: an identity of the other kind is refused,
+naming both kinds, and nothing is appended. An identity file encrypted with a
+passphrase is refused, and nothing is minted. The GnuPG profile uses an expiring Ed25519 certification primary and
 cv25519 encryption subkey; pinentry handles the passphrase. Its protected
 keyring is SAFIX_GNUPGHOME or $XDG_DATA_HOME/safix/gnupg (defaulting to
 $HOME/.local/share/safix/gnupg). Existing compatible keys are not weakened or
@@ -1076,17 +1396,29 @@ write of any kind. Refused, naming plain keygen as the remedy, when no
 identity has been minted here yet.
 
 \u{2500}\u{2500} --hybrid \u{2500}\u{2500}
-Only after --kind age. Mints a hybrid X25519 + ML-KEM-768 identity with
-age-keygen -pq=true and appends it to the same file. Its recipient is age1pq1 and
-1952 more characters, about 2,000 in all, and each hybrid recipient adds about
-4.8 KB of metadata to every sops file wrapped to it, against about 0.57 KB for
-an X25519 one. Every reader needs sops 3.12.0 or later, or age 1.3.0 or later.
+The default for an age identity. Mints a hybrid X25519 + ML-KEM-768 identity
+with age-keygen -pq=true and appends it to the same file. Its recipient is
+age1pq1 and 1952 more characters, about 2,000 in all, and each hybrid recipient
+adds about 4.8 KB of metadata to every sops file wrapped to it, against about
+0.57 KB for an X25519 one. Every reader needs sops 3.12.0 or later, or age
+1.3.0 or later.
+
+\u{2500}\u{2500} --classic \u{2500}\u{2500}
+Mints a classic X25519 identity with age-keygen -pq=false instead. A raw age
+file cannot be encrypted to hybrid and classic recipients at once, and a
+machine's recipient and a hardware key's are always classic, so a person who
+shares raw age files with machines, or holds a hardware recovery key, needs a
+classic identity for those files.
 ";
 
 /// `safix migrate -h`.
 pub const MIGRATE: &str = "\
 safix migrate <plan.json>
 safix migrate --abandon <plan.json>
+safix migrate plan --from <agenix|agenix-rekey|sops-nix> --out <directory>
+    [--rules <file>] [--hosts <file>|--flake <directory>] [--sops-config <file>]
+    [--subjects <file>] [--holder <user>] [--rename <source>=<name>]...
+    [--source-identity <file>]... [--target-identity <file>]...
 
 Execute a version-1 migration plan. Paths are relative to the plan's directory.
 Each entry names source and destination {path, format, key}, public recipients,
@@ -1094,10 +1426,10 @@ and deployment metadata. Supported formats: yaml, json, dotenv, ini, binary,
 and age. An empty key selects the whole document.
 
 The plan names sourceIdentities, targetIdentities, receipt, deploymentOutput,
-and deploymentTarget (safix, sops-nix or agenix). Identities are explicit:
-ageKeyFile, ageSshKeyPaths and gnupgHome. Ambient keys cannot satisfy target
-verification. Every candidate must decrypt byte-identically before any output
-is published. Existing outputs are refused. Sources are always retained.
+and deploymentTarget (declared, safix, sops-nix or agenix). Identities are
+explicit: ageKeyFile, ageSshKeyPaths and gnupgHome. Ambient keys cannot satisfy
+target verification. Every candidate must decrypt byte-identically before any
+output is published. Existing outputs are refused. Sources are always retained.
 Unsupported target deployment semantics are refused rather than dropped.
 Templates use <safix:secret-name> references. Agenix cannot retain templates or
 service hooks. An early-user entry is published as an ordinary agenix entry,
@@ -1128,6 +1460,28 @@ matches. Sources are retained on every path, abandonment included.
 
 An interrupting signal between steps rolls the run back the way any other
 recoverable error does and exits with the signal's own status.
+
+\u{2500}\u{2500} declared entries \u{2500}\u{2500}
+With deploymentTarget declared, each entry's destination is {user}: the value
+lands in the entry that user holds under that name, as the workspace declares
+it, and recipients must equal the entry's declared audience. Every value is
+decrypted, written, and read back through the target identities, then all of
+them are committed in one commit; any failure puts every file back. No journal
+is written and there is nothing to abandon. An entry already holding the same
+value is reported and left; one holding a different value is refused.
+
+The passphrase of an encrypted ageKeyFile is asked for once, on the terminal;
+the unlocked identity stays in memory for the run and is written to no file.
+
+\u{2500}\u{2500} generating a plan \u{2500}\u{2500}
+migrate plan reads agenix's rules file and the hosts' age.secrets, the
+hosts' age.rekey and age.secrets, or the hosts' sops.secrets and the files
+they name, and writes plan.json, declarations.nix, and declarations.toml when
+every audience is people alone, into an existing directory. It replaces no
+file. Every public key must be named by the subjects file or be a host's own
+key; one named twice becomes one subject, one named by nothing is refused.
+The rules file is evaluated with restrict-eval under its repository; a hosts
+file with nix's defaults; a flake in pure flake mode. Nothing is decrypted.
 ";
 
 /// `safix identity -h`.
@@ -1244,6 +1598,9 @@ safix enroll [<user>] [--serial <n>] [--slot <n>] [--no-store-pin]
              [--mirror-to-store] [--store-database <path>]
              [--pin-policy <p>] [--touch-policy <p>] [--allow-disk-staging]
              [--trust-declared-recipients]
+safix enroll [<user>] --plugin <name> [--identity <file>]
+             [--recipient <age1...>] [--anchor <name>] [--allow-disk-staging]
+             [--trust-declared-recipients]
 
 Take one hardware key from a blank card to a proven recovery identity for
 <user>, in one verb. A touch is the only thing you do.
@@ -1298,6 +1655,25 @@ What it does, in order:
   --trust-declared-recipients
                         authorize declared audiences for raw-age files; this
                         does not verify their previous recipient rosters
+
+\u{2500}\u{2500} another plugin's key: --plugin \u{2500}\u{2500}
+--plugin <name> enrolls the key of an age plugin the declarations name in
+flake.safix.agePlugins (or [age_plugins] in safix.toml) instead of a card:
+fido2-hmac, tpm, se, or any other. The plugin's own tool makes the identity,
+so nothing is provisioned; steps 5 to 8 above run as they do for a card. The
+identity comes from one of three places:
+  --identity <file>     an identity file the plugin wrote; its one
+                        AGE-PLUGIN-<NAME>-1 line is appended, and its recipient
+                        is read from the comment that names it
+  --recipient <age1...> a recipient whose plugin decrypts with its default
+                        identity, the one age -j <name> uses; that identity is
+                        appended
+  neither               the plugin's declared generate arguments are run, with
+                        your terminal on its input and its error; its output is
+                        read here and printed nowhere
+  --anchor <name>       the recovery anchor; default <plugin>-<8 characters of
+                        the recipient>
+The flake.safix.enrollHook gets the anchor where a card's run gives its serial.
 
 \u{2500}\u{2500} everything here is additive \u{2500}\u{2500}
 A recipient is appended, an identity block is appended, a name is declared.
@@ -1647,17 +2023,23 @@ safix \u{2014} secrets by declaration name, with explicit migration and key cust
                                                     start a command with entries in its environment
   safix env      --scope <s>|--only <n>...|--all --format <f> [<user>]
                                                     print entries for another program to read
+  safix credential aws|cargo|terraform --scope <s>|--only <n>...|--all
+                                                    answer a tool's credential helper protocol
   safix list     [<user>]                           every name a user holds
   safix log      [--name <n>] [--verb <v>] [-n <c>] what was revealed, when and why
   safix generate [--regenerate] [--yes] [<user>] [<name>]
                                                     mint values from generators
   safix check    [<user>]                           report drift, change nothing
   safix fix      [--yes]                            converge policy and ciphertext
+  safix prune    [--yes]                            remove generated files no declaration names
   safix audit    [<target>] [<mapping>...]          report bridge or mirror drift
   safix sync     [<target>] [<mapping>...]          converge declared relationships
-                 <target> is clan, keepassxc, pass, bitwarden or 1password
-  safix keygen   [--kind age [--hybrid]|pgp] [...]  create a protected local identity
+                 <target> is clan, keepassxc, pass, bitwarden, 1password or
+                 another store; safix sync -h lists them
+  safix keygen   [--kind age [--classic]|pgp] [...] create a protected local identity
   safix migrate [--abandon] <plan.json>            convert and verify before publishing
+  safix migrate plan --from <tool> --out <dir> [...]
+                                                    write a plan from another tool
   safix identity backup|restore [...]              verified independent recovery
   safix adduser  <name> <recipient> [...]           declare a person who holds none
   safix enroll   [<user>] [--serial <n>] [...]      a hardware key, proven
@@ -1742,9 +2124,9 @@ justified it, on a disk \u{2014} the shape this command exists to avoid. There
 is nothing here that writes one.
 
 `safix audit` is the report over the same declarations: it compares both
-sides of every mapping, on either target, and writes nothing. It is separate
+sides of every mapping, on every target, and writes nothing. It is separate
 from `check` because it needs what `check` refuses \u{2014} a decryption of the
-safix side, and either clan or the password database's own password.
+safix side, and the other store's own password, session or credentials.
 
 \u{2500}\u{2500} what sync's keepassxc target is, and how it differs from the clan target \u{2500}\u{2500}
 `sync keepassxc` converges declared safix entries with entries in your

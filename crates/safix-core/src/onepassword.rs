@@ -74,8 +74,8 @@
 //! # The memory is a concealed field of the mapped item
 //!
 //! A `two-way` mapping's last agreement is [`STATE_FIELD`], a `CONCEALED` custom
-//! field on the item itself, carrying the shared `safix-sync-v1 <fingerprint>`
-//! line [`crate::sync::FORMAT`] names. So this target reserves no item name and
+//! field on the item itself, carrying the shared agreement record, the
+//! line [`crate::agreement`] describes. So this target reserves no item name and
 //! has no reserved-name refusal: keepassxc's companion entry exists only because
 //! `keepassxc-cli` cannot write a custom attribute on any verb, and `op` can.
 
@@ -90,17 +90,14 @@ use serde_json::{Map, Value};
 use zeroize::Zeroizing;
 
 use crate::endpoint::{
-    self, Capabilities, Channel, Endpoint, Existing, Field, Record, ResolvedFields, Verdict,
+    self, Capabilities, Channel, Endpoint, Existing, Field, Record, ResolvedFields,
 };
 use crate::enroll::custody;
 use crate::error::{Error, Result};
 use crate::model::{OnePassword as Mirror, OnePasswordMapping, OnePasswordMode};
 use crate::progress::{Progress, log};
 use crate::secret::Secret;
-use crate::set::{self, ValueSource};
-use crate::sync;
-use crate::workspace::Workspace;
-use crate::{bridge, scratch};
+use crate::sync::Outcome;
 
 /// The environment variable that replaces the 1Password command, for checks.
 ///
@@ -132,6 +129,54 @@ pub const CAPABILITIES: Capabilities = Capabilities {
     tags: Channel::Stdin,
     multiline: true,
 };
+
+/// The two variables whose presence makes `op` talk to a Connect server.
+///
+/// 1Password's reference (<https://www.1password.dev/connect/cli/>, fetched
+/// 2026-12-24) says their presence tells the command to use the Connect server,
+/// and that they take precedence over `OP_SERVICE_ACCOUNT_TOKEN`. safix never
+/// reads either value; it asks only whether both are set, and `op` inherits them
+/// from the operator's environment.
+pub const CONNECT_VARIABLES: [&str; 2] = ["OP_CONNECT_HOST", "OP_CONNECT_TOKEN"];
+
+/// Why a mode that writes 1Password is refused under a Connect server.
+pub const CONNECT_READ_ONLY: &str = "OP_CONNECT_HOST and OP_CONNECT_TOKEN are set, so op talks \
+     to a Connect server, and 1Password documents op run, op inject, op read and op item get \
+     --format json as the commands that work there: none of them creates or edits an item";
+
+/// Whether the operator's environment points `op` at a Connect server.
+#[must_use]
+pub fn under_connect() -> bool {
+    CONNECT_VARIABLES
+        .iter()
+        .all(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty()))
+}
+
+/// Refuse every chosen mapping whose mode writes 1Password when `op` talks to a
+/// Connect server, before anything is read.
+///
+/// # Errors
+///
+/// [`Error::ManagerModeRefused`] naming the first such mapping.
+pub fn admit_under_connect<'m>(
+    chosen: impl IntoIterator<Item = &'m OnePasswordMapping>,
+) -> Result<()> {
+    if !under_connect() {
+        return Ok(());
+    }
+    match chosen
+        .into_iter()
+        .find(|mapping| mapping.mode != OnePasswordMode::OnePasswordToSafix)
+    {
+        Some(mapping) => Err(Error::ManagerModeRefused {
+            store: "1Password",
+            mapping: mapping.id.clone(),
+            mode: mapping.mode.as_str().to_owned(),
+            why: CONNECT_READ_ONLY,
+        }),
+        None => Ok(()),
+    }
+}
 
 /// The wordings `op` refuses an unreachable vault with.
 ///
@@ -438,14 +483,27 @@ impl<'a> OnePassword<'a> {
     }
 }
 
-impl Endpoint for OnePassword<'_> {
+impl OnePassword<'_> {
     /// The session preflight, once per run and before any side is read.
     ///
-    /// The position [`crate::sync::run`] gives `crate::enroll::terminal_present`
-    /// and for the same reason: a run that discovered a signed-out session
-    /// partway through would already have decrypted safix's side of every
-    /// mapping it had reached.
-    fn unlock(&mut self) -> Result<()> {
+    /// Before any side is read for the reason the database's terminal check is:
+    /// a run that discovered a signed-out session partway through would already
+    /// have decrypted safix's side of every mapping it had reached.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::OnePasswordUnavailable`] when the command cannot be run, and
+    /// [`Error::OnePasswordSignedOut`] when the session does not answer.
+    pub fn preflight(&mut self) -> Result<()> {
+        // `op whoami` is not among the commands 1Password documents for a
+        // Connect server, so there the first read is the session's test.
+        if under_connect() {
+            log(
+                self.progress,
+                "safix: op talks to a Connect server; whoami is skipped",
+            );
+            return Ok(());
+        }
         let arguments = whoami_arguments(self.account.as_deref());
         log(self.progress, &format!("safix: op {}", arguments.join(" ")));
         let finished = self.run(&arguments, None)?;
@@ -457,37 +515,106 @@ impl Endpoint for OnePassword<'_> {
             output: trimmed(&String::from_utf8_lossy(&finished.stderr)),
         })
     }
+}
 
-    /// The value and the fields beside it, in one read.
-    ///
-    /// `declared` decides nothing here, and the asymmetry against
-    /// [`crate::store`] is the transport's own: one `item get` answers the
-    /// value, all four fields and the memory together, so there is no second
-    /// invocation for a mapping that declares a field and none to skip for a
-    /// mapping that declares none.
-    fn read(&self, id: &str, _declared: &ResolvedFields) -> Result<Option<Record>> {
-        Ok(self.read_address(id)?.map(|reading| reading.record))
-    }
-
-    /// The value and its declared fields, in one write, recording no agreement.
-    ///
-    /// The memory is the mode's business, so the trait's write never records
-    /// one; [`OnePassword::write_address`] is what a converging run calls.
-    fn write(&mut self, id: &str, record: &Record, existing: Existing) -> Result<()> {
-        self.write_address(id, record, existing, None)
-    }
-
-    /// Every item the declared vaults hold, as `<vault>/<title>`.
-    fn list(&self) -> Result<Vec<String>> {
-        let mut found = Vec::new();
-        for vault in &self.vaults {
-            found.extend(self.items_under(vault)?);
-        }
-        Ok(found)
+impl Endpoint for OnePassword<'_> {
+    fn target(&self) -> &'static str {
+        "1password"
     }
 
     fn capabilities(&self) -> Capabilities {
         CAPABILITIES.clone()
+    }
+
+    /// The value, the fields beside it and the memory, in one read.
+    ///
+    /// `declared` decides nothing here: one `item get` answers the value, all
+    /// four fields and the memory together, so there is no second invocation
+    /// for a mapping that declares a field and none to skip for a mapping that
+    /// declares none.
+    fn read(&self, id: &str, _declared: &ResolvedFields) -> Result<Option<endpoint::Reading>> {
+        Ok(self.read_address(id)?.map(|reading| endpoint::Reading {
+            record: reading.record,
+            memory: reading.memory,
+        }))
+    }
+
+    /// The value, its declared fields and the memory, in one round-trip edit.
+    fn write(
+        &mut self,
+        id: &str,
+        record: &Record,
+        existing: Existing,
+        memory: Option<&Secret>,
+    ) -> Result<()> {
+        self.write_address(id, record, existing, memory)
+    }
+
+    /// The memory, on the item the value came from.
+    ///
+    /// The memory is a field of the mapped item, so recording it is an edit of
+    /// that item, and an edit carries the value the item is to hold. The value
+    /// that crossed toward safix was consumed by the write path, so this reads
+    /// the side the agreement is about rather than keeping a second copy of it
+    /// alive for the length of a commit.
+    fn remember(&mut self, id: &str, memory: &Secret, declared: ResolvedFields) -> Result<()> {
+        let value = self
+            .read_address(id)?
+            .and_then(|reading| reading.record.value)
+            .ok_or(Error::NoValueRead)?;
+        let carried = Record {
+            value: Some(value),
+            fields: declared,
+        };
+        self.write_address(id, &carried, Existing::Present, Some(memory))
+    }
+
+    /// Every item the declared vaults hold, as `<vault>/<title>`, sorted; none
+    /// under a Connect server, where `op item list` is not documented to work.
+    fn list(&self) -> Result<Vec<String>> {
+        if under_connect() {
+            return Ok(Vec::new());
+        }
+        let mut found = Vec::new();
+        for vault in &self.vaults {
+            found.extend(self.items_under(vault)?);
+        }
+        found.sort();
+        Ok(found)
+    }
+
+    fn absent(
+        &self,
+        mapping: &str,
+        address: &str,
+        mode: &'static str,
+        existing: Existing,
+    ) -> Error {
+        let (vault, item) = self::address(address);
+        let (vault, item) = (vault.to_owned(), item.to_owned());
+        let mapping = mapping.to_owned();
+        match existing {
+            Existing::Absent => Error::OnePasswordItemAbsent {
+                mapping,
+                vault,
+                item,
+                mode,
+            },
+            Existing::Present => Error::OnePasswordItemEmpty {
+                mapping,
+                vault,
+                item,
+                mode,
+            },
+        }
+    }
+
+    fn failed(&self, address: &str, output: String) -> Error {
+        Error::OnePasswordCommandFailed {
+            item: address.to_owned(),
+            arguments: String::from("<the safix write path>"),
+            output,
+        }
     }
 }
 
@@ -1238,69 +1365,11 @@ fn trimmed(complaint: &str) -> String {
     complaint.trim_end_matches('\n').to_owned()
 }
 
-/// What happened to one mapping.
-///
-/// No `Debug`, for the reason [`crate::sync::Outcome`] has none: nothing here
-/// holds a value, and keeping it that way is easier than proving each future
-/// variant does.
-pub enum Outcome {
-    /// Both sides already held the same bytes. Nothing written anywhere.
-    Unchanged,
-    /// The item now holds what safix holds.
-    Updated,
-    /// safix now holds what the item holds, through the ordinary write path.
-    Pulled,
-    /// The two values already agreed and the declared fields were written, in
-    /// one write carrying the value the item already held.
-    ///
-    /// The names of the fields, never their contents: a note body and a field
-    /// sourced from another entry are themselves secrets, so the report is a
-    /// `&'static str` per field and no run-time string can reach it.
-    FieldsUpdated(Vec<&'static str>),
-    /// The declared fields differ and this mode does not write them.
-    FieldsDiverged(Vec<&'static str>),
-    /// The two sides disagree and the mode does not say who wins, so nothing was
-    /// written.
-    Conflict,
-    /// This mapping was refused, and this is why.
-    ///
-    /// A failure against the service lands here and the run goes on: the report
-    /// is complete over the declarations whatever happened.
-    Refused(Error),
-    /// This mapping could not be judged, and this is why.
-    NotJudged(Error),
-}
-
-impl Outcome {
-    /// The word a report prints for this outcome.
-    #[must_use]
-    pub const fn as_str(&self) -> &'static str {
-        match self {
-            Self::Unchanged => "unchanged",
-            Self::Updated => "updated",
-            Self::Pulled => "pulled",
-            Self::FieldsUpdated(_) => "fields updated",
-            Self::FieldsDiverged(_) => "fields diverged",
-            Self::Conflict => "conflict",
-            Self::Refused(_) => "refused",
-            Self::NotJudged(_) => "not judged",
-        }
-    }
-
-    /// Whether this outcome makes the run a failure.
-    ///
-    /// The same answer [`crate::sync::Outcome::is_failure`] gives, for its
-    /// reasons: a conflict is a state the operator has to resolve, an unjudged
-    /// mapping is something the run does not know, and a declared field that is
-    /// not there is a declaration that is not true.
-    #[must_use]
-    pub const fn is_failure(&self) -> bool {
-        matches!(
-            self,
-            Self::Conflict | Self::Refused(_) | Self::NotJudged(_) | Self::FieldsDiverged(_)
-        )
-    }
-}
+// ── what a run over this target reports ──
+//
+// The converge itself is [`crate::converge`]'s, shared with every store
+// target; what stays here is this target's selection and the shape of its
+// report.
 
 /// One mapping's line in a run's report.
 pub struct Converged {
@@ -1343,148 +1412,6 @@ impl Report {
     }
 }
 
-/// A value already in hand, for the write path that expects to read one.
-///
-/// The same seam [`crate::sync`] and [`crate::bridge`] each hold: a mirrored
-/// value was read once, from the item, and there is nothing to compare it
-/// against, so this hands it over and the rest of the write path is unchanged.
-struct Held(Option<Secret>);
-
-impl ValueSource for Held {
-    fn read(&mut self, _user: &str, _name: &str) -> Result<Secret> {
-        self.0.take().ok_or(Error::NoValueRead)
-    }
-}
-
-/// What one mapping's two sides came back as, and what is to be done about it.
-///
-/// No `Debug`, and every value here is zeroed when the run returns.
-enum Decision {
-    /// Nothing to do.
-    Settled(Outcome),
-    /// Write the item's side.
-    Push {
-        /// The value the item will hold, which is the one it already holds when
-        /// only the fields moved.
-        value: Secret,
-        /// Whether this mode records the agreement in the same write.
-        remember: bool,
-        /// The declared fields, resolved, that ride along.
-        resolved: ResolvedFields,
-        /// The declared fields the item did not match, when the value agreed;
-        /// empty when the value is what moved.
-        drifted: Vec<&'static str>,
-        /// Whether the item is already there, which decides create against
-        /// edit.
-        existing: Existing,
-    },
-    /// Write this value into safix, recording the agreement when the mode
-    /// remembers one.
-    Pull {
-        /// The value the item holds.
-        value: Secret,
-        /// Whether the agreement is recorded afterwards.
-        remember: bool,
-        /// The item as it is, so the memory's write is a round trip like every
-        /// other write on this transport.
-        record: Record,
-    },
-}
-
-/// Converge every declared mapping of this target, or the ones named.
-///
-/// One phase rather than two, which is where this loop differs from
-/// [`crate::sync::run`]: a kdbx save rewrites and re-uploads the whole file, so
-/// that target batches its writes, where an `op` write is one item over the
-/// network. Batching here would buy nothing and would hold a decision from
-/// before the write against a far side that may have moved since.
-///
-/// A failure against the service on one mapping is that mapping's own refusal
-/// and the loop goes on, so the report is complete over the declarations
-/// whatever happened and the run exits non-zero.
-///
-/// # Errors
-///
-/// [`Error::UnknownSyncMapping`] when a named mapping is not one that is
-/// declared, [`Error::OnePasswordUnavailable`] when the command cannot be run at
-/// all, [`Error::OnePasswordSignedOut`] when the session does not answer, and
-/// whatever evaluating the declarations failed with. Each of those stops the
-/// whole run and is raised before the first mapping is read, for the reason
-/// [`crate::sync::run`] raises its own there.
-pub fn run(workspace: &Workspace, progress: &dyn Progress, only: &[String]) -> Result<Report> {
-    scratch::set_floor(workspace.vault_root());
-    let _guard = scratch::Guard;
-
-    let mirror = workspace.onepassword()?;
-    let selected = selected(mirror, only)?;
-    if selected.is_empty() {
-        // A consumer declaring no mapping of this target reaches the service not
-        // at all, not even for the preflight.
-        return Ok(Report {
-            account: mirror.account.clone(),
-            converged: Vec::new(),
-            lingering: Vec::new(),
-        });
-    }
-
-    let mut service = OnePassword::new(mirror, progress);
-    service.unlock()?;
-
-    let mut converged: Vec<Converged> = Vec::with_capacity(selected.len());
-    for mapping in &selected {
-        let item = mirror.item_of(mapping);
-        let outcome = match decide(workspace, &service, mapping, &item) {
-            Decision::Settled(outcome) => outcome,
-            Decision::Push {
-                value,
-                remember,
-                resolved,
-                drifted,
-                existing,
-            } => push(
-                progress,
-                &mut service,
-                mapping,
-                &item,
-                PushingItem {
-                    value,
-                    remember,
-                    resolved,
-                    drifted,
-                    existing,
-                },
-            ),
-            Decision::Pull {
-                value,
-                remember,
-                record,
-            } => pull(
-                workspace,
-                progress,
-                &mut service,
-                mapping,
-                &item,
-                value,
-                remember,
-                record,
-            ),
-        };
-        converged.push(Converged {
-            mapping: mapping.id.clone(),
-            mode: mapping.mode,
-            safix: format!("{}.{}", mapping.safix.user, mapping.safix.name),
-            item,
-            outcome,
-        });
-    }
-
-    Ok(Report {
-        account: mirror.account.clone(),
-        lingering: lingering(&service, mirror),
-        converged,
-    })
-}
-
 /// The mappings one run acts on, refusing before any of them is touched.
 ///
 /// `pub(crate)` rather than private: [`crate::audit`]'s 1password target reuses
@@ -1507,464 +1434,6 @@ pub(crate) fn selected<'a>(
         mappings.push(mapping);
     }
     Ok(mappings)
-}
-
-/// Items in a declared vault that no declared mapping accounts for.
-///
-/// Computed from the service's own listing rather than from the mappings, and
-/// silent where the listing itself refuses: a vault that will not enumerate is
-/// not a finding about any declared mapping, and every mapping's own outcome has
-/// already been decided by the time this runs.
-///
-/// `pub(crate)` rather than private: [`crate::audit`]'s 1password target reports
-/// the identical list rather than a second computation of it.
-pub(crate) fn lingering(service: &OnePassword<'_>, mirror: &Mirror) -> Vec<String> {
-    let claimed: Vec<String> = mirror
-        .mappings
-        .iter()
-        .map(|mapping| mirror.item_of(mapping))
-        .collect();
-    let mut found: Vec<String> = service
-        .list()
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|item| !claimed.iter().any(|held| held == item))
-        .collect();
-    found.sort();
-    found
-}
-
-/// One item write: the value, the declared fields beside it, and whether the
-/// agreement is recorded in the same write.
-struct PushingItem {
-    /// The value the item will hold.
-    value: Secret,
-    /// Whether this mode records the agreement.
-    remember: bool,
-    /// The declared fields, resolved.
-    resolved: ResolvedFields,
-    /// The declared fields the item did not match, when the value agreed.
-    drifted: Vec<&'static str>,
-    /// Whether the item is already there.
-    existing: Existing,
-}
-
-impl PushingItem {
-    /// What a completed write of this push is reported as.
-    ///
-    /// The whole of the precedence between a value and a field, in one place: an
-    /// empty `drifted` is a value that moved, and a non-empty one is a value
-    /// that agreed and fields that did not.
-    fn outcome(drifted: Vec<&'static str>) -> Outcome {
-        if drifted.is_empty() {
-            return Outcome::Updated;
-        }
-        Outcome::FieldsUpdated(drifted)
-    }
-}
-
-/// Read both sides of one mapping and decide what its mode says to do.
-///
-/// # The order, which is a precedence rather than a sequence
-///
-/// The value verdict is decided first and a field divergence never displaces it:
-/// a mapping whose value and whose declared fields both differ is `updated` or
-/// `conflict`, never `fields diverged`, because the same write that repairs the
-/// value carries the fields and reporting the lesser fact would bury the greater
-/// one. That is held in the code by where `drifted` is filled in: only the arms
-/// whose two values already agree carry it.
-fn decide(
-    workspace: &Workspace,
-    service: &OnePassword<'_>,
-    mapping: &OnePasswordMapping,
-    item: &str,
-) -> Decision {
-    // Before either side is read: a declaration this target cannot honour is
-    // refused rather than partly written. Every channel here is standard input,
-    // so what this can still raise is an `{ entry = … }` source naming an entry
-    // its own person does not hold.
-    let declared = match endpoint::resolve_fields(
-        workspace,
-        "1password",
-        &mapping.safix.user,
-        &mapping.onepassword.fields,
-        &CAPABILITIES,
-    ) {
-        Ok(declared) => declared,
-        Err(reason) => return Decision::Settled(Outcome::Refused(reason)),
-    };
-
-    let reading = match service.read_address(item) {
-        Ok(reading) => reading,
-        Err(reason) => return Decision::Settled(Outcome::NotJudged(reason)),
-    };
-    let ours = match bridge::held_by_safix(
-        workspace,
-        &mapping.id,
-        &mapping.safix.user,
-        &mapping.safix.name,
-    ) {
-        Ok(held) => held,
-        Err(reason) => return Decision::Settled(Outcome::NotJudged(reason)),
-    };
-
-    let existing = if reading.is_some() {
-        Existing::Present
-    } else {
-        Existing::Absent
-    };
-    let (theirs, held_fields, remembered) = match reading {
-        Some(reading) => (reading.record.value, reading.record.fields, reading.memory),
-        None => (None, ResolvedFields::default(), None),
-    };
-    let drifted = declared.diff(&held_fields);
-
-    match mapping.mode {
-        OnePasswordMode::SafixToOnePassword => match (ours, theirs) {
-            (None, _) => Decision::Settled(Outcome::Refused(empty_source(workspace, mapping))),
-            (Some(ours), Some(theirs)) if ours.equals(&theirs) => {
-                repairing_fields(ours, declared, drifted, false, existing)
-            }
-            (Some(ours), _) => Decision::Push {
-                value: ours,
-                remember: false,
-                resolved: declared,
-                drifted: Vec::new(),
-                existing,
-            },
-        },
-
-        OnePasswordMode::OnePasswordToSafix => match (ours, theirs) {
-            (_, None) if existing == Existing::Absent => {
-                Decision::Settled(Outcome::Refused(Error::OnePasswordItemAbsent {
-                    mapping: mapping.id.clone(),
-                    vault: mapping.onepassword.vault.clone(),
-                    item: mapping.onepassword.item.clone(),
-                    mode: mapping.mode.as_str(),
-                }))
-            }
-            (_, None) => Decision::Settled(Outcome::Refused(Error::OnePasswordItemEmpty {
-                mapping: mapping.id.clone(),
-                vault: mapping.onepassword.vault.clone(),
-                item: mapping.onepassword.item.clone(),
-                mode: mapping.mode.as_str(),
-            })),
-            // The declaration is the author of a field, and this mode writes
-            // safix rather than the item, so a field difference is reported and
-            // nothing is written.
-            (Some(ours), Some(theirs)) if ours.equals(&theirs) => diverging_fields(drifted),
-            (_, Some(theirs)) => Decision::Pull {
-                value: theirs,
-                remember: false,
-                record: Record {
-                    value: None,
-                    fields: declared,
-                },
-            },
-        },
-
-        OnePasswordMode::Backup => match (ours, theirs) {
-            (None, _) => Decision::Settled(Outcome::Refused(empty_source(workspace, mapping))),
-            // Absence is the one case `backup` writes, so the declared fields
-            // ride along with the value that creates the item.
-            (Some(ours), None) => Decision::Push {
-                value: ours,
-                remember: false,
-                resolved: declared,
-                drifted: Vec::new(),
-                existing,
-            },
-            // `backup` never overwrites an existing value, and writing its
-            // fields while refusing its value would make `backup` half a mode.
-            (Some(ours), Some(theirs)) if ours.equals(&theirs) => {
-                let _ = ours;
-                let _ = theirs;
-                diverging_fields(drifted)
-            }
-            // The whole of what `backup` is: an existing differing value is
-            // reported and never overwritten.
-            (Some(_), Some(_)) => Decision::Settled(Outcome::Conflict),
-        },
-
-        OnePasswordMode::TwoWay => two_way(
-            ours,
-            theirs,
-            remembered.as_ref(),
-            declared,
-            drifted,
-            existing,
-        ),
-    }
-}
-
-/// A two-way mapping's decision: the shared judge's verdict over the two values
-/// and the agreement the item's own concealed field remembers, worded as this
-/// target's own.
-///
-/// `agrees` is passed into the judge rather than derived inside it, because the
-/// memory carries [`crate::sync::FORMAT`] and the bridge target's carries its
-/// own, deliberately distinct tag.
-fn two_way(
-    ours: Option<Secret>,
-    theirs: Option<Secret>,
-    remembered: Option<&Secret>,
-    declared: ResolvedFields,
-    drifted: Vec<&'static str>,
-    existing: Existing,
-) -> Decision {
-    let agreement = |remembered: &Secret, value: &Secret| agrees(remembered, value);
-    let verdict = endpoint::judge(ours.as_ref(), theirs.as_ref(), remembered, &agreement);
-    match verdict {
-        Verdict::Unchanged => match ours {
-            // A field has one author, so a two-way mapping's fields converge
-            // toward the declaration — and no agreement is recorded for one,
-            // because there is nothing for a memory to arbitrate.
-            Some(ours) => repairing_fields(ours, declared, drifted, false, existing),
-            None => Decision::Settled(Outcome::Unchanged),
-        },
-        Verdict::Conflict => Decision::Settled(Outcome::Conflict),
-        Verdict::PushValue { remember } => match ours {
-            Some(value) => Decision::Push {
-                value,
-                remember,
-                resolved: declared,
-                drifted: Vec::new(),
-                existing,
-            },
-            // The judge asks for a push only where safix holds a value, so
-            // this is the absence the judge already ruled out rather than a
-            // case this target decides differently.
-            None => Decision::Settled(Outcome::Conflict),
-        },
-        Verdict::PullValue { remember } => match theirs {
-            Some(value) => Decision::Pull {
-                value,
-                remember,
-                record: Record {
-                    value: None,
-                    fields: declared,
-                },
-            },
-            None => Decision::Settled(Outcome::Conflict),
-        },
-    }
-}
-
-/// The two sides' values agree: either there is nothing to do, or the declared
-/// fields moved and this mode writes them.
-fn repairing_fields(
-    ours: Secret,
-    resolved: ResolvedFields,
-    drifted: Vec<&'static str>,
-    remember: bool,
-    existing: Existing,
-) -> Decision {
-    if drifted.is_empty() {
-        return Decision::Settled(Outcome::Unchanged);
-    }
-    Decision::Push {
-        value: ours,
-        remember,
-        resolved,
-        drifted,
-        existing,
-    }
-}
-
-/// The two sides' values agree and this mode does not write the item's side, so
-/// a field difference is the finding.
-fn diverging_fields(drifted: Vec<&'static str>) -> Decision {
-    if drifted.is_empty() {
-        return Decision::Settled(Outcome::Unchanged);
-    }
-    Decision::Settled(Outcome::FieldsDiverged(drifted))
-}
-
-/// Whether the remembered agreement is the one this value would have recorded.
-///
-/// Compared as bytes against the line a converging write would have written,
-/// through [`crate::sync::memory_of`] so that both mechanisms record the same
-/// tag. That is what makes a memory a person edited, or one written under a tag
-/// this version does not know, behave as no memory: it matches neither side, and
-/// the judge then reports a conflict rather than guessing.
-fn agrees(remembered: &Secret, value: &Secret) -> bool {
-    let line = sync::memory_of(value);
-    Secret::read_from(&mut line.as_bytes()).is_ok_and(|written| written.equals(remembered))
-}
-
-/// safix holds nothing for this mapping, and its mode makes safix the source.
-fn empty_source(workspace: &Workspace, mapping: &OnePasswordMapping) -> Error {
-    let (file, generated) = workspace
-        .resolve(&mapping.safix.user, &mapping.safix.name)
-        .map_or_else(
-            |_| (String::new(), false),
-            |placement| (placement.file.clone(), placement.generator.is_some()),
-        );
-    Error::SyncSourceEmpty {
-        mapping: mapping.id.clone(),
-        user: mapping.safix.user.clone(),
-        name: mapping.safix.name.clone(),
-        file,
-        generated,
-    }
-}
-
-/// Write the item's side — the value, the declared fields and, where the mode
-/// records one, the agreement — in one write.
-///
-/// One write rather than a value write followed by a memory write, which is the
-/// other difference from [`crate::sync`]: the memory is a field of this item, so
-/// recording it is not a second object to write and cannot be interrupted
-/// between the two.
-///
-/// The log line names the two endpoints and no field, because the log is about
-/// which sides a value moved between; which fields were written is the report's
-/// own sentence, under the mapping's line.
-fn push(
-    progress: &dyn Progress,
-    service: &mut OnePassword<'_>,
-    mapping: &OnePasswordMapping,
-    item: &str,
-    pushing: PushingItem,
-) -> Outcome {
-    log(
-        progress,
-        &format!(
-            "safix: flake.safix.users.{}.{} -> {item}",
-            mapping.safix.user, mapping.safix.name,
-        ),
-    );
-    let memory = match remembered(&pushing.value, pushing.remember) {
-        Ok(memory) => memory,
-        Err(reason) => return Outcome::Refused(reason),
-    };
-    let record = Record {
-        value: Some(pushing.value),
-        fields: pushing.resolved,
-    };
-    if let Err(reason) = service.write_address(item, &record, pushing.existing, memory.as_ref()) {
-        return Outcome::Refused(reason);
-    }
-    PushingItem::outcome(pushing.drifted)
-}
-
-/// Write safix's side through the ordinary write path, and the agreement when
-/// the mode remembers one.
-///
-/// Only the value crosses toward safix. A field is a declaration and safix's
-/// side has nowhere to hold one — a safix entry is a file, a key inside it and
-/// an audience — so this function is unchanged by the field axis except for the
-/// memory's own write, which rides on the item the value came from.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "every one is a distinct thing this write needs: the two endpoints, \
-              the value, whether the agreement is recorded, and the item the \
-              memory rides back on"
-)]
-fn pull(
-    workspace: &Workspace,
-    progress: &dyn Progress,
-    service: &mut OnePassword<'_>,
-    mapping: &OnePasswordMapping,
-    item: &str,
-    value: Secret,
-    remember: bool,
-    record: Record,
-) -> Outcome {
-    log(
-        progress,
-        &format!(
-            "safix: {item} -> flake.safix.users.{}.{}",
-            mapping.safix.user, mapping.safix.name,
-        ),
-    );
-
-    // The memory is derived from a second copy, because the write path below
-    // consumes the value it is handed.
-    let memory = match remembered(&value, remember) {
-        Ok(memory) => memory,
-        Err(reason) => return Outcome::Refused(reason),
-    };
-    let status = set::run_committing(
-        workspace,
-        progress,
-        &mut Held(Some(value)),
-        &mapping.safix.user,
-        &mapping.safix.name,
-        &commit_subject(mapping),
-    );
-    match status {
-        Err(reason) => return Outcome::Refused(reason),
-        // sops refused and has said why on its own standard error, which is
-        // inherited. Reporting it as this mapping's refusal is what keeps the
-        // rest of the run going and the report honest about which mapping it
-        // was.
-        Ok(status) if status != 0 => {
-            return Outcome::Refused(Error::OnePasswordCommandFailed {
-                item: item.to_owned(),
-                arguments: String::from("<the safix write path>"),
-                output: format!("sops exited {status}; its own message is above"),
-            });
-        }
-        Ok(_) => {}
-    }
-
-    // After the value it is about has landed, because the
-    // other order loses data: a memory written first and then not followed by
-    // its value would say the two sides agreed on a value only one of them
-    // holds, and the next run would converge the other way.
-    if let Some(memory) = memory.as_ref() {
-        let carried = Record {
-            value: record.value.or_else(|| read_back(service, item)),
-            fields: record.fields,
-        };
-        if carried.value.is_none() {
-            return Outcome::Refused(Error::NoValueRead);
-        }
-        if let Err(reason) = service.write_address(item, &carried, Existing::Present, Some(memory))
-        {
-            return Outcome::Refused(reason);
-        }
-    }
-    Outcome::Pulled
-}
-
-/// The item's own value, read again so the memory's write carries it.
-///
-/// The memory is a field of the mapped item, so recording it is an edit of that
-/// item, and an edit carries the value the item is to hold. The value that
-/// crossed toward safix was consumed by the write path, so this reads the side
-/// the agreement is about rather than keeping a second copy of it alive for the
-/// length of a commit.
-fn read_back(service: &OnePassword<'_>, item: &str) -> Option<Secret> {
-    service
-        .read_address(item)
-        .ok()
-        .flatten()
-        .and_then(|reading| reading.record.value)
-}
-
-/// The agreement this write records, or none where the mode records none.
-fn remembered(value: &Secret, remember: bool) -> Result<Option<Secret>> {
-    if !remember {
-        return Ok(None);
-    }
-    let line = sync::memory_of(value);
-    Secret::read_from(&mut line.as_bytes()).map(Some)
-}
-
-/// The commit subject a mirrored value lands under, for a caller that wants to
-/// assert it without running a sync.
-///
-/// The shape [`crate::sync::commit_subject`] has, because a pulled value is not
-/// "set by hand" either and a commit saying it was would be the one sentence in
-/// the history that is wrong about where the value came from.
-#[must_use]
-pub fn commit_subject(mapping: &OnePasswordMapping) -> String {
-    format!(
-        "chore(safix): sync {} for {}",
-        mapping.id, mapping.safix.user
-    )
 }
 
 #[cfg(test)]

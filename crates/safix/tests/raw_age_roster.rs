@@ -20,7 +20,7 @@
 
 mod harness;
 
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use harness::Fixture;
 
@@ -46,7 +46,7 @@ fn roster() -> (Fixture, String) {
 
 /// The bytes `age` writes for this value to these recipients.
 fn encrypted(recipients: &[&str], armor: bool) -> Vec<u8> {
-    let mut age = Command::new("age");
+    let mut age = harness::confined("age");
     age.arg("--encrypt");
     if armor {
         age.arg("--armor");
@@ -86,7 +86,7 @@ fn opened(fixture: &Fixture, file: &str) -> Vec<u8> {
         .find(|(name, _)| *name == "SOPS_AGE_KEY_FILE")
         .and_then(|(_, value)| value)
         .unwrap();
-    let output = Command::new("age")
+    let output = harness::confined("age")
         .args(["--decrypt", "-i"])
         .arg(identity)
         .arg(fixture.repo.join(file))
@@ -228,9 +228,11 @@ fn a_duplicated_ssh_stanza_is_drift() {
 fn an_x25519_recipient_keeps_the_file_unverifiable() {
     let (mut fixture, file) = roster();
     let key = fixture.ssh_recipient();
-    let alice = fixture.alice.clone();
-    fixture.set_audience(&file, &["alice"], &[&key, &alice]);
-    commit(&fixture, &file, &encrypted(&[&key, &alice], false));
+    // Classic whatever the fixture identities are: age encrypts one file to
+    // an SSH recipient only beside other classic ones.
+    let x25519 = fixture.new_classic_recipient();
+    fixture.set_audience(&file, &["alice"], &[&key, &x25519]);
+    commit(&fixture, &file, &encrypted(&[&key, &x25519], false));
 
     let run = fixture.run(&["check"]);
     assert_eq!(run.code, Some(1), "{}", run.combined());

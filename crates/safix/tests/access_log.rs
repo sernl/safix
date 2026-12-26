@@ -22,7 +22,7 @@ mod harness;
 
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use harness::{ALICE_FILE, Fixture};
 use serde_json::Value;
@@ -70,7 +70,7 @@ fn with_value() -> Fixture {
 }
 
 fn filtered(program: &str, arguments: &[&str], input: &str) -> String {
-    let mut child = Command::new(program)
+    let mut child = harness::confined(program)
         .args(arguments)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

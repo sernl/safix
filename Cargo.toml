@@ -6,7 +6,7 @@ members = ["crates/safix-core", "crates/safix"]
 exclude = ["fuzz"]
 
 [workspace.package]
-version = "0.6.2"
+version = "0.7.0"
 edition = "2024"
 # The toolchain the locked nixpkgs provides, and the only one anything here is
 # ever compiled with. This repository states the newest version it requires
@@ -23,7 +23,7 @@ categories = ["command-line-utilities", "cryptography"]
 keywords = ["sops", "age", "nix", "secrets"]
 
 [workspace.dependencies]
-safix-core = { path = "crates/safix-core", version = "0.6.2" }
+safix-core = { path = "crates/safix-core", version = "0.7.0" }
 
 miette = "7"
 secrecy = "0.10"
@@ -53,6 +53,13 @@ zeroize = "1"
 # rejection sampling in `crate::random` does not need. No default features:
 # `sys_rng` would pull `rand_core` in for an interface nothing here calls.
 getrandom = { version = "0.4", default-features = false }
+
+# Argon2id, for the record two stores last agreed under; see
+# `crates/safix-core/src/agreement.rs`. Nothing in the graph held a memory-hard
+# hash. No default features and no `alloc`: `password-hash` is a format of its
+# own, the record names its parameters itself, and the memory a hash fills is
+# allocated and wiped there.
+argon2 = { version = "0.6", default-features = false, features = ["zeroize"] }
 
 # Terminal control for the two prompts of `set`, the two signals an aborted
 # `set` has to shred its scratch file on, and `statfs`, which is how the staging
@@ -110,3 +117,11 @@ unwrap_used = "deny"
 # assertion is meant to be evaluated by the compiler and to fail the build — so
 # the lint would fire on every one of the claims it is protecting.
 assertions_on_constants = "allow"
+
+# One Argon2 hash is tens of milliseconds optimised and seconds unoptimised, and
+# every two-way test makes several.
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3

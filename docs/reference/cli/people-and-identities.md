@@ -20,27 +20,31 @@ A person no organization manages is scaffolded by whoever can commit.
 ## keygen
 
 ```text
-safix keygen [--for-someone-else] [<user>]
+safix keygen [--for-someone-else] [--hybrid|--classic] [<user>]
 safix keygen --show
-safix keygen --kind age [--hybrid]
+safix keygen --kind age [--hybrid|--classic]
 safix keygen --kind pgp --uid <identity> [--expires <2y>]
 ```
 
 Mints an age identity with `age-keygen` and appends it to the managed identity file, `SAFIX_AGE_KEY_FILE` or `$XDG_CONFIG_HOME/sops/age/keys.txt`, then prints the public recipient and what to do with it.
+On macOS, where `XDG_CONFIG_HOME` is unset and an identity file exists under `~/Library/Application Support` and none under `~/.config`, it appends to that one, because safix reads one identity file and a new one would hide the identities already held.
 The private half is never printed.
 It appends and never truncates: sops tries every identity in the file, so a second identity beside a first works, and overwriting would lose the key to everything the first opens.
 The identity is in that file unencrypted, protected by its mode `0600`.
+A file you have encrypted with `age -p` yourself is read at a terminal, but nothing is appended to it; see [Passphrase-encrypted identity files](../environment.md#passphrase-encrypted-identity-files).
 
 Run it on your own machine, as yourself.
 Minting another person's identity means holding their private key, so it takes `--for-someone-else`.
 An existing SSH key works instead: `ssh-to-age < ~/.ssh/id_ed25519.pub` prints its age recipient, and `safix.identity.sshKeyPaths` names the private half.
 
 The `--kind` forms need no repository.
-`--kind age --hybrid` mints a hybrid X25519 and ML-KEM-768 identity with `age-keygen -pq=true`, whose recipient is `age1pq1` followed by 1952 characters.
+An age identity is hybrid by default: X25519 combined with ML-KEM-768, minted with `age-keygen -pq=true`, whose recipient is `age1pq1` followed by 1952 characters.
+`--classic` mints a classic X25519 identity with `-pq=false` instead, whose recipient is `age1` followed by 58 characters; `--hybrid` names the default.
 Each hybrid recipient adds about 4.8 KB of metadata to every sops file wrapped to it, against about 0.57 KB for an X25519 one (measured with sops 3.13.3: one key's `sops.age` list is 4,814 bytes for a hybrid recipient and 570 bytes for an X25519 one), and every reader of such a file needs sops 3.12.0 or later, or age 1.3.0 or later.
-`keygen` runs the `age-keygen` that `SAFIX_AGE_KEYGEN` names, or the first on `PATH`, and asks it for the kind by name: `-pq=false` for a classic X25519 identity, the kind every age mint is without `--hybrid`, and `-pq=true` with it.
+A native-age file cannot be encrypted to hybrid and classic recipients at once, so a person who shares one with a machine or holds a hardware recovery key needs `--classic`; see [Hybrid post-quantum recipients](../../concepts/custody.md#hybrid-post-quantum-recipients).
+`keygen` runs the `age-keygen` that `SAFIX_AGE_KEYGEN` names, or the first on `PATH`, and asks it for the kind by name: `-pq=true` for a hybrid identity and `-pq=false` with `--classic`.
 Asking by name matters because the unflagged default differs between versions: age 1.3 mints a classic identity and age 1.4 a hybrid one.
-The recipient minted is read back before anything is appended, and an identity of the other kind is refused with `safix::keygen_kind_mismatch`, naming both kinds, so an `age-keygen` older than 1.3.0, which has no `-pq` and mints classic identities alone, cannot satisfy `--hybrid`.
+The recipient minted is read back before anything is appended, and an identity of the other kind is refused with `safix::keygen_kind_mismatch`, naming both kinds, so an `age-keygen` older than 1.3.0, which has no `-pq` and mints classic identities alone, can mint only with `--classic`.
 The Nix-wrapped `safix` sets `SAFIX_AGE_KEYGEN` to the `age-keygen` of the age it was built with.
 
 `--kind pgp` makes an expiring Ed25519 certification primary key and a Curve25519 encryption subkey in the protected keyring, `SAFIX_GNUPGHOME` or `$XDG_DATA_HOME/safix/gnupg`, and pinentry asks for the passphrase.
@@ -59,7 +63,8 @@ clan's age backend reads `AGE_KEYFILE` instead; see [Which identity decrypts](..
 --for-someone-else   mint an identity for a person who is not you
 --show               print the recipient of the identity already minted here
 --kind age|pgp       which key profile to mint, with no repository
---hybrid             after --kind age, mint a hybrid post-quantum identity
+--hybrid             mint a hybrid post-quantum identity, the default
+--classic            mint a classic X25519 identity instead
 --uid <identity>     the GnuPG user id; required by --kind pgp
 --expires <2y>       the GnuPG primary key's expiry
 ```
@@ -81,8 +86,9 @@ The identity appended to the managed age file, or the keys written into the mana
 | `safix::keygen_no_identity_yet` | `--show` found no identity minted here |
 | `safix::keygen_failed`, `safix::keygen_no_public_key` | `age-keygen` failed or printed no recipient; nothing was appended |
 | `safix::keygen_kind_mismatch` | `age-keygen` minted a classic identity where a hybrid one was asked for, or the reverse; nothing was appended |
+| `safix::identity_file_encrypted` | The identity file is encrypted with a passphrase; nothing was minted or appended |
 | `safix::key_management` | A precondition of key custody failed, such as an unsafe path or mode |
-| `safix::usage` | `--hybrid` anywhere but after `--kind age` |
+| `safix::usage` | `--hybrid` or `--classic` with `--show` or `--kind pgp`, or both at once |
 
 ## identity
 
@@ -183,6 +189,9 @@ safix enroll [<user>] [--serial <n>] [--slot <n>] [--no-store-pin]
              [--mirror-to-store] [--store-database <path>]
              [--pin-policy <p>] [--touch-policy <p>] [--allow-disk-staging]
              [--trust-declared-recipients]
+safix enroll [<user>] --plugin <name> [--identity <file>]
+             [--recipient <age1...>] [--anchor <name>] [--allow-disk-staging]
+             [--trust-declared-recipients]
 ```
 
 Takes one hardware key from a blank card to a proven recovery identity for the person.
@@ -223,6 +232,15 @@ A run whose declaration commit did not land is not refused: the next run commits
 The stored PIN is encrypted to the recipients the person already holds, so it adds protection only once their software identity is retired or absent.
 `--no-store-pin` refuses a card that would need new access, because a card must never hold a PIN that custody does not.
 `--mirror-to-store` also writes the PIN and PUK to the session's secret service, or with `--store-database` to a KeePassXC database through `keepassxc-cli` with one password prompt.
+
+### Another plugin's key
+
+`--plugin <name>` enrolls the key of an age plugin the declarations name in `flake.safix.agePlugins` or `[age_plugins]`, such as `tpm`, `fido2-hmac` or `se`, instead of a card.
+The plugin's own tool makes the identity, so nothing is provisioned and no terminal of safix's own is needed.
+The identity comes from `--identity <file>`, an identity file the plugin wrote; from `--recipient <age1...>`, for a plugin whose default identity decrypts (`age -d -j <name>`); or from the plugin's declared `generate` arguments, run with your terminal on its standard input and error and its standard output read and printed nowhere.
+Its identity line is appended to the identity file `keygen` appends to, its recipient is added to the person's `recoveryRecipients` under `--anchor` or `<plugin>-<first eight characters of the recipient's data>`, and the re-wrap, commit, clan, hook and proof run as they do for a card; the hook receives the anchor where a card's run gives its serial.
+A tagged recipient is enrolled only for a plugin release that opens `p256tagv2` stanzas; see [Hardware keys](../../guides/hardware-keys.md#other-age-plugins).
+The card flags are refused beside `--plugin`.
 
 ### Options
 
@@ -275,6 +293,9 @@ Then the person's declaration, `.sops.yaml` and every governed file, in one comm
 | `safix::plugin_unavailable`, `safix::plugin_failed`, `safix::plugin_stalled`, `safix::plugin_no_identity` | `age-plugin-yubikey` failed |
 | `safix::store_unavailable`, `safix::store_mirror_failed`, `safix::clan_user_registration_failed`, `safix::enroll_hook_failed` | A later step failed; what was committed stands |
 | `safix::actor_undeclared`, `safix::scaffold_out_of_scope` | A delegation covers the person and you are not one of its managers |
+| `safix::plugin_is_the_card`, `safix::recipient_kind_undeclared` | `--plugin yubikey`, or a plugin the declarations do not name; nothing was touched |
+| `safix::plugin_no_generator`, `safix::plugin_generate_failed`, `safix::plugin_identity_unreadable` | The plugin gave no identity to enroll; nothing was appended, declared or re-wrapped |
+| `safix::plugin_anchor_unusable`, `safix::tag_recipient_plugin_unsupported` | The anchor is unusable, or the key is a tagged recipient the plugin on `PATH` cannot open; nothing was appended, declared or re-wrapped |
 
 See [Hardware keys](../../guides/hardware-keys.md).
 

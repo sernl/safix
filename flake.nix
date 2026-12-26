@@ -57,6 +57,15 @@
     # example loads its modules with import-tree, and evaluating that example
     # as written needs the library it names.
     import-tree.url = "github:vic/import-tree";
+
+    # A check dependency only, and no output references it. The Finix module
+    # is held by booting a Finix virtual machine with finix's own test driver,
+    # which this input supplies; finix's modules are evaluated against this
+    # flake's nixpkgs, as its test library takes them. Pinned to the revision
+    # sops-nix tests against, because later revisions call make-initrd-ng with
+    # an argument this flake's nixpkgs does not have.
+    finix.url = "github:finix-community/finix/5c208948fb84f3576c725ff62ecba4cccc92c6eb";
+    finix.flake = false;
   };
 
   outputs =
@@ -113,6 +122,13 @@
         ];
       };
 
+      finixModule = {
+        imports = [
+          ./modules/consume/finix.nix
+          installerPackageDefaults
+        ];
+      };
+
       homeModules = {
         safix = homeModule;
         default = homeModule;
@@ -130,6 +146,7 @@
       imports = [
         ./modules/flake/checks/access-log.nix
         ./modules/flake/checks/bitwarden.nix
+        ./modules/flake/checks/bitwarden-vaultwarden.nix
         ./modules/flake/checks/bridge.nix
         ./modules/flake/checks/bridge-sync.nix
         ./modules/flake/checks/cli.nix
@@ -151,12 +168,16 @@
         ./modules/flake/checks/generators.nix
         ./modules/flake/checks/installer-vm.nix
         ./modules/flake/checks/installer.nix
+        ./modules/flake/checks/installer-phases-vm.nix
         ./modules/flake/checks/json.nix
         ./modules/flake/checks/keepassxc.nix
+        ./modules/flake/checks/lastpass.nix
         ./modules/flake/checks/materialization.nix
+        ./modules/flake/checks/mirrors.nix
         ./modules/flake/checks/namespace.nix
         ./modules/flake/checks/onepassword.nix
         ./modules/flake/checks/pass.nix
+        ./modules/flake/checks/passbolt.nix
         ./modules/flake/checks/policy.nix
         ./modules/flake/checks/portability.nix
         ./modules/flake/checks/process-delivery.nix
@@ -168,11 +189,18 @@
         ./modules/flake/checks/reserved-words.nix
         ./modules/flake/checks/single-runtime.nix
         ./modules/flake/checks/storage.nix
+        ./modules/flake/checks/store-target-modes.nix
+        ./modules/flake/checks/store-targets.nix
         ./modules/flake/checks/subjects.nix
         ./modules/flake/checks/typed-generators.nix
         ./modules/flake/checks/typed-generator-tools.nix
         ./modules/flake/checks/vault-projection.nix
         ./modules/flake/checks/vault.nix
+        ./modules/flake/checks/migrate-plan.nix
+        ./modules/flake/checks/secret-stores.nix
+        ./modules/flake/checks/cloud-secret-stores.nix
+        ./modules/flake/checks/fly.nix
+        ./modules/flake/checks/cloudflare.nix
         ./modules/flake/devshell.nix
         ./modules/flake/fuzz.nix
         ./modules/flake/lib.nix
@@ -220,6 +248,13 @@
         darwinModules = {
           safix = darwinModule;
           default = darwinModule;
+        };
+
+        # The system scope on Finix, which installs through activation steps
+        # alone; see `modules/consume/finix.nix`.
+        finixModules = {
+          safix = finixModule;
+          default = finixModule;
         };
       };
     };

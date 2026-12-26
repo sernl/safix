@@ -55,6 +55,7 @@ pub mod card;
 pub mod custody;
 pub mod identity;
 pub mod note;
+pub mod plugin;
 pub mod proof;
 pub mod pty;
 
@@ -94,6 +95,9 @@ pub struct Options {
     /// terminal is the wrapper's. `None` refuses every drive of a card tool,
     /// rather than spawning one into the operator's session.
     pub session_leader: Option<pty::SessionLeader>,
+    /// `--plugin` and what came with it: a declared plugin's key rather than
+    /// a card.
+    pub plugin: Option<plugin::Request>,
 }
 
 impl Default for Options {
@@ -109,6 +113,7 @@ impl Default for Options {
             trust_declared_recipients: false,
             idle_limit: pty::DEFAULT_IDLE_LIMIT,
             session_leader: None,
+            plugin: None,
         }
     }
 }
@@ -176,6 +181,9 @@ pub fn run(
     user: &str,
     options: &Options,
 ) -> Result<Run> {
+    if let Some(request) = &options.plugin {
+        return plugin::run(workspace, progress, user, request, options);
+    }
     workspace.require_nix(
         "enroll",
         "it writes the enrolled key into nix declarations, and these are a declaration file",
@@ -669,7 +677,12 @@ impl Ceremony<'_> {
             file: placement.file.clone(),
             status,
         };
-        let decrypted = self.workspace.sops().decrypt_key(&path, &placement.key)?;
+        let decrypted = match self.workspace.sops().decrypt_key(&path, &placement.key) {
+            Err(error) if crate::offer::is_unopened(&error) => {
+                return Err(unreadable(crate::ciphertext::SOPS_NO_IDENTITY_OPENS));
+            }
+            read => read?,
+        };
         if decrypted.status != 0 {
             return Err(unreadable(decrypted.status));
         }
@@ -1162,6 +1175,10 @@ impl Ceremony<'_> {
         }
 
         log(self.progress, "safix: running flake.safix.enrollHook");
+        // The hook reads the terminal as its standard input, in whatever mode it
+        // finds it, so it gets the terminal as the operator left it rather than
+        // as the run holds it.
+        let lent = crate::terminal::lent();
         let status = Command::new("bash")
             .arg("-euo")
             .arg("pipefail")
@@ -1179,6 +1196,7 @@ impl Ceremony<'_> {
             .map_err(|_| Error::EnrollHookFailed { status: 127 })?
             .code()
             .unwrap_or(1);
+        drop(lent);
 
         if status != 0 {
             return Err(Error::EnrollHookFailed { status });

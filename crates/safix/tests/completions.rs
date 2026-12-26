@@ -10,7 +10,7 @@ mod grammar;
 mod harness;
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use completion::{Project, script, terminal};
 
@@ -110,7 +110,7 @@ fn witness(verb: &Grammar, form: &Form) -> Vec<String> {
 
 /// The binary, run in `directory` with nothing it could reach but the stub.
 fn probe(directory: &Path, stub: &Path, words: &[String]) -> (Option<i32>, String) {
-    let mut command = Command::new(harness::safix());
+    let mut command = harness::confined(harness::safix());
     command
         .args(words)
         .current_dir(directory)
@@ -244,7 +244,7 @@ fn verbs_complete_outside_any_repository() {
     let project = Project::new("outside").expect("the project cannot be made");
     let outside = project.directory.join("elsewhere");
     std::fs::create_dir_all(&outside).expect("the directory cannot be made");
-    let output = Command::new(harness::safix())
+    let output = harness::confined(harness::safix())
         .args(["completions", "--candidates", "--", "safix", "ro"])
         .current_dir(&outside)
         .env_clear()
@@ -279,7 +279,7 @@ fn the_card_session_word_is_offered_nowhere() {
     );
     let project = Project::new("internal").expect("the project cannot be made");
     for prefix in ["_", "__"] {
-        let output = Command::new(harness::safix())
+        let output = harness::confined(harness::safix())
             .args(["completions", "--candidates", "--", "safix", prefix])
             .current_dir(&project.directory)
             .env_clear()
@@ -293,7 +293,7 @@ fn the_card_session_word_is_offered_nowhere() {
             "completion offered something for {prefix}"
         );
     }
-    let help = Command::new(harness::safix())
+    let help = harness::confined(harness::safix())
         .arg("--help")
         .env_clear()
         .output()
@@ -316,7 +316,7 @@ fn the_card_session_word_is_offered_nowhere() {
 #[test]
 fn requested_help_is_on_standard_output_and_a_bare_run_is_not() {
     let run = |arguments: &[&str]| {
-        Command::new(harness::safix())
+        harness::confined(harness::safix())
             .args(arguments)
             .env_clear()
             .stdin(Stdio::null())
@@ -445,13 +445,47 @@ fn mapping_names_follow_the_target() {
     );
 }
 
+/// Every registered store target's mappings come out of the one attribute they
+/// share, and each target is offered its own.
+#[test]
+fn mapping_names_of_every_registered_target_follow_their_word() {
+    use safix_core::target_report::StoreTarget;
+
+    let project = Project::new("stores").expect("the project cannot be made");
+    let declared: serde_json::Map<String, serde_json::Value> = StoreTarget::ALL
+        .iter()
+        .map(|target| {
+            let word = target.word();
+            let mappings = serde_json::json!([{ "id": format!("in-{word}") }]);
+            (
+                word.to_owned(),
+                serde_json::json!({ "settings": {}, "mappings": mappings }),
+            )
+        })
+        .collect();
+    project
+        .answer("stores", &serde_json::json!(declared).to_string())
+        .expect("the answer cannot be written");
+    project.commit().expect("the commit cannot be made");
+    for target in StoreTarget::ALL {
+        let word = target.word();
+        for verb in ["sync", "audit"] {
+            assert_eq!(
+                project.complete(&[verb, word, ""]).values(),
+                [format!("in-{word}")],
+                "{verb} {word}"
+            );
+        }
+    }
+}
+
 /// Run with a terminal on standard input, as a shell runs it, the evaluation
 /// still sees none.
 #[test]
 fn the_evaluation_cannot_read_the_terminal() {
     let project = Project::new("terminal").expect("the project cannot be made");
     let (_controller, device) = terminal().expect("no pseudo-terminal");
-    let control = Command::new("sh")
+    let control = harness::confined("sh")
         .args(["-c", "[ -t 0 ]"])
         .stdin(device.try_clone().expect("the device cannot be shared"))
         .status()
@@ -536,7 +570,7 @@ fn a_cache_inside_the_repository_is_never_written() {
         !inside.exists(),
         "a cache was written inside the repository"
     );
-    let status = Command::new("git")
+    let status = harness::confined("git")
         .args(["status", "--porcelain", "--untracked-files=all"])
         .current_dir(&project.repository)
         .output()

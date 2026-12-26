@@ -210,6 +210,9 @@ fn entry_fields(finding: &Finding) -> Option<Value> {
         Finding::StorageRootUnwalkable { root, at, in_vault } => {
             json!({ "root": root, "at": at, "inVault": in_vault })
         }
+        Finding::GeneratedOrphan { file, in_vault } => {
+            json!({ "file": file, "inVault": in_vault })
+        }
         Finding::DefinitionDrift {
             user,
             name,
@@ -381,6 +384,10 @@ mod tests {
             Finding::StorageRootUnwalkable {
                 root: text("secrets/safix"),
                 at: text("secrets"),
+                in_vault: false,
+            },
+            Finding::GeneratedOrphan {
+                file: text("state/safix/definitions/carol/api-token.stamps"),
                 in_vault: false,
             },
             Finding::DefinitionDrift {

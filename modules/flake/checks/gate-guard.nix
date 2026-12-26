@@ -48,6 +48,7 @@
         "safix-example-walk-nixos-dendritic"
         "safix-generate-envelope"
         "safix-installer-coexistence"
+        "safix-installer-generate-key-kind"
         "safix-installer-identity"
         "safix-installer-ordering"
         "safix-installer-overrides"
@@ -60,6 +61,8 @@
         "safix-installer-vm"
         "safix-memory-backing"
         "safix-pass-cli"
+        "safix-pass-tree-cli"
+        "safix-secret-service-cli"
         "safix-portability-system"
         # Declared linux-only in the release module: static linkage is a
         # property of the musl builds; the darwin archive has its own check.

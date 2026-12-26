@@ -29,7 +29,7 @@ mod harness;
 use std::io::Write as _;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use harness::{Fixture, mint_identity, real_sops, recipient_of, shim};
 use serde_json::{Value, json};
@@ -417,7 +417,7 @@ impl Drop for Migration {
 
 /// One value, encrypted to one recipient by the real `age`.
 fn age_encrypt(recipient: &str, value: &[u8], destination: &Path) {
-    let mut child = Command::new("age")
+    let mut child = harness::confined("age")
         .arg("--encrypt")
         .arg("--recipient")
         .arg(recipient)
@@ -441,7 +441,7 @@ fn age_encrypt(recipient: &str, value: &[u8], destination: &Path) {
 
 /// What one age file holds, read with `age` and one identity.
 fn age_decrypt(identity: &Path, path: &Path) -> String {
-    let output = Command::new("age")
+    let output = harness::confined("age")
         .arg("--decrypt")
         .arg("-i")
         .arg(identity)
@@ -460,7 +460,7 @@ fn age_decrypt(identity: &Path, path: &Path) -> String {
 fn sops_encrypt_yaml(recipient: &str, value: &str, destination: &Path) {
     let plaintext = destination.with_extension("plain.yaml");
     std::fs::write(&plaintext, format!("{KEY}: {value}\n")).unwrap();
-    let output = Command::new(real_sops())
+    let output = harness::confined(real_sops())
         .arg("--encrypt")
         .arg("--config")
         .arg("/dev/null")
@@ -488,7 +488,7 @@ fn sops_encrypt_yaml(recipient: &str, value: &str, destination: &Path) {
 /// The digest of a file's bytes, taken with coreutils rather than with the
 /// implementation under test.
 fn sha256_of(path: &Path) -> String {
-    let output = Command::new("sha256sum")
+    let output = harness::confined("sha256sum")
         .arg(path)
         .output()
         .expect("sha256sum does not run");
@@ -517,7 +517,7 @@ fn plan_digest(plan: &Path) -> String {
     material.push(0);
     material.extend_from_slice(&std::fs::read(&canonical).unwrap());
 
-    let mut child = Command::new("sha256sum")
+    let mut child = harness::confined("sha256sum")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -1067,7 +1067,7 @@ fn abandon_takes_exactly_one_plan() {
 
 /// A hybrid post-quantum identity minted by the pinned `age-keygen -pq`.
 fn mint_hybrid_identity(path: &Path) {
-    let minted = Command::new("age-keygen")
+    let minted = harness::confined("age-keygen")
         .arg("-pq")
         .arg("-o")
         .arg(path)
@@ -1122,7 +1122,9 @@ fn a_raw_age_destination_is_written_to_hybrid_recipients_and_refused_a_mix() {
     }
 
     let mixed = Migration::new(&fixture, "hybrid-mix", &[("api-token", "CANARY-api-token")]);
-    let classic = mixed.target_recipient.clone();
+    // Classic whatever the fixture identities are, which the migration's own
+    // target recipient is not under a hybrid run.
+    let classic = fixture.new_classic_recipient();
     retarget(&mixed, &[&first_recipient, &second_recipient, &classic]);
     fixture
         .run(&["migrate", &mixed.argument()])
@@ -1152,7 +1154,7 @@ fn agenix_migration(fixture: &Fixture, label: &str, deployment: Value) -> Migrat
 /// What the real `nix-instantiate` evaluates one expression to. The dummy store
 /// is what lets a sandbox evaluate it: the expression reads no path.
 fn nix_eval(expression: &str) -> String {
-    let output = Command::new("nix-instantiate")
+    let output = harness::confined("nix-instantiate")
         .arg("--store")
         .arg("dummy://")
         .arg("--eval")
@@ -1510,7 +1512,7 @@ fn an_agenix_owner_without_a_group_names_the_agenix_default_group() {
         "the agenix entry does not name agenix 0.18.0's default group:\n{declarations}"
     );
     assert!(
-        Command::new("nix-instantiate")
+        harness::confined("nix-instantiate")
             .arg("--parse")
             .arg(&migration.declarations)
             .output()

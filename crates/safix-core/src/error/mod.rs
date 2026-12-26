@@ -22,6 +22,7 @@ pub use code::Code;
 
 use crate::declared::Declared;
 
+use prose::unknown_tag;
 use prose::{
     HOST_WITHOUT_HOOK, NO_TERMINAL, OTP_REFUSED, PCSCD_UNAVAILABLE, actor_undeclared,
     already_declared, bad_recipient, bad_user_name, bulleted, bulleted_remedy, card_pin_rejected,
@@ -99,7 +100,7 @@ pub enum Error {
     /// the nix side reaches here rather than being dropped. It has no
     /// counterpart in the shell runtime, which reads the same JSON through `jq`
     /// expressions that select the fields they know and ignore the rest.
-    #[error("{attribute} evaluated to a shape this runtime does not read: {cause}")]
+    #[error("{}", prose::nix_schema_mismatch(attribute, cause))]
     NixSchemaMismatch {
         /// The attribute as a consumer declares it.
         attribute: &'static str,
@@ -368,7 +369,7 @@ pub enum Error {
     /// The runtime sibling of a refusal evaluation cannot make. An entry
     /// declares where a value lives rather than that one is there, and the two
     /// are indistinguishable until something reads the file.
-    #[error("{}", prose::source_has_no_value(mapping, user, name, file, *generated))]
+    #[error("{}", prose::source_has_no_value(mapping, user, name, file, minted_by.as_deref()))]
     SourceHasNoValue {
         /// The mapping being exported.
         mapping: String,
@@ -378,8 +379,9 @@ pub enum Error {
         name: String,
         /// The file that would have held the value.
         file: String,
-        /// Whether a generator mints it, which decides which remedy leads.
-        generated: bool,
+        /// The person whose generator mints the entry, when one does: `user`, or
+        /// the owner who granted it to them.
+        minted_by: Option<Box<str>>,
     },
 
     /// An export's source could not be decrypted by whoever is running.
@@ -637,11 +639,39 @@ pub enum Error {
     },
 
     /// The name resolves to an entry nothing mints.
-    #[error("{}", no_generator(.user, .name))]
+    #[error("{}", no_generator(.user, .name, .minted_by.as_deref()))]
     NoGenerator {
         /// The user whose custody it is in.
         user: String,
         /// The name that was asked for.
+        name: String,
+        /// The person whose generator mints it, where they granted it to
+        /// `user` and `user` has none for it.
+        minted_by: Option<String>,
+    },
+
+    /// `generate --tag` named a tag none of the person's generators carries.
+    #[error("{}", unknown_tag(.user, .unknown, .carried))]
+    UnknownTag {
+        /// The person whose generators were searched.
+        user: String,
+        /// The tags named that none carries.
+        unknown: Vec<String>,
+        /// Every tag the person's generators do carry.
+        carried: Vec<String>,
+    },
+
+    /// A delivery named an intermediary, which is never delivered.
+    #[error(
+        "'{name}' of {user}'s is intermediary, so it is never delivered: a generator or a \
+        composed value reads it, and nothing else does.\n\nNothing was started. Read it once \
+        with `safix get {user} {name}`, or drop `intermediary` from its declaration if a \
+        process is meant to receive it."
+    )]
+    IntermediaryNotDelivered {
+        /// The person who holds it.
+        user: String,
+        /// The entry that was named.
         name: String,
     },
 
@@ -877,6 +907,10 @@ pub enum Error {
     /// The operator declined the cascade a rotation carries.
     #[error("declined; nothing was written. Pass --yes to answer this in advance.")]
     CascadeDeclined,
+
+    /// The operator declined `safix prune`'s removal.
+    #[error("declined; nothing was removed. Pass --yes to answer this in advance.")]
+    PruneDeclined,
 
     /// Neither editor variable is set, so there is no editor to open.
     ///
@@ -1433,7 +1467,7 @@ pub enum Error {
     },
 
     /// A mirror mapping whose safix side holds nothing to mirror.
-    #[error("{}", prose::sync_source_empty(mapping, user, name, file, *.generated))]
+    #[error("{}", prose::sync_source_empty(mapping, user, name, file, .minted_by.as_deref()))]
     SyncSourceEmpty {
         /// The mapping being converged.
         mapping: String,
@@ -1443,8 +1477,9 @@ pub enum Error {
         name: String,
         /// The file that does not carry the key.
         file: String,
-        /// Whether a generator would mint it, which decides the remedy.
-        generated: bool,
+        /// The person whose generator mints the entry, when one does: `user`, or
+        /// the owner who granted it to them.
+        minted_by: Option<Box<str>>,
     },
 
     /// A mirror mapping whose database side holds no entry to read.
@@ -2208,6 +2243,34 @@ pub enum Error {
         asked: String,
     },
 
+    /// The command a profile declared as the source of its ssh private key
+    /// did not yield one that converts to an age identity.
+    ///
+    /// The reason never carries what the command printed: that is a private
+    /// key, or the start of one.
+    #[error("the ssh key command {program} did not yield an identity: {reason}")]
+    InstallSshKeyCommandFailed {
+        /// The program the command runs.
+        program: String,
+        /// How it failed.
+        reason: String,
+    },
+
+    /// An entry delivered as a copy names a path on a filesystem that would
+    /// keep its value less well than the store it is copied from.
+    #[error(
+        "'{name}' is delivered as a copy to {path}, which is on {filesystem}; a copy outside the \
+        store must be on a filesystem that keeps it as the store does, so nothing was decrypted"
+    )]
+    InstallCopyDestinationUnsafe {
+        /// The entry.
+        name: String,
+        /// Its declared path.
+        path: String,
+        /// What the path's filesystem is.
+        filesystem: String,
+    },
+
     /// A declaration file is not a TOML document.
     ///
     /// The message is the parser's own description and its position, never the
@@ -2713,6 +2776,728 @@ pub enum Error {
         /// What the named root resolves to, when the root itself is reached
         /// through a symbolic link; nothing otherwise.
         resolved: Option<String>,
+    },
+
+    /// A mapping of an entry another store moved for was not written, because
+    /// another mapping of the same entry could not be read and its store may
+    /// have moved too.
+    #[error("{}", prose::sync_group_incomplete(mapping, unjudged))]
+    SyncGroupIncomplete {
+        /// The mapping that was not written.
+        mapping: String,
+        /// The mappings of the same entry that could not be read.
+        unjudged: Vec<String>,
+    },
+
+    /// A mapping was not written because safix's own write path refused the
+    /// value another mapping of the same entry pulled.
+    #[error("{}", prose::sync_group_pull_refused(mapping, pulled_by))]
+    SyncGroupPullRefused {
+        /// The mapping that was not written.
+        mapping: String,
+        /// The mapping whose pull safix refused.
+        pulled_by: String,
+    },
+
+    /// A two-way mapping's two sides differ, and the record of what they last
+    /// agreed on cannot be read, so which side moved is unknown.
+    #[error("{}", prose::sync_memory_unreadable(mapping, address, reason))]
+    SyncMemoryUnreadable {
+        /// The mapping that was not judged.
+        mapping: String,
+        /// Its address in the store.
+        address: String,
+        /// What is wrong with the record.
+        reason: &'static str,
+    },
+
+    /// The values `run` was asked to mask, with their encoded forms, are more
+    /// than the masking automaton holds.
+    #[error(
+        "the values to mask in the command's output, with their encoded forms, hold more \
+        than {limit} bytes together; nothing was started.\n\n\
+        Largest:{}\n\n\
+        Declare these redact = false, leave them out of the selection, or run without \
+        --redact.",
+        prose::bulleted(.entries)
+    )]
+    RedactionTooLarge {
+        /// The entries whose forms are largest, until what remains fits.
+        entries: Vec<String>,
+        /// The limit, in bytes.
+        limit: usize,
+    },
+
+    /// A credential command's selection delivers none of the variables its
+    /// protocol requires.
+    #[error(
+        "safix credential {protocol} answers with the entries the selection delivers as{}\n\n\
+        and the selection delivers none of them. Declare the entry under that variable, \
+        with `variable = \"…\"` if its key spells another, and select it.",
+        prose::bulleted(.variables)
+    )]
+    CredentialVariableMissing {
+        /// `aws`, `cargo` or `terraform`.
+        protocol: &'static str,
+        /// The variables it reads.
+        variables: Vec<String>,
+    },
+
+    /// A credential command's standard output is a terminal.
+    #[error(
+        "safix credential {protocol} answers its tool on standard output, and standard \
+        output is a terminal; nothing was decrypted.\n\n\
+        Configure the tool to run it, or use safix get or safix view to read a value."
+    )]
+    CredentialToTerminal {
+        /// `aws`, `cargo` or `terraform`.
+        protocol: &'static str,
+    },
+
+    /// A tool asked a credential command to store or remove a credential.
+    #[error(
+        "{protocol} asked safix to {operation} a credential, and safix stores a value only \
+        through safix set and removes none on a tool's request; nothing was written."
+    )]
+    CredentialWriteRefused {
+        /// `terraform`.
+        protocol: &'static str,
+        /// `store` or `forget`.
+        operation: &'static str,
+    },
+
+    /// An age plugin recipient whose plugin the declarations do not name.
+    #[error("{}", prose::recipient_kind_undeclared(recipient, plugin, declared))]
+    RecipientKindUndeclared {
+        /// The recipient that was given.
+        recipient: String,
+        /// The plugin its type names, `age-plugin-<plugin>`.
+        plugin: String,
+        /// Every plugin the declarations do name.
+        declared: Vec<String>,
+    },
+
+    /// An `ssh-rsa` recipient smaller than age and sops encrypt to.
+    #[error("{}", prose::rsa_recipient_too_small(recipient, *bits))]
+    RsaRecipientTooSmall {
+        /// The recipient that was given.
+        recipient: String,
+        /// Its modulus size in bits.
+        bits: usize,
+    },
+
+    /// A tagged recipient in a raw age file, under an age that writes the
+    /// stanza form linking files to their recipient.
+    #[error("{}", prose::tag_recipient_needs_age(path, found))]
+    TagRecipientNeedsAge {
+        /// The file being written.
+        path: String,
+        /// The version the age that would write it reported.
+        found: String,
+    },
+
+    /// A tagged recipient in a SOPS file, under a sops that does not parse
+    /// tagged recipients itself.
+    #[error("{}", prose::tag_recipient_needs_sops(path, found))]
+    TagRecipientNeedsSops {
+        /// The file being written.
+        path: String,
+        /// The version the sops that would write it reported.
+        found: String,
+    },
+
+    /// `safix enroll --plugin` named the card plugin, which the card ceremony
+    /// enrolls.
+    #[error("{}", prose::PLUGIN_IS_THE_CARD)]
+    PluginIsTheCard,
+
+    /// `safix enroll --plugin` has no identity to enroll: the plugin declares
+    /// no generator, and no identity file or recipient was given.
+    #[error("{}", prose::plugin_no_generator(plugin))]
+    PluginNoGenerator {
+        /// The declared plugin.
+        plugin: String,
+    },
+
+    /// A declared plugin's generator exited non-zero or could not be run.
+    #[error(
+        "age-plugin-{plugin} {arguments} exited {status}; nothing was appended, declared or \
+        re-wrapped"
+    )]
+    PluginGenerateFailed {
+        /// The declared plugin.
+        plugin: String,
+        /// Its declared generator arguments, as one line.
+        arguments: String,
+        /// Its exit status, 127 when it could not be run.
+        status: i32,
+    },
+
+    /// What a plugin's generator printed, or an identity file, holds no
+    /// recipient this plugin can decrypt.
+    #[error("{}", prose::plugin_identity_unreadable(plugin, origin))]
+    PluginIdentityUnreadable {
+        /// The declared plugin.
+        plugin: String,
+        /// Where the identity was read from: a path, or the generator.
+        origin: String,
+    },
+
+    /// `safix enroll --plugin` would declare the key under an anchor that is
+    /// not a name, or that the person's declaration already gives another
+    /// recipient.
+    #[error(
+        "the recovery anchor {anchor} {reason} in {file}; nothing was appended, declared or \
+        re-wrapped. Name another with --anchor <name>."
+    )]
+    PluginAnchorUnusable {
+        /// The anchor.
+        anchor: String,
+        /// The person's declaration.
+        file: String,
+        /// What is wrong with it.
+        reason: &'static str,
+    },
+
+    /// `safix enroll --plugin` was given a tagged recipient for a plugin
+    /// release that cannot open the `p256tagv2` stanzas a tagged write
+    /// produces.
+    #[error("{}", prose::tag_recipient_plugin_unsupported(plugin, found, needed.as_deref()))]
+    TagRecipientPluginUnsupported {
+        /// The declared plugin.
+        plugin: String,
+        /// The version it reported, empty when it reported none.
+        found: String,
+        /// The first release known to decrypt `p256tagv2`, if any is.
+        needed: Option<String>,
+    },
+
+    /// A store target's projected declaration does not carry the shape its
+    /// nix module types it as.
+    #[error("{}", prose::store_declaration_unreadable(option, mapping.as_deref(), cause))]
+    StoreDeclarationUnreadable {
+        /// The option the target is declared under.
+        option: &'static str,
+        /// The mapping whose store half did not read, or none for the target's
+        /// own settings.
+        mapping: Option<String>,
+        /// What the deserializer objected to.
+        cause: String,
+    },
+
+    /// `secret-tool` could not be run.
+    #[error("{}", prose::secret_service_unavailable(program))]
+    SecretServiceUnavailable {
+        /// The program that was reached for.
+        program: String,
+        /// The underlying failure.
+        #[source]
+        cause: io::Error,
+    },
+
+    /// `secret-tool` ran and reached no Secret Service.
+    #[error("{}", prose::secret_service_unreachable(output))]
+    SecretServiceUnreachable {
+        /// What `secret-tool` said, verbatim.
+        output: String,
+    },
+
+    /// The collection holding a mapped item is locked.
+    #[error("{}", prose::secret_service_locked(address, unlock, output))]
+    SecretServiceLocked {
+        /// The address, as `name=value` pairs.
+        address: String,
+        /// The command that asks the operator's keyring to unlock.
+        unlock: String,
+        /// What `secret-tool` said, verbatim.
+        output: String,
+    },
+
+    /// A mapping's attributes match more than one item.
+    #[error("{}", prose::secret_service_ambiguous(address, *items))]
+    SecretServiceAmbiguous {
+        /// The address, as `name=value` pairs.
+        address: String,
+        /// How many items it matched.
+        items: usize,
+    },
+
+    /// A write would add a second item beside one carrying more attributes.
+    #[error("{}", prose::secret_service_not_exact(address, extra))]
+    SecretServiceNotExact {
+        /// The address, as `name=value` pairs.
+        address: String,
+        /// The attributes the item carries that the mapping does not declare.
+        extra: Vec<String>,
+    },
+
+    /// `secret-tool` refused over one address.
+    #[error("{}", prose::secret_service_command_failed(address, arguments, output))]
+    SecretServiceCommandFailed {
+        /// The address it refused over.
+        address: String,
+        /// The argument vector it was run with, which carries no value.
+        arguments: String,
+        /// What it said, verbatim.
+        output: String,
+    },
+
+    /// A mapping that pulls met no item, or an empty one.
+    #[error("{}", prose::secret_service_item_absent(mapping, address, mode, *empty))]
+    SecretServiceItemAbsent {
+        /// The mapping's identifier.
+        mapping: String,
+        /// The address, as `name=value` pairs.
+        address: String,
+        /// The mapping's mode.
+        mode: &'static str,
+        /// Whether an item was there and held an empty value.
+        empty: bool,
+    },
+
+    /// A password manager's own command could not be run at all.
+    #[error("{}", prose::manager_unavailable(store, target, program, variable))]
+    ManagerUnavailable {
+        /// The store's name, as its vendor spells it.
+        store: &'static str,
+        /// The target word `sync` and `audit` name it by.
+        target: &'static str,
+        /// The program that was reached for.
+        program: String,
+        /// The variable that points safix at another program.
+        variable: &'static str,
+        /// The underlying failure.
+        #[source]
+        cause: io::Error,
+    },
+
+    /// A password manager's own command says nobody is signed in, so no side of
+    /// any mapping was read.
+    #[error("{}", prose::manager_signed_out(store, remedy, output))]
+    ManagerSignedOut {
+        /// The store's name, as its vendor spells it.
+        store: &'static str,
+        /// The command the operator runs to sign in, as its vendor documents it.
+        remedy: String,
+        /// The command's own words, verbatim.
+        output: String,
+    },
+
+    /// A password manager's local copy could not be brought up to date with
+    /// its service, so no side of any mapping was read.
+    #[error("{}", prose::manager_refresh_failed(store, remedy, output))]
+    ManagerRefreshFailed {
+        /// The store's name, as its vendor spells it.
+        store: &'static str,
+        /// What the operator runs to repair the session.
+        remedy: String,
+        /// The command's own words, verbatim.
+        output: String,
+    },
+
+    /// A mapping's address names more than one item, or an item other than
+    /// the one declared.
+    #[error("{}", prose::manager_item_ambiguous(store, address, why))]
+    ManagerItemAmbiguous {
+        /// The store's name, as its vendor spells it.
+        store: &'static str,
+        /// The address as the mapping declares it.
+        address: String,
+        /// What the store answered instead of one item.
+        why: String,
+    },
+
+    /// A pulling mapping's store holds nothing to pull at its address.
+    #[error("{}", prose::manager_item_absent(store, target, mapping, address, mode, *empty))]
+    ManagerItemAbsent {
+        /// The store's name, as its vendor spells it.
+        store: &'static str,
+        /// The target word, for the remedy's mode.
+        target: &'static str,
+        /// The mapping being converged.
+        mapping: String,
+        /// The address the store holds nothing at.
+        address: String,
+        /// The mapping's mode, which is what makes the store the source.
+        mode: &'static str,
+        /// Whether an item is there and holds no value, rather than no item.
+        empty: bool,
+    },
+
+    /// A write a store can only make by deleting something, or cannot make at
+    /// all through a channel that keeps the value private.
+    #[error("{}", prose::manager_change_refused(store, address, why, instead))]
+    ManagerChangeRefused {
+        /// The store's name, as its vendor spells it.
+        store: &'static str,
+        /// The address the write was for.
+        address: String,
+        /// Why the store's own command cannot make this write safely.
+        why: &'static str,
+        /// What the operator does instead.
+        instead: String,
+    },
+
+    /// A password manager's own command refused over one address.
+    #[error("{}", prose::manager_command_failed(store, address, arguments, output))]
+    ManagerCommandFailed {
+        /// The store's name, as its vendor spells it.
+        store: &'static str,
+        /// The address it refused over.
+        address: String,
+        /// The argument vector it was run with, which carries no value.
+        arguments: String,
+        /// Its own words, verbatim.
+        output: String,
+    },
+
+    /// A mapping declares a mode its store has no safe channel for.
+    #[error("{}", prose::manager_mode_refused(store, mapping, mode, why))]
+    ManagerModeRefused {
+        /// The store's name, as its vendor spells it.
+        store: &'static str,
+        /// The mapping.
+        mapping: String,
+        /// The mode it declares.
+        mode: String,
+        /// Why the store cannot carry it.
+        why: &'static str,
+    },
+
+    /// `SAFIX_IDENTITY_ORDER` is not a comma-separated list of identity kinds,
+    /// each named once.
+    ///
+    /// Raised when the run's identities are read, before any child is offered
+    /// one.
+    #[error("{}", prose::identity_order_invalid(value, reason))]
+    IdentityOrderInvalid {
+        /// The value as it was set.
+        value: String,
+        /// What is wrong with it.
+        reason: String,
+    },
+
+    /// The identity file is passphrase-encrypted and there is no terminal to
+    /// read its passphrase from.
+    #[error("{}", prose::identity_passphrase_needs_terminal(file))]
+    IdentityPassphraseNeedsTerminal {
+        /// The encrypted identity file.
+        file: String,
+    },
+
+    /// age did not decrypt the passphrase-encrypted identity file with the
+    /// passphrase typed, or what it decrypted holds no identity.
+    #[error("{}", prose::identity_passphrase_rejected(file))]
+    IdentityPassphraseRejected {
+        /// The encrypted identity file.
+        file: String,
+    },
+
+    /// No `age-plugin-batchpass` was found to decrypt a passphrase-encrypted
+    /// identity file with.
+    #[error("{}", prose::identity_passphrase_unsupported(program))]
+    IdentityPassphraseUnsupported {
+        /// The `age` beside which, or on whose `PATH`, the plugin was looked
+        /// for.
+        program: String,
+    },
+
+    /// safix was about to append an identity to an identity file that is
+    /// passphrase-encrypted, which would corrupt it.
+    #[error("{}", prose::identity_file_encrypted(file))]
+    IdentityFileEncrypted {
+        /// The encrypted identity file.
+        file: String,
+    },
+
+    /// A raw age file's audience holds both hybrid post-quantum and classic
+    /// recipients, which age cannot encrypt one file to; nothing was written.
+    #[error("{}", prose::raw_age_recipients_mixed(file))]
+    RawAgeRecipientsMixed {
+        /// The raw age file.
+        file: String,
+    },
+
+    /// A registered store target's own tool could not be run.
+    #[error("{}", prose::store_tool_unavailable(target, program, variable))]
+    StoreToolUnavailable {
+        /// The target's word.
+        target: &'static str,
+        /// The program that was reached for.
+        program: String,
+        /// The variable that names another one.
+        variable: &'static str,
+        /// The underlying failure.
+        #[source]
+        cause: io::Error,
+    },
+
+    /// A store, a file or an item is in a state the operator has to change
+    /// before safix can use it.
+    #[error("{}", prose::store_unusable(target, place, reason, remedy))]
+    StoreUnusable {
+        /// The target's word.
+        target: &'static str,
+        /// What is unusable, as the declaration names it.
+        place: String,
+        /// Why, as a clause.
+        reason: String,
+        /// What the operator does about it, as sentences.
+        remedy: String,
+    },
+
+    /// A mapping's address names more than one item.
+    #[error("{}", prose::store_address_ambiguous(target, address, matches, remedy))]
+    StoreAddressAmbiguous {
+        /// The target's word.
+        target: &'static str,
+        /// The address.
+        address: String,
+        /// What it matched, as a clause.
+        matches: String,
+        /// How to tell them apart, as sentences.
+        remedy: String,
+    },
+
+    /// A mapping that pulls met no item, or an empty one.
+    #[error("{}", prose::store_item_absent(target, mapping, address, mode, *empty))]
+    StoreItemAbsent {
+        /// The target's word.
+        target: &'static str,
+        /// The mapping's identifier.
+        mapping: String,
+        /// The address.
+        address: String,
+        /// The mapping's mode.
+        mode: &'static str,
+        /// Whether an item was there and held an empty value.
+        empty: bool,
+    },
+
+    /// A mapping declares a mode its target cannot honour.
+    #[error("{}", prose::store_mode_refused(target, mapping, mode, reason))]
+    StoreModeRefused {
+        /// The target's word.
+        target: &'static str,
+        /// The mapping's identifier.
+        mapping: String,
+        /// The mode.
+        mode: &'static str,
+        /// Why not, as a clause.
+        reason: String,
+    },
+
+    /// A write a target will not make, refused with the store as it was.
+    #[error("{}", prose::store_write_refused(target, address, reason, remedy))]
+    StoreWriteRefused {
+        /// The target's word.
+        target: &'static str,
+        /// The address.
+        address: String,
+        /// Why not, as a clause.
+        reason: String,
+        /// What the operator does about it, as sentences.
+        remedy: String,
+    },
+
+    /// A store did not give back the value just written to it.
+    #[error("{}", prose::store_write_not_held(target, address))]
+    StoreWriteNotHeld {
+        /// The target's word.
+        target: &'static str,
+        /// The address.
+        address: String,
+    },
+
+    /// A registered store target's own tool refused over one address.
+    #[error("{}", prose::store_tool_failed(target, address, command, output))]
+    StoreToolFailed {
+        /// The target's word.
+        target: &'static str,
+        /// The address it refused over.
+        address: String,
+        /// The command line, which carries no value.
+        command: String,
+        /// What it said, verbatim.
+        output: String,
+    },
+
+    /// A secret store's own client could not be run at all.
+    #[error("{}", prose::secret_store_unavailable(target, program, variable))]
+    SecretStoreUnavailable {
+        /// The store target's word.
+        target: &'static str,
+        /// The program that was reached for.
+        program: String,
+        /// The variable that names another program.
+        variable: &'static str,
+        /// The underlying failure.
+        #[source]
+        cause: io::Error,
+    },
+
+    /// A secret store's client is not authenticated, so no side was read.
+    #[error("{}", prose::secret_store_signed_out(target, remedy, output))]
+    SecretStoreSignedOut {
+        /// The store target's word.
+        target: &'static str,
+        /// The command the operator runs to authenticate.
+        remedy: String,
+        /// The client's own words, verbatim.
+        output: String,
+    },
+
+    /// A secret store's client refused over one address.
+    #[error(
+        "{}",
+        prose::secret_store_command_failed(target, address, arguments, output)
+    )]
+    SecretStoreCommandFailed {
+        /// The store target's word.
+        target: &'static str,
+        /// The address it refused over.
+        address: String,
+        /// The argument vector it was run with, which carries no value.
+        arguments: String,
+        /// Its own standard error, verbatim.
+        output: String,
+    },
+
+    /// A pulling mapping whose store side holds nothing to pull.
+    #[error("{}", prose::secret_store_entry_absent(target, mapping, address, mode, *.empty))]
+    SecretStoreEntryAbsent {
+        /// The store target's word.
+        target: &'static str,
+        /// The mapping being converged.
+        mapping: String,
+        /// The address the store holds nothing at.
+        address: String,
+        /// The mapping's mode, which makes the store the source.
+        mode: &'static str,
+        /// Whether a secret is there without a value, rather than no secret.
+        empty: bool,
+    },
+
+    /// A secret store answered in a shape safix does not read.
+    #[error("{}", prose::secret_store_answer_unreadable(target, address, reason))]
+    SecretStoreAnswerUnreadable {
+        /// The store target's word.
+        target: &'static str,
+        /// The address the answer was about.
+        address: String,
+        /// What was wrong with it, never quoting a value.
+        reason: String,
+    },
+
+    /// A value the store's text channel cannot carry.
+    #[error("{}", prose::secret_store_value_not_text(target, address))]
+    SecretStoreValueNotText {
+        /// The store target's word.
+        target: &'static str,
+        /// The address that was not written.
+        address: String,
+    },
+
+    /// The store's secret changed between this run's read and its write.
+    #[error("{}", prose::secret_store_moved(target, address))]
+    SecretStoreMoved {
+        /// The store target's word.
+        target: &'static str,
+        /// The address that was not written.
+        address: String,
+    },
+
+    /// A secret server is sealed, so no side was read.
+    #[error("{}", prose::secret_store_sealed(target, remedy, output))]
+    SecretStoreSealed {
+        /// The store target's word.
+        target: &'static str,
+        /// The command the operator runs to unseal it.
+        remedy: String,
+        /// The client's own words, verbatim.
+        output: String,
+    },
+
+    /// A value holding bytes the store's channel would change on the way.
+    #[error(
+        "{}",
+        prose::secret_store_value_altered(target, address, channel, bytes)
+    )]
+    SecretStoreValueAltered {
+        /// The store target's word.
+        target: &'static str,
+        /// The address that was not written.
+        address: String,
+        /// The channel, as the refusal names it.
+        channel: &'static str,
+        /// What the value holds that the channel changes.
+        bytes: &'static str,
+    },
+
+    /// One declared address names more than one secret in the store.
+    #[error("{}", prose::secret_store_address_ambiguous(target, address, *.matched))]
+    SecretStoreAddressAmbiguous {
+        /// The store target's word.
+        target: &'static str,
+        /// The declared address.
+        address: String,
+        /// How many secrets answer to it.
+        matched: usize,
+    },
+
+    /// A value longer than the store keeps in one secret.
+    #[error("{}", prose::secret_store_value_too_large(target, address, *.limit))]
+    SecretStoreValueTooLarge {
+        /// The store target's word.
+        target: &'static str,
+        /// The address that was not written.
+        address: String,
+        /// The most bytes the store keeps.
+        limit: usize,
+    },
+
+    /// A write whose read-back did not answer with the value that was sent.
+    #[error("{}", prose::secret_store_write_unverified(target, address))]
+    SecretStoreWriteUnverified {
+        /// The store target's word.
+        target: &'static str,
+        /// The address that was written.
+        address: String,
+    },
+
+    /// A name exists in a store that never returns a value, so it can be
+    /// neither compared nor replaced.
+    #[error("{}", prose::secret_store_name_exists(target, address, remedy, *.raced))]
+    SecretStoreNameExists {
+        /// The store target's word.
+        target: &'static str,
+        /// The address that exists.
+        address: String,
+        /// The command the operator replaces the value with.
+        remedy: String,
+        /// Whether the store refused the create, the name having been absent
+        /// when this run listed the store.
+        raced: bool,
+    },
+
+    /// A store's client is older than the first version safix can use.
+    #[error(
+        "{}",
+        prose::secret_store_client_too_old(target, program, variable, found, needed, reason)
+    )]
+    SecretStoreClientTooOld {
+        /// The store target's word.
+        target: &'static str,
+        /// The program that was run.
+        program: String,
+        /// The variable that names another program.
+        variable: &'static str,
+        /// The version it printed.
+        found: String,
+        /// The first version that serves.
+        needed: &'static str,
+        /// What that version added.
+        reason: &'static str,
     },
 }
 

@@ -37,6 +37,7 @@ pub const IDENTITY_VARIABLES: &[&str] = &[
     "SAFIX_AGE_KEY_FILE",
     "SAFIX_AGE_SSH_KEY_PATHS",
     "SAFIX_GNUPGHOME",
+    "SOPS_AGE_SSH_PRIVATE_KEY_CMD",
 ];
 
 /// The process a delivery starts, before it is started.
@@ -94,6 +95,13 @@ impl Child {
             }
         }
         child
+    }
+
+    /// Pipe the child's standard output and standard error, for
+    /// [`super::redact::wait`] to carry through masking. Standard input stays
+    /// inherited.
+    pub fn pipe_output(&mut self) {
+        self.command.stdout(Stdio::piped()).stderr(Stdio::piped());
     }
 
     /// Set one variable in the child's environment.

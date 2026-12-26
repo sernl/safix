@@ -15,7 +15,7 @@
 # Reordering two words in ../safix/reserved.nix without reordering the Rust
 # array turns this check red while every test in `cargo test -p safix-core`
 # stays green — including `bridge::tests`'s own
-# `the_reserved_words_are_the_six_the_declaration_carries`, which compares the
+# `the_reserved_words_are_the_ones_the_declaration_carries`, which compares the
 # Rust literal against a Rust literal and can say nothing about the nix half.
 # That pair is the whole of why this check exists rather than a unit test.
 # Dropping a word from the Rust array turns it red the same way, on the line

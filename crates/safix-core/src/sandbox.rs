@@ -89,6 +89,7 @@ pub const SHELL: &str = "bash";
 
 /// Which confinement this platform supplies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Backend {
     /// bubblewrap, resolved from nixpkgs the way a generator's own tools are.
     Bubblewrap,

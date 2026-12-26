@@ -1,5 +1,9 @@
 //! Source-preserving migration with independent decryption before publication.
 
+mod declared;
+pub mod generate;
+pub(crate) mod identity;
+
 use std::{
     collections::HashSet,
     ffi::OsString,
@@ -21,6 +25,7 @@ use crate::{
     ciphertext::{self, Format, Identities, Source},
     digest::sha256_hex,
     scratch,
+    workspace::Workspace,
 };
 
 static NEXT_CANDIDATE: AtomicU64 = AtomicU64::new(0);
@@ -37,12 +42,28 @@ struct Plan {
     #[serde(default)]
     templates: Vec<Template>,
     receipt: PathBuf,
-    deployment_output: PathBuf,
+    #[serde(default)]
+    deployment_output: Option<PathBuf>,
     deployment_target: DeploymentTarget,
 }
 
-#[derive(Clone, Copy, Deserialize, Serialize)]
+#[derive(Clone, Copy, Deserialize)]
 enum DeploymentTarget {
+    #[serde(rename = "agenix")]
+    Agenix,
+    #[serde(rename = "sops-nix")]
+    SopsNix,
+    #[serde(rename = "safix")]
+    Safix,
+    /// Into the placements the repository's own declarations give each name.
+    #[serde(rename = "declared")]
+    Declared,
+}
+
+/// The consumer a plan whose destinations are files writes its declaration
+/// module for.
+#[derive(Clone, Copy, Serialize)]
+enum FileTarget {
     #[serde(rename = "agenix")]
     Agenix,
     #[serde(rename = "sops-nix")]
@@ -70,9 +91,34 @@ struct SourceSpec {
     key: String,
 }
 
+/// Where an entry's value goes: a file the plan names, or the placement the
+/// declarations give the entry's name for one person.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Destination {
+    File(SourceSpec),
+    Declared(DeclaredSpec),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DeclaredSpec {
+    user: String,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Entry {
+    name: String,
+    source: SourceSpec,
+    destination: Destination,
+    recipients: Vec<String>,
+    #[serde(default)]
+    deployment: Option<Deployment>,
+}
+
+/// An entry of a plan whose destinations are files.
+struct FileEntry {
     name: String,
     source: SourceSpec,
     destination: SourceSpec,
@@ -125,7 +171,7 @@ struct Receipt<'a> {
     version: u32,
     verification: &'static str,
     source_retained: bool,
-    deployment_target: DeploymentTarget,
+    deployment_target: FileTarget,
     deployment_output: &'a Path,
     source_identities: &'a Identities,
     target_identities: &'a Identities,
@@ -395,6 +441,7 @@ fn prepare_identities(
         age_key_file,
         age_ssh_key_paths,
         gnupg_home,
+        order: crate::offer::IdentityKind::default_order(),
         inherit_environment: false,
     })
 }
@@ -438,9 +485,9 @@ fn validate_recipients(recipients: &[String], format: Format) -> Result<()> {
 
         if recipient.starts_with("age1")
             && recipient.len() > 4
-            && recipient
-                .bytes()
-                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
+            && recipient.bytes().all(|byte| {
+                byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"+._-".contains(&byte)
+            })
         {
             continue;
         }
@@ -448,6 +495,15 @@ fn validate_recipients(recipients: &[String], format: Format) -> Result<()> {
         if ciphertext::is_ssh_recipient(recipient)
             && (format == Format::Age || !recipient.contains(','))
         {
+            if let Some(crate::recipient::Kind::Ssh(crate::recipient::SshKey::Rsa { bits })) =
+                crate::recipient::classify(recipient)
+                && bits < crate::recipient::RSA_MINIMUM_BITS
+            {
+                return Err(Error::RsaRecipientTooSmall {
+                    recipient: recipient.clone(),
+                    bits,
+                });
+            }
             continue;
         }
 
@@ -488,7 +544,7 @@ fn path_string(path: &Path) -> Result<&str> {
 
 fn validate_deployment(
     deployment: &mut Deployment,
-    target: DeploymentTarget,
+    target: FileTarget,
     destination: &Source,
     base: &Path,
 ) -> Result<()> {
@@ -541,7 +597,7 @@ fn validate_deployment(
     }
 
     match target {
-        DeploymentTarget::Agenix => {
+        FileTarget::Agenix => {
             if !matches!(destination.format, Format::Age) || !destination.key.is_empty() {
                 return Err(refused(
                     "agenix deployment requires whole-document raw age destinations",
@@ -561,14 +617,14 @@ fn validate_deployment(
                 ));
             }
         }
-        DeploymentTarget::SopsNix => {
+        FileTarget::SopsNix => {
             if matches!(destination.format, Format::Age) {
                 return Err(refused(
                     "sops-nix deployment does not support raw age files",
                 ));
             }
         }
-        DeploymentTarget::Safix => {}
+        FileTarget::Safix => {}
     }
     if deployment.needed_for_users == Some(true)
         && (deployment
@@ -584,7 +640,7 @@ fn validate_deployment(
     {
         return Err(refused("early-user secrets must be root-owned"));
     }
-    if matches!(target, DeploymentTarget::Safix)
+    if matches!(target, FileTarget::Safix)
         && deployment.needed_for_users == Some(true)
         && deployment
             .mode
@@ -620,15 +676,15 @@ fn list_field(output: &mut String, name: &str, values: &[String]) -> Result<()> 
 }
 
 fn declarations(
-    target: DeploymentTarget,
+    target: FileTarget,
     entries: &[PreparedEntry],
     templates: &[Template],
 ) -> Result<Vec<u8>> {
     let mut output = String::from("{ config, ... }:\n{\n  ");
     output.push_str(match target {
-        DeploymentTarget::Agenix => "age.secrets",
-        DeploymentTarget::SopsNix => "sops.secrets",
-        DeploymentTarget::Safix => "safix.importedSecrets",
+        FileTarget::Agenix => "age.secrets",
+        FileTarget::SopsNix => "sops.secrets",
+        FileTarget::Safix => "safix.importedSecrets",
     });
     output.push_str(" = {\n");
 
@@ -637,14 +693,14 @@ fn declarations(
         output.push_str(&nix_string(&entry.name)?);
         output.push_str(" = {\n      ");
         output.push_str(match target {
-            DeploymentTarget::SopsNix | DeploymentTarget::Safix => "sopsFile",
-            DeploymentTarget::Agenix => "file",
+            FileTarget::SopsNix | FileTarget::Safix => "sopsFile",
+            FileTarget::Agenix => "file",
         });
         output.push_str(" = builtins.path { path = builtins.toPath ");
         output.push_str(&nix_string(path_string(&entry.destination.path)?)?);
         output.push_str("; name = \"safix-ciphertext\"; };\n");
 
-        if !matches!(target, DeploymentTarget::Agenix) {
+        if !matches!(target, FileTarget::Agenix) {
             string_field(&mut output, "format", entry.destination.format.as_str())?;
             string_field(&mut output, "key", &entry.destination.key)?;
         }
@@ -656,7 +712,7 @@ fn declarations(
     output.push_str("  };\n");
     if !templates.is_empty() {
         output.push_str(match target {
-            DeploymentTarget::Safix => "  safix.templates = {\n",
+            FileTarget::Safix => "  safix.templates = {\n",
             _ => "  sops.templates = {\n",
         });
         for template in templates {
@@ -681,7 +737,7 @@ fn declarations(
 fn deployment_fields(
     output: &mut String,
     deployment: &Deployment,
-    target: DeploymentTarget,
+    target: FileTarget,
 ) -> Result<()> {
     if let Some(path) = &deployment.path {
         string_field(output, "path", path_string(path)?)?;
@@ -700,7 +756,7 @@ fn deployment_fields(
         ("gid", "group", deployment.gid, &deployment.group),
     ] {
         if let Some(value) = value {
-            if matches!(target, DeploymentTarget::Agenix) {
+            if matches!(target, FileTarget::Agenix) {
                 if named.is_none() {
                     string_field(output, owner_name, &value.to_string())?;
                 }
@@ -713,7 +769,7 @@ fn deployment_fields(
             }
         }
     }
-    if matches!(target, DeploymentTarget::Agenix) {
+    if matches!(target, FileTarget::Agenix) {
         agenix_default_group(output, deployment)?;
     } else {
         for (name, values) in [
@@ -725,8 +781,12 @@ fn deployment_fields(
             }
         }
         if let Some(needed) = deployment.needed_for_users {
-            std::fmt::Write::write_fmt(output, format_args!("      neededForUsers = {needed};\n"))
-                .map_err(|_| refused("cannot render early-user deployment"))?;
+            let rendered = match (target, needed) {
+                (FileTarget::Safix, true) => "      neededFor = \"users\";\n".to_owned(),
+                (FileTarget::Safix, false) => String::new(),
+                _ => format!("      neededForUsers = {needed};\n"),
+            };
+            output.push_str(&rendered);
         }
     }
     Ok(())
@@ -789,8 +849,8 @@ fn template_literal(text: &str) -> Result<String> {
         .map_err(|_| refused("cannot encode public template"))
 }
 
-fn template_expression(content: &str, target: DeploymentTarget) -> Result<String> {
-    if matches!(target, DeploymentTarget::Safix) {
+fn template_expression(content: &str, target: FileTarget) -> Result<String> {
+    if matches!(target, FileTarget::Safix) {
         return template_literal(content);
     }
     let expressions = template_parts(content)?
@@ -1293,7 +1353,7 @@ impl Drop for Transaction {
 struct PreparedPlan {
     source_identities: Identities,
     target_identities: Identities,
-    deployment_target: DeploymentTarget,
+    deployment_target: FileTarget,
     entries: Vec<PreparedEntry>,
     templates: Vec<Template>,
     receipt_path: PathBuf,
@@ -1352,9 +1412,9 @@ fn validate_names(plan: &Plan) -> Result<()> {
 }
 
 fn prepare_entries(
-    requested_entries: Vec<Entry>,
+    requested_entries: Vec<FileEntry>,
     base: &Path,
-    target: DeploymentTarget,
+    target: FileTarget,
     output_names: &mut OutputNames,
 ) -> Result<Vec<PreparedEntry>> {
     let mut entries = Vec::with_capacity(requested_entries.len());
@@ -1373,27 +1433,37 @@ fn prepare_entries(
     Ok(entries)
 }
 
+/// A source document, resolved and protected from every output.
+fn prepare_source(
+    source: SourceSpec,
+    base: &Path,
+    output_names: &mut OutputNames,
+) -> Result<Source> {
+    validate_source_shape(&source)?;
+    let original = absolute(base, &source.path)?;
+    let path = existing_file(&original, "cannot resolve migration source file")?;
+    output_names.protect(&original, &path)?;
+    Ok(Source {
+        path,
+        format: source.format,
+        key: source.key,
+    })
+}
+
 /// One entry's shape, recipients and source, before any destination is
 /// reserved, with the destination it asks for.
 fn prepare_entry(
-    entry: Entry,
+    entry: FileEntry,
     base: &Path,
     output_names: &mut OutputNames,
 ) -> Result<(PreparedEntry, PathBuf)> {
-    validate_source_shape(&entry.source)?;
     validate_source_shape(&entry.destination)?;
     validate_recipients(&entry.recipients, entry.destination.format)?;
-    let original_source = absolute(base, &entry.source.path)?;
-    let source_path = existing_file(&original_source, "cannot resolve migration source file")?;
-    output_names.protect(&original_source, &source_path)?;
+    let source = prepare_source(entry.source, base, output_names)?;
     Ok((
         PreparedEntry {
             name: entry.name,
-            source: Source {
-                path: source_path,
-                format: entry.source.format,
-                key: entry.source.key,
-            },
+            source,
             destination: Source {
                 path: PathBuf::new(),
                 format: entry.destination.format,
@@ -1410,7 +1480,7 @@ fn prepare_entry(
 fn place_entry(
     entry: &mut PreparedEntry,
     requested: &Path,
-    target: DeploymentTarget,
+    target: FileTarget,
     base: &Path,
     output_names: &mut OutputNames,
 ) -> Result<()> {
@@ -1421,10 +1491,10 @@ fn place_entry(
 fn prepare_templates(
     templates: &mut [Template],
     entries: &[PreparedEntry],
-    target: DeploymentTarget,
+    target: FileTarget,
     base: &Path,
 ) -> Result<()> {
-    if matches!(target, DeploymentTarget::Agenix)
+    if matches!(target, FileTarget::Agenix)
         && let Some(first) = templates.first()
     {
         return Err(about(&first.name)(refused(
@@ -1442,7 +1512,7 @@ fn prepare_templates(
 fn prepare_template(
     template: &mut Template,
     entries: &[PreparedEntry],
-    target: DeploymentTarget,
+    target: FileTarget,
     base: &Path,
 ) -> Result<()> {
     if template.deployment.needed_for_users == Some(true) {
@@ -1571,7 +1641,18 @@ fn resume_state(
     Ok((journal_path, journal))
 }
 
-fn prepare_plan(plan_path: &Path, intent: Intent) -> Result<PreparedPlan> {
+/// A plan as read from disk, before anything it names is resolved.
+struct ReadPlan {
+    plan: Plan,
+    /// The plan's canonical directory, which every relative path in it is
+    /// resolved against.
+    base: PathBuf,
+    requested_plan: PathBuf,
+    canonical_plan: PathBuf,
+    plan_digest: String,
+}
+
+fn read_plan(plan_path: &Path) -> Result<ReadPlan> {
     let working_directory = io_result(
         std::env::current_dir(),
         "cannot determine the migration working directory",
@@ -1608,6 +1689,58 @@ fn prepare_plan(plan_path: &Path, intent: Intent) -> Result<PreparedPlan> {
         return Err(refused("migration plan must contain at least one entry"));
     }
     validate_names(&plan)?;
+    Ok(ReadPlan {
+        plan,
+        base,
+        requested_plan,
+        canonical_plan,
+        plan_digest,
+    })
+}
+
+/// The file-destination shape of a plan whose target writes a declaration
+/// module, refusing an entry that names a declared destination.
+fn file_entries(entries: Vec<Entry>, target: FileTarget) -> Result<Vec<FileEntry>> {
+    entries
+        .into_iter()
+        .map(|entry| {
+            let Destination::File(destination) = entry.destination else {
+                return Err(about(&entry.name)(refused(
+                    "a destination naming a user lands in a declared entry, which needs deploymentTarget \"declared\"",
+                )));
+            };
+            let Some(deployment) = entry.deployment else {
+                return Err(about(&entry.name)(refused(format!(
+                    "an entry of a {} plan needs deployment metadata",
+                    match target {
+                        FileTarget::Agenix => "agenix",
+                        FileTarget::SopsNix => "sops-nix",
+                        FileTarget::Safix => "safix",
+                    }
+                ))));
+            };
+            Ok(FileEntry {
+                name: entry.name,
+                source: entry.source,
+                destination,
+                recipients: entry.recipients,
+                deployment,
+            })
+        })
+        .collect()
+}
+
+fn prepare_plan(read: ReadPlan, target: FileTarget, intent: Intent) -> Result<PreparedPlan> {
+    let ReadPlan {
+        plan,
+        base,
+        requested_plan,
+        canonical_plan,
+        plan_digest,
+    } = read;
+    let requested_output = plan.deployment_output.ok_or_else(|| {
+        refused("a plan whose destinations are files needs deploymentOutput, where its declaration module is written")
+    })?;
     let (journal_path, journal) =
         resume_state(&base, &plan.receipt, &canonical_plan, &plan_digest, intent)?;
     // The journal itself and the outputs it records are the only paths a
@@ -1623,13 +1756,13 @@ fn prepare_plan(plan_path: &Path, intent: Intent) -> Result<PreparedPlan> {
     let source_identities = prepare_identities(plan.source_identities, &base, &mut output_names)?;
     let target_identities = prepare_identities(plan.target_identities, &base, &mut output_names)?;
     let entries = prepare_entries(
-        plan.entries,
+        file_entries(plan.entries, target)?,
         &base,
-        plan.deployment_target,
+        target,
         &mut output_names,
     )?;
     let receipt_path = output_names.reserve(&base, &plan.receipt)?;
-    let deployment_output = output_names.reserve(&base, &plan.deployment_output)?;
+    let deployment_output = output_names.reserve(&base, &requested_output)?;
     output_names.reserve(&base, &journal_path)?;
     for identities in [&source_identities, &target_identities] {
         if let Some(home) = &identities.gnupg_home
@@ -1644,7 +1777,7 @@ fn prepare_plan(plan_path: &Path, intent: Intent) -> Result<PreparedPlan> {
         }
     }
     let mut templates = plan.templates;
-    prepare_templates(&mut templates, &entries, plan.deployment_target, &base)?;
+    prepare_templates(&mut templates, &entries, target, &base)?;
     validate_output_paths(
         entries
             .iter()
@@ -1660,7 +1793,7 @@ fn prepare_plan(plan_path: &Path, intent: Intent) -> Result<PreparedPlan> {
         target_identities,
         entries,
         templates,
-        deployment_target: plan.deployment_target,
+        deployment_target: target,
         receipt_path,
         deployment_output,
         plan_path: canonical_plan,
@@ -1683,7 +1816,7 @@ fn verify_entry(
     };
     let source_value = ciphertext::read(&entry.source, &plan.source_identities)
         .map_err(|_| refused("migration source decryption failed; no outputs were published"))?;
-    if matches!(plan.deployment_target, DeploymentTarget::SopsNix)
+    if matches!(plan.deployment_target, FileTarget::SopsNix)
         && !candidate.key.is_empty()
         && (!source_value.is_utf8() || source_value.is_empty())
     {
@@ -1878,7 +2011,21 @@ fn open_journal(
     })
 }
 
+/// The file target a plan names, or `None` for a plan into declared entries.
+const fn file_target(target: DeploymentTarget) -> Option<FileTarget> {
+    match target {
+        DeploymentTarget::Agenix => Some(FileTarget::Agenix),
+        DeploymentTarget::SopsNix => Some(FileTarget::SopsNix),
+        DeploymentTarget::Safix => Some(FileTarget::Safix),
+        DeploymentTarget::Declared => None,
+    }
+}
+
 /// Execute a versioned migration plan and publish its verified deployment artifacts.
+///
+/// A plan into declared entries reads the declarations `workspace` returns and
+/// commits every value it writes in one commit; any other plan reads nothing
+/// but itself and never calls `workspace`.
 ///
 /// A rerun of a plan whose journal is still beside its receipt resumes that
 /// run: the outputs the journal proves are its own are re-verified and kept,
@@ -1889,9 +2036,20 @@ fn open_journal(
 ///
 /// Refuses aliases, existing outputs, unsupported deployment semantics, any
 /// verification failure, a journal written for another plan and a recorded
-/// output that no longer matches its record.
-pub fn run(plan_path: &Path, progress: &dyn Progress) -> Result<i32> {
-    let mut plan = prepare_plan(plan_path, Intent::Run)?;
+/// output that no longer matches its record; for a plan into declared entries,
+/// also every refusal of [`declared`]'s preparation and whatever `workspace`
+/// returns.
+pub fn run(
+    plan_path: &Path,
+    progress: &dyn Progress,
+    workspace: &dyn Fn() -> Result<Workspace>,
+) -> Result<i32> {
+    let read = read_plan(plan_path)?;
+    let Some(target) = file_target(read.plan.deployment_target) else {
+        return declared::run(read, progress, &workspace()?);
+    };
+    let mut plan = prepare_plan(read, target, Intent::Run)?;
+    identity::unlock(&plan.source_identities, &plan.target_identities)?;
     let module_bytes = declarations(plan.deployment_target, &plan.entries, &plan.templates)?;
     let receipt = Receipt {
         version: 1,
@@ -1990,7 +2148,13 @@ pub fn run(plan_path: &Path, progress: &dyn Progress) -> Result<i32> {
 /// was written for another plan, and when any recorded output no longer matches
 /// its record. Sources are never touched on any path.
 pub fn abandon(plan_path: &Path, progress: &dyn Progress) -> Result<i32> {
-    let plan = prepare_plan(plan_path, Intent::Abandon)?;
+    let read = read_plan(plan_path)?;
+    let Some(target) = file_target(read.plan.deployment_target) else {
+        return Err(refused(
+            "a migration into declared entries commits in one step and writes no journal, so there is nothing to abandon",
+        ));
+    };
+    let plan = prepare_plan(read, target, Intent::Abandon)?;
     let Some(journal) = &plan.journal else {
         return Err(refused(
             "the preparation admitted an abandonment with no journal",

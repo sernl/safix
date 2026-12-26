@@ -26,6 +26,8 @@ pub fn environment() -> Vec<&'static str> {
         "SAFIX_AGE_SSH_KEY_PATHS",
         "GNUPGHOME",
         "SAFIX_GNUPGHOME",
+        "SOPS_AGE_SSH_PRIVATE_KEY_FILE",
+        "SAFIX_IDENTITY_ORDER",
         "SAFIX_ENTRY",
         "SAFIX_PROFILE",
         "SAFIX_REASON",

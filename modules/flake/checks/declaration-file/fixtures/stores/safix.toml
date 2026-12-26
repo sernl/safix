@@ -1,0 +1,304 @@
+[project]
+name = "fixture"
+revision = "1.0"
+
+[users.alice]
+recipient = "age1fixturedeclaaa0000000000000000000000000000000000000000000000"
+
+[users.bob]
+recipient = "age1fixturedeclbbb0000000000000000000000000000000000000000000000"
+
+[profiles.default]
+api-token = { held_by = "alice" }
+mail-password = { held_by = "alice" }
+deploy-key = { held_by = "bob" }
+api-key = { held_by = "bob" }
+# No mirror below expands onto this one, though `api-*` matches it.
+api-seed = { held_by = "bob", intermediary = true }
+db-password = { held_by = "alice", type = "password", generate = true }
+mail-url = { composed = "smtp://alice:${MAIL_PASSWORD}@mail.example.org" }
+
+[profiles.staging]
+defaults = { inherit = false }
+mail-password = { held_by = "alice" }
+
+[scopes.mail]
+secrets = ["mail-password", "mail-url", "deploy-key", "db-password"]
+
+[keepassxc]
+database = "/home/alice/.keys/master.kdbx"
+group = "work"
+key_file = "/home/alice/.keys/master.keyx"
+yubikey = { slot = "2" }
+
+[keepassxc.mappings.mail]
+mode = "two-way"
+safix = { user = "alice", name = "mail-password" }
+kdbx = { path = "alice/mail", fields = { username = "alice@example.org", url = "https://mail.example.org" } }
+
+[pass]
+store = "/home/alice/.password-store"
+
+[pass.mappings.db]
+mode = "safix-to-pass"
+safix = { user = "alice", name = "db-password" }
+pass = { path = "work/db", fields = { notes = { entry = "api-token" }, tags = ["work", { entry = "mail-password" }] } }
+
+[bitwarden]
+server = "https://vault.example.org"
+
+[bitwarden.mappings.deploy]
+mode = "backup"
+safix = { user = "bob", name = "deploy-key" }
+bitwarden = { item = "deploy key" }
+
+[onepassword]
+account = "example.1password.com"
+
+[secret-service.mappings.mail]
+mode = "two-way"
+safix = { user = "alice", name = "mail-password" }
+secret-service = { attributes = { service = "mail", account = "alice" }, label = "Mail (alice)" }
+
+[lastpass.mappings.mail]
+mode = "two-way"
+safix = { user = "alice", name = "mail-password" }
+lastpass = { name = "Work/mail", fields = { url = "https://mail.example.org" } }
+
+[protonpass.mappings.mail]
+mode = "backup"
+safix = { user = "alice", name = "mail-password" }
+protonpass = { vault = "Work", title = "mail", fields = { url = "https://mail.example.org" } }
+
+[dashlane.mappings.mail]
+mode = "dashlane-to-safix"
+safix = { user = "alice", name = "mail-password" }
+dashlane = { title = "mail", fields = { url = "https://mail.example.org" } }
+
+[bws.mappings.mail]
+mode = "bws-to-safix"
+safix = { user = "alice", name = "mail-password" }
+bws = { project = "e325ea69-a3ab-4dff-836f-b02e013fe530", key = "MAIL", fields = { notes = "work" } }
+
+[passbolt.mappings.mail]
+mode = "passbolt-to-safix"
+safix = { user = "alice", name = "mail-password" }
+passbolt = { id = "E325EA69-A3AB-4DFF-836F-B02E013FE530", fields = { url = "https://mail.example.org" } }
+
+[keeper.mappings.mail]
+mode = "keeper-to-safix"
+safix = { user = "alice", name = "mail-password" }
+keeper = { uid = "-AAAAAAAAAAAAAAAAAAAA_", fields = { url = "https://mail.example.org" } }
+
+[mirrors.managers]
+users = ["bob"]
+names = ["api-key"]
+lastpass = { mode = "safix-to-lastpass", lastpass = { name = "{user}/{name}" } }
+protonpass = { mode = "protonpass-to-safix", protonpass = { vault = "{user}", title = "{name}" } }
+dashlane = { mode = "dashlane-to-safix", dashlane = { title = "{name}" } }
+bws = { mode = "bws-to-safix", bws = { project = "e325ea69-a3ab-4dff-836f-b02e013fe530", key = "{name}" } }
+
+# A pull may fill an intermediary, whose value then stays inside safix.
+[gopass.mappings.seed]
+mode = "gopass-to-safix"
+safix = { user = "bob", name = "api-seed" }
+gopass = { path = "seeds/api" }
+
+[sops-file.mappings.mail]
+mode = "two-way"
+safix = { user = "alice", name = "mail-password" }
+sops-file = { file = "/srv/billing/secrets.yaml", key = "billing/token", format = "yaml" }
+
+[age-dotenv.files.team]
+path = "deploy/team.env.age"
+all_recipients_after_write = ["age1fixturedeclaaa0000000000000000000000000000000000000000000000"]
+
+[age-dotenv.mappings.mail]
+mode = "two-way"
+safix = { user = "alice", name = "mail-password" }
+age-dotenv = { file = "team", key = "API_TOKEN" }
+
+[gopass.mappings.mail]
+mode = "two-way"
+safix = { user = "alice", name = "mail-password" }
+gopass = { path = "team/web", fields = { url = "https://mail.example.org", tags = ["work"] } }
+
+[passage.mappings.mail]
+mode = "two-way"
+safix = { user = "alice", name = "mail-password" }
+passage = { path = "team/web" }
+
+[ejson]
+keydir = "~/.ejson"
+
+[ejson.mappings.mail]
+mode = "ejson-to-safix"
+safix = { user = "alice", name = "mail-password" }
+ejson = { file = "app.ejson", key = "api/token" }
+
+[kubernetes]
+context = "fixture"
+
+[kubernetes.mappings.mail]
+mode = "two-way"
+safix = { user = "alice", name = "mail-password" }
+kubernetes = { namespace = "app", secret = "web.v1", key = "token" }
+
+[macos-keychain.mappings.mail]
+mode = "two-way"
+safix = { user = "alice", name = "mail-password" }
+macos-keychain = { service = "web", account = "alice", label = "Web" }
+
+[setec]
+server = "https://secrets.example.ts.net"
+
+[setec.mappings.mail]
+mode = "two-way"
+safix = { user = "alice", name = "mail-password" }
+setec = { name = "prod/token" }
+
+[age-dotenv.files.read-only]
+path = "deploy/other.env.age"
+
+[mirrors.files]
+users = ["bob"]
+names = ["api-key"]
+sops-file = { mode = "backup", sops-file = { file = "team/{user}.yaml", key = "{name}" } }
+age-dotenv = { mode = "age-dotenv-to-safix", age-dotenv = { file = "read-only", key = "API_KEY" } }
+gopass = { mode = "safix-to-gopass", gopass = { path = "{user}/{name}" } }
+kubernetes = { mode = "backup", kubernetes = { namespace = "{user}", secret = "{name}", key = "value" } }
+setec = { mode = "backup", setec = { name = "{user}/{name}" } }
+
+[openbao]
+address = "https://bao.example.com:8200"
+namespace = "team"
+prefix = "apps/"
+
+[openbao.mappings.mail]
+mode = "two-way"
+safix = { user = "alice", name = "mail-password" }
+openbao = { name = "apps/mail", key = "password" }
+
+[hashicorp-vault]
+mount = "kv"
+
+[hashicorp-vault.mappings.mail]
+mode = "two-way"
+safix = { user = "alice", name = "mail-password" }
+hashicorp-vault = { name = "apps/mail" }
+
+[aws-secrets-manager]
+region = "eu-west-1"
+profile = "production"
+prefix = "app/"
+
+[aws-secrets-manager.mappings.mail]
+mode = "two-way"
+safix = { user = "alice", name = "mail-password" }
+aws-secrets-manager = { name = "app/mail" }
+
+[aws-parameter-store]
+endpoint = "http://127.0.0.1:5000"
+
+[aws-parameter-store.mappings.mail]
+mode = "two-way"
+safix = { user = "alice", name = "mail-password" }
+aws-parameter-store = { name = "/app/mail" }
+
+[google-secret-manager]
+project = "example"
+location = "europe-west1"
+account = "deploy@example.com"
+
+[google-secret-manager.mappings.mail]
+mode = "two-way"
+safix = { user = "alice", name = "mail-password" }
+google-secret-manager = { name = "app-mail" }
+
+[azure-key-vault]
+vault = "example"
+subscription = "production"
+
+[azure-key-vault.mappings.mail]
+mode = "two-way"
+safix = { user = "alice", name = "mail-password" }
+azure-key-vault = { name = "App-Mail" }
+
+[scaleway-secret-manager]
+project = "p1"
+region = "fr-par"
+profile = "production"
+
+[scaleway-secret-manager.mappings.mail]
+mode = "two-way"
+safix = { user = "alice", name = "mail-password" }
+scaleway-secret-manager = { name = "mail", path = "/app" }
+
+[doppler]
+project = "backend"
+config = "prd"
+prefix = ""
+
+[doppler.mappings.mail]
+mode = "two-way"
+safix = { user = "alice", name = "mail-password" }
+doppler = { name = "MAIL_PASSWORD" }
+
+[infisical]
+address = "https://infisical.example.com"
+project = "p-1"
+environment = "prod"
+path = "/backend"
+
+[infisical.mappings.mail]
+mode = "two-way"
+safix = { user = "alice", name = "mail-password" }
+infisical = { name = "MAIL_PASSWORD" }
+
+[fly.mappings.mail]
+mode = "backup"
+safix = { user = "alice", name = "mail-password" }
+fly = { app = "web-1", name = "MAIL_PASSWORD" }
+
+[cloudflare.mappings.mail]
+mode = "backup"
+safix = { user = "alice", name = "mail-password" }
+cloudflare = { account = "985e105f4ecef8ad9ca31a8372d0c353", store = "023e105f4ecef8ad9ca31a8372d0c353", name = "MAIL_PASSWORD" }
+
+[cloudflare.mappings.scoped]
+mode = "backup"
+safix = { user = "alice", name = "mail-password" }
+cloudflare = { account = "985e105f4ecef8ad9ca31a8372d0c353", store = "023e105f4ecef8ad9ca31a8372d0c353", name = "MAIL_PASSWORD_2", scopes = ["ai_gateway", "workers"] }
+
+[mirrors.servers]
+users = ["bob"]
+names = ["api-key"]
+openbao = { mode = "safix-to-openbao", openbao = { name = "{user}/{name}" } }
+hashicorp-vault = { mode = "hashicorp-vault-to-safix", hashicorp-vault = { name = "{user}/{name}", key = "token" } }
+aws-secrets-manager = { mode = "backup", aws-secrets-manager = { name = "{user}/{name}" } }
+aws-parameter-store = { mode = "backup", aws-parameter-store = { name = "/{user}/{name}" } }
+google-secret-manager = { mode = "backup", google-secret-manager = { name = "{user}-{name}" } }
+azure-key-vault = { mode = "backup", azure-key-vault = { name = "{user}-{name}" } }
+scaleway-secret-manager = { mode = "backup", scaleway-secret-manager = { name = "{name}", path = "/{user}" } }
+doppler = { mode = "backup", doppler = { name = "{name}" } }
+infisical = { mode = "backup", infisical = { name = "{name}" } }
+fly = { mode = "backup", fly = { app = "{user}", name = "API_KEY" } }
+cloudflare = { mode = "backup", cloudflare = { account = "985e105f4ecef8ad9ca31a8372d0c353", store = "023e105f4ecef8ad9ca31a8372d0c353", name = "{name}", scopes = [] } }
+
+[mirrors.keyring]
+users = ["alice", "bob"]
+names = ["deploy-*", "mail-*"]
+scopes = ["mail"]
+secret-service = { mode = "backup", secret-service = { attributes = { application = "safix", entry = "{user}/{name}" } } }
+
+[mirrors.everyone]
+users = ["alice", "bob"]
+names = ["api-*", "deploy-*"]
+onepassword = { mode = "safix-to-1password", onepassword = { vault = "Private", item = "{user}/{name}" } }
+bitwarden = { mode = "two-way", bitwarden = { folder = "{user}", item = "{name}", fields = { username = "{user}" } } }
+
+[mirrors.scoped]
+users = ["alice"]
+scopes = ["mail"]
+names = ["mail-*", "deploy-*"]
+pass = { mode = "backup", pass = { path = "scoped/{user}/{name}" } }

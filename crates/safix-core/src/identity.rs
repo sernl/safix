@@ -110,12 +110,7 @@ fn config_path(variable: &str, base: &str, fallback: &str, suffix: &str) -> Resu
 }
 
 fn age_identity_path() -> Result<PathBuf> {
-    config_path(
-        "SAFIX_AGE_KEY_FILE",
-        "XDG_CONFIG_HOME",
-        ".config",
-        "sops/age/keys.txt",
-    )
+    absolute(&crate::keygen::identity_file())
 }
 
 /// Resolve and protect safix's `GnuPG` home.
@@ -195,6 +190,26 @@ fn custody_lock(directory: &Path) -> Result<File> {
     Ok(file)
 }
 
+/// Refuse an identity file that is passphrase-encrypted, before anything is
+/// minted to append to it.
+fn refuse_encrypted(path: &Path, bytes: &[u8]) -> Result<()> {
+    if crate::passphrase::is_encrypted(bytes) {
+        return Err(Error::IdentityFileEncrypted {
+            file: path.display().to_string(),
+        });
+    }
+    Ok(())
+}
+
+/// Refuse appending to the identity file at `path` when it is
+/// passphrase-encrypted; an absent file is a plain one to be.
+pub(crate) fn refuse_encrypted_identity_file(path: &Path) -> Result<()> {
+    match fs::read(path) {
+        Ok(bytes) => refuse_encrypted(path, &Zeroizing::new(bytes)),
+        Err(_) => Ok(()),
+    }
+}
+
 pub(crate) fn append_age_identity(path: &Path, addition: &[u8]) -> Result<()> {
     validate_age_location(path)?;
     let parent = path
@@ -206,6 +221,9 @@ pub(crate) fn append_age_identity(path: &Path, addition: &[u8]) -> Result<()> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
         Err(error) => return Err(io_error(error)),
     };
+    if let Some(previous) = &previous {
+        refuse_encrypted(path, previous)?;
+    }
     let old_length = previous.as_ref().map_or(0, |bytes| bytes.len());
     if old_length
         .checked_add(addition.len())
@@ -334,12 +352,14 @@ pub(crate) fn validate_age_location(path: &Path) -> Result<()> {
 ///
 /// # Errors
 ///
-/// Refuses unsafe custody paths and unsuccessful upstream key generation, and
-/// [`Error::KeygenKindMismatch`] when the identity minted is not the kind
-/// asked for.
+/// Refuses unsafe custody paths and unsuccessful upstream key generation,
+/// [`Error::IdentityFileEncrypted`] when the identity file is
+/// passphrase-encrypted, and [`Error::KeygenKindMismatch`] when the identity
+/// minted is not the kind asked for.
 pub fn generate_age(hybrid: bool) -> Result<String> {
     let path = age_identity_path()?;
     validate_age_location(&path)?;
+    refuse_encrypted_identity_file(&path)?;
     let program = crate::keygen::keygen_binary();
     let mut command = Command::new(&program);
     if names_kind_flag(&program) {
@@ -412,7 +432,7 @@ fn gpg(home: &Path) -> Command {
     command
 }
 
-fn execute(mut command: Command, input: Option<&[u8]>) -> Result<Zeroizing<Vec<u8>>> {
+pub(crate) fn execute(mut command: Command, input: Option<&[u8]>) -> Result<Zeroizing<Vec<u8>>> {
     command
         .stdin(if input.is_some() {
             Stdio::piped()
@@ -973,7 +993,11 @@ pub fn backup(
     let destination = encrypted_target(destination)?;
     let (mut private, public_recipients, own_grips) = match kind {
         "age" => {
-            let bytes = read_private(&age_identity_path()?)?;
+            let path = age_identity_path()?;
+            let mut bytes = read_private(&path)?;
+            if crate::passphrase::is_encrypted(&bytes) {
+                bytes = Zeroizing::new(crate::passphrase::unlocked(&path)?.to_vec());
+            }
             let recipients = age_recipients(&bytes)?;
             (bytes, recipients, BTreeSet::new())
         }

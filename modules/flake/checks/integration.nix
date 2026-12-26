@@ -79,6 +79,9 @@ let
       # tool's cryptography has to accept. The runtime's own ssh lookups stay
       # stubbed; nothing here puts a real one on the path for them.
       pkgs.openssh
+      # A fixture's own as well: `install.rs` encrypts to the age recipient of
+      # an ed25519 host key it minted.
+      pkgs.ssh-to-age
     ]
     ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [
       pkgs.bubblewrap
@@ -90,6 +93,11 @@ let
       # that need it are linux-only for that reason. A picker's controlling
       # terminal comes from the runtime's own session leader and needs none.
       pkgs.util-linux
+      # A real age plugin, driven against its own software TPM
+      # (`_AGE_TPM_SIMULATOR=1`), for `safix enroll --plugin tpm` and the
+      # plugin recipient paths of `adduser` and the writes. linux-only, as
+      # nixpkgs packages it.
+      pkgs.age-plugin-tpm
     ];
 
   backends = backendsWith pkgs.age;
@@ -140,15 +148,26 @@ let
 
   # Everything the suite's own environment adds, for the whole-suite run and for
   # every check that runs one test of it.
-  suiteEnv = stagingEnv // requireEnvelopeEnv;
+  suiteEnv =
+    stagingEnv
+    // requireEnvelopeEnv
+    // {
+      # The generated declarations `migrate_plan` compares against, which the
+      # Rust source leaves out with the rest of the nix modules.
+      SAFIX_TEST_MIGRATE_PLAN = "${./migrate-plan}";
+    };
 
   # The programs a test drives, out of the compiled suite.
   programsOf = suite: {
     SAFIX_TEST_BINARY = "${suite}/libexec/safix";
+    # The directory every registered store target's stand-in is in, by name.
+    SAFIX_TEST_STORE_STUBS = "${suite}/libexec";
+    SAFIX_TEST_SECRET_TOOL_STUB = "${suite}/libexec/safix-secret-tool-stub";
     SAFIX_TEST_NIX_STUB = "${suite}/libexec/safix-nix-stub";
     SAFIX_TEST_SHIM = "${suite}/libexec/safix-test-shim";
     SAFIX_TEST_CLAN_STUB = "${suite}/libexec/safix-clan-stub";
     SAFIX_TEST_CARD_STUB = "${suite}/libexec/safix-card-stub";
+    SAFIX_TEST_AGE_PLUGIN_STUB = "${suite}/libexec/safix-age-plugin-stub";
     SAFIX_TEST_TRANSPORT_STUB = "${suite}/libexec/safix-transport-stub";
     SAFIX_TEST_GIT_SHIM = "${suite}/libexec/safix-git-shim";
     # The one stubbed target that also has a real-binary check beside it:
@@ -168,6 +187,42 @@ let
     # authentication path needs the network, so the stand-in is the only
     # `op` any check of this repository runs.
     SAFIX_TEST_OP_STUB = "${suite}/libexec/safix-op-stub";
+    # The LastPass client's stand-in. `checks.safix-lastpass-mock` holds its
+    # answers to the real `lpass`, built against the mock server its own
+    # test suite links, which needs no network and no account.
+    SAFIX_TEST_LPASS_STUB = "${suite}/libexec/safix-lpass-stub";
+    # The Proton Pass client's stand-in, the only `pass-cli` a check runs:
+    # every command past `--help` needs a Proton account and the network.
+    SAFIX_TEST_PROTON_PASS_STUB = "${suite}/libexec/safix-protonpass-stub";
+    # The Dashlane client's stand-in, the only `dcli` a check runs.
+    SAFIX_TEST_DCLI_STUB = "${suite}/libexec/safix-dcli-stub";
+    # The Bitwarden Secrets Manager client's stand-in, the only `bws` a check
+    # runs: nixpkgs marks the package unfree.
+    SAFIX_TEST_BWS_STUB = "${suite}/libexec/safix-bws-stub";
+    # The Passbolt client's stand-in. `checks.safix-passbolt-client` runs the
+    # real `passbolt` against a server the test answers for.
+    SAFIX_TEST_PASSBOLT_STUB = "${suite}/libexec/safix-passbolt-stub";
+    # The Keeper client's stand-in, the only `keeper` a check runs: nixpkgs
+    # does not package Keeper Commander.
+    SAFIX_TEST_KEEPER_STUB = "${suite}/libexec/safix-keeper-stub";
+    # OpenBao's and HashiCorp Vault's client. `checks.safix-openbao-cli`
+    # holds it to the real `bao`; `vault` is unfree and no check runs it.
+    SAFIX_TEST_BAO_STUB = "${suite}/libexec/safix-bao-stub";
+    # The AWS CLI, held to the real one against moto by `checks.safix-aws-cli`.
+    SAFIX_TEST_AWS_STUB = "${suite}/libexec/safix-aws-stub";
+    # The Google Cloud, Azure and Scaleway CLIs. None of the three services
+    # runs offline, so these stubs are the only ones any check runs.
+    SAFIX_TEST_GCLOUD_STUB = "${suite}/libexec/safix-gcloud-stub";
+    SAFIX_TEST_AZ_STUB = "${suite}/libexec/safix-az-stub";
+    SAFIX_TEST_SCW_STUB = "${suite}/libexec/safix-scw-stub";
+    # Doppler's and Infisical's clients. Both services need the network and an
+    # account, so the stand-ins are the only ones any check runs.
+    SAFIX_TEST_DOPPLER_STUB = "${suite}/libexec/safix-doppler-stub";
+    SAFIX_TEST_INFISICAL_STUB = "${suite}/libexec/safix-infisical-stub";
+    # Fly.io's and Cloudflare's APIs behind a modelled curl.
+    # `secret_store::create_only`'s own tests hold the configuration safix
+    # writes to the real curl; no check reaches either service.
+    SAFIX_TEST_CURL_STUB = "${suite}/libexec/safix-curl-stub";
   };
 
   # One check that runs one test of the compiled suite, with something on `PATH`
@@ -241,8 +296,15 @@ let
   # pin. `cargo test` runs each test target from its package directory, and
   # the one target that reads the source tree, the dotenv corpus, is given it
   # through its own variable.
-  runSuiteWithAge =
-    age: suite: name:
+  #
+  # `identityKind` is the kind of identity the harness mints for every person,
+  # through the harness-only `SAFIX_TEST_IDENTITY_KIND`: `hybrid` reruns the
+  # same compiled suite with every fixture identity post-quantum, which is the
+  # evidence that every path works for the identity `safix keygen` mints by
+  # default.
+  runSuiteWith =
+    { age, identityKind }:
+    suite: name:
     pkgs.runCommand name
       {
         nativeBuildInputs = backendsWith age;
@@ -251,6 +313,7 @@ let
           // suiteEnv
           // {
             SAFIX_DOTENV_CORPUS = "${../../../crates/safix-core/tests/corpus/dotenv}";
+            SAFIX_TEST_IDENTITY_KIND = identityKind;
           };
       }
       ''
@@ -272,17 +335,24 @@ let
         sed 's/^skipped for want of the envelope: /  /' "$SAFIX_TEST_SKIP_LOG"
 
         if [ "''${#failed[@]}" != 0 ]; then
-          echo "against age ${age.version}, these targets failed: ''${failed[*]}" >&2
+          echo "against age ${age.version} with ${identityKind} identities, these targets failed: ''${failed[*]}" >&2
           exit 1
         fi
         touch "$out"
       '';
+  runSuiteWithAge =
+    age:
+    runSuiteWith {
+      inherit age;
+      identityKind = "classic";
+    };
 in
 {
   inherit
     age_1_4_0
     backends
     runOneWith
+    runSuiteWith
     runSuiteWithAge
     suiteEnv
     ;

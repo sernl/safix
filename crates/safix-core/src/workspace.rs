@@ -48,7 +48,9 @@ pub struct Workspace {
     pass: OnceLock<Pass>,
     bitwarden: OnceLock<Bitwarden>,
     onepassword: OnceLock<OnePassword>,
+    stores: OnceLock<crate::target_report::Stores>,
     subjects: OnceLock<Subjects>,
+    age_plugins: OnceLock<crate::recipient::Plugins>,
     rotation: OnceLock<RotationPolicies>,
     vault_creation_rules_text: OnceLock<Option<String>>,
     source: DeclarationSource,
@@ -350,7 +352,9 @@ impl Workspace {
             pass: OnceLock::new(),
             bitwarden: OnceLock::new(),
             onepassword: OnceLock::new(),
+            stores: OnceLock::new(),
             subjects: OnceLock::new(),
+            age_plugins: OnceLock::new(),
             rotation: OnceLock::new(),
             vault_creation_rules_text: OnceLock::new(),
             profile: None,
@@ -537,6 +541,16 @@ impl Workspace {
         cached(&self.onepassword, || self.eval(Attribute::OnePassword))
     }
 
+    /// Every store target added since the first four that this consumer
+    /// declares, by word, with its settings and mappings.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::NixEvalFailed`] or [`Error::NixSchemaMismatch`].
+    pub fn stores(&self) -> Result<&crate::target_report::Stores> {
+        cached(&self.stores, || self.eval(Attribute::Stores))
+    }
+
     /// The subject records: every declared machine, service and group.
     ///
     /// # Errors
@@ -588,6 +602,19 @@ impl Workspace {
     pub fn enroll_hook(&self) -> Result<String> {
         let hook: Option<String> = self.eval(Attribute::EnrollHook)?;
         Ok(hook.unwrap_or_default())
+    }
+
+    /// The age plugins these declarations may encrypt to, the card plugin
+    /// included; the card plugin alone when the flake publishes none.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::NixEvalFailed`] or [`Error::NixSchemaMismatch`].
+    pub fn age_plugins(&self) -> Result<&crate::recipient::Plugins> {
+        cached(&self.age_plugins, || {
+            let declared: Option<crate::recipient::Plugins> = self.eval(Attribute::AgePlugins)?;
+            Ok(declared.unwrap_or_default())
+        })
     }
 
     /// The recipient policy the declarations imply, as text.
@@ -1046,7 +1073,11 @@ pub(crate) fn storage_paths(
     governed: &GovernedFiles,
     placements: &Placements,
 ) -> Vec<(String, bool)> {
-    let mut directories = vec![(governed.encrypted_root.clone(), in_vault)];
+    let mut directories = vec![
+        (governed.encrypted_root.clone(), in_vault),
+        (governed.public_root.clone(), in_vault),
+        (governed.records_root.clone(), in_vault),
+    ];
     if let Some(readable) = &governed.readable_root {
         directories.push((readable.clone(), false));
     }

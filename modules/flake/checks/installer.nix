@@ -262,11 +262,18 @@
       # relying on it.
       generatedKeyFile = "/build/safix-fixture-minted-key.txt";
 
-      # A user-scope profile that asks for a key file at activation. Its
+      # A user-scope profile that asks for a key file at activation, of the
+      # kind `kind` names, or of the option's default where `kind` is null. Its
       # install script is the only place in the tree `age-keygen` is reached
       # from outside the operator-facing `keygen` verb, which needs a declaring
-      # repository a sandbox has none of.
-      keyGenerationProfile =
+      # repository a sandbox has none of. `readable` gives the module
+      # `readableScriptPkgs`, forced because home-manager otherwise hands its
+      # modules a package set it imports again.
+      keyGenerationProfileFor =
+        {
+          kind,
+          readable ? false,
+        }:
         (inputs.home-manager.lib.homeManagerConfiguration {
           inherit pkgs;
           modules = [
@@ -284,19 +291,71 @@
                 identity = {
                   generateKey = true;
                   keyFile = generatedKeyFile;
-                };
+                }
+                // lib.optionalAttrs (kind != null) { generateKeyKind = kind; };
                 installer = {
                   package = installerPackage;
                   validate = false;
                 };
               };
             }
-          ];
+          ]
+          ++ lib.optional readable { _module.args.pkgs = lib.mkForce readableScriptPkgs; };
         }).config;
 
-      userInstallScript = lib.head (
-        lib.toList keyGenerationProfile.systemd.user.services.safix.Service.ExecStart
-      );
+      installScriptOf =
+        profile: lib.head (lib.toList profile.systemd.user.services.safix.Service.ExecStart);
+
+      # Classic by declaration, so this check keeps holding the request by name
+      # against an age-keygen whose default is hybrid.
+      userInstallScript = installScriptOf (keyGenerationProfileFor {
+        kind = "classic";
+      });
+
+      # The option at its default, which mints a hybrid identity.
+      defaultInstallScript = installScriptOf (keyGenerationProfileFor {
+        kind = null;
+      });
+
+      # The package set with one change: the user install script is written
+      # at evaluation rather than built, so its text can be read here without
+      # building anything. Its store references are dropped from that copy,
+      # which is read and never run.
+      readableScriptPkgs = pkgs // {
+        writeShellScript =
+          name: text:
+          if name == "safix-install-secrets-user" then
+            builtins.toFile name (builtins.unsafeDiscardStringContext text)
+          else
+            pkgs.writeShellScript name text;
+      };
+
+      # The `-pq` flag the install script asks age-keygen for, and the kind it
+      # requires the minted recipient to be before it links the key into place.
+      mintRequestOf =
+        kind:
+        let
+          text = builtins.readFile (
+            installScriptOf (keyGenerationProfileFor {
+              inherit kind;
+              readable = true;
+            })
+          );
+          lines = lib.splitString "\n" text;
+          pick =
+            pattern:
+            lib.concatMap (
+              line:
+              let
+                found = builtins.match pattern line;
+              in
+              if found == null then [ ] else found
+            ) lines;
+        in
+        {
+          asks = pick ".*kind=[(](-pq=[a-z]+)[)].*";
+          requires = pick ".*if [[] \"[$]minted\" != ([a-z]+) []].*";
+        };
 
       resolve = import ../safix/resolve.nix { inherit lib; };
       fleetTypes = import ../safix/types.nix { inherit lib; };
@@ -340,11 +399,12 @@
           # evaluated entry, so a re-default is a failing diff even where no
           # fixture happens to exercise the field.
           defaults = lib.mapAttrs (name: _: entrySubOptions.${name}.default) {
+            delivery = null;
             format = null;
             gid = null;
             group = null;
             mode = null;
-            neededForUsers = null;
+            neededFor = null;
             owner = null;
             reloadUnits = null;
             restartUnits = null;
@@ -372,12 +432,15 @@
 
         expected = {
           fields = [
+            "delivery"
             "format"
             "gid"
             "group"
             "key"
             "mode"
             "name"
+            "neededFor"
+            # Declared only to refuse it by name; see `safix-installer-ordering`.
             "neededForUsers"
             "owner"
             "path"
@@ -388,11 +451,12 @@
           ];
 
           defaults = {
+            delivery = "link";
             format = "yaml";
             gid = 0;
             group = null;
             mode = "0400";
-            neededForUsers = false;
+            neededFor = "services";
             owner = null;
             reloadUnits = [ ];
             restartUnits = [ ];
@@ -604,7 +668,7 @@
         safix.importedSecrets.fixture-early = {
           sopsFile = pkgs.writeText "safix-fixture-early.yaml" "fixture: encrypted\n";
           key = "fixture";
-          neededForUsers = true;
+          neededFor = "users";
         };
       };
 
@@ -701,6 +765,182 @@
         mergedScripts.setupSecrets or {
           text = "";
           deps = [ ];
+        };
+
+      # The activation and initrd phases, the identity generator and the
+      # initrd identity, on a host whose boot loader embeds initrd secrets.
+      # The fixture documents are never decrypted: validation is off and no
+      # check here builds the manifests.
+      phaseDocument = pkgs.writeText "safix-fixture-phases.yaml" "fixture: encrypted\n";
+      phaseFixtureWith =
+        extra:
+        inputs.nixpkgs.lib.nixosSystem {
+          modules = [
+            config.flake.nixosModules.default
+            {
+              nixpkgs.hostPlatform = system;
+              networking.hostName = "server";
+              system.stateVersion = "24.05";
+              fileSystems."/" = {
+                device = "/dev/vda";
+                fsType = "ext4";
+              };
+              boot.loader.systemd-boot.enable = true;
+              safix = {
+                lib = config.flake.safix.lib;
+                user = "bob";
+                identity.keyFile = "/var/lib/safix/identity.txt";
+                identity.generateKey = true;
+                installer = {
+                  package = installerPackage;
+                  validate = false;
+                  afterActivation = [ "safixFixtureIdentity" ];
+                };
+                importedSecrets.fixture-activation = {
+                  sopsFile = phaseDocument;
+                  key = "fixture";
+                  neededFor = "activation";
+                };
+                importedSecrets.fixture-initrd = {
+                  sopsFile = phaseDocument;
+                  key = "fixture";
+                  neededFor = "initrd";
+                };
+                initrd = {
+                  identity.keyFile = "/etc/safix/initrd-identity";
+                  identity.embedFrom = "/var/lib/safix/initrd-identity";
+                  acceptUnencryptedIdentity = true;
+                  afterUnits = [ "safix-fixture-key.service" ];
+                };
+              };
+            }
+            extra
+          ];
+        };
+      phaseFixture = phaseFixtureWith { };
+      safixFailures = fixture: lib.filter (lib.hasPrefix "safix:") (failedMessages fixture);
+      refusedWith = needle: extra: lib.any (lib.hasInfix needle) (safixFailures (phaseFixtureWith extra));
+
+      phaseFacts =
+        let
+          scripts = phaseFixture.config.system.activationScripts;
+          stepOf =
+            name:
+            scripts.${name} or {
+              deps = [ ];
+              text = "";
+            };
+          sorted = deps: lib.sort (a: b: a < b) (lib.unique deps);
+          initrdUnit =
+            phaseFixture.config.boot.initrd.systemd.services.safix-install-initrd-secrets or {
+              after = [ ];
+              before = [ ];
+              wantedBy = [ ];
+              conflicts = [ ];
+              unitConfig = { };
+              serviceConfig = { };
+            };
+          disabled = phaseFixtureWith { safix.enable = lib.mkForce false; };
+        in
+        {
+          actual = {
+            refusesNothing = safixFailures phaseFixture;
+            generator = {
+              deps = sorted (stepOf "safixGenerateIdentity").deps;
+              outsideTheEnableGate = disabled.config.system.activationScripts ? safixGenerateIdentity;
+              noInstallerWhenDisabled = disabled.config.system.activationScripts ? safixInstallActivationSecrets;
+            };
+            activationStep = {
+              deps = sorted (stepOf "safixInstallActivationSecrets").deps;
+              runsTheActivationInstaller = lib.hasInfix "-safix-install-activation-secrets" (
+                builtins.unsafeDiscardStringContext (stepOf "safixInstallActivationSecrets").text
+              );
+            };
+            servicesStepAfterGenerator = builtins.elem "safixGenerateIdentity" (stepOf "safixInstallSecrets")
+            .deps;
+            initrdUnit = {
+              wantedBy = sorted initrdUnit.wantedBy;
+              before = sorted initrdUnit.before;
+              after = sorted initrdUnit.after;
+              conflicts = sorted initrdUnit.conflicts;
+              defaultDependencies = initrdUnit.unitConfig.DefaultDependencies or true;
+              removesOnStop = initrdUnit.serviceConfig ? ExecStop;
+              remainsAfterExit = initrdUnit.serviceConfig.RemainAfterExit or false;
+            };
+            embedsTheIdentity = phaseFixture.config.boot.initrd.secrets."/etc/safix/initrd-identity" or null;
+            refusals = {
+              unacceptedEmbedding = refusedWith "acceptUnencryptedIdentity" {
+                safix.initrd.acceptUnencryptedIdentity = lib.mkForce false;
+              };
+              identityInTheStore = refusedWith "must never be in the Nix store" {
+                safix.initrd.identity.embedFrom = lib.mkForce "/nix/store/0000000000000000000000000000000-key";
+              };
+              identityInContents = refusedWith "boot.initrd.systemd.contents" {
+                boot.initrd.systemd.contents."/etc/safix/initrd-identity".text = "fixture";
+              };
+              noInitrdIdentity = refusedWith "names no identity inside the initrd" {
+                safix.initrd.identity.keyFile = lib.mkForce null;
+                safix.initrd.identity.embedFrom = lib.mkForce null;
+              };
+              copyOutsideTheInitrdStore = refusedWith "outlive it" {
+                safix.importedSecrets.fixture-initrd = {
+                  delivery = "copy";
+                  path = lib.mkForce "/run/elsewhere/fixture-initrd";
+                };
+              };
+              nonRootActivationEntry = refusedWith "must be root-owned" {
+                safix.importedSecrets.fixture-activation.owner = "nobody";
+              };
+              initrdDocumentOutsideTheStore = refusedWith "absent from the initrd" {
+                safix.importedSecrets.fixture-initrd.sopsFile = lib.mkForce "/var/lib/safix/initrd.yaml";
+              };
+              retiredNeededForUsers = refusedWith "neededFor = \"users\"" {
+                safix.importedSecrets.fixture-activation.neededForUsers = true;
+              };
+            };
+          };
+          expected = {
+            refusesNothing = [ ];
+            generator = {
+              deps = [ "specialfs" ];
+              outsideTheEnableGate = true;
+              noInstallerWhenDisabled = false;
+            };
+            activationStep = {
+              deps = [
+                "safixFixtureIdentity"
+                "safixGenerateIdentity"
+                "specialfs"
+              ];
+              runsTheActivationInstaller = true;
+            };
+            servicesStepAfterGenerator = true;
+            initrdUnit = {
+              wantedBy = [ "sysinit.target" ];
+              before = [
+                "cryptsetup-pre.target"
+                "initrd-switch-root.target"
+                "local-fs-pre.target"
+                "sysinit.target"
+              ];
+              after = [ "safix-fixture-key.service" ];
+              conflicts = [ "initrd-switch-root.target" ];
+              defaultDependencies = false;
+              removesOnStop = true;
+              remainsAfterExit = true;
+            };
+            embedsTheIdentity = "/var/lib/safix/initrd-identity";
+            refusals = {
+              unacceptedEmbedding = true;
+              identityInTheStore = true;
+              identityInContents = true;
+              noInitrdIdentity = true;
+              copyOutsideTheInitrdStore = true;
+              nonRootActivationEntry = true;
+              initrdDocumentOutsideTheStore = true;
+              retiredNeededForUsers = true;
+            };
+          };
         };
 
       orderingFacts =
@@ -992,6 +1232,22 @@
             services.openssh.enable = lib.mkForce false;
             services.openssh.generateHostKeys = true;
             services.openssh.hostKeys = foreignHostKeys;
+          }).config.system.build.safix-manifest;
+        rsaOptIn =
+          (identityFixture {
+            services.openssh.hostKeys = foreignHostKeys;
+            safix.identity.deriveHostKeyTypes = [
+              "ed25519"
+              "rsa"
+            ];
+          }).config.system.build.safix-manifest;
+        rsaFirst =
+          (identityFixture {
+            services.openssh.hostKeys = foreignHostKeys;
+            safix.identity.deriveHostKeyTypes = [
+              "rsa"
+              "ed25519"
+            ];
           }).config.system.build.safix-manifest;
       };
 
@@ -1522,7 +1778,7 @@
                 "a mode that is not octal was accepted" "$(jq -r '.secrets[0].name' built.json)"
 
               # Both injected names are near misses of a field the schema does
-              # carry — `templates` and `neededForUsers` — because a name the
+              # carry — `templates` and `neededFor` — because a name the
               # schema has never heard of would be refused by a rule that a
               # typo of a real one could still slip past. The needle is the
               # quoted field alone: the renderer wraps a refusal across lines,
@@ -1533,9 +1789,9 @@
               refuse manifest top-field.json \
                 "an unknown top-level field was ignored rather than refused" '`template`'
 
-              jq '.secrets[0] += { neededForUser: false }' built.json > entry-field.json
+              jq '.secrets[0] += { neededFors: "users" }' built.json > entry-field.json
               refuse manifest entry-field.json \
-                "an unknown entry field was ignored rather than refused" '`neededForUser`'
+                "an unknown entry field was ignored rather than refused" '`neededFors`'
 
               # ── the document tier, over ciphertext this check made ──
               # The built manifest's documents are paths into this flake that no
@@ -1633,10 +1889,37 @@
               touch $out
             '';
 
+        # The mint command the user install script holds, read from the
+        # evaluated profile at the option's default and at "classic": the
+        # default asks age-keygen for a hybrid identity by name and installs
+        # only a hybrid one. Dropping the default back to "classic" turns the
+        # `default` half red.
+        safix-installer-generate-key-kind = mkStructuralCheck {
+          name = "safix-installer-generate-key-kind";
+          actual = {
+            default = mintRequestOf null;
+            classic = mintRequestOf "classic";
+          };
+          expected = {
+            default = {
+              asks = [ "-pq=true" ];
+              requires = [ "hybrid" ];
+            };
+            classic = {
+              asks = [ "-pq=false" ];
+              requires = [ "classic" ];
+            };
+          };
+        };
+
         safix-installer-ordering = mkStructuralCheck {
           name = "safix-installer-ordering";
-          actual = orderingFacts.actual;
-          expected = orderingFacts.expected;
+          actual = orderingFacts.actual // {
+            phases = phaseFacts.actual;
+          };
+          expected = orderingFacts.expected // {
+            phases = phaseFacts.expected;
+          };
         };
 
         safix-installer-sole = mkStructuralCheck {
@@ -1664,6 +1947,8 @@
               namedOverSafix = identityManifests.namedOverSafix;
               derivationOff = identityManifests.derivationOff;
               generatedOnly = identityManifests.generatedOnly;
+              rsaOptIn = identityManifests.rsaOptIn;
+              rsaFirst = identityManifests.rsaFirst;
               inherit neitherDerivedHostKeys;
               meta.description = "the system-scope identity derivation, excluding only safix's own store";
             }
@@ -1678,6 +1963,10 @@
 
               assertIdentity "$foreignKeys" '["/run/secrets/per-machine/server/openssh/ssh.id_ed25519"]' \
                 "a host key another store deployed was not derived, or the type filter leaked"
+              assertIdentity "$rsaOptIn" '["/run/secrets/per-machine/server/openssh/ssh.id_ed25519","/run/secrets/per-machine/server/openssh/ssh.id_rsa"]' \
+                "an RSA host key was not derived once deriveHostKeyTypes named it"
+              assertIdentity "$rsaFirst" '["/run/secrets/per-machine/server/openssh/ssh.id_rsa","/run/secrets/per-machine/server/openssh/ssh.id_ed25519"]' \
+                "deriveHostKeyTypes did not order the host key types"
               assertIdentity "$safixKeys" '[]' \
                 "a host key inside safix's own store was derived"
               assertIdentity "$namedOverForeign" '["/etc/ssh/safix-fixture-named"]' \
@@ -1721,6 +2010,7 @@
               hybridDefaultKeygenStub = hybridDefaultKeygenStub;
               hybridOnlyKeygenStub = hybridOnlyKeygenStub;
               installScript = userInstallScript;
+              defaultInstallScript = defaultInstallScript;
               keyFile = generatedKeyFile;
               meta.description = "SAFIX_AGE_KEYGEN and SAFIX_SSH_TO_AGE are read rather than declared";
             }
@@ -1864,6 +2154,24 @@
                   exit 1
                 }
               done
+
+              # ── the default kind ──
+              # A second profile leaves `generateKeyKind` at its default: its
+              # activation asks age-keygen for a hybrid identity by name and
+              # installs a hybrid one.
+              rm -f "$keyFile"
+              : > "$SAFIX_OVERRIDE_MARKERS"
+              SAFIX_AGE_KEYGEN="$keygenStub" "$defaultInstallScript" > default-kind.log 2>&1 || true
+              grep -q "keygen-was-called -pq=true -o" "$SAFIX_OVERRIDE_MARKERS" || {
+                cat default-kind.log "$SAFIX_OVERRIDE_MARKERS"
+                echo "safix-installer-overrides: the default activation did not ask age-keygen for a hybrid identity by name"
+                exit 1
+              }
+              grep -q "^AGE-SECRET-KEY-PQ-1" "$keyFile" || {
+                cat default-kind.log
+                echo "safix-installer-overrides: the default activation did not mint a hybrid post-quantum identity"
+                exit 1
+              }
 
               touch $out
             '';

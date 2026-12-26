@@ -343,13 +343,31 @@ pub(crate) fn encrypted_update_index(text: &str, key: &str) -> Result<Option<Str
         return Ok(None);
     }
 
+    index_in(&document, &key.split('/')).map(Some)
+}
+
+/// The index `sops set` takes for a key path, over the document as it stands:
+/// a number for a list item, a quoted name otherwise.
+///
+/// # Errors
+///
+/// [`Error::SopsKeyIndex`] where the path goes through a single value or names
+/// a list item that is not there.
+pub(crate) fn index_of(text: &str, key: &[String]) -> Result<String> {
+    index_in(
+        &parse_public_document(text)?,
+        &key.iter().map(String::as_str),
+    )
+}
+
+fn index_in<'k>(document: &Value, key: &(impl Iterator<Item = &'k str> + Clone)) -> Result<String> {
     let invalid = || Error::SopsKeyIndex {
-        key: key.into(),
+        key: key.clone().collect::<Vec<_>>().join("/"),
         cause: "the key crosses an incompatible document value".into(),
     };
-    let mut here = Some(&document);
+    let mut here = Some(document);
     let mut index = String::new();
-    for component in key.split('/') {
+    for component in key.clone() {
         index.push('[');
         match here {
             Some(Value::Sequence(values)) => {
@@ -368,7 +386,78 @@ pub(crate) fn encrypted_update_index(text: &str, key: &str) -> Result<Option<Str
         }
         index.push(']');
     }
-    Ok(Some(index))
+    Ok(index)
+}
+
+/// Whether the document holds an encrypted value at this key path.
+///
+/// # Errors
+///
+/// [`Error::SopsDocumentUnreadable`] when the text is not a SOPS document.
+pub(crate) fn encrypts(text: &str, key: &[String]) -> Result<bool> {
+    let document = parse_public_document(text)?;
+    let mut here = Some(&document);
+    for component in key {
+        here = match here {
+            Some(Value::Mapping(values)) => values.get(Value::String(component.clone())),
+            Some(Value::Sequence(values)) => component
+                .parse::<usize>()
+                .ok()
+                .and_then(|index| values.get(index)),
+            _ => None,
+        };
+    }
+    Ok(here
+        .and_then(Value::as_str)
+        .is_some_and(|value| value.starts_with("ENC[")))
+}
+
+/// Whether two texts of one document hold the same everywhere but at these key
+/// paths: every other value byte for byte, and in the metadata everything but
+/// what each write renews, the time, the MAC and the version of sops.
+///
+/// # Errors
+///
+/// [`Error::SopsDocumentUnreadable`] when either text is not a SOPS document.
+pub(crate) fn differs_only_at(before: &str, after: &str, keys: &[&[String]]) -> Result<bool> {
+    fn leaves(value: &Value, path: &mut Vec<String>, found: &mut BTreeMap<Vec<String>, Value>) {
+        match value {
+            Value::Mapping(fields) if !fields.is_empty() => {
+                for (name, value) in fields {
+                    path.push(
+                        name.as_str()
+                            .map_or_else(|| format!("{name:?}"), str::to_owned),
+                    );
+                    leaves(value, path, found);
+                    path.pop();
+                }
+            }
+            Value::Sequence(values) if !values.is_empty() => {
+                for (at, value) in values.iter().enumerate() {
+                    path.push(at.to_string());
+                    leaves(value, path, found);
+                    path.pop();
+                }
+            }
+            leaf => {
+                found.insert(path.clone(), leaf.clone());
+            }
+        }
+    }
+    let kept = |text: &str| -> Result<BTreeMap<Vec<String>, Value>> {
+        let mut found = BTreeMap::new();
+        leaves(&parse_public_document(text)?, &mut Vec::new(), &mut found);
+        found.retain(|path, _| {
+            let renewed = matches!(
+                path.as_slice(),
+                [sops, field] if sops == "sops"
+                    && matches!(field.as_str(), "lastmodified" | "mac" | "version")
+            );
+            !renewed && !keys.iter().any(|key| key.starts_with(path))
+        });
+        Ok(found)
+    };
+    Ok(kept(before)? == kept(after)?)
 }
 
 /// Whether the document holds a value at this `/`-nested key path.
@@ -486,6 +575,37 @@ sops:
         assert!(!is_empty_ciphertext("ENC[AES256_GCM,data:a,iv:x]"));
         assert!(!is_empty_ciphertext("ENC[aes,data:,iv:x]"));
         assert!(!is_empty_ciphertext("a plain string"));
+    }
+
+    #[test]
+    fn a_change_anywhere_but_the_named_key_and_the_renewed_metadata_is_seen() {
+        let key = ["blank".to_owned()];
+        let same = |after: &str| differs_only_at(WRAPPED, after, &[&key]).unwrap();
+        assert!(same(&WRAPPED.replace("data:,", "data:new,")));
+        assert!(same(&WRAPPED.replace("2026-08-15", "2026-08-16")));
+        assert!(!same(&WRAPPED.replace("data:abc", "data:abd")));
+        assert!(!same(&WRAPPED.replace("age1aaa", "age1ccc")));
+        assert!(!same(&format!("extra: x\n{WRAPPED}")));
+        assert!(!same(&WRAPPED.replace("alice_alone", "bob_alone")));
+    }
+
+    #[test]
+    fn a_key_is_encrypted_only_where_its_value_is_an_envelope() {
+        let text = "a:\n  b: ENC[AES256_GCM,data:x]\n  c: plain\nl:\n- ENC[AES256_GCM,data:x]\n";
+        let key = |path: &str| path.split('/').map(str::to_owned).collect::<Vec<_>>();
+        for (path, encrypted) in [
+            ("a/b", true),
+            ("a/c", false),
+            ("a", false),
+            ("a/absent", false),
+            ("l/0", true),
+            ("l/1", false),
+        ] {
+            assert_eq!(encrypts(text, &key(path)).unwrap(), encrypted, "{path}");
+        }
+        assert_eq!(index_of(text, &key("l/0")).unwrap(), "[\"l\"][0]");
+        assert_eq!(index_of(text, &key("n/o")).unwrap(), "[\"n\"][\"o\"]");
+        assert!(index_of(text, &key("a/c/d")).is_err());
     }
 
     #[test]

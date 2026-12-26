@@ -46,6 +46,18 @@ fn three_commands_from_a_dotenv_to_a_running_process() {
         .run_env(&["init", "--from", ".env", "--yes"], None, &environment)
         .expect_success("init")
         .combined();
+    // The identity minted is hybrid, so every step below runs over a hybrid
+    // recipient: sops wrapping to it on import and unwrapping on run.
+    assert!(
+        std::fs::read_to_string(identity)
+            .unwrap()
+            .contains("AGE-SECRET-KEY-PQ-1"),
+        "init did not mint a hybrid identity"
+    );
+    assert!(
+        output.contains("hybrid post-quantum identity minted"),
+        "init's plan did not name the hybrid kind:\n{output}"
+    );
 
     // An entry named apart from the variable it delivers, as a person who
     // renamed it would leave it: the import finds it by the variable the

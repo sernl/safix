@@ -19,11 +19,11 @@
 //!
 //! **What this stub cannot establish**, stated as plainly as
 //! `clan-stub.rs` states its own limit: that the argument vector means to the
-//! real client what safix thinks it means. No check in this repository drives a
-//! real `bw` — it cannot authenticate without a network and a nix build has
-//! none, which `modules/flake/checks/bitwarden.nix` records — so nothing here
-//! holds that. What holds it is review of the client's own behaviour against
-//! the contract below, and the citations are there so a reader can repeat it.
+//! real client what safix thinks it means. The check that asks the real client is
+//! `safix-bitwarden-vaultwarden`, which runs it against a Vaultwarden server on
+//! virtual machines; `modules/flake/checks/bitwarden-vaultwarden.nix` lists what
+//! it asks. For what that check does not ask, the contract below was read out of
+//! the client, and the citations are there so a reader can repeat the reading.
 //!
 //! # The contract this stands in for
 //!

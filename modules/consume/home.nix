@@ -15,7 +15,10 @@ let
   };
   cfg = config.safix;
   hasIdentity =
-    cfg.identity.keyFile != null || cfg.identity.gnupgHome != null || cfg.identity.sshKeyPaths != [ ];
+    cfg.identity.keyFile != null
+    || cfg.identity.gnupgHome != null
+    || cfg.identity.sshKeyPaths != [ ]
+    || cfg.identity.sshKeyCommand != null;
   hasSecrets = cfg.secrets != { };
   hasWork = hasSecrets || cfg.templates != { };
   manifest = common.makeManifest {
@@ -30,49 +33,25 @@ let
     sshKeyPaths = cfg.identity.sshKeyPaths;
     generateKey = cfg.identity.generateKey;
   };
-  # The identity is classic X25519, asked of age-keygen by name wherever its
-  # help names `-pq` (age 1.3.0 and later), because the unflagged default
-  # differs between versions: age 1.4 mints a hybrid one. It is minted into a
-  # private directory beside the key file, its recipient read back, and linked
-  # into place only when that recipient is classic, so an age-keygen that
-  # cannot honour the request fails the step and installs nothing. The link
-  # fails rather than replaces when a key file has appeared meanwhile.
-  keyGeneration = lib.optionalString (cfg.identity.generateKey && cfg.identity.keyFile != null) ''
-    export SAFIX_AGE_KEYGEN="''${SAFIX_AGE_KEYGEN:-${pkgs.age}/bin/age-keygen}"
-    key_file=${lib.escapeShellArg (toString cfg.identity.keyFile)}
-    if [ -L "$key_file" ]; then
-      echo 'safix: refusing to generate an identity through a symlink' >&2
-      exit 1
-    fi
-    if [ ! -e "$key_file" ]; then
-      (
-        umask 077
-        key_directory=${lib.escapeShellArg (builtins.dirOf (toString cfg.identity.keyFile))}
-        ${pkgs.coreutils}/bin/mkdir -p "$key_directory"
-        minting="$(${pkgs.coreutils}/bin/mktemp -d "$key_directory/.safix-keygen.XXXXXX")"
-        trap '${pkgs.coreutils}/bin/rm -rf "$minting"' EXIT
-        help="$("$SAFIX_AGE_KEYGEN" --help 2>&1 || true)"
-        kind=()
-        case "$help" in
-          *-pq*) kind=(-pq=false) ;;
-        esac
-        "$SAFIX_AGE_KEYGEN" "''${kind[@]}" -o "$minting/key" 2>/dev/null
-        recipient="$("$SAFIX_AGE_KEYGEN" -y "$minting/key")"
-        case "$recipient" in
-          age1pq1*)
-            echo "safix: $SAFIX_AGE_KEYGEN minted a hybrid post-quantum identity where a classic X25519 one was asked for; nothing was installed at $key_file" >&2
-            exit 1
-            ;;
-          age1*) ;;
-          *)
-            echo "safix: $SAFIX_AGE_KEYGEN minted an identity whose recipient is not a native age one; nothing was installed at $key_file" >&2
-            exit 1
-            ;;
-        esac
-        ${pkgs.coreutils}/bin/ln "$minting/key" "$key_file"
-      )
-    fi
-  '';
+  keyGeneration = common.keyGeneration { inherit cfg pkgs; };
+  # What `safix.identity.exportToSession` and `safix.identity.order` put in the
+  # login session, so the `safix` command a person runs offers the identities
+  # this profile declares rather than whatever it would find.
+  sessionIdentity =
+    lib.optionalAttrs cfg.identity.exportToSession (
+      {
+        SAFIX_AGE_SSH_KEY_PATHS = lib.concatStringsSep ":" cfg.identity.sshKeyPaths;
+      }
+      // lib.optionalAttrs (cfg.identity.keyFile != null) {
+        SAFIX_AGE_KEY_FILE = toString cfg.identity.keyFile;
+      }
+      // lib.optionalAttrs (cfg.identity.gnupgHome != null) {
+        SAFIX_GNUPGHOME = toString cfg.identity.gnupgHome;
+      }
+    )
+    // lib.optionalAttrs (cfg.identity.order != null) {
+      SAFIX_IDENTITY_ORDER = lib.concatStringsSep "," cfg.identity.order;
+    };
   installScript = pkgs.writeShellScript "safix-install-secrets-user" ''
     set -euo pipefail
     ${common.exportEnvironment (common.toolEnvironment { inherit cfg pkgs; })}
@@ -120,10 +99,45 @@ in
             (`safix provider allow <directory>`).
           '';
         };
-        identity.generateKey = lib.mkOption {
+        identity.order = lib.mkOption {
+          type = lib.types.nullOr (
+            lib.types.listOf (
+              lib.types.enum [
+                "file"
+                "plugin"
+                "ssh"
+                "pgp"
+              ]
+            )
+          );
+          default = null;
+          example = [
+            "file"
+            "ssh"
+          ];
+          description = ''
+            Which kinds of identity the `safix` command offers when it
+            decrypts, one after another in this order, exported to the login
+            session as `SAFIX_IDENTITY_ORDER`: `file` for the age identities
+            in the identity file, `plugin` for the identities a plugin answers
+            for, such as a hardware key, `ssh` for SSH private keys and `pgp`
+            for the GnuPG keyring. A kind left out is not offered. Null
+            exports nothing, and the command offers every kind in that order.
+          '';
+        };
+        identity.exportToSession = lib.mkOption {
           type = lib.types.bool;
           default = false;
-          description = "Generate the configured age keyFile at activation if absent, as a classic X25519 identity asked of age-keygen by name whichever version it is; an age-keygen that mints another kind fails the step, naming itself and the kind, and installs nothing. Its public recipient must still be enrolled separately. Existing private identities are not overwritten.";
+          description = ''
+            Export this profile's identity options to the login session, so
+            the `safix` command offers the identities declared here rather
+            than the ones it would find: `keyFile` as `SAFIX_AGE_KEY_FILE`,
+            `sshKeyPaths` as `SAFIX_AGE_SSH_KEY_PATHS`, where an empty list
+            offers no SSH key, and `gnupgHome` as `SAFIX_GNUPGHOME`.
+
+            `SOPS_AGE_KEY_FILE` and `GNUPGHOME`, where a session sets them,
+            still come first, as they do for every run.
+          '';
         };
         rotation = {
           enable = lib.mkOption {
@@ -207,6 +221,15 @@ in
       };
 
   config = lib.mkMerge [
+    {
+      home.sessionVariables = sessionIdentity;
+      assertions = [
+        {
+          assertion = cfg.identity.order != [ ];
+          message = "safix.identity.order is an empty list, which offers no identity; name at least one kind, or leave it null to offer every kind.";
+        }
+      ];
+    }
     {
       safix.secrets =
         let

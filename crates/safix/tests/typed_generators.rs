@@ -26,7 +26,7 @@
 mod harness;
 
 use std::io::Write as _;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use harness::{ALICE_FILE, Fixture};
 use serde_json::{Value, json};
@@ -51,7 +51,7 @@ fn public_path(name: &str) -> String {
 
 /// Run a tool over standard input and return its standard output.
 fn piped(program: &str, arguments: &[&str], input: &[u8]) -> String {
-    let mut child = Command::new(program)
+    let mut child = harness::confined(program)
         .args(arguments)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -167,7 +167,7 @@ fn every_in_process_type_mints_its_shape() {
     );
 
     let base64 = fixture.value(ALICE_FILE, "base64");
-    let decoded = Command::new("base64")
+    let decoded = harness::confined("base64")
         .arg("-d")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -262,7 +262,7 @@ fn the_private_key_is_clamped() {
             .run(&["generate", "alice", name])
             .expect_success("the wireguard key");
         let private = fixture.value(ALICE_FILE, name);
-        let key = Command::new("base64")
+        let key = harness::confined("base64")
             .arg("-d")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -293,7 +293,7 @@ fn the_age_recipient_is_what_age_keygen_derives() {
         "not a native identity"
     );
     let file = private_file(&fixture, "identity.txt", &identity);
-    let derived = Command::new("age-keygen")
+    let derived = harness::confined("age-keygen")
         .arg("-y")
         .arg(&file)
         .output()
@@ -338,7 +338,7 @@ fn the_age_recipient_opens_what_the_identity_was_encrypted_to() {
         let (identity, recipient) = mint_age(&mut fixture, hybrid);
         let sealed = piped("age", &["--armor", "-r", &recipient], PLAINTEXT.as_bytes());
         let file = private_file(&fixture, "identity.txt", &identity);
-        let mut child = Command::new("age")
+        let mut child = harness::confined("age")
             .arg("-d")
             .arg("-i")
             .arg(&file)
@@ -377,7 +377,7 @@ fn a_hybrid_identity_is_pq() {
     );
     assert!(recipient.starts_with("age1pq1"), "not a hybrid recipient");
     let file = private_file(&fixture, "identity.txt", &identity);
-    let derived = Command::new("age-keygen")
+    let derived = harness::confined("age-keygen")
         .arg("-y")
         .arg(&file)
         .output()
@@ -416,7 +416,7 @@ fn the_public_line_is_what_ssh_keygen_derives() {
         "{public}"
     );
     let file = private_file(&fixture, "deploy-key", &private);
-    let derived = Command::new("ssh-keygen")
+    let derived = harness::confined("ssh-keygen")
         .arg("-y")
         .arg("-f")
         .arg(&file)
@@ -463,7 +463,7 @@ fn the_rsa_public_half_is_what_ssh_keygen_derives() {
         "not SubjectPublicKeyInfo"
     );
     let file = private_file(&fixture, "rsa-key", &private);
-    let line = Command::new("ssh-keygen")
+    let line = harness::confined("ssh-keygen")
         .arg("-y")
         .arg("-f")
         .arg(&file)
@@ -475,7 +475,7 @@ fn the_rsa_public_half_is_what_ssh_keygen_derives() {
         "rsa-key.pub",
         &String::from_utf8(line.stdout).unwrap(),
     );
-    let pkcs8 = Command::new("ssh-keygen")
+    let pkcs8 = harness::confined("ssh-keygen")
         .args(["-e", "-m", "PKCS8", "-f"])
         .arg(&line_file)
         .output()
@@ -574,7 +574,7 @@ else:
     rsa.RSAPublicNumbers(n(public, "e"), n(public, "n")).public_key().verify(signature, message, padding.PKCS1v15(), hashes.SHA256())
 "#;
     let usable = installed("python3")
-        && Command::new("python3")
+        && harness::confined("python3")
             .args(["-c", "import cryptography"])
             .status()
             .is_ok_and(|status| status.success());
@@ -609,7 +609,7 @@ else:
         .run(&["generate", "alice"])
         .expect_success("the jwks");
     for name in ["jwk-ed25519", "jwk-p256", "jwk-rsa"] {
-        let verified = Command::new("python3")
+        let verified = harness::confined("python3")
             .args(["-c", VERIFY])
             .arg(fixture.value(ALICE_FILE, name))
             .arg(fixture.public_value(&public_path(&format!("{name}-pub"))))
@@ -691,7 +691,7 @@ fn the_x509_identity_carries_its_declaration_and_its_halves_agree() {
         "the private key is not the certificate's"
     );
 
-    let decoded = Command::new("base64")
+    let decoded = harness::confined("base64")
         .arg("-d")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -708,7 +708,7 @@ fn the_x509_identity_carries_its_declaration_and_its_halves_agree() {
         .unwrap();
     let pkcs12 = fixture.work.join("tmp").join("tls.p12");
     std::fs::write(&pkcs12, decoded).unwrap();
-    let bundled = Command::new("openssl")
+    let bundled = harness::confined("openssl")
         .args(["pkcs12", "-passin", "pass:", "-nokeys", "-in"])
         .arg(&pkcs12)
         .output()
@@ -795,7 +795,10 @@ fn a_command_cannot_read_the_operators_home() {
     let canary = fixture.work.join("operator-canary");
     std::fs::write(&canary, CANARY).unwrap();
     let line = format!("cat '{}'", canary.display());
-    let unconfined = Command::new("bash").args(["-c", &line]).output().unwrap();
+    let unconfined = harness::confined("bash")
+        .args(["-c", &line])
+        .output()
+        .unwrap();
     assert_eq!(
         String::from_utf8(unconfined.stdout).unwrap(),
         CANARY,
@@ -977,7 +980,7 @@ fn the_openpgp_key_imports_and_has_the_requested_capabilities() {
         &["--homedir", home.to_str().unwrap(), "--batch", "--import"],
         secret.as_bytes(),
     );
-    let killed = Command::new("gpgconf")
+    let killed = harness::confined("gpgconf")
         .args(["--homedir", home.to_str().unwrap(), "--kill", "all"])
         .status()
         .unwrap();
@@ -1062,7 +1065,7 @@ fn a_declaration_file_mints_typed_values_without_nix() {
     );
     let deploy = fixture.value(ALICE_FILE, "deploy_key");
     let file = private_file(&fixture, "deploy_key", &deploy);
-    let derived = Command::new("ssh-keygen")
+    let derived = harness::confined("ssh-keygen")
         .arg("-y")
         .arg("-f")
         .arg(&file)
@@ -1207,7 +1210,7 @@ fn a_typed_run_needs_no_backend() {
     let file = fixture.work.join("tmp").join("delivered-deploy-key");
     std::fs::write(&file, &delivered).unwrap();
     std::fs::set_permissions(&file, std::os::unix::fs::PermissionsExt::from_mode(0o600)).unwrap();
-    let derived = Command::new("ssh-keygen")
+    let derived = harness::confined("ssh-keygen")
         .arg("-y")
         .arg("-f")
         .arg(&file)
@@ -1218,4 +1221,124 @@ fn a_typed_run_needs_no_backend() {
         "ssh-keygen could not read the key as get delivered it: {}",
         String::from_utf8_lossy(&derived.stderr)
     );
+}
+
+/// RFC 7919's ffdhe2048, as `openssl genpkey -genparam` writes it.
+const FFDHE2048: &str = "-----BEGIN DH PARAMETERS-----
+MIIBCAKCAQEA//////////+t+FRYortKmq/cViAnPTzx2LnFg84tNpWp4TZBFGQz
++8yTnc4kmz75fS/jY2MMddj2gbICrsRhetPfHtXV/WVhJDP1H18GbtCFY2VVPe0a
+87VXE15/V8k1mE8McODmi3fipona8+/och3xWKE2rec1MKzKT0g6eXq8CrGCsyT7
+YdEIqUuyyOP7uWrat2DX9GgdT0Kj3jlN9K5W7edjcrsZCwenyO4KbXCeAvzhzffi
+7MA0BM0oNC9hkXL+nOmFg/+OTxIy7vKBg8P+OxtMb61zO7X8vC7CIAXFjvGDfRaD
+ssbzSibBsu/6iGtCOGEoXJf//////////wIBAg==
+-----END DH PARAMETERS-----";
+
+/// A named group is the published group, byte for byte: there is nothing
+/// random in it, so the stored value has exactly one right answer.
+#[test]
+fn a_named_dh_group_is_the_published_one() {
+    if !installed("openssl") {
+        return;
+    }
+    let mut fixture = Fixture::new();
+    fixture.make_sops_file(ALICE_FILE, &["api-token"]);
+    fixture.seed_generator(
+        "dh",
+        ALICE_FILE,
+        &[],
+        &typed("dhparams", &json!({ "group": "ffdhe2048" }), &json!({})),
+    );
+    fixture
+        .run_graphical_env(
+            &["generate", "alice", "dh"],
+            &[("SAFIX_OPENSSL", "openssl")],
+        )
+        .expect_success("a named DH group");
+    assert_eq!(fixture.value(ALICE_FILE, "dh").trim_end(), FFDHE2048);
+}
+
+/// An `openssl` that answers `dhparam -outform PEM <bits>` with `answer` and
+/// records its arguments, so the fresh-prime path is exercised without a prime
+/// search that takes minutes. Faithful to the real tool in what safix reads:
+/// the argument vector `openssl dhparam` documents and a PKCS#3 PEM on
+/// standard output.
+fn dhparam_stub(fixture: &Fixture, answer: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+    let bash = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|directory| directory.join("bash"))
+        .find(|candidate| candidate.is_file())
+        .expect("bash is on PATH");
+    let log = fixture.work.join("tmp/openssl-argv");
+    let stub = fixture.work.join("tmp/openssl");
+    std::fs::write(
+        &stub,
+        format!(
+            "#!{}\nprintf '%s\\n' \"$*\" >> '{}'\ncat <<'PEM'\n{answer}\nPEM\n",
+            bash.display(),
+            log.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&stub, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    (stub, log)
+}
+
+#[test]
+fn a_generated_dh_group_asks_openssl_for_a_fresh_prime_of_the_declared_size() {
+    let mut fixture = Fixture::new();
+    fixture.make_sops_file(ALICE_FILE, &["api-token"]);
+    fixture.seed_generator(
+        "dh",
+        ALICE_FILE,
+        &[],
+        &typed(
+            "dhparams",
+            &json!({ "group": "generated", "bits": 2048 }),
+            &json!({}),
+        ),
+    );
+    let (stub, log) = dhparam_stub(&fixture, FFDHE2048);
+    fixture
+        .run_graphical_env(
+            &["generate", "alice", "dh"],
+            &[("SAFIX_OPENSSL", stub.to_str().unwrap())],
+        )
+        .expect_success("a generated DH group");
+    assert_eq!(
+        std::fs::read_to_string(&log).unwrap(),
+        "dhparam -outform PEM 2048\n"
+    );
+    assert_eq!(fixture.value(ALICE_FILE, "dh").trim_end(), FFDHE2048);
+}
+
+/// Parameters of another size than declared are refused and nothing is
+/// committed: a tool that ignored the size would otherwise be stored.
+#[test]
+fn dh_parameters_of_the_wrong_size_are_refused() {
+    let mut fixture = Fixture::new();
+    fixture.make_sops_file(ALICE_FILE, &["api-token"]);
+    fixture.seed_generator(
+        "dh",
+        ALICE_FILE,
+        &[],
+        &typed(
+            "dhparams",
+            &json!({ "group": "generated", "bits": 3072 }),
+            &json!({}),
+        ),
+    );
+    let (stub, _) = dhparam_stub(&fixture, FFDHE2048);
+    let head = fixture.head();
+    let refused = fixture
+        .run_graphical_env(
+            &["generate", "alice", "dh"],
+            &[("SAFIX_OPENSSL", stub.to_str().unwrap())],
+        )
+        .expect_refusal("parameters of the wrong size");
+    assert_eq!(
+        refused.refusal_code(),
+        "typed_generator_mismatch",
+        "{}",
+        refused.combined()
+    );
+    assert_eq!(fixture.head(), head, "a refused mint committed");
 }

@@ -167,15 +167,17 @@ struct Session<O> {
 
 /// The deadline a request carries, on the monotonic clock, or `None` when it
 /// has passed.
+///
+/// The monotonic clock is read first: a thread held between the two readings
+/// then ends a write that much early, and never lets one start late.
 fn deadline(unix_ms: u64) -> Option<Instant> {
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
+    let now = Instant::now();
+    let remaining = UNIX_EPOCH
+        .checked_add(Duration::from_millis(unix_ms))?
+        .duration_since(SystemTime::now())
         .ok()
-        .and_then(|now| u64::try_from(now.as_millis()).ok())?;
-    let remaining = unix_ms
-        .checked_sub(now)
-        .filter(|remaining| *remaining > 0)?;
-    Instant::now().checked_add(Duration::from_millis(remaining).min(HORIZON))
+        .filter(|remaining| !remaining.is_zero())?;
+    now.checked_add(remaining.min(HORIZON))
 }
 
 const EXPIRED: ProtocolError =
@@ -794,7 +796,8 @@ impl Loaded {
                 .or_default()
                 .push(entry);
         }
-        let identities = ciphertext::Identities::from_environment();
+        let identities =
+            ciphertext::Identities::from_environment().map_err(|error| refusal(&error))?;
         let mut values = BTreeMap::new();
         for (path, entries) in documents {
             let in_document: Vec<&str> = entries.iter().map(|entry| entry.name.as_str()).collect();
@@ -804,13 +807,12 @@ impl Loaded {
             let format = Format::from_path(path).map_err(|error| refusal(&error))?;
             let once = entries.len() > 1
                 && keyed_json(format)
-                && identities.age_ssh_key_paths.is_empty()
                 && entries.iter().all(|entry| !entry.key.is_empty());
             if once {
                 let decrypted = self
                     .workspace
                     .sops()
-                    .decrypt_document_json(path, None)
+                    .decrypt_document_json(path, &identities)
                     .map_err(|error| refusal(&error))?;
                 if decrypted.status != 0 {
                     return Err(response::sops_status(decrypted.status));
@@ -870,7 +872,7 @@ impl Loaded {
             .map_err(|error| refusal(&error))?;
         let mut declarations = serde_json::Map::new();
         for (name, deliverable) in &served {
-            if deliverable.placement.is_none() {
+            if deliverable.placement.is_none() || deliverable.intermediary() {
                 continue;
             }
             let description = contract
@@ -1222,13 +1224,23 @@ mod tests {
     /// flag at `starting`: whether it succeeded, and whether a duplicate of
     /// that end sees the flag set once it has returned.
     fn served(starting: bool, end: End) -> (bool, bool) {
-        let (reader, writer) = rustix::pipe::pipe().unwrap();
+        let (reader, writer) = std::io::pipe().unwrap();
         let duplicate = writer.try_clone().unwrap();
         let discover = request(1, "rpc.discover", &json!({}));
         let (input, reader) = match end {
             End::Disconnect => (String::new(), Some(reader)),
             End::Failure => {
                 drop(reader);
+                // A process another test is starting holds a copy of the read
+                // end until its exec, so wait for the last one to close.
+                rustix::event::poll(
+                    &mut [rustix::event::PollFd::new(
+                        &writer,
+                        rustix::event::PollFlags::empty(),
+                    )],
+                    None,
+                )
+                .unwrap();
                 (discover, None)
             }
             End::Cut => {

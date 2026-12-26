@@ -5,28 +5,153 @@
   "description": "The shape of `safix.toml`, read as the JSON form of its TOML document. It describes tables, fields, types and enumerated values only; rules that relate one field to another, such as custody, presence groups, `extends`, name collisions and `composed` references, are judged by safix itself.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["project"],
+  "required": [
+    "project"
+  ],
   "properties": {
-    "project": { "$ref": "#/$defs/project" },
+    "project": {
+      "$ref": "#/$defs/project"
+    },
     "users": {
       "type": "object",
-      "propertyNames": { "$ref": "#/$defs/name" },
-      "additionalProperties": { "$ref": "#/$defs/user" }
+      "propertyNames": {
+        "$ref": "#/$defs/name"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/user"
+      }
     },
-    "storage": { "$ref": "#/$defs/storage" },
+    "storage": {
+      "$ref": "#/$defs/storage"
+    },
+    "age_plugins": {
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/pluginName"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/agePlugin"
+      }
+    },
     "rotation": {
       "type": "object",
-      "additionalProperties": { "$ref": "#/$defs/rotationPolicy" }
+      "additionalProperties": {
+        "$ref": "#/$defs/rotationPolicy"
+      }
     },
     "profiles": {
       "type": "object",
-      "propertyNames": { "$ref": "#/$defs/name" },
-      "additionalProperties": { "$ref": "#/$defs/profile" }
+      "propertyNames": {
+        "$ref": "#/$defs/name"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/profile"
+      }
     },
     "scopes": {
       "type": "object",
-      "propertyNames": { "$ref": "#/$defs/name" },
-      "additionalProperties": { "$ref": "#/$defs/scope" }
+      "propertyNames": {
+        "$ref": "#/$defs/name"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/scope"
+      }
+    },
+    "keepassxc": {
+      "$ref": "#/$defs/keepassxc"
+    },
+    "pass": {
+      "$ref": "#/$defs/pass"
+    },
+    "bitwarden": {
+      "$ref": "#/$defs/bitwarden"
+    },
+    "onepassword": {
+      "$ref": "#/$defs/onepassword"
+    },
+    "secret-service": {
+      "$ref": "#/$defs/secret-service"
+    },
+    "lastpass": {
+      "$ref": "#/$defs/lastpass"
+    },
+    "protonpass": {
+      "$ref": "#/$defs/protonpass"
+    },
+    "dashlane": {
+      "$ref": "#/$defs/dashlane"
+    },
+    "bws": {
+      "$ref": "#/$defs/bws"
+    },
+    "passbolt": {
+      "$ref": "#/$defs/passbolt"
+    },
+    "keeper": {
+      "$ref": "#/$defs/keeper"
+    },
+    "sops-file": {
+      "$ref": "#/$defs/sops-file"
+    },
+    "age-dotenv": {
+      "$ref": "#/$defs/age-dotenv"
+    },
+    "gopass": {
+      "$ref": "#/$defs/gopass"
+    },
+    "passage": {
+      "$ref": "#/$defs/passage"
+    },
+    "ejson": {
+      "$ref": "#/$defs/ejson"
+    },
+    "kubernetes": {
+      "$ref": "#/$defs/kubernetes"
+    },
+    "macos-keychain": {
+      "$ref": "#/$defs/macos-keychain"
+    },
+    "setec": {
+      "$ref": "#/$defs/setec"
+    },
+    "openbao": {
+      "$ref": "#/$defs/openbao"
+    },
+    "hashicorp-vault": {
+      "$ref": "#/$defs/hashicorp-vault"
+    },
+    "aws-secrets-manager": {
+      "$ref": "#/$defs/aws-secrets-manager"
+    },
+    "aws-parameter-store": {
+      "$ref": "#/$defs/aws-parameter-store"
+    },
+    "google-secret-manager": {
+      "$ref": "#/$defs/google-secret-manager"
+    },
+    "azure-key-vault": {
+      "$ref": "#/$defs/azure-key-vault"
+    },
+    "scaleway-secret-manager": {
+      "$ref": "#/$defs/scaleway-secret-manager"
+    },
+    "doppler": {
+      "$ref": "#/$defs/doppler"
+    },
+    "infisical": {
+      "$ref": "#/$defs/infisical"
+    },
+    "fly": {
+      "$ref": "#/$defs/fly"
+    },
+    "cloudflare": {
+      "$ref": "#/$defs/cloudflare"
+    },
+    "mirrors": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/mirror"
+      }
     },
     "providers": false,
     "defaults": false,
@@ -37,10 +162,6 @@
     "silos": false,
     "vault": false,
     "bridge": false,
-    "keepassxc": false,
-    "pass": false,
-    "bitwarden": false,
-    "onepassword": false,
     "onboarding_hook": false,
     "enroll_hook": false,
     "extra_governed_files": false
@@ -58,19 +179,69 @@
     },
     "strings": {
       "type": "array",
-      "items": { "type": "string" }
+      "items": {
+        "type": "string"
+      }
+    },
+    "pluginName": {
+      "description": "An age plugin, by the name its recipients carry (`age1<name>1…`) and its binary (`age-plugin-<name>`). `yubikey`, the card plugin, is built in; `pq`, `tag` and `tagpq` are recipient types age implements itself.",
+      "type": "string",
+      "pattern": "^[a-z0-9+._-]+$",
+      "not": {
+        "enum": [
+          "yubikey",
+          "pq",
+          "tag",
+          "tagpq"
+        ]
+      }
+    },
+    "agePlugin": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "interactive": {
+          "description": "Whether decrypting with this plugin's keys needs a person present. Defaults to true; an interactive plugin's recipient is never anyone's primary recipient.",
+          "type": "boolean"
+        },
+        "generate": {
+          "description": "The arguments `age-plugin-<name>` prints a new identity for on standard output, run by `safix enroll --plugin <name>`.",
+          "$ref": "#/$defs/strings"
+        }
+      }
     },
     "project": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["name", "revision"],
+      "required": [
+        "name",
+        "revision"
+      ],
       "properties": {
-        "name": { "type": "string" },
-        "revision": { "const": "1.0" },
-        "extends": { "$ref": "#/$defs/strings" },
-        "resolver": { "enum": ["rust", "nix"] },
+        "name": {
+          "type": "string"
+        },
+        "revision": {
+          "const": "1.0"
+        },
+        "extends": {
+          "$ref": "#/$defs/strings"
+        },
+        "resolver": {
+          "enum": [
+            "rust",
+            "nix"
+          ]
+        },
         "require_reason": {
-          "anyOf": [{ "type": "boolean" }, { "const": "agents" }]
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "const": "agents"
+            }
+          ]
         }
       }
     },
@@ -78,18 +249,30 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "recipient": { "type": "string" },
-        "recipient_note": { "type": "string" },
+        "recipient": {
+          "type": "string"
+        },
+        "recipient_note": {
+          "type": "string"
+        },
         "recovery_recipients": {
           "type": "object",
-          "propertyNames": { "$ref": "#/$defs/name" },
+          "propertyNames": {
+            "$ref": "#/$defs/name"
+          },
           "additionalProperties": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["key"],
+            "required": [
+              "key"
+            ],
             "properties": {
-              "key": { "type": "string" },
-              "note": { "type": "string" }
+              "key": {
+                "type": "string"
+              },
+              "note": {
+                "type": "string"
+              }
             }
           }
         },
@@ -106,84 +289,138 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "encrypted": { "$ref": "#/$defs/storageRoot" },
-        "plaintext_outputs": { "$ref": "#/$defs/storageRoot" },
-        "generator_records": { "$ref": "#/$defs/storageRoot" }
+        "encrypted": {
+          "$ref": "#/$defs/storageRoot"
+        },
+        "plaintext_outputs": {
+          "$ref": "#/$defs/storageRoot"
+        },
+        "generator_records": {
+          "$ref": "#/$defs/storageRoot"
+        }
       }
     },
     "storageRoot": {
       "description": "A repository-relative directory: non-empty, neither beginning nor ending with '/', with no '..' component.",
       "type": "string",
       "pattern": "^[^/](?:.*[^/])?$",
-      "not": { "pattern": "(?:^|/)\\.\\.(?:/|$)" }
+      "not": {
+        "pattern": "(?:^|/)\\.\\.(?:/|$)"
+      }
     },
     "rotationPolicy": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["every"],
+      "required": [
+        "every"
+      ],
       "properties": {
-        "every": { "type": "string", "pattern": "^[1-9][0-9]*[hdw]$" }
+        "every": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*[hdw]$"
+        }
       }
     },
     "scope": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["secrets"],
+      "required": [
+        "secrets"
+      ],
       "properties": {
         "secrets": {
           "type": "array",
           "minItems": 1,
           "uniqueItems": true,
-          "items": { "$ref": "#/$defs/declarationKey" }
+          "items": {
+            "$ref": "#/$defs/declarationKey"
+          }
+        },
+        "redact": {
+          "type": "boolean"
         }
       }
     },
     "profile": {
       "type": "object",
       "propertyNames": {
-        "anyOf": [{ "const": "defaults" }, { "$ref": "#/$defs/declarationKey" }]
+        "anyOf": [
+          {
+            "const": "defaults"
+          },
+          {
+            "$ref": "#/$defs/declarationKey"
+          }
+        ]
       },
       "properties": {
-        "defaults": { "$ref": "#/$defs/profileDefaults" }
+        "defaults": {
+          "$ref": "#/$defs/profileDefaults"
+        }
       },
-      "additionalProperties": { "$ref": "#/$defs/declaration" }
+      "additionalProperties": {
+        "$ref": "#/$defs/declaration"
+      }
     },
     "profileDefaults": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "inherit": { "type": "boolean" },
-        "required": { "type": "boolean" },
-        "default": { "type": "string" },
+        "inherit": {
+          "type": "boolean"
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "default": {
+          "type": "string"
+        },
         "providers": false
       }
     },
     "presenceGroups": {
       "anyOf": [
-        { "$ref": "#/$defs/name" },
-        { "type": "array", "items": { "$ref": "#/$defs/name" } }
+        {
+          "$ref": "#/$defs/name"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/name"
+          }
+        }
       ]
     },
     "declaration": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "description": { "type": "string" },
+        "description": {
+          "type": "string"
+        },
         "required": {
           "anyOf": [
-            { "type": "boolean" },
+            {
+              "type": "boolean"
+            },
             {
               "type": "object",
               "additionalProperties": false,
               "minProperties": 1,
               "properties": {
-                "at_least_one": { "$ref": "#/$defs/presenceGroups" },
-                "exactly_one": { "$ref": "#/$defs/presenceGroups" }
+                "at_least_one": {
+                  "$ref": "#/$defs/presenceGroups"
+                },
+                "exactly_one": {
+                  "$ref": "#/$defs/presenceGroups"
+                }
               }
             }
           ]
         },
-        "default": { "type": "string" },
+        "default": {
+          "type": "string"
+        },
         "type": {
           "enum": [
             "password",
@@ -199,46 +436,130 @@
             "wireguard_private_key",
             "jwk_private_key",
             "age_identity",
-            "x509_identity"
+            "x509_identity",
+            "dhparams"
           ]
         },
         "generate": {
-          "anyOf": [{ "type": "boolean" }, { "$ref": "#/$defs/generate" }]
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "$ref": "#/$defs/generate"
+            }
+          ]
         },
-        "as_path": { "type": "boolean" },
-        "composed": { "type": "string" },
-        "encoding": { "enum": ["base64", "base64url", "hex"] },
+        "as_path": {
+          "type": "boolean"
+        },
+        "composed": {
+          "type": "string"
+        },
+        "encoding": {
+          "enum": [
+            "base64",
+            "base64url",
+            "hex"
+          ]
+        },
+        "redact": {
+          "type": "boolean"
+        },
         "extract": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["format", "pointer"],
+          "required": [
+            "format",
+            "pointer"
+          ],
           "properties": {
-            "format": { "enum": ["json", "ini"] },
-            "pointer": { "type": "string" }
+            "format": {
+              "enum": [
+                "json",
+                "ini"
+              ]
+            },
+            "pointer": {
+              "type": "string"
+            }
           }
         },
-        "from": { "$ref": "#/$defs/declarationKey" },
-        "variable": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
-        "held_by": { "type": "string" },
-        "shared_with": { "$ref": "#/$defs/strings" },
-        "carried_by": { "$ref": "#/$defs/strings" },
-        "shared": { "type": "boolean" },
-        "format": { "enum": ["yaml", "json", "dotenv", "ini", "binary", "age"] },
-        "sops_key": { "type": "string" },
-        "rotation": { "type": "string" },
-        "mode": { "type": "string" },
-        "owner": { "type": "string" },
-        "group": { "type": "string" },
-        "needed_for_users": { "type": "boolean" },
-        "restart_units": { "$ref": "#/$defs/strings" },
-        "reload_units": { "$ref": "#/$defs/strings" },
+        "from": {
+          "$ref": "#/$defs/declarationKey"
+        },
+        "variable": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+        },
+        "held_by": {
+          "type": "string"
+        },
+        "shared_with": {
+          "$ref": "#/$defs/strings"
+        },
+        "carried_by": {
+          "$ref": "#/$defs/strings"
+        },
+        "shared": {
+          "type": "boolean"
+        },
+        "format": {
+          "enum": [
+            "yaml",
+            "json",
+            "dotenv",
+            "ini",
+            "binary",
+            "age"
+          ]
+        },
+        "sops_key": {
+          "type": "string"
+        },
+        "rotation": {
+          "type": "string"
+        },
+        "mode": {
+          "type": "string"
+        },
+        "owner": {
+          "type": "string"
+        },
+        "group": {
+          "type": "string"
+        },
+        "needed_for": {
+          "enum": [
+            "services",
+            "users",
+            "activation",
+            "initrd"
+          ]
+        },
+        "delivery": {
+          "enum": [
+            "link",
+            "copy"
+          ]
+        },
+        "intermediary": {
+          "type": "boolean"
+        },
+        "restart_units": {
+          "$ref": "#/$defs/strings"
+        },
+        "reload_units": {
+          "$ref": "#/$defs/strings"
+        },
         "providers": false,
         "ref": false,
         "refs": false,
         "prompt": false,
         "credentials": false,
         "path": false,
-        "generator": false
+        "generator": false,
+        "needed_for_users": false
       }
     },
     "generate": {
@@ -247,18 +568,35 @@
       "properties": {
         "files": {
           "type": "object",
-          "propertyNames": { "$ref": "#/$defs/declarationKey" },
+          "propertyNames": {
+            "$ref": "#/$defs/declarationKey"
+          },
           "additionalProperties": {
             "type": "object",
             "additionalProperties": false,
             "properties": {
-              "output": { "type": "string" },
-              "secret": { "type": "boolean" }
+              "output": {
+                "type": "string"
+              },
+              "secret": {
+                "type": "boolean"
+              }
             }
           }
         },
-        "runtime_inputs": { "$ref": "#/$defs/strings" },
-        "network": { "type": "boolean" },
+        "runtime_inputs": {
+          "$ref": "#/$defs/strings"
+        },
+        "network": {
+          "type": "boolean"
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_-]*$"
+          }
+        },
         "script": false,
         "prompts": false,
         "dependencies": false,
@@ -266,11 +604,2606 @@
       },
       "additionalProperties": {
         "anyOf": [
-          { "type": "string" },
-          { "type": "integer" },
-          { "type": "boolean" },
-          { "$ref": "#/$defs/strings" }
+          {
+            "type": "string"
+          },
+          {
+            "type": "integer"
+          },
+          {
+            "type": "boolean"
+          },
+          {
+            "$ref": "#/$defs/strings"
+          }
         ]
+      }
+    },
+    "storeFieldValue": {
+      "description": "A field's literal value, or the entry whose value it takes.",
+      "oneOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "entry"
+          ],
+          "properties": {
+            "entry": {
+              "type": "string"
+            }
+          }
+        }
+      ]
+    },
+    "storeFields": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "username": {
+          "$ref": "#/$defs/storeFieldValue"
+        },
+        "url": {
+          "$ref": "#/$defs/storeFieldValue"
+        },
+        "notes": {
+          "$ref": "#/$defs/storeFieldValue"
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/storeFieldValue"
+          }
+        }
+      }
+    },
+    "storeSafixSide": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "user",
+        "name"
+      ],
+      "properties": {
+        "user": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      }
+    },
+    "keepassxcSide": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path"
+      ],
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "fields": {
+          "$ref": "#/$defs/storeFields"
+        }
+      }
+    },
+    "keepassxcMapping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "safix",
+        "kdbx"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "safix-to-keepassxc",
+            "keepassxc-to-safix",
+            "two-way",
+            "backup"
+          ]
+        },
+        "safix": {
+          "$ref": "#/$defs/storeSafixSide"
+        },
+        "kdbx": {
+          "$ref": "#/$defs/keepassxcSide"
+        }
+      }
+    },
+    "keepassxcMirrorLeg": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "kdbx"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "safix-to-keepassxc",
+            "keepassxc-to-safix",
+            "two-way",
+            "backup"
+          ]
+        },
+        "kdbx": {
+          "$ref": "#/$defs/keepassxcSide"
+        }
+      }
+    },
+    "keepassxc": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "database": {
+          "type": "string"
+        },
+        "group": {
+          "type": "string"
+        },
+        "key_file": {
+          "type": "string"
+        },
+        "yubikey": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "slot"
+          ],
+          "properties": {
+            "slot": {
+              "type": "string"
+            },
+            "serial": {
+              "type": "string"
+            }
+          }
+        },
+        "mappings": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/keepassxcMapping"
+          }
+        }
+      }
+    },
+    "passSide": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path"
+      ],
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "fields": {
+          "$ref": "#/$defs/storeFields"
+        }
+      }
+    },
+    "passMapping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "safix",
+        "pass"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "safix-to-pass",
+            "pass-to-safix",
+            "two-way",
+            "backup"
+          ]
+        },
+        "safix": {
+          "$ref": "#/$defs/storeSafixSide"
+        },
+        "pass": {
+          "$ref": "#/$defs/passSide"
+        }
+      }
+    },
+    "passMirrorLeg": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "pass"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "safix-to-pass",
+            "pass-to-safix",
+            "two-way",
+            "backup"
+          ]
+        },
+        "pass": {
+          "$ref": "#/$defs/passSide"
+        }
+      }
+    },
+    "pass": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "store": {
+          "type": "string"
+        },
+        "mappings": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/passMapping"
+          }
+        }
+      }
+    },
+    "bitwardenSide": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "item"
+      ],
+      "properties": {
+        "folder": {
+          "type": "string"
+        },
+        "item": {
+          "type": "string"
+        },
+        "fields": {
+          "$ref": "#/$defs/storeFields"
+        }
+      }
+    },
+    "bitwardenMapping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "safix",
+        "bitwarden"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "safix-to-bitwarden",
+            "bitwarden-to-safix",
+            "two-way",
+            "backup"
+          ]
+        },
+        "safix": {
+          "$ref": "#/$defs/storeSafixSide"
+        },
+        "bitwarden": {
+          "$ref": "#/$defs/bitwardenSide"
+        }
+      }
+    },
+    "bitwardenMirrorLeg": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "bitwarden"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "safix-to-bitwarden",
+            "bitwarden-to-safix",
+            "two-way",
+            "backup"
+          ]
+        },
+        "bitwarden": {
+          "$ref": "#/$defs/bitwardenSide"
+        }
+      }
+    },
+    "bitwarden": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "server": {
+          "type": "string"
+        },
+        "mappings": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/bitwardenMapping"
+          }
+        }
+      }
+    },
+    "onepasswordSide": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "vault",
+        "item"
+      ],
+      "properties": {
+        "vault": {
+          "type": "string"
+        },
+        "item": {
+          "type": "string"
+        },
+        "fields": {
+          "$ref": "#/$defs/storeFields"
+        }
+      }
+    },
+    "onepasswordMapping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "safix",
+        "onepassword"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "safix-to-1password",
+            "1password-to-safix",
+            "two-way",
+            "backup"
+          ]
+        },
+        "safix": {
+          "$ref": "#/$defs/storeSafixSide"
+        },
+        "onepassword": {
+          "$ref": "#/$defs/onepasswordSide"
+        }
+      }
+    },
+    "onepasswordMirrorLeg": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "onepassword"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "safix-to-1password",
+            "1password-to-safix",
+            "two-way",
+            "backup"
+          ]
+        },
+        "onepassword": {
+          "$ref": "#/$defs/onepasswordSide"
+        }
+      }
+    },
+    "onepassword": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "account": {
+          "type": "string"
+        },
+        "mappings": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/onepasswordMapping"
+          }
+        }
+      }
+    },
+    "secret-serviceSide": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "attributes"
+      ],
+      "properties": {
+        "attributes": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "label": {
+          "type": "string"
+        },
+        "fields": {
+          "$ref": "#/$defs/storeFields"
+        }
+      }
+    },
+    "secret-serviceMapping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "safix",
+        "secret-service"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "safix-to-secret-service",
+            "secret-service-to-safix",
+            "two-way",
+            "backup"
+          ]
+        },
+        "safix": {
+          "$ref": "#/$defs/storeSafixSide"
+        },
+        "secret-service": {
+          "$ref": "#/$defs/secret-serviceSide"
+        }
+      }
+    },
+    "secret-serviceMirrorLeg": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "secret-service"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "safix-to-secret-service",
+            "secret-service-to-safix",
+            "two-way",
+            "backup"
+          ]
+        },
+        "secret-service": {
+          "$ref": "#/$defs/secret-serviceSide"
+        }
+      }
+    },
+    "secret-service": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mappings": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/secret-serviceMapping"
+          }
+        }
+      }
+    },
+    "lastpassSide": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "fields": {
+          "$ref": "#/$defs/storeFields"
+        }
+      }
+    },
+    "lastpassMapping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "safix",
+        "lastpass"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "safix-to-lastpass",
+            "lastpass-to-safix",
+            "two-way",
+            "backup"
+          ]
+        },
+        "safix": {
+          "$ref": "#/$defs/storeSafixSide"
+        },
+        "lastpass": {
+          "$ref": "#/$defs/lastpassSide"
+        }
+      }
+    },
+    "lastpassMirrorLeg": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "lastpass"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "safix-to-lastpass",
+            "lastpass-to-safix",
+            "two-way",
+            "backup"
+          ]
+        },
+        "lastpass": {
+          "$ref": "#/$defs/lastpassSide"
+        }
+      }
+    },
+    "lastpass": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mappings": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/lastpassMapping"
+          }
+        }
+      }
+    },
+    "protonpassSide": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "vault",
+        "title"
+      ],
+      "properties": {
+        "vault": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "fields": {
+          "$ref": "#/$defs/storeFields"
+        }
+      }
+    },
+    "protonpassMapping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "safix",
+        "protonpass"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "safix-to-protonpass",
+            "protonpass-to-safix",
+            "backup"
+          ]
+        },
+        "safix": {
+          "$ref": "#/$defs/storeSafixSide"
+        },
+        "protonpass": {
+          "$ref": "#/$defs/protonpassSide"
+        }
+      }
+    },
+    "protonpassMirrorLeg": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "protonpass"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "safix-to-protonpass",
+            "protonpass-to-safix",
+            "backup"
+          ]
+        },
+        "protonpass": {
+          "$ref": "#/$defs/protonpassSide"
+        }
+      }
+    },
+    "protonpass": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mappings": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/protonpassMapping"
+          }
+        }
+      }
+    },
+    "dashlaneSide": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "title"
+      ],
+      "properties": {
+        "title": {
+          "type": "string"
+        },
+        "fields": {
+          "$ref": "#/$defs/storeFields"
+        }
+      }
+    },
+    "dashlaneMapping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "safix",
+        "dashlane"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "dashlane-to-safix"
+          ]
+        },
+        "safix": {
+          "$ref": "#/$defs/storeSafixSide"
+        },
+        "dashlane": {
+          "$ref": "#/$defs/dashlaneSide"
+        }
+      }
+    },
+    "dashlaneMirrorLeg": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "dashlane"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "dashlane-to-safix"
+          ]
+        },
+        "dashlane": {
+          "$ref": "#/$defs/dashlaneSide"
+        }
+      }
+    },
+    "dashlane": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mappings": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/dashlaneMapping"
+          }
+        }
+      }
+    },
+    "bwsSide": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "project",
+        "key"
+      ],
+      "properties": {
+        "project": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "fields": {
+          "$ref": "#/$defs/storeFields"
+        }
+      }
+    },
+    "bwsMapping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "safix",
+        "bws"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "bws-to-safix"
+          ]
+        },
+        "safix": {
+          "$ref": "#/$defs/storeSafixSide"
+        },
+        "bws": {
+          "$ref": "#/$defs/bwsSide"
+        }
+      }
+    },
+    "bwsMirrorLeg": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "bws"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "bws-to-safix"
+          ]
+        },
+        "bws": {
+          "$ref": "#/$defs/bwsSide"
+        }
+      }
+    },
+    "bws": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mappings": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/bwsMapping"
+          }
+        }
+      }
+    },
+    "passboltSide": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "fields": {
+          "$ref": "#/$defs/storeFields"
+        }
+      }
+    },
+    "passboltMapping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "safix",
+        "passbolt"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "passbolt-to-safix"
+          ]
+        },
+        "safix": {
+          "$ref": "#/$defs/storeSafixSide"
+        },
+        "passbolt": {
+          "$ref": "#/$defs/passboltSide"
+        }
+      }
+    },
+    "passboltMirrorLeg": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "passbolt"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "passbolt-to-safix"
+          ]
+        },
+        "passbolt": {
+          "$ref": "#/$defs/passboltSide"
+        }
+      }
+    },
+    "passbolt": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mappings": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/passboltMapping"
+          }
+        }
+      }
+    },
+    "keeperSide": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "uid"
+      ],
+      "properties": {
+        "uid": {
+          "type": "string"
+        },
+        "fields": {
+          "$ref": "#/$defs/storeFields"
+        }
+      }
+    },
+    "keeperMapping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "safix",
+        "keeper"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "keeper-to-safix"
+          ]
+        },
+        "safix": {
+          "$ref": "#/$defs/storeSafixSide"
+        },
+        "keeper": {
+          "$ref": "#/$defs/keeperSide"
+        }
+      }
+    },
+    "keeperMirrorLeg": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "keeper"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "keeper-to-safix"
+          ]
+        },
+        "keeper": {
+          "$ref": "#/$defs/keeperSide"
+        }
+      }
+    },
+    "keeper": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mappings": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/keeperMapping"
+          }
+        }
+      }
+    },
+    "sops-fileSide": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "file",
+        "key"
+      ],
+      "properties": {
+        "file": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "format": {
+          "enum": [
+            "yaml",
+            "json",
+            "dotenv",
+            "ini"
+          ]
+        },
+        "fields": {
+          "$ref": "#/$defs/storeFields"
+        }
+      }
+    },
+    "sops-fileMapping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "safix",
+        "sops-file"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "safix-to-sops-file",
+            "sops-file-to-safix",
+            "two-way",
+            "backup"
+          ]
+        },
+        "safix": {
+          "$ref": "#/$defs/storeSafixSide"
+        },
+        "sops-file": {
+          "$ref": "#/$defs/sops-fileSide"
+        }
+      }
+    },
+    "sops-fileMirrorLeg": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "sops-file"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "safix-to-sops-file",
+            "sops-file-to-safix",
+            "two-way",
+            "backup"
+          ]
+        },
+        "sops-file": {
+          "$ref": "#/$defs/sops-fileSide"
+        }
+      }
+    },
+    "sops-file": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mappings": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/sops-fileMapping"
+          }
+        }
+      }
+    },
+    "age-dotenvSide": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "file",
+        "key"
+      ],
+      "properties": {
+        "file": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "fields": {
+          "$ref": "#/$defs/storeFields"
+        }
+      }
+    },
+    "age-dotenvMapping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "safix",
+        "age-dotenv"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "safix-to-age-dotenv",
+            "age-dotenv-to-safix",
+            "two-way",
+            "backup"
+          ]
+        },
+        "safix": {
+          "$ref": "#/$defs/storeSafixSide"
+        },
+        "age-dotenv": {
+          "$ref": "#/$defs/age-dotenvSide"
+        }
+      }
+    },
+    "age-dotenvMirrorLeg": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "age-dotenv"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "safix-to-age-dotenv",
+            "age-dotenv-to-safix",
+            "two-way",
+            "backup"
+          ]
+        },
+        "age-dotenv": {
+          "$ref": "#/$defs/age-dotenvSide"
+        }
+      }
+    },
+    "age-dotenv": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "files": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "path"
+            ],
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "all_recipients_after_write": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "mappings": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/age-dotenvMapping"
+          }
+        }
+      }
+    },
+    "gopassSide": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path"
+      ],
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "fields": {
+          "$ref": "#/$defs/storeFields"
+        }
+      }
+    },
+    "gopassMapping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "safix",
+        "gopass"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "safix-to-gopass",
+            "gopass-to-safix",
+            "two-way",
+            "backup"
+          ]
+        },
+        "safix": {
+          "$ref": "#/$defs/storeSafixSide"
+        },
+        "gopass": {
+          "$ref": "#/$defs/gopassSide"
+        }
+      }
+    },
+    "gopassMirrorLeg": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "gopass"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "safix-to-gopass",
+            "gopass-to-safix",
+            "two-way",
+            "backup"
+          ]
+        },
+        "gopass": {
+          "$ref": "#/$defs/gopassSide"
+        }
+      }
+    },
+    "gopass": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mappings": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/gopassMapping"
+          }
+        }
+      }
+    },
+    "passageSide": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path"
+      ],
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "fields": {
+          "$ref": "#/$defs/storeFields"
+        }
+      }
+    },
+    "passageMapping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "safix",
+        "passage"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "safix-to-passage",
+            "passage-to-safix",
+            "two-way",
+            "backup"
+          ]
+        },
+        "safix": {
+          "$ref": "#/$defs/storeSafixSide"
+        },
+        "passage": {
+          "$ref": "#/$defs/passageSide"
+        }
+      }
+    },
+    "passageMirrorLeg": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "passage"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "safix-to-passage",
+            "passage-to-safix",
+            "two-way",
+            "backup"
+          ]
+        },
+        "passage": {
+          "$ref": "#/$defs/passageSide"
+        }
+      }
+    },
+    "passage": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "store": {
+          "type": "string"
+        },
+        "mappings": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/passageMapping"
+          }
+        }
+      }
+    },
+    "ejsonSide": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "file",
+        "key"
+      ],
+      "properties": {
+        "file": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "fields": {
+          "$ref": "#/$defs/storeFields"
+        }
+      }
+    },
+    "ejsonMapping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "safix",
+        "ejson"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "ejson-to-safix"
+          ]
+        },
+        "safix": {
+          "$ref": "#/$defs/storeSafixSide"
+        },
+        "ejson": {
+          "$ref": "#/$defs/ejsonSide"
+        }
+      }
+    },
+    "ejsonMirrorLeg": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "ejson"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "ejson-to-safix"
+          ]
+        },
+        "ejson": {
+          "$ref": "#/$defs/ejsonSide"
+        }
+      }
+    },
+    "ejson": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "keydir": {
+          "type": "string"
+        },
+        "mappings": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/ejsonMapping"
+          }
+        }
+      }
+    },
+    "kubernetesSide": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "namespace",
+        "secret",
+        "key"
+      ],
+      "properties": {
+        "namespace": {
+          "type": "string"
+        },
+        "secret": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "fields": {
+          "$ref": "#/$defs/storeFields"
+        }
+      }
+    },
+    "kubernetesMapping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "safix",
+        "kubernetes"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "safix-to-kubernetes",
+            "kubernetes-to-safix",
+            "two-way",
+            "backup"
+          ]
+        },
+        "safix": {
+          "$ref": "#/$defs/storeSafixSide"
+        },
+        "kubernetes": {
+          "$ref": "#/$defs/kubernetesSide"
+        }
+      }
+    },
+    "kubernetesMirrorLeg": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "kubernetes"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "safix-to-kubernetes",
+            "kubernetes-to-safix",
+            "two-way",
+            "backup"
+          ]
+        },
+        "kubernetes": {
+          "$ref": "#/$defs/kubernetesSide"
+        }
+      }
+    },
+    "kubernetes": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "context": {
+          "type": "string"
+        },
+        "mappings": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/kubernetesMapping"
+          }
+        }
+      }
+    },
+    "macos-keychainSide": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "service",
+        "account"
+      ],
+      "properties": {
+        "service": {
+          "type": "string"
+        },
+        "account": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "fields": {
+          "$ref": "#/$defs/storeFields"
+        }
+      }
+    },
+    "macos-keychainMapping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "safix",
+        "macos-keychain"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "safix-to-macos-keychain",
+            "macos-keychain-to-safix",
+            "two-way",
+            "backup"
+          ]
+        },
+        "safix": {
+          "$ref": "#/$defs/storeSafixSide"
+        },
+        "macos-keychain": {
+          "$ref": "#/$defs/macos-keychainSide"
+        }
+      }
+    },
+    "macos-keychainMirrorLeg": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "macos-keychain"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "safix-to-macos-keychain",
+            "macos-keychain-to-safix",
+            "two-way",
+            "backup"
+          ]
+        },
+        "macos-keychain": {
+          "$ref": "#/$defs/macos-keychainSide"
+        }
+      }
+    },
+    "macos-keychain": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "keychain": {
+          "type": "string"
+        },
+        "mappings": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/macos-keychainMapping"
+          }
+        }
+      }
+    },
+    "setecSide": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "fields": {
+          "$ref": "#/$defs/storeFields"
+        }
+      }
+    },
+    "setecMapping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "safix",
+        "setec"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "safix-to-setec",
+            "setec-to-safix",
+            "two-way",
+            "backup"
+          ]
+        },
+        "safix": {
+          "$ref": "#/$defs/storeSafixSide"
+        },
+        "setec": {
+          "$ref": "#/$defs/setecSide"
+        }
+      }
+    },
+    "setecMirrorLeg": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "setec"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "safix-to-setec",
+            "setec-to-safix",
+            "two-way",
+            "backup"
+          ]
+        },
+        "setec": {
+          "$ref": "#/$defs/setecSide"
+        }
+      }
+    },
+    "setec": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "server": {
+          "type": "string"
+        },
+        "mappings": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/setecMapping"
+          }
+        }
+      }
+    },
+    "openbaoSide": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "fields": {
+          "$ref": "#/$defs/storeFields"
+        }
+      }
+    },
+    "openbaoMapping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "safix",
+        "openbao"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "safix-to-openbao",
+            "openbao-to-safix",
+            "two-way",
+            "backup"
+          ]
+        },
+        "safix": {
+          "$ref": "#/$defs/storeSafixSide"
+        },
+        "openbao": {
+          "$ref": "#/$defs/openbaoSide"
+        }
+      }
+    },
+    "openbaoMirrorLeg": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "openbao"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "safix-to-openbao",
+            "openbao-to-safix",
+            "two-way",
+            "backup"
+          ]
+        },
+        "openbao": {
+          "$ref": "#/$defs/openbaoSide"
+        }
+      }
+    },
+    "openbao": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "address": {
+          "type": "string"
+        },
+        "namespace": {
+          "type": "string"
+        },
+        "mount": {
+          "type": "string"
+        },
+        "prefix": {
+          "type": "string"
+        },
+        "mappings": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/openbaoMapping"
+          }
+        }
+      }
+    },
+    "hashicorp-vaultSide": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "fields": {
+          "$ref": "#/$defs/storeFields"
+        }
+      }
+    },
+    "hashicorp-vaultMapping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "safix",
+        "hashicorp-vault"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "safix-to-hashicorp-vault",
+            "hashicorp-vault-to-safix",
+            "two-way",
+            "backup"
+          ]
+        },
+        "safix": {
+          "$ref": "#/$defs/storeSafixSide"
+        },
+        "hashicorp-vault": {
+          "$ref": "#/$defs/hashicorp-vaultSide"
+        }
+      }
+    },
+    "hashicorp-vaultMirrorLeg": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "hashicorp-vault"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "safix-to-hashicorp-vault",
+            "hashicorp-vault-to-safix",
+            "two-way",
+            "backup"
+          ]
+        },
+        "hashicorp-vault": {
+          "$ref": "#/$defs/hashicorp-vaultSide"
+        }
+      }
+    },
+    "hashicorp-vault": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "address": {
+          "type": "string"
+        },
+        "namespace": {
+          "type": "string"
+        },
+        "mount": {
+          "type": "string"
+        },
+        "prefix": {
+          "type": "string"
+        },
+        "mappings": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/hashicorp-vaultMapping"
+          }
+        }
+      }
+    },
+    "aws-secrets-managerSide": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "fields": {
+          "$ref": "#/$defs/storeFields"
+        }
+      }
+    },
+    "aws-secrets-managerMapping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "safix",
+        "aws-secrets-manager"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "safix-to-aws-secrets-manager",
+            "aws-secrets-manager-to-safix",
+            "two-way",
+            "backup"
+          ]
+        },
+        "safix": {
+          "$ref": "#/$defs/storeSafixSide"
+        },
+        "aws-secrets-manager": {
+          "$ref": "#/$defs/aws-secrets-managerSide"
+        }
+      }
+    },
+    "aws-secrets-managerMirrorLeg": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "aws-secrets-manager"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "safix-to-aws-secrets-manager",
+            "aws-secrets-manager-to-safix",
+            "two-way",
+            "backup"
+          ]
+        },
+        "aws-secrets-manager": {
+          "$ref": "#/$defs/aws-secrets-managerSide"
+        }
+      }
+    },
+    "aws-secrets-manager": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "region": {
+          "type": "string"
+        },
+        "profile": {
+          "type": "string"
+        },
+        "endpoint": {
+          "type": "string"
+        },
+        "prefix": {
+          "type": "string"
+        },
+        "mappings": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/aws-secrets-managerMapping"
+          }
+        }
+      }
+    },
+    "aws-parameter-storeSide": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "fields": {
+          "$ref": "#/$defs/storeFields"
+        }
+      }
+    },
+    "aws-parameter-storeMapping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "safix",
+        "aws-parameter-store"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "safix-to-aws-parameter-store",
+            "aws-parameter-store-to-safix",
+            "two-way",
+            "backup"
+          ]
+        },
+        "safix": {
+          "$ref": "#/$defs/storeSafixSide"
+        },
+        "aws-parameter-store": {
+          "$ref": "#/$defs/aws-parameter-storeSide"
+        }
+      }
+    },
+    "aws-parameter-storeMirrorLeg": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "aws-parameter-store"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "safix-to-aws-parameter-store",
+            "aws-parameter-store-to-safix",
+            "two-way",
+            "backup"
+          ]
+        },
+        "aws-parameter-store": {
+          "$ref": "#/$defs/aws-parameter-storeSide"
+        }
+      }
+    },
+    "aws-parameter-store": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "region": {
+          "type": "string"
+        },
+        "profile": {
+          "type": "string"
+        },
+        "endpoint": {
+          "type": "string"
+        },
+        "prefix": {
+          "type": "string"
+        },
+        "mappings": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/aws-parameter-storeMapping"
+          }
+        }
+      }
+    },
+    "google-secret-managerSide": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "fields": {
+          "$ref": "#/$defs/storeFields"
+        }
+      }
+    },
+    "google-secret-managerMapping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "safix",
+        "google-secret-manager"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "safix-to-google-secret-manager",
+            "google-secret-manager-to-safix",
+            "two-way",
+            "backup"
+          ]
+        },
+        "safix": {
+          "$ref": "#/$defs/storeSafixSide"
+        },
+        "google-secret-manager": {
+          "$ref": "#/$defs/google-secret-managerSide"
+        }
+      }
+    },
+    "google-secret-managerMirrorLeg": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "google-secret-manager"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "safix-to-google-secret-manager",
+            "google-secret-manager-to-safix",
+            "two-way",
+            "backup"
+          ]
+        },
+        "google-secret-manager": {
+          "$ref": "#/$defs/google-secret-managerSide"
+        }
+      }
+    },
+    "google-secret-manager": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "project": {
+          "type": "string"
+        },
+        "location": {
+          "type": "string"
+        },
+        "account": {
+          "type": "string"
+        },
+        "prefix": {
+          "type": "string"
+        },
+        "mappings": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/google-secret-managerMapping"
+          }
+        }
+      }
+    },
+    "azure-key-vaultSide": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "fields": {
+          "$ref": "#/$defs/storeFields"
+        }
+      }
+    },
+    "azure-key-vaultMapping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "safix",
+        "azure-key-vault"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "safix-to-azure-key-vault",
+            "azure-key-vault-to-safix",
+            "two-way",
+            "backup"
+          ]
+        },
+        "safix": {
+          "$ref": "#/$defs/storeSafixSide"
+        },
+        "azure-key-vault": {
+          "$ref": "#/$defs/azure-key-vaultSide"
+        }
+      }
+    },
+    "azure-key-vaultMirrorLeg": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "azure-key-vault"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "safix-to-azure-key-vault",
+            "azure-key-vault-to-safix",
+            "two-way",
+            "backup"
+          ]
+        },
+        "azure-key-vault": {
+          "$ref": "#/$defs/azure-key-vaultSide"
+        }
+      }
+    },
+    "azure-key-vault": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "vault": {
+          "type": "string"
+        },
+        "subscription": {
+          "type": "string"
+        },
+        "prefix": {
+          "type": "string"
+        },
+        "mappings": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/azure-key-vaultMapping"
+          }
+        }
+      }
+    },
+    "scaleway-secret-managerSide": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "fields": {
+          "$ref": "#/$defs/storeFields"
+        }
+      }
+    },
+    "scaleway-secret-managerMapping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "safix",
+        "scaleway-secret-manager"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "safix-to-scaleway-secret-manager",
+            "scaleway-secret-manager-to-safix",
+            "two-way",
+            "backup"
+          ]
+        },
+        "safix": {
+          "$ref": "#/$defs/storeSafixSide"
+        },
+        "scaleway-secret-manager": {
+          "$ref": "#/$defs/scaleway-secret-managerSide"
+        }
+      }
+    },
+    "scaleway-secret-managerMirrorLeg": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "scaleway-secret-manager"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "safix-to-scaleway-secret-manager",
+            "scaleway-secret-manager-to-safix",
+            "two-way",
+            "backup"
+          ]
+        },
+        "scaleway-secret-manager": {
+          "$ref": "#/$defs/scaleway-secret-managerSide"
+        }
+      }
+    },
+    "scaleway-secret-manager": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "project": {
+          "type": "string"
+        },
+        "region": {
+          "type": "string"
+        },
+        "profile": {
+          "type": "string"
+        },
+        "prefix": {
+          "type": "string"
+        },
+        "mappings": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/scaleway-secret-managerMapping"
+          }
+        }
+      }
+    },
+    "dopplerSide": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "fields": {
+          "$ref": "#/$defs/storeFields"
+        }
+      }
+    },
+    "dopplerMapping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "safix",
+        "doppler"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "safix-to-doppler",
+            "doppler-to-safix",
+            "two-way",
+            "backup"
+          ]
+        },
+        "safix": {
+          "$ref": "#/$defs/storeSafixSide"
+        },
+        "doppler": {
+          "$ref": "#/$defs/dopplerSide"
+        }
+      }
+    },
+    "dopplerMirrorLeg": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "doppler"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "safix-to-doppler",
+            "doppler-to-safix",
+            "two-way",
+            "backup"
+          ]
+        },
+        "doppler": {
+          "$ref": "#/$defs/dopplerSide"
+        }
+      }
+    },
+    "doppler": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "project": {
+          "type": "string"
+        },
+        "config": {
+          "type": "string"
+        },
+        "prefix": {
+          "type": "string"
+        },
+        "mappings": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/dopplerMapping"
+          }
+        }
+      }
+    },
+    "infisicalSide": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "fields": {
+          "$ref": "#/$defs/storeFields"
+        }
+      }
+    },
+    "infisicalMapping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "safix",
+        "infisical"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "safix-to-infisical",
+            "infisical-to-safix",
+            "two-way",
+            "backup"
+          ]
+        },
+        "safix": {
+          "$ref": "#/$defs/storeSafixSide"
+        },
+        "infisical": {
+          "$ref": "#/$defs/infisicalSide"
+        }
+      }
+    },
+    "infisicalMirrorLeg": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "infisical"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "safix-to-infisical",
+            "infisical-to-safix",
+            "two-way",
+            "backup"
+          ]
+        },
+        "infisical": {
+          "$ref": "#/$defs/infisicalSide"
+        }
+      }
+    },
+    "infisical": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "address": {
+          "type": "string"
+        },
+        "project": {
+          "type": "string"
+        },
+        "environment": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "prefix": {
+          "type": "string"
+        },
+        "mappings": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/infisicalMapping"
+          }
+        }
+      }
+    },
+    "flySide": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "app",
+        "name"
+      ],
+      "properties": {
+        "app": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "fields": {
+          "$ref": "#/$defs/storeFields"
+        }
+      }
+    },
+    "flyMapping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "safix",
+        "fly"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "backup"
+          ]
+        },
+        "safix": {
+          "$ref": "#/$defs/storeSafixSide"
+        },
+        "fly": {
+          "$ref": "#/$defs/flySide"
+        }
+      }
+    },
+    "flyMirrorLeg": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "fly"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "backup"
+          ]
+        },
+        "fly": {
+          "$ref": "#/$defs/flySide"
+        }
+      }
+    },
+    "fly": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mappings": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/flyMapping"
+          }
+        }
+      }
+    },
+    "cloudflareSide": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "account",
+        "store",
+        "name"
+      ],
+      "properties": {
+        "account": {
+          "type": "string"
+        },
+        "store": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "scopes": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "workers",
+              "ai_gateway",
+              "dex",
+              "access",
+              "containers",
+              "websearch",
+              "agents"
+            ]
+          }
+        },
+        "fields": {
+          "$ref": "#/$defs/storeFields"
+        }
+      }
+    },
+    "cloudflareMapping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "safix",
+        "cloudflare"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "backup"
+          ]
+        },
+        "safix": {
+          "$ref": "#/$defs/storeSafixSide"
+        },
+        "cloudflare": {
+          "$ref": "#/$defs/cloudflareSide"
+        }
+      }
+    },
+    "cloudflareMirrorLeg": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "cloudflare"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "backup"
+          ]
+        },
+        "cloudflare": {
+          "$ref": "#/$defs/cloudflareSide"
+        }
+      }
+    },
+    "cloudflare": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mappings": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/cloudflareMapping"
+          }
+        }
+      }
+    },
+    "mirror": {
+      "description": "Mappings expanded for every entry the named users hold whose name matches one of the globs and, with `scopes`, that one of those scopes lists; `{user}` and `{name}` are substituted in the far side's strings.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "users"
+      ],
+      "properties": {
+        "users": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/name"
+          },
+          "minItems": 1
+        },
+        "names": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "scopes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/name"
+          }
+        },
+        "keepassxc": {
+          "$ref": "#/$defs/keepassxcMirrorLeg"
+        },
+        "pass": {
+          "$ref": "#/$defs/passMirrorLeg"
+        },
+        "bitwarden": {
+          "$ref": "#/$defs/bitwardenMirrorLeg"
+        },
+        "onepassword": {
+          "$ref": "#/$defs/onepasswordMirrorLeg"
+        },
+        "secret-service": {
+          "$ref": "#/$defs/secret-serviceMirrorLeg"
+        },
+        "lastpass": {
+          "$ref": "#/$defs/lastpassMirrorLeg"
+        },
+        "protonpass": {
+          "$ref": "#/$defs/protonpassMirrorLeg"
+        },
+        "dashlane": {
+          "$ref": "#/$defs/dashlaneMirrorLeg"
+        },
+        "bws": {
+          "$ref": "#/$defs/bwsMirrorLeg"
+        },
+        "passbolt": {
+          "$ref": "#/$defs/passboltMirrorLeg"
+        },
+        "keeper": {
+          "$ref": "#/$defs/keeperMirrorLeg"
+        },
+        "sops-file": {
+          "$ref": "#/$defs/sops-fileMirrorLeg"
+        },
+        "age-dotenv": {
+          "$ref": "#/$defs/age-dotenvMirrorLeg"
+        },
+        "gopass": {
+          "$ref": "#/$defs/gopassMirrorLeg"
+        },
+        "passage": {
+          "$ref": "#/$defs/passageMirrorLeg"
+        },
+        "ejson": {
+          "$ref": "#/$defs/ejsonMirrorLeg"
+        },
+        "kubernetes": {
+          "$ref": "#/$defs/kubernetesMirrorLeg"
+        },
+        "macos-keychain": {
+          "$ref": "#/$defs/macos-keychainMirrorLeg"
+        },
+        "setec": {
+          "$ref": "#/$defs/setecMirrorLeg"
+        },
+        "openbao": {
+          "$ref": "#/$defs/openbaoMirrorLeg"
+        },
+        "hashicorp-vault": {
+          "$ref": "#/$defs/hashicorp-vaultMirrorLeg"
+        },
+        "aws-secrets-manager": {
+          "$ref": "#/$defs/aws-secrets-managerMirrorLeg"
+        },
+        "aws-parameter-store": {
+          "$ref": "#/$defs/aws-parameter-storeMirrorLeg"
+        },
+        "google-secret-manager": {
+          "$ref": "#/$defs/google-secret-managerMirrorLeg"
+        },
+        "azure-key-vault": {
+          "$ref": "#/$defs/azure-key-vaultMirrorLeg"
+        },
+        "scaleway-secret-manager": {
+          "$ref": "#/$defs/scaleway-secret-managerMirrorLeg"
+        },
+        "doppler": {
+          "$ref": "#/$defs/dopplerMirrorLeg"
+        },
+        "infisical": {
+          "$ref": "#/$defs/infisicalMirrorLeg"
+        },
+        "fly": {
+          "$ref": "#/$defs/flyMirrorLeg"
+        },
+        "cloudflare": {
+          "$ref": "#/$defs/cloudflareMirrorLeg"
+        }
       }
     }
   }

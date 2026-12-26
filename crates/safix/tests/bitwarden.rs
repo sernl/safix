@@ -2,12 +2,10 @@
 //! stand-in client and the real everything else.
 //!
 //! sops, age and git are real here as everywhere in this suite; the vault's
-//! client is the stand-in `tests/support/bw-stub.rs` models. That stub is the
-//! only `bw` any check of this repository runs, and the absence is recorded
-//! rather than incidental: `bw` cannot authenticate without a network and a
-//! `nix build` has none, so `modules/flake/checks/bitwarden.nix`'s header states
-//! the absence where the checks live and names the measurement that would
-//! unblock a VM check against `services.vaultwarden`.
+//! client is the stand-in `tests/support/bw-stub.rs` models. No test here runs the
+//! real `bw`, which reaches a session only through a server. The check that does
+//! is `safix-bitwarden-vaultwarden`, against a Vaultwarden server on virtual
+//! machines; what it asks is in `modules/flake/checks/bitwarden-vaultwarden.nix`.
 //!
 //! `harness::refuse_a_real_vault` is the structural guard, and it is why every
 //! run below goes through [`Fixture::bitwarden_env`]: a run whose override does
@@ -1011,7 +1009,7 @@ fn two_way_records_the_agreement_in_a_hidden_field_of_the_item() {
     assert!(
         memory["value"]
             .as_str()
-            .is_some_and(|line| line.starts_with("safix-sync-v1 ")),
+            .is_some_and(|line| line.starts_with("safix-sync-v2 ")),
         "the memory does not carry the shared format tag: {memory}"
     );
     assert_eq!(
@@ -1035,7 +1033,7 @@ fn two_way_records_the_agreement_in_a_hidden_field_of_the_item() {
     for path in files_under(&fixture.repo) {
         let held = String::from_utf8_lossy(&std::fs::read(&path).unwrap_or_default()).into_owned();
         assert!(
-            !held.contains("safix-sync-v1 "),
+            !held.contains("safix-sync-v"),
             "the agreement reached {}",
             path.display()
         );

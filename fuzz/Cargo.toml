@@ -17,7 +17,7 @@ members = ["."]
 
 [dependencies]
 libfuzzer-sys = "0.4"
-safix-core = { path = "../crates/safix-core", version = "0.6.2" }
+safix-core = { path = "../crates/safix-core", version = "0.7.0" }
 
 [lints]
 workspace = true
@@ -233,6 +233,13 @@ bench = false
 [[bin]]
 name = "reason_text"
 path = "fuzz_targets/reason_text.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "keychain_password"
+path = "fuzz_targets/keychain_password.rs"
 test = false
 doc = false
 bench = false

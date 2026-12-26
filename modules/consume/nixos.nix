@@ -68,6 +68,7 @@ in
           cfg.identity.keyFile != null
           || cfg.identity.gnupgHome != null
           || cfg.identity.sshKeyPaths != [ ]
+          || cfg.identity.sshKeyCommand != null
           || cfg.identity.derivedHostKeys != [ ];
       in
       if resolved != { } && !hasIdentity then

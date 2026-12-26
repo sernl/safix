@@ -33,6 +33,16 @@ let
     "binary"
     "age"
   ];
+  phases = [
+    "services"
+    "users"
+    "activation"
+    "initrd"
+  ];
+  deliveries = [
+    "link"
+    "copy"
+  ];
   types = [
     "password"
     "hex"
@@ -48,6 +58,7 @@ let
     "jwk_private_key"
     "age_identity"
     "x509_identity"
+    "dhparams"
   ];
   conversionTypes = [
     "pkcs12"
@@ -73,6 +84,8 @@ let
     noConversion = "safix does not convert between key formats; store the format the consumer reads";
     noPath = "where a value lands is a host's choice, declared in nix";
     noScript = "a script generator is declared in nix only";
+    nixBridge = "the clan bridge reads a clan flake, which only a nix evaluation can open";
+    neededForUsers = "0.7.0 replaced it with needed_for = \"users\"; needed_for_users = false is the default and is removed";
   };
 
   refusedTopLevel = {
@@ -84,11 +97,7 @@ let
     organizations = reasons.nixSubjects;
     silos = reasons.nixSubjects;
     vault = reasons.nixOnly;
-    bridge = reasons.nixOnly;
-    keepassxc = reasons.nixOnly;
-    pass = reasons.nixOnly;
-    bitwarden = reasons.nixOnly;
-    onepassword = reasons.nixOnly;
+    bridge = reasons.nixBridge;
     onboarding_hook = reasons.nixOnly;
     enroll_hook = reasons.nixOnly;
     extra_governed_files = reasons.nixOnly;
@@ -112,6 +121,7 @@ let
     credentials = reasons.noConversion;
     path = reasons.noPath;
     generator = reasons.noScript;
+    needed_for_users = reasons.neededForUsers;
   };
 
   refused =
@@ -343,6 +353,27 @@ let
     in
     lib.mapAttrs (field: string file at field) s;
 
+  # `[age_plugins.<name>]`. The name is judged by the resolver's
+  # `agePluginNameErrors`, as a flake's own declaration is.
+  readAgePlugin =
+    file: name: value:
+    let
+      at = "[age_plugins.${name}]";
+      p = readFields {
+        inherit file;
+        table = at;
+        attrs = table file at value;
+        known = [
+          "interactive"
+          "generate"
+        ];
+      };
+    in
+    {
+      interactive = if p ? interactive then flag file at "interactive" p.interactive else true;
+      generate = if p ? generate then strings file at "generate" p.generate else null;
+    };
+
   readRotation =
     file: policy: value:
     let
@@ -369,7 +400,10 @@ let
         inherit file;
         table = at;
         attrs = table file at value;
-        known = [ "secrets" ];
+        known = [
+          "secrets"
+          "redact"
+        ];
       };
       written =
         if s ? secrets then strings file at "secrets" s.secrets else invalid file at "`secrets` is missing";
@@ -389,7 +423,10 @@ let
     else if builtins.length (lib.unique entries) != builtins.length entries then
       invalid file at "`secrets` names one secret twice"
     else
-      entries;
+      {
+        secrets = entries;
+        redact = optional s "redact" (flag file at "redact") == true;
+      };
 
   readDefaults =
     file: at: value:
@@ -491,6 +528,7 @@ let
         "files"
         "runtime_inputs"
         "network"
+        "tags"
       ];
       scriptFields = [
         "script"
@@ -524,6 +562,7 @@ let
         files = { };
         runtimeInputs = null;
         network = null;
+        tags = null;
       }
     else if !(builtins.isAttrs value) then
       invalid file at "`generate` is neither true, false nor a table"
@@ -536,6 +575,7 @@ let
         files = if value ? files then readGenerateFiles file at value.files else { };
         runtimeInputs = optional value "runtime_inputs" (strings file at "generate.runtime_inputs");
         network = optional value "network" (flag file at "generate.network");
+        tags = optional value "tags" (strings file at "generate.tags");
       };
 
   # `generate.files`: declaration keys to the output each receives, keyed by
@@ -594,6 +634,7 @@ let
     "type"
     "generate"
     "as_path"
+    "redact"
     "composed"
     "encoding"
     "extract"
@@ -608,7 +649,9 @@ let
     "mode"
     "owner"
     "group"
-    "needed_for_users"
+    "needed_for"
+    "delivery"
+    "intermediary"
     "restart_units"
     "reload_units"
   ];
@@ -693,6 +736,7 @@ let
         required = optional d "required" (readRequired file at);
         default = str "default";
         asPath = bool "as_path";
+        redact = bool "redact";
         encoding = optional d "encoding" (
           v:
           let
@@ -713,7 +757,24 @@ let
         mode = str "mode";
         owner = str "owner";
         group = str "group";
-        neededForUsers = bool "needed_for_users";
+        neededFor = optional d "needed_for" (
+          v:
+          let
+            p = string file at "needed_for" v;
+          in
+          if builtins.elem p phases then
+            p
+          else
+            invalid file at "`needed_for` is not services, users, activation or initrd"
+        );
+        delivery = optional d "delivery" (
+          v:
+          let
+            m = string file at "delivery" v;
+          in
+          if builtins.elem m deliveries then m else invalid file at "`delivery` is not link or copy"
+        );
+        intermediary = bool "intermediary";
         restartUnits = list "restart_units";
         reloadUnits = list "reload_units";
       })
@@ -760,6 +821,242 @@ let
         );
       };
 
+  # ── the sync tables ──
+
+  # The tables a declaration file may declare store mappings and mirrors in,
+  # read into the option shape of `flake.safix.<table>`. Only the names are
+  # judged here; the option types and the targets' own rules judge the rest,
+  # and `default.nix` refuses what those rules report for a declaration file.
+  storeTables = builtins.attrNames storeTargets ++ [ "mirrors" ];
+
+  # An option's name as a file spells it: `keyFile` is `key_file`.
+  snake = lib.stringAsChars (c: if lib.toLower c == c then c else "_${lib.toLower c}");
+  spelled = names: lib.listToAttrs (map (name: lib.nameValuePair (snake name) name) names);
+
+  # Per target, by the table a file declares it in: the option it is under in
+  # `flake.safix`, the attribute a mapping's far side is declared under there
+  # and in the file, and that side's address fields and the settings beside
+  # `mappings`, each from the key the file spells it with to the option's name.
+  # `default.nix` defines the target's options from the same entry, and
+  # `crates/safix-core/src/declaration_file/stores.rs` is the runtime's half.
+  storeTargets = {
+    keepassxc = {
+      option = "keepassxc";
+      side = "kdbx";
+      optionSide = "kdbx";
+      address = spelled [ "path" ];
+      scalars = spelled [
+        "database"
+        "group"
+        "keyFile"
+        "yubikey"
+      ];
+    };
+    pass = {
+      option = "pass";
+      side = "pass";
+      optionSide = "pass";
+      address = spelled [ "path" ];
+      scalars = spelled [ "store" ];
+    };
+    bitwarden = {
+      option = "bitwarden";
+      side = "bitwarden";
+      optionSide = "bitwarden";
+      address = spelled [
+        "folder"
+        "item"
+      ];
+      scalars = spelled [ "server" ];
+    };
+    onepassword = {
+      option = "onepassword";
+      side = "onepassword";
+      optionSide = "onepassword";
+      address = spelled [
+        "vault"
+        "item"
+      ];
+      scalars = spelled [ "account" ];
+    };
+  }
+  # Every target ./store-targets.nix registers, under its word, which is what
+  # the command line and its modes name it by.
+  // lib.mapAttrs' (
+    key: target:
+    lib.nameValuePair target.word {
+      option = key;
+      side = target.word;
+      optionSide = key;
+      address = spelled target.sideNames;
+      scalars = spelled target.settingNames;
+      records = lib.mapAttrs' (
+        name: fields: lib.nameValuePair (snake name) (spelled fields)
+      ) target.recordNames;
+    }
+  ) (import ./store-targets.nix { inherit lib; });
+
+  readSide =
+    file: at: target: value:
+    let
+      t = storeTargets.${target};
+      side = readFields {
+        inherit file;
+        table = at;
+        attrs = table file at value;
+        known = builtins.attrNames t.address ++ [ "fields" ];
+      };
+    in
+    lib.mapAttrs' (
+      key: v:
+      if key == "fields" then
+        lib.nameValuePair key (readFields {
+          inherit file;
+          table = "${at}.fields";
+          attrs = table file "${at}.fields" v;
+          known = [
+            "username"
+            "url"
+            "notes"
+            "tags"
+          ];
+        })
+      else
+        lib.nameValuePair t.address.${key} v
+    ) side;
+
+  readMapping =
+    file: target: id: value:
+    let
+      at = "[${target}.mappings.${id}]";
+      inherit (storeTargets.${target}) side optionSide;
+      m = readFields {
+        inherit file;
+        table = at;
+        attrs = table file at value;
+        known = [
+          "mode"
+          "safix"
+          side
+        ];
+      };
+    in
+    removeAttrs m [ side ]
+    // lib.optionalAttrs (m ? safix) {
+      safix = readFields {
+        inherit file;
+        table = "${at}.safix";
+        attrs = table file "${at}.safix" m.safix;
+        known = [
+          "user"
+          "name"
+        ];
+      };
+    }
+    // lib.optionalAttrs (m ? ${side}) {
+      ${optionSide} = readSide file "${at}.${side}" target m.${side};
+    };
+
+  readTarget =
+    file: target: value:
+    let
+      at = "[${target}]";
+      t = storeTargets.${target};
+      read = readFields {
+        inherit file;
+        table = at;
+        attrs = table file at value;
+        known = builtins.attrNames t.scalars ++ [ "mappings" ];
+      };
+    in
+    lib.mapAttrs' (
+      key: v:
+      if key == "mappings" then
+        lib.nameValuePair "mappings" (
+          lib.mapAttrs (readMapping file target) (table file "${at} mappings" v)
+        )
+      else if key == "yubikey" then
+        lib.nameValuePair "yubikey" (readFields {
+          inherit file;
+          table = "[keepassxc.yubikey]";
+          attrs = table file "[keepassxc.yubikey]" v;
+          known = [
+            "slot"
+            "serial"
+          ];
+        })
+      else if (t.records or { }) ? ${key} then
+        lib.nameValuePair t.scalars.${key} (
+          lib.mapAttrs (
+            name: record:
+            let
+              recordAt = "[${target}.${key}.${name}]";
+              spelling = t.records.${key};
+            in
+            lib.mapAttrs' (field: lib.nameValuePair spelling.${field}) (readFields {
+              inherit file;
+              table = recordAt;
+              attrs = table file recordAt record;
+              known = builtins.attrNames spelling;
+            })
+          ) (table file "[${target}.${key}]" v)
+        )
+      else
+        lib.nameValuePair t.scalars.${key} (string file at key v)
+    ) read;
+
+  readMirror =
+    file: name: value:
+    let
+      at = "[mirrors.${name}]";
+      m = readFields {
+        inherit file;
+        table = at;
+        attrs = table file at value;
+        known = [
+          "users"
+          "names"
+          "scopes"
+        ]
+        ++ builtins.attrNames storeTargets;
+      };
+    in
+    lib.mapAttrs' (
+      key: v:
+      if key == "users" || key == "names" || key == "scopes" then
+        lib.nameValuePair key (strings file at key v)
+      else
+        let
+          legAt = "[mirrors.${name}.${key}]";
+          inherit (storeTargets.${key}) option side optionSide;
+          leg = readFields {
+            inherit file;
+            table = legAt;
+            attrs = table file legAt v;
+            known = [
+              "mode"
+              side
+            ];
+          };
+        in
+        lib.nameValuePair option (
+          removeAttrs leg [ side ]
+          // lib.optionalAttrs (leg ? ${side}) {
+            ${optionSide} = readSide file "${legAt}.${side}" key leg.${side};
+          }
+        )
+    ) m;
+
+  readStores =
+    file: top:
+    lib.mapAttrs (
+      name: value:
+      if name == "mirrors" then
+        lib.mapAttrs (readMirror file) (table file "[mirrors]" value)
+      else
+        readTarget file name value
+    ) (lib.getAttrs (lib.filter (t: top ? ${t}) storeTables) top);
+
   readFile =
     label: path:
     let
@@ -773,9 +1070,11 @@ let
           "users"
           "storage"
           "rotation"
+          "age_plugins"
           "profiles"
           "scopes"
-        ];
+        ]
+        ++ storeTables;
         refusing = refusedTopLevel;
       };
     in
@@ -793,12 +1092,16 @@ let
       rotation = lib.mapAttrs (readRotation label) (
         if top ? rotation then table label "[rotation]" top.rotation else { }
       );
+      agePlugins = lib.mapAttrs (readAgePlugin label) (
+        if top ? age_plugins then table label "[age_plugins]" top.age_plugins else { }
+      );
       profiles = lib.mapAttrs (readProfile label) (
         if top ? profiles then table label "[profiles]" top.profiles else { }
       );
       scopes = lib.mapAttrs (readScope label) (
         if top ? scopes then table label "[scopes]" top.scopes else { }
       );
+      stores = readStores label top;
     };
 
   # ── extends ──
@@ -870,7 +1173,9 @@ let
     "mode"
     "owner"
     "group"
-    "neededForUsers"
+    "neededFor"
+    "delivery"
+    "intermediary"
     "restartUnits"
     "reloadUnits"
   ];
@@ -909,7 +1214,25 @@ let
       users = lib.foldl' (acc: f: acc // f.users) { } files;
       storage = lib.foldl' (acc: f: acc // f.storage) { } files;
       rotation = lib.foldl' (acc: f: acc // f.rotation) { } files;
+      agePlugins = lib.foldl' (acc: f: acc // f.agePlugins) { } files;
       scopes = lib.foldl' (acc: f: acc // f.scopes) { } files;
+      # A target's scalar and one mapping are replaced by name; a mirror is
+      # replaced whole.
+      stores = lib.foldl' (
+        acc: f:
+        acc
+        // lib.mapAttrs (
+          name: own:
+          if name == "mirrors" then
+            (acc.mirrors or { }) // own
+          else
+            (acc.${name} or { })
+            // own
+            // lib.optionalAttrs (own ? mappings) {
+              mappings = (acc.${name}.mappings or { }) // own.mappings;
+            }
+        ) f.stores
+      ) { } files;
       profiles = lib.foldl' (
         acc: f:
         acc
@@ -935,8 +1258,10 @@ let
         users
         storage
         rotation
+        agePlugins
         scopes
         profiles
+        stores
         ;
     };
 
@@ -1070,6 +1395,7 @@ let
               extract
               description
               generate
+              redact
               ;
             variable = if d.variable != null then d.variable else d.derivedVariable;
             required = required.value;
@@ -1090,7 +1416,9 @@ let
                     owner
                     group
                     ;
-                  neededForUsers = if d.neededForUsers == null then false else d.neededForUsers;
+                  neededFor = if d.neededFor == null then "services" else d.neededFor;
+                  delivery = if d.delivery == null then "link" else d.delivery;
+                  intermediary = if d.intermediary == null then false else d.intermediary;
                   restartUnits = if d.restartUnits == null then [ ] else d.restartUnits;
                   reloadUnits = if d.reloadUnits == null then [ ] else d.reloadUnits;
                 };
@@ -1208,17 +1536,18 @@ let
       profiles = lib.mapAttrs profileOf merged.profiles;
 
       scopes = lib.mapAttrs (
-        scope: entries:
+        scope: s:
         map (
           entry:
           if lib.any (p: p ? ${entry}) (builtins.attrValues profiles) then
             entry
           else
             invalid file "[scopes.${scope}]" "`secrets` names '${entry}', which no profile declares"
-        ) entries
+        ) s.secrets
       ) merged.scopes;
+      redactedScopes = builtins.attrNames (lib.filterAttrs (_: s: s.redact) merged.scopes);
     in
-    merged // { inherit profiles scopes; };
+    merged // { inherit profiles scopes redactedScopes; };
 
   # ── into the records ──
 
@@ -1227,7 +1556,9 @@ let
     {
       inherit (storing)
         format
-        neededForUsers
+        neededFor
+        delivery
+        intermediary
         restartUnits
         reloadUnits
         ;
@@ -1261,7 +1592,7 @@ let
           )
         ) e.generate.files;
       }
-      // lib.filterAttrs (_: v: v != null) { inherit (e.generate) runtimeInputs network; };
+      // lib.filterAttrs (_: v: v != null) { inherit (e.generate) runtimeInputs network tags; };
 
   records =
     judged:
@@ -1331,6 +1662,8 @@ let
       rotation = lib.mapAttrs (_: every: { inherit every; }) judged.rotation;
       contract = contractOf judged;
       inherit (judged.project) requireReason;
+      inherit (judged) stores;
+      inherit (judged) agePlugins;
     };
 
   holdersOf =
@@ -1355,6 +1688,7 @@ let
             required
             default
             asPath
+            redact
             composed
             encoding
             extract
@@ -1373,18 +1707,110 @@ let
         }
       )
     ) judged.profiles;
-    inherit (judged) scopes;
+    inherit (judged) scopes redactedScopes;
   };
-in
-{
-  inherit fileName;
 
-  # The contract of no declaration file.
+  # The contract of no declaration and no `flake.safix.delivery`.
   emptyContract = {
     project = null;
     profiles = { };
     scopes = { };
+    redactedScopes = [ ];
   };
+in
+{
+  inherit fileName emptyContract storeTargets;
+
+  # The contract `flake.safix.delivery` declares, read and judged as the
+  # `[profiles.default]` and `[scopes]` of a declaration file are, so the two
+  # forms mean one thing and refuse one thing. `holders` maps each placement
+  # name to the users who hold it, in name order: in the nix form a stored
+  # entry's placement is declared under `users` or `catalogue`, not here.
+  moduleContract =
+    { delivery, holders }:
+    let
+      label = "flake.safix.delivery, read as [profiles.default] and [scopes] of a declaration file";
+      written = lib.filterAttrs (_: v: v != null);
+      declarationOf =
+        d:
+        written {
+          inherit (d)
+            variable
+            description
+            composed
+            encoding
+            redact
+            ;
+          required =
+            if d.required == null || builtins.isBool d.required then
+              d.required
+            else
+              {
+                at_least_one = d.required.atLeastOne;
+                exactly_one = d.required.exactlyOne;
+              };
+          as_path = d.asPath;
+          extract = if d.extract == null then null else { inherit (d.extract) format pointer; };
+          from = if d.extract == null then null else d.extract.from;
+        };
+      judged = judge {
+        file = label;
+        project = null;
+        users = { };
+        storage = { };
+        rotation = { };
+        profiles = lib.optionalAttrs (delivery.entries != { }) {
+          ${defaultProfile} = readProfile label defaultProfile (
+            lib.mapAttrs (_: declarationOf) delivery.entries
+          );
+        };
+        scopes = lib.mapAttrs (
+          scope: s:
+          readScope label scope {
+            inherit (s) secrets redact;
+          }
+        ) delivery.scopes;
+      };
+      entryOf =
+        entry: e:
+        let
+          stored = e.storing != null;
+        in
+        if stored && !(holders ? ${entry}) then
+          invalid label "[profiles.${defaultProfile}.${e.key}]"
+            "is stored, and no user holds a placement named '${entry}'; declare it under `users` or `catalogue`"
+        else
+          {
+            placement = if stored then entry else null;
+            holders = if stored then holders.${entry} else [ ];
+            inherit (e)
+              variable
+              description
+              required
+              default
+              asPath
+              redact
+              composed
+              encoding
+              extract
+              ;
+            presence = {
+              inherit (e) atLeastOne exactlyOne;
+            };
+            type = e.kind;
+            generate = null;
+          };
+    in
+    if delivery.entries ? defaults then
+      invalid label "[profiles.${defaultProfile}]" "`defaults` is not an entry name"
+    else if delivery.entries == { } && delivery.scopes == { } then
+      emptyContract
+    else
+      {
+        project = null;
+        profiles = lib.mapAttrs (_: lib.mapAttrs entryOf) judged.profiles;
+        inherit (judged) scopes redactedScopes;
+      };
 
   # The records one declaration file declares, judged. `root` bounds every
   # `extends` target.

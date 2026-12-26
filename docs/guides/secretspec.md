@@ -72,6 +72,7 @@ This writes `safix.secretspec.json` into secretspec's `providers.d` directory, `
 secretspec hands the endpoint only those and its own base set, never your whole environment.
 The identity therefore has to be named by a file: a key held in `SOPS_AGE_KEY` itself is not passed, and the endpoint answers every read with a permission error.
 Run it again after the `safix` executable moves; an identical claim is left as it is.
+Run it again also where you registered by hand with a release before 0.7.0 and set `SAFIX_IDENTITY_ORDER` or `SOPS_AGE_SSH_PRIVATE_KEY_FILE`, because the claim it wrote does not list them and secretspec does not pass them on.
 
 ### Allow the repository
 

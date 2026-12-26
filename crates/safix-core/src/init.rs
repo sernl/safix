@@ -39,8 +39,9 @@ pub struct Request {
     pub recipient: Option<String>,
     /// The project's name, when not the repository directory's.
     pub project: Option<String>,
-    /// Mint a hybrid post-quantum identity when one is minted.
-    pub hybrid: bool,
+    /// Mint a classic X25519 identity rather than a hybrid post-quantum one
+    /// when one is minted.
+    pub classic: bool,
     /// Skip the confirmation.
     pub assume_yes: bool,
 }
@@ -100,7 +101,10 @@ pub fn run(progress: &dyn Progress, confirm: &mut dyn Confirm, request: &Request
 
     let existing = match &request.recipient {
         Some(recipient) => {
-            crate::adduser::refuse_bad_recipient(recipient)?;
+            crate::adduser::refuse_bad_recipient(
+                recipient,
+                &crate::recipient::Plugins::built_in(),
+            )?;
             Some(recipient.clone())
         }
         None => crate::keygen::existing_recipient(),
@@ -112,18 +116,20 @@ pub fn run(progress: &dyn Progress, confirm: &mut dyn Confirm, request: &Request
             progress.write(&disclosure);
         }
     }
-    progress.write(&plan(&user, existing.as_deref(), &declared, request.hybrid));
-    if !request.assume_yes {
-        progress.write("  write these? [y/N] ");
-        if !confirm.scaffold()? {
-            return Err(Error::ScaffoldDeclined);
-        }
+    progress.write(&plan(
+        &user,
+        existing.as_deref(),
+        &declared,
+        !request.classic,
+    ));
+    if !request.assume_yes && !confirm.scaffold("  write these? [y/N] ")? {
+        return Err(Error::ScaffoldDeclined);
     }
 
     let recipient = if let Some(recipient) = existing {
         recipient
     } else {
-        let minted = crate::identity::generate_age(request.hybrid)?;
+        let minted = crate::identity::generate_age(!request.classic)?;
         progress.write(&format!(
             "safix: minted an identity for {user} and appended it to {}; the private half \
             stays there and is not printed\n",
@@ -240,7 +246,11 @@ fn plan(user: &str, recipient: Option<&str>, declared: &[Declared], hybrid: bool
         Some(recipient) => format!("  {user}, recipient {recipient}\n"),
         None => format!(
             "  {user}, with a new {} identity minted on this machine\n",
-            if hybrid { "hybrid" } else { "age" }
+            if hybrid {
+                "hybrid post-quantum"
+            } else {
+                "classic X25519"
+            }
         ),
     };
     let keys: String = declared

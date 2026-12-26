@@ -1,0 +1,11 @@
+# The keys of sops-nix's README (Mic92/sops-nix 031cadb, lines 242-320) that are
+# age keys.
+keys:
+  - &admin_bob age12zlz6lvcdk6eqaewfylg35w0syh58sm7gh53q5vvn7hd7c6nngyseftjxl
+  - &server_nosaxa age1rgffpespcyjn0d8jglk7km9kfrfhdyev6camd3rck6pn8y47ze4sug23v3
+creation_rules:
+  - path_regex: secrets/[^/]+\.json$
+    key_groups:
+    - age:
+      - *admin_bob
+      - *server_nosaxa

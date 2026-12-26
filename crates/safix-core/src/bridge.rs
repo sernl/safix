@@ -89,9 +89,13 @@ pub enum Target {
     /// Spelled `1password` on the command line and never `op`: one spelling
     /// per target, and `op` is the name of the program the transport invokes.
     OnePassword,
+    /// One of the store targets added since the first four, each declared
+    /// under `flake.safix.lib.stores` and reported through
+    /// [`crate::target_report`].
+    Store(crate::target_report::StoreTarget),
 }
 
-/// The six words `sync` and `audit` read as a target keyword rather than a
+/// The words `sync` and `audit` read as a target keyword rather than a
 /// mapping name.
 ///
 /// Evaluation refuses a declared mapping id spelled one of these — see
@@ -106,8 +110,40 @@ pub enum Target {
 /// words — `pass`, `bitwarden` and `1password` — are reserved before the
 /// targets that answer to them exist, so that those three changes consume a
 /// settled list rather than moving the same equality check three times.
-pub const RESERVED_MAPPING_WORDS: [&str; 6] =
-    ["clan", "keepassxc", "pass", "bitwarden", "1password", "all"];
+pub const RESERVED_MAPPING_WORDS: [&str; 32] = [
+    "clan",
+    "keepassxc",
+    "pass",
+    "bitwarden",
+    "1password",
+    "all",
+    "secret-service",
+    "lastpass",
+    "protonpass",
+    "dashlane",
+    "bws",
+    "passbolt",
+    "keeper",
+    "sops-file",
+    "age-dotenv",
+    "gopass",
+    "passage",
+    "ejson",
+    "kubernetes",
+    "macos-keychain",
+    "setec",
+    "openbao",
+    "hashicorp-vault",
+    "aws-secrets-manager",
+    "aws-parameter-store",
+    "google-secret-manager",
+    "azure-key-vault",
+    "scaleway-secret-manager",
+    "doppler",
+    "infisical",
+    "fly",
+    "cloudflare",
+];
 
 /// What happened to one mapping.
 ///
@@ -503,7 +539,6 @@ fn one_export(
 ) -> Result<Outcome> {
     let placement = workspace.resolve(&mapping.safix.user, &mapping.safix.name)?;
     let file = placement.file.clone();
-    let generated = placement.generator.is_some();
 
     let Some(outgoing) = held_for(workspace, mapping)? else {
         return Ok(Outcome::Refused(Error::SourceHasNoValue {
@@ -511,7 +546,10 @@ fn one_export(
             user: mapping.safix.user.clone(),
             name: mapping.safix.name.clone(),
             file,
-            generated,
+            minted_by: workspace
+                .placements()?
+                .minted_by(&mapping.safix.user, &mapping.safix.name)
+                .map(Box::from),
         }));
     };
 
@@ -695,7 +733,7 @@ pub mod bridge_sync {
 
     /// The tag the recorded agreement carries.
     ///
-    /// Distinct from [`crate::sync::FORMAT`] so the two mechanisms' memories
+    /// Distinct from [`crate::agreement::FORMAT`] so the two mechanisms' memories
     /// are never mistaken for one another if a consumer somehow points both
     /// at overlapping entries, and so a future change to one format tag does
     /// not silently reinterpret the other's records.
@@ -839,7 +877,7 @@ pub mod bridge_sync {
     /// The decision itself is [`crate::endpoint::judge`]'s, and what happens
     /// here is the mapping of its verdict onto this target's own five words.
     /// `agrees` is passed in rather than derived because this target's format
-    /// tag is deliberately not [`crate::sync::FORMAT`]'s.
+    /// tag is deliberately not [`crate::agreement::FORMAT`]'s.
     fn decide(workspace: &Workspace, addressing: &Addressing<'_>, mapping: &Mapping) -> Decision {
         let clan_value = match addressing.read(mapping) {
             Ok(Reading::Present(value)) => Some(value),
@@ -907,10 +945,9 @@ pub mod bridge_sync {
 
     /// Whether the remembered agreement is the one this value would have
     /// recorded, compared as bytes against the line a converging write would
-    /// have written \u{2014} the same discipline [`crate::sync`]'s own `agrees`
-    /// has, for the same reason: a memory written under a tag this version
-    /// does not know matches neither side, so every path that consults it
-    /// reports a conflict rather than guessing.
+    /// have written: a memory written under a tag this version does not know
+    /// matches neither side, so every path that consults it reports a
+    /// conflict rather than guessing.
     fn agrees(remembered: &Secret, value: &Secret) -> bool {
         let line = memory_of(value);
         Secret::read_from(&mut line.as_bytes()).is_ok_and(|written| written.equals(remembered))
@@ -1265,7 +1302,7 @@ pub mod bridge_sync {
         fn a_memory_written_under_syncs_own_tag_is_read_as_no_memory() {
             let alpha = secret("alpha");
             let beta = secret("beta");
-            let foreign = secret(&crate::sync::memory_of(&alpha));
+            let foreign = crate::agreement::record(&alpha).unwrap();
             assert!(matches!(
                 verdict(Some(&beta), Some(&alpha), Some(&foreign)),
                 Verdict::Conflict
@@ -1317,7 +1354,7 @@ pub mod bridge_sync {
             let value = secret("fixture");
             let line = memory_of(&value);
             assert!(line.starts_with("safix-bridge-sync-v1 "));
-            assert_ne!(FORMAT, crate::sync::FORMAT);
+            assert_ne!(FORMAT, crate::agreement::FORMAT);
         }
 
         #[test]
@@ -1367,7 +1404,7 @@ mod tests {
     use super::*;
     use crate::model::Bridge;
 
-    /// The runtime's copy of the reserved list, against the six literals.
+    /// The runtime's copy of the reserved list, against the literals.
     ///
     /// A literal against a literal on purpose: this holds only that the array
     /// was not reordered or shortened here. That it still equals
@@ -1376,10 +1413,43 @@ mod tests {
     /// reordering the nix list alone turns that check red while every test in
     /// this file stays green.
     #[test]
-    fn the_reserved_words_are_the_six_the_declaration_carries() {
+    fn the_reserved_words_are_the_ones_the_declaration_carries() {
         assert_eq!(
             RESERVED_MAPPING_WORDS,
-            ["clan", "keepassxc", "pass", "bitwarden", "1password", "all"]
+            [
+                "clan",
+                "keepassxc",
+                "pass",
+                "bitwarden",
+                "1password",
+                "all",
+                "secret-service",
+                "lastpass",
+                "protonpass",
+                "dashlane",
+                "bws",
+                "passbolt",
+                "keeper",
+                "sops-file",
+                "age-dotenv",
+                "gopass",
+                "passage",
+                "ejson",
+                "kubernetes",
+                "macos-keychain",
+                "setec",
+                "openbao",
+                "hashicorp-vault",
+                "aws-secrets-manager",
+                "aws-parameter-store",
+                "google-secret-manager",
+                "azure-key-vault",
+                "scaleway-secret-manager",
+                "doppler",
+                "infisical",
+                "fly",
+                "cloudflare"
+            ]
         );
     }
 

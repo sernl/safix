@@ -2,7 +2,7 @@
 title: "Commands: migration and installation"
 ---
 
-This page describes `migrate`, which moves values from another tool's files into safix's or out of them, and `install`, the subcommand an activation runs.
+This page describes `migrate`, which moves values from another tool's files into safix's or out of them and writes the plan for doing so, and `install`, the subcommand an activation runs.
 What every subcommand shares is in [Command reference](../cli.md).
 
 ## migrate
@@ -10,11 +10,20 @@ What every subcommand shares is in [Command reference](../cli.md).
 ```text
 safix migrate <plan.json>
 safix migrate --abandon <plan.json>
+safix migrate plan --from <agenix|agenix-rekey|sops-nix> --out <directory>
+    [--rules <file>] [--hosts <file>|--flake <directory>] [--sops-config <file>]
+    [--subjects <file>] [--holder <user>] [--rename <source>=<name>]...
+    [--source-identity <file>]... [--target-identity <file>]...
 ```
 
-Executes a version-1 [migration plan](../migration-plan.md).
+The first form executes a version-1 [migration plan](../migration-plan.md), the second discards an interrupted run of one, and the third writes a plan from another tool's configuration.
+Since `plan` is a word of its own, a plan file of that name is executed as `safix migrate ./plan`.
+
+### Executing a plan
+
 Each entry names a source and a destination, each with a path relative to the plan's directory, a format (`yaml`, `json`, `dotenv`, `ini`, `binary` or `age`) and a key, where an empty key selects the whole document.
-The plan also names its source and target identities, the receipt to write, the deployment output to write and its target: `safix`, `sops-nix` or `agenix`.
+The plan also names its source and target identities, the receipt to write, and its deployment target: `declared`, `safix`, `sops-nix` or `agenix`.
+Under every target but `declared` it names a deployment output too, the declaration module the run writes, and the run follows the journal described here.
 
 Identities are explicit: `ageKeyFile`, `ageSshKeyPaths` and `gnupgHome`.
 Ambient keys cannot satisfy target verification.
@@ -33,25 +42,61 @@ A journal written for another plan is refused, naming both plans, and a recorded
 
 Each value is decrypted into the memory of `safix` and its `sops` or `age` children, and staged in a private directory the run removes; the outputs are ciphertext.
 
+### Into declared entries
+
+With `deploymentTarget` set to `declared`, each value lands in an entry this repository already declares, in nix or in `safix.toml`, and the plan names no path for it: a destination is a `user`, and the entry's `name` is the one that person holds it under.
+The plan's `recipients` have to equal the audience the declarations give the entry.
+The run finds the repository as every other subcommand does and honours `--entry` and `--profile`.
+Every value is written to a candidate and read back through the target identities before any is moved into place, and then the receipt is written and the values are committed in one commit.
+A failure before that commit puts every file back, so no journal is written and `--abandon` refuses such a plan.
+An entry that already holds the source's value is reported and left; one that holds another value is refused.
+[Migrating into declared entries](../migration-plan.md#migrating-into-declared-entries) has the fields and the receipt.
+
+### Writing a plan
+
+`safix migrate plan` reads agenix's rules file and, where given, the hosts' `age.secrets`; or the hosts' `age.rekey` and `age.secrets`; or the hosts' `sops.secrets` and the metadata of the files they name.
+It writes `plan.json`, with `declared` as its target, `declarations.nix`, and `declarations.toml` when every audience is people alone, into the `--out` directory, which has to exist.
+It decrypts nothing, commits nothing and replaces no file.
+Review the declarations, add them to the repository and commit them, run `safix fix` for the policy, then execute the plan.
+[Generating a plan](../migration-plan.md#generating-a-plan) says what each tool contributes, how each public key becomes a subject and what is not carried.
+
 ### Options
 
 ```text
---abandon   discard an interrupted run's recorded outputs and its journal
+--abandon                  discard an interrupted run's recorded outputs and its journal
+--from <tool>              agenix, agenix-rekey or sops-nix
+--out <directory>          an existing directory to write the plan and declarations into
+--rules <file>             agenix's rules file; required with --from agenix
+--hosts <file>             a Nix file evaluating to the hosts' configurations
+--flake <directory>        a local flake whose hosts are read, instead of --hosts
+--sops-config <file>       .sops.yaml, read for the names of its keys
+--subjects <file>          the TOML file naming each public key
+--holder <user>            who holds an entry several people or none can open
+--rename <source>=<name>   the entry name for one source; repeatable
+--source-identity <file>   an identity file the plan decrypts with; repeatable
+--target-identity <file>   an identity file the plan verifies with; repeatable
 ```
 
 ### What it writes
 
-The outputs the plan names, the receipt, a `migrate-receipt` document at the path the plan names, and the deployment output.
-It commits nothing.
+| Run | Files | Commit |
+| --- | --- | --- |
+| A plan whose target is `safix`, `sops-nix` or `agenix` | The outputs, the receipt and the deployment output the plan names | None; commit them yourself |
+| A plan whose target is `declared` | The declared entries' ciphertext, their stamp records and the receipt | One, `chore(safix): migrate N entries from <plan file>`, holding the ciphertext and the records; the receipt is left uncommitted, and nothing is committed when every value was already held |
+| `safix migrate plan` | `plan.json`, `declarations.nix` and sometimes `declarations.toml` | None |
+| `--abandon` | Nothing; it removes what the interrupted run recorded | None |
+
+The receipt is a `migrate-receipt` document at the path the plan names.
 
 ### Exit status
 
-0 once the receipt is published, or the run abandoned.
+0 once the receipt is published, the plan written, or the run abandoned.
 An interrupting signal between steps rolls the run back as any other recoverable error does, and exits with the signal's own status.
 
 ### Refusals
 
-`safix::migration_refused`, whose message names the plan field, output or journal record at fault.
+`safix::migration_refused`, whose message names the plan field, output or journal record at fault, or, from `safix migrate plan`, the key, host or name it could not place.
+A bare `safix migrate plan` is refused with `safix::usage`, which names both the options it takes and `./plan`.
 
 ## install
 
@@ -87,6 +132,7 @@ Neither check mode decrypts anything or needs a key, and neither proves that the
 ### What it writes
 
 A new generation holding the installed files, the links that point at it, and the removal of older generations; then whatever the service hooks do.
+An entry delivered as a copy is written as a regular file at its path instead of a link, and the store's record of copies, `copies.json`, names it; a copy whose entry is gone is deleted after the generation is published.
 `--check-mode=manifest`, `--check-mode=document` and `--dry-run` publish nothing.
 
 ### Exit status
@@ -103,3 +149,5 @@ A new generation holding the installed files, the links that point at it, and th
 | `safix::install_document_unparsable`, `safix::install_decrypt_failed` | A document cannot be parsed, or decrypted with the identities configured |
 | `safix::identity_key_file_unreadable`, `safix::install_ssh_key_unconvertible` | An identity cannot be read, or an SSH key cannot be converted to age |
 | `safix::install_runtime_dir_unknown`, `safix::install_mount_failed` | A user-scope install has no runtime directory, or the memory-backed mount failed |
+| `safix::install_ssh_key_command_failed` | The SSH key command failed, printed nothing, or printed a key that does not convert |
+| `safix::install_copy_destination_unsafe` | A copy is declared on a filesystem weaker than the store |

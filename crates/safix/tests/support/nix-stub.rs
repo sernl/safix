@@ -23,8 +23,8 @@
 //! It answers out of files the harness writes, named by environment:
 //! `SAFIX_FIXTURE_PLACEMENTS`, `_AUDIENCES`, `_GOVERNED`, `_RECIPIENTS`,
 //! `_DELEGATION`, `_GENPLAN`, `_BRIDGE`, `_KEEPASSXC`, `_HOOK`, `_ENROLL_HOOK`,
-//! `_SUBJECTS`, `_VAULT_DECLARED`, `_VAULT_RULES` and, when a test sets one,
-//! `_CONTRACT`; without it `safix.lib.contract` is the contract of a flake
+//! `_SUBJECTS`, `_VAULT_DECLARED`, `_VAULT_RULES`, `_AGE_PLUGINS` and, when a
+//! test sets one, `_CONTRACT`; without it `safix.lib.contract` is the contract of a flake
 //! with no declaration file. `safix.lib.policyText` is
 //! the exception and is computed here from what git tracks, because that is
 //! the property `adduser`'s staging order turns on: an evaluation reads the
@@ -44,7 +44,7 @@ use std::process::Command;
 /// The read mode is part of the assertion: `--raw` is a string taken verbatim
 /// and `--json` is a document, and a runtime that swapped them would be reading
 /// a quoted string as a pattern.
-const ATTRIBUTES: [(&str, Mode, Source); 21] = [
+const ATTRIBUTES: [(&str, Mode, Source); 23] = [
     (
         "safix.lib.placements",
         Mode::Json,
@@ -101,6 +101,11 @@ const ATTRIBUTES: [(&str, Mode, Source); 21] = [
         Source::Fixture("SAFIX_FIXTURE_ONEPASSWORD"),
     ),
     (
+        "safix.lib.stores",
+        Mode::Json,
+        Source::Fixture("SAFIX_FIXTURE_STORES"),
+    ),
+    (
         "safix.onboardingHook",
         Mode::Json,
         Source::Fixture("SAFIX_FIXTURE_HOOK"),
@@ -129,6 +134,11 @@ const ATTRIBUTES: [(&str, Mode, Source); 21] = [
         "safix.lib.vaultCreationRulesText",
         Mode::Json,
         Source::Fixture("SAFIX_FIXTURE_VAULT_RULES"),
+    ),
+    (
+        "safix.lib.agePlugins",
+        Mode::Json,
+        Source::Fixture("SAFIX_FIXTURE_AGE_PLUGINS"),
     ),
     ("safix.lib.contract", Mode::Json, Source::Contract),
     ("safix.lib.requireReason", Mode::Json, Source::RequireReason),

@@ -29,6 +29,7 @@ use crate::sandbox::{self, Confinement};
 /// in order to rebuild a string the runtime was handed, and would put the
 /// layout back in two languages.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Attribute {
     /// `user -> name -> placement`.
     Placements,
@@ -82,11 +83,17 @@ pub enum Attribute {
     /// How strictly the repository requires a reason before a value is
     /// revealed: `never`, `agents` or `always`.
     RequireReason,
+    /// The age plugins a repository may encrypt to, `name -> { interactive;
+    /// generate; }`, the card plugin included.
+    AgePlugins,
+    /// Every store target added since the first four, by word: each one's
+    /// settings and mappings, as `crate::target_report` reads them.
+    Stores,
 }
 
 impl Attribute {
     /// Every attribute, in declaration order.
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 23] = [
         Self::Placements,
         Self::Audiences,
         Self::GovernedFiles,
@@ -108,6 +115,8 @@ impl Attribute {
         Self::VaultCreationRulesText,
         Self::Contract,
         Self::RequireReason,
+        Self::AgePlugins,
+        Self::Stores,
     ];
 
     /// The attribute path under the flake, as `nix eval` takes it.
@@ -135,6 +144,8 @@ impl Attribute {
             Self::VaultCreationRulesText => "safix.lib.vaultCreationRulesText",
             Self::Contract => "safix.lib.contract",
             Self::RequireReason => "safix.lib.requireReason",
+            Self::AgePlugins => "safix.lib.agePlugins",
+            Self::Stores => "safix.lib.stores",
         }
     }
 
@@ -163,6 +174,8 @@ impl Attribute {
             Self::VaultCreationRulesText => "flake.safix.lib.vaultCreationRulesText",
             Self::Contract => "flake.safix.lib.contract",
             Self::RequireReason => "flake.safix.requireReason",
+            Self::AgePlugins => "flake.safix.agePlugins",
+            Self::Stores => "flake.safix.lib.stores",
         }
     }
 
@@ -171,13 +184,15 @@ impl Attribute {
     ///
     /// The two hooks: a plain flake that writes `safix = { lib = ...; }` has
     /// neither, and that flake wants no hook rather than a failed evaluation.
-    /// A hook that is declared and does not evaluate still fails, because
-    /// `or` catches only a missing attribute.
+    /// The plugin set too, for the same flake: it declares no plugin, which is
+    /// the card plugin alone. A hook that is declared and does not evaluate
+    /// still fails, because `or` catches only a missing attribute.
     #[must_use]
     pub const fn optional_leaf(self) -> Option<&'static str> {
         match self {
             Self::OnboardingHook => Some("onboardingHook"),
             Self::EnrollHook => Some("enrollHook"),
+            Self::AgePlugins => Some("lib.agePlugins"),
             _ => None,
         }
     }
@@ -778,17 +793,32 @@ mod tests {
 
     /// An evaluation still running at its deadline is killed and fails as
     /// timed out, rather than holding the caller until it ends on its own.
+    ///
+    /// The stub carries its directory in its command line from the moment
+    /// it is executed — as the script's path while the shell starts, and as
+    /// the path of the `sleep` it becomes — so whether the deadline lands
+    /// before or after the stub reaches its `exec`, a surviving evaluation is
+    /// a process naming that directory. A pid the stub wrote itself would be
+    /// missing whenever the deadline beat the shell to its first line.
     #[test]
     fn an_evaluation_past_its_deadline_is_killed() {
         let directory =
             std::env::temp_dir().join(format!("safix-nix-deadline-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&directory);
         std::fs::create_dir_all(&directory).expect("a directory");
+        let sleep = std::env::var_os("PATH")
+            .and_then(|path| {
+                std::env::split_paths(&path)
+                    .map(|entry| entry.join("sleep"))
+                    .find(|candidate| candidate.is_file())
+            })
+            .expect("sleep is on PATH");
+        let named = directory.join("sleep");
+        std::os::unix::fs::symlink(&sleep, &named).expect("the sleep link is made");
         let program = directory.join("nix");
-        let pid = directory.join("pid");
         std::fs::write(
             &program,
-            format!("#!/bin/sh\necho $$ > '{}'\nexec sleep 30\n", pid.display()),
+            format!("#!/bin/sh\nexec '{}' 30\n", named.display()),
         )
         .expect("the stub is written");
         let mut permissions = std::fs::metadata(&program).expect("the stub").permissions();
@@ -801,7 +831,9 @@ mod tests {
             quiet: true,
             deadline: None,
         }
-        .with_deadline(std::time::Instant::now() + std::time::Duration::from_millis(300));
+        // Long enough for the stub to have started on a loaded machine: a
+        // deadline that passes first kills nothing this test could look for.
+        .with_deadline(std::time::Instant::now() + std::time::Duration::from_secs(3));
 
         let started = std::time::Instant::now();
         let failure = nix
@@ -820,16 +852,36 @@ mod tests {
             ),
             "not a timed-out evaluation: {failure:?}"
         );
-        let pid: i32 = std::fs::read_to_string(&pid)
-            .expect("the stub ran")
-            .trim()
-            .parse()
-            .expect("a pid");
-        let pid = rustix::process::Pid::from_raw(pid).expect("a pid");
-        assert!(
-            rustix::process::test_kill_process(pid).is_err(),
-            "the evaluation is still running"
-        );
+        #[cfg(target_os = "linux")]
+        {
+            let survivors = processes_naming(&directory);
+            assert!(
+                survivors.is_empty(),
+                "the evaluation is still running as {survivors:?}"
+            );
+        }
         let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    /// Every running process whose command line contains `path`.
+    #[cfg(target_os = "linux")]
+    fn processes_naming(path: &Path) -> Vec<String> {
+        use std::os::unix::ffi::OsStrExt as _;
+        let marker = path.as_os_str().as_bytes();
+        std::fs::read_dir("/proc")
+            .expect("/proc is readable")
+            .filter_map(std::result::Result::ok)
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_str()
+                    .is_some_and(|name| name.parse::<u32>().is_ok())
+            })
+            .filter(|entry| {
+                std::fs::read(entry.path().join("cmdline"))
+                    .is_ok_and(|line| line.windows(marker.len()).any(|window| window == marker))
+            })
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect()
     }
 }

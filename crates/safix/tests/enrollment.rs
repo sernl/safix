@@ -143,7 +143,7 @@ fn raw_age_requires_declared_custody_authority_before_touching_the_card() {
     let plaintext = fixture.scratch_dir("native-source").join("plain");
     std::fs::write(&plaintext, b"native enrollment fixture").unwrap();
     std::fs::create_dir_all(fixture.repo.join("secrets")).unwrap();
-    let encrypted = std::process::Command::new("age")
+    let encrypted = harness::confined("age")
         .args(["--encrypt", "-r", &recipient, "-o"])
         .arg(fixture.repo.join(relative))
         .arg(&plaintext)
@@ -794,7 +794,7 @@ fn the_proof_opens_a_file_with_the_isolated_source_alone() {
     let plain = fixture.scratch_dir("native-proof").join("plain");
     std::fs::write(&plain, b"proof\0\xff").unwrap();
     assert!(
-        std::process::Command::new("age")
+        harness::confined("age")
             .args(["--encrypt", "-r", &recipient, "-o"])
             .arg(fixture.repo.join(raw))
             .arg(&plain)
@@ -1210,7 +1210,7 @@ fn the_card_session_leader_runs_nothing_without_a_terminal() {
                 .find(|candidate| candidate.is_file())
         })
         .expect("no touch on the path");
-    let output = std::process::Command::new(safix())
+    let output = harness::confined(safix())
         .arg("__card-session")
         .arg("--")
         .arg(&touch)

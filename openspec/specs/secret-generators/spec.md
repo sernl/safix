@@ -67,7 +67,7 @@ A generator's prompted answers SHALL arrive one per file under a `prompts` direc
 
 ### Requirement: A dependency chains generation and enrols its generator in rotation
 
-Declaring a dependency SHALL make the depending generator re-run whenever the depended-upon value is regenerated, transitively, in dependency order.
+Declaring a dependency SHALL make the depending generator re-run whenever the depended-upon value is regenerated, transitively, in dependency order, where the depending generator is the same person's.
 The set to be re-run SHALL be shown and confirmed before anything runs.
 A depended-upon value written outside a cascade SHALL leave the depending generator reported by `check` until it re-runs.
 
@@ -91,13 +91,30 @@ A depended-upon value written outside a cascade SHALL leave the depending genera
 
 #### Scenario: A dependency on another person's secret is refused
 
-- **WHEN** a generator declares a dependency on a secret held by another person
+- **WHEN** a generator declares `<owner>/<name>` naming a secret of another person
 - **THEN** evaluation fails naming the generator and the dependency
-- **AND** the message states that the refusal is structural: the machine running the generator holds no identity that opens the other person's file, so there is no plaintext to read
+- **AND** the message gives the `sharedWith` declaration that would put the secret in the person's audience, after which the bare name reads it
+
+#### Scenario: A granted entry is read by its bare name
+
+- **WHEN** alice grants bob her generated `db` and bob's generator declares the dependency `db`
+- **THEN** bob's generator reads the value at `$in/<generator>/db`
+- **AND** bob's plan does not include alice's generator, and `safix generate bob db` is refused with `safix::no_generator`
+
+#### Scenario: Another person's public output is read by owner and name
+
+- **WHEN** bob's generator declares `alice/key-pub` and `key-pub` is a public output of alice's
+- **THEN** the value is staged at `$in/alice/<generator>/key-pub`, read from the clear file
+
+#### Scenario: Another person's dependents are named and not run
+
+- **WHEN** alice regenerates a value a generator of bob's reads
+- **THEN** the run ends by naming `safix generate --regenerate bob <entry>` and does not run it
+- **AND** `check` reports bob's entry as derived from a value written since, dated off alice's stamp record
 
 #### Scenario: A dependency naming a secret the user does not hold is refused
 
-- **WHEN** a generator names a dependency that is not in the same user's resolved set
+- **WHEN** a generator names a dependency that is not in the same user's resolved set, not granted to them, and not another declared person's public output
 - **THEN** evaluation fails naming the generator and the missing name
 
 ### Requirement: The generator graph is runnable or evaluation fails
@@ -617,3 +634,129 @@ A script's standard input SHALL be empty, and a prompt's answer SHALL reach it o
 
 - **WHEN** the operator interrupts a run while a fragment runs
 - **THEN** the fragment ends with the run and the run exits with the interrupt's status
+
+### Requirement: A dhparams generator writes checked Diffie-Hellman parameters
+
+A typed generator of type `dhparams` SHALL write a PKCS#3 `DH PARAMETERS` PEM, either an RFC 7919 group named by `group` or a fresh safe prime of `bits` when `group` is `generated`.
+The parameters SHALL be checked against the declaration before anything is written.
+
+#### Scenario: A named group is the published one
+
+- **WHEN** an entry declares `type = "dhparams"` with `group = "ffdhe2048"` and `safix generate` runs
+- **THEN** the stored value is the RFC 7919 `ffdhe2048` parameters
+
+#### Scenario: A generated group asks for a prime of the declared size
+
+- **WHEN** an entry declares `group = "generated"` with `bits = 2048`
+- **THEN** `openssl` is run as `openssl dhparam -outform PEM 2048`, with nothing secret in its arguments
+
+#### Scenario: Parameters of the wrong size are refused
+
+- **WHEN** the tool returns parameters whose prime is not of the declared size
+- **THEN** the run is refused with `safix::typed_generator_mismatch`
+- **AND** nothing is written or committed
+
+### Requirement: A multiline-hidden prompt reads several lines without echo, twice
+
+A prompt of type `multiline-hidden` SHALL be read on a terminal with echo off and the input typed before it discarded, twice, each entry ended by the terminal's end-of-file character.
+Its answer SHALL be the lines entered joined by newlines: an end-of-file at the start of a line SHALL NOT add the newline before it, and one after part of a line SHALL end the entry with that part as its last line.
+On a stream its answer SHALL be every line up to one reading `EOF`, joined the same way, read once.
+
+#### Scenario: A pasted key is read twice and joined
+
+- **WHEN** an operator types two lines, a return and `^D`, and then the same again
+- **THEN** neither line appears on the terminal
+- **AND** the answer is the two lines with one newline between them and none after
+
+#### Scenario: Two entries that differ are refused
+
+- **WHEN** the second entry differs from the first
+- **THEN** the run is refused with `safix::entries_differ` and nothing is written
+
+#### Scenario: A stream answers it and the prompt after it
+
+- **WHEN** standard input carries two lines, a line reading `EOF`, and one more line, and the run has no terminal
+- **THEN** the `multiline-hidden` answer is the two lines joined by a newline
+- **AND** the next prompt is answered with the line after the marker
+
+### Requirement: A run without a terminal answers its prompts from one stream
+
+A run with no controlling terminal SHALL read every prompt's answer and every confirmation from standard input, in the order it asks them: generators in dependency order, and a generator's prompts in the byte order of their names.
+A run with a controlling terminal SHALL read them from the terminal even when standard input is redirected.
+
+#### Scenario: Two prompts from one stream
+
+- **WHEN** a generator declares a `multiline-hidden` prompt `key` and a `line` prompt `label`, and a run without a terminal is given two lines, a line reading `EOF`, and one more line
+- **THEN** `key` is answered with the two lines and `label` with the last line
+
+### Requirement: A persisted prompt is stored as the output of its name
+
+A prompt declared with `persist = true` SHALL have its answer written, with nothing added and nothing removed, as the generator's output of the same name before the generator's script runs.
+Evaluation SHALL refuse a persisted prompt whose name is no output of its generator, and a `hidden` or `multiline-hidden` one persisted into an output that is not secret.
+A script generator whose every output is a persisted prompt SHALL be accepted without a script and SHALL run nothing in the sandbox.
+
+#### Scenario: A prompted secret needs no script
+
+- **WHEN** a generator declares only a persisted prompt named after its entry, and `safix generate` is answered `CANARY-persisted`
+- **THEN** the entry's value is exactly `CANARY-persisted`
+
+#### Scenario: A script derives from a persisted output
+
+- **WHEN** a generator persists a prompt into its entry and its script reads `$out/<entry>` to write a further output
+- **THEN** the further output is derived from the answer
+
+#### Scenario: A persisted prompt naming nothing is refused
+
+- **WHEN** a persisted prompt's name is neither the entry nor one of its files
+- **THEN** evaluation refuses the generator, naming the prompt
+
+### Requirement: A dependency never widens who can read a value
+
+A dependency SHALL name one of the person's own entries, an entry granted to the person, or, as `<owner>/<name>`, another person's public output, and SHALL NOT itself widen who can read a value.
+
+#### Scenario: A grantee never runs the owner's generator
+
+- **WHEN** alice grants bob an entry her generator mints and `safix generate bob` runs
+- **THEN** alice's generator does not run and alice's value is unchanged
+
+### Requirement: A command names the person whose generator mints a granted value
+
+Every command safix prints for minting or rotating a value a person was granted SHALL name the owner whose generator mints it, and no refusal or report SHALL suggest that the grantee replace it with `safix set`.
+A `safix set` by the grantee SHALL remain a write of the one value both hold, dated in the stamp record they share.
+
+#### Scenario: A grantee asks for the owner's generator
+
+- **WHEN** bob runs `safix generate` or `safix rotate` for an entry alice generates and granted him
+- **THEN** the refusal is `safix::no_generator`, says alice generates it, and gives `safix generate alice <entry>` and its `--regenerate` form
+
+#### Scenario: A granted value is overdue
+
+- **WHEN** `safix check` or `safix rotate --due` finds the value past its deadline
+- **THEN** it is reported and rotated as alice's, whichever of the two names sorts first
+- **AND** `safix rotate --due bob` lists it with alice's command and mints nothing
+
+### Requirement: Generators are selected by tag
+
+A generator MAY carry tags, each a name matching `[a-z0-9][a-z0-9_-]*`, and `safix generate --tag <tag>` SHALL run exactly the person's generators carrying one of the named tags, in dependency order.
+A tag SHALL NOT be part of the definition digest.
+
+#### Scenario: A tag selects its generators alone
+
+- **WHEN** two of three generators carry the tag `tls` and `safix generate --tag tls` runs
+- **THEN** those two run and the third does not
+
+#### Scenario: An unknown tag is refused
+
+- **WHEN** `--tag` names a tag none of the person's generators carries
+- **THEN** the run is refused with `safix::unknown_tag`, listing the tags that are carried
+- **AND** nothing is written
+
+#### Scenario: A malformed tag is refused at evaluation
+
+- **WHEN** a generator carries a tag that is not a name
+- **THEN** evaluation fails in the nix resolver and in the resolver built into `safix`, naming the generator and the tag
+
+#### Scenario: Editing tags asks for no regeneration
+
+- **WHEN** a generator's tags change and nothing else does
+- **THEN** its definition digest is unchanged and `check` reports no drift

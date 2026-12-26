@@ -9,6 +9,7 @@ The first five are the samples the documentation quotes, one per way of using sa
 | `nixos-dendritic/` | NixOS with flake-parts, every file a module, loaded with import-tree | `README.md`, `docs/guides/flake-parts.md` | `safix-examples-audiences`, `safix-example-walk-nixos-dendritic`, `safix-readme-snippets`, `safix-guide-flake-parts-snippets` |
 | `home-manager/` | home-manager, standalone on any Linux and as a NixOS module | `README.md` | `safix-examples-audiences`, `safix-example-walk-home-manager`, `safix-readme-snippets` |
 | `without-nix/` | the command alone, with `safix.toml` | `README.md`, `docs/tutorials/first-secret-without-nix.md`, `docs/guides/onboarding-an-existing-project.md` | `safix-example-without-nix`, `safix-examples-audiences`, `safix-readme-snippets`, `safix-tutorial-without-nix-snippets`, `safix-guide-onboarding-snippets` |
+| `migrating-from-agenix/` | agenix's example repository, migrated into declared entries | `docs/guides/migrating-from-sops-nix-and-agenix.md` | `safix-example-walk-migrating-from-agenix`, `safix-guide-migrating-snippets` |
 | `nix-darwin/` | a Mac | `docs/guides/nix-darwin.md` | `safix-darwin-module`, `safix-nix-darwin-snippets`, `safix-example-walk-nix-darwin` |
 | `tutorial/` | the tree `docs/tutorials/first-secret.md` builds | that tutorial | `safix-examples-tutorial`, `safix-tutorial-snippets` |
 | `services/` | grafana reading values as credentials and through a template | `docs/guides/templates-and-services.md` | `safix-examples-services`, `safix-guide-templates-and-services-snippets` |

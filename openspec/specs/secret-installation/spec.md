@@ -337,7 +337,7 @@ Templates SHALL substitute declared secret placeholders only in private runtime 
 
 ### Requirement: Early-user secrets precede user creation
 
-Secrets marked neededForUsers SHALL be installed in a separate root-owned store before user creation in either supported activation mechanism. Normal secrets SHALL remain after user creation. User-scope early secrets, non-root early ownership and modes granting group or other access SHALL be refused.
+Secrets marked `neededFor = "users"` SHALL be installed in a separate root-owned store before user creation in either supported activation mechanism. Normal secrets SHALL remain after user creation. User-scope early secrets, non-root early ownership and modes granting group or other access SHALL be refused.
 
 #### Scenario: A user's password file exists before account creation
 - **WHEN** a system creates a user from an early secret
@@ -560,12 +560,12 @@ A reload hook on an entry or a template SHALL be refused at evaluation and by th
 
 ### Requirement: Early-user secrets are refused on nix-darwin
 
-A nix-darwin configuration declaring an entry needed before user creation SHALL fail evaluation with this package's own message, because nix-darwin sets no user password from a file and nothing would read it.
+A nix-darwin configuration declaring an entry of any phase but services SHALL fail evaluation with this package's own message, because nix-darwin sets no user password from a file, has no initrd, and has no activation step another can be ordered after.
 
 #### Scenario: neededForUsers is refused by name
 
-- **WHEN** a nix-darwin configuration resolves an entry with `neededForUsers` set
-- **THEN** evaluation fails naming the entry and stating why the option has no use there
+- **WHEN** a nix-darwin configuration resolves an entry with `neededFor` set to `users`, `activation` or `initrd`
+- **THEN** evaluation fails naming the entry and stating why the phase has no use there
 
 ### Requirement: The darwin host identity is derived from nix-darwin's host keys
 
@@ -631,3 +631,129 @@ A stopped installation SHALL exit non-zero, print a line naming the option, and 
 
 - **WHEN** a NixOS or nix-darwin configuration is evaluated with the default options
 - **THEN** its install script runs `safix install` under `timeout` with a 300-second bound
+
+### Requirement: RSA host keys are derived only when asked for
+
+`safix.identity.deriveHostKeyTypes` SHALL choose, in order, the host key types the system-scope identity is derived from, and SHALL default to `[ "ed25519" ]`.
+With `"rsa"` named, an RSA host key SHALL be derived after or before the ed25519 one in the order given, and SHALL be handed to sops and age as an SSH identity rather than converted.
+
+#### Scenario: The default derives the ed25519 host key alone
+
+- **WHEN** a host declares both an ed25519 and an RSA host key and leaves `deriveHostKeyTypes` unset
+- **THEN** the derived host identities are the ed25519 key's path alone
+
+#### Scenario: RSA is derived once named
+
+- **WHEN** the same host sets `deriveHostKeyTypes = [ "ed25519" "rsa" ]`
+- **THEN** the derived host identities are the ed25519 key's path and then the RSA key's
+
+#### Scenario: The order is the list's
+
+- **WHEN** it sets `deriveHostKeyTypes = [ "rsa" "ed25519" ]`
+- **THEN** the RSA key's path comes first
+
+### Requirement: An entry may be delivered as a copy
+
+An entry or template declaring `delivery = "copy"` SHALL be installed as a regular file at its path, holding the value, with its declared mode, owner and group, replaced by a rename so that a reader sees the old file or the new one.
+A copy SHALL be placed at `<secretsMountPoint>/copy/<name>` or on a filesystem no weaker than the store, and any other placement SHALL be refused before anything is decrypted.
+The installation SHALL NOT replace a file at a copy's path that it did not place there.
+
+#### Scenario: A copy is a regular file replaced whole
+
+- **WHEN** an entry delivered as a copy is installed twice
+- **THEN** its path is a regular file holding the value at its declared mode
+- **AND** the second installation replaces it with a new file rather than rewriting it in place
+
+#### Scenario: A foreign file is never replaced
+
+- **WHEN** a file the installation did not place exists at a copy's path
+- **THEN** the installation refuses naming the path, and the file is unchanged
+
+#### Scenario: A copy on a disk filesystem is refused
+
+- **WHEN** a system-scope copy names a path on a filesystem that is neither ramfs nor tmpfs mounted `noswap`
+- **THEN** the installation refuses with `safix::install_copy_destination_unsafe` before decrypting anything
+
+### Requirement: A stale copy is deleted after publication
+
+The store SHALL record the paths of the copies it placed, and no value.
+After a new generation is published, the installation SHALL delete every recorded copy whose entry is no longer installed as a copy, except a path some entry now links, and SHALL keep in the record a copy it could not delete.
+
+#### Scenario: An entry removed takes its copy
+
+- **WHEN** an entry delivered as a copy is removed from the manifest and the next installation runs
+- **THEN** the copy no longer exists and the record no longer lists it
+
+#### Scenario: A copy that becomes a link stays a link
+
+- **WHEN** an entry delivered as a copy is changed to a link at the same path
+- **THEN** the path is a link into the current generation, and later installations leave it
+
+### Requirement: Activation-phase secrets precede the steps that wait for them
+
+Secrets marked `neededFor = "activation"` SHALL be installed by the activation step `safixInstallActivationSecrets` into a separate root-owned store, under either activation mechanism, before any activation step that names it among its dependencies.
+
+#### Scenario: An activation step reads its secret
+
+- **WHEN** an activation step ordered after `safixInstallActivationSecrets` reads an activation-phase secret at boot
+- **THEN** it reads the decrypted value, root-owned with mode 0400
+
+### Requirement: Initrd-phase secrets are installed in the initrd and leave nothing behind
+
+Secrets marked `neededFor = "initrd"` SHALL be installed in the systemd initrd, before `cryptsetup-pre.target` and `local-fs-pre.target`, decrypted with the initrd identity alone, into a memory store that SHALL be emptied and unmounted before the switch to the root filesystem.
+An initrd identity in the Nix store, or embedded in the initrd without `safix.initrd.acceptUnencryptedIdentity`, SHALL be refused at evaluation.
+
+#### Scenario: A value reaches the initrd and not the system
+
+- **WHEN** a host with an initrd-phase entry and an embedded initrd identity boots
+- **THEN** an initrd unit ordered after the installer reads the value from a ramfs store
+- **AND** after the switch to the root filesystem neither the store, its link nor the identity exists
+
+#### Scenario: An embedded identity needs explicit acceptance
+
+- **WHEN** a configuration sets `safix.initrd.identity.embedFrom` without `safix.initrd.acceptUnencryptedIdentity`
+- **THEN** evaluation fails stating that the initrd lies unencrypted on most machines
+
+### Requirement: The retired neededForUsers is refused naming its replacement
+
+A configuration, a nix declaration or a `safix.toml` declaration that sets `neededForUsers` or `needed_for_users` SHALL fail evaluation or parsing with a message naming `neededFor = "users"` (or `needed_for = "users"`), rather than with an unknown-option error.
+
+#### Scenario: A 0.6 configuration is told the new name
+
+- **WHEN** an entry sets `neededForUsers = true`
+- **THEN** evaluation fails with a message naming the entry and `neededFor = "users"`
+
+#### Scenario: A 0.6 safix.toml is told the new name
+
+- **WHEN** a declaration in `safix.toml` sets `needed_for_users = true`
+- **THEN** parsing refuses the field by name, stating that `needed_for = "users"` replaced it
+
+### Requirement: A template's text may come from a file
+
+A template SHALL take its text from `content` or from `file`, read at evaluation, and SHALL be refused at evaluation when both or neither are set.
+A template's rendered name SHALL be its `name`, defaulting to its attribute name, and two templates of one name SHALL be refused.
+
+#### Scenario: A template read from a file under another name
+
+- **WHEN** a template sets `file` to a file holding placeholders and `name` to another name
+- **THEN** the rendered template is installed under that name with the file's text substituted
+
+#### Scenario: Both sources are refused
+
+- **WHEN** a template sets both `file` and `content`
+- **THEN** evaluation fails naming the template
+
+### Requirement: An SSH key may be read from a command
+
+An installation whose manifest names `ageSshKeyCommand` SHALL run that argument vector without a shell, read the SSH private key from its standard output into memory, and convert it by handing it to the converter on standard input.
+The key SHALL NOT be written to a file or placed in an argument vector, and a command that fails, prints nothing or prints a key that does not convert SHALL refuse the installation.
+
+#### Scenario: The command's key decrypts
+
+- **WHEN** a manifest's only identity is a command printing an ed25519 key whose age form is a document's recipient
+- **THEN** the installation decrypts the document, and its output does not contain the key
+
+#### Scenario: A failing command is a refusal
+
+- **WHEN** the command exits non-zero
+- **THEN** the installation refuses with `safix::install_ssh_key_command_failed`, naming the program and the exit status

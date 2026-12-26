@@ -48,7 +48,7 @@ The exit status does not change under `--json`: a run exits non-zero exactly whe
 Documents that depend on the declarations also carry `declaration`, naming the source kind (`flake`, `nix-entry` or `declaration-file`) and its repository-relative path, and `profile`, the selected profile's name.
 Each entry of a `list/1` or `check/1` document carries what the selected profile's contract declares for it: `required`, `description`, `variable` and `scopes`.
 Under a declaration file these are read from `safix.toml`, and an entry of a profile other than `default` is matched through its placement `<entry>--<profile>`.
-Under a flake or a nix entry the contract is empty, so every entry is required, has no description and no scope, and takes the variable its name yields.
+Under a flake or a nix entry these are read from `flake.safix.delivery`, which declares the default profile and the scopes; an entry it does not declare, and every entry when it declares nothing, is required, has no description and no scope, and takes the variable its name yields.
 A declared `default` is a value, and no document carries it.
 
 ## Versions and stable fields
@@ -78,6 +78,8 @@ Three findings have `fails` false: `safix::check::recipient_roster_tag_matched`,
 `mints` lists what mints a fresh value for each declared entry the file holds an earlier value of.
 
 `safix::check::storage_root_unwalkable` names a storage root that was not searched because `at`, one of its components, is a symbolic link or a `.git` directory; `root` and `at` are relative to the vault root when `inVault` is true.
+
+`safix::check::generated_orphan` names one generated file no placement names, as `file`, relative to the vault root when `inVault` is true.
 
 ## What `present` means
 

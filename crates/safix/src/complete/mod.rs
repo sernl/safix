@@ -501,10 +501,10 @@ mod tests {
     }
 
     #[test]
-    fn generate_offers_exactly_its_three_flags() {
+    fn generate_offers_exactly_its_four_flags() {
         assert_eq!(
             fixed(&["safix", "generate", "--"]),
-            vec!["--regenerate", "--yes", "--allow-disk-staging"]
+            vec!["--regenerate", "--yes", "--allow-disk-staging", "--tag"]
         );
     }
 
@@ -512,7 +512,7 @@ mod tests {
     fn a_flag_given_once_is_not_offered_again() {
         assert_eq!(
             fixed(&["safix", "generate", "--yes", "--"]),
-            vec!["--regenerate", "--allow-disk-staging"]
+            vec!["--regenerate", "--allow-disk-staging", "--tag"]
         );
     }
 
@@ -575,7 +575,39 @@ mod tests {
         );
         assert_eq!(
             fixed(&["safix", "sync", ""]),
-            vec!["clan", "keepassxc", "pass", "bitwarden", "1password"]
+            vec![
+                "clan",
+                "keepassxc",
+                "pass",
+                "bitwarden",
+                "1password",
+                "secret-service",
+                "lastpass",
+                "protonpass",
+                "dashlane",
+                "bws",
+                "passbolt",
+                "keeper",
+                "sops-file",
+                "age-dotenv",
+                "gopass",
+                "passage",
+                "ejson",
+                "kubernetes",
+                "macos-keychain",
+                "setec",
+                "openbao",
+                "hashicorp-vault",
+                "aws-secrets-manager",
+                "aws-parameter-store",
+                "google-secret-manager",
+                "azure-key-vault",
+                "scaleway-secret-manager",
+                "doppler",
+                "infisical",
+                "fly",
+                "cloudflare",
+            ]
         );
     }
 

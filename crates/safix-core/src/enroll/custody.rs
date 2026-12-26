@@ -56,6 +56,7 @@ const PROBE_VALUE: &str = "safix-reachability-probe";
 
 /// Where a mirrored copy of the credentials goes.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Transport {
     /// The session's secret service, which prompts for nothing when the
     /// database behind it is unlocked.

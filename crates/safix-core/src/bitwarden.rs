@@ -84,18 +84,14 @@ use serde_json::{Map, Value};
 use zeroize::Zeroizing;
 
 use crate::endpoint::{
-    self, Capabilities, Channel, Endpoint, Existing, Field, FieldName, Record, ResolvedFields,
-    Verdict,
+    Capabilities, Channel, Endpoint, Existing, Field, FieldName, Reading, Record, ResolvedFields,
 };
+use crate::enroll;
 use crate::enroll::custody::DatabasePassword;
 use crate::error::{Error, Result};
 use crate::model::{Bitwarden as Declared, BitwardenMapping, BitwardenMode};
-use crate::progress::{Progress, log};
 use crate::secret::Secret;
-use crate::set::{self, ValueSource};
-use crate::sync::{self, Outcome, Tally};
-use crate::workspace::Workspace;
-use crate::{bridge, enroll, scratch};
+use crate::sync::{Outcome, Tally};
 
 /// The environment variable naming the client, so a hermetic check can point
 /// safix at a stub without a real `bw` on the host.
@@ -372,21 +368,6 @@ impl Bitwarden {
         self.claims.get(address).map(|claim| claim.mapping.as_str())
     }
 
-    /// The agreement the item's own hidden field remembers, as the bytes it
-    /// holds.
-    ///
-    /// An unreadable or absent memory is treated as absent rather than as a
-    /// refusal, exactly as `crate::bridge`'s own memory is: it is safix's
-    /// bookkeeping, and a run that stopped over it would refuse a mapping whose
-    /// two sides it can see perfectly well.
-    #[must_use]
-    pub fn recorded(&self, address: &str) -> Option<Secret> {
-        let identifier = self.resolve(address).ok().flatten()?;
-        let item = self.read_item(&identifier).ok()?;
-        let line = custom_field(&item, STATE_FIELD)?;
-        Secret::read_from(&mut line.as_bytes()).ok()
-    }
-
     /// Write one item: the value, the declared fields, and the agreement when
     /// the mode records one — all in one invocation.
     ///
@@ -585,26 +566,22 @@ impl Bitwarden {
     }
 }
 
+/// This transport's unlock is [`Bitwarden::preflight`], which takes the one
+/// thing a trait method cannot be handed — the prompt the master password is
+/// asked on — and additionally performs the refresh and the two refusals that
+/// have to precede the first read of a run.
 impl Endpoint for Bitwarden {
-    /// Nothing, and the absence is deliberate.
-    ///
-    /// This transport's unlock is [`Bitwarden::preflight`], which takes the one
-    /// thing a trait method cannot be handed — the prompt the master password is
-    /// asked on — and additionally performs the refresh and the two refusals
-    /// that have to precede the first read of a run. The trait's own `unlock`
-    /// would be a second, weaker entry point to the same contract, which is the
-    /// shape `crate::store`'s own `unlock` refuses for the same reason.
-    fn unlock(&mut self) -> Result<()> {
-        Ok(())
+    fn target(&self) -> &'static str {
+        "bitwarden"
     }
 
-    /// The value at this address and, when the declaration names a field, the
-    /// fields beside it.
+    /// The value at this address, the fields beside it, and the memory the
+    /// item's hidden field holds.
     ///
-    /// One invocation for both, where the keepassxc transport needs two: the
-    /// client prints the whole item as JSON, so the value and the fields arrive
-    /// together and there is no second pipe for either to travel.
-    fn read(&self, id: &str, declared: &ResolvedFields) -> Result<Option<Record>> {
+    /// One invocation for all three, where the keepassxc transport needs two:
+    /// the client prints the whole item as JSON, so they arrive together and
+    /// there is no second pipe for any of them to travel.
+    fn read(&self, id: &str, declared: &ResolvedFields) -> Result<Option<Reading>> {
         let Some(identifier) = self.resolve(id)? else {
             return Ok(None);
         };
@@ -613,23 +590,88 @@ impl Endpoint for Bitwarden {
             Some(value) => Some(Secret::read_from(&mut value.as_bytes())?),
             None => None,
         };
-        Ok(Some(Record {
-            value,
-            fields: held_fields(&item, declared)?,
+        // An unreadable memory is no memory, as everywhere: it is safix's own
+        // bookkeeping.
+        let memory = custom_field(&item, STATE_FIELD)
+            .and_then(|line| Secret::read_from(&mut line.as_bytes()).ok());
+        Ok(Some(Reading {
+            record: Record {
+                value,
+                fields: held_fields(&item, declared)?,
+            },
+            memory,
         }))
     }
 
-    /// The value and its declared fields, in one write, with no memory.
-    ///
-    /// A two-way mapping's memory goes in the same write, which is what
-    /// [`Bitwarden::write_item`] takes and this does not: the trait has no
-    /// parameter for it, and a second write to add it would be the window the
-    /// single write exists to close.
-    fn write(&mut self, id: &str, record: &Record, existing: Existing) -> Result<()> {
+    /// The value, its declared fields and the memory, in one write.
+    fn write(
+        &mut self,
+        id: &str,
+        record: &Record,
+        existing: Existing,
+        memory: Option<&Secret>,
+    ) -> Result<()> {
         let Some(value) = record.value.as_ref() else {
             return Err(Error::NoValueRead);
         };
-        self.write_item(id, value, &record.fields, None, existing)
+        let line = memory.map(line_of).transpose()?;
+        self.write_item(id, value, &record.fields, line.as_deref(), existing)
+    }
+
+    /// The memory, beside the value the vault already holds, in the one write
+    /// this transport makes: the item is read, the memory set on it, and the
+    /// whole item sent back.
+    fn remember(&mut self, id: &str, memory: &Secret, _declared: ResolvedFields) -> Result<()> {
+        let Some(held) = Endpoint::read(self, id, &ResolvedFields::default())? else {
+            return Ok(());
+        };
+        let Some(carried) = held.record.value else {
+            return Ok(());
+        };
+        let line = line_of(memory)?;
+        self.write_item(
+            id,
+            &carried,
+            &ResolvedFields::default(),
+            Some(&line),
+            Existing::Present,
+        )
+    }
+
+    fn absent(
+        &self,
+        mapping: &str,
+        address: &str,
+        mode: &'static str,
+        existing: Existing,
+    ) -> Error {
+        match existing {
+            Existing::Absent => Error::BitwardenItemAbsent {
+                mapping: mapping.to_owned(),
+                address: address.to_owned(),
+                mode,
+            },
+            Existing::Present => Error::BitwardenItemEmpty {
+                mapping: mapping.to_owned(),
+                address: address.to_owned(),
+                mode,
+            },
+        }
+    }
+
+    /// An ambiguous address is a refusal of the mapping rather than an
+    /// unjudgeable side: nothing about the vault is unknown, and what the
+    /// operator has to do is rename one of two items.
+    fn refuses(&self, error: &Error) -> bool {
+        matches!(error, Error::BitwardenItemAmbiguous { .. })
+    }
+
+    fn failed(&self, address: &str, output: String) -> Error {
+        Error::BitwardenCommandFailed {
+            address: address.to_owned(),
+            arguments: String::from("<the safix write path>"),
+            output,
+        }
     }
 
     /// Every item under the folders the declarations name.
@@ -664,6 +706,20 @@ impl Endpoint for Bitwarden {
     fn capabilities(&self) -> Capabilities {
         CAPABILITIES
     }
+}
+
+/// The memory line, as the payload's hidden field carries it.
+///
+/// The memory is a format tag and a digest rather than a value, which is why it
+/// may become a string at all; it still lands nowhere but the item it is about.
+fn line_of(memory: &Secret) -> Result<String> {
+    let mut bytes = Zeroizing::new(Vec::new());
+    memory
+        .write_to(&mut *bytes)
+        .map_err(|cause| Error::SecretRead { cause })?;
+    std::str::from_utf8(&bytes)
+        .map(str::to_owned)
+        .map_err(|_| Error::NoValueRead)
 }
 
 /// The client [`PROGRAM_OVERRIDE`] names, or `bw`.
@@ -1148,6 +1204,12 @@ fn piece_of(field: &Field) -> Piece<'_> {
     }
 }
 
+// ── what a run over this target reports ──
+//
+// The converge itself is [`crate::converge`]'s, shared with every store
+// target; what stays here is this target's selection and the shape of its
+// report.
+
 /// One mapping's line in a run's report.
 pub struct Converged {
     /// The mapping's declared name.
@@ -1211,148 +1273,6 @@ impl Report {
     }
 }
 
-/// A value already in hand, for the write path that expects to read one.
-///
-/// The same seam `crate::sync` uses and for the same reason: a mirrored value
-/// was read once, from the vault, and there is nothing to compare it against,
-/// so this hands it over and the rest of the write path is unchanged. Its own
-/// copy rather than that module's, because that one is private to the target it
-/// was written for and this target drives its own convergence.
-struct Held(Option<Secret>);
-
-impl ValueSource for Held {
-    fn read(&mut self, _user: &str, _name: &str) -> Result<Secret> {
-        self.0.take().ok_or(Error::NoValueRead)
-    }
-}
-
-/// What a mapping's two sides came back as, and what is to be done about it.
-///
-/// No `Debug`, and every value here is zeroed when the run returns.
-enum Decision {
-    /// Nothing to do.
-    Settled(Outcome),
-    /// Write the vault's side.
-    Push(Pushing),
-    /// Write this value into safix, and record the agreement when the mode
-    /// remembers one.
-    Pull { value: Secret, remember: bool },
-}
-
-/// One vault write: the value, the declared fields beside it, whether the item
-/// is already there, and whether the agreement is recorded in the same write.
-struct Pushing {
-    /// The value the item will hold, which is the one it already holds when
-    /// only the fields moved.
-    value: Secret,
-    /// Whether this mode records the agreement, in this same write.
-    remember: bool,
-    /// The declared fields, resolved, that ride along.
-    resolved: ResolvedFields,
-    /// Whether the vault already holds the item.
-    existing: Existing,
-    /// The declared fields the item did not match, when the value itself
-    /// agreed; empty when the value is what moved.
-    drifted: Vec<&'static str>,
-}
-
-impl Pushing {
-    /// What a completed write of this push is reported as.
-    fn outcome(self) -> Outcome {
-        if self.drifted.is_empty() {
-            return Outcome::Updated;
-        }
-        Outcome::FieldsUpdated(self.drifted)
-    }
-}
-
-/// Converge every declared mapping, or the ones named.
-///
-/// # No write burst, and that asymmetry is a decision
-///
-/// `crate::sync` reads every mapping, decides, and only then writes, because a
-/// kdbx save rewrites and re-uploads the whole database — 292 MB on the fleet
-/// it was written for (`crate::sync`'s own header, its "Two phases" section).
-/// This target writes one item per call over a network, so deferring the writes
-/// would buy nothing and would delay every safix-side commit to the end of the
-/// run. Each mapping is decided and acted on in turn.
-///
-/// # Errors
-///
-/// [`Error::UnknownSyncMapping`] when a named mapping is not one that is
-/// declared, and every refusal [`Bitwarden::preflight`] raises — an
-/// unavailable client, a locked or unauthenticated one, a declared server that
-/// is not the one reached, and a failed refresh. Each of those stops the whole
-/// run and is raised before the first mapping is read, for the reason
-/// `crate::sync` raises its own there: a run that discovered them partway
-/// through would already have said "unchanged" about mappings it never looked
-/// at. Anything about one mapping is that mapping's outcome rather than the
-/// run's.
-pub fn run(
-    workspace: &Workspace,
-    progress: &dyn Progress,
-    password: &mut Prompt<'_>,
-    only: &[String],
-) -> Result<Report> {
-    scratch::set_floor(workspace.vault_root());
-    let _guard = scratch::Guard;
-
-    let declared = workspace.bitwarden()?;
-    let selected = selected(declared, only)?;
-    if selected.is_empty() {
-        return Ok(Report {
-            server: declared.server.clone().unwrap_or_default(),
-            converged: Vec::new(),
-            lingering: Vec::new(),
-        });
-    }
-
-    let mut vault = Bitwarden::new(declared);
-    if let Err(reason) = vault.preflight(password) {
-        vault.lock();
-        return Err(reason);
-    }
-
-    let converged = converge(workspace, progress, &vault, declared, &selected);
-    let lingering = lingering(&vault, declared);
-    vault.lock();
-
-    Ok(Report {
-        server: vault.server(),
-        converged,
-        lingering,
-    })
-}
-
-/// Every selected mapping decided and acted on, in declaration order.
-fn converge(
-    workspace: &Workspace,
-    progress: &dyn Progress,
-    vault: &Bitwarden,
-    declared: &Declared,
-    selected: &[&BitwardenMapping],
-) -> Vec<Converged> {
-    let mut converged = Vec::with_capacity(selected.len());
-    for mapping in selected {
-        let address = declared.address_of(mapping);
-        let outcome = match decide(workspace, vault, mapping, &address) {
-            Decision::Settled(outcome) => outcome,
-            Decision::Push(pushing) => push(progress, vault, mapping, &address, pushing),
-            Decision::Pull { value, remember } => pull(
-                workspace, progress, vault, mapping, &address, value, remember,
-            ),
-        };
-        converged.push(Converged {
-            mapping: mapping.id.clone(),
-            mode: mapping.mode,
-            safix: format!("{}.{}", mapping.safix.user, mapping.safix.name),
-            address,
-            outcome,
-        });
-    }
-    converged
-}
-
 /// The mappings one run acts on, refusing before any of them is touched.
 ///
 /// `pub(crate)` rather than private: [`crate::audit`]'s bitwarden target
@@ -1377,385 +1297,6 @@ pub(crate) fn selected<'a>(
         mappings.push(mapping);
     }
     Ok(mappings)
-}
-
-/// Items under a declared folder that no declared mapping accounts for.
-///
-/// `pub(crate)` rather than private: [`crate::audit`]'s bitwarden target
-/// reports the identical list rather than a second computation of it.
-///
-/// A client that will not enumerate yields nothing rather than a refusal: the
-/// lingering list is information beside the report, and a run whose mappings
-/// all converged is not made a failure by an item nobody declared.
-pub(crate) fn lingering(vault: &Bitwarden, declared: &Declared) -> Vec<String> {
-    let claimed: Vec<String> = declared
-        .mappings
-        .iter()
-        .map(|mapping| declared.address_of(mapping))
-        .collect();
-    vault
-        .list()
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|address| !claimed.contains(address))
-        .collect()
-}
-
-/// Read both sides of one mapping and decide what its mode says to do.
-///
-/// The value verdict is decided first and a field divergence never displaces
-/// it, for the reason `crate::sync`'s own `decide` gives: the same write that
-/// repairs the value carries the fields, so reporting the lesser fact would
-/// bury the greater one.
-fn decide(
-    workspace: &Workspace,
-    vault: &Bitwarden,
-    mapping: &BitwardenMapping,
-    address: &str,
-) -> Decision {
-    // Before either side is read: a declaration this target cannot honour is
-    // refused rather than partly written, and the refusal costs no read.
-    let declared = match endpoint::resolve_fields(
-        workspace,
-        "bitwarden",
-        &mapping.safix.user,
-        &mapping.bitwarden.fields,
-        &CAPABILITIES,
-    ) {
-        Ok(declared) => declared,
-        Err(reason) => return Decision::Settled(Outcome::Refused(reason)),
-    };
-
-    let held = match vault.read(address, &declared) {
-        Ok(held) => held,
-        // An ambiguous address is a refusal of the mapping rather than an
-        // unjudgeable side: nothing about the vault is unknown, and what the
-        // operator has to do is rename one of two items.
-        Err(reason @ Error::BitwardenItemAmbiguous { .. }) => {
-            return Decision::Settled(Outcome::Refused(reason));
-        }
-        Err(reason) => return Decision::Settled(Outcome::NotJudged(reason)),
-    };
-    let existing = if held.is_some() {
-        Existing::Present
-    } else {
-        Existing::Absent
-    };
-    let (theirs, held_fields) = match held {
-        Some(record) => (record.value, record.fields),
-        None => (None, ResolvedFields::default()),
-    };
-    let ours = match bridge::held_by_safix(
-        workspace,
-        &mapping.id,
-        &mapping.safix.user,
-        &mapping.safix.name,
-    ) {
-        Ok(held) => held,
-        Err(reason) => return Decision::Settled(Outcome::NotJudged(reason)),
-    };
-
-    let drifted = declared.diff(&held_fields);
-
-    match mapping.mode {
-        BitwardenMode::SafixToBitwarden => match (ours, theirs) {
-            (None, _) => Decision::Settled(Outcome::Refused(empty_source(workspace, mapping))),
-            (Some(ours), Some(theirs)) if ours.equals(&theirs) => {
-                repairing_fields(ours, declared, drifted, existing, false)
-            }
-            (Some(ours), _) => Decision::Push(Pushing {
-                value: ours,
-                remember: false,
-                resolved: declared,
-                existing,
-                drifted: Vec::new(),
-            }),
-        },
-
-        BitwardenMode::BitwardenToSafix => match (ours, theirs) {
-            (_, None) if existing == Existing::Absent => {
-                Decision::Settled(Outcome::Refused(Error::BitwardenItemAbsent {
-                    mapping: mapping.id.clone(),
-                    address: address.to_owned(),
-                    mode: mapping.mode.as_str(),
-                }))
-            }
-            (_, None) => Decision::Settled(Outcome::Refused(Error::BitwardenItemEmpty {
-                mapping: mapping.id.clone(),
-                address: address.to_owned(),
-                mode: mapping.mode.as_str(),
-            })),
-            // The declaration is the author of a field, and this mode writes
-            // safix rather than the vault, so a field difference is reported
-            // and nothing is written.
-            (Some(ours), Some(theirs)) if ours.equals(&theirs) => diverging_fields(drifted),
-            (_, Some(theirs)) => Decision::Pull {
-                value: theirs,
-                remember: false,
-            },
-        },
-
-        BitwardenMode::Backup => match (ours, theirs) {
-            (None, _) => Decision::Settled(Outcome::Refused(empty_source(workspace, mapping))),
-            // Absence is the one case `backup` writes, so the declared fields
-            // ride along with the value that creates the item.
-            (Some(ours), None) => Decision::Push(Pushing {
-                value: ours,
-                remember: false,
-                resolved: declared,
-                existing,
-                drifted: Vec::new(),
-            }),
-            (Some(ours), Some(theirs)) if ours.equals(&theirs) => diverging_fields(drifted),
-            // The whole of what `backup` is: an existing differing value is
-            // reported and never overwritten.
-            (Some(_), Some(_)) => Decision::Settled(Outcome::Conflict),
-        },
-
-        BitwardenMode::TwoWay => two_way(vault, address, ours, theirs, declared, drifted, existing),
-    }
-}
-
-/// A two-way mapping's decision: the shared judge's verdict over the two
-/// values and the agreement the item's own hidden field remembers.
-///
-/// The memory is consulted only where both sides hold a value and they differ,
-/// which is the only case the judge asks about it, and an absent or unreadable
-/// memory is an absence rather than a refusal.
-fn two_way(
-    vault: &Bitwarden,
-    address: &str,
-    ours: Option<Secret>,
-    theirs: Option<Secret>,
-    declared: ResolvedFields,
-    drifted: Vec<&'static str>,
-    existing: Existing,
-) -> Decision {
-    let differ = match (ours.as_ref(), theirs.as_ref()) {
-        (Some(ours), Some(theirs)) => !ours.equals(theirs),
-        _ => false,
-    };
-    let remembered = if differ {
-        vault.recorded(address)
-    } else {
-        None
-    };
-    let agreement = |remembered: &Secret, value: &Secret| agrees(remembered, value);
-    let verdict = endpoint::judge(
-        ours.as_ref(),
-        theirs.as_ref(),
-        remembered.as_ref(),
-        &agreement,
-    );
-    match verdict {
-        Verdict::Unchanged => match ours {
-            // A field has one author, so a two-way mapping's fields converge
-            // toward the declaration — and no agreement is recorded for one,
-            // because there is nothing for a memory to arbitrate.
-            Some(ours) => repairing_fields(ours, declared, drifted, existing, false),
-            None => Decision::Settled(Outcome::Unchanged),
-        },
-        Verdict::Conflict => Decision::Settled(Outcome::Conflict),
-        Verdict::PushValue { remember } => match ours {
-            Some(value) => Decision::Push(Pushing {
-                value,
-                remember,
-                resolved: declared,
-                existing,
-                drifted: Vec::new(),
-            }),
-            None => Decision::Settled(Outcome::Conflict),
-        },
-        Verdict::PullValue { remember } => match theirs {
-            Some(value) => Decision::Pull { value, remember },
-            None => Decision::Settled(Outcome::Conflict),
-        },
-    }
-}
-
-/// The two sides' values agree: either there is nothing to do, or the declared
-/// fields moved and this mode writes them.
-fn repairing_fields(
-    ours: Secret,
-    resolved: ResolvedFields,
-    drifted: Vec<&'static str>,
-    existing: Existing,
-    remember: bool,
-) -> Decision {
-    if drifted.is_empty() {
-        return Decision::Settled(Outcome::Unchanged);
-    }
-    Decision::Push(Pushing {
-        value: ours,
-        remember,
-        resolved,
-        existing,
-        drifted,
-    })
-}
-
-/// The two sides' values agree and this mode does not write the vault's side,
-/// so a field difference is the finding.
-fn diverging_fields(drifted: Vec<&'static str>) -> Decision {
-    if drifted.is_empty() {
-        return Decision::Settled(Outcome::Unchanged);
-    }
-    Decision::Settled(Outcome::FieldsDiverged(drifted))
-}
-
-/// Whether the remembered agreement is the one this value would have recorded.
-///
-/// Compared as bytes against the line a converging write would have written,
-/// which is what makes a memory written under a tag this version does not know
-/// behave as no memory at all.
-fn agrees(remembered: &Secret, value: &Secret) -> bool {
-    let line = memory_of(value);
-    Secret::read_from(&mut line.as_bytes()).is_ok_and(|written| written.equals(remembered))
-}
-
-/// The line a converging two-way write records the agreement as.
-///
-/// `crate::sync::FORMAT` rather than a tag of this target's own: one reader
-/// understands both targets' memories.
-#[must_use]
-pub fn memory_of(value: &Secret) -> String {
-    sync::memory_of(value)
-}
-
-/// safix holds nothing for this mapping, and its mode makes safix the source.
-///
-/// [`Error::SyncSourceEmpty`] rather than a variant of this target's own: the
-/// refusal is about safix's own half and says nothing about a vault.
-fn empty_source(workspace: &Workspace, mapping: &BitwardenMapping) -> Error {
-    let (file, generated) = workspace
-        .resolve(&mapping.safix.user, &mapping.safix.name)
-        .map_or_else(
-            |_| (String::new(), false),
-            |placement| (placement.file.clone(), placement.generator.is_some()),
-        );
-    Error::SyncSourceEmpty {
-        mapping: mapping.id.clone(),
-        user: mapping.safix.user.clone(),
-        name: mapping.safix.name.clone(),
-        file,
-        generated,
-    }
-}
-
-/// Write the vault's side — the value, the declared fields and the agreement —
-/// in one invocation.
-fn push(
-    progress: &dyn Progress,
-    vault: &Bitwarden,
-    mapping: &BitwardenMapping,
-    address: &str,
-    pushing: Pushing,
-) -> Outcome {
-    log(
-        progress,
-        &format!(
-            "safix: flake.safix.users.{}.{} -> {address}",
-            mapping.safix.user, mapping.safix.name,
-        ),
-    );
-    let memory = if pushing.remember {
-        Some(memory_of(&pushing.value))
-    } else {
-        None
-    };
-    if let Err(reason) = vault.write_item(
-        address,
-        &pushing.value,
-        &pushing.resolved,
-        memory.as_deref(),
-        pushing.existing,
-    ) {
-        return Outcome::Refused(reason);
-    }
-    pushing.outcome()
-}
-
-/// Write safix's side through the ordinary write path, and the agreement when
-/// the mode remembers one.
-///
-/// Only the value crosses. A field is a declaration and safix's side has
-/// nowhere to hold one, so this function is unchanged by the field axis except
-/// for the memory's own write, which carries the fields the declaration names
-/// because it is the same item write.
-fn pull(
-    workspace: &Workspace,
-    progress: &dyn Progress,
-    vault: &Bitwarden,
-    mapping: &BitwardenMapping,
-    address: &str,
-    value: Secret,
-    remember: bool,
-) -> Outcome {
-    log(
-        progress,
-        &format!(
-            "safix: {address} -> flake.safix.users.{}.{}",
-            mapping.safix.user, mapping.safix.name,
-        ),
-    );
-
-    // The memory is derived before the write path below consumes the value.
-    let memory = memory_of(&value);
-    let status = set::run_committing(
-        workspace,
-        progress,
-        &mut Held(Some(value)),
-        &mapping.safix.user,
-        &mapping.safix.name,
-        &commit_subject(mapping),
-    );
-    match status {
-        Err(reason) => return Outcome::Refused(reason),
-        // sops refused and has said why on its own standard error, which is
-        // inherited. Reporting it as this mapping's refusal keeps the rest of
-        // the run going and the report honest about which mapping it was.
-        Ok(status) if status != 0 => {
-            return Outcome::Refused(Error::BitwardenCommandFailed {
-                address: address.to_owned(),
-                arguments: String::from("<the safix write path>"),
-                output: format!("sops exited {status}; its own message is above"),
-            });
-        }
-        Ok(_) => {}
-    }
-
-    if remember {
-        // The memory lands beside the value the vault already holds, in the
-        // one write this transport makes: the item is read, the memory set on
-        // it, and the whole item sent back.
-        let held = match vault.read(address, &ResolvedFields::default()) {
-            Ok(Some(record)) => record,
-            Ok(None) => return Outcome::Pulled,
-            Err(reason) => return Outcome::Refused(reason),
-        };
-        let Some(carried) = held.value else {
-            return Outcome::Pulled;
-        };
-        if let Err(reason) = vault.write_item(
-            address,
-            &carried,
-            &ResolvedFields::default(),
-            Some(&memory),
-            Existing::Present,
-        ) {
-            return Outcome::Refused(reason);
-        }
-    }
-    Outcome::Pulled
-}
-
-/// The commit subject a mirrored value lands under.
-#[must_use]
-pub fn commit_subject(mapping: &BitwardenMapping) -> String {
-    format!(
-        "chore(safix): sync {} for {}",
-        mapping.id, mapping.safix.user
-    )
 }
 
 #[cfg(test)]
@@ -1915,16 +1456,10 @@ mod tests {
         );
     }
 
-    /// The memory is a hidden custom field of the item itself, in the format
-    /// the keepassxc target's own memory uses — asserted against the literal,
-    /// because the other side of that agreement is `crate::sync::FORMAT` and a
-    /// drift between them would make one reader of two memories impossible.
+    /// The memory is a hidden custom field of the item itself.
     #[test]
-    fn the_memory_is_a_hidden_field_in_the_shared_format() {
-        let line = memory_of(&secret("the-value"));
-        assert!(line.starts_with("safix-sync-v1 "));
-        assert_eq!(line, sync::memory_of(&secret("the-value")));
-
+    fn the_memory_is_a_hidden_field_of_the_item() {
+        let line = "safix-sync-v2 the-record".to_owned();
         let payload = payload_of(
             None,
             "grafana",

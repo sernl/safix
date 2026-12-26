@@ -12,6 +12,9 @@
       projectRootFile = "flake.nix";
       flakeCheck = true;
       programs.nixfmt.enable = true;
+      # What `safix migrate plan` writes, compared byte for byte by
+      # `the_committed_declarations_are_what_the_generator_writes`.
+      programs.nixfmt.excludes = [ "modules/flake/checks/migrate-plan/*/declarations.nix" ];
     };
   };
 }

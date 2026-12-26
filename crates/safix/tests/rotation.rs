@@ -67,6 +67,31 @@ fn overdue_fleet() -> Fixture {
     fixture
 }
 
+/// The seconds a `list` row's countdown column reads, written `<d>d HH:MM:SS`
+/// as the last two fields of the row.
+fn countdown_seconds(row: &str) -> u64 {
+    let mut fields = row.split_whitespace().rev();
+    let clock = fields.next().expect("the row ends in a countdown");
+    let days = fields
+        .next()
+        .and_then(|days| days.strip_suffix('d'))
+        .expect("the countdown names its days");
+    let parts: Vec<u64> = clock
+        .split(':')
+        .map(|part| part.parse().expect("a countdown field is a number"))
+        .collect();
+    let [hours, minutes, seconds] = parts[..] else {
+        panic!("the countdown reads HH:MM:SS: {row}");
+    };
+    let days: u64 = days.parse().expect("the days are a number");
+    [(days, 86_400), (hours, 3_600), (minutes, 60), (seconds, 1)]
+        .into_iter()
+        .try_fold(0_u64, |total, (count, unit)| {
+            count.checked_mul(unit)?.checked_add(total)
+        })
+        .expect("a countdown fits in u64")
+}
+
 /// The two remedies, named by what can mint the value and nothing else.
 #[test]
 fn check_names_rotate_for_a_generated_value_and_set_for_a_typed_one() {
@@ -126,21 +151,46 @@ fn rotate_due_mints_the_generated_value_lists_the_typed_one_and_restarts_the_cou
         before.output()
     );
 
+    let rotate_started = safix_core::stamps::now();
     fixture
         .run(&["rotate", "--due", "--yes"])
         .expect_success("rotating everything due")
         .says("safix set alice mail-password");
+    let rotate_ended = safix_core::stamps::now();
 
+    let (_, updated) = fixture
+        .stamps_of("state/safix/definitions/alice/api-token.stamps")
+        .expect("the rotation leaves a stamp record");
+    assert!(
+        (rotate_started..=rotate_ended).contains(&updated),
+        "the stamp moves to the rotation's own second: {updated} not in \
+         {rotate_started}..={rotate_ended}"
+    );
+
+    // The countdown is the interval less the time since the recorded write,
+    // read at whichever second `list` read the clock in; bracketing that
+    // second keeps the assertion exact however slowly the machine runs.
+    let list_started = safix_core::stamps::now();
     let after = fixture.run(&["list", "alice"]).expect_success("listing");
+    let list_ended = safix_core::stamps::now();
     let rotated = after
         .output()
         .lines()
         .find(|line| line.starts_with("api-token "))
         .expect("the rotated entry has a row")
         .to_owned();
+    let countdown = countdown_seconds(&rotated);
+    let deadline = updated.checked_add(HOUR).expect("a deadline fits in u64");
+    let earliest = deadline
+        .checked_sub(list_ended)
+        .expect("the listing ends before the deadline");
+    let latest = deadline
+        .checked_sub(list_started)
+        .expect("the listing starts before the deadline");
     assert!(
-        rotated.ends_with("0d 01:00:00") || rotated.ends_with("0d 00:59:59"),
-        "the rotated value's countdown restarts at its full hour:\n{rotated}"
+        (earliest..=latest).contains(&countdown),
+        "the rotated value's countdown restarts at its full hour, read between {earliest} \
+         and {latest} seconds before its deadline:\n{rotated}"
     );
     fixture
         .run(&["check"])

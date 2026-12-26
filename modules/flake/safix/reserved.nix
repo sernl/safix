@@ -21,7 +21,7 @@
 # reasonably name a mapping buys nothing.
 #
 # `crates/safix-core/src/bridge.rs`'s `RESERVED_MAPPING_WORDS` carries the same
-# six words in the same order, and `checks.safix-reserved-words` is what holds
+# words in the same order, and `checks.safix-reserved-words` is what holds
 # the two equal — the runtime reaches a mapping name from a projection no
 # `violationsOf` ever saw, so both halves need the list and neither may be the
 # one that drifts.
@@ -33,5 +33,31 @@
     "bitwarden"
     "1password"
     "all"
+    "secret-service"
+    "lastpass"
+    "protonpass"
+    "dashlane"
+    "bws"
+    "passbolt"
+    "keeper"
+    "sops-file"
+    "age-dotenv"
+    "gopass"
+    "passage"
+    "ejson"
+    "kubernetes"
+    "macos-keychain"
+    "setec"
+    "openbao"
+    "hashicorp-vault"
+    "aws-secrets-manager"
+    "aws-parameter-store"
+    "google-secret-manager"
+    "azure-key-vault"
+    "scaleway-secret-manager"
+    "doppler"
+    "infisical"
+    "fly"
+    "cloudflare"
   ];
 }

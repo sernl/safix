@@ -7,8 +7,8 @@ title: "Syncing to password managers"
 This page shows you how to keep a declared entry and one entry in another store from drifting apart.
 At the end a mapping names both sides, `safix audit` tells you whether they agree, and `safix sync` converges the one that has not moved.
 
-Mappings are declared in nix, in a flake-parts module of the declaring flake.
-A `safix.toml` refuses the `[bridge]`, `[keepassxc]`, `[pass]`, `[bitwarden]` and `[onepassword]` tables with `safix::declaration_field_refused`.
+Mappings are declared in nix, in a flake-parts module of the declaring flake, or in a `safix.toml`; [In safix.toml](#in-safixtoml) shows the second.
+The clan bridge is declared in nix alone, and a `safix.toml` refuses `[bridge]` with `safix::declaration_field_refused`.
 
 ## A mapping
 
@@ -41,7 +41,7 @@ It is the word you pass to narrow a run, and an identifier colliding with a targ
 ## The modes
 
 A mode is written as its two endpoints in the order the value moves, using `safix` and the target's word.
-clan takes the first three; the password managers take all four.
+clan takes the first three; the other targets take all four, except where a store's own command cannot serve one, which is refused at evaluation.
 
 | mode | what it does |
 |---|---|
@@ -56,15 +56,144 @@ Every run reads both sides before it writes either, so a mapping whose sides agr
 
 ## How a conflict is judged
 
-The last agreement is remembered beside the mapped entry, as one line holding a format tag and a fingerprint of the agreed value.
-The fingerprint never reaches safix's own plaintext trees.
+The last agreement is remembered beside the mapped entry, as one line holding a format tag, the cost of a hash, a random salt, and a slow hash of the agreed value.
+A run whose two sides agree does not rewrite it, and it never reaches safix's own plaintext trees.
+Where the two sides differ and the line is damaged, or a newer safix wrote it, the mapping is refused as [`safix::sync_memory_unreadable`](../reference/refusals.md) and nothing is written for it.
 
 Where the target can hold a hidden field on the item itself, that memory lives there.
-Where it cannot, it is a companion entry named for the mapped one plus a reserved suffix.
+On a SOPS or age-encrypted dotenv file it is in the file, encrypted with the rest.
+Elsewhere it is a companion entry named for the mapped one plus a reserved suffix.
 Deleting a companion is safe and returns the mapping to bootstrap.
 
 A conflict is a finding and never a guess.
 Where both sides have moved since the last agreement, nothing is written, and the report names the two one-way modes that each resolve it.
+
+## One entry in several stores
+
+Map the same safix entry to more than one store, on any targets but clan, and safix is the hub between them: one `safix sync` judges every mapping of that entry together.
+
+```nix
+{
+  flake.safix.keepassxc.mappings.api = {
+    mode = "two-way";
+    safix = { user = "alice"; name = "api-token"; };
+    kdbx.path = "alice/api";
+  };
+  flake.safix.bitwarden.mappings.api-bw = {
+    mode = "two-way";
+    safix = { user = "alice"; name = "api-token"; };
+    bitwarden.item = "api";
+  };
+  flake.safix.onepassword.mappings.api-op = {
+    mode = "two-way";
+    safix = { user = "alice"; name = "api-token"; };
+    onepassword = { vault = "Private"; item = "api"; };
+  };
+}
+```
+
+Change the item in Bitwarden on your phone and run `safix sync`: the one run pulls the new value into safix and writes it to the KeePassXC entry and the 1Password item.
+
+```text
+api  alice.api-token -> safix/alice/api  two-way  updated
+api-bw  api -> alice.api-token  two-way  pulled
+api-op  alice.api-token -> Private/api  two-way  updated
+```
+
+A store moved when it changed since its last agreement on a two-way mapping, or when a `<target>-to-safix` mapping names it and it holds a value other than safix's.
+There is no ranking of stores; the rules are these.
+
+- One store moved, or several moved to the same value: safix takes that value once, and every other mapping of the entry converges to it in its own mode, in the same run.
+- Two stores moved to different values: nothing is written for the entry, and every mapping of it reports `conflict` and names the mappings that moved.
+- A `<target>-to-safix` mapping whose store would be left holding the old value is never written to, so it is a conflict as well, named with the store that moved.
+- A mapping of the entry that could not be read withholds the whole entry, because its store may have moved too; each mapping that would have been written reports `safix::sync_group_incomplete` instead.
+
+A run narrowed to a target or to named mappings judges only the mappings it selected, as if the others were not declared.
+Run a bare `safix sync` to converge an entry across all of its stores.
+
+`safix audit` prints the entry's stores side by side, after every target's own section:
+
+```text
+across stores:
+  alice.api-token
+    keepassxc  agrees         safix/alice/api  (api)
+    1password  agrees         Private/api  (api-op)
+    bitwarden  differs        api  (api-bw)
+```
+
+Each line says whether that store agrees with safix, differs, holds nothing, has a declared field that differs, or could not be read.
+The table never changes the exit status, which the findings above it already decide.
+
+## Many entries at once
+
+A mirror writes the mappings for you: it selects entries by who holds them, by name and by delivery scope, and names an address template on each store.
+
+```nix
+{
+  flake.safix.mirrors.work = {
+    users = [ "alice" ];
+    group = "oncall";
+    names = [ "api-*" ];
+    keepassxc = {
+      mode = "two-way";
+      kdbx.path = "{user}/{name}";
+    };
+    bitwarden = {
+      mode = "two-way";
+      bitwarden = { folder = "safix"; item = "{user}-{name}"; };
+    };
+  };
+}
+```
+
+Every entry alice or a person in `oncall` holds whose name starts with `api-` gets a KeePassXC mapping and a Bitwarden mapping, named for example `work.alice.api-token`, and the hub judges the two together.
+`safix sync keepassxc work.alice.api-token` narrows to one of them like any mapping.
+An expansion that would reuse a hand-written mapping's name or address, or that a target's own rule refuses, fails evaluation naming the mirror.
+
+`scopes = [ "deploy" ]` narrows a mirror to the entries a delivery scope lists, the same scope `safix run --scope deploy` reads.
+Only entries the mirror's own people hold are selected, so a scope that also lists someone else's entry adds no mapping for it.
+
+## In safix.toml
+
+A project without nix declares the same mappings and mirrors in its `safix.toml`, with the option names in snake case.
+This declares one mapping on each of KeePassXC, `pass`, Bitwarden and 1Password, and mirrors every `deploy-*` entry of alice's into `pass`:
+
+```toml title="modules/flake/checks/declaration-file/fixtures/guide-stores/safix.toml#first-four"
+[keepassxc]
+database = "/home/alice/passwords.kdbx"
+
+[keepassxc.mappings.grafana]
+mode = "two-way"
+safix = { user = "alice", name = "grafana-password" }
+kdbx = { path = "alice/grafana", fields = { username = "alice@example.com" } }
+
+[pass]
+store = "~/.password-store"
+
+[pass.mappings.api]
+mode = "safix-to-pass"
+safix = { user = "alice", name = "api-token" }
+pass = { path = "alice/api" }
+
+[bitwarden.mappings.api-bw]
+mode = "two-way"
+safix = { user = "alice", name = "api-token" }
+bitwarden = { folder = "safix", item = "api" }
+
+[onepassword.mappings.api-op]
+mode = "two-way"
+safix = { user = "alice", name = "api-token" }
+onepassword = { vault = "Private", item = "api" }
+
+[mirrors.deploys]
+users = ["alice"]
+names = ["deploy-*"]
+pass = { mode = "safix-to-pass", pass = { path = "mirrored/{user}/{name}" } }
+```
+
+`safix sync pass` then pushes `api-token` to `alice/api` and each selected entry to `mirrored/alice/<name>`, and no `nix` program runs.
+A mapping the target's rules refuse, which nix reports in a flake check, is refused when the file is read, with `safix::declaration_invalid`.
+A mirror in `safix.toml` selects by `users`, `names` and `scopes`, and has no `group`, because groups are declared in nix.
 
 ## What is never deleted
 
@@ -121,6 +250,9 @@ A clan var is a file's bytes, and clan's own command offers no field beside it.
 
 Nothing of its own.
 Every read and every write is clan's own command with the value on a pipe, so clan's credentials and backends apply unchanged.
+safix runs one clan command per mapping, and for a shared mapping one per machine it tries, and clan keeps an unlocked identity for one command only.
+An identity that prompts, such as an age plugin asking for a PIN or a touch, may therefore prompt once for every clan command a run makes.
+A run started from a terminal gives clan that terminal to prompt on; this has not been observed against a real clan.
 
 safix reads, writes, encrypts, decrypts and parses none of clan's stored files, and a consumer without clan's command cannot reach clan's side at all.
 
@@ -269,6 +401,10 @@ By inheriting a session the operator already established, or a service-account t
 safix runs no sign-in of its own and passes no session token in an argument vector.
 A signed-out run is refused before any mapping's safix side has been decrypted.
 
+With `OP_CONNECT_HOST` and `OP_CONNECT_TOKEN` both set, `op` talks to a 1Password Connect server, where 1Password documents no command that writes an item.
+There `safix sync 1password` serves `1password-to-safix` alone and refuses every other chosen mapping with `safix::manager_mode_refused` before it runs `op`; `safix audit 1password` compares every mode, and neither reports items no mapping declares.
+This was tested against a stand-in and not observed against a Connect server.
+
 #### What it refuses
 
 An absent vault, named as such rather than reported as a failed command.
@@ -276,6 +412,32 @@ An absent vault, named as such rather than reported as a failed command.
 An absent item under a mode that needs one.
 
 No verb this target issues deletes anything.
+
+### The other targets
+
+Each has a page of its own, and [the table of every target](../reference/cli/password-managers.md#the-targets-at-a-glance) says which tool each runs, how a value travels and what was observed; the modes, the conflict rule and the shared refusals above hold for all of them.
+
+| Target | Modes | Page |
+| --- | --- | --- |
+| `lastpass` | all four | [Syncing with LastPass](lastpass.md) |
+| `protonpass` | `safix-to-protonpass`, `protonpass-to-safix`, `backup`; an existing item is never changed | [Syncing with Proton Pass](proton-pass.md) |
+| `dashlane` | `dashlane-to-safix` | [Reading from Dashlane](dashlane.md) |
+| `bws` | `bws-to-safix` | [Reading from Bitwarden Secrets Manager](bitwarden-secrets-manager.md) |
+| `passbolt` | `passbolt-to-safix` | [Reading from Passbolt](passbolt.md) |
+| `keeper` | `keeper-to-safix` | [Reading from Keeper](keeper.md) |
+| `secret-service` | all four | [Syncing with the desktop keyring](secret-service.md) |
+| `macos-keychain` | all four | [Syncing with the macOS keychain](macos-keychain.md) |
+| `gopass`, `passage` | all four | [Syncing with gopass and passage](gopass-and-passage.md) |
+| `sops-file` | all four | [Syncing with a SOPS file safix does not govern](sops-files.md) |
+| `age-dotenv` | all four; the three that write need the file's recipient list | [Syncing with an age-encrypted dotenv file](age-dotenv.md) |
+| `ejson` | `ejson-to-safix` | [Reading an EJSON file](ejson.md) |
+| `kubernetes` | all four | [Syncing with a Kubernetes Secret](kubernetes.md) |
+| `setec` | all four | [Syncing with setec](setec.md) |
+| `openbao`, `hashicorp-vault`, `aws-secrets-manager`, `aws-parameter-store` | all four | [Syncing to secret servers and cloud secret stores](secret-servers.md) |
+| `google-secret-manager`, `azure-key-vault`, `scaleway-secret-manager` | all four | [Syncing to Google, Azure and Scaleway secret stores](cloud-secret-stores.md) |
+| `doppler`, `infisical` | all four | [Syncing to Doppler and Infisical](doppler-and-infisical.md) |
+| `fly` | `backup` | [Copying a value into Fly.io app secrets](fly-secrets.md) |
+| `cloudflare` | `backup` | [Copying a value into Cloudflare Secrets Store](cloudflare-secrets-store.md) |
 
 ## `audit` against `check`
 

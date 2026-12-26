@@ -77,7 +77,7 @@ impl Document {
                                 Some(entry.direction.as_str()),
                                 &entry.safix,
                                 &entry.clan,
-                                (entry.outcome.as_str(), fails, None, refusal),
+                                (entry.outcome.as_str(), fails, None, refusal, None),
                             )
                         })
                         .collect(),
@@ -102,6 +102,7 @@ impl Document {
                                     entry.outcome.is_failure(),
                                     None,
                                     refusal,
+                                    None,
                                 ),
                             )
                         })
@@ -157,7 +158,7 @@ impl Document {
                                 None,
                                 &entry.safix,
                                 &entry.entry,
-                                pass_outcome(&entry.outcome),
+                                converged(&entry.outcome),
                             )
                         })
                         .collect(),
@@ -213,12 +214,46 @@ impl Document {
                                 None,
                                 &entry.safix,
                                 &entry.item,
-                                onepassword_outcome(&entry.outcome),
+                                converged(&entry.outcome),
                             )
                         })
                         .collect(),
                 ),
                 lingering: Some(report.lingering.clone()),
+                ..Target::default()
+            },
+        );
+    }
+
+    /// A store target added since the first four, under its own word.
+    pub fn store_target(&mut self, report: &safix_core::target_report::Report) {
+        self.targets.insert(
+            report.target,
+            Target {
+                location: report.location.clone(),
+                mappings: Some(
+                    report
+                        .converged
+                        .iter()
+                        .map(|entry| {
+                            line(
+                                &entry.mapping,
+                                Some(entry.mode),
+                                None,
+                                &entry.safix,
+                                &entry.address,
+                                converged(&entry.outcome),
+                            )
+                        })
+                        .collect(),
+                ),
+                lingering: Some(
+                    report
+                        .lingering
+                        .iter()
+                        .map(|entry| entry.address.clone())
+                        .collect(),
+                ),
                 ..Target::default()
             },
         );
@@ -239,6 +274,7 @@ type Settled<'a> = (
     bool,
     Option<&'a [&'static str]>,
     Option<&'a Error>,
+    Option<&'a [String]>,
 );
 
 fn line(
@@ -247,7 +283,7 @@ fn line(
     direction: Option<&'static str>,
     safix: &str,
     endpoint: &str,
-    (prose, fails, fields, refusal): Settled<'_>,
+    (prose, fails, fields, refusal, contested): Settled<'_>,
 ) -> Mapping {
     Mapping {
         name: mapping.to_owned(),
@@ -260,50 +296,31 @@ fn line(
         side: None,
         fields: fields.map(<[&'static str]>::to_vec),
         refusal: refusal.map(cause),
+        contested_with: contested.map(<[String]>::to_vec),
     }
 }
 
 fn converged(outcome: &sync::Outcome) -> Settled<'_> {
-    let (fields, refusal) = match outcome {
+    let (fields, refusal, contested) = match outcome {
         sync::Outcome::FieldsUpdated(fields) | sync::Outcome::FieldsDiverged(fields) => {
-            (Some(fields.as_slice()), None)
+            (Some(fields.as_slice()), None, None)
         }
-        sync::Outcome::Refused(error) | sync::Outcome::NotJudged(error) => (None, Some(error)),
+        sync::Outcome::Refused(error) | sync::Outcome::NotJudged(error) => {
+            (None, Some(error), None)
+        }
+        sync::Outcome::Contested(movers) => (None, None, Some(movers.as_slice())),
         sync::Outcome::Unchanged
         | sync::Outcome::Updated
         | sync::Outcome::Pulled
-        | sync::Outcome::Conflict => (None, None),
+        | sync::Outcome::Conflict => (None, None, None),
     };
-    (outcome.as_str(), outcome.is_failure(), fields, refusal)
-}
-
-fn pass_outcome(outcome: &pass::Outcome) -> Settled<'_> {
-    let (fields, refusal) = match outcome {
-        pass::Outcome::FieldsUpdated(fields) | pass::Outcome::FieldsDiverged(fields) => {
-            (Some(fields.as_slice()), None)
-        }
-        pass::Outcome::Refused(error) | pass::Outcome::NotJudged(error) => (None, Some(error)),
-        pass::Outcome::Unchanged
-        | pass::Outcome::Updated
-        | pass::Outcome::Pulled
-        | pass::Outcome::Conflict => (None, None),
-    };
-    (outcome.as_str(), outcome.is_failure(), fields, refusal)
-}
-
-fn onepassword_outcome(outcome: &onepassword::Outcome) -> Settled<'_> {
-    let (fields, refusal) = match outcome {
-        onepassword::Outcome::FieldsUpdated(fields)
-        | onepassword::Outcome::FieldsDiverged(fields) => (Some(fields.as_slice()), None),
-        onepassword::Outcome::Refused(error) | onepassword::Outcome::NotJudged(error) => {
-            (None, Some(error))
-        }
-        onepassword::Outcome::Unchanged
-        | onepassword::Outcome::Updated
-        | onepassword::Outcome::Pulled
-        | onepassword::Outcome::Conflict => (None, None),
-    };
-    (outcome.as_str(), outcome.is_failure(), fields, refusal)
+    (
+        outcome.as_str(),
+        outcome.is_failure(),
+        fields,
+        refusal,
+        contested,
+    )
 }
 
 #[cfg(test)]

@@ -53,7 +53,7 @@ fn finished(command: &mut Command) -> Run {
 /// A run with nothing in its environment and nothing on its path: no
 /// repository, no `nix`, no identity.
 fn bare(fixture: &Fixture, arguments: &[&str]) -> Run {
-    let mut command = Command::new(harness::safix());
+    let mut command = harness::confined(harness::safix());
     command
         .args(arguments)
         .current_dir(fixture.work.join("tmp"))
@@ -237,7 +237,7 @@ fn schema_lists_every_name() {
 #[test]
 fn an_unknown_schema_is_refused_naming_the_known_ones() {
     let fixture = Fixture::new();
-    let mut command = Command::new(harness::safix());
+    let mut command = harness::confined(harness::safix());
     command
         .args(["schema", "nonesuch"])
         .current_dir(fixture.work.join("tmp"))
@@ -882,7 +882,7 @@ fn base64(canary: &str) -> String {
 }
 
 fn run_with_input(program: &str, arguments: &[&str], input: &str) -> String {
-    let mut child = Command::new(program)
+    let mut child = harness::confined(program)
         .args(arguments)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -978,7 +978,7 @@ fn no_document_carries_a_value() {
 
 /// The bytes `age` writes for a fixed value to these recipients.
 fn encrypted(recipients: &[&str]) -> Vec<u8> {
-    let mut age = Command::new("age");
+    let mut age = harness::confined("age");
     age.arg("--encrypt");
     for recipient in recipients {
         age.args(["-r", recipient]);

@@ -63,7 +63,9 @@ pub(crate) struct Storing {
     pub(crate) mode: Option<String>,
     pub(crate) owner: Option<String>,
     pub(crate) group: Option<String>,
-    pub(crate) needed_for_users: bool,
+    pub(crate) needed_for: String,
+    pub(crate) delivery: String,
+    pub(crate) intermediary: bool,
     pub(crate) restart_units: Vec<String>,
     pub(crate) reload_units: Vec<String>,
 }
@@ -87,6 +89,7 @@ pub(crate) struct Effective {
     pub(crate) default: Option<String>,
     pub(crate) kind: Option<String>,
     pub(crate) as_path: bool,
+    pub(crate) redact: Option<bool>,
     pub(crate) composed: Option<String>,
     pub(crate) encoding: Option<String>,
     pub(crate) extract: Option<Extract>,
@@ -109,8 +112,12 @@ pub struct Declarations {
     pub(crate) users: BTreeMap<String, User>,
     pub(crate) storage: Storage,
     pub(crate) rotation: BTreeMap<String, String>,
+    pub(crate) age_plugins: BTreeMap<String, crate::recipient::Plugin>,
     pub(crate) profiles: BTreeMap<String, BTreeMap<String, Effective>>,
     pub(crate) scopes: BTreeMap<String, Vec<String>>,
+    pub(crate) stores: BTreeMap<String, serde_json::Value>,
+    /// The scopes declared `redact = true`.
+    pub(crate) redacted_scopes: BTreeSet<String>,
 }
 
 impl Declarations {
@@ -241,8 +248,11 @@ fn merge(files: Vec<DeclarationFile>) -> Result<Declarations> {
     let mut users = BTreeMap::new();
     let mut storage = parse::Storage::default();
     let mut rotation = BTreeMap::new();
+    let mut age_plugins = BTreeMap::new();
     let mut profiles: BTreeMap<String, Profile> = BTreeMap::new();
     let mut scopes = BTreeMap::new();
+    let mut stores = BTreeMap::new();
+    let mut redacted_scopes: BTreeSet<String> = BTreeSet::new();
     let mut last = None;
     for file in files {
         users.extend(file.users);
@@ -250,12 +260,18 @@ fn merge(files: Vec<DeclarationFile>) -> Result<Declarations> {
         storage.plaintext_outputs = file.storage.plaintext_outputs.or(storage.plaintext_outputs);
         storage.generator_records = file.storage.generator_records.or(storage.generator_records);
         rotation.extend(file.rotation);
+        age_plugins.extend(file.age_plugins);
         for (name, profile) in file.profiles {
             let merged = profiles.entry(name).or_default();
             merged.defaults = overlay_defaults(profile.defaults, &merged.defaults);
             merged.declarations.extend(profile.declarations);
         }
+        // A child's scope replaces the parent's of the same name, its
+        // `redact` included.
+        redacted_scopes.retain(|scope| !file.scopes.contains_key(scope));
+        redacted_scopes.extend(file.redacted_scopes);
         scopes.extend(file.scopes);
+        super::stores::overlay(&mut stores, file.stores);
         last = Some((file.file, file.project));
     }
     let Some((file, project)) = last else {
@@ -306,8 +322,11 @@ fn merge(files: Vec<DeclarationFile>) -> Result<Declarations> {
         users,
         storage,
         rotation,
+        age_plugins,
         profiles: effective,
         scopes,
+        stores,
+        redacted_scopes,
     })
 }
 
@@ -337,6 +356,7 @@ fn overlay(own: &Declaration, base: &Declaration) -> Declaration {
         kind: own.kind.clone().or_else(|| base.kind.clone()),
         generate: own.generate.clone().or_else(|| base.generate.clone()),
         as_path: own.as_path.or(base.as_path),
+        redact: own.redact.or(base.redact),
         composed: own.composed.clone().or_else(|| base.composed.clone()),
         encoding: own.encoding.clone().or_else(|| base.encoding.clone()),
         extract: own.extract.clone().or_else(|| base.extract.clone()),
@@ -350,7 +370,9 @@ fn overlay(own: &Declaration, base: &Declaration) -> Declaration {
         mode: own.mode.clone().or_else(|| base.mode.clone()),
         owner: own.owner.clone().or_else(|| base.owner.clone()),
         group: own.group.clone().or_else(|| base.group.clone()),
-        needed_for_users: own.needed_for_users.or(base.needed_for_users),
+        needed_for: own.needed_for.clone().or_else(|| base.needed_for.clone()),
+        delivery: own.delivery.clone().or_else(|| base.delivery.clone()),
+        intermediary: own.intermediary.or(base.intermediary),
         restart_units: own
             .restart_units
             .clone()
@@ -513,6 +535,7 @@ impl Judge<'_> {
             default,
             kind: written.kind,
             as_path: written.as_path.unwrap_or(false),
+            redact: written.redact,
             composed: written.composed,
             encoding: written.encoding,
             extract: written.extract,
@@ -618,7 +641,15 @@ impl Judge<'_> {
             mode: written.mode.clone(),
             owner: written.owner.clone(),
             group: written.group.clone(),
-            needed_for_users: written.needed_for_users.unwrap_or(false),
+            needed_for: written
+                .needed_for
+                .clone()
+                .unwrap_or_else(|| "services".to_owned()),
+            delivery: written
+                .delivery
+                .clone()
+                .unwrap_or_else(|| "link".to_owned()),
+            intermediary: written.intermediary.unwrap_or(false),
             restart_units: written.restart_units.clone().unwrap_or_default(),
             reload_units: written.reload_units.clone().unwrap_or_default(),
         })
@@ -752,7 +783,9 @@ fn placement_written(written: &Declaration) -> bool {
         || written.mode.is_some()
         || written.owner.is_some()
         || written.group.is_some()
-        || written.needed_for_users.is_some()
+        || written.needed_for.is_some()
+        || written.delivery.is_some()
+        || written.intermediary.is_some()
         || written.restart_units.is_some()
         || written.reload_units.is_some()
 }

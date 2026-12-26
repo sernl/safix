@@ -1615,3 +1615,63 @@ A run whose write to standard output or standard error fails SHALL stop at that 
 - **WHEN** `safix import .env --delete-source --yes` writes both streams to a pipe whose reader has exited
 - **THEN** the run exits 141 before importing anything
 - **AND** `.env` still exists and no commit was made
+
+### Requirement: A run that may ask for a hidden value holds echo off from its start
+
+`set`, `set --missing`, `generate`, `rotate`, `enroll`, and `sync` and `audit` over a target that may ask for a password, SHALL turn the controlling terminal's echo off before anything slow when standard input is a terminal, and SHALL keep it off until the run ends.
+Line editing and the signal keys SHALL stay as the operator had them.
+
+#### Scenario: Keys typed while the run evaluates are not shown
+
+- **WHEN** a key is typed at any of those verbs while it evaluates its declarations
+- **THEN** the key does not appear on the terminal
+- **AND** it is not read as the answer to the prompt that follows
+
+#### Scenario: Every exit path restores the terminal
+
+- **WHEN** the run ends by finishing, by a refusal, by a panic, by `SIGINT`, `SIGTERM`, `SIGHUP` or `SIGQUIT`, or by its output closing
+- **THEN** the terminal's attributes are those it had when the run started
+
+### Requirement: A visible question shows its answer and reads only what follows it
+
+A yes/no confirmation, a `line` prompt and a `multiline` prompt SHALL have the operator's echo for exactly as long as they read, with the held state restored after.
+Every question and every first prompt of a value SHALL discard what was typed before it appeared.
+
+#### Scenario: An early return does not answer a confirmation
+
+- **WHEN** a `y` and a return are typed while `generate --regenerate` or `adduser` is still evaluating
+- **THEN** the confirmation waits for a key typed after it appeared
+- **AND** a return typed then declines
+
+### Requirement: A child reading the terminal gets it as the operator had it
+
+A child the library starts with the terminal as its standard input SHALL run with the operator's terminal attributes, and the held state SHALL be restored once it exits.
+A child that sets the terminal modes it needs for its own reads SHALL run under the held state.
+
+#### Scenario: The enrollment hook sees echo
+
+- **WHEN** `enroll` runs its `enrollHook` while holding echo off
+- **THEN** the hook reads a terminal with echo on
+- **AND** the terminal is held again after it, and restored at the end of the run
+
+### Requirement: Generated files no declaration names are reported and removed on confirmation
+
+`check` SHALL report every file under the plaintext-output root or the generator-records root that no placement names, as `safix::check::generated_orphan`.
+`safix prune` SHALL remove exactly those files after listing them and asking once, and SHALL commit the removal of the tracked ones as one commit.
+`prune` SHALL NOT remove a ciphertext document.
+
+#### Scenario: A removed declaration's records are reported
+
+- **WHEN** a generated entry is removed from the declarations
+- **THEN** `check` reports its definition and stamp records as `safix::check::generated_orphan`
+
+#### Scenario: prune removes only those files
+
+- **WHEN** `safix prune --yes` runs
+- **THEN** the reported files are removed in one commit
+- **AND** every file a remaining declaration names is unchanged
+
+#### Scenario: prune with nobody answering is declined
+
+- **WHEN** `safix prune` runs without `--yes` and its standard input ends before an answer
+- **THEN** the run is refused with `safix::prune_declined` and nothing is removed

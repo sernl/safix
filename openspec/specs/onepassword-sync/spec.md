@@ -137,8 +137,9 @@ This target SHALL declare that it carries all four fields — the username, the 
 
 ### Requirement: The session is the operator's, and it is checked before anything is read
 
-A run SHALL establish that the service is reachable and the session is authenticated before any mapping's side is read, and SHALL refuse naming the service's own words when it is not.
-safix SHALL NOT sign in, SHALL NOT mint, hold, print or store a session token, and SHALL NOT pass one in an argument vector; the session material SHALL be whatever the operator's own environment already carries into the child process.
+A run SHALL check the session before any mapping's safix side is read, and SHALL refuse in the service's own words when it does not answer.
+Through a Connect server the first item read SHALL be that check.
+safix SHALL NOT sign in, SHALL NOT mint, hold, print or store a session token, and SHALL NOT pass one in an argument vector; session material SHALL be what the operator's environment carries into the child process.
 
 #### Scenario: A signed-out run refuses before it decrypts anything
 
@@ -330,3 +331,27 @@ The declaration surface, the refusals and the transport's argument, environment 
 - **WHEN** the stand-in program receives an invocation
 - **THEN** it exits non-zero on any argument that assigns a value, and on an item command that names no vault
 - **AND** a run that is not pointed at the stand-in is refused by the suite before a process is spawned, because a machine that develops this suite plausibly holds a real, signed-in command and a real vault
+
+### Requirement: Through a Connect server 1Password is read and never written
+
+When `OP_CONNECT_HOST` and `OP_CONNECT_TOKEN` are both set and non-empty, `safix sync 1password` SHALL refuse every run that chooses a mapping whose mode writes 1Password, with `safix::manager_mode_refused` and before the service's command is run, and SHALL serve `1password-to-safix` mappings.
+`safix audit 1password` SHALL compare mappings of every mode.
+Both SHALL run the service's command only as `item get`.
+safix SHALL NOT read, print or store the value of either variable.
+
+#### Scenario: A pull through a Connect server
+
+- **WHEN** both variables are set and a chosen `1password-to-safix` mapping's item differs from safix
+- **THEN** safix's entry takes the item's value
+- **AND** the service's command was run only as `item get`
+
+#### Scenario: A mode that writes
+
+- **WHEN** both variables are set and a chosen mapping is `safix-to-1password`, `two-way` or `backup`
+- **THEN** the run is refused with `safix::manager_mode_refused` naming the variables
+- **AND** the service's command was not run
+
+#### Scenario: One variable alone
+
+- **WHEN** only one of the two variables is set
+- **THEN** the ordinary session check runs and every mode is served

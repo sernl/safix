@@ -151,6 +151,65 @@ cargo test --locked --workspace
 cargo-deny --offline --all-features check bans licenses sources
 ```
 
+## Writing a store adapter
+
+`safix sync` and `safix audit` converge every store target other than clan in one engine, `crates/safix-core/src/converge.rs`.
+A target is an adapter: a type implementing `endpoint::Endpoint` for one store's own tool.
+The engine owns the selection, the per-mode decision, the hub across stores, the write order and the report; an adapter answers questions about its store and nothing else.
+
+What an adapter answers, method by method:
+
+- `target`: the word mapping modes and reports use, such as `pass`.
+- `capabilities`: the channel each field travels on, read off `modules/flake/safix/fields.nix`'s `channels` table so the nix rules and the runtime cannot disagree.
+- `read`: the value, the declared fields and, where the store keeps it on the item itself, the two-way memory, or `None` where the address holds nothing.
+  An error here makes the mapping unjudgeable and withholds its entry across every store.
+- `recall`: the memory, for a store that keeps it in a companion entry rather than on the item.
+- `write`: the value, its declared fields and, when given, the memory, and nothing else; `existing` says whether `read` found something there.
+- `remember`: the memory alone, for a pull into safix, without changing the value the store holds.
+- `list` and `claims`: every address under the declared namespace, and the addresses one mapping accounts for, so the report can name what nobody declares.
+- `absent`, `refuses` and `failed`: the target's own refusals for an empty pulling side, for a read error that refuses the mapping rather than leaving the store unknown (an ambiguous address), and for a failed write.
+
+The rules an adapter keeps, each of which a test must be able to fail on:
+
+- A value and an entry-sourced field travel the tool's standard input, a pipe or another channel the tool documents as secure, never an argument vector, and never a child's environment unless the tool offers no other channel and the docs say so.
+- The adapter never authenticates: it checks the session the operator established, in a preflight before any side is read, and refuses naming what the operator does.
+- Nothing is deleted. A store whose only way to change an existing item's value is to delete and recreate it writes a new item and refuses an existing one, with a refusal saying what the operator does instead.
+- An address that matches more than one item is refused, not resolved.
+- Every write is read back through the tool, and a store that gives back anything else is a refusal.
+- A mode the tool can serve only by exposing the value is refused at evaluation and again when the target opens.
+- A refresh the tool needs before a read either succeeds or refuses the run.
+
+keepassxc, pass, bitwarden and 1password are wired by hand through `sync.rs`, `audit.rs`, `render.rs` and `json/{sync,audit}.rs`, each with its own declaration, report and renderer.
+Every target added since registers instead through one shared layer, `crates/safix-core/src/target_report.rs`, and touches, besides its own adapter module:
+
+- `target_report.rs`: one `StoreTarget` variant, appended to `StoreTarget::ALL`, with its arm in `word`, `option`, `phrase` and `directed`, and one arm in `open`, which is handed the workspace a relative path resolves against, reads its settings and store halves (`StoreDeclared::settings`, `StoreMapping::side`), runs its preflight and returns its adapter boxed as a `StoreEndpoint`;
+- its adapter, which implements `Endpoint` and `StoreEndpoint` (`address_of`, `location`, `is_companion`, `close`);
+- `bridge::RESERVED_MAPPING_WORDS`, `modules/flake/safix/reserved.nix` and both JSON schemas' `propertyNames`, with its word appended;
+- `modules/flake/safix/fields.nix`'s `channels`, with its row appended, and its nix module, a call to `modules/flake/safix/store-target.nix`'s `make`, registered by one line in `modules/flake/safix/store-targets.nix`.
+
+- `grammar::TARGETS` in `crates/safix/src/grammar.rs`, which shell completion offers, and the target list of `safix sync -h` and `safix audit -h` in `crates/safix/src/usage.rs`;
+- a `Target` in `crates/safix-core/src/declaration_file/stores.rs` and its tables in `schema/declaration-file.schema.json`, which make it declarable in a `safix.toml`, with a mapping in `modules/flake/checks/declaration-file/fixtures/stores` and a fixture under `refused` for each rule of its own;
+- a row in `modules/flake/checks/store-target-modes.nix`, which says which modes it serves and holds it to offering no intermediary;
+- a `[[bin]]` in `crates/safix/Cargo.toml` and an arm in the harness's `store_stub` for its stand-in, which takes its records and switches from `tests/support/spool.rs`, and a row in `harness::stubbed::VARIABLES`, which refuses a test run that names no tool.
+
+`target_report::run` starts a target's command with a value on its standard input, and `absent`, `refuses` and `failed` there give the shared refusals, `safix::store_*`, so a new target seldom needs a code of its own.
+In nix, `sideProblem` refuses a store half, `mappingProblem` a mapping that contradicts the registry or the target's settings, `settingsProblems` the settings alone, and `refusedModes` a mode with no private channel; `checks.safix-store-targets` holds each refusal against a literal.
+
+Nothing else names it: completion of its mappings' names, the option `flake.safix.<key>`, the projection `flake.safix.lib.stores.<word>`, the mirrors leg, the refusal check `safix-<word>-refusals`, `safix sync <word>` and `safix audit <word>`, the report, its rendering and its JSON section all follow from that registration.
+Its links and results come after the first four targets', in `StoreTarget::ALL` order, in `links`, `run` and `findings` alike.
+Tests declare its mappings with `Fixture::seed_store_mapping` and its settings with `Fixture::store_settings_are`.
+
+A store that cannot run in a `nix build` sandbox is tested through a stand-in under `crates/safix/tests/support/`, and the stand-in has to prove claims rather than echo them:
+
+- it answers the tool's documented interface for the version its header cites: the argument vectors, the output shape, the exit codes and the error text a refusal carries;
+- it fails an invocation carrying a fixture value in its argument vector or environment, rather than recording it for a test to look for;
+- it records every invocation, so a test can assert that a refused run made no mutation at all;
+- it has a switch for each failure the adapter refuses on, such as signed out, locked, unreachable, an ambiguous address and a refused write;
+- `harness::refuse_a_real_*` refuses a run whose override does not name the stand-in, so the suite never reaches a store of the operator's.
+
+Where the real tool runs offline, a check runs it as well, as `store_cli.rs` does for `keepassxc-cli` and `withPass` in `modules/flake/checks/cli.nix` does for `pass`.
+A claim the stand-in cannot make, such as a real server's behaviour, is stated as unobserved in the guide.
+
 ## Fuzzing the hand-written readers
 
 Every reader safix wrote itself over bytes someone else can write has an oracle in `crates/safix-core/src/fuzzing/`, run as a seeded property test and a replay of committed inputs by `safix-rs-test`.

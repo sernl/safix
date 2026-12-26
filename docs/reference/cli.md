@@ -35,11 +35,13 @@ The table follows the order `safix -h` lists them in.
 | [`view`](cli/reading-values.md#view) | Shows one value, or offers a list to choose from | Only to offer the list |
 | [`run`](cli/reading-values.md#run) | Starts a command with selected values in its environment | No |
 | [`env`](cli/reading-values.md#env) | Prints selected values for another program to read | Refuses one on standard output unless `--allow-terminal` |
+| [`credential`](cli/reading-values.md#credential) | Answers the credential helper protocol of AWS, Cargo or Terraform | Refuses one on standard output |
 | [`list`](cli/reading-values.md#list) | Prints every name a person holds | No |
 | [`log`](cli/reading-values.md#log) | Prints the access log | No |
 | [`generate`](cli/generating-and-rotating.md#generate) | Mints values from declared generators | Only for prompts and the cascade confirmation |
 | [`check`](cli/drift-and-convergence.md#check) | Reports drift and changes nothing | No |
 | [`fix`](cli/drift-and-convergence.md#fix) | Converges the recipient policy and the ciphertext | Only for sops' confirmation, which `--yes` answers |
+| [`prune`](cli/drift-and-convergence.md#prune) | Removes generated files no declaration names | Only for its one confirmation, which `--yes` answers |
 | [`audit`](cli/password-managers.md#audit) | Compares declared password-manager and clan mappings | Where a store needs a password typed |
 | [`sync`](cli/password-managers.md#sync) | Converges declared password-manager and clan mappings | Where a store needs a password typed |
 | [`keygen`](cli/people-and-identities.md#keygen) | Mints a local identity | Only for the GnuPG profile's pinentry |
@@ -107,6 +109,25 @@ With `--json`, a refusal also prints a `refusal/1` document on standard output.
 `SIGINT`, `SIGTERM`, `SIGHUP` and `SIGQUIT` remove the run's staged plaintext and exit 130, 143, 129 and 131, the statuses a shell reports for a process ended by those signals.
 `safix run` forwards them to its command instead; see [`run`](cli/reading-values.md#run).
 A refusal that follows one of those signals, such as sops failing because the same Ctrl-C reached it, is not reported: the run exits with the signal's status instead.
+
+## What a run does to the terminal
+
+`set`, `set --missing`, `generate`, `rotate`, `enroll`, and `sync` and `audit` over every target or over the keepassxc or bitwarden target, may ask for a value without echoing it.
+Each of them turns the terminal's echo off as its first act when standard input is a terminal, and keeps it off until the run ends, so nothing typed while the run evaluates its declarations, decrypts or runs a generator is shown.
+Line editing and the signal keys stay as they were, so Ctrl-C still interrupts.
+
+A visible question gets the echo back for as long as it reads: a yes/no confirmation, a `line` prompt and a `multiline` prompt.
+Every question and every first prompt of a value discards what was typed before it appeared, so a stray Enter, or a `y` typed ahead, answers nothing; only what is typed after the question is read.
+The second entry of a value is typed after the first was seen, and is not discarded.
+`adduser`, `init` and `import --delete` ask only yes/no questions: they leave echo alone, and discard what was typed before the question in the same way.
+
+A child the run starts with the terminal as its standard input, which is the `enrollHook`, runs with echo as you had it, and the run turns it off again once the child exits.
+`sops`, the age plugins it starts, a `pinentry`, and `ykman` or `age-plugin-yubikey` on the pseudo-terminal `enroll` gives them, each set the modes they need for their own reads and put back what they found, so they run under the held terminal.
+They read what is pending when they ask: a key typed during the run, before one of them prompts, can reach that prompt, because the discard is safix's and they are not.
+
+However a run ends, by finishing, by a refusal, by a panic, by Ctrl-C or `SIGTERM`, `SIGHUP` or `SIGQUIT`, or by its output closing, the terminal's attributes are put back as they were when it started.
+A `SIGKILL` cannot be caught; `stty sane` restores a terminal one left without echo.
+A key typed before the command started was echoed by the terminal under your shell, and nothing safix does can take that back.
 
 ## Refusals every subcommand can raise
 

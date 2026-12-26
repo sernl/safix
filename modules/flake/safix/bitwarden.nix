@@ -212,6 +212,11 @@ let
       # rule after this one reads that side's record.
       sound = lib.filter resolves (lib.filter (m: users ? ${m.safix.user}) declared);
 
+      intermediaryOffered = (import ./intermediary.nix { inherit lib; }).offered {
+        option = "flake.safix.bitwarden";
+        inherit placements;
+      } sound;
+
       # Two producers for one value, refused by the rule already given for two
       # generators naming one output: the winner is whichever ran last, and
       # which that is depends on the order of a run rather than on anything
@@ -271,7 +276,12 @@ let
     if resolve.violations registry != [ ] then
       [ ]
     else
-      unresolvableSafixSide ++ twoProducers ++ twoMappingsOneItem ++ reservedId ++ unsupportedField;
+      unresolvableSafixSide
+      ++ twoProducers
+      ++ intermediaryOffered
+      ++ twoMappingsOneItem
+      ++ reservedId
+      ++ unsupportedField;
 in
 {
   inherit

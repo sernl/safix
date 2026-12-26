@@ -18,6 +18,214 @@ A change to it is a breaking change whether or not any rust changed.
 
 ## [Unreleased]
 
+## [0.7.0] — 2026-12-27
+
+These changes sync entries with 26 more stores and judge one entry mapped to several stores together, install values as copies and in the activation and initrd phases, encrypt to declared age plugins, mint post-quantum identities by default, and generate a migration plan from agenix, agenix-rekey or sops-nix.
+`Cargo.toml` reads `0.7.0`.
+[Upgrading to 0.7](docs/guides/upgrading-to-0-7.md) gives the steps in order.
+
+**Breaking** (nix surface, `safix.toml`): `neededForUsers` is replaced by `neededFor`, one of `"services"`, `"users"`, `"activation"` and `"initrd"`, in `safix.importedSecrets`, `flake.safix.catalogue` and `flake.safix.users.<user>.private`, and `needed_for_users` by `needed_for` in `safix.toml`.
+Write `neededFor = "users"` for `neededForUsers = true`, and delete `neededForUsers = false`.
+A declaration that still sets the old name, to either value, is refused with a message naming the new one.
+A module that `safix migrate` generated for the `safix` target before 0.7.0 may hold the old name and needs the same edit; a migration plan's own `neededForUsers` field keeps its name.
+**Breaking** (nix surface, `safix.toml`): a recipient of an age plugin (`age1<plugin>1…`) other than the YubiKey plugin is refused unless the plugin is declared, where 0.6.2 evaluated such a recipient declared in nix.
+Declare it under `flake.safix.agePlugins.<plugin>` or `[age_plugins.<plugin>]`, with `interactive = false` if its key decrypts with nobody present.
+**Breaking** (nix surface): a recipient that needs a person present, which is a YubiKey's, a tagged one (`age1tag1…`, `age1tagpq1…`) or that of a plugin not declared `interactive = false`, is refused at evaluation as the `recipient` of a person or a machine.
+Move it to that person's `recoveryRecipients` and declare a software recipient in its place.
+**Breaking** (nix surface): the home-manager option `safix.identity.generateKey` mints a hybrid post-quantum identity where the key file is absent; it minted a classic X25519 one.
+Set `safix.identity.generateKeyKind = "classic"` for a profile that shares raw age files with a machine or a hardware key; an identity file that exists is not touched.
+**Breaking** (nix surface): the words of the 26 new sync targets are reserved, so a mapping named `gopass`, `passage`, `kubernetes`, `doppler`, `fly` or any other target word is refused by the mapping checks and by `safix sync` and `safix audit`.
+Rename the mapping; `safix sync -h` lists every target word.
+**Breaking** (nix surface): a `safix.templates.<name>` whose `content` is the empty string is refused at evaluation, where it installed an empty file; remove the template.
+**Breaking** (nix surface): with `flake.safix.declarationFile` set, a mapping declared in nix that breaks a rule of its target, such as two mappings at one address, fails evaluation with `safix::declaration_invalid`, where only the flake check failed; correct the mapping the message names.
+**Breaking** (command): `safix keygen <user>`, `safix keygen --kind age` and `safix init` mint a hybrid post-quantum identity unless `--classic` is given; they minted a classic X25519 one.
+A script that needs a classic recipient adds `--classic`, and so does a run whose `age-keygen` is older than 1.3.0, which is otherwise refused with `safix::keygen_kind_mismatch`.
+Everyone who opens a file encrypted to a hybrid recipient needs sops 3.12.0 or age 1.3.0 or later.
+**Breaking** (command): `safix adduser` and `safix init --recipient` check a recipient down to its bech32 checksum and refuse a mistyped one with `safix::bad_recipient`; copy the recipient again from `safix keygen --show`.
+An `ssh-rsa` recipient under 2048 bits is refused with `safix::rsa_recipient_too_small` before age or sops is asked to use it; replace the key.
+**Breaking** (command): a write whose audience holds a tagged recipient is refused with `safix::tag_recipient_needs_age` for a raw age file unless age is 1.4.0 or later, and with `safix::tag_recipient_needs_sops` for a SOPS file unless sops is later than 3.13.3.
+Remove the tagged recipient from audiences of SOPS files until such a sops is in use.
+**Breaking** (command): a raw age write to an audience mixing hybrid and classic recipients carries the code `safix::raw_age_recipients_mixed` where it carried `safix::document_operation`, and `safix fix` refuses it before it writes anything.
+Give the hybrid person a classic identity, or keep the value in a SOPS format.
+**Breaking** (command): one rule decides which SSH private keys are offered, for SOPS and raw age files alike: the keys `SAFIX_AGE_SSH_KEY_PATHS` names, or none where it is set and empty; where it is unset, the key `SOPS_AGE_SSH_PRIVATE_KEY_FILE` names; otherwise `~/.ssh/id_ed25519` and `~/.ssh/id_rsa`.
+In 0.6.2 sops also tried the two default keys whatever `SAFIX_AGE_SSH_KEY_PATHS` said, and an empty value counted as unset.
+Add `~/.ssh/id_ed25519` to `SAFIX_AGE_SSH_KEY_PATHS` if you set that variable and open files with the default key.
+**Breaking** (command): sops no longer finds an identity by itself, because safix starts it with `HOME` and `XDG_CONFIG_HOME` set to `/var/empty` and without `SOPS_AGE_SSH_PRIVATE_KEY_CMD`.
+Name an SSH key that a command printed by its path in `SAFIX_AGE_SSH_KEY_PATHS`.
+`safix run` removes `SOPS_AGE_SSH_PRIVATE_KEY_CMD` from its command too, unless `--inherit-identity` is given.
+**Breaking** (command): one age identity file is offered: the one `SOPS_AGE_KEY_FILE` names, else the one `SAFIX_AGE_KEY_FILE` names, else the default.
+In 0.6.2 sops also read its own default file beside the one it was given.
+Put the identities of both in one file; the identities of `SOPS_AGE_KEY` are still offered beside it.
+**Breaking** (command): `safix get` and `safix view` exit 1 when no identity opens the file, where they exited with the 128 of sops, and refuse with `safix::document_operation` and a list of every place an identity was looked for.
+A script that branches on 128 branches on a non-zero status, or on that code.
+**Breaking** (command): a read goes on to the next identity only when the one before did not open the file, and any other failure, such as a damaged file, ends it.
+In 0.6.2 a SOPS file was tried again with each SSH key named, whatever the failure was.
+Correct what the refusal names; another identity would have met the same failure.
+**Breaking** (command): an age identity file encrypted with a passphrase is unlocked by safix at the terminal, once per run, and no longer through sops and gpg-agent, so a run without a terminal is refused with `safix::identity_passphrase_needs_terminal`.
+Point `SAFIX_AGE_KEY_FILE` at an unencrypted identity file for such a run.
+`safix keygen`, `safix init` and `safix enroll` refuse to append to an encrypted file with `safix::identity_file_encrypted`.
+**Breaking** (command): `safix check` reports `safix::check::generated_orphan` and exits 1 for each public output or generator record that no declaration names, such as one left by a removed or renamed entry.
+Run `safix prune`, which lists those files, asks once and removes them in one commit.
+**Breaking** (command): a yes/no question, a `line` prompt and a `multiline` prompt at a terminal discard what was typed before they appeared, so a script that types an answer ahead answers nothing.
+Pass `--yes` where the subcommand takes it, or have the script wait for the question.
+**Breaking** (command): a person who is granted a generated entry no longer runs its owner's generator: `safix generate <grantee>` leaves it out, and `safix generate <grantee> <entry>` is refused with `safix::no_generator`.
+Run `safix generate <owner> <entry>`.
+**Breaking** (command): one `safix sync` judges every selected mapping of one entry together across the store targets, clan excepted.
+Where two stores changed to different values since the last run, nothing is written for that entry and every mapping of it reports `conflict`; in 0.6.2 the target that ran first won.
+A mapping that cannot be read withholds the others of its entry with `safix::sync_group_incomplete`.
+Settle such an entry by changing one of the stores, or run `safix sync <target> <mapping>`, which judges that mapping alone.
+**Breaking** (command): a two-way mapping records its last agreement in a new format, which 0.6.2 and earlier do not read.
+An older safix syncing the same mapping reports `conflict` once the two sides differ, so upgrade every machine that runs `safix sync` against one store together.
+**Breaking** (command): with `OP_CONNECT_HOST` and `OP_CONNECT_TOKEN` both set, `safix sync 1password` refuses every mapping whose mode writes 1Password with `safix::manager_mode_refused` before it runs `op`.
+Unset them to write through a signed-in `op`, or use `1password-to-safix`.
+**Breaking** (command): `safix migrate plan` is a subcommand of its own, so a plan file named `plan` is given as `safix migrate ./plan`.
+**Breaking** (command): the 0.7.0 command does not read the declarations of a 0.6.2 flake module, nor the 0.6.2 command those of a 0.7.0 one; the mismatch is refused with `safix::nix_schema_mismatch`.
+Update the flake input and the command together.
+**Breaking** (`safix-core`): `model::PromptKind`, `model::TypedKind`, `ciphertext::Format`, `deliver::format::Format`, `import::Format`, `access::Verb`, `sandbox::Backend`, `enroll::custody::Transport`, `provider::request::Call` and `nix::Attribute` are `#[non_exhaustive]`, so a match on one outside the crate needs a wildcard arm.
+The enums `deliver::Masking`, `generate::Select`, `install::Phase`, `install::Delivery` and `offer::IdentityKind`, which are new, are non-exhaustive from the start.
+`Code`, which is exhaustive, gains 66 variants, `check::codes::FindingCode` gains `GeneratedOrphan`, `bridge::Target` gains `Store`, and `nix::Attribute` gains `AgePlugins` and `Stores`.
+**Breaking** (`safix-core`): `sync::run` takes the target and returns `sync::Runs`, one report per store target, and `pass::run`, `bitwarden::run` and `onepassword::run` are removed.
+`pass::Outcome` and `onepassword::Outcome` give way to `sync::Outcome`, which gains `Contested`, and `endpoint::Endpoint`, `endpoint::judge` and `audit::Report` change with the shared engine.
+`sync::FORMAT`, `pass::FORMAT`, `bitwarden::memory_of`, `bitwarden::Bitwarden::recorded` and the `commit_subject` functions of the sync modules are no longer public.
+**Breaking** (`safix-core`): `generate::run` takes a `generate::Select`, `keygen::run` takes the identity kind, `migrate::run` takes a function that finds the workspace, and `adduser::Confirm::scaffold` takes the question to write.
+`ciphertext::Identities::from_environment` returns a `Result`, `Identities` gains `order`, `Sops::decrypt_document_json` takes the identities, and `Sops::update_keys_command` and `Sops::rotate_command` are no longer public.
+`needed_for_users` becomes `needed_for` in `model::Placement` and in the `install` manifest entry, `init::Request` has `classic` in place of `hybrid`, and public fields are added to `Placement`, `Prompt`, `Generator`, `GovernedFiles`, `Contract`, `ContractEntry`, `deliver::Delivery`, `enroll::Options` and the `install` manifest's types, so code that builds one names them.
+`inputs::Tree::add_dependency` takes the directories to place a dependency under in place of its producer's name.
+**Breaking** (`safix-core`): `Error::SourceHasNoValue` and `Error::SyncSourceEmpty` name the person whose generator mints the entry in `minted_by`, in place of the boolean `generated`, and `Error::NoGenerator` and `rotate::Due` gain `minted_by`.
+Code that builds one, or matches its fields without `..`, names the new field.
+
+### Security
+
+- If a two-way mapping's companion entry can be read by someone who cannot read the mapped value, treat a weak value there as guessable and replace it.
+  Up to 0.6.2 a two-way mapping on KeePassXC, `pass`, Bitwarden or 1Password recorded its last agreement as an unsalted SHA-256 digest of the value, against which guesses cost almost nothing.
+  Now the record is an Argon2id hash under a random salt of its own, over 19 MiB of memory for each guess.
+  An old record is replaced when its mapping next writes an agreement; deleting it removes it sooner, and the mapping then reports `conflict` until a one-way mode settles it, if its two sides differ.
+  A record that is damaged, or in a format a newer release wrote, is refused with `safix::sync_memory_unreadable` where the two sides differ.
+  The clan target keeps its own record, which is encrypted to the audience of the entry it is about.
+- To protect values against a recording made now and decrypted later with a quantum computer, move your own identity to a hybrid one with [the steps in the identity guide](docs/guides/identity-backup.md#moving-to-a-hybrid-identity).
+  New identities are hybrid by default, X25519 combined with ML-KEM-768; identities you hold are not changed.
+  An SSH recipient, a YubiKey's recipient and a machine's recipient derived from its SSH host key stay classic, and a file shared with one is only as protected as that recipient.
+- Echo is off from the start of every run that may ask for a hidden value: `generate`, `rotate` and `enroll`, and `sync` and `audit` over every target or over KeePassXC or Bitwarden, as it already was for `set` and `set --missing`.
+  In 0.6.2 a value typed while one of those verbs evaluated was shown by the terminal and then discarded.
+  Yes/no questions discard what was typed before they appeared, so an early `y` no longer confirms a question nobody had seen.
+  A tool safix starts that asks for itself, such as `pinentry` or an age plugin, can still read a key typed before its prompt; [What a run does to the terminal](docs/reference/cli.md#what-a-run-does-to-the-terminal) states the limits.
+- A recipient of an age plugin is refused until the plugin is declared, because encrypting to it runs `age-plugin-<name>` from `PATH`.
+- A tagged recipient is written only by an age or sops that writes the `p256tagv2` stanza, because the earlier stanza lets someone holding the files find which were encrypted to one recipient.
+
+### Added
+
+#### Sync targets
+
+- `safix sync` and `safix audit` serve 26 more stores, each through the store's own command and with values on standard input or a pipe, never in an argument vector.
+  safix logs in to none of them and deletes nothing in them.
+  Each is declared under `flake.safix.<target>` or a table of `safix.toml`.
+  A write to a secret server, a cloud secret store, Doppler or Infisical is read back, and `safix::secret_store_write_unverified` refuses one that did not store the value sent.
+  [The targets at a glance](docs/reference/cli/password-managers.md#the-targets-at-a-glance) compares them; what each serves and what was observed of it is this:
+  - `secret-service`, the desktop keyring, in all four modes: the real `secret-tool` with GNOME Keyring, and not KeePassXC's or oo7's keyring ([guide](docs/guides/secret-service.md)).
+  - `sops-file`, a value in a SOPS file safix does not govern, in all four modes: the real sops 3.13.3 with age recipients, and not with PGP or cloud keys ([guide](docs/guides/sops-files.md)).
+  - `age-dotenv`, a line of a dotenv file encrypted whole with age, in all four modes: the real age ([guide](docs/guides/age-dotenv.md)).
+  - `gopass`, in all four modes: the real tool over GnuPG, on Linux ([guide](docs/guides/gopass-and-passage.md)).
+  - `passage`, in all four modes: the real tool, on Linux ([guide](docs/guides/gopass-and-passage.md)).
+  - `ejson`, read only: the real tool ([guide](docs/guides/ejson.md)).
+  - `kubernetes`, a key of a Secret, in all four modes: the real `kubectl` against a stand-in server, and no cluster ([guide](docs/guides/kubernetes.md)).
+  - `macos-keychain`, in all four modes: a stand-in for `security`, and nothing on a Mac ([guide](docs/guides/macos-keychain.md)).
+  - `setec`, in all four modes: a stand-in for the client, and no server ([guide](docs/guides/setec.md)).
+  - `lastpass`, in all four modes: the real client built with its own mock server, and not LastPass ([guide](docs/guides/lastpass.md)).
+  - `protonpass`, which pulls an item or creates an absent one and never changes one that exists: a stand-in; the real client's help and signed-out answers were read by hand ([guide](docs/guides/proton-pass.md)).
+  - `dashlane`, read only: a stand-in for the client ([guide](docs/guides/dashlane.md)).
+  - `bws`, Bitwarden Secrets Manager, read only: a stand-in; the real client was run once by hand against a local server ([guide](docs/guides/bitwarden-secrets-manager.md)).
+  - `passbolt`, read only: the real client against a stand-in server ([guide](docs/guides/passbolt.md)).
+  - `keeper`, read only: a stand-in; the real command's signed-out answer and its output for cached records were seen once by hand ([guide](docs/guides/keeper.md)).
+  - `openbao`, over KV version 2, in all four modes: the real client and an OpenBao development server ([guide](docs/guides/secret-servers.md)).
+  - `hashicorp-vault`, over KV version 2, in all four modes: a stand-in written from Vault's documentation, and neither the client nor a server ([guide](docs/guides/secret-servers.md)).
+  - `aws-secrets-manager`, in all four modes: the real AWS CLI against a local emulator, and not AWS ([guide](docs/guides/secret-servers.md#what-was-observed-1)).
+  - `aws-parameter-store`, in all four modes: the real AWS CLI against a local emulator, and not AWS ([guide](docs/guides/secret-servers.md#what-was-observed-1)).
+  - `google-secret-manager`, in all four modes: a stand-in for `gcloud`, and not the service ([guide](docs/guides/cloud-secret-stores.md)).
+  - `azure-key-vault`, in all four modes: a stand-in for `az`, and not the service ([guide](docs/guides/cloud-secret-stores.md)).
+  - `scaleway-secret-manager`, in all four modes: a stand-in for `scw`, and not the service ([guide](docs/guides/cloud-secret-stores.md)).
+  - `doppler`, in all four modes: a stand-in; the real client was run by hand against a local one for the API, and not the service ([guide](docs/guides/doppler-and-infisical.md)).
+  - `infisical`, in all four modes: a stand-in; the real client was run by hand against a local one for the API, and not the service ([guide](docs/guides/doppler-and-infisical.md)).
+  - `fly`, Fly.io app secrets, in `backup` alone, which creates an absent secret and replaces none, because the service returns no stored value: the real `curl` over loopback, and not the service ([guide](docs/guides/fly-secrets.md)).
+  - `cloudflare`, Cloudflare Secrets Store, in `backup` alone for the same reason: the real `curl` over loopback, and not the service ([guide](docs/guides/cloudflare-secrets-store.md)).
+- One entry can be mapped to several stores, with safix as the hub: a change in one store reaches safix and the others in the same `safix sync`.
+  `safix audit` prints an `across stores` table of each such entry, and `linked` under `--json`.
+- `flake.safix.mirrors.<name>` and `[mirrors.<name>]` declare mappings for many entries at once, selected by user, group, name pattern and delivery scope; a group is selectable in nix only, because groups are declared there.
+- `safix.toml` declares store targets, their mappings and mirrors; the clan bridge stays in nix, because it reads a clan flake.
+- [Coming from secretspec providers](docs/guides/coming-from-secretspec-providers.md) says what safix offers for each store secretspec reaches.
+
+#### Identities and recipients
+
+- `safix enroll <user> --plugin <name>` enrolls the key of a declared age plugin as a recovery recipient and proves it by opening one of the person's files.
+  It is tested with age-plugin-tpm's software TPM and with a stand-in plugin; no hardware TPM, FIDO2 key or Secure Enclave was observed.
+- `packages.safix.withAgePlugins [ … ]` is the packaged command with more age plugins on its `PATH`.
+- Tagged recipients are accepted in audiences and as recovery recipients, under the version conditions above.
+- `SAFIX_IDENTITY_ORDER` names which kinds of identity are offered, `file`, `plugin`, `ssh` and `pgp`, and in which order; each kind is offered alone, so a hardware key is not asked for a file another identity opens.
+  The home-manager options `safix.identity.order` and `safix.identity.exportToSession` export the order and the profile's identities to the login session.
+- An age identity file encrypted with `age -p` opens SOPS and raw age files at a terminal, with its passphrase asked once per run and never written to a disk.
+- `safix.identity.deriveHostKeyTypes = [ "ed25519" "rsa" ]` lets a NixOS or nix-darwin host decrypt with its RSA host key, and `safix upload` writes one; the default stays ed25519 alone.
+- `safix.identity.sshKeyCommand` reads the SSH private key a host decrypts with from a command's output, held in memory.
+- `safix.identity.generateKey` is available at system scope as well, mints whether or not any secret is installed, and writes the recipient to `<keyFile>.pub`, so a host can mint its own identity and be [enrolled afterwards](docs/guides/unattended-hosts.md#enrolling-a-host-that-minted-its-own-identity).
+
+#### Installing values
+
+- `delivery = "copy"` on an entry or a template installs a regular file in place of a link, for a program that refuses links.
+  An explicit path must be on a filesystem as volatile as the store, and any other is refused with `safix::install_copy_destination_unsafe` before anything is decrypted.
+- `neededFor = "activation"` installs a value for another activation step to read, and `neededFor = "initrd"` installs it in the systemd initrd and removes it before the switch to the root filesystem.
+  The initrd decrypts with an identity of its own, `safix.initrd.identity.keyFile`, and embedding that identity in the initrd needs `safix.initrd.acceptUnencryptedIdentity`.
+  The phases are checked on a booted NixOS virtual machine, and not on physical hardware.
+- `safix.templates.<name>.file` reads a template's text from a file, and `name` sets the rendered file's name.
+- `finixModules.safix` installs values on [Finix](https://github.com/finix-community/finix), through activation steps alone; it is checked on a booted virtual machine.
+
+#### Handing values to a process
+
+- `safix run --redact` replaces the delivered values in the command's standard output and standard error with `[REDACTED]`, and `redact = true` on a scope or an entry does so by declaration.
+  It is a filter over two streams and not containment; [the guide](docs/guides/process-delivery.md#mask-values-in-what-the-command-prints) lists what passes through it.
+- `safix run --set-missing` asks at the terminal for each selected required value that is missing, stores it, and then starts the command.
+- `safix credential aws`, `safix credential cargo` and `safix credential terraform` answer each tool's credential helper protocol from declared entries.
+  The protocols are tested by playing each tool's side; the tools themselves were not run.
+- `flake.safix.delivery` declares in nix what `[profiles.default]` and `[scopes]` declare in `safix.toml`: scopes, variables, descriptions, required entries, composed values and `redact`.
+
+#### Generators
+
+- The typed generator `dhparams` writes Diffie-Hellman parameters, an RFC 7919 group by default; generating a fresh prime was not observed to finish against the real `openssl`.
+- `tags` on a generator and `safix generate --tag <tag>` run a group of generators together.
+- `intermediary = true` marks an entry that only generators and composed values read; it is installed nowhere and refused by `safix run --only`.
+- A generator reads an entry another person granted, by its name, and another person's public output as `<owner>/<name>`.
+- The prompt type `multiline-hidden` reads several lines without echo, and `persist = true` stores a prompt's answer with no script.
+- `safix prune` removes the public outputs and generator records no declaration names, and never an encrypted file.
+
+#### Migration
+
+- `safix migrate plan --from agenix|agenix-rekey|sops-nix --out <directory>` writes a migration plan and the safix declarations from the other tool's configuration, and decrypts nothing.
+- A plan with `deploymentTarget` set to `declared` moves each value into an entry the repository declares, verifies every one and commits them in one commit, or puts everything back.
+- A passphrase-protected `ageKeyFile` in a plan is unlocked once for the run; a YubiKey or FIDO2 identity was not observed in a migration.
+
+### Changed
+
+- `safix fix` runs `sops updatekeys` and `sops rotate` with one kind of identity at a time, so without `--yes` a file whose first kind does not open it asks for its confirmation again.
+- Raw age files are also opened with `SOPS_AGE_KEY`, `SOPS_AGE_SSH_PRIVATE_KEY_FILE` and the default SSH keys, which only SOPS files were.
+- The claim `safix provider register` writes also passes `SOPS_AGE_SSH_PRIVATE_KEY_FILE` and `SAFIX_IDENTITY_ORDER`; run it again if you registered by hand and set either.
+- `safix.identity.generateKey` prints the recipient when it mints one and writes `<keyFile>.pub` at every activation.
+- The `audit/1` and `sync/1` documents may carry the new targets' words, `linked` and `contested_with`, `check/1` may carry `safix::check::generated_orphan`, and an access-log record may carry the verb `credential`.
+- The plan and receipt schemas require `deploymentOutput` for every target but `declared`.
+- The packaged command pins `openssl`, which `SAFIX_OPENSSL` overrides, and `safix-core` depends on `argon2`.
+- The flake gains the input `finix`, which only a check reads.
+
+### Fixed
+
+- `safix generate <grantee>` could mint and commit a value whose generator belongs to the person who granted it.
+- A change in one store reached the entry's other stores only on a second `safix sync` when their targets had already run.
+- A file encrypted to `~/.ssh/id_ed25519` opened as a SOPS file and not as a raw age file.
+- A hardware key could be asked to touch for a SOPS file that an identity in the identity file opens.
+- A migration asked for the passphrase of a protected age identity once per raw age source; it asks once per run.
+- `safix check` and `safix rotate --due` reported a granted entry its owner's generator mints under the person it was granted to, with a command that could not mint it.
+  They report it once, under the owner, and `safix rotate --due <grantee>` names the owner's command.
+- The secretspec endpoint answered `operation_failed` for a raw age file none of your identities opens, and for such a SOPS file where several SSH keys were named.
+  It answers `permission_denied` for both, as it did for other SOPS files.
+- On macOS an identity file only at `~/Library/Application Support/sops/age/keys.txt` opened SOPS files and not raw age files, and `safix keygen` started a second file under `~/.config`.
+  safix finds that file, and appends to it where there is none under `~/.config`; a test covers the rule, and nothing was run on a Mac.
+- The secretspec endpoint could start writing a value just after its request's deadline, when the machine held it between reading its two clocks.
+
 ## [0.6.2] — 2026-12-25
 
 These changes close two exposures of the operator's terminal: a generator script could read what was typed at it while the script ran, and a card tool started by `safix enroll` inherited the controlling end of the terminal safix answers it on.
