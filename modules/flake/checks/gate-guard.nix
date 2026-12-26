@@ -34,24 +34,32 @@
 
       # Every check that is legitimately Linux-only today: the nine
       # `safix-installer-*` checks (each of which evaluates a real
-      # `nixosSystem`), the VM test (which boots one),
+      # `nixosSystem`), the VM tests (each of which boots one),
       # `safix-generate-envelope`, `safix-memory-backing`,
       # `safix-consumption-system` and `safix-portability-system`. Every other
       # check is expected on every system — including
       # `safix-portability-user-manifest`, which builds a home-scope manifest
       # and needs no NixOS evaluation at all.
       linuxOnlyChecks = [
+        # Declared linux-only in secret-stores.nix, as `safix-openbao-cli` is.
+        "safix-aws-cli"
+        # A NixOS VM running a Vaultwarden server.
+        "safix-bitwarden-vaultwarden"
         "safix-consumption-system"
         # Declared linux-only in examples-audiences.nix: each walks a sample
         # that evaluates a NixOS host, which a Mac user does not run.
         "safix-example-walk-nixos"
         "safix-example-walk-nixos-dendritic"
+        # Declared linux-only in installer-phases-vm.nix, as
+        # `safix-installer-phases-vm` is: each boots a VM.
+        "safix-finix-vm"
         "safix-generate-envelope"
         "safix-installer-coexistence"
         "safix-installer-generate-key-kind"
         "safix-installer-identity"
         "safix-installer-ordering"
         "safix-installer-overrides"
+        "safix-installer-phases-vm"
         "safix-installer-refusals"
         "safix-installer-roundtrip"
         "safix-installer-schema"
@@ -59,10 +67,16 @@
         "safix-installer-store"
         "safix-installer-type"
         "safix-installer-vm"
+        # Declared linux-only in lastpass.nix: the client's build on darwin was
+        # not observed.
+        "safix-lastpass"
+        "safix-lastpass-mock"
         "safix-memory-backing"
+        "safix-openbao-cli"
         "safix-pass-cli"
         "safix-pass-tree-cli"
-        "safix-secret-service-cli"
+        # Declared linux-only in passbolt.nix.
+        "safix-passbolt-client"
         "safix-portability-system"
         # Declared linux-only in the release module: static linkage is a
         # property of the musl builds; the darwin archive has its own check.
@@ -71,6 +85,7 @@
         # processes' environments through /proc, the other needs `setsid`.
         "safix-run-canary"
         "safix-run-foreground-interrupt"
+        "safix-secret-service-cli"
         # The conformance runners are built from secretspec's workspace and the
         # provider's end-to-end run is a NixOS VM; all are declared linux-only
         # in secretspec-provider.nix.
