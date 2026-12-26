@@ -2636,25 +2636,32 @@ let
       # An intermediary is never installed, and an audience naming a machine
       # would hand that machine's host key a value nothing on it is meant to
       # read: installing nothing does not take the decryption away.
-      intermediaryReachesMachine = lib.concatMap (
-        owner:
+      #
+      # A carried name the catalogue does not have is no custody violation: looking
+      # the entry up is what refuses it, so it is left to that refusal.
+      intermediaryReachesMachine =
+        let
+          declared = owner: name: r.users.${owner}.private ? ${name} || r.catalogue ? ${name};
+        in
         lib.concatMap (
-          name:
-          let
-            entry = ownEntry r owner name;
-            machinesIn = lib.unique (
-              lib.filter (isMachine r) (lib.concatMap (e: leavesOf r (refOfElement e)) (audienceOf r owner name))
-            );
-          in
-          lib.optional ((entry.intermediary or false) && machinesIn != [ ]) (
-            "flake.safix.users.${owner}'s '${name}' is intermediary, but its audience reaches the machine${
-              lib.optionalString (builtins.length machinesIn > 1) "s"
-            } ${lib.concatMapStringsSep ", " (m: "'${m}'") (sortNames machinesIn)}. "
-            + "An intermediary is never installed, and a machine in its audience could still decrypt it with its host key; "
-            + "drop the grant, or drop `intermediary` if the machine is meant to receive it."
-          )
-        ) (ownedNames r.users.${owner})
-      ) names;
+          owner:
+          lib.concatMap (
+            name:
+            let
+              entry = ownEntry r owner name;
+              machinesIn = lib.unique (
+                lib.filter (isMachine r) (lib.concatMap (e: leavesOf r (refOfElement e)) (audienceOf r owner name))
+              );
+            in
+            lib.optional ((entry.intermediary or false) && machinesIn != [ ]) (
+              "flake.safix.users.${owner}'s '${name}' is intermediary, but its audience reaches the machine${
+                lib.optionalString (builtins.length machinesIn > 1) "s"
+              } ${lib.concatMapStringsSep ", " (m: "'${m}'") (sortNames machinesIn)}. "
+              + "An intermediary is never installed, and a machine in its audience could still decrypt it with its host key; "
+              + "drop the grant, or drop `intermediary` if the machine is meant to receive it."
+            )
+          ) (lib.filter (declared owner) (ownedNames r.users.${owner}))
+        ) names;
       baseErrors =
         unsafeUserName
         ++ unsafeSubjectName

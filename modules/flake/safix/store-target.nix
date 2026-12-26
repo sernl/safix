@@ -276,8 +276,7 @@ let
 
       # The record of a target nobody declared: every option at its default, so
       # a rule over the settings reads the same shape either way.
-      undeclared =
-        (lib.evalModules { modules = [ { options.${key} = declaration; } ]; }).config.${key};
+      undeclared = (lib.evalModules { modules = [ { options.${key} = declaration; } ]; }).config.${key};
 
       # What `flake.safix.lib.stores.${word}` carries: the settings, and every
       # mapping (hand-written and expanded from a mirror) in the uniform shape.
