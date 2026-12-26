@@ -22,6 +22,7 @@ use std::os::fd::OwnedFd;
 use std::process::{Output, Stdio};
 
 use harness::Fixture;
+use rustix::event::{PollFd, PollFlags};
 
 /// No program by this name exists, so a run that evaluates anything fails.
 const NO_NIX: (&str, &str) = ("SAFIX_NIX", "/nonexistent/safix-test/nix");
@@ -31,11 +32,14 @@ const CLOSED: i32 = 141;
 
 /// The write end of a pipe nobody will ever read.
 ///
-/// Close-on-exec, because the tests here run at once: a run another test starts
-/// before the read end is dropped would otherwise inherit it and hold it open.
+/// The tests here run at once, and a process another test is starting holds a
+/// copy of the read end until its exec closes it. So the pipe is handed over
+/// only once the kernel reports, as an error on the write end, that no read end
+/// is left.
 fn closed_pipe() -> OwnedFd {
     let (read, write) = std::io::pipe().unwrap();
     drop(read);
+    rustix::event::poll(&mut [PollFd::new(&write, PollFlags::empty())], None).unwrap();
     write.into()
 }
 

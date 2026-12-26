@@ -1231,6 +1231,16 @@ mod tests {
             End::Disconnect => (String::new(), Some(reader)),
             End::Failure => {
                 drop(reader);
+                // A process another test is starting holds a copy of the read
+                // end until its exec, so wait for the last one to close.
+                rustix::event::poll(
+                    &mut [rustix::event::PollFd::new(
+                        &writer,
+                        rustix::event::PollFlags::empty(),
+                    )],
+                    None,
+                )
+                .unwrap();
                 (discover, None)
             }
             End::Cut => {
