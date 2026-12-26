@@ -200,7 +200,11 @@ fn a_push_changes_one_value_and_nothing_else() {
     run.silent_about("safix-token");
 
     let after = foreign.text();
-    assert_eq!(changed(&before, &after), ["token", "lastmodified", "mac"]);
+    // sops stamps `lastmodified` in whole seconds, so it moves only where the
+    // push falls in a later second than the write before it.
+    let mut lines = changed(&before, &after);
+    lines.retain(|key| key != "lastmodified");
+    assert_eq!(lines, ["token", "mac"]);
     assert_eq!(foreign.plain(), YAML.replace("old-token", "safix-token"));
     {
         use std::os::unix::fs::PermissionsExt as _;
