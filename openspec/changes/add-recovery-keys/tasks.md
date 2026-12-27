@@ -17,6 +17,6 @@
 
 ## 4. Verification
 
-- [ ] 4.1 `cargo clippy --workspace --all-targets`, and the `recovery_keys`, `declaration_file`, `stranded_values` and `json_output` tests pass.
+- [ ] 4.1 The checks `safix-rs-clippy` and `safix-rs-fmt`, and the `recovery_keys`, `declaration_file`, `stranded_values` and `json_output` tests pass.
 - [ ] 4.2 The checks `safix-recovery-keys`, `safix-recovery-keys-decrypt`, `safix-declaration-file-agreement`, `safix-declaration-file-refusals`, `safix-json-schemas`, `safix-subjects` and `safix-guide-recovery-keys-snippets` build.
 - [x] 4.3 `openspec validate add-recovery-keys --strict`.
