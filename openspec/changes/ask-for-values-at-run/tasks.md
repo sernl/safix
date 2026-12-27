@@ -14,7 +14,7 @@
 - [x] 2.3 Add `run --ask-missing`.
 - [x] 2.4 Refuse without a terminal before anything is decrypted, discard what was typed ahead, and restore the terminal on Ctrl-C and Ctrl-D.
 - [x] 2.5 Name what was asked for in the access record.
-- [ ] 2.6 Settle the reason before any question, and ask the operator only for what no mapped store holds.
+- [x] 2.6 Settle the reason before any question, and ask the operator only for what no mapped store holds.
   Verify `cargo test -p safix --test supplied_values`.
 
 ## 3. Every other verb

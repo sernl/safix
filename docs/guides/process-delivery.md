@@ -182,28 +182,6 @@ Nothing about the value is written anywhere; the access log names the entry as o
 Answered with nothing, a required entry is refused with `safix::answer_empty` and an optional one is left out.
 `safix check` notes every such entry, `safix list` lists it apart from the stored ones, and `get`, `set`, `env` and the sync targets refuse it or pass over it, because there is no value to read.
 
-### A store first, then you
-
-`fallback` and `prompt = true` go together: the stores are asked first, and you only for what none of them holds.
-
-```toml title="modules/flake/checks/declaration-file/fixtures/guide-store-then-ask/safix.toml#entry"
-[profiles.default]
-DEPLOY_TOKEN = { prompt = true, fallback = ["openbao"] }
-
-[openbao.mappings.deploy]
-mode = "openbao-to-safix"
-safix = { user = "alice", name = "deploy_token" }
-openbao = { name = "shop/deploy", key = "token" }
-```
-
-A run that takes values from both settles its [reason](../concepts/access-log.md) first, asks the stores, asks you for what is stored and commits it, asks for what is not stored, writes one access record naming both, and starts the command.
-A store that cannot answer ends the run instead of turning into a question.
-A run with no terminal still works where the stores hold everything it would have asked for.
-`--no-fallback` asks no store, so you are asked at once.
-An entry declared `stored = false` takes no `fallback`, and neither does one with a `prompt` table, which `safix generate` fills.
-
-### Ask once for a missing value
-
 To do the same once, for an entry that is meant to be stored but holds nothing yet, pass `--ask-missing`; `--set-missing` is the flag that asks and stores:
 
 ```console
@@ -234,6 +212,26 @@ They are shown on standard error, so a run whose standard error you redirect ask
 With no terminal, as in CI, the run is refused with `safix::prompt_needs_terminal` before anything is decrypted.
 What you type before a question appears is discarded, and Ctrl-C leaves without starting the command and restores the terminal.
 A value typed for one run is still a value the command holds: everything [below](#what-each-way-of-delivering-exposes) about `run` applies to it.
+
+### A store first, then you
+
+`fallback` and `prompt = true` go together: the stores are asked first, and you only for what none of them holds.
+
+```toml title="modules/flake/checks/declaration-file/fixtures/guide-store-then-ask/safix.toml#entry"
+[profiles.default]
+DEPLOY_TOKEN = { prompt = true, fallback = ["openbao"] }
+
+[openbao.mappings.deploy]
+mode = "openbao-to-safix"
+safix = { user = "alice", name = "deploy_token" }
+openbao = { name = "shop/deploy", key = "token" }
+```
+
+A run that takes values from both settles its [reason](../concepts/access-log.md) first, asks the stores, asks you for what is stored and commits it, asks for what is not stored, writes one access record naming both, and starts the command.
+A store that cannot answer ends the run instead of turning into a question.
+A run with no terminal still works where the stores hold everything it would have asked for.
+`--no-fallback` asks no store, so you are asked at once.
+An entry declared `stored = false` takes no `fallback`, and neither does one with a `prompt` table, which `safix generate` fills.
 
 ## Mask values in what the command prints
 
