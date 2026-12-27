@@ -963,6 +963,10 @@ fn levels() -> Vec<Level> {
                 ("owner", "owner = \"root\"".to_owned()),
                 ("group", "group = \"root\"".to_owned()),
                 ("needed_for", "needed_for = \"users\"".to_owned()),
+                (
+                    "accept_unencrypted_boot",
+                    "needed_for = \"bootloader\", accept_unencrypted_boot = true".to_owned(),
+                ),
                 ("delivery", "delivery = \"copy\"".to_owned()),
                 ("intermediary", "intermediary = true".to_owned()),
                 ("restart_units", "restart_units = []".to_owned()),

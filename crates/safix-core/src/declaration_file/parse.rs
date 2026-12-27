@@ -137,6 +137,7 @@ pub(crate) struct Declaration {
     pub(crate) owner: Option<String>,
     pub(crate) group: Option<String>,
     pub(crate) needed_for: Option<String>,
+    pub(crate) accept_unencrypted_boot: Option<bool>,
     pub(crate) delivery: Option<String>,
     pub(crate) intermediary: Option<bool>,
     pub(crate) restart_units: Option<Vec<String>>,
@@ -216,7 +217,7 @@ const NEEDED_FOR_USERS: &str = "0.7.0 replaced it with needed_for = \"users\"; n
 pub(crate) const FORMATS: [&str; 6] = ["yaml", "json", "dotenv", "ini", "binary", "age"];
 
 /// The phases an entry may be installed in, as `needed_for` names them.
-pub(crate) const PHASES: [&str; 4] = ["services", "users", "activation", "initrd"];
+pub(crate) const PHASES: [&str; 5] = ["services", "users", "activation", "initrd", "bootloader"];
 
 /// The two ways an installed value reaches its path, as `delivery` names them.
 pub(crate) const DELIVERIES: [&str; 2] = ["link", "copy"];
@@ -841,10 +842,13 @@ impl Reader<'_> {
                 if !PHASES.contains(&phase.as_str()) {
                     return Err(self.invalid(
                         at,
-                        "`needed_for` is not services, users, activation or initrd",
+                        "`needed_for` is not services, users, activation, initrd or bootloader",
                     ));
                 }
                 declaration.needed_for = Some(phase);
+            }
+            "accept_unencrypted_boot" => {
+                declaration.accept_unencrypted_boot = Some(self.flag(item, at, key)?);
             }
             "delivery" => {
                 let delivery = self.string(item, at, key)?;

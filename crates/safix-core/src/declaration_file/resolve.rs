@@ -814,7 +814,7 @@ impl Resolved<'_> {
             let every = registry.rotation.get(policy)?;
             Some(json!({ "policy": policy, "everySeconds": interval_seconds(every) }))
         });
-        json!({
+        let mut placement = json!({
             "origin": origin,
             "owner": owner,
             "file": entry_file(&registry.audience_file(&audience), entry, name),
@@ -838,7 +838,13 @@ impl Resolved<'_> {
             "logicalAudience": null,
             "rotation": rotation,
             "generator": entry.generator.as_ref().map(|generator| self.generator(name, generator, sources)),
-        })
+        });
+        if entry.accept_unencrypted_boot
+            && let Some(fields) = placement.as_object_mut()
+        {
+            fields.insert("acceptUnencryptedBoot".to_owned(), Value::Bool(true));
+        }
+        placement
     }
 
     /// `audiencesIn`.

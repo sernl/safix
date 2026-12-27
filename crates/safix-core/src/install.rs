@@ -178,6 +178,9 @@ pub enum Phase {
     /// In the initrd, before the root filesystem is mounted, and removed
     /// before the initrd hands over to it.
     Initrd,
+    /// Immediately before the boot loader is installed, for what the boot
+    /// loader's installation reads, and removed once it has run.
+    Bootloader,
 }
 
 impl Phase {
@@ -827,10 +830,11 @@ fn refuse_copy_destinations<'a>(
 /// copy, or `None` where nothing is.
 ///
 /// At system scope a copy is held to the store's own bar: ramfs, or tmpfs
-/// with `noswap`, so that no value is written to a disk or to swap whether or
-/// not `useTmpfs` is on. At user scope the store is the session's runtime
-/// directory, a tmpfs without that guarantee, so a copy may be on any tmpfs or
-/// ramfs.
+/// with `noswap`, so that no value is written to a disk filesystem or paged
+/// out to swap whether or not `useTmpfs` is on. Neither filesystem keeps a
+/// page out of a hibernation image, which holds all of memory. At user scope
+/// the store is the session's runtime directory, a tmpfs without the swap
+/// guarantee, so a copy may be on any tmpfs or ramfs.
 #[cfg(target_os = "linux")]
 fn copy_filesystem_refusal(
     user_mode: bool,
@@ -1041,7 +1045,7 @@ fn validate_entry_layout(
             || u32::from_str_radix(&entry.mode, 8).is_ok_and(|mode| mode & 0o7077 != 0))
     {
         return Err(layout_error(
-            "secrets installed before services (the users, activation and initrd phases) must be root-owned with owner-only permission bits",
+            "secrets installed before services (the users, activation, initrd and bootloader phases) must be root-owned with owner-only permission bits",
         ));
     }
     if !entry.sops_file.as_os_str().is_empty()
@@ -4063,7 +4067,7 @@ mod tests {
             ("/secrets/0/owner", serde_json::json!("alice")),
             ("/secrets/0/mode", serde_json::json!("0440")),
         ] {
-            for phase in ["users", "activation", "initrd"] {
+            for phase in ["users", "activation", "initrd", "bootloader"] {
                 let refusal = layout_refusal(|json| {
                     set(json, "/secrets/0/neededFor", serde_json::json!(phase));
                     set(json, field, value.clone());

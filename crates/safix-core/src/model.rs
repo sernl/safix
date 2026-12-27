@@ -432,6 +432,11 @@ pub struct Placement {
     /// none of it.
     #[serde(rename = "neededFor", default)]
     pub needed_for: crate::install::Phase,
+    /// Whether the declaration accepts that the boot loader writes the value to
+    /// the boot partition, which the bootloader phase requires. Projected only
+    /// where it is accepted.
+    #[serde(rename = "acceptUnencryptedBoot", default)]
+    pub accept_unencrypted_boot: bool,
     /// Whether the installed path is a link into the generation or a copy.
     #[serde(default)]
     pub delivery: crate::install::Delivery,

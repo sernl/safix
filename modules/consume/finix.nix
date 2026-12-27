@@ -86,7 +86,11 @@ let
     ++ map (
       e:
       "safix: secret '${e.name}' sets neededFor = \"initrd\", which needs a systemd initrd; Finix has none. Remove neededFor."
-    ) (inPhase "initrd");
+    ) (inPhase "initrd")
+    ++ map (
+      e:
+      "safix: secret '${e.name}' sets neededFor = \"bootloader\", which safix installs only before the boot loader installation of NixOS. Remove neededFor and acceptUnencryptedBoot."
+    ) (inPhase "bootloader");
 in
 {
   options.safix =

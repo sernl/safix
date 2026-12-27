@@ -168,6 +168,8 @@
         ./modules/flake/checks/generators.nix
         ./modules/flake/checks/installer-vm.nix
         ./modules/flake/checks/installer.nix
+        ./modules/flake/checks/installer-bootloader-vm.nix
+        ./modules/flake/checks/installer-host-disks.nix
         ./modules/flake/checks/installer-phases-vm.nix
         ./modules/flake/checks/json.nix
         ./modules/flake/checks/keepassxc.nix

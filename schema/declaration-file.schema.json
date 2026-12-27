@@ -534,8 +534,12 @@
             "services",
             "users",
             "activation",
-            "initrd"
+            "initrd",
+            "bootloader"
           ]
+        },
+        "accept_unencrypted_boot": {
+          "type": "boolean"
         },
         "delivery": {
           "enum": [

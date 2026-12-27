@@ -150,7 +150,7 @@
           lib.filter (a: !a.assertion && lib.hasPrefix "safix:" a.message) cfg.assertions
         );
 
-      # One configuration carrying all three refusals, because each fixture is
+      # One configuration carrying every refusal, because each fixture is
       # a whole nix-darwin evaluation. The early entry is root-owned and no
       # template references it, so what it draws is the platform's refusal
       # rather than the rules every scope applies to early entries.
@@ -165,6 +165,11 @@
         safix.importedSecrets.boot = {
           sopsFile = document;
           neededFor = "initrd";
+        };
+        safix.importedSecrets.loader = {
+          sopsFile = document;
+          neededFor = "bootloader";
+          acceptUnencryptedBoot = true;
         };
         safix.templates."app.env" = {
           content = lib.mkForce "OTHER=<safix:other>\n";
@@ -437,6 +442,7 @@
           refusals = [
             "safix: secret 'token' sets neededFor = \"users\", which nix-darwin has no use for: it sets no user password from a file, so nothing reads a secret before user creation. Remove neededFor."
             "safix: secret 'boot' sets neededFor = \"initrd\", which nix-darwin does not have: it has no initrd, and its activation is a fixed sequence of fragments no step can be ordered against. Remove neededFor."
+            "safix: secret 'loader' sets neededFor = \"bootloader\", which nix-darwin does not have: it installs no boot loader. Remove neededFor and acceptUnencryptedBoot."
             "safix: 'token' names reloadUnits, which launchd has no verb for. Name the job's label in restartUnits instead, or deliver the signal the program expects from a script of your own."
             "safix: 'app.env' names reloadUnits, which launchd has no verb for. Name the job's label in restartUnits instead, or deliver the signal the program expects from a script of your own."
           ];
