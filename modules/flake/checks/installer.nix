@@ -434,8 +434,8 @@
 
         expected = {
           fields = [
-            "conversion"
             "acceptUnencryptedBoot"
+            "conversion"
             "delivery"
             "format"
             "gid"

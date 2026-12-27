@@ -639,28 +639,7 @@ impl Judge<'_> {
         } else {
             Some(self.storing(at, &written)?)
         };
-        let generating = match &written.generate {
-            None => None,
-            Some(_) if derived => {
-                return Err(self.invalid(
-                    at,
-                    "is derived rather than stored, so nothing is generated into it; drop `generate`",
-                ));
-            }
-            Some(generate) => Some(Generating {
-                kind: written
-                    .kind
-                    .as_deref()
-                    .and_then(TypedKind::from_name)
-                    .ok_or_else(|| {
-                        self.invalid(
-                            at,
-                            "sets `generate` without a `type`; the type is what is generated",
-                        )
-                    })?,
-                written: generate.clone(),
-            }),
-        };
+        let generating = self.generating(at, &written, derived)?;
         Ok(Effective {
             variable: written
                 .variable
@@ -684,6 +663,38 @@ impl Judge<'_> {
             storing,
             generating,
         })
+    }
+
+    /// What `generate` mints, which needs a stored value and a `type`.
+    fn generating(
+        &self,
+        at: &str,
+        written: &Declaration,
+        derived: bool,
+    ) -> Result<Option<Generating>> {
+        let Some(generate) = &written.generate else {
+            return Ok(None);
+        };
+        if derived {
+            return Err(self.invalid(
+                at,
+                "is derived rather than stored, so nothing is generated into it; drop `generate`",
+            ));
+        }
+        let kind = written
+            .kind
+            .as_deref()
+            .and_then(TypedKind::from_name)
+            .ok_or_else(|| {
+                self.invalid(
+                    at,
+                    "sets `generate` without a `type`; the type is what is generated",
+                )
+            })?;
+        Ok(Some(Generating {
+            kind,
+            written: generate.clone(),
+        }))
     }
 
     /// How a value is asked for, refusing what contradicts asking for it or
