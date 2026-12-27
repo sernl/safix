@@ -12,7 +12,7 @@ key = "age1fixturedeclddd0000000000000000000000000000000000000000000000"
 recipient = "age1fixturedeclbbb0000000000000000000000000000000000000000000000"
 
 [recovery_keys.offsite]
-recipient = "age1fixture decl"
+recipient = "age1fixturedecl\nkeys:"
 note = "The safe deposit box."
 
 [profiles.default]
