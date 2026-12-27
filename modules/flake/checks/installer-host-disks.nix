@@ -16,6 +16,8 @@
 }:
 let
   flakeConfig = config;
+  exampleRoot = ../../../examples/boot-loader;
+  mkVault = (import ../../../lib { inherit lib; }).mkVault;
 in
 {
   perSystem =
@@ -207,6 +209,32 @@ in
         "templatesAlone"
       ];
 
+      # ../../../examples/boot-loader/, with the hardware half a real host adds.
+      # The declarations are bound under an empty root, because this repository
+      # commits no encrypted file for the installer to read.
+      example =
+        (inputs.nixpkgs.lib.nixosSystem {
+          specialArgs.inputs = {
+            self.safix.lib = mkVault {
+              modules = [ (exampleRoot + "/secrets.nix") ];
+              root = "";
+            };
+            safix = flakeConfig.flake;
+          };
+          modules = [
+            (exampleRoot + "/web.nix")
+            {
+              nixpkgs.hostPlatform = system;
+              fileSystems."/" = {
+                device = "/dev/vda";
+                fsType = "ext4";
+              };
+              boot.loader.systemd-boot.enable = true;
+              swapDevices = [ { device = "/dev/vdb"; } ];
+            }
+          ];
+        }).config;
+
       # ── the boot loader ──
       bootEntry = extra: {
         safix.importedSecrets.boot-token = entry (
@@ -253,6 +281,12 @@ in
         safix-installer-bootloader = mkStructuralCheck {
           name = "safix-installer-bootloader";
           actual = {
+            example = {
+              failures = map (a: a.message) (lib.filter (a: !a.assertion) example.assertions);
+              warnings = lib.filter (lib.hasPrefix "safix:") example.warnings;
+              initrdSecrets = lib.attrValues example.boot.initrd.secrets;
+              wrapped = lib.hasSuffix "-safix-install-boot-loader" "${example.system.build.installBootLoader}";
+            };
             accepted = failures [
               efi
               (bootEntry { })
@@ -327,6 +361,12 @@ in
             };
           };
           expected = {
+            example = {
+              failures = [ ];
+              warnings = [ ];
+              initrdSecrets = [ "/run/safix-for-bootloader/initrd-host-key" ];
+              wrapped = true;
+            };
             accepted = [ ];
             acceptedAsACopy = [ ];
             wraps = {

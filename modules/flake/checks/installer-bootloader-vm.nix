@@ -8,7 +8,7 @@
 # system's activation store alone, that switching back writes the older
 # generation's value, that a failed installation leaves the boot partition
 # unchanged, and that a new root entered the way `nixos-install` enters it gets
-# the value too. The initrds are uncompressed, so the partition is searched.
+# the value too. Each initrd on the partition is decompressed and searched.
 #
 # `safix-installer-bootloader-grub-vm` holds the same for a GRUB password file.
 #
@@ -117,10 +117,11 @@ in
                 emptyDiskImages = [ 512 ];
               };
               boot.loader.systemd-boot.enable = true;
-              boot.initrd.compressor = "cat";
+              boot.initrd.compressor = "zstd";
               environment.systemPackages = [
                 pkgs.nixos-enter
                 pkgs.dosfstools
+                pkgs.zstd
               ];
               specialisation = {
                 late.configuration = withToken "first" "late-token" activation;
@@ -140,7 +141,10 @@ in
 
 
               def written(value, where="/boot"):
-                  return machine.execute(f"grep -rqa -- {value} {where}")[0] == 0
+                  found = machine.succeed(
+                      f"for initrd in {where}/EFI/nixos/*initrd*; do zstd -dcqf \"$initrd\" | grep -aoF -- {value}; done | sort -u"
+                  )
+                  return found.strip() == value
 
 
               machine.start()
