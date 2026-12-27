@@ -25,8 +25,8 @@ The command keeps the operator's standard input, so a pipe into the command must
 
 ### The order of a run
 
-The reason is settled first, so a run refused for want of one asks for nothing.
-Values to be stored are asked for next, because storing one may be refused and an unstored value typed before it would be lost.
+Values to be stored are asked for first, because storing one may be refused and an unstored value typed before it would be lost.
+The reason is settled next, so a run refused for want of one never asks for a value it would throw away.
 Unstored values follow, then the access record, then the first decryption.
 A run with something to ask for and no terminal is refused before any of it.
 

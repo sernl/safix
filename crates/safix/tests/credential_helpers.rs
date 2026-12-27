@@ -533,6 +533,6 @@ fn an_unstored_credential_is_refused_in_words() {
         arguments.extend_from_slice(selection);
         let refusal = fixture.run_graphical_env(&arguments, &[NO_NIX]);
         assert_eq!(refusal.refusal_code(), "entry_not_stored");
-        assert!(refusal.stdout.is_empty());
+        assert_eq!(refusal.stdout, b"");
     }
 }

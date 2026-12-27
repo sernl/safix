@@ -89,7 +89,6 @@ impl Document {
         held: &BTreeMap<String, Placement>,
         stamps: impl Fn(&str) -> Option<Stamps>,
         contract: impl Fn(&str) -> Contract,
-        asked: Vec<Asked>,
         now: u64,
     ) -> Self {
         let entries = held
@@ -118,8 +117,15 @@ impl Document {
             declaration,
             profile,
             entries,
-            asked,
+            asked: Vec::new(),
         }
+    }
+
+    /// The listing with the entries a run asks for each time.
+    #[must_use]
+    pub fn asking(mut self, asked: Vec<Asked>) -> Self {
+        self.asked = asked;
+        self
     }
 }
 

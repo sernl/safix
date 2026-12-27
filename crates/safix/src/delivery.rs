@@ -163,19 +163,8 @@ pub(crate) fn run_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
         Err(status) => return Ok(crate::abort::exit_code(status)),
     };
     plan.mask(masking.unwrap_or(Masking::Declared));
-    // The reason is settled before a value is typed, and the record is written
-    // after, when what was asked for is known, and before the decryption.
-    let access = Access::begin(
-        &workspace,
-        access::Verb::Run,
-        reason.map(Supplied::flag),
-        &user,
-        &plan.selected(),
-        &crate::Terminal,
-    )?;
-    let asked = asked(&mut plan, program)?;
+    ask_and_record(&workspace, reason, &user, &mut plan, program)?;
     drop(held);
-    access.record_run(&crate::Terminal, &user, &plan.selected(), asked, program)?;
     let mut delivery = plan.decrypt(Files::staged(allow_disk_staging))?;
     let redactor = matcher(&mut delivery)?;
     let program_arguments: Vec<OsString> = program_arguments.iter().map(OsString::from).collect();
@@ -273,9 +262,8 @@ fn planned<'w>(
     if entries.is_empty() {
         return Ok(Ok(plan));
     }
-    if !crate::prompt::terminal_reachable()
-        && !(missing == Missing::Set && stream::stdin_is_a_terminal())
-    {
+    let answered_on_stdin = missing == Missing::Set && stream::stdin_is_a_terminal();
+    if !answered_on_stdin && !crate::prompt::terminal_reachable() {
         return Err(Error::PromptNeedsTerminal { entries }.into());
     }
     if held.is_none() {
@@ -318,6 +306,30 @@ fn planned<'w>(
         return Err(plan.still_missing().into());
     }
     Ok(Ok(plan))
+}
+
+/// Ask for every entry the run keeps nowhere, and record the access.
+///
+/// The reason is settled before a value is typed, and the record is written
+/// after, when what was asked for is known, and before the decryption.
+fn ask_and_record(
+    workspace: &safix_core::Workspace,
+    reason: Option<String>,
+    user: &str,
+    plan: &mut deliver::Plan<'_>,
+    program: &str,
+) -> Result<(), Refusal> {
+    let access = Access::begin(
+        workspace,
+        access::Verb::Run,
+        reason.map(Supplied::flag),
+        user,
+        &plan.selected(),
+        &crate::Terminal,
+    )?;
+    let asked = asked(plan, program)?;
+    access.record_run(&crate::Terminal, user, &plan.selected(), asked, program)?;
+    Ok(())
 }
 
 /// Ask for every entry the run keeps nowhere, and return the ones asked for.

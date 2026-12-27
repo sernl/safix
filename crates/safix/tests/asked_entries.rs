@@ -407,7 +407,7 @@ fn the_other_verbs_refuse_an_unstored_entry_in_words_or_pass_over_it() {
         &["set", "alice", "otp"],
         &["edit", "alice", "otp"],
         &["generate", "alice", "otp"],
-        &["rotate", "alice", "otp", "--yes"],
+        &["rotate", "alice", "otp"],
         &["env", "--only", "otp", "--format", "json"],
         &["env", "--scope", "both", "--format", "json"],
     ] {

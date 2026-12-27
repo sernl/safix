@@ -590,16 +590,18 @@ fn list(arguments: &[String]) -> Result<ExitCode, Refusal> {
         workspace.profile_selected().then(|| workspace.profile()),
     );
     if json::requested() {
-        json::emit(&json::list::Document::new(
-            user,
-            json::context::declaration(&workspace),
-            json::context::profile(&workspace),
-            held,
-            stamps,
-            |name| json::context::contract(declared, workspace.profile(), name),
-            asked,
-            safix_core::stamps::now(),
-        ));
+        json::emit(
+            &json::list::Document::new(
+                user,
+                json::context::declaration(&workspace),
+                json::context::profile(&workspace),
+                held,
+                stamps,
+                |name| json::context::contract(declared, workspace.profile(), name),
+                safix_core::stamps::now(),
+            )
+            .asking(asked),
+        );
         return Ok(ExitCode::SUCCESS);
     }
     if held.is_empty() {
