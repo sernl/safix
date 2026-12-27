@@ -1204,6 +1204,27 @@ mod tests {
     }
 
     #[test]
+    fn two_entries_at_one_path_are_not_vouched_for() {
+        let shared = String::from("safix/alice/grafana");
+        let database = Database {
+            program: PathBuf::from("safix-no-such-store-command"),
+            path: PathBuf::from("/keys/master.kdbx"),
+            key: Secret::empty(),
+            yubikey: None,
+            key_file: None,
+            group: String::from("safix"),
+            entries: BTreeSet::from([shared.clone()]),
+            groups: BTreeSet::new(),
+            repeated: BTreeSet::from([shared.clone()]),
+        };
+        assert!(matches!(
+            database.vouch(&shared, true),
+            Err(Error::StoreAddressAmbiguous { .. })
+        ));
+        assert!(database.vouch("safix/alice/other", false).is_ok());
+    }
+
+    #[test]
     fn a_value_carrying_a_newline_is_refused_before_the_command_is_run() {
         let mut database = Database {
             program: PathBuf::from("safix-no-such-store-command"),

@@ -82,5 +82,8 @@ A presence group with no stored member and one resting on a fallback is left to 
 
 ## Risks
 
+- A repository cloned from someone else can name a server, and a delivery from it sends that server what the operator's store client sends.
+  `sync` already did; the threat model now says it of `run`, `env` and `get`.
+
 - A store's client is started by `safix run`, which started none before; it is opt-in per entry, and `--no-fallback` turns it off for a run.
 - An operator pointed at the wrong region or server reads "not there" for an item that is elsewhere; the address asked is printed for every store.

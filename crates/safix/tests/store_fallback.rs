@@ -201,7 +201,7 @@ fn the_next_store_answers_when_the_first_holds_no_such_item() {
     assert_eq!(stdout(&ran), "from-op");
     ran.says("api_token holds no value in safix, and openbao holds no item at apps/api#token");
     ran.says("api_token holds no value in safix; read from 1password at Team/api");
-    ran.silent_about("from-op");
+    assert!(!ran.stderr.contains("from-op"), "{}", ran.stderr);
     unchanged(&fixture, &before);
     assert!(fixture.bao_recorded("writes").is_empty());
 
@@ -288,10 +288,7 @@ fn a_store_that_cannot_answer_ends_the_run() {
             "secret_store_signed_out",
         ),
         (("SAFIX_BAO_STUB_SEALED", "1"), "secret_store"),
-        (
-            ("SAFIX_BAO_STUB_REFUSES", "apps/api"),
-            "secret_store",
-        ),
+        (("SAFIX_BAO_STUB_REFUSES", "apps/api"), "secret_store"),
     ] {
         let fixture = two_stores();
         fixture.onepassword_seed_item("Team", "api", &login("from-op"));
@@ -344,7 +341,7 @@ fn an_empty_item_ends_the_run() {
     fixture.onepassword_seed_item("Team", "api", &login("from-op"));
     let ended = refused(&fixture, &["get", "api_token"], &[]);
     assert_eq!(ended.refusal_code(), "fallback_empty");
-    ended.says("apps/api#token");
+    ended.says("is there without a value");
     assert!(fixture.onepassword_recorded("argv").is_empty());
 }
 
@@ -411,9 +408,9 @@ fn an_optional_entry_no_store_holds_is_left_out_and_a_default_comes_last() {
     let script = "printf '%s|%s' \"${API_TOKEN-unset}\" \"$LEVEL\"";
     let ran = run(&fixture, &printed(&["--all"], script), &[]).expect_success("run");
     assert_eq!(stdout(&ran), "unset|info");
-    fixture.bao_seed("apps/level", 1, &json!({ "v": "debug" }));
+    fixture.bao_seed("apps/level", 1, &json!({ "v": "verbose" }));
     let ran = run(&fixture, &printed(&["--all"], script), &[]).expect_success("run");
-    assert_eq!(stdout(&ran), "unset|debug");
+    assert_eq!(stdout(&ran), "unset|verbose");
 }
 
 /// `--no-fallback` starts no store: a required entry is missing, an optional
@@ -422,11 +419,7 @@ fn an_optional_entry_no_store_holds_is_left_out_and_a_default_comes_last() {
 fn no_fallback_asks_no_store() {
     let fixture = two_stores();
     fixture.bao_seed("apps/api", 1, &json!({ "token": "from-bao" }));
-    let run_refused = refused(
-        &fixture,
-        &printed(&["--all", "--no-fallback"], "true"),
-        &[],
-    );
+    let run_refused = refused(&fixture, &printed(&["--all", "--no-fallback"], "true"), &[]);
     assert_eq!(run_refused.refusal_code(), "value_missing");
     let env_refused = refused(
         &fixture,
@@ -533,7 +526,10 @@ fn a_profile_reads_its_own_mapping() {
     fixture.bao_seed("apps/api", 1, &json!({ "token": "from-default" }));
     fixture.bao_seed("production/api", 1, &json!({ "token": "from-production" }));
     let script = printed(&["--all"], "printf %s \"$API_TOKEN\"");
-    for (profile, wanted) in [("default", "from-default"), ("production", "from-production")] {
+    for (profile, wanted) in [
+        ("default", "from-default"),
+        ("production", "from-production"),
+    ] {
         let ran = run(&fixture, &script, &[("SAFIX_PROFILE", profile)]).expect_success("run");
         assert_eq!(stdout(&ran), wanted);
     }
@@ -626,6 +622,6 @@ fn a_credential_helper_asks_no_store() {
     let fixture = two_stores();
     fixture.bao_seed("apps/api", 1, &json!({ "token": "from-bao" }));
     let ended = run(&fixture, &["credential", "cargo", "--all"], &[]);
-    assert!(!ended.succeeded());
+    ended.silent_about("from-bao");
     no_store_was_asked(&fixture);
 }

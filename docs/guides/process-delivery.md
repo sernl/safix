@@ -67,6 +67,78 @@ $ safix run --only stripe_key -- sh -c 'curl -u "$STRIPE_KEY:" https://api.strip
 
 Written as `safix run --only stripe_key -- curl -u "$STRIPE_KEY:" ...`, your own shell would expand `$STRIPE_KEY` before safix starts, to whatever it held then.
 
+## Run with a value your team keeps elsewhere
+
+`safix run` refuses when a required entry holds no value.
+Where the value is in a store the entry is already mapped to, the entry can name that store, and a developer runs the application without first storing the value:
+
+```toml title="modules/flake/checks/declaration-file/fixtures/guide-fallback/safix.toml#entry"
+[profiles.default]
+STRIPE_KEY = { fallback = ["openbao", "1password"] }
+
+[openbao.mappings.stripe]
+mode = "openbao-to-safix"
+safix = { user = "alice", name = "stripe_key" }
+openbao = { name = "shop/stripe", key = "key" }
+
+[onepassword.mappings.stripe]
+mode = "1password-to-safix"
+safix = { user = "alice", name = "stripe_key" }
+onepassword = { vault = "Shop", item = "Stripe" }
+```
+
+Each word of `fallback` is a [sync target](syncing-password-managers.md), and the address read is the one that target's mapping declares, so nothing is written twice.
+Under a flake the same declarations are:
+
+```nix title="modules/flake/checks/declaration-file/fixtures/guide-fallback/module.nix#entry"
+    users.alice.private.stripe_key.fallback = [
+      "openbao"
+      "1password"
+    ];
+
+    openbao.mappings.stripe = {
+      mode = "openbao-to-safix";
+      safix = {
+        user = "alice";
+        name = "stripe_key";
+      };
+      openbao = {
+        name = "shop/stripe";
+        key = "key";
+      };
+    };
+
+    onepassword.mappings.stripe = {
+      mode = "1password-to-safix";
+      safix = {
+        user = "alice";
+        name = "stripe_key";
+      };
+      onepassword = {
+        vault = "Shop";
+        item = "Stripe";
+      };
+    };
+```
+
+```console
+$ safix run --scope server -- ./server
+safix: stripe_key holds no value in safix, and openbao holds no item at shop/stripe#key.
+safix: stripe_key holds no value in safix; read from 1password at Shop/Stripe.
+```
+
+A value safix holds always wins, and then no store is started.
+The next store is asked only when one says the item does not exist.
+A store that is signed out, locked or unreachable, that refuses the read, or that holds the item without a value ends the run with its own refusal, because none of those says the item is not there.
+When no store holds it, the run is refused as it is for any missing value, and the refusal names every store it asked.
+
+The value is delivered and never stored: `safix sync openbao stripe` is what stores it, and `safix check` lists the entries still resting on a fallback.
+The access log records which store answered.
+`--no-fallback` reads no store for one run of `safix run`, `safix env` or `safix get`.
+
+Some stores cannot be named, because their answer for an item they withhold is their answer for one that does not exist; the [declaration reference](../reference/declaration-file.md#fallback) lists which.
+No host installs a value this way, because an activation has no signed-in session, and neither `safix credential` nor the secretspec provider reads a store.
+
 ## Mask values in what the command prints
 
 A command that logs its configuration, or a test that prints a failed request, can put a value it was given into its output, and from there into your terminal's scrollback or a CI log.

@@ -27,4 +27,4 @@
 ## 4. Documentation
 
 - [ ] 4.1 State the field, the stores that may be named, the refusals, the flag, the finding and the log member in the references, and add a guide section whose sample a snippet check holds to a resolved fixture.
-  Verify `checks.safix-guide-process-delivery-fallback-snippets` and `checks.safix-declaration-file-agreement`.
+  Verify `checks.safix-guide-process-delivery-snippets` and `checks.safix-declaration-file-agreement`.

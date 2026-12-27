@@ -18,7 +18,7 @@ These refusals belong to every verb that reveals a value and are not repeated be
 ## get
 
 ```text
-safix get [--reason <text>] [<user>] <name>
+safix get [--no-fallback] [--reason <text>] [<user>] <name>
 ```
 
 Decrypts one value to standard output.
@@ -27,6 +27,8 @@ It needs an identity that opens the file: the owner's, or a recovery identity th
 
 Under a `safix.toml`, `<name>` is the entry name (`DATABASE_URL` is `database_url`), read in the profile `--profile` selects.
 `get` prints the value as stored: a declaration's `encoding`, `extract` and `as_path` take effect in `run` and `env`, not here.
+
+An entry that declares [`fallback`](../declaration-file.md#fallback) and holds no value is read from the stores it names, as `run` reads it, and refused with `safix::value_missing` when none holds it; `--no-fallback` reads no store.
 
 ### Options
 
@@ -120,7 +122,7 @@ safix run --scope <scope> [<user>] -- <command> [<argument>...]
 safix run --only <name>... [<user>] -- <command> [<argument>...]
 safix run --all [<user>] -- <command> [<argument>...]
   [--redact | --no-redact] [--set-missing] [--inherit-identity] [--allow-disk-staging]
-  [--reason <text>]
+  [--no-fallback] [--reason <text>]
 ```
 
 Starts `<command>` with the selected entries in its environment and exits with its status.
@@ -135,6 +137,13 @@ What the command inherits and what it does not is in [Environment variables](../
 The selection is judged before anything is decrypted: a refused variable, two entries under one variable, a required entry holding no value and an unsatisfied presence group each stop the run before the command starts.
 With `--set-missing`, a selected required entry that holds no value and has no generator is first asked for at the terminal, written and committed as [`set --missing`](writing-values.md#set) does, and the selection is judged again; an answer left empty leaves the entry missing, and a selection missing a generated entry is refused before anything is asked.
 Without a terminal on standard input, `--set-missing` is refused with `safix::missing_needs_terminal`.
+
+An entry that declares [`fallback`](../declaration-file.md#fallback) and holds no value is read from the mapped stores it names, in order, once everything no store could supply has been found present and the reason has been settled.
+The next store is asked only when one says the item does not exist; any other answer ends the run with that store's refusal, and the command is not started.
+Standard error names the entry, each store asked and the address, and never the value.
+Each store is opened once, and only when an entry reaches it.
+The value is delivered and not stored.
+Presence groups are judged by what the stores answered, and with `--set-missing` the stores are asked first and only what none of them holds is prompted for.
 
 `SIGTERM` sent to safix is forwarded to the command, and an interrupt typed at the terminal reaches the command directly.
 
@@ -163,11 +172,12 @@ Masking is not containment: what the command writes anywhere else is not masked.
 --redact              mask every delivered value in the command's output
 --no-redact           mask nothing, whatever the declarations say
 --set-missing         ask for each selected required entry holding no value first
+--no-fallback         read no mapped store for an entry safix holds no value for
 ```
 
 ### What it writes
 
-One access-log record naming every entry delivered, before anything is decrypted.
+One access-log record naming every entry delivered, before anything is decrypted; where a store answered, it names the store and is written once every store has answered and before anything is delivered.
 A staging root for file-delivered entries, removed when the command exits.
 
 ### Exit status
@@ -183,6 +193,8 @@ The command's own status; `128 + n` for a command ended by signal `n`; 127 for a
 | `safix::variable_refused` | An entry would be delivered under a variable the loader, a shell, a runtime or safix reads, such as `PATH`, `LD_PRELOAD` or `BASH_ENV` |
 | `safix::variable_collision` | Two selected entries would be delivered under one variable |
 | `safix::value_missing`, `safix::presence_violated` | A required entry holds no value, or a presence group is unsatisfied |
+| `safix::fallback_empty` | A store an entry falls back on holds the item without a value |
+| The refusals of a [store target](password-managers.md) | A store an entry falls back on is signed out, locked, unreachable, denies the read or finds several items |
 | `safix::composition_unresolved` | A `composed` reference names no deliverable entry or one holding no value, the references form a cycle, or the template does not parse |
 | `safix::encoding_invalid`, `safix::extraction_failed` | After decryption, a value is not in its declared encoding or its `extract` pointer selects nothing |
 | `safix::value_not_environment_safe` | A value holds a NUL byte; declare the entry `as_path` |
@@ -196,11 +208,11 @@ The command's own status; `128 + n` for a command ended by signal `n`; 127 for a
 safix env --scope <scope> --format <format> [<user>]
 safix env --only <name>... --format <format> [<user>]
 safix env --all --format <format> [<user>]
-  [--allow-terminal] [--reason <text>]
+  [--allow-terminal] [--no-fallback] [--reason <text>]
 ```
 
 Prints the selected entries on standard output in one format, for another program to read.
-Selection and variables are `run`'s.
+Selection, variables and `--no-fallback` are `run`'s, and so is what an entry resting on a `fallback` is read from.
 
 | Format | What is printed |
 | --- | --- |

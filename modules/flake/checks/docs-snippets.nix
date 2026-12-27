@@ -10,7 +10,9 @@
 # region of the `guide-stores` fixture, which ./declaration-file.nix resolves
 # with both resolvers and ./json.nix holds to the published schema. Their nix
 # blocks carry no title and are evaluated nowhere, so the fixture is what a
-# `safix.toml` sample rests on and the nix blocks are not.
+# `safix.toml` sample rests on and the nix blocks are not. The delivery guide is
+# held the same way to `guide-fallback`, whose nix half ./declaration-file.nix
+# evaluates beside its `safix.toml`.
 {
   perSystem =
     { lib, pkgs, ... }:
@@ -38,6 +40,7 @@
         "lastpass"
         "macos-keychain"
         "passbolt"
+        "process-delivery"
         "proton-pass"
         "secret-servers"
         "secret-service"

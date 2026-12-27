@@ -427,6 +427,13 @@ mod tests {
             Finding::VaultRelocationPending {
                 file: text("secrets/safix/users/alice/secrets.yaml"),
             },
+            Finding::ValuelessOptional {
+                user: text("alice"),
+                name: text("log_level--production"),
+                file: file.clone(),
+                profile: text("production"),
+                defaulted: true,
+            },
             Finding::RestsOnFallback {
                 user: text("alice"),
                 name: text("api-token"),
@@ -435,13 +442,6 @@ mod tests {
                     target: text("openbao"),
                     mapping: text("token"),
                 }],
-            },
-            Finding::ValuelessOptional {
-                user: text("alice"),
-                name: text("log_level--production"),
-                file: file.clone(),
-                profile: text("production"),
-                defaulted: true,
             },
             Finding::PresenceUnsatisfied {
                 profile: text("default"),

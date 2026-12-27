@@ -28,6 +28,7 @@ Each finding prints the command that resolves it, and carries one of these codes
 | `safix::check::shared_stray_revocation` | A shared name has a copy someone outside its audience can open |
 | `safix::check::valueless_name` | A required declared name has no value, saying whether a generator mints it |
 | `safix::check::valueless_optional` | A note: an optional declared name has no value |
+| `safix::check::rests_on_fallback` | A note: an entry that declares `fallback` has no value in safix, naming the stores a delivery asks and the `safix sync` that stores it from each; no store is asked, and no profile installs the value |
 | `safix::check::valueless_public` | A public output's plaintext file holds nothing; the remedy names the generator that writes it |
 | `safix::check::presence_unsatisfied` | A presence group's members are not present the way its rule asks |
 | `safix::check::unclaimed_value` | A value in a governed file that no declaration claims |

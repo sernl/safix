@@ -142,7 +142,9 @@ No message quotes a `default`: a refusal names the file, the table and the key.
 | `safix::intermediary_not_delivered` | `--only` or a scope named an entry declared `intermediary`, which is generated for other generators and composed values and delivered to nothing | Read it with `safix get`, or drop `intermediary` if a process is meant to receive it |
 | `safix::variable_refused` | An entry would be delivered under a variable the loader, the shell, the runtime or safix itself reads, such as `PATH`, `LD_PRELOAD` or `BASH_ENV` | Declare the entry under another name; under `--format gha`, a name beginning `GITHUB_` is refused too |
 | `safix::variable_collision` | Two selected entries would be delivered under one variable | It names both entries; rename one or select one |
-| `safix::value_missing` | A selected required entry holds no value | It lists the entries to `safix set` and those to `safix generate` |
+| `safix::value_missing` | A selected required entry holds no value | It lists the entries to `safix set` and those to `safix generate`, and what each store an entry falls back on was asked |
+| `safix::fallback_empty` | A store an entry falls back on holds the item without a value; the item exists, so no later store was asked | Give the item a value, or delete it where a later store is the one that holds it |
+| `safix::fallback_not_served` | The secretspec provider was asked for an entry that holds no value and declares `fallback`; the provider reads no store | Store it with `safix sync` or `safix set`, or start the command with `safix run` |
 | `safix::presence_violated` | A presence group among the selected entries is not satisfied | It names the group's rule and its members |
 | `safix::encoding_invalid` | A decrypted value is not in its declared `encoding` | Store the value encoded; refused after decryption, naming the entry and no value |
 | `safix::extraction_failed` | A declared `extract` pointer selects nothing, or what it selects is not text | It names the entry, the format and the pointer; refused after decryption |

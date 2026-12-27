@@ -54,7 +54,9 @@ use zeroize::Zeroizing;
 use crate::endpoint::{Capabilities, Channel, Endpoint, Existing, Reading, Record, ResolvedFields};
 use crate::enroll::custody::named;
 use crate::error::{Error, Result};
-use crate::pass::{body_of, collect_names, companion_of, expanded, is_companion, nothing_at, record_from};
+use crate::pass::{
+    body_of, collect_names, companion_of, expanded, is_companion, nothing_at, record_from,
+};
 use crate::secret::Secret;
 use crate::target_report::{StoreDeclared, StoreEndpoint, StoreMapping, StoreTarget, said};
 

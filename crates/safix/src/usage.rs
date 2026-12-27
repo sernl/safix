@@ -1211,12 +1211,13 @@ it, and the run exits non-zero when at least one finding fails:
     edit or sync
   - values past the deadline their rotation policy set
 
-Three findings are notes, which do not fail the run: a raw age file whose
+Four findings are notes, which do not fail the run: a raw age file whose
 stanzas are all SSH and match its declared SSH recipients, because a four-byte
 tag can be collided with, so the match does not establish the keys; an optional
-entry that holds no value; and, under a declaration file, a sops or age program
-found on PATH because SAFIX_SOPS or SAFIX_AGE does not name one. A report of
-notes alone closes with \"no drift\" and exits zero.
+entry that holds no value; an entry declaring `fallback` that holds none, which
+run, env and get read from the mapped stores it names and no profile installs;
+and, under a declaration file, a sops or age program found on PATH because
+SAFIX_SOPS or SAFIX_AGE does not name one. A report of notes alone closes with \"no drift\" and exits zero.
 
 `fix` handles the policy and the recipients. The rest are decisions rather than
 convergences — a value is minted or typed, an unclaimed one is declared or

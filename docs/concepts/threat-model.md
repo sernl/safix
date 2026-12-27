@@ -36,6 +36,7 @@ A `safix.toml` at the repository root that is a symbolic link is refused the sam
 
 What a clone can still do:
 
+- `safix sync` contacts the servers, accounts and files its mappings name, with the sessions your store clients hold, and so do `run`, `env` and `get` for an entry that declares `fallback` and holds no value: a clone that names a server of its author's choosing is given what your client sends to a server, its token included, so read `safix.toml` before running either in a clone, or pass `--no-fallback`;
 - a flake's declarations are code that nix evaluates, and a declared vault root names a repository safix writes into, so evaluating a clone's flake trusts its author as far as nix's own evaluation does;
 - `safix migrate` writes where the plan you pass it says, which may be outside the repository by design, and refuses to overwrite anything already there;
 - `safix migrate plan` evaluates the rules file, hosts file or flake you name for public metadata alone: the rules file under `restrict-eval` confined to its own repository, a hosts file with nix's defaults, and a flake in pure flake mode, so naming a hosts file or a flake trusts its author as far as `nixos-rebuild` on it would.
@@ -188,6 +189,7 @@ A visible prompt, `line` or `multiline`, shows its answer on the screen and in i
 ## The access log
 
 Every `get`, `view`, `edit`, `run`, `env`, `credential`, provider read and `identity backup` writes a record before anything is decrypted, to `$XDG_STATE_HOME/safix/access.jsonl`, mode `0600` in a `0700` directory.
+Where a mapped store answered for an entry safix held no value for, the record names the store and is written after its answer and before anything is delivered.
 A record holds the time, the verb, the holder, the entry names, the outcome, the reason, the uid and login name, the coding agent detected, the parent process id, the repository path, and for `run` the first word of the command, for `credential` the protocol.
 It never holds a value, nor a digest or encoding of one.
 Entry names, reasons and repository paths are themselves sensitive, and anyone who can read your files can read them.

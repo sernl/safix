@@ -73,6 +73,7 @@
         stores = "stores";
         delivery = "delivery";
         fallback = "fallback";
+        guide-fallback = "guide-fallback";
         age-plugins = "age-plugins";
       };
 
@@ -321,14 +322,16 @@
 
       # ── the nix form's fallbacks ──
       #
-      # `fixtures/fallback/module.nix` declares under `flake.safix` what
-      # `fixtures/fallback/safix.toml` declares; the agreement check holds the
-      # Rust resolver to the second.
+      # Each `module.nix` declares under `flake.safix` what the `safix.toml`
+      # beside it declares; the agreement check holds the Rust resolver to the
+      # second.
       fallbackLib = import ../safix/fallback.nix { inherit lib; };
       placementsJson =
         name: placements: pkgs.writeText "safix-fallback-${name}.json" (builtins.toJSON placements);
-      tomlFallback = (vault (fixtures + "/fallback/safix.toml")).config.flake.safix.lib;
-      nixFallback = (moduleForm (fixtures + "/fallback/module.nix")).config.flake.safix.lib;
+      fallbackPairs = lib.genAttrs [ "fallback" "guide-fallback" ] (name: {
+        toml = (vault (fixtures + "/${name}/safix.toml")).config.flake.safix.lib;
+        nix = (moduleForm (fixtures + "/${name}/module.nix")).config.flake.safix.lib;
+      });
       schemaFallbacks =
         (builtins.fromJSON (builtins.readFile ../../../schema/declaration-file.schema.json))
         ."$defs".fallback.items.enum;
@@ -480,17 +483,23 @@
             undeclared = if fallbackUndeclared then "1" else "";
             admitted = lib.concatStringsSep " " (lib.sort (a: b: a < b) fallbackLib.admitted);
             offered = lib.concatStringsSep " " (lib.sort (a: b: a < b) schemaFallbacks);
-            violations = lib.concatStringsSep "; " nixFallback.violations;
+            violations = lib.concatStringsSep "; " (
+              lib.concatMap (pair: pair.nix.violations) (builtins.attrValues fallbackPairs)
+            );
           }
           ''
             set -eu
             failed=0
-            if ! cmp -s ${placementsJson "toml" tomlFallback.placements} ${placementsJson "nix" nixFallback.placements}; then
-              echo "fallback: the nix form and the declaration file project different placements:" >&2
-              diff <(tr ',' '\n' < ${placementsJson "toml" tomlFallback.placements}) \
-                <(tr ',' '\n' < ${placementsJson "nix" nixFallback.placements}) >&2 || true
-              failed=1
-            fi
+            ${lib.concatStrings (
+              lib.mapAttrsToList (name: pair: ''
+                if ! cmp -s ${placementsJson "${name}-toml" pair.toml.placements} ${placementsJson "${name}-nix" pair.nix.placements}; then
+                  echo "${name}: the nix form and the declaration file project different placements:" >&2
+                  diff <(tr ',' '\n' < ${placementsJson "${name}-toml" pair.toml.placements}) \
+                    <(tr ',' '\n' < ${placementsJson "${name}-nix" pair.nix.placements}) >&2 || true
+                  failed=1
+                fi
+              '') fallbackPairs
+            )}
             if [ -n "$violations" ]; then
               echo "fallback: the nix form reports $violations" >&2
               failed=1

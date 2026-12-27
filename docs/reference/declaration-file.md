@@ -98,9 +98,51 @@ Every key of the table is one declaration, written as an inline table or as its 
 | `needed_for` | string | The phase a system scope installs the value in: `services` (default), `users`, `activation` or `initrd`. |
 | `delivery` | string | `link` (default) for a link into the current generation, or `copy` for a regular file. |
 | `intermediary` | boolean | Generated for other generators and `composed` values, and delivered to nothing; see [`intermediary`](declarations.md#flakesafixcataloguenameintermediary). |
+| `fallback` | array | The mapped store targets a delivery reads the value from, in order, while safix holds none; see [`fallback`](#fallback). |
 | `restart_units`, `reload_units` | array | Units to restart or reload when the value changes. |
 
 A declaration that is `composed`, or that reads `from` another, is derived: nothing is stored for it, and it takes no custody or storage field.
+
+### `fallback`
+
+`fallback` names the stores `safix run`, `safix env` and `safix get` read a value from, in order, while safix holds none.
+Each word is a store target, and the target has to have exactly one mapping of this entry, written by hand or expanded from a mirror, whose mode reads the store: `<target>-to-safix` or `two-way`.
+The mapping is the address; there is no other way to give one.
+For an entry granted with `shared_with` the holder's mapping answers for everyone, for one carried with `shared = true` any carrier's does, and for one each carrier holds a value of, each carrier needs a mapping.
+
+A profile that inherits an entry inherits its `fallback`, and its own placement needs its own mapping; `fallback = []` drops the inherited one.
+`default` is delivered only once every store named has said that it holds no such item.
+A generated entry, an `intermediary` and a derived declaration take no `fallback`.
+
+A store may be named only when its answer that an item is not there cannot also mean that the item is there and withheld from you.
+
+| Target | May be named | Why |
+| --- | --- | --- |
+| `keepassxc` | yes | The whole database is listed once it opens; two entries at one path are refused |
+| `pass`, `passage` | yes | The entry's own file is looked for, and a directory you cannot read is refused |
+| `1password` | yes | `op` names the vault it cannot reach apart from the item it cannot find |
+| `sops-file`, `age-dotenv`, `ejson` | yes | The file is read whole; a missing or unreadable file is refused |
+| `kubernetes` | yes | The cluster answers `Forbidden` before it answers `NotFound` |
+| `macos-keychain` | yes | "Not found" is one status of its own, and a keychain file that cannot be opened is refused |
+| `setec` | yes | Access is judged before the name is looked for |
+| `openbao`, `hashicorp-vault` | yes | A policy denial is a 403 and an absent path a 404; a path or key deleted in its newest version counts as an item without a value where the client still shows it |
+| `aws-secrets-manager`, `aws-parameter-store` | yes | A denial has its own code; a secret that exists with no current version is refused |
+| `google-secret-manager`, `azure-key-vault` | yes | A denial has its own code |
+| `doppler` | yes | The names of the whole config are listed |
+| `bitwarden` | no | `bw` leaves out the collections you were not granted without saying so |
+| `bws` | no | `bws` leaves out the secrets its token was not granted without saying so |
+| `lastpass` | no | A restricted shared folder is listed without the items you may not see |
+| `protonpass`, `dashlane` | no | The client does not say what it left out |
+| `gopass` | no | A mounted store that is missing is not reported |
+| `secret-service` | no | A locked KeePassXC database answers a search with no item |
+| `passbolt`, `keeper`, `infisical` | no | An item not shared with you is answered as one that does not exist |
+| `scaleway-secret-manager` | no | The read is a listing filtered by name |
+| `fly`, `cloudflare` | no | The service never returns a stored value |
+
+`clan` is not a store target and cannot be named.
+
+An item that exists and holds no value, or an empty one, ends the run with `safix::fallback_empty`, as `safix sync` refuses to pull an item without a value.
+What a run says and records is in [Handing secrets to a process](../guides/process-delivery.md#run-with-a-value-your-team-keeps-elsewhere).
 
 ## Custody
 
@@ -219,7 +261,7 @@ Each of these is refused with `safix::declaration_field_refused`, naming the fie
 
 | Field | Why |
 | --- | --- |
-| `providers`, `ref`, `refs`, `[providers]`, `[defaults]`, a profile's `defaults.providers` | safix is the store, so a declaration names no provider |
+| `providers`, `ref`, `refs`, `[providers]`, `[defaults]`, a profile's `defaults.providers` | safix is the store, so a declaration names no provider; [`fallback`](#fallback) names the mapped stores a value safix does not hold is read from |
 | `[machines]`, `[services]`, `[groups]`, `[organizations]`, `[silos]` | declared in nix, beside the hosts that consume them |
 | `[vault]`, `onboarding_hook`, `enroll_hook`, `extra_governed_files` | declared in nix only |
 | `[bridge]` | the clan bridge reads a clan flake, which only a nix evaluation can open |
