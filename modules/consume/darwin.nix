@@ -85,7 +85,11 @@ let
     ++ map (
       e:
       "safix: secret '${e.name}' sets neededFor = \"${e.neededFor}\", which nix-darwin does not have: it has no initrd, and its activation is a fixed sequence of fragments no step can be ordered against. Remove neededFor."
-    ) (lib.filter (e: e.neededFor == "activation" || e.neededFor == "initrd") entries);
+    ) (lib.filter (e: e.neededFor == "activation" || e.neededFor == "initrd") entries)
+    ++ map (
+      e:
+      "safix: secret '${e.name}' sets neededFor = \"bootloader\", which nix-darwin does not have: it installs no boot loader. Remove neededFor and acceptUnencryptedBoot."
+    ) (lib.filter (e: e.neededFor == "bootloader") entries);
 
   # What an enabled generation left behind, removed by every activation with
   # the module disabled; each step is guarded, so on a host that never ran

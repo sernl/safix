@@ -3,7 +3,7 @@
 ## 1. Declaration and projection
 
 - [x] 1.1 Add `pending` to a machine, accept grants to it, encrypt to the rest of the audience, and refuse it beside a recipient.
-- [x] 1.2 Build a pending machine's manifest without its documents, and refuse its `users` and `initrd` entries.
+- [x] 1.2 Build a pending machine's manifest without its documents, and refuse its `users`, `initrd` and `bootloader` entries.
   Verify `nix build .#checks.x86_64-linux.safix-pending-machine`.
 
 ## 2. Command

@@ -57,7 +57,7 @@ In a coding agent's session the flag is the only way to give one, and `SAFIX_REA
 An entry declared with `as_path = true`, and an `age` or `binary` entry, reaches the command as a path to a file of mode `0400` in a staging root of mode `0700`, removed when the command exits.
 On Linux the root goes on `/dev/shm` or `$XDG_RUNTIME_DIR`, after safix has asked the kernel that the mount is tmpfs or ramfs.
 macOS has no mount safix can establish is memory-backed, so there such a run refuses unless you pass `--allow-disk-staging`, and the file is then written to disk, under `$TMPDIR` unless `SAFIX_STAGING_DIR` or `XDG_RUNTIME_DIR` names a directory.
-A tmpfs page can still be written to swap; ramfs cannot.
+A tmpfs page can still be written to swap; a ramfs page cannot, except by hibernation, which writes both to the resume device.
 
 To use a variable in the command line itself, let a shell inside the run expand it:
 

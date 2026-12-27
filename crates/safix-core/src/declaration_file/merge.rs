@@ -67,6 +67,7 @@ pub(crate) struct Storing {
     pub(crate) owner: Option<String>,
     pub(crate) group: Option<String>,
     pub(crate) needed_for: String,
+    pub(crate) accept_unencrypted_boot: bool,
     pub(crate) delivery: String,
     pub(crate) intermediary: bool,
     pub(crate) restart_units: Vec<String>,
@@ -429,6 +430,7 @@ fn overlay(own: &Declaration, base: &Declaration) -> Declaration {
         owner: own.owner.clone().or_else(|| base.owner.clone()),
         group: own.group.clone().or_else(|| base.group.clone()),
         needed_for: own.needed_for.clone().or_else(|| base.needed_for.clone()),
+        accept_unencrypted_boot: own.accept_unencrypted_boot.or(base.accept_unencrypted_boot),
         delivery: own.delivery.clone().or_else(|| base.delivery.clone()),
         intermediary: own.intermediary.or(base.intermediary),
         restart_units: own
@@ -849,6 +851,26 @@ impl Judge<'_> {
     }
 
     fn storing(&self, at: &str, written: &Declaration) -> Result<Storing> {
+        let accepted = written.accept_unencrypted_boot.unwrap_or(false);
+        let bootloader = written.needed_for.as_deref() == Some("bootloader");
+        if bootloader && !accepted {
+            return Err(self.invalid(
+                at,
+                format!(
+                    "`{}` has needed_for = \"bootloader\", so the boot loader writes its value to the boot partition, which on most machines is not encrypted; set accept_unencrypted_boot = true to accept that",
+                    written.key
+                ),
+            ));
+        }
+        if accepted && !bootloader {
+            return Err(self.invalid(
+                at,
+                format!(
+                    "`{}` sets accept_unencrypted_boot, which only needed_for = \"bootloader\" takes",
+                    written.key
+                ),
+            ));
+        }
         Ok(Storing {
             custody: self.custody(at, written)?,
             recoverable_by: self.recoverable_by(at, written)?,
@@ -862,6 +884,7 @@ impl Judge<'_> {
                 .needed_for
                 .clone()
                 .unwrap_or_else(|| "services".to_owned()),
+            accept_unencrypted_boot: accepted,
             delivery: written
                 .delivery
                 .clone()
@@ -1074,6 +1097,7 @@ fn placement_written(written: &Declaration) -> bool {
         || written.owner.is_some()
         || written.group.is_some()
         || written.needed_for.is_some()
+        || written.accept_unencrypted_boot.is_some()
         || written.delivery.is_some()
         || written.intermediary.is_some()
         || written.restart_units.is_some()

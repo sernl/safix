@@ -1170,6 +1170,7 @@ let
         // lib.optionalAttrs (recoverableByOf r src.owner src.name != [ ]) {
           recoverableBy = sortNames (recoverableByOf r src.owner src.name);
         }
+        // lib.optionalAttrs (entry.acceptUnencryptedBoot or false) { acceptUnencryptedBoot = true; }
       ) sources
     ) r.users;
 
@@ -2999,8 +3000,35 @@ let
         ++ lib.concatMap (user: retired "flake.safix.users.${user}.private" r.users.${user}.private) (
           sortNames (builtins.attrNames r.users)
         );
+
+      # The boot loader copies a bootloader-phase value to the boot partition,
+      # so the declaration has to say that is accepted, and an acceptance on
+      # any other phase accepts nothing.
+      bootAcceptance =
+        let
+          judged =
+            path: entries:
+            lib.concatMap (
+              name:
+              let
+                e = entries.${name};
+                bootloader = (e.neededFor or "services") == "bootloader";
+                accepted = e.acceptUnencryptedBoot or false;
+              in
+              lib.optional (bootloader && !accepted)
+                "${path}.${name} sets neededFor = \"bootloader\", so the boot loader writes its value to the boot partition, which on most machines is not encrypted; set acceptUnencryptedBoot = true to accept that"
+              ++ lib.optional (
+                accepted && !bootloader
+              ) "${path}.${name} sets acceptUnencryptedBoot, which only neededFor = \"bootloader\" takes"
+            ) (sortNames (builtins.attrNames entries));
+        in
+        judged "flake.safix.catalogue" r.catalogue
+        ++ lib.concatMap (user: judged "flake.safix.users.${user}.private" r.users.${user}.private) (
+          sortNames (builtins.attrNames r.users)
+        );
     in
     retiredNeededForUsers
+    ++ bootAcceptance
     ++ baseErrors
     ++ entryErrors
     ++ undefinedRotationPolicy
@@ -3522,6 +3550,7 @@ let
             restartUnits = secret.restartUnits or [ ];
             reloadUnits = secret.reloadUnits or [ ];
           }
+          // lib.optionalAttrs (secret.acceptUnencryptedBoot or false) { acceptUnencryptedBoot = true; }
           // lib.optionalAttrs (secret.path != null) { path = secret.path cfg; }
           // lib.optionalAttrs (args.namingKey or null != null || secret.sopsKey != null) {
             key = secret.sopsKey;

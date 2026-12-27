@@ -130,7 +130,7 @@ The slash-separated document key; an empty string selects the whole document.
 
 *Type:* string.
 *Default:* for a link, the entry name below `safix.installer.symlinkPath`; for a copy, the entry name below `<secretsMountPoint>/copy`.
-An entry of a phase other than `services` takes the phase's suffix on the root: `-for-users`, `-for-activation` or `-for-initrd`.
+An entry of a phase other than `services` takes the phase's suffix on the root: `-for-users`, `-for-activation`, `-for-initrd` or `-for-bootloader`.
 
 The installed path; an explicit path is preserved.
 A link may be placed anywhere outside the stores.
@@ -196,19 +196,30 @@ Refused at evaluation on darwin, where launchd has no reload verb.
 
 #### `safix.secrets.<name>.neededFor`
 
-*Type:* one of `"services"`, `"users"`, `"activation"`, `"initrd"`. *Default:* `"services"`.
+*Type:* one of `"services"`, `"users"`, `"activation"`, `"initrd"`, `"bootloader"`. *Default:* `"services"`.
 
 The phase the value is installed in.
 `services` installs after users exist and before services start.
 `users` installs before user creation, for a password file.
 `activation` installs during activation, before the steps that name `safixInstallActivationSecrets` among their dependencies, for an activation step that reads a secret.
 `initrd` installs in the systemd initrd, before `cryptsetup-pre.target` and `local-fs-pre.target`, and the store is removed before the switch to the real root; see [`safix.initrd`](#safixinitrdidentitykeyfile).
+`bootloader` installs immediately before the program that installs the boot loader, for a source of `boot.initrd.secrets` or a GRUB password file, and the store is removed when that program has ended.
+It needs [`acceptUnencryptedBoot`](#safixsecretsnameacceptunencryptedboot), a failure to install stops the boot loader from being touched, and evaluation refuses a path outside its store.
+Evaluation warns where `boot.initrd.secrets` or a GRUB user's password file names an entry of another phase, because every other phase is installed after the boot loader.
 An initrd entry's `sopsFile` must be in the Nix store, because the initrd holds nothing else from it; evaluation refuses one that is not.
 Each phase other than `services` has its own root-only store and link, named with the phase's suffix, and requires root ownership and an owner-only mode.
-A home scope accepts only `services`; nix-darwin refuses every other phase; Finix refuses `initrd`.
+A home scope accepts only `services`; nix-darwin refuses every other phase; Finix refuses `initrd` and `bootloader`.
 A template may reference only `services` entries.
 This option replaces `neededForUsers`: `neededForUsers = true` is now `neededFor = "users"`.
 A configuration that still sets `neededForUsers`, to either value, fails evaluation with a message naming `neededFor = "users"`, as does a declaration in nix and `needed_for_users` in `safix.toml`.
+
+#### `safix.secrets.<name>.acceptUnencryptedBoot`
+
+*Type:* boolean. *Default:* `false`.
+
+The explicit acceptance that the value lies on the boot partition, which on most machines is not encrypted: whoever can read that partition, or the disk while the machine is off, reads the value.
+An entry with `neededFor = "bootloader"` is refused without it, and an entry of any other phase is refused with it.
+An entry from the declarations carries the declaration's own; set it here only for `safix.importedSecrets`.
 
 #### `safix.secrets.<name>.delivery`
 
@@ -547,6 +558,30 @@ Anything else gets a store mounted over it.
 Turning this on for a running host keeps the existing ramfs until reboot.
 Turning it off mounts ramfs over the existing tmpfs, whose earlier generations stay in memory, unreachable, until reboot.
 A running tmpfs store without `noswap` gets a `noswap` store mounted over it in the same way.
+
+Neither filesystem keeps a value out of a hibernation image; see the next option.
+
+#### `safix.installer.acceptHibernation`
+
+*Type:* boolean. *Default:* `false`. **NixOS only.**
+
+The declaration that installed values may be written to this host's hibernation image, which silences the warning that they would be.
+Hibernation writes memory to the resume device, the secret stores included; [Threat model](../concepts/threat-model.md#hibernation-and-copies-of-memory) names the remedies.
+
+The warning appears where safix installs an entry of the `services`, `users` or `activation` phase, or a template, and the configuration can hibernate to a device it does not show to be encrypted:
+
+- `boot.resumeDevice`, or `resume=` in `boot.kernelParams`, names a device; or
+- the host boots with EFI and `swapDevices` names a device or a file, because systemd then hibernates to it and resumes from it with no further configuration.
+
+It does not appear where one of these holds:
+
+- `boot.kernelParams` has `nohibernate`, which `security.protectKernelImage` and ZFS add, or `hibernate=no` or `lockdown=`;
+- `systemd.sleep.settings.Sleep` disallows hibernation, or the targets `hibernate`, `hybrid-sleep` and `suspend-then-hibernate` are all disabled;
+- the device, or the filesystem a swap file is on, is `/dev/mapper/<name>` of a `boot.initrd.luks.devices.<name>` with no `keyFile`, or the swap has `randomEncryption`;
+- the configuration is a container's.
+
+Two things the configuration does not show make it wrong: swap encrypted some other way, such as a logical volume inside a LUKS one or a filesystem named by its UUID, warns although it is safe; and a swap partition systemd finds by its partition type, declared nowhere, does not warn although it is not.
+Set this option for the first.
 
 #### `safix.installer.useSystemdActivation`
 

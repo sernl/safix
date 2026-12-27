@@ -1363,9 +1363,10 @@ refusal rather than a silent fall back to somewhere else \u{2014} and it is
 verified like any one of them.
 
 What that bounds, and what it does not. Overwriting a page of a memory-backed
-filesystem does not reach a copy already written to swap. A mode-0700 directory
-is readable by every process running as you for the length of the run, where the
-pipe this replaced was readable by neither a third process nor a shell.
+filesystem does not reach a copy already written to swap or to a hibernation
+image. A mode-0700 directory is readable by every process running as you for the
+length of the run, where the pipe this replaced was readable by neither a third
+process nor a shell.
 
 What the directory no longer has to carry alone is the script. It runs inside a
 sandbox, so a copy of $in/dep/name to somewhere this command does not look fails

@@ -1084,10 +1084,13 @@ impl Resolved<'_> {
             "rotation": rotation,
             "generator": entry.generator.as_ref().map(|generator| self.generator(name, generator, sources)),
         });
-        if !entry.recoverable_by.is_empty()
-            && let Some(fields) = placement.as_object_mut()
-        {
-            fields.insert("recoverableBy".to_owned(), json!(entry.recoverable_by));
+        if let Some(fields) = placement.as_object_mut() {
+            if !entry.recoverable_by.is_empty() {
+                fields.insert("recoverableBy".to_owned(), json!(entry.recoverable_by));
+            }
+            if entry.accept_unencrypted_boot {
+                fields.insert("acceptUnencryptedBoot".to_owned(), Value::Bool(true));
+            }
         }
         placement
     }

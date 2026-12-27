@@ -146,7 +146,10 @@ in
           failedAssertions (
             hostOf (projectionOf {
               web.pending = true;
-              entry = { inherit neededFor; };
+              entry = {
+                inherit neededFor;
+              }
+              // lib.optionalAttrs (neededFor == "bootloader") { acceptUnencryptedBoot = true; };
             }) { }
           )
         );
@@ -275,7 +278,7 @@ in
               generationFirst = builtins.elem "safixGenerateIdentity" host.system.activationScripts.safixInstallSecrets.deps;
             };
             example = lib.genAttrs [ "machine-pending" "machine-enrolled" ] exampleOf;
-            early = lib.genAttrs [ "users" "initrd" "activation" "services" ] earlyRefusal;
+            early = lib.genAttrs [ "users" "initrd" "bootloader" "activation" "services" ] earlyRefusal;
             darwin = {
               failedAssertions = failedAssertions mac;
               inherit (manifestOf mac.system.build.safix-manifest) pendingMachine;
@@ -373,6 +376,7 @@ in
             early = {
               users = true;
               initrd = true;
+              bootloader = true;
               activation = false;
               services = false;
             };

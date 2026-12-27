@@ -106,7 +106,8 @@ Every key of the table is one declaration, written as an inline table or as its 
 | `sops_key` | string | The key inside the encrypted file; empty selects the whole document. |
 | `rotation` | string | A policy of `[rotation]`. |
 | `mode`, `owner`, `group` | string | How the installed file lands on a host. |
-| `needed_for` | string | The phase a system scope installs the value in: `services` (default), `users`, `activation` or `initrd`. |
+| `needed_for` | string | The phase a system scope installs the value in: `services` (default), `users`, `activation`, `initrd` or `bootloader`. |
+| `accept_unencrypted_boot` | boolean | Accepts that the boot loader writes the value to the boot partition, which on most machines is not encrypted. `needed_for = "bootloader"` is refused without it, and any other phase with it, with `safix::declaration_invalid`. |
 | `delivery` | string | `link` (default) for a link into the current generation, or `copy` for a regular file. |
 | `intermediary` | boolean | Generated for other generators and `composed` values, and delivered to nothing; see [`intermediary`](declarations.md#flakesafixcataloguenameintermediary). |
 | `restart_units`, `reload_units` | array | Units to restart or reload when the value changes. |

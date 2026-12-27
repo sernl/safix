@@ -541,9 +541,15 @@ let
           "users"
           "activation"
           "initrd"
+          "bootloader"
         ];
         default = "services";
-        description = "When a system scope installs the value: after users exist, before services start (services); before user creation (users); during activation, for another activation step (activation); or in the initrd (initrd). A home-manager scope installs only at services.";
+        description = "When a system scope installs the value: after users exist, before services start (services); before user creation (users); during activation, for another activation step (activation); in the initrd (initrd); or immediately before the boot loader is installed, for what its installation reads (bootloader). A home-manager scope installs only at services.";
+      };
+      acceptUnencryptedBoot = lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        description = "Declare that this value may lie on the boot partition, which on most machines is not encrypted: the boot loader's installation copies what it reads there. An entry with neededFor = \"bootloader\" is refused without it, and any other entry with it.";
       };
       delivery = lib.mkOption {
         type = lib.types.enum [

@@ -2396,6 +2396,7 @@ mod tests {
             logical_audience: None,
             rotation: None,
             needed_for: safix_core::install::Phase::Services,
+            accept_unencrypted_boot: false,
             delivery: safix_core::install::Delivery::Link,
             intermediary: false,
             restart_units: Vec::new(),

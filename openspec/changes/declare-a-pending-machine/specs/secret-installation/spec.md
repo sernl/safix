@@ -24,7 +24,7 @@ Identity generation SHALL run before it.
 
 ### Requirement: A pending machine cannot hold a value its owner needs to get in
 
-Evaluation SHALL refuse an entry of the `users` or `initrd` phase on a pending machine, naming the entry, the machine and the two ways on: give the host an identity first, or withhold the entry.
+Evaluation SHALL refuse an entry of the `users`, `initrd` or `bootloader` phase on a pending machine, naming the entry, the machine and the two ways on: give the host an identity first, or withhold the entry.
 
 #### Scenario: A password file on a pending machine
 

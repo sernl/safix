@@ -31,9 +31,9 @@ It is printed on a line of its own ahead of the refusal, because the refusal is 
 
 The manifest is held to its schema at build and not to its documents, which may not exist yet.
 
-## The two phases that can lock an owner out are refused
+## The phases a host cannot start without are refused
 
-A missing password file or disk key makes the host unreachable, so entries of the `users` and `initrd` phases are refused at evaluation.
+A missing password file or disk key makes the host unreachable, and an installer that refuses keeps the boot loader from being installed, so entries of the `users`, `initrd` and `bootloader` phases are refused at evaluation.
 The activation phase is allowed: its installer refuses as the others do, and a step that reads the value finds no file.
 
 ## What a dependent service does

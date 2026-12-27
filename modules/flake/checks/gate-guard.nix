@@ -32,7 +32,7 @@
     let
       mkStructuralCheck = import ./mk-structural-check.nix pkgs;
 
-      # Every check that is legitimately Linux-only today: the nine
+      # Every check that is legitimately Linux-only today: the
       # `safix-installer-*` checks (each of which evaluates a real
       # `nixosSystem`), the VM tests (each of which boots one),
       # `safix-generate-envelope`, `safix-memory-backing`,
@@ -54,8 +54,15 @@
         # `safix-installer-phases-vm` is: each boots a VM.
         "safix-finix-vm"
         "safix-generate-envelope"
+        # Declared linux-only in installer-bootloader-vm.nix, as the two
+        # `safix-installer-bootloader-*` VM tests are.
+        "safix-hibernation-vm"
+        "safix-installer-bootloader"
+        "safix-installer-bootloader-grub-vm"
+        "safix-installer-bootloader-vm"
         "safix-installer-coexistence"
         "safix-installer-generate-key-kind"
+        "safix-installer-hibernation"
         "safix-installer-identity"
         "safix-installer-ordering"
         "safix-installer-overrides"

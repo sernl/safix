@@ -11,7 +11,7 @@ A host that mints its own identity at its first boot has no recipient until it h
   A grant to a pending machine is accepted, and its files are encrypted to the rest of their audience.
 - The configuration of a pending machine evaluates and builds with every installed path known, before any value exists.
 - Its installer refuses with `safix::machine_pending` in every form, before it touches the store, after printing the recipient the host decrypts with.
-- An entry installed before users are created or in the initrd is refused at evaluation on a pending machine.
+- An entry installed before users are created, in the initrd or for the boot loader is refused at evaluation on a pending machine.
 - `safix check` reports `safix::check::machine_pending`, lists the files that wait, and fails until the machine is enrolled.
 - `safix set`, `generate` and `rotate` say which pending machine cannot read what they wrote.
 - No dummy value, placeholder recipient or placeholder ciphertext is added.

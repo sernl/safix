@@ -14,6 +14,7 @@ The first five are the samples the documentation quotes, one per way of using sa
 | `tutorial/` | the tree `docs/tutorials/first-secret.md` builds | that tutorial | `safix-examples-tutorial`, `safix-tutorial-snippets` |
 | `services/` | grafana reading values as credentials and through a template | `docs/guides/templates-and-services.md` | `safix-examples-services`, `safix-guide-templates-and-services-snippets` |
 | `new-host/` | a host declared pending until it has minted its identity | `docs/guides/unattended-hosts.md` | `safix-pending-machine`, `safix-guide-unattended-hosts-snippets` |
+| `boot-loader/` | a value the boot loader's installation reads | `docs/guides/templates-and-services.md` | `safix-installer-bootloader`, `safix-guide-templates-and-services-snippets` |
 | `plain-nix/`, `dendritic/`, `profiles/` | one fleet declaring every feature, twice, and its two profiles | nothing | `safix-examples`, `safix-examples-profiles` |
 
 A block that quotes a file names it in its title, as `title="examples/nixos/web.nix"`, or names a region of it, as `title="examples/without-nix/walk.sh#init"`.

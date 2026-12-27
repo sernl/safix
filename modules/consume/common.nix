@@ -103,6 +103,7 @@ let
     users = "-for-users";
     activation = "-for-activation";
     initrd = "-for-initrd";
+    bootloader = "-for-bootloader";
   };
   defaultPath =
     {
@@ -174,9 +175,15 @@ let
               "users"
               "activation"
               "initrd"
+              "bootloader"
             ];
             default = "services";
-            description = "When the value is installed. services: after users exist, before services start. users: before user creation, for a password file. activation: during activation, for another activation step that names safixInstallActivationSecrets among its deps. initrd: in a systemd initrd, removed before it hands over to the root filesystem. Every phase but services installs into a root-only store of its own, so its entries are root-owned with owner-only permission bits. Every phase but services is refused at home scope and on nix-darwin, and initrd on Finix.";
+            description = "When the value is installed. services: after users exist, before services start. users: before user creation, for a password file. activation: during activation, for another activation step that names safixInstallActivationSecrets among its deps. initrd: in a systemd initrd, removed before it hands over to the root filesystem. bootloader: immediately before the boot loader is installed, for a boot.initrd.secrets source or a GRUB password file, and removed once that installation has run; it needs acceptUnencryptedBoot. Every phase but services installs into a root-only store of its own, so its entries are root-owned with owner-only permission bits. Every phase but services is refused at home scope and on nix-darwin, and initrd and bootloader on Finix.";
+          };
+          acceptUnencryptedBoot = mkOption {
+            type = types.bool;
+            default = false;
+            description = "Declare that this value may lie on the boot partition, which on most machines is not encrypted: the boot loader's installation copies what it reads there, and whoever can read that partition, or the disk while the machine is off, reads the value. An entry with neededFor = \"bootloader\" is refused without it, and any other entry with it.";
           };
           neededForUsers = retiredNeededForUsers;
           conversion = mkOption {
@@ -364,6 +371,17 @@ let
     && e.gid == 0
     && builtins.match "0?[0-7]00" e.mode != null;
 
+  bootAcceptanceErrors =
+    entries:
+    map (
+      e:
+      "safix: '${e.name}' is installed in the bootloader phase, so the boot loader writes its value to the boot partition, which on most machines is not encrypted: whoever can read that partition, or the disk while the machine is off, reads the value. Set acceptUnencryptedBoot = true on the entry to declare that you accept the exposure."
+    ) (lib.filter (e: e.neededFor == "bootloader" && !e.acceptUnencryptedBoot) entries)
+    ++ map (
+      e:
+      "safix: '${e.name}' sets acceptUnencryptedBoot, which only an entry with neededFor = \"bootloader\" takes; its phase is ${e.neededFor}. Set neededFor = \"bootloader\", or remove acceptUnencryptedBoot."
+    ) (lib.filter (e: e.acceptUnencryptedBoot && e.neededFor != "bootloader") entries);
+
   # Validate public deployment metadata without rendering any template.
   deploymentErrors =
     cfg:
@@ -400,6 +418,7 @@ let
     ++ map (e: retiredNeededForUsersMessage "safix.secrets.${e.name}") (
       lib.filter (e: e.neededForUsers != null) entries
     )
+    ++ bootAcceptanceErrors entries
     ++ map (
       e:
       "safix: '${e.name}' is delivered as a copy to ${e.path}, inside the current-generation link, which would write it into the generation. Leave path at its default, below copy under the mount point, or name a path outside the store."
@@ -408,7 +427,7 @@ let
       map
         (
           e:
-          "safix: '${e.name}' is installed in the ${e.neededFor} phase, and flake.safix.machines.${cfg.machine} is pending, so nothing would be there to read: a missing password or disk key can lock you out of the host. Give the host an identity first (`safix upload ${cfg.machine} --directory`), declare its recipient and remove pending; or withhold this entry until the host is enrolled."
+          "safix: '${e.name}' is installed in the ${e.neededFor} phase, and flake.safix.machines.${cfg.machine} is pending, so nothing would be there to read: a missing password or disk key can lock you out of the host, and without a bootloader entry's value no boot loader is installed. Give the host an identity first (`safix upload ${cfg.machine} --directory`), declare its recipient and remove pending; or withhold this entry until the host is enrolled."
         )
         (
           lib.filter (
@@ -416,6 +435,7 @@ let
             builtins.elem e.neededFor [
               "users"
               "initrd"
+              "bootloader"
             ]
           ) (lib.optionals (isPending cfg) entries)
         )
@@ -553,7 +573,7 @@ let
           type = types.nullOr (types.nonEmptyListOf types.str);
           default = null;
           example = lib.literalExpression ''[ "''${pkgs.tpm2-ssh-key}/bin/print-host-key" ]'';
-          description = "A program, named by absolute path, and its arguments, run without a shell at every installation; whatever it prints on standard output is an ed25519 SSH private key, converted to its age form in memory and never written to a disk or placed in an argument vector. For a host whose key is held by a TPM or an agent rather than in a file. A failure of the command refuses the installation. The arguments are in the Nix store, so they must name no secret.";
+          description = "A program, named by absolute path, and its arguments, run without a shell at every installation; whatever it prints on standard output is an ed25519 SSH private key, converted to its age form in memory and never written to a file or placed in an argument vector. For a host whose key is held by a TPM or an agent rather than in a file. A failure of the command refuses the installation. The arguments are in the Nix store, so they must name no secret.";
         };
         generateKey = mkOption {
           type = types.bool;

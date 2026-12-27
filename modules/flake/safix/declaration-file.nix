@@ -40,6 +40,7 @@ let
     "users"
     "activation"
     "initrd"
+    "bootloader"
   ];
   deliveries = [
     "link"
@@ -738,6 +739,7 @@ let
     "owner"
     "group"
     "needed_for"
+    "accept_unencrypted_boot"
     "delivery"
     "intermediary"
     "restart_units"
@@ -856,8 +858,9 @@ let
           if builtins.elem p phases then
             p
           else
-            invalid file at "`needed_for` is not services, users, activation or initrd"
+            invalid file at "`needed_for` is not services, users, activation, initrd or bootloader"
         );
+        acceptUnencryptedBoot = bool "accept_unencrypted_boot";
         delivery = optional d "delivery" (
           v:
           let
@@ -1272,6 +1275,7 @@ let
     "owner"
     "group"
     "neededFor"
+    "acceptUnencryptedBoot"
     "delivery"
     "intermediary"
     "restartUnits"
@@ -1601,7 +1605,20 @@ let
                     owner
                     group
                     ;
-                  neededFor = if d.neededFor == null then "services" else d.neededFor;
+                  neededFor =
+                    if d.neededFor == "bootloader" && d.acceptUnencryptedBoot != true then
+                      invalid file at
+                        "`${d.key}` has needed_for = \"bootloader\", so the boot loader writes its value to the boot partition, which on most machines is not encrypted; set accept_unencrypted_boot = true to accept that"
+                    else if d.neededFor == null then
+                      "services"
+                    else
+                      d.neededFor;
+                  acceptUnencryptedBoot =
+                    if d.acceptUnencryptedBoot == true && d.neededFor != "bootloader" then
+                      invalid file at
+                        "`${d.key}` sets accept_unencrypted_boot, which only needed_for = \"bootloader\" takes"
+                    else
+                      d.acceptUnencryptedBoot == true;
                   delivery = if d.delivery == null then "link" else d.delivery;
                   intermediary = if d.intermediary == null then false else d.intermediary;
                   restartUnits = if d.restartUnits == null then [ ] else d.restartUnits;
@@ -1791,6 +1808,7 @@ let
       inherit shared;
     }
     // lib.optionalAttrs (storing.recoverableBy != [ ]) { inherit (storing) recoverableBy; }
+    // lib.optionalAttrs storing.acceptUnencryptedBoot { acceptUnencryptedBoot = true; }
     // lib.filterAttrs (_: v: v != null) {
       inherit (storing)
         sopsKey
