@@ -1318,7 +1318,7 @@ mod tests {
     }
 
     /// Entry fields a `safix.toml` refuses.
-    fn entry_rows() -> [Row; 7] {
+    fn entry_rows() -> [Row; 6] {
         [
             (
                 "[profiles.default]\nA = { needed_for_users = true }\n".into(),
