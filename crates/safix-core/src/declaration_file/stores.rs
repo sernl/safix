@@ -122,6 +122,9 @@ struct Target {
     /// What is wrong with the target's settings, each completing the option's
     /// name, given whether any mapping is declared.
     settings_refuse: fn(&Map<String, Value>, bool) -> Vec<String>,
+    /// Whether the projection leaves the target out while it has no mapping, as
+    /// the nix half's `omittedWhenEmpty` says.
+    omitted_when_empty: bool,
     /// username, url, notes, tags.
     channels: [Channel; 4],
 }
@@ -160,6 +163,7 @@ const PLAIN: Target = Target {
     refused_modes: &[],
     mapping_refuses: |_, _, _| None,
     settings_refuse: |_, _| Vec::new(),
+    omitted_when_empty: false,
     channels: [Channel::Unsupported; 4],
 };
 
@@ -1390,6 +1394,7 @@ static GITLAB: Target = Target {
     table: "gitlab",
     option: "flake.safix.gitlab",
     word: "gitlab",
+    omitted_when_empty: true,
     side: "gitlab",
     settings: &[
         field("address", Holds::Default(gitlab::DEFAULT_ADDRESS)),
@@ -1449,6 +1454,7 @@ static HEROKU: Target = Target {
     table: "heroku",
     option: "flake.safix.heroku",
     word: "heroku",
+    omitted_when_empty: true,
     side: "heroku",
     address: &[
         field("app", Holds::Required),
@@ -2074,10 +2080,15 @@ pub(crate) fn project(
     }
     let stores: Map<String, Value> = StoreTarget::ALL
         .iter()
-        .map(|target| {
+        .filter_map(|target| {
             let target = registered(*target);
             let record = records.remove(target.table).unwrap_or_default();
-            (target.word.to_owned(), uniform(target, record))
+            let empty = record
+                .get("mappings")
+                .and_then(Value::as_array)
+                .is_none_or(Vec::is_empty);
+            (!(target.omitted_when_empty && empty))
+                .then(|| (target.word.to_owned(), uniform(target, record)))
         })
         .collect();
     let mut projected: BTreeMap<&'static str, Value> = records
@@ -2412,6 +2423,41 @@ mod tests {
         assert!(matches("a?c", "abc"));
         assert!(!matches("a.c", "abc"));
         assert!(matches("*", ""));
+    }
+
+    /// The words `flake.safix.lib.stores` has for a file ending in `tables`.
+    fn stores_with(tables: &str) -> Vec<String> {
+        let text = format!(
+            "[project]\nname = \"demo\"\nrevision = \"1.0\"\n\
+             [users.alice]\nrecipient = \"age1alice\"\n\
+             [profiles.default]\ntoken = {{ held_by = \"alice\" }}\n{tables}"
+        );
+        let file = super::super::parse::parse_named(&text, "safix.toml").unwrap();
+        let declarations = Declarations::from_file(file).unwrap();
+        super::super::resolve(&declarations)
+            .unwrap()
+            .json(crate::nix::Attribute::Stores)
+            .as_object()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect()
+    }
+
+    #[test]
+    fn gitlab_and_heroku_are_projected_only_with_a_mapping() {
+        let without = stores_with("[gitlab]\nprefix = \"A\"\n");
+        assert_eq!(without, stores_with(""));
+        assert!(without.contains(&String::from("fly")));
+        assert!(!without.contains(&String::from("gitlab")));
+        assert!(!without.contains(&String::from("heroku")));
+        let with = stores_with(
+            "[heroku.mappings.t]\nmode = \"backup\"\n\
+             safix = { user = \"alice\", name = \"token\" }\n\
+             heroku = { app = \"web\", name = \"TOKEN\" }\n",
+        );
+        assert!(with.contains(&String::from("heroku")));
+        assert!(!with.contains(&String::from("gitlab")));
     }
 
     fn scoped_mirror(mirror: &str) -> Result<Vec<String>> {

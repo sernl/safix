@@ -18,6 +18,7 @@ storeTarget.make {
   key = "heroku";
   title = "Heroku config vars";
   capabilities = fields.channels.secretStore;
+  omittedWhenEmpty = true;
   sideOptions = {
     app = lib.mkOption {
       type = lib.types.str;

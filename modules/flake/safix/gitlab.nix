@@ -37,6 +37,7 @@ storeTarget.make {
   key = "gitlab";
   title = "GitLab CI/CD variables";
   capabilities = fields.channels.secretStore;
+  omittedWhenEmpty = true;
   settingsOptions = {
     address = lib.mkOption {
       type = lib.types.str;

@@ -79,3 +79,12 @@ The instance SHALL be reached over https alone.
 
 - **WHEN** the declared address begins with `http://`
 - **THEN** it is refused at evaluation and before curl runs
+
+### Requirement: An unused target changes no projection
+
+`flake.safix.lib.stores` SHALL carry `gitlab` and `heroku` only where a mapping of theirs is declared, from the Nix options and from the declaration file alike.
+
+#### Scenario: Neither is declared
+
+- **WHEN** a repository declares no mapping of either
+- **THEN** its projection has no entry for them

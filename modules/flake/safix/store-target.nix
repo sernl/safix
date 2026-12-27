@@ -65,6 +65,10 @@ let
       # Faults in the target's own settings: a function from the record to
       # sentences, each completing "${option}".
       settingsProblems ? (_: [ ]),
+      # Whether `flake.safix.lib.stores` leaves the target out while it has no
+      # mapping, so a repository that does not use it projects what it did
+      # before the target existed.
+      omittedWhenEmpty ? false,
     }:
     let
       option = "flake.safix.${key}";
@@ -302,6 +306,7 @@ let
         declaration
         undeclared
         projectionOf
+        omittedWhenEmpty
         ;
 
       # The names of the settings and of the store half's options, which

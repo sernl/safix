@@ -535,7 +535,11 @@ in
     # the one shape `crates/safix-core/src/target_report.rs` reads.
     stores = lib.mapAttrs' (
       key: target: lib.nameValuePair target.word (target.projectionOf cfg.${key} storeMappings.${key})
-    ) storeTargets;
+    ) (
+      lib.filterAttrs (
+        key: target: !(target.omittedWhenEmpty && storeMappings.${key} == [ ])
+      ) storeTargets
+    );
 
     # The alphabet a user, anchor or secret name must be drawn from, as the
     # unanchored pattern resolve.nix matches with. `safix adduser` reads it to
