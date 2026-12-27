@@ -11,7 +11,7 @@ use super::parse::{
     User,
 };
 use super::{DEFAULT_PROFILE, FILE_NAME};
-use crate::model::TypedKind;
+use crate::model::{OptionValue, TypedKind};
 use crate::{Error, Result};
 
 /// The three storage roots, with the defaults filled in.
@@ -715,7 +715,8 @@ impl Judge<'_> {
         Ok(())
     }
 
-    /// Every `generate.files` entry is a declaration of the same profile.
+    /// Every `generate.files` entry, and every entry an option names as a
+    /// source, is a declaration of the same profile.
     fn generated_files(
         &self,
         profile: &str,
@@ -735,6 +736,26 @@ impl Judge<'_> {
                         ),
                     ));
                 }
+            }
+            for option in crate::typed::options::sources(generating.kind) {
+                let Some(OptionValue::Str(key)) = generating.written.options.get(*option) else {
+                    continue;
+                };
+                let rule = match names::entry_of(key) {
+                    None => {
+                        format!("`generate.{option}` names `{key}`, which is not a declaration key")
+                    }
+                    Some(entry) => match effective.get(&entry) {
+                        None => format!(
+                            "`generate.{option}` names `{key}`, which profile '{profile}' does not declare"
+                        ),
+                        Some(source) if source.storing.is_none() => format!(
+                            "`generate.{option}` names `{key}`, which is derived rather than stored, so a generator cannot read it"
+                        ),
+                        Some(_) => continue,
+                    },
+                };
+                return Err(self.invalid(&format!("[profiles.{profile}.{}]", one.key), rule));
             }
         }
         Ok(())

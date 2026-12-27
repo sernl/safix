@@ -66,6 +66,8 @@
         require-reason-never = "require-reason-never";
         typed-defaults = "typed-defaults";
         typed-options = "typed-options";
+        typed-conversions = "typed-conversions";
+        guide-conversions = "guide-conversions";
         typed-profile = "typed-profile";
         guide-password = "guide-password";
         guide-keypairs = "guide-keypairs";

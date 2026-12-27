@@ -270,6 +270,65 @@ impl Registry {
         sources
     }
 
+    /// `publiclyDeclared`: a generator among one user's placements names this
+    /// one as an output with `secret = false`.
+    fn published(&self, name: &str, sources: &BTreeMap<&String, (&'static str, &String)>) -> bool {
+        sources.iter().any(|(other, (_, holder))| {
+            self.own_entry(holder, other)
+                .and_then(|other| other.generator.as_ref())
+                .and_then(|generator| generator.files.get(name))
+                .is_some_and(|file| !file.secret)
+        })
+    }
+
+    /// The generators one user's plan holds: those on entries they own.
+    fn own_generators(&self, user: &str) -> Vec<(&String, &Generator)> {
+        self.sources(user)
+            .into_iter()
+            .filter(|(_, (_, owner))| *owner == user)
+            .filter_map(|(name, (_, owner))| {
+                self.own_entry(owner, name)
+                    .and_then(|entry| entry.generator.as_ref())
+                    .map(|generator| (name, generator))
+            })
+            .collect()
+    }
+
+    /// `topoSplit` over `generatorEdges`: the order one user's generators run
+    /// in, and those no order reaches because they are in or after a cycle.
+    fn generator_order(&self, user: &str) -> (Vec<&String>, Vec<&String>) {
+        let generating = self.own_generators(user);
+        let mut producers: BTreeMap<&str, &String> = BTreeMap::new();
+        for (name, generator) in &generating {
+            producers.insert(name.as_str(), *name);
+            for file in generator.files.keys() {
+                producers.insert(file.as_str(), *name);
+            }
+        }
+        let mut waiting: Vec<(&String, BTreeSet<&String>)> = generating
+            .iter()
+            .map(|(name, generator)| {
+                let after = options::dependencies(generator.kind, &generator.options)
+                    .iter()
+                    .filter_map(|dependency| producers.get(dependency.as_str()).copied())
+                    .filter(|producer| producer != name)
+                    .collect();
+                (*name, after)
+            })
+            .collect();
+        let mut order: Vec<&String> = Vec::with_capacity(waiting.len());
+        loop {
+            let (ready, rest): (Vec<_>, Vec<_>) = waiting
+                .into_iter()
+                .partition(|(_, after)| after.iter().all(|name| order.contains(name)));
+            if ready.is_empty() {
+                return (order, rest.into_iter().map(|(name, _)| name).collect());
+            }
+            order.extend(ready.into_iter().map(|(name, _)| name));
+            waiting = rest;
+        }
+    }
+
     /// Every generator declared, by the name of the entry it is declared on.
     fn generators(&self) -> impl Iterator<Item = (&String, &Generator)> {
         self.users
@@ -663,7 +722,72 @@ fn generator_violations(
     for (name, generator) in registry.generators() {
         effective.insert(name.clone(), typed_shape(refuse, name, generator)?);
     }
+    for user in registry.users.keys() {
+        source_violations(refuse, registry, user)?;
+    }
     Ok(effective)
+}
+
+/// The rules of `generatorViolations` about the entries a typed generator
+/// derives its value from: `unknownDependency`, `selfDependency`,
+/// `widenedAudience` and `cyclic`.
+fn source_violations(refuse: &Refuse<'_>, registry: &Registry, user: &String) -> Result<()> {
+    let placed = registry.sources(user);
+    for (name, generator) in registry.own_generators(user) {
+        let at = format!("'{name}'");
+        let recipients = |owner: &str, entry: &str| {
+            registry.audience_recipients(&registry.audience_of(owner, entry))
+        };
+        for source in options::dependencies(generator.kind, &generator.options) {
+            if source == *name {
+                return Err(refuse.at(
+                    &at,
+                    "names itself as a source; a generator cannot read an output of its own run",
+                ));
+            }
+            let Some((_, (_, owner))) = placed.get_key_value(&source) else {
+                return Err(refuse.at(
+                    &at,
+                    format!("derives its value from '{source}', which {user} does not hold; name {user} in its `shared_with`"),
+                ));
+            };
+            if registry.published(&source, &placed) {
+                continue;
+            }
+            let readers = recipients(owner, &source);
+            let beyond: Vec<String> = registry
+                .audience_of(user, name)
+                .into_iter()
+                .filter(|member| {
+                    registry
+                        .audience_recipients(std::slice::from_ref(member))
+                        .iter()
+                        .any(|key| !readers.contains(key))
+                })
+                .collect();
+            if !beyond.is_empty() {
+                return Err(refuse.at(
+                    &at,
+                    format!(
+                        "derives its value from '{source}' and is read by {}, who cannot read '{source}'; a derived value reaches nobody its sources do not reach",
+                        beyond.join(", ")
+                    ),
+                ));
+            }
+        }
+    }
+    let (_, stuck) = registry.generator_order(user);
+    if stuck.is_empty() {
+        return Ok(());
+    }
+    let named: Vec<String> = stuck.iter().map(|name| format!("'{name}'")).collect();
+    Err(refuse.at(
+        format!("[users.{user}]"),
+        format!(
+            "holds a cycle of generators among {}; nothing can run first, so nothing runs",
+            named.join(", ")
+        ),
+    ))
 }
 
 /// Judge the registry and resolve it.
@@ -761,7 +885,7 @@ impl Resolved<'_> {
             })
             .collect();
         json!({
-            "dependencies": [],
+            "dependencies": options::dependencies(generator.kind, &generator.options),
             "description": null,
             "files": files,
             "network": generator.network,
@@ -794,16 +918,7 @@ impl Resolved<'_> {
             format!("{records}/{owner}/{name}")
         };
         let audience_record = (entry.format == "age").then(|| format!("{record}.audience"));
-        // `publiclyDeclared`: a generator among this user's placements names it
-        // as an output with `secret = false`.
-        let published = sources.iter().any(|(other, (_, holder))| {
-            registry
-                .own_entry(holder, other)
-                .and_then(|other| other.generator.as_ref())
-                .and_then(|generator| generator.files.get(name))
-                .is_some_and(|file| !file.secret)
-        });
-        let public = published.then(|| {
+        let public = registry.published(name, sources).then(|| {
             let root = &registry.storage.plaintext_outputs;
             match audience.as_slice() {
                 [one] => format!("{root}/users/{one}/{name}/value"),
@@ -895,10 +1010,10 @@ impl Resolved<'_> {
         json!({ "groups": {}, "managedBy": {}, "managers": {}, "subjects": users })
     }
 
-    /// `generatorPlanIn`: a typed generator reads nothing, so every round of
-    /// the order is one, in name order, and no generator has inputs. A
-    /// grantee reads a granted value and never runs its owner's generator,
-    /// so a person's plan holds the generators they own and no other.
+    /// `generatorPlanIn`: a typed generator reads the entries its options name
+    /// and nothing else. A grantee reads a granted value and never runs its
+    /// owner's generator, so a person's plan holds the generators they own and
+    /// no other.
     pub(crate) fn generator_plan(&self) -> Value {
         let registry = self.registry;
         Value::Object(
@@ -906,18 +1021,8 @@ impl Resolved<'_> {
                 .users
                 .keys()
                 .map(|user| {
-                    let sources = registry.sources(user);
-                    let generating: Vec<(&String, &Generator)> = sources
-                        .iter()
-                        .filter(|(_, (_, owner))| *owner == user)
-                        .filter_map(|(name, (_, owner))| {
-                            registry
-                                .own_entry(owner, name)
-                                .and_then(|entry| entry.generator.as_ref())
-                                .map(|generator| (*name, generator))
-                        })
-                        .collect();
-                    let order: Vec<&String> = generating.iter().map(|(name, _)| *name).collect();
+                    let generating = registry.own_generators(user);
+                    let (order, _) = registry.generator_order(user);
                     let outputs: Map<String, Value> = generating
                         .iter()
                         .map(|(name, generator)| {
@@ -929,7 +1034,17 @@ impl Resolved<'_> {
                         .collect();
                     let inputs: Map<String, Value> = generating
                         .iter()
-                        .map(|(name, _)| ((*name).clone(), json!({})))
+                        .map(|(name, generator)| {
+                            let read: Map<String, Value> =
+                                options::dependencies(generator.kind, &generator.options)
+                                    .into_iter()
+                                    .map(|source| {
+                                        let input = json!({ "kind": "dependency", "name": source });
+                                        (source, input)
+                                    })
+                                    .collect();
+                            ((*name).clone(), Value::Object(read))
+                        })
                         .collect();
                     (
                         user.clone(),
@@ -1020,6 +1135,8 @@ mod tests {
             TypedKind::Command => "{ command = \"date\" }",
             TypedKind::OpenpgpPrivateKey => "{ user_id = \"Alice <alice@example.org>\" }",
             TypedKind::X509Identity => "{ san = [\"dns:a.example.org\"] }",
+            TypedKind::Pkcs12Keystore => "{ key = \"A\", certificate = \"B\", password = \"C\" }",
+            TypedKind::ReencodedPrivateKey => "{ key = \"A\", format = \"pkcs8\" }",
             _ => "true",
         }
     }
@@ -1028,7 +1145,8 @@ mod tests {
     fn every_type_translates_into_a_placement_the_runtime_reads() {
         for kind in TypedKind::ALL {
             let projection = projection(&format!(
-                "[profiles.default]\nX = {{ held_by = \"alice\", type = \"{}\", generate = {} }}\n",
+                "[profiles.default]\nA = {{ held_by = \"alice\" }}\nB = {{ held_by = \"alice\" }}\nC = {{ held_by = \"alice\" }}\n\
+                 X = {{ held_by = \"alice\", type = \"{}\", generate = {} }}\n",
                 kind.as_str(),
                 required(kind)
             ))
@@ -1081,6 +1199,51 @@ mod tests {
         assert_eq!(plan.pointer("/alice/order"), Some(&json!(["token"])));
         assert_eq!(plan.pointer("/bob/order"), Some(&json!([])));
         assert_eq!(plan.pointer("/bob/outputs"), Some(&json!({})));
+    }
+
+    /// Sources are expanded under the profile, projected as dependencies and
+    /// planned after what generates them.
+    #[test]
+    fn a_conversion_runs_after_its_sources_under_its_own_profile() {
+        let projection = projection(
+            "[profiles.default]\n\
+             A_STORE = { held_by = \"alice\", type = \"pkcs12_keystore\", generate = { key = \"B_KEY\", certificate = \"CERT\", password = \"Z_PASSWORD\" } }\n\
+             B_KEY = { held_by = \"alice\", type = \"reencoded_private_key\", generate = { key = \"RSA\", format = \"pkcs8\" } }\n\
+             CERT = { held_by = \"alice\" }\n\
+             RSA = { held_by = \"alice\", type = \"rsa_private_key\", generate = true }\n\
+             Z_PASSWORD = { held_by = \"alice\", type = \"password\", generate = true }\n\
+             [profiles.production]\n",
+        )
+        .unwrap();
+        let generator = placement(&projection, "alice", "a_store--production")
+            .generator
+            .unwrap();
+        assert_eq!(
+            generator.dependencies,
+            [
+                "b_key--production",
+                "cert--production",
+                "z_password--production"
+            ]
+        );
+        let plan = projection.json(crate::nix::Attribute::GeneratorPlan);
+        assert_eq!(
+            plan.pointer("/alice/order"),
+            Some(&json!([
+                "rsa",
+                "rsa--production",
+                "z_password",
+                "z_password--production",
+                "b_key",
+                "b_key--production",
+                "a_store",
+                "a_store--production"
+            ]))
+        );
+        assert_eq!(
+            plan.pointer("/alice/inputs/b_key"),
+            Some(&json!({ "rsa": { "kind": "dependency", "name": "rsa" } }))
+        );
     }
 
     #[test]

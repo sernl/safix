@@ -118,8 +118,10 @@ No message quotes a `default`: a refusal names the file, the table and the key.
 | `safix::generator_failed` | The generator exited non-zero | Its own diagnostics are above, on standard error; nothing was written |
 | `safix::generator_produced_nothing` | A generator produced an empty value for an output, or a `command` generator printed only whitespace | An empty value is the state a truncated write leaves behind, so fix the script |
 | `safix::randomness_unavailable` | The operating system's random source failed while a typed generator was minting | Nothing was minted and no weaker source is consulted; it names what the source reported |
-| `safix::generator_tool_failed` | A tool a typed generator drives (`age-keygen`, `ssh-keygen`, `gpg`) could not be started or exited non-zero | It names the tool, its status, and the environment variable that names the tool to run instead; nothing was written |
-| `safix::typed_generator_mismatch` | A typed generator's public half did not belong to its private half | It names the generator and the role; nothing was written |
+| `safix::generator_tool_failed` | A tool a typed generator drives (`age-keygen`, `ssh-keygen`, `gpg`, `openssl`) could not be started or exited non-zero | It names the tool, its status, and the environment variable that names the tool to run instead; nothing was written |
+| `safix::typed_generator_mismatch` | A typed generator's public half did not belong to its private half, or a derived value did not read back as its sources | It names the generator and the role; nothing was written |
+| `safix::generator_source_refused` | An entry a `pkcs12_keystore` or `reencoded_private_key` generator reads is not what the option naming it takes, such as an encrypted key, a certificate of another key or a chain out of order | It names the option, the entry and what to store instead, and quotes nothing the entry holds; nothing was written |
+| `safix::pkcs12_not_imported` | Such an entry holds a PKCS#12 file | It gives the `openssl pkcs12` commands that extract the PEM key, certificate and chain into entries; nothing was written |
 | `safix::validation_rejected` | The generator's validation rejected the candidate value | Fix the script or the validation; nothing was written |
 | `safix::cascade_declined` | The regeneration cascade was declined | Pass `--yes` to answer that confirmation in advance |
 | `safix::prune_declined` | `safix prune`'s removal of generated files no declaration names was declined | Nothing was removed; pass `--yes` to answer that confirmation in advance |

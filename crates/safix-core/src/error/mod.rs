@@ -889,6 +889,48 @@ pub enum Error {
         role: String,
     },
 
+    /// An entry a typed generator derives its value from is not what the
+    /// option naming it takes.
+    #[error(
+        "the generator for '{generator}' cannot use '{entry}' as its {option}: {reason}.\n\
+        Nothing was written."
+    )]
+    GeneratorSourceRefused {
+        /// The generator that was minting.
+        generator: String,
+        /// The option that names the entry.
+        option: &'static str,
+        /// The entry it names.
+        entry: String,
+        /// What is wrong with it and what to do, quoting nothing it holds.
+        reason: String,
+    },
+
+    /// A source of a typed generator is a PKCS#12 file.
+    #[error(
+        "the generator for '{generator}' cannot use '{entry}' as its {option}: it is a\n\
+        PKCS#12 file, which safix writes and never reads in. Decoders of PKCS#12 files\n\
+        made elsewhere have a poor security record, so opening one is left to you.\n\
+        \n\
+        OpenSSL extracts the PEM entries, over a pipe and asking for the password:\n\
+        \n\
+        \x20 openssl pkcs12 -in <file> -nocerts -noenc | safix set <user> <key entry>\n\
+        \x20 openssl pkcs12 -in <file> -clcerts -nokeys | safix set <user> <certificate entry>\n\
+        \x20 openssl pkcs12 -in <file> -cacerts -nokeys | safix set <user> <chain entry>\n\
+        \n\
+        Add -legacy for a file OpenSSL 3 refuses as using an old cipher. A keystore\n\
+        safix generated is not a source either: name the entries it was made from.\n\
+        Nothing was written."
+    )]
+    Pkcs12NotImported {
+        /// The generator that was minting.
+        generator: String,
+        /// The option that names the entry.
+        option: &'static str,
+        /// The entry that holds the file.
+        entry: String,
+    },
+
     /// The entry's own validation refused a candidate value.
     ///
     /// The values are still only in this process's memory when this is raised,

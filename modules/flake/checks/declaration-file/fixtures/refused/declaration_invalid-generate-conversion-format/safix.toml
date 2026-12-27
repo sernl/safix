@@ -1,0 +1,13 @@
+[project]
+name = "fixture"
+revision = "1.0"
+
+[users.alice]
+recipient = "age1fixturedeclaaa0000000000000000000000000000000000000000000000"
+
+[users.bob]
+recipient = "age1fixturedeclbbb0000000000000000000000000000000000000000000000"
+
+[profiles.default]
+KEY = { held_by = "alice" }
+X = { held_by = "alice", type = "reencoded_private_key", generate = { key = "KEY", format = "der" } }

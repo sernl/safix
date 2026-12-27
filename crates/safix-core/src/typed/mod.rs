@@ -1,7 +1,7 @@
 //! Generators that mint a value from a type and its options rather than from a
 //! script.
 //!
-//! Each type is minted by one of four routes, the cheapest that suffices:
+//! Each type is minted by one of five routes, the cheapest that suffices:
 //!
 //! - in process from the operating system's random source alone
 //!   (`password`, `passphrase`, `mnemonic`, `hex`, `base64`, `uuid`);
@@ -12,11 +12,13 @@
 //!   (`ssh_private_key`, `rsa_private_key`, `jwk_private_key`,
 //!   `openpgp_private_key`, and `age_identity` with `hybrid`), or to standard
 //!   output (`dhparams`);
+//! - inside the envelope by the same pinned OpenSSL, from other entries staged
+//!   beside it (`pkcs12_keystore`, `reencoded_private_key`);
 //! - inside the envelope through nixpkgs, because the code is not safix's
 //!   (`command`) or no tool on the wrapper's `PATH` performs the step
 //!   (`x509_identity`).
 //!
-//! The first three return their values here; the fourth is a fragment
+//! All but the last return their values here; the last is a fragment
 //! [`crate::generate`] runs exactly as it runs a script, and [`fragment`] and
 //! [`collect_fragment`] are its two halves. Either way the values come back in
 //! the order of the generator's outputs, so the empty-value refusal, the
@@ -33,13 +35,16 @@ use zeroize::Zeroizing;
 use crate::error::{Error, Result};
 use crate::model::{Generator, TypedKind};
 use crate::random::Os;
+use crate::sandbox::ToolEnvelope;
 use crate::secret::Secret;
 use crate::staging::Staging;
 
+mod convert;
 mod dh;
 mod jwk;
 mod openpgp;
 pub(crate) mod options;
+pub(crate) mod pem;
 mod random_types;
 mod ssh;
 mod tools;
@@ -246,13 +251,95 @@ pub(crate) fn mint(
             )
         })?,
         Spec::Dhparams { group } => dh::dhparams(&Tool::openssl(), generator, group)?,
-        Spec::Command { .. } | Spec::X509Identity { .. } => {
+        Spec::Command { .. }
+        | Spec::X509Identity { .. }
+        | Spec::Pkcs12Keystore { .. }
+        | Spec::ReencodedPrivateKey { .. } => {
             return Err(Error::NixSchemaMismatch {
                 attribute: "flake.safix.lib.placements",
                 cause: format!("{} runs inside the envelope", kind.as_str()),
             });
         }
     };
+    assemble(generator, record, outputs, &minted)
+}
+
+/// Ask, before anything mints, whether OpenSSL runs inside the envelope here.
+///
+/// # Errors
+///
+/// [`Error::GeneratorToolFailed`] naming `generator` when OpenSSL is absent or
+/// is not OpenSSL 3, and the envelope's own refusals.
+pub(crate) fn conversion_envelope(generator: &str) -> Result<ToolEnvelope> {
+    let tool = Tool::openssl();
+    let program = tool
+        .located()
+        .ok_or_else(|| tool.failed(generator, "was not found".to_owned()))?;
+    let version = ToolEnvelope::probe(program, "version")?
+        .map_err(|outcome| tool.failed(generator, outcome))?;
+    let (envelope, answer) = version;
+    let major = answer
+        .strip_prefix("OpenSSL ")
+        .and_then(|rest| rest.split('.').next())
+        .and_then(|major| major.parse::<u32>().ok());
+    if major.is_some_and(|major| major >= 3) {
+        Ok(envelope)
+    } else {
+        Err(tool.failed(generator, "is not OpenSSL 3 or later".to_owned()))
+    }
+}
+
+/// Mint a typed generator that derives its value from other entries, and
+/// return its values in the order of `outputs`.
+///
+/// `staged` gives the path under `tree` each entry the options name was staged
+/// at. `whole_file` says the entry's file is the value itself.
+///
+/// # Errors
+///
+/// [`Error::GeneratorSourceRefused`] and [`Error::Pkcs12NotImported`] for a
+/// source that is not what its option takes,
+/// [`Error::TypedGeneratorMismatch`] for a result that does not read back as
+/// its sources, and [`Error::GeneratorToolFailed`].
+pub(crate) fn convert(
+    kind: TypedKind,
+    record: &Generator,
+    generator: &str,
+    outputs: &[String],
+    tree: &crate::inputs::Tree,
+    envelope: &ToolEnvelope,
+    whole_file: bool,
+    staged: &dyn Fn(&str) -> Result<std::path::PathBuf>,
+) -> Result<Vec<Secret>> {
+    let spec = spec_of(kind, record)?;
+    let sources = options::sources(kind)
+        .iter()
+        .filter_map(|option| match record.options.get(*option) {
+            Some(crate::model::OptionValue::Str(entry)) => Some((*option, entry)),
+            _ => None,
+        })
+        .map(|(option, entry)| {
+            Ok(convert::Source {
+                option,
+                entry: entry.clone(),
+                path: staged(entry)?,
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let work = tree.directory("work")?;
+    let minted = convert::Conversion {
+        envelope,
+        generator,
+        root: tree.root(),
+        work: &work,
+        sources: &sources,
+        whole_file,
+    }
+    .run(&spec)?
+    .ok_or_else(|| Error::NixSchemaMismatch {
+        attribute: "flake.safix.lib.placements",
+        cause: format!("{} derives nothing from another entry", kind.as_str()),
+    })?;
     assemble(generator, record, outputs, &minted)
 }
 

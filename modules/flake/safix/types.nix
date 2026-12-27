@@ -223,6 +223,9 @@ let
           A typed generator other than `command` takes no `script`, `prompts`,
           `dependencies`, `network` or `runtimeInputs`; `command` takes no
           `script`, `prompts` or `dependencies`.
+
+          `pkcs12_keystore` and `reencoded_private_key` read other entries,
+          which their `options` name; those are their dependencies.
         '';
       };
 

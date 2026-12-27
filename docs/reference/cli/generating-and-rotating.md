@@ -28,6 +28,7 @@ A generator of another person that reads a replaced value, through a grant or as
 
 A typed generator mints in the `safix` process or through the tool its type names (`age-keygen`, `ssh-keygen`, `gpg`, `openssl`), except `command` and `x509_identity`.
 A script generator, a validation, and a `command` or `x509_identity` generator run inside a sandbox: bubblewrap on Linux and `sandbox-exec` on macOS, with the staging directory the only writable path, the nix store read-only, and no network unless the generator declares `network = true`.
+A `pkcs12_keystore` or `reencoded_private_key` generator runs `openssl` inside the same sandbox, started without nix.
 There is no option that runs one outside the sandbox.
 
 A sandboxed script writes each declared output to `$out/<name>`, reads answered prompts at `$prompts/<name>`, a declared dependency's plaintext at `$in/<generator>/<name>` and another person's public output at `$in/<owner>/<generator>/<name>`, and has `runtimeInputs` alone on its `PATH`.
@@ -73,6 +74,7 @@ Each existing SOPS file a generator writes into gets a new data key with its fir
 | `safix::no_value_for_prompt`, `safix::prompt_unanswered` | A prompt was left unanswered |
 | `safix::generator_failed`, `safix::generator_output_missing`, `safix::generator_produced_nothing`, `safix::validation_rejected` | The script failed, left an output unwritten or empty, or its validation rejected the value; nothing was written |
 | `safix::randomness_unavailable`, `safix::generator_tool_failed`, `safix::typed_generator_mismatch` | A typed generator's random source or tool failed, or its halves did not match; nothing was written |
+| `safix::generator_source_refused`, `safix::pkcs12_not_imported` | An entry a `pkcs12_keystore` or `reencoded_private_key` generator reads is not what its option takes, or holds a PKCS#12 file; nothing was written |
 | `safix::staging_not_memory_backed`, `safix::staging_unusable` | No memory-backed filesystem is available, or the staging path is unusable |
 
 ## rotate

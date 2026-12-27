@@ -468,7 +468,7 @@ Derived rather than authored: true exactly when every entry this generator write
 
 #### `flake.safix.catalogue.<name>.generator.type`
 
-*Type:* null or one of the fifteen types below. *Default:* `null`.
+*Type:* null or one of the seventeen types below. *Default:* `null`.
 
 The kind of value to mint, or null for a script generator.
 A typed generator mints from its type and `options` instead of a script.
@@ -514,8 +514,11 @@ The type names, option names, defaults and bounds are secretspec's, so a `safix.
 | `command` | the declared command inside the sandbox, its standard output captured | nix and a sandbox backend | no |
 | `x509_identity` | a reviewed `openssl` script safix ships, inside the sandbox | nix and a sandbox backend | no |
 | `dhparams` | an RFC 7919 group by `openssl genpkey -genparam`, or a fresh safe prime by `openssl dhparam` | `openssl` | yes |
+| `pkcs12_keystore` | `openssl pkcs12 -export` over other entries, inside the sandbox | `openssl` 3 or later and a sandbox backend | yes |
+| `reencoded_private_key` | `openssl pkey` over another entry, inside the sandbox | `openssl` 3 or later and a sandbox backend | yes |
 
 The tools are the ones `SAFIX_AGE_KEYGEN`, `SAFIX_SSH_KEYGEN`, `SAFIX_GPG` and `SAFIX_OPENSSL` name, defaulting to the name on `PATH`.
+The last two types run that `openssl` inside the bubblewrap `SAFIX_BWRAP` names, or `bwrap` on `PATH`; on macOS the backend is the system's `sandbox-exec`.
 A tool that cannot be started or exits non-zero is refused with `safix::generator_tool_failed`, naming the variable.
 A key type checks that its halves belong together before anything is written, and a disagreement is refused with `safix::typed_generator_mismatch`.
 The memory of a tool that mints a value is the tool's, outside the zeroing safix applies to its own buffers; files the tool writes stay inside the staging root and are shredded with it.
@@ -538,6 +541,8 @@ The memory of a tool that mints a value is the tool's, outside the zeroing safix
 | `age_identity` | `hybrid` (`false`), safix only | |
 | `x509_identity` | `san` (required), `usages` (`["server_auth"]`), `valid_for` (`30d`), `issuer` (`self_signed`), `algorithm` (`p256`) | `san` a non-empty list of `dns:<name>` or `ip:<address>`; `usages` a non-empty subset of `server_auth` and `client_auth`, none twice; `valid_for` whole days from `1d` to `200d`; `issuer` only `self_signed`; `algorithm` only `p256` |
 | `dhparams` | `group` (`ffdhe4096`), `bits` (4096, `generated` only) | `group` one of `ffdhe2048`, `ffdhe3072`, `ffdhe4096`, `ffdhe6144`, `ffdhe8192` or `generated`; `bits` 2048 to 8192 |
+| `pkcs12_keystore` | `key` (required), `certificate` (required), `chain` (none), `password` (required unless `empty_password`), `empty_password` (`false`), `friendly_name` (none) | the first four name entries, no two the same; `password` and `empty_password = true` exclude each other; `friendly_name` non-empty, no control characters |
+| `reencoded_private_key` | `key` (required), `format` (required) | `key` names an entry; `format` `pkcs8`, `pkcs1` for an RSA key or `sec1` for an EC key |
 
 Where secretspec leaves a bound open (`password.length`, `hex.bytes`, `base64.bytes`), safix sets the one in this table.
 A declaration outside a bound is refused, never truncated.
@@ -558,9 +563,34 @@ Every other role reaches an entry only when a file of the generator names it wit
 | `openpgp_private_key` | armored transferable secret key | `public`: armored certificate; `fingerprint`: upper-case hex |
 | `x509_identity` | base64 of an empty-password PKCS#12 | `certificate`: PEM; `private_key`: PKCS#8 PEM, always encrypted |
 | `dhparams` | PKCS#3 `DH PARAMETERS` PEM | none |
+| `pkcs12_keystore` | the PKCS#12 file itself in a `binary` or `age` entry, one line of base64 of it in any other | none |
+| `reencoded_private_key` | PEM: `PRIVATE KEY`, `RSA PRIVATE KEY` or `EC PRIVATE KEY` | none |
 
 A tool's trailing newline is kept (PEM, armor, OpenSSH, the `authorized_keys` line); the single-line values safix composes carry none.
 A public role is published only when its file says `secret = false`.
+
+### Types that read other entries
+
+`pkcs12_keystore` and `reencoded_private_key` derive their value from the entries their options name.
+Those entries are the generator's dependencies: they order the run, carry a regeneration, and date `safix::check::derived_value_stale`.
+`dependencies` itself stays refused on them.
+
+An option names one of the person's own entries, an entry granted to them, or, in nix, another person's public output as `<owner>/<name>`.
+In `safix.toml` it is the declaration key of a stored entry of the same profile.
+Evaluation refuses an entry whose audience includes anyone who cannot read each source that is stored encrypted.
+
+What a source holds is judged when the value is minted, and refused with `safix::generator_source_refused` naming the option and the entry:
+
+- `key`: one unencrypted PEM private key, RSA, EC or Ed25519. An encrypted key, an OpenSSH key, a DSA key and any other algorithm are refused. `reencoded_private_key` also refuses an Ed25519 key, which has one form.
+- `certificate`: one PEM certificate, of that key.
+- `chain`: one or more PEM certificates, each the issuer of the one before it and the first the issuer of `certificate`, with no private key among them. Dates and trust are not judged.
+- `password`: 1 to 1023 bytes of UTF-8 with no line break and no NUL.
+
+A PKCS#12 file as any of the first three is refused with `safix::pkcs12_not_imported`.
+
+A keystore is written with AES-256-CBC, PBKDF2 with HMAC-SHA-256 and 200,000 iterations, and an HMAC-SHA-256 integrity check of 200,000 iterations; .NET's default loader accepts up to 300,000 in one derivation.
+Java's PKCS#12 reader does not accept a password outside printable ASCII for this encryption.
+Before a value is stored it is read back: the keystore is opened with its password and its key, certificate and chain are compared with the sources, and a re-encoded key's public half is compared with the source's.
 
 ### In `safix.toml`
 
@@ -584,6 +614,7 @@ Under a `safix.toml` resolved without nix, a run whose order holds a `command` o
 - Output that is empty or only whitespace from `command` is refused.
 - `command` and `x509_identity` need nix.
 - `hybrid` on `age_identity`, and `runtime_inputs` and `network` on `command`, exist only in safix.
+- `pkcs12_keystore` and `reencoded_private_key` exist only in safix, and are generators: their value is stored. secretspec's `pkcs12` derives an archive at delivery instead.
 - Derived types (`pkcs12`, `pkcs8_private_key`, `x509_certificate`, `x509_certificate_chain`, `x509_issuer_chain`) and `credentials` are refused; roles cover the same need at mint time.
 - An X.509 issuer other than `self_signed` is refused.
 

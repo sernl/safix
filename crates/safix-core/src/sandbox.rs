@@ -56,8 +56,8 @@
 //!   what keeps `/dev/tty` shut.
 
 use std::ffi::OsString;
-use std::path::Path;
-use std::process::Stdio;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
 use crate::error::{Error, Result};
 use crate::nix::Nix;
@@ -223,17 +223,26 @@ impl Envelope {
     /// nothing else: the filesystem confinement is the same either way.
     #[must_use]
     pub fn confine(self, staging: Option<&Path>, network: bool) -> Confinement {
-        let stores = [Path::new(STORE)];
+        self.confine_reading(staging, &[Path::new(STORE)], network)
+    }
+
+    /// [`Envelope::confine`] over other readable paths than the store alone.
+    fn confine_reading(
+        self,
+        staging: Option<&Path>,
+        stores: &[&Path],
+        network: bool,
+    ) -> Confinement {
         let words = match self.backend {
             Backend::Bubblewrap => {
                 let mut words = vec![OsString::from(BWRAP)];
-                words.extend(bubblewrap_arguments(staging, &stores, network));
+                words.extend(bubblewrap_arguments(staging, stores, network));
                 words
             }
             Backend::SandboxExec => vec![
                 OsString::from(SANDBOX_EXEC),
                 OsString::from("-p"),
-                OsString::from(sandbox_exec_profile(staging, &stores, network)),
+                OsString::from(sandbox_exec_profile(staging, stores, network)),
             ],
         };
         Confinement {
@@ -241,6 +250,148 @@ impl Envelope {
             tools: self.backend.tools(),
         }
     }
+}
+
+/// The variable naming the bubblewrap a [`ToolEnvelope`] runs.
+const BWRAP_VARIABLE: &str = "SAFIX_BWRAP";
+
+/// Where the backend of a [`ToolEnvelope`] comes from, on linux.
+const BWRAP_SUPPLIED_BY: &str = "safix runs the one SAFIX_BWRAP names, or `bwrap` on PATH; the packaged command\n\
+     carries its own. Install bubblewrap where there is none. Where there is one,\n\
+     this machine will not run it, and an unprivileged user namespace being\n\
+     disabled is what that usually is.";
+
+/// Where a program outside the nix store finds its libraries.
+const SYSTEM_LIBRARIES: [&str; 6] = [
+    "/usr",
+    "/lib",
+    "/lib64",
+    "/System/Library",
+    "/opt/homebrew",
+    "/nix/store",
+];
+
+/// One program inside the envelope a fragment gets, resolved without nix.
+///
+/// A fragment's tools come out of nixpkgs by name, so running one needs nix. A
+/// program safix already resolves for itself needs only the backend, which is
+/// what lets a declaration file with no nix confine it as well. The staging
+/// root is the one writable path, there is no network, and the environment is
+/// empty. What is readable is the store, or, for a program that is not in it,
+/// the directories a system keeps its libraries in.
+#[derive(Debug, Clone)]
+pub(crate) struct ToolEnvelope {
+    envelope: Envelope,
+    backend: PathBuf,
+    program: PathBuf,
+    readable: Vec<PathBuf>,
+}
+
+impl ToolEnvelope {
+    /// Run `program` with one argument inside the envelope, and return the
+    /// envelope with what it printed, or what the program did instead.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::SandboxUnavailable`] when the backend is absent or does not
+    /// apply the envelope, and [`Error::SandboxUnsupported`] on a platform
+    /// with no backend.
+    pub(crate) fn probe(
+        program: PathBuf,
+        argument: &str,
+    ) -> Result<std::result::Result<(Self, String), String>> {
+        let backend = backend_of(std::env::consts::OS, true)?;
+        let unavailable = || Error::SandboxUnavailable {
+            backend: backend.program(),
+            supplied_by: match backend {
+                Backend::Bubblewrap => BWRAP_SUPPLIED_BY,
+                Backend::SandboxExec => backend.supplied_by(),
+            },
+        };
+        let named = match backend {
+            Backend::Bubblewrap => std::env::var_os(BWRAP_VARIABLE)
+                .filter(|value| !value.is_empty())
+                .map_or_else(|| PathBuf::from(BWRAP), PathBuf::from),
+            Backend::SandboxExec => PathBuf::from(SANDBOX_EXEC),
+        };
+        let this = Self {
+            envelope: Envelope::of(backend),
+            backend: locate(&named).ok_or_else(unavailable)?,
+            readable: readable_for(&program, &|path| path.exists()),
+            program,
+        };
+        let answer = this
+            .command(None)
+            .arg(argument)
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|_| unavailable())?;
+        if answer.status.success() {
+            let text = String::from_utf8_lossy(&answer.stdout).into_owned();
+            return Ok(Ok((this, text)));
+        }
+        // The backend speaks under its own name, and says `execvp` only once
+        // the envelope is up and the program will not start in it.
+        let said = String::from_utf8_lossy(&answer.stderr);
+        let own = match backend {
+            Backend::Bubblewrap => said.starts_with("bwrap: ") && !said.contains("execvp"),
+            Backend::SandboxExec => said.starts_with("sandbox-exec: ") && !said.contains("execvp"),
+        };
+        if own {
+            Err(unavailable())
+        } else {
+            Ok(Err("does not run inside the sandbox".to_owned()))
+        }
+    }
+
+    /// The program inside the envelope, ready for its arguments.
+    pub(crate) fn command(&self, staging: Option<&Path>) -> Command {
+        let readable: Vec<&Path> = self.readable.iter().map(PathBuf::as_path).collect();
+        let confinement = self.envelope.confine_reading(staging, &readable, false);
+        let mut command = Command::new(&self.backend);
+        command
+            .args(confinement.words.iter().skip(1))
+            .arg(&self.program)
+            .env_clear()
+            // OpenSSL reads its built-in configuration file otherwise, which
+            // can load a provider or move a default.
+            .env("OPENSSL_CONF", "/dev/null");
+        command
+    }
+}
+
+/// The paths `program` is given to read, of those that exist.
+fn readable_for(program: &Path, exists: &dyn Fn(&Path) -> bool) -> Vec<PathBuf> {
+    if program.starts_with(STORE) {
+        return vec![PathBuf::from(STORE)];
+    }
+    let mut readable: Vec<PathBuf> = SYSTEM_LIBRARIES
+        .iter()
+        .map(PathBuf::from)
+        .filter(|path| exists(path))
+        .collect();
+    if !readable.iter().any(|path| program.starts_with(path)) {
+        readable.push(program.to_path_buf());
+    }
+    readable
+}
+
+/// The file a program name runs: the name itself where it is a path, and the
+/// first executable of that name on `PATH` otherwise.
+pub(crate) fn locate(program: &Path) -> Option<PathBuf> {
+    use std::os::unix::fs::PermissionsExt as _;
+    let runs = |path: &Path| {
+        path.metadata()
+            .is_ok_and(|found| found.is_file() && found.permissions().mode() & 0o111 != 0)
+    };
+    if program.components().count() > 1 {
+        let path = std::path::absolute(program).ok()?;
+        return runs(&path).then_some(path);
+    }
+    std::env::split_paths(&std::env::var_os("PATH")?)
+        .filter(|directory| directory.is_absolute())
+        .map(|directory| directory.join(program))
+        .find(|path| runs(path))
 }
 
 /// Which backend a platform supplies, given whether the one it should have
@@ -509,6 +660,23 @@ mod tests {
     use std::ffi::OsStr;
 
     use super::*;
+
+    #[test]
+    fn a_program_in_the_store_reads_the_store_alone() {
+        let store = Path::new("/nix/store/x-openssl/bin/openssl");
+        assert_eq!(readable_for(store, &|_| true), [Path::new(STORE)]);
+        let system = Path::new("/usr/bin/openssl");
+        assert_eq!(
+            readable_for(system, &|path| path.starts_with("/usr")
+                || path.starts_with("/lib")),
+            [Path::new("/usr"), Path::new("/lib")]
+        );
+        let own = Path::new("/opt/ssl/openssl");
+        assert_eq!(
+            readable_for(own, &|path| path.starts_with("/usr")),
+            [Path::new("/usr"), own]
+        );
+    }
 
     /// The arguments as text, which is how a reader of a failure sees them.
     fn text(arguments: &[OsString]) -> Vec<String> {

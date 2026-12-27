@@ -67,6 +67,9 @@
         "safix-installer-store"
         "safix-installer-type"
         "safix-installer-vm"
+        # Declared linux-only in typed-generator-tools.nix, for the same reason
+        # as `safix-typed-generator-tools`.
+        "safix-key-conversions"
         # Declared linux-only in lastpass.nix: the client's build on darwin was
         # not observed.
         "safix-lastpass"
