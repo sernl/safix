@@ -116,9 +116,9 @@ impl Plan<'_> {
             let settled = groups.iter().any(|((rule, _), members)| {
                 *rule == EXACTLY_ONE
                     && members.contains(&name.as_str())
-                    && members
-                        .iter()
-                        .any(|member| member != name && states.get(member) >= Some(&Present::Undecided))
+                    && members.iter().any(|member| {
+                        member != name && states.get(member) >= Some(&Present::Undecided)
+                    })
             });
             if settled {
                 continue;

@@ -5,12 +5,12 @@
 ### Requirement: check's exit status follows its failing findings
 
 `safix check` SHALL exit non-zero when at least one failing finding is reported and zero otherwise.
-Every finding SHALL fail except the SSH tag-match note, a missing optional value, an entry resting on a fallback, and a tool found on `PATH` under a declaration file.
+Every finding SHALL fail except one a requirement calls a note, and its `fails` flag SHALL say which it is.
 The closing line SHALL count failing findings only.
 
 #### Scenario: Notes alone exit zero
 
-- **WHEN** the only findings are tag-match notes
+- **WHEN** the only findings are notes
 - **THEN** `check` prints them, closes by stating that no drift was found and that the notes above qualify it, and exits zero
 
 #### Scenario: A failing finding beside a note exits non-zero
@@ -60,7 +60,7 @@ A `--reason` with no following value SHALL be refused as an option needing a val
 
 ### Requirement: check lists the entries that rest on a fallback
 
-`check` SHALL report an entry that holds no value and declares `fallback` as the non-failing finding `safix::check::rests_on_fallback`, in place of a missing value.
+`check` SHALL report an entry that holds no value and declares `fallback` as a note, `safix::check::rests_on_fallback`, in place of a missing value.
 The finding SHALL name its stores in order and the `safix sync` command that stores it from each, and SHALL say that no profile installs it.
 `check` SHALL ask no store, and SHALL NOT report a presence group that has no member present and one resting on a fallback.
 

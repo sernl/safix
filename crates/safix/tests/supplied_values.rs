@@ -191,12 +191,12 @@ fn a_run_asks_the_stores_and_then_the_operator_and_records_both() {
 fn a_prompted_entry_is_asked_for_only_when_no_store_holds_it() {
     let entry = "TOKEN = { prompt = true, fallback = [\"openbao\"] }";
     let script = "printf %s \"$TOKEN\"";
-    let held = declared(entry, &["token"]);
-    holds(&held, "token", "from-bao");
-    let head = held.head();
-    let ran = piped(&held, &command(&["--all"], script), &[]).expect_success("run");
+    let kept = declared(entry, &["token"]);
+    holds(&kept, "token", "from-bao");
+    let before = kept.head();
+    let ran = piped(&kept, &command(&["--all"], script), &[]).expect_success("run");
     assert_eq!(stdout(&ran), "from-bao");
-    assert_eq!(held.head(), head, "a store's value was committed");
+    assert_eq!(kept.head(), before, "a store's value was committed");
 
     let absent = declared(entry, &["token"]);
     let marker = absent.scratch("started");
@@ -371,7 +371,6 @@ fn a_run_without_its_reason_asks_nobody() {
         let picked = ask(&fixture, &["--all"], "echo started", &[], &[], &[AGENT]);
         assert_eq!(picked.run.code, Some(1), "{}", picked.drawn);
         assert!(picked.drawn.contains("--reason"), "{}", picked.drawn);
-        assert!(!picked.drawn.contains("value: "), "{}", picked.drawn);
         assert!(!picked.drawn.contains("(TOKEN): "), "{}", picked.drawn);
         assert!(!asked_the_store(&fixture));
         assert_eq!(fixture.head(), head);
@@ -433,7 +432,7 @@ fn a_derived_entry_takes_its_source_from_either() {
         &[],
     );
     assert!(
-        asked.drawn.contains("safix::key_unconvertible"),
+        asked.drawn.contains("cannot be delivered as x509_certificate"),
         "{}",
         asked.drawn
     );

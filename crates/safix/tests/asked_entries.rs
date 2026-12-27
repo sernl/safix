@@ -328,7 +328,7 @@ fn the_source_of_a_converted_entry_is_asked_for() {
     );
     assert_eq!(picked.run.code, Some(1), "{}", picked.drawn);
     assert!(
-        picked.drawn.contains("safix::key_unconvertible"),
+        picked.drawn.contains("cannot be delivered as x509_certificate"),
         "{}",
         picked.drawn
     );

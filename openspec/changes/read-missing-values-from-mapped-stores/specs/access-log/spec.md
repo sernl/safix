@@ -13,6 +13,11 @@ The record SHALL carry `fallback`, an object of each such entry to the word of t
 - **WHEN** `safix run` reads `api_token` from 1Password with the log enabled
 - **THEN** the run's one record is in the log before the command is started, its `fallback` is `{"api_token": "1password"}`, and `safix log` shows the store beside the entry
 
+#### Scenario: One record for both sources
+
+- **WHEN** a run took `held` from openbao and was answered for `code`, declared `stored = false`
+- **THEN** its one record carries `"fallback": {"held": "openbao"}` and `"asked": ["code"]`
+
 #### Scenario: A store that refused leaves no record
 
 - **WHEN** the store ends the run with its refusal

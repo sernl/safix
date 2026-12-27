@@ -114,10 +114,30 @@ safix SHALL NOT write the value into the repository, cache it, commit it, or wri
 - **WHEN** `safix run --all --no-fallback -- <command>` selects a required entry that rests on a fallback
 - **THEN** it is refused with `safix::value_missing` and no store client is started
 
+### Requirement: The stores are asked before the operator
+
+Where an entry that rests on a fallback is also declared `prompt = true`, or is selected under `--set-missing` or `--ask-missing`, `run` SHALL ask its stores first and the operator only when each has said that it holds no such item.
+A store that cannot answer SHALL end the run and SHALL NOT lead to a question.
+`env` and `get` SHALL NOT put the question.
+
+#### Scenario: A store holds a prompted entry
+
+- **WHEN** `token` is declared `prompt = true` and `fallback = ["openbao"]`, and openbao holds it
+- **THEN** the run delivers openbao's value with no terminal, and commits nothing
+
+#### Scenario: No store holds it
+
+- **WHEN** openbao answers that the item does not exist
+- **THEN** the run asks for `token`, and stores the answer unless `--ask-missing` is given
+
+#### Scenario: The store is sealed
+
+- **WHEN** openbao cannot answer
+- **THEN** the run ends with its refusal and nothing is asked for
+
 ### Requirement: What cannot change is refused before a store is asked
 
-`run` and `env` SHALL refuse a selected required entry that holds no value and names no store before any store is opened, and SHALL judge presence groups once the stores have answered.
-Under `--set-missing` the stores SHALL be asked first, and only an entry none of them holds SHALL be prompted for.
+`run` and `env` SHALL refuse a selected required entry that holds no value, names no store and is not to be asked for before any store is opened, and SHALL judge presence groups once the stores have answered.
 
 #### Scenario: Another entry is missing
 

@@ -87,15 +87,20 @@ A delivery does the same with `safix::fallback_empty`, and treats an empty value
 
 ### Order of a run
 
-1. A required entry no store could supply is refused, before a store is opened.
-2. The reason is settled.
-3. Each pending entry is asked for, opening each store once and only when an entry reaches it.
-4. The selection is judged again, with presence groups counted over what the stores answered.
-5. The access is recorded, naming the store of each value.
-6. Stored values are decrypted and the delivery is made.
+1. A required entry nothing could supply is refused, before a store is opened.
+2. A run whose question to the operator is certain is refused where there is no terminal to ask at.
+3. The reason is settled.
+4. Each pending entry is asked for, opening each store once and only when an entry reaches it.
+5. The selection is judged again, with presence groups counted over what the stores answered.
+6. `run` asks the operator for what no store holds, where the entry or a flag has it ask: first what is stored and committed, then what is not.
+7. The access is recorded, naming the store of each value and each entry asked for and not stored.
+8. Stored values are decrypted and the delivery is made.
 
 The record follows the store's answer, because it names the store, and precedes every delivery and decryption; where it cannot be written nothing is delivered.
-Under `--set-missing` step 3 comes first, so that a prompt is made only for what no store holds.
+A store that cannot answer ends the run and never becomes a question, whichever way of asking is in force.
+`env` and `get` have no sixth step: they put no question.
+A question that arises only because no store held the value is refused for want of a terminal after step 5, since before it nobody could know.
+An unstored entry takes no `fallback`, having no stored value a mapping could address; one with `prompt = true` does, and one with a `prompt` table does not, because that is a generator and no store is pulled onto a generated entry.
 A `default` is used only once every store has said the item is not there.
 
 ### What does not fall back

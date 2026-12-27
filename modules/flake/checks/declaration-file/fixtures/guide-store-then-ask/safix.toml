@@ -1,0 +1,16 @@
+[project]
+name = "shop"
+revision = "1.0"
+
+[users.alice]
+recipient = "age1fixturedeclaaa0000000000000000000000000000000000000000000000"
+
+# --8<-- [start:entry]
+[profiles.default]
+DEPLOY_TOKEN = { prompt = true, fallback = ["openbao"] }
+
+[openbao.mappings.deploy]
+mode = "openbao-to-safix"
+safix = { user = "alice", name = "deploy_token" }
+openbao = { name = "shop/deploy", key = "token" }
+# --8<-- [end:entry]

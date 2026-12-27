@@ -130,7 +130,8 @@ For an entry granted with `shared_with` the holder's mapping answers for everyon
 
 A profile that inherits an entry inherits its `fallback`, and its own placement needs its own mapping; `fallback = []` drops the inherited one.
 `default` is delivered only once every store named has said that it holds no such item.
-A generated entry, an `intermediary` and a derived declaration take no `fallback`.
+A generated entry, an `intermediary`, a declaration with `stored = false` and a derived declaration take no `fallback`.
+`prompt = true` may stand beside it, and a run then asks for the value only when no store holds it; a `prompt` table may not, because `safix generate` fills that entry.
 
 A store may be named only when its answer that an item is not there cannot also mean that the item is there and withheld from you, and when nothing in the repository alone decides who is sent your session.
 

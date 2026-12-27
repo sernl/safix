@@ -145,6 +145,7 @@ An entry declared `stored = false` is asked for in this way whenever it is selec
 Entries are asked for in the order the scope lists them or `--only` names them, or by name under `--all`, those to be stored first, and each once.
 An empty answer to one of these is refused with `safix::answer_empty` for a required entry and leaves out an optional one, and a member of an `exactly_one` group is asked for only while no other member is present.
 These questions go to the controlling terminal and not to standard input; without a terminal the run is refused with `safix::prompt_needs_terminal` before anything is decrypted.
+The reason is settled before any question, so a run refused for want of one has asked nothing and stored nothing.
 
 An entry that declares [`fallback`](../declaration-file.md#fallback) and holds no value is read from the mapped stores it names, in order, once everything no store could supply has been found present and the reason has been settled.
 The next store is asked only when one says the item does not exist; any other answer ends the run with that store's refusal, and the command is not started.
@@ -152,7 +153,8 @@ Standard error names the entry, each store asked and the address, and never the 
 Each store is opened once, and only when an entry reaches it.
 Before the first is opened, every server the declarations name for the stores the selection may reach has to be one your environment names too, as [who is sent your session](../declaration-file.md#who-is-sent-your-session) says.
 The value is delivered and not stored.
-Presence groups are judged by what the stores answered, and with `--set-missing` the stores are asked first and only what none of them holds is prompted for.
+Presence groups are judged by what the stores answered, and the operator is asked, for an entry declared `prompt = true` and under `--set-missing` or `--ask-missing`, only for what none of them holds.
+Where that question arises and there is no terminal, `safix::prompt_needs_terminal` comes after the stores have answered; where a question is certain, before any store is opened.
 
 `SIGTERM` sent to safix is forwarded to the command, and an interrupt typed at the terminal reaches the command directly.
 

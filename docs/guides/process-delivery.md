@@ -134,6 +134,7 @@ When no store holds it, the run is refused as it is for any missing value, and t
 
 The value is delivered and never stored: `safix sync openbao stripe` is what stores it, and `safix check` lists the entries still resting on a fallback.
 The access log records which store answered.
+An entry that also declares `prompt = true` is asked for only when no store holds it, as [both together](#a-store-first-then-you) shows.
 `--no-fallback` reads no store for one run of `safix run`, `safix env` or `safix get`.
 
 Where a mapping's target declares a server, as `[openbao] address = "https://bao.example.com"` does, the run asks it only when your own environment names the same one:
@@ -180,6 +181,28 @@ Its value is asked for at each run that delivers it or an entry composed from it
 Nothing about the value is written anywhere; the access log names the entry as one that was asked for.
 Answered with nothing, a required entry is refused with `safix::answer_empty` and an optional one is left out.
 `safix check` notes every such entry, `safix list` lists it apart from the stored ones, and `get`, `set`, `env` and the sync targets refuse it or pass over it, because there is no value to read.
+
+### A store first, then you
+
+`fallback` and `prompt = true` go together: the stores are asked first, and you only for what none of them holds.
+
+```toml title="modules/flake/checks/declaration-file/fixtures/guide-store-then-ask/safix.toml#entry"
+[profiles.default]
+DEPLOY_TOKEN = { prompt = true, fallback = ["openbao"] }
+
+[openbao.mappings.deploy]
+mode = "openbao-to-safix"
+safix = { user = "alice", name = "deploy_token" }
+openbao = { name = "shop/deploy", key = "token" }
+```
+
+A run that takes values from both settles its [reason](../concepts/access-log.md) first, asks the stores, asks you for what is stored and commits it, asks for what is not stored, writes one access record naming both, and starts the command.
+A store that cannot answer ends the run instead of turning into a question.
+A run with no terminal still works where the stores hold everything it would have asked for.
+`--no-fallback` asks no store, so you are asked at once.
+An entry declared `stored = false` takes no `fallback`, and neither does one with a `prompt` table, which `safix generate` fills.
+
+### Ask once for a missing value
 
 To do the same once, for an entry that is meant to be stored but holds nothing yet, pass `--ask-missing`; `--set-missing` is the flag that asks and stores:
 

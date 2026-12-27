@@ -25,10 +25,18 @@ The command keeps the operator's standard input, so a pipe into the command must
 
 ### The order of a run
 
-Values to be stored are asked for first, because storing one may be refused and an unstored value typed before it would be lost.
-The reason is settled next, so a run refused for want of one never asks for a value it would throw away.
-Unstored values follow, then the access record, then the first decryption.
-A run with something to ask for and no terminal is refused before any of it.
+1. The selection is refused for what nothing could supply.
+2. It is refused for want of a terminal, where a question is certain.
+3. The reason is settled, so a run refused for want of one has asked nobody and stored nothing.
+4. The mapped stores of entries declaring `fallback` are asked, and the selection is judged again; a question that only their answer made necessary is refused here for want of a terminal.
+5. Values to be stored are asked for and committed, because storing one may be refused and an unstored value typed before it would be lost.
+6. Unstored values are asked for.
+7. The access is recorded, naming both what a store answered and what the operator was asked for.
+8. Stored values are decrypted and the command is started.
+
+A store comes before a person because a value the team already keeps should not be typed again.
+A store that cannot answer ends the run: a question in its place would have the operator type over a sign-in that lapsed.
+`read-missing-values-from-mapped-stores` states the same order for the stores.
 
 ### An empty answer
 

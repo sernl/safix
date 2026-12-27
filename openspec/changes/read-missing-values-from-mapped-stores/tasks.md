@@ -22,6 +22,9 @@
 - [x] 2.5 Refuse, before any client is started, a server only the repository names, a client configured from the repository, and a setting that carries a host or an option.
   Verify `store_fallback`'s `a_declared_server_is_asked_only_where_the_operator_names_it`, `a_later_server_is_refused_before_an_earlier_store_is_asked`, `a_client_configured_from_the_repository_is_not_started`, `a_setting_cannot_carry_a_host_or_an_option` and `a_sync_reaches_the_declared_server_as_before`, and `cargo test -p safix-core --lib -- deliver::destination`.
 
+- [ ] 2.6 Ask the operator only for what no store holds, under `prompt = true`, `--set-missing` and `--ask-missing`, and name both sources in one access record.
+  Verify `cargo test -p safix --test supplied_values`.
+
 ## 3. Reports
 
 - [x] 3.1 List entries resting on a fallback in `check`, `check --json` and `check --explain`, and leave their presence groups to the delivery.

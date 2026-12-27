@@ -74,6 +74,7 @@
         guide-stores = "guide-stores";
         guide-recovery-keys = "guide-recovery-keys";
         guide-asked = "guide-asked";
+        guide-store-then-ask = "guide-store-then-ask";
         guide-key-formats = "guide-key-formats";
         stores = "stores";
         delivery = "delivery";

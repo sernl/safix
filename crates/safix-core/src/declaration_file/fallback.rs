@@ -238,11 +238,11 @@ pub(crate) fn annotate(
             // a generated entry, so there is no mapping it could name.
             let minted = one.asking.as_ref().is_some_and(|asking| asking.table)
                 || entries.values().any(|other| {
-                other
-                    .generating
-                    .as_ref()
-                    .is_some_and(|generating| generating.written.files.contains_key(entry))
-            });
+                    other
+                        .generating
+                        .as_ref()
+                        .is_some_and(|generating| generating.written.files.contains_key(entry))
+                });
             words(one, storing, minted).map_err(|rule| judge.invalid(profile, one, rule))?;
             let name = names::placement_name(entry, profile);
             // A grantee's placement is the owner's value, so the owner's

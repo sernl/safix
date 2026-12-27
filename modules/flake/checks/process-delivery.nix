@@ -17,8 +17,7 @@
       fallback =
         name: test: integration.runOne config.checks.safix-integration name "store_fallback" test;
       supplied =
-        name: test:
-        integration.runOne config.checks.safix-integration name "supplied_values" test;
+        name: test: integration.runOne config.checks.safix-integration name "supplied_values" test;
       asked = name: test: integration.runOne config.checks.safix-integration name "asked_entries" test;
     in
     {

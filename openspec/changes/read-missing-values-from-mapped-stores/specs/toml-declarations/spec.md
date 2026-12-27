@@ -20,7 +20,7 @@ The refused set SHALL include secretspec's provider vocabulary and the surfaces 
 
 #### Scenario: A field not built yet is refused
 
-- **WHEN** a declaration sets `prompt`, a conversion `from` with `credentials` or `format`, an enabled `generate`, or the project sets `require_reason`
+- **WHEN** a declaration sets `credentials`, `type = "pkcs12"`, `from` with neither `extract` nor a conversion `type`, or `format = "pem"` or `"der"` without a conversion `type`
 - **THEN** the file is refused naming the field, rather than accepting it and doing nothing
 
 #### Scenario: An unknown field is refused
@@ -43,12 +43,17 @@ An entry declaring none, or an empty list, SHALL project the placement it projec
 
 ### Requirement: A fallback that could not be read as declared is refused
 
-Both resolvers SHALL refuse with `safix::declaration_invalid` a word that is no store target, a store that cannot tell a missing item from a withheld one, `sops-file`, whose header names the key services sops contacts, a store named twice, a store with no mapping of the entry that reads it or with several, and a `fallback` on a generated entry, an intermediary or a derived one.
+Both resolvers SHALL refuse with `safix::declaration_invalid` a word that is no store target, a store that cannot tell a missing item from a withheld one, `sops-file`, whose header names the key services sops contacts, a store named twice, a store with no mapping of the entry that reads it or with several, and a `fallback` on an entry that is generated, an intermediary, derived or not stored.
 
 #### Scenario: A mapping that never reads the store
 
 - **WHEN** `fallback = ["pass"]` and the only pass mapping of the entry is `safix-to-pass` or `backup`
 - **THEN** the declarations are refused, naming the mapping and its mode
+
+#### Scenario: Beside a prompt
+
+- **WHEN** an entry declares `fallback` with `prompt = true`, with a `prompt` table, or with `stored = false`
+- **THEN** the first is accepted, and the other two are refused, the table being a generator and an unstored entry having nothing a mapping could address
 
 #### Scenario: A store that hides what it withholds
 

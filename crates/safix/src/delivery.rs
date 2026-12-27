@@ -315,8 +315,7 @@ impl Settling<'_> {
     fn refuse_without_a_terminal(&self, plan: &deliver::Plan<'_>) -> Result<(), Refusal> {
         let mut entries = plan.to_store().to_vec();
         entries.extend(plan.asks()?.into_iter().map(str::to_owned));
-        let answered_on_stdin =
-            self.missing == Some(Missing::Set) && stream::stdin_is_a_terminal();
+        let answered_on_stdin = self.missing == Some(Missing::Set) && stream::stdin_is_a_terminal();
         if entries.is_empty() || answered_on_stdin || crate::prompt::terminal_reachable() {
             return Ok(());
         }
