@@ -167,6 +167,7 @@ What an adapter answers, method by method:
 - `write`: the value, its declared fields and, when given, the memory, and nothing else; `existing` says whether `read` found something there.
 - `remember`: the memory alone, for a pull into safix, without changing the value the store holds.
 - `list` and `claims`: every address under the declared namespace, and the addresses one mapping accounts for, so the report can name what nobody declares.
+- `settle`: the writes of the run that the store turns out not to hold as asked, asked once after the target's last write, for a store whose own answer to a write is not enough and whose list is slow to show it; most targets have none.
 - `absent`, `refuses` and `failed`: the target's own refusals for an empty pulling side, for a read error that refuses the mapping rather than leaving the store unknown (an ambiguous address), and for a failed write.
 
 The rules an adapter keeps, each of which a test must be able to fail on:
@@ -183,7 +184,7 @@ keepassxc, pass, bitwarden and 1password are wired by hand through `sync.rs`, `a
 Every target added since registers instead through one shared layer, `crates/safix-core/src/target_report.rs`, and touches, besides its own adapter module:
 
 - `target_report.rs`: one `StoreTarget` variant, appended to `StoreTarget::ALL`, with its arm in `word`, `option`, `phrase` and `directed`, and one arm in `open`, which is handed the workspace a relative path resolves against, reads its settings and store halves (`StoreDeclared::settings`, `StoreMapping::side`), runs its preflight and returns its adapter boxed as a `StoreEndpoint`;
-- its adapter, which implements `Endpoint` and `StoreEndpoint` (`address_of`, `location`, `is_companion`, `close`);
+- its adapter, which implements `Endpoint` and `StoreEndpoint` (`address_of`, `location`, `is_companion`, `close`, and `staged` where a write waits to be deployed);
 - `bridge::RESERVED_MAPPING_WORDS`, `modules/flake/safix/reserved.nix` and both JSON schemas' `propertyNames`, with its word appended;
 - `modules/flake/safix/fields.nix`'s `channels`, with its row appended, and its nix module, a call to `modules/flake/safix/store-target.nix`'s `make`, registered by one line in `modules/flake/safix/store-targets.nix`.
 

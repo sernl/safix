@@ -273,7 +273,7 @@ $ printf '%s\n' 'line one' 'line two' EOF | setsid -w safix generate alice tls-k
 
 A stream that ends before an answer does is refused with `safix::no_value_for_prompt`, and an empty answer with `safix::prompt_unanswered`; nothing is written either way.
 This is how safix's own checks answer prompts.
-safix has no option that answers prompts for you, as clan's `--fake-prompts` would: an invented answer would be stored as a value nobody chose.
+safix has no option that answers prompts for you: an invented answer would be stored as a value nobody chose.
 
 ## Rotation cascades
 

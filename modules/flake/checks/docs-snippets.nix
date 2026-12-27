@@ -28,6 +28,7 @@
         "bitwarden-secrets-manager"
         "cloud-secret-stores"
         "cloudflare-secrets-store"
+        "cloudflare-worker-secrets"
         "dashlane"
         "doppler-and-infisical"
         "ejson"

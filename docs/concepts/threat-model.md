@@ -219,7 +219,8 @@ AWS Secrets Manager and Parameter Store offer no check-and-set on a change: safi
 Google Secret Manager, Azure Key Vault and Scaleway Secret Manager offer none either and are rechecked and read back the same way; none of the three has been observed, because they do not run offline.
 Doppler and Infisical offer no condition on a write either: safix reads the secret again immediately before writing and reads it back after, and a change another writer makes between that second read and the write is replaced, remaining only in the service's version history.
 On both, the companion secret of a two-way mapping is handed to every program the service injects its secrets into.
-Fly.io and Cloudflare Secrets Store never return a stored value, so safix only creates a secret there that does not exist, by a request the service refuses where the name is taken, and can never confirm afterwards what the service holds; a rotated value does not reach either until you replace it yourself.
+Fly.io, Cloudflare Secrets Store and Vercel's sensitive variables never return a stored value, so safix only creates a secret there that does not exist, by a request the service refuses where the name is taken, and can never confirm afterwards what the service holds; a rotated value does not reach any of them until you replace it yourself.
+A Cloudflare Worker's secrets are not returned either, and adding one is not a request Cloudflare refuses where the name is taken: safix adds the secret to a version that is not deployed, checks that the version was built on the one it read and holds nothing else new, and leaves the deployment to you, so a change another writer makes at the same moment is found before it is in service.
 
 ## Shell completion
 

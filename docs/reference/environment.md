@@ -210,7 +210,7 @@ Each variable below names the executable to run instead of the one `PATH` finds.
 | `SAFIX_SCW` | `scw`, the Scaleway CLI, for Secret Manager |
 | `SAFIX_DOPPLER` | `doppler`, the Doppler client |
 | `SAFIX_INFISICAL` | `infisical`, the Infisical client |
-| `SAFIX_CURL` | `curl`, 8.3.0 or later, for Fly.io app secrets and Cloudflare Secrets Store |
+| `SAFIX_CURL` | `curl`, 8.3.0 or later, for Fly.io app secrets, Cloudflare Secrets Store and Workers, and Vercel environment variables |
 | `SAFIX_YKMAN` | `ykman` |
 | `SAFIX_SSH` | `ssh` |
 | `SAFIX_SSH_KEYGEN` | `ssh-keygen` |
@@ -269,7 +269,11 @@ safix does not read it: `curl` imports it from the environment it inherits; see 
 
 #### `CLOUDFLARE_API_TOKEN`
 
-The Cloudflare token `safix sync cloudflare` and `safix audit cloudflare` need, read by `curl` and not by safix in the same way.
+The Cloudflare token `safix sync` and `safix audit` need for `cloudflare` and `cloudflare-worker`, read by `curl` and not by safix in the same way.
+
+#### `VERCEL_TOKEN`
+
+The Vercel token `safix sync vercel` and `safix audit vercel` need, read by `curl` and not by safix in the same way.
 
 #### `GITHUB_ENV`
 
