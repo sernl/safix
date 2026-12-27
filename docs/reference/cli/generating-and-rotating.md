@@ -35,7 +35,7 @@ Every declared output must exist when the script exits; otherwise nothing is wri
 Bytes are stored exactly as written.
 
 The staging directory is mode `0700` on a filesystem verified to be memory-backed, and is overwritten and removed however the run ends.
-For the length of the run it holds plaintext readable by every process running as you, and overwriting a page does not reach a copy already written to swap.
+For the length of the run it holds plaintext readable by every process running as you, and overwriting a page does not reach a copy already written to swap or to a hibernation image.
 Where no memory-backed filesystem exists the run refuses, and `--allow-disk-staging` accepts a disk-backed one, where the plaintext reaches a disk.
 
 ### Options

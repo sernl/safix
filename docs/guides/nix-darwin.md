@@ -15,13 +15,14 @@ What changes is the store, when it is filled, and what a hook can do.
 | | NixOS | nix-darwin |
 | --- | --- | --- |
 | Store | ramfs, or tmpfs with `noswap` | tmpfs, which can be swapped |
-| Swap | never | possible, to swap files macOS encrypts |
+| Swap | never paged out; [hibernation](../concepts/threat-model.md#hibernation-and-copies-of-memory) writes the store to the resume device | possible, to swap files macOS encrypts |
 | Installed at | activation and every boot, before ordinary services | activation, and every boot by a launchd daemon running beside the others |
 | `restartUnits` | systemd units | launchd labels |
 | `reloadUnits` | systemd units | refused |
 | `neededFor = "users"` | before user creation | refused |
 | `neededFor = "activation"` | during activation, before the steps that wait for it | refused |
 | `neededFor = "initrd"` | in the systemd initrd | refused |
+| `neededFor = "bootloader"` | before the boot loader is installed | refused |
 | `delivery = "copy"` | a regular file, on the store, ramfs or a `noswap` tmpfs | a regular file, on the store or a tmpfs that honours ownership |
 | `identity.sshKeyCommand` | supported | supported |
 | `identity.generateKey` | supported, with `<keyFile>.pub` | supported, with `<keyFile>.pub` |

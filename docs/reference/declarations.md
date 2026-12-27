@@ -316,11 +316,19 @@ A mirror passes over it, and a mapping that would write it to a store or to clan
 
 #### `flake.safix.catalogue.<name>.neededFor`
 
-*Type:* one of `"services"`, `"users"`, `"activation"`, `"initrd"`. *Default:* `"services"`.
+*Type:* one of `"services"`, `"users"`, `"activation"`, `"initrd"`, `"bootloader"`. *Default:* `"services"`.
 
 The phase a system scope installs this value in; a home scope refuses any but `services`.
 See [`safix.secrets.<name>.neededFor`](profile-options.md#safixsecretsnameneededfor).
 It replaces `neededForUsers`, whose `true` is `"users"`.
+
+#### `flake.safix.catalogue.<name>.acceptUnencryptedBoot`
+
+*Type:* boolean. *Default:* `false`.
+
+The acceptance that the boot loader writes this value to the boot partition, which on most machines is not encrypted.
+`neededFor = "bootloader"` is refused without it, and any other phase is refused with it.
+See [`safix.secrets.<name>.acceptUnencryptedBoot`](profile-options.md#safixsecretsnameacceptunencryptedboot).
 
 #### `flake.safix.catalogue.<name>.delivery`
 

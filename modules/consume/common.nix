@@ -440,7 +440,7 @@ let
           type = types.nullOr (types.nonEmptyListOf types.str);
           default = null;
           example = lib.literalExpression ''[ "''${pkgs.tpm2-ssh-key}/bin/print-host-key" ]'';
-          description = "A program, named by absolute path, and its arguments, run without a shell at every installation; whatever it prints on standard output is an ed25519 SSH private key, converted to its age form in memory and never written to a disk or placed in an argument vector. For a host whose key is held by a TPM or an agent rather than in a file. A failure of the command refuses the installation. The arguments are in the Nix store, so they must name no secret.";
+          description = "A program, named by absolute path, and its arguments, run without a shell at every installation; whatever it prints on standard output is an ed25519 SSH private key, converted to its age form in memory and never written to a file or placed in an argument vector. For a host whose key is held by a TPM or an agent rather than in a file. A failure of the command refuses the installation. The arguments are in the Nix store, so they must name no secret.";
         };
         generateKey = mkOption {
           type = types.bool;

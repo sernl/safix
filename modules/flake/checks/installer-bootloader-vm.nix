@@ -141,7 +141,7 @@ in
 
 
               def written(value, where="/boot"):
-                  found = machine.succeed(
+                  _, found = machine.execute(
                       f"for initrd in {where}/EFI/nixos/*initrd*; do zstd -dcqf \"$initrd\" | grep -aoF -- {value}; done | sort -u"
                   )
                   return found.strip() == value

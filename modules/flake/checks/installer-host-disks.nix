@@ -225,6 +225,10 @@ in
             (exampleRoot + "/web.nix")
             {
               nixpkgs.hostPlatform = system;
+              safix.installer = {
+                package = self'.packages.safix;
+                validate = false;
+              };
               fileSystems."/" = {
                 device = "/dev/vda";
                 fsType = "ext4";

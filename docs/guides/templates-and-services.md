@@ -157,6 +157,70 @@ The initrd has its own identity, because the host's are on filesystems it has no
 An embedded identity lies in the initrd image on the boot partition, which on most machines is not encrypted, so evaluation refuses it unless `safix.initrd.acceptUnencryptedIdentity = true;` says you accept that; declare the initrd identity as a machine of its own and grant it only the values the initrd needs.
 The boot loader must be one that supports `boot.initrd.secrets`, such as systemd-boot or GRUB.
 
+## Values the boot loader's installation reads
+
+`nixos-rebuild switch` installs the boot loader before it activates the new configuration.
+So a file the boot loader's installation reads, a source of `boot.initrd.secrets` or a GRUB password file, cannot come from the activation phase: it is missing on the first switch, which fails, and a rotated value is copied one switch late with nothing said.
+Mark such an entry with `neededFor = "bootloader"`:
+
+```nix title="examples/boot-loader/secrets.nix#declare"
+  flake.safix.users.alice = {
+    recipient = "age1exampleaaa00000000000000000000000000000000000000000000000";
+
+    private.initrd-host-key = {
+      neededFor = "bootloader";
+      acceptUnencryptedBoot = true;
+    };
+
+    sharedWith.web.initrd-host-key = { };
+  };
+```
+
+The boot loader copies the value to the boot partition, which on most machines is not encrypted, so the declaration is refused until `acceptUnencryptedBoot = true;` says you accept that; [Threat model](../concepts/threat-model.md#installed-files-on-a-host) says who can read it there.
+Use a value made for this and nothing else: an initrd SSH server's host key should not be the host's own.
+
+The host names the entry's path as it would any other, here for an SSH server in the initrd that asks for a disk's passphrase:
+
+```nix title="examples/boot-loader/web.nix#initrd"
+  boot.initrd.network.enable = true;
+  boot.initrd.network.ssh = {
+    enable = true;
+    hostKeys = [ config.safix.secrets.initrd-host-key.path ];
+    authorizedKeys = config.users.users.root.openssh.authorizedKeys.keys;
+  };
+```
+
+A GRUB password hash is the same, with `boot.loader.grub.users.<name>.hashedPasswordFile`.
+
+safix installs the entry at `/run/safix-for-bootloader/<name>`, in a memory store of its own, as the first step of installing the boot loader, and removes that store when the boot loader is installed.
+`nixos-rebuild switch`, `nixos-rebuild boot`, a rollback and `nixos-install` all do this, for every boot loader NixOS has, and none of them touches the running system's other stores by it.
+Nothing else can read the value from that path afterwards; an entry a service also reads is declared twice.
+If the value cannot be decrypted, the switch fails before the boot loader is touched, and the machine still boots what it did.
+
+The identity must be on the host before the switch.
+One that the same configuration places during activation, such as a file of `environment.etc`, is not there the first time: run `nixos-rebuild test` once before `nixos-rebuild switch`.
+A host whose first installation is `nixos-install` has been activated in the new root by then, so an identity placed there beforehand or by activation is found; host keys that sshd makes at its first boot are not there yet.
+
+The boot loader writes the initrd secrets of every generation it lists again at each switch, from the paths each names.
+So an older generation in the boot menu holds the value of the switch that ran last, not its own, wherever an entry of that name was installed by it.
+
+On safix 0.7.0 and earlier, run `nixos-rebuild test` before every `nixos-rebuild switch` that brings a new or rotated value, which puts the activation-phase value in place before the boot loader reads it.
+
+## A host that hibernates
+
+Hibernation writes every installed value to the resume device in plaintext, whatever filesystem the store is on.
+The NixOS module warns when a configuration can do that.
+On a server, turn it off:
+
+```nix title="examples/boot-loader/web.nix#hibernation"
+  security.protectKernelImage = true;
+```
+
+On a laptop, put swap on a volume opened with a passphrase, for example `swapDevices = [ { device = "/dev/mapper/swap"; } ];` over a `boot.initrd.luks.devices.swap` with no `keyFile`.
+Where swap is encrypted in a way the configuration does not show, such as a logical volume inside a LUKS one, set [`safix.installer.acceptHibernation`](../reference/profile-options.md#safixinstalleraccepthibernation).
+
+## A disk that is encrypted at the first installation
+
 A disk that must be partitioned and encrypted before the machine first boots, which clan calls the partitioning phase, is not a phase here, because the machine has no identity yet: the operator decrypts the key and hands it to the installer, for example `nixos-anywhere --disk-encryption-keys /tmp/disk.key <(safix get disk-key) ...`.
 
 ## What was observed
@@ -164,10 +228,14 @@ A disk that must be partitioned and encrypted before the machine first boots, wh
 The NixOS phases are checked on virtual machines booted by the repository's own tests.
 `safix-installer-phases-vm` boots a machine from a disk with a boot loader and finds the activation value read by a later activation step, a copy placed on `/run/keys` and removed by a switch to a configuration without it, and an initrd value read by a unit in the systemd initrd from an embedded identity.
 After the switch to the root filesystem it finds neither the initrd store nor the initrd identity.
+`safix-installer-bootloader-vm` switches a systemd-boot machine and finds an activation-phase source missing from the first switch and stale after a rotation, and a bootloader-phase value in the initrd of the switch that brought it, of a later `boot`, of the switch back, and of a new root entered with `nixos-enter` as `nixos-install` enters it.
+With the identity gone it finds the switch failed and the boot partition unchanged.
+`safix-installer-bootloader-grub-vm` finds the same first switch and rotation for a GRUB password hash.
+`safix-hibernation-vm` hibernates a machine and finds an installed value by reading its swap disk from outside.
 `safix-finix-vm` boots a Finix machine and finds a users-phase, an activation-phase and an ordinary entry installed by activation steps.
 
 No physical machine was used for either, and unlocking a real encrypted disk with an initrd value was not observed.
-GRUB and an initrd identity placed by a unit of your own are not covered by these tests.
+An initrd identity placed by a unit of your own, `nixos-install` itself, an initrd SSH server, and boot loaders other than systemd-boot and GRUB are not covered by these tests.
 
 ## Which platform has which feature
 
@@ -176,6 +244,8 @@ GRUB and an initrd identity placed by a unit of your own are not covered by thes
 | `neededFor = "users"` | yes | refused | refused | yes |
 | `neededFor = "activation"` | yes | refused | refused | yes |
 | `neededFor = "initrd"` | systemd initrd | refused | refused | refused |
+| `neededFor = "bootloader"` | yes | refused | refused | refused |
+| Warning about hibernation | yes | no | no | no |
 | `delivery = "copy"` | yes | yes | yes | yes |
 | Template `file` and `name` | yes | yes | yes | yes |
 | `identity.sshKeyCommand` | yes | yes | yes | yes |
@@ -191,6 +261,8 @@ GRUB and an initrd identity placed by a unit of your own are not covered by thes
 - `safix::manifest_mode_unparsable` — a mode is not an octal string.
 - `safix::identity_key_file_unreadable` — the configured identity was absent or unreadable, checked before anything is decrypted.
 - `safix::install_decrypt_failed` — the identity is readable and is not a recipient of the document.
+- An entry with `neededFor = "bootloader"` and no `acceptUnencryptedBoot`, or `acceptUnencryptedBoot` on an entry of another phase, is refused, in nix and in `safix.toml` alike.
+- "the boot loader was not touched" — a bootloader-phase value could not be installed; the lines above it say why, and the previous boot entries are as they were.
 - An installation still running after [`safix.installer.timeout`](../reference/profile-options.md#safixinstallertimeout) seconds is stopped, and the store keeps its previous generation.
 
 Every code is listed in [Refusals](../reference/refusals.md).
