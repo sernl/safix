@@ -70,7 +70,7 @@ in
         ++ lib.optional (repeated != [ ]) "${at} names the fallback '${builtins.head repeated}' twice"
         ++ map (
           word:
-          "${at} names the fallback '${word}', which cannot tell a missing item from a withheld one: ${withheld.${word}}"
+          "${at} names the fallback '${word}', which no missing value is read from: ${withheld.${word}}"
         ) named
         ++ map (
           word:

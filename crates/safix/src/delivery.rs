@@ -276,9 +276,7 @@ fn settled<'w>(
 ) -> Result<Result<deliver::Plan<'w>, i32>, Refusal> {
     let undecided = !plan.pending()?.is_empty();
     let judged_first = !(settling.judged || (undecided && settling.set_missing));
-    if judged_first
-        && let Err(status) = judged(workspace, &mut plan, settling)?
-    {
+    if judged_first && let Err(status) = judged(workspace, &mut plan, settling)? {
         return Ok(Err(status));
     }
     let names: Vec<String> = plan.selected().into_iter().map(str::to_owned).collect();

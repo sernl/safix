@@ -203,10 +203,11 @@ fn the_next_store_answers_when_the_first_holds_no_such_item() {
     ran.says("api_token holds no value in safix; read from 1password at Team/api");
     assert!(!ran.stderr.contains("from-op"), "{}", ran.stderr);
     unchanged(&fixture, &before);
-    assert!(fixture.bao_recorded("writes").is_empty());
+    assert_eq!(fixture.bao_recorded("writes"), Vec::<String>::new());
 
     let env = run(&fixture, &["env", "--all", "--format", "json"], &[]).expect_success("env");
-    assert_eq!(env.json()["API_TOKEN"], "from-op");
+    let printed: Value = serde_json::from_str(&stdout(&env)).unwrap();
+    assert_eq!(printed["API_TOKEN"], "from-op");
     let got = run(&fixture, &["get", "api_token"], &[]).expect_success("get");
     assert_eq!(stdout(&got), "from-op");
 
@@ -256,7 +257,7 @@ fn two_entries_of_one_store_open_it_once() {
     assert_eq!(sessions, 1, "{argv:?}");
     // B's mapping is two-way, and its memory of the last agreement is neither
     // read nor written.
-    assert!(fixture.bao_recorded("writes").is_empty());
+    assert_eq!(fixture.bao_recorded("writes"), Vec::<String>::new());
     assert!(
         !argv.iter().any(|vector| vector.contains("sync-state")),
         "{argv:?}"
@@ -329,7 +330,7 @@ fn an_ambiguous_item_ends_the_run() {
     );
     assert_eq!(ended.refusal_code(), "onepassword_command_failed");
     ended.says("More than one item matches");
-    assert!(fixture.bao_recorded("argv").is_empty());
+    assert_eq!(fixture.bao_recorded("argv"), Vec::<String>::new());
 }
 
 /// An item that is there without a value is not an absent one: `sync` refuses
@@ -342,7 +343,7 @@ fn an_empty_item_ends_the_run() {
     let ended = refused(&fixture, &["get", "api_token"], &[]);
     assert_eq!(ended.refusal_code(), "fallback_empty");
     ended.says("is there without a value");
-    assert!(fixture.onepassword_recorded("argv").is_empty());
+    assert_eq!(fixture.onepassword_recorded("argv"), Vec::<String>::new());
 }
 
 /// The service gives a secret without a current version the code it gives a
@@ -451,11 +452,10 @@ fn a_scope_and_a_presence_group_count_what_a_store_answers() {
          API_TOKEN = {{ required = {{ exactly_one = \"auth\" }}, fallback = [\"openbao\"] }}\n\
          PASSWORD = {{ required = {{ exactly_one = \"auth\" }} }}\n\
          OUTSIDE = {{ fallback = [\"1password\"] }}\n\n\
-         [scopes.web]\nsecrets = [\"API_TOKEN\", \"PASSWORD\"]\n{}\n\
+         [scopes.web]\nsecrets = [\"API_TOKEN\", \"PASSWORD\"]\n{TOKEN_MAPPINGS}\n\
          [onepassword.mappings.outside]\nmode = \"1password-to-safix\"\n\
          safix = {{ user = \"alice\", name = \"outside\" }}\n\
-         onepassword = {{ vault = \"Team\", item = \"outside\" }}\n",
-        TOKEN_MAPPINGS
+         onepassword = {{ vault = \"Team\", item = \"outside\" }}\n"
     ));
     let web = printed(&["--scope", "web"], "printf %s \"$API_TOKEN\"");
     let none = refused(&fixture, &web, &[]);
@@ -470,7 +470,7 @@ fn a_scope_and_a_presence_group_count_what_a_store_answers() {
         .expect_success("set");
     let both = refused(&fixture, &web, &[]);
     assert_eq!(both.refusal_code(), "presence_violated");
-    assert!(fixture.onepassword_recorded("argv").is_empty());
+    assert_eq!(fixture.onepassword_recorded("argv"), Vec::<String>::new());
 }
 
 /// Encoding, extraction, composition, a file and masking take a store's value
@@ -560,9 +560,9 @@ fn set_missing_prompts_only_for_what_no_store_holds() {
     assert!(output.contains("other ->"), "{output}");
     assert!(!output.contains("api_token ->"), "{output}");
     assert_eq!(fixture.value(ALICE_FILE, "other"), "typed");
-    let stored = fixture.repo.join(ALICE_FILE);
+    let ciphertext = fixture.repo.join(ALICE_FILE);
     assert!(
-        !std::fs::read_to_string(stored)
+        !std::fs::read_to_string(ciphertext)
             .unwrap()
             .contains("api_token"),
         "the store's value was written into safix"

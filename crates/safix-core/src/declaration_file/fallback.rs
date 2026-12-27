@@ -123,15 +123,9 @@ fn stored(placements: &Value, user: &str, name: &str) -> Option<(String, String)
 }
 
 /// What `fallback` says of one entry whatever its holder.
-fn words(
-    one: &Effective,
-    storing: &Storing,
-    minted: bool,
-) -> std::result::Result<(), String> {
+fn words(one: &Effective, storing: &Storing, minted: bool) -> std::result::Result<(), String> {
     if minted || one.generating.is_some() {
-        return Err(
-            "sets `fallback` on a generated entry, which safix generate fills".to_owned(),
-        );
+        return Err("sets `fallback` on a generated entry, which safix generate fills".to_owned());
     }
     if storing.intermediary {
         return Err("sets `fallback` on an intermediary, which is never delivered".to_owned());
@@ -142,7 +136,7 @@ fn words(
         }
         if let Some(reason) = withheld(word) {
             return Err(format!(
-                "`fallback` names '{word}', which cannot tell a missing item from a withheld one: {reason}"
+                "`fallback` names '{word}', which no missing value is read from: {reason}"
             ));
         }
         if !admitted().any(|known| known == word) {
@@ -240,8 +234,7 @@ pub(crate) fn annotate(
                     .as_ref()
                     .is_some_and(|generating| generating.written.files.contains_key(entry))
             });
-            words(one, storing, minted)
-                .map_err(|rule| judge.invalid(profile, one, rule))?;
+            words(one, storing, minted).map_err(|rule| judge.invalid(profile, one, rule))?;
             let name = names::placement_name(entry, profile);
             // A grantee's placement is the owner's value, so the owner's
             // mapping answers for both.
