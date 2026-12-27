@@ -212,22 +212,6 @@ pub(crate) trait Backend {
     /// store moved since.
     fn write(&mut self, address: &str, value: &Secret) -> Result<()>;
 
-    /// Write a value and the memory of the agreement it makes, the memory never
-    /// before the value.
-    fn agree(&mut self, address: &str, value: &Secret, memory: &Secret) -> Result<()> {
-        self.write(address, value)?;
-        self.remember(address, memory)
-    }
-
-    /// Write the memory of an agreement beside the address it is about.
-    fn remember(&mut self, address: &str, memory: &Secret) -> Result<()> {
-        let companion = self.companion(address);
-        // Read first, so the backend knows whether the companion is created or
-        // replaced and on top of which version.
-        self.read(&companion)?;
-        self.write(&companion, memory)
-    }
-
     /// The companion address a two-way agreement is remembered at.
     fn companion(&self, address: &str) -> String;
 
@@ -360,9 +344,10 @@ impl Endpoint for Store {
         let Some(value) = record.value.as_ref() else {
             return Err(Error::NoValueRead);
         };
+        self.backend.write(address, value)?;
         match memory {
-            Some(memory) => self.backend.agree(address, value, memory),
-            None => self.backend.write(address, value),
+            Some(memory) => self.remember(address, memory, ResolvedFields::default()),
+            None => Ok(()),
         }
     }
 
@@ -372,7 +357,11 @@ impl Endpoint for Store {
         memory: &Secret,
         _declared: ResolvedFields,
     ) -> Result<()> {
-        self.backend.remember(address, memory)
+        let companion = self.backend.companion(address);
+        // Read first, so the backend knows whether the companion is created or
+        // replaced and on top of which version.
+        self.backend.read(&companion)?;
+        self.backend.write(&companion, memory)
     }
 
     fn list(&self) -> Result<Vec<String>> {

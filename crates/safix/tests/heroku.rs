@@ -94,8 +94,8 @@ fn releases(fixture: &Fixture) -> usize {
         .len()
 }
 
-/// A push sets the one var byte for byte in one release, on a condition the run
-/// saw Heroku enforce first, and a second run changes nothing.
+/// A push sets the one var byte for byte in one release and sends no change but
+/// that one, and a second run changes nothing.
 #[test]
 fn a_push_sets_one_var_in_one_release() {
     let value = "s3\"cr\\et $HOME {{HEROKU_API_KEY}} pässwörd\n";
@@ -122,17 +122,9 @@ fn a_push_sets_one_var_in_one_release() {
     assert_eq!(releases(&fixture), 2);
     assert_eq!(
         fixture.curl_recorded("requests"),
-        [
-            VARS,
-            CHANGE,
-            NEWEST,
-            "GET /apps/web/releases/1/config-vars",
-            CHANGE,
-            NEWEST,
-            VARS
-        ]
+        [VARS, NEWEST, VARS, CHANGE, NEWEST, VARS]
     );
-    assert_eq!(fixture.curl_recorded("changes"), ["", "DB"]);
+    assert_eq!(fixture.curl_recorded("changes"), ["DB"]);
 
     run(&fixture, &["sync", "heroku"], &[])
         .expect_success("a second run")
@@ -185,112 +177,84 @@ fn a_two_way_mapping_sets_the_value_and_its_record_together() {
     assert_eq!(vars(&fixture)["DB"], json!("theirs"));
 }
 
-/// A var changed, removed or created by another writer after this run read it
-/// is refused on its stale ETag, and what they did stays.
+/// A var changed, removed or created by another writer after this run compared it
+/// keeps what they did: a second look right before the change finds it, and a
+/// change on a stale `ETag` is refused by Heroku.
 #[test]
 fn a_change_made_after_the_read_is_not_overwritten() {
-    for (before, theirs, after) in [
-        (
-            json!({ "DB": "old" }),
-            "DB=theirs",
-            json!({ "DB": "theirs" }),
-        ),
-        (json!({ "DB": "old" }), "DB=", json!({})),
-        (json!({}), "DB=theirs", json!({ "DB": "theirs" })),
-        (
-            json!({ "DB": "old" }),
-            "OTHER=x",
-            json!({ "DB": "old", "OTHER": "x" }),
-        ),
-    ] {
-        let fixture = declared("safix-to-heroku", "ours-s3cret", &before);
-        run(
-            &fixture,
-            &["sync", "heroku"],
-            &[(MEANWHILE, &format!("read:{theirs}"))],
-        )
-        .expect_refusal(theirs)
-        .says("nothing was written to heroku at 'web/DB'")
-        .says("safix sync heroku")
-        .silent_about("OTHER");
-        assert_eq!(vars(&fixture), after);
-        assert_eq!(releases(&fixture), 2);
+    for moment in ["read", "change"] {
+        for (before, theirs, after) in [
+            (
+                json!({ "DB": "old" }),
+                "DB=theirs",
+                json!({ "DB": "theirs" }),
+            ),
+            (json!({ "DB": "old" }), "DB=", json!({})),
+            (json!({}), "DB=theirs", json!({ "DB": "theirs" })),
+        ] {
+            let fixture = declared("safix-to-heroku", "ours-s3cret", &before);
+            run(
+                &fixture,
+                &["sync", "heroku"],
+                &[(MEANWHILE, &format!("{moment}:{theirs}"))],
+            )
+            .expect_refusal(theirs)
+            .says("nothing was written to heroku at 'web/DB'")
+            .says("safix sync heroku");
+            assert_eq!(vars(&fixture), after);
+            assert_eq!(releases(&fixture), 2);
+            assert_eq!(
+                fixture.curl_recorded("changes").len(),
+                usize::from(moment == "change")
+            );
 
-        run(&fixture, &["sync", "heroku"], &[]).expect_success("a run over what is there now");
-        assert_eq!(vars(&fixture)["DB"], json!("ours-s3cret"));
+            run(&fixture, &["sync", "heroku"], &[]).expect_success("a run over what is there now");
+            assert_eq!(vars(&fixture)["DB"], json!("ours-s3cret"));
+        }
     }
 }
 
-/// Where Heroku does not enforce the condition, nothing is set, and no other
-/// mapping of the app asks again.
+/// Where Heroku takes a change on a stale `ETag`, the value it replaced is found
+/// in the app's releases and named with the release that kept it, and the run
+/// makes no other change to the app.
 #[test]
-fn an_unenforced_condition_ends_every_change_to_the_app() {
-    let mut fixture = declared("safix-to-heroku", "ours-s3cret", &json!({ "DB": "old" }));
-    beside(&mut fixture, "safix-to-heroku", "more-s3cret");
-    run(&fixture, &["sync", "heroku"], &[(IGNORES, "all")])
-        .expect_refusal("a condition Heroku ignores")
-        .says("2 refused")
-        .says("an ETag it never gave")
-        .says("Heroku's dashboard");
-    assert_eq!(vars(&fixture), json!({ "DB": "old" }));
-    assert_eq!(fixture.curl_recorded("changes"), [""]);
-    run(&fixture, &["audit", "heroku"], &[(IGNORES, "all")])
-        .expect_refusal("an audit, which needs no condition")
-        .says("2 diverged");
-}
-
-/// Where Heroku refuses an ETag it never gave and takes a stale one, the newest
-/// release still shows that the var moved, and nothing is set.
-#[test]
-fn a_stale_etag_heroku_takes_is_caught_by_the_newest_release() {
-    let fixture = declared("safix-to-heroku", "ours-s3cret", &json!({ "DB": "old" }));
-    run(
-        &fixture,
-        &["sync", "heroku"],
-        &[(IGNORES, "given"), (MEANWHILE, "read:DB=theirs")],
-    )
-    .expect_refusal("a stale ETag Heroku would take")
-    .says("newest release does not hold the var as this run read it");
-    assert_eq!(vars(&fixture), json!({ "DB": "theirs" }));
-    assert_eq!(fixture.curl_recorded("changes"), [""]);
-}
-
-/// A change another writer makes in the instant between Heroku's check and its
-/// own change is lost to nobody: the run names the release that kept it, and
-/// changes nothing more of the app.
-#[test]
-fn a_value_that_was_replaced_is_reported_with_the_release_that_kept_it() {
+fn a_stale_etag_heroku_takes_is_reported_with_the_release_that_kept_the_value() {
     for (theirs, said) in [("DB=theirs", "holds a value"), ("DB=", "holds no such var")] {
         let mut fixture = declared("safix-to-heroku", "ours-s3cret", &json!({ "DB": "old" }));
         beside(&mut fixture, "safix-to-heroku", "more-s3cret");
         run(
             &fixture,
             &["sync", "heroku"],
-            &[(MEANWHILE, &format!("check:{theirs}"))],
+            &[(IGNORES, "1"), (MEANWHILE, &format!("change:{theirs}"))],
         )
         .expect_refusal(theirs)
         .says("another writer changed the var at the same time")
         .says(said)
         .says("heroku releases:info v2 --app web --shell")
-        .says("2 refused")
-        .says("safix makes no other")
+        .says("1 updated")
+        .says("1 refused")
         .silent_about("theirs");
-        assert_eq!(fixture.curl_recorded("changes"), ["", "DB"]);
+        assert_eq!(fixture.curl_recorded("changes"), ["DB LATER"]);
     }
 }
 
-/// Another writer's change to another var in the same instant replaces nothing
-/// of theirs and nothing of safix's.
+/// Another writer's change to another var is refused on its stale `ETag` too,
+/// and where Heroku takes safix's change all the same, neither replaced the
+/// other's.
 #[test]
-fn a_change_to_another_var_at_the_same_time_is_no_conflict() {
+fn a_change_to_another_var_at_the_same_time_loses_nothing() {
+    let other = [(MEANWHILE, "change:OTHER=x")];
     let fixture = declared("safix-to-heroku", "ours-s3cret", &json!({ "DB": "old" }));
-    run(
-        &fixture,
-        &["sync", "heroku"],
-        &[(MEANWHILE, "check:OTHER=x")],
-    )
-    .expect_success("a release of another var")
-    .silent_about("OTHER");
+    run(&fixture, &["sync", "heroku"], &other)
+        .expect_refusal("another var changed")
+        .says("Heroku refused safix's change")
+        .silent_about("OTHER");
+    assert_eq!(vars(&fixture), json!({ "DB": "old", "OTHER": "x" }));
+
+    let fixture = declared("safix-to-heroku", "ours-s3cret", &json!({ "DB": "old" }));
+    run(&fixture, &["sync", "heroku"], &[other[0], (IGNORES, "1")])
+        .expect_success("a release of another var")
+        .silent_about("OTHER");
     assert_eq!(vars(&fixture), json!({ "DB": "ours-s3cret", "OTHER": "x" }));
 }
 
@@ -330,9 +294,11 @@ fn a_change_that_cannot_be_shown_is_reported() {
     assert!(fixture.curl_recorded("changes").is_empty());
 }
 
-/// Two mappings of one app are two releases, each held to what this run read.
+/// The pushes of one app are one change and one restart, a var that moved or a
+/// value that cannot be sent is left out of it alone, and another app is
+/// changed by itself.
 #[test]
-fn two_vars_of_one_app_are_two_releases() {
+fn the_vars_of_one_app_are_set_in_one_change() {
     let mut fixture = declared("safix-to-heroku", "ours-s3cret", &json!({ "DB": "old" }));
     beside(&mut fixture, "backup", "more-s3cret");
     run(&fixture, &["sync", "heroku"], &[])
@@ -342,8 +308,46 @@ fn two_vars_of_one_app_are_two_releases() {
         vars(&fixture),
         json!({ "DB": "ours-s3cret", "LATER": "more-s3cret" })
     );
-    assert_eq!(releases(&fixture), 3);
-    assert_eq!(fixture.curl_recorded("changes"), ["", "DB", "LATER"]);
+    assert_eq!(releases(&fixture), 2);
+
+    let mut fixture = declared("safix-to-heroku", "ours-s3cret", &json!({ "DB": "old" }));
+    beside(&mut fixture, "backup", "more-s3cret");
+    run(
+        &fixture,
+        &["sync", "heroku"],
+        &[(MEANWHILE, "read:DB=theirs")],
+    )
+    .expect_refusal("one var of two moved")
+    .says("1 updated")
+    .says("1 refused")
+    .says("nothing was written to heroku at 'web/DB'");
+    assert_eq!(
+        vars(&fixture),
+        json!({ "DB": "theirs", "LATER": "more-s3cret" })
+    );
+
+    let mut fixture = declared("safix-to-heroku", "ours-s3cret", &json!({ "DB": "old" }));
+    beside(&mut fixture, "backup", "nul\0byte");
+    run(&fixture, &["sync", "heroku"], &[])
+        .expect_refusal("one value of two cannot be sent")
+        .says("1 updated")
+        .says("1 refused");
+    assert_eq!(vars(&fixture), json!({ "DB": "ours-s3cret" }));
+
+    let mut fixture = declared("safix-to-heroku", "ours-s3cret", &json!({ "DB": "old" }));
+    fixture.seed_store_mapping(
+        "heroku",
+        "worker",
+        "backup",
+        ("alice", "db-password"),
+        &json!({ "app": "worker", "name": "DB" }),
+        &json!({}),
+    );
+    fixture.curl_seed("worker", &json!({ "releases": [{}] }));
+    run(&fixture, &["sync", "heroku"], &[])
+        .expect_success("two apps")
+        .says("2 updated");
+    assert_eq!(fixture.curl_recorded("changes"), ["DB", "DB"]);
 }
 
 /// A token that may not read, an app that is not there and a refused token are

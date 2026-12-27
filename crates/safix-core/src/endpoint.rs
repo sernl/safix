@@ -359,6 +359,19 @@ pub struct Reading {
     pub memory: Option<Secret>,
 }
 
+/// One of several writes a store is asked to make as one, as
+/// [`Endpoint::write`] takes them.
+pub struct Write<'a> {
+    /// Where the value goes.
+    pub address: &'a str,
+    /// The value and the declared fields.
+    pub record: &'a Record,
+    /// Whether this run found an entry there.
+    pub existing: Existing,
+    /// The memory of the agreement, where the mode records one.
+    pub memory: Option<&'a Secret>,
+}
+
 /// The far side of a mapping, as the questions a convergence asks it.
 ///
 /// Every value and every field read from another entry crosses to the store on
@@ -412,6 +425,22 @@ pub trait Endpoint {
         existing: Existing,
         memory: Option<&Secret>,
     ) -> Result<()>;
+
+    /// What the pushes of a run have to share for this store to take them in one
+    /// write, for a store whose every write disturbs what uses it; none where
+    /// each push is a write of its own.
+    fn together<'a>(&self, _address: &'a str) -> Option<&'a str> {
+        None
+    }
+
+    /// Make the writes that share an answer of [`Endpoint::together`], and say of
+    /// each, in their order, what [`Endpoint::write`] would have said of it.
+    fn write_together(&mut self, writes: &[Write<'_>]) -> Vec<Result<()>> {
+        writes
+            .iter()
+            .map(|write| self.write(write.address, write.record, write.existing, write.memory))
+            .collect()
+    }
 
     /// Record the memory after a pull, against what the store already holds.
     ///

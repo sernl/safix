@@ -17,17 +17,17 @@
 //!
 //! The reference says of the API as a whole that `If-Match` is answered with
 //! 412 where the resource has changed, and shows no conditional `PATCH` of
-//! config vars. So nothing here rests on that sentence:
+//! config vars. Asking Heroku whether it enforces one would take a write, so a
+//! change carries the condition and is held afterwards to not having needed it.
+//! Heroku makes one release for each change and keeps the vars each had. The
+//! number of the newest is read before the vars are read again and the change is
+//! made; one release more afterwards means that the change replaced what this
+//! run read and nothing else. Where there are more, each one's record of the var
+//! is read, and one that held neither the value read nor the one sent is a
+//! change that was replaced, reported with the release that still has it.
 //!
-//! - Before the first change to an app, a `PATCH` that names no var is sent
-//!   with an `ETag` Heroku never gave. Only 412 lets the run go on: any other
-//!   answer means that the condition is not enforced, and nothing is written.
-//! - Heroku makes one release for each change to the vars and keeps the vars
-//!   each had. Just before a change, the newest release has to hold the var as
-//!   this run read it. Afterwards one release more means that the change
-//!   replaced that and nothing else. Where there are more, each one's record of
-//!   the var is read, and one that held neither the value read nor the one sent
-//!   is a change that was replaced, reported with the release that still has it.
+//! Each change restarts the app, so every push of a run to one app is one
+//! change, and each var in it is held to all of the above by itself.
 //!
 //! # What is held
 //!
@@ -42,10 +42,13 @@ use serde::Deserialize;
 use zeroize::Zeroizing;
 
 use super::curl::{self, Curl, Failure, Piece, Reply};
-use super::{Backend, Held, Store, json};
+use super::json;
+use crate::endpoint::{
+    Capabilities, Channel, Endpoint, Existing, Reading, Record, ResolvedFields, Write,
+};
 use crate::error::{Error, Result};
 use crate::secret::Secret;
-use crate::target_report::{StoreDeclared, StoreEndpoint, StoreTarget, same};
+use crate::target_report::{self, StoreDeclared, StoreEndpoint, StoreMapping, StoreTarget, same};
 
 const TARGET: StoreTarget = StoreTarget::Heroku;
 
@@ -58,9 +61,6 @@ pub(crate) const STATE_SUFFIX: &str = "_SAFIX_SYNC_STATE";
 const ACCEPT: &str = "Accept: application/vnd.heroku+json; version=3";
 
 const NEWEST: &str = "Range: version ..; order=desc,max=1";
-
-/// An `ETag` in the shape Heroku documents that no answer of Heroku's carried.
-const NEVER_GIVEN: &str = "If-Match: \"00000000000000000000000000000000\"";
 
 /// The most releases a run looks through for a change its own replaced.
 const RELEASES: u64 = 20;
@@ -123,15 +123,17 @@ pub(super) fn open<'p>(declared: &StoreDeclared) -> Result<Box<dyn StoreEndpoint
         addresses.insert(mapping.id.clone(), format!("{}/{}", side.app, side.name));
         apps.insert(side.app);
     }
-    let store = Heroku::through(Curl::open(TARGET, API.to_owned(), "HEROKU_API_KEY")?);
+    let store = Heroku {
+        curl: Curl::open(TARGET, API.to_owned(), "HEROKU_API_KEY")?,
+        vars: RefCell::new(BTreeMap::new()),
+        judged: RefCell::new(BTreeMap::new()),
+        closed: BTreeSet::new(),
+        addresses,
+    };
     for app in &apps {
         store.survey(app)?;
     }
-    Ok(Box::new(Store {
-        kind: TARGET,
-        backend: Box::new(store),
-        addresses,
-    }))
+    Ok(Box::new(store))
 }
 
 /// The config vars of one app as Heroku last answered with them.
@@ -160,18 +162,67 @@ impl Vars {
     }
 }
 
-/// Why a write that was sent is not reported as done.
-struct Doubt {
-    reason: String,
-    /// The release that still has a value the write replaced.
-    kept_by: Option<u64>,
+/// One var a change sets, and the memory of an agreement beside it.
+struct Set<'a> {
+    address: &'a str,
+    value: &'a Secret,
+    memory: Option<&'a Secret>,
 }
 
-impl From<String> for Doubt {
-    fn from(reason: String) -> Self {
-        Self {
-            reason,
+/// Why a var was not set, or is not reported as set.
+///
+/// Apart from [`Error`] because one answer of Heroku's can be about every var of
+/// a change, and each mapping is told in its own name.
+#[derive(Clone)]
+enum Halt {
+    SignedOut(String),
+    Failed(String),
+    Moved(&'static str),
+    Refused(&'static str),
+    Contested {
+        reason: String,
+        /// The release that still has a value the change replaced.
+        kept_by: Option<u64>,
+    },
+}
+
+impl Halt {
+    fn contested(reason: impl Into<String>) -> Self {
+        Self::Contested {
+            reason: reason.into(),
             kept_by: None,
+        }
+    }
+
+    fn over(self, address: &str) -> Error {
+        match self {
+            Self::SignedOut(output) => Failure::Token(output).over(TARGET, address, login),
+            Self::Failed(output) => curl::failed(TARGET, address, output),
+            Self::Moved(reason) => Error::StoreMoved {
+                target: TARGET.word(),
+                address: address.to_owned(),
+                reason: reason.to_owned(),
+            },
+            Self::Refused(reason) => Error::StoreWriteRefused {
+                target: TARGET.word(),
+                address: address.to_owned(),
+                reason: reason.to_owned(),
+                remedy: String::from(
+                    "Set the var yourself in the app's settings on Heroku's dashboard. Reading is \
+                     not affected: heroku-to-safix and safix audit heroku still work.",
+                ),
+            },
+            Self::Contested { reason, kept_by } => contested(address, reason, kept_by),
+        }
+    }
+}
+
+impl From<Failure> for Halt {
+    fn from(failure: Failure) -> Self {
+        match failure {
+            Failure::Token(output) => Self::SignedOut(output),
+            Failure::Curl(output) => Self::Failed(output),
+            Failure::Run(error) => Self::Failed(error.to_string()),
         }
     }
 }
@@ -179,27 +230,18 @@ impl From<String> for Doubt {
 struct Heroku {
     curl: Curl,
     /// Each app's vars, or why Heroku would not give them. An app is taken out
-    /// once a change was sent to it, so the next look asks again.
+    /// around a change to it, so the next look asks again.
     vars: RefCell<BTreeMap<String, std::result::Result<Vars, String>>>,
     /// What this run's own read found at each address.
     judged: RefCell<BTreeMap<String, Option<Secret>>>,
-    /// The apps that refused a change made against an `ETag` never given.
-    guarded: BTreeSet<String>,
-    /// The apps this run changes no further, each with the reason.
-    closed: BTreeMap<String, String>,
+    /// The apps this run changes no further, because a change to them could not
+    /// be shown to have replaced nobody's.
+    closed: BTreeSet<String>,
+    /// Each mapping's address.
+    addresses: BTreeMap<String, String>,
 }
 
 impl Heroku {
-    fn through(curl: Curl) -> Self {
-        Self {
-            curl,
-            vars: RefCell::new(BTreeMap::new()),
-            judged: RefCell::new(BTreeMap::new()),
-            guarded: BTreeSet::new(),
-            closed: BTreeMap::new(),
-        }
-    }
-
     fn get(&self, path: &str, headers: &[&str]) -> std::result::Result<Reply, Failure> {
         let mut every = vec![ACCEPT];
         every.extend_from_slice(headers);
@@ -220,10 +262,7 @@ impl Heroku {
         if self.vars.borrow().contains_key(app) {
             return Ok(());
         }
-        let found = match self
-            .get(&format!("/apps/{app}/config-vars"), &[])
-            .and_then(Vars::of)
-        {
+        let found = match self.fresh(app) {
             Ok(vars) => Ok(vars),
             Err(Failure::Curl(output)) => Err(output),
             Err(failure) => return Err(failure.over(TARGET, app, login)),
@@ -232,34 +271,15 @@ impl Heroku {
         Ok(())
     }
 
-    /// What `look` finds in the vars of the app an address names.
-    fn with_vars<T>(
-        &self,
-        address: &str,
-        look: impl FnOnce(&Vars, &str) -> Result<T>,
-    ) -> Result<T> {
+    fn value(&self, address: &str) -> Result<Option<Secret>> {
         let (app, name) = halves(address);
         self.survey(app)?;
-        match self.vars.borrow().get(app) {
-            Some(Ok(vars)) => look(vars, name),
-            Some(Err(output)) => Err(curl::failed(TARGET, address, output.clone())),
-            None => Err(curl::failed(
-                TARGET,
-                address,
-                String::from("the app's config vars were not read"),
-            )),
-        }
-    }
-
-    fn value(&self, address: &str) -> Result<Option<Secret>> {
-        self.with_vars(address, |vars, name| {
-            vars.value(name)
-                .map_err(|reason| Error::SecretStoreAnswerUnreadable {
-                    target: TARGET.word(),
-                    address: address.to_owned(),
-                    reason,
-                })
-        })
+        let read = match self.vars.borrow().get(app) {
+            Some(Ok(vars)) => return vars.value(name).map_err(|reason| unusable(address, reason)),
+            Some(Err(output)) => output.clone(),
+            None => String::from("the app's config vars were not read"),
+        };
+        Err(curl::failed(TARGET, address, read))
     }
 
     /// The number of the app's newest release.
@@ -279,259 +299,355 @@ impl Heroku {
         }
     }
 
-    /// What one release of the app held at a var.
-    fn at_release(
-        &self,
-        app: &str,
-        version: u64,
-        name: &str,
-    ) -> std::result::Result<Option<Secret>, Failure> {
-        self.get(&format!("/apps/{app}/releases/{version}/config-vars"), &[])
-            .and_then(Vars::of)?
-            .value(name)
-            .map_err(Failure::Curl)
+    /// The vars of one app, asked for now.
+    fn fresh(&self, app: &str) -> std::result::Result<Vars, Failure> {
+        self.get(&format!("/apps/{app}/config-vars"), &[])
+            .and_then(Vars::of)
     }
 
-    /// Hold the app's endpoint to refusing a change whose condition fails.
-    fn guard(&mut self, address: &str) -> Result<()> {
-        let (app, _) = halves(address);
-        if self.guarded.contains(app) {
-            return Ok(());
+    /// Set vars of one app in one change, and say what became of each.
+    fn change(&mut self, app: &str, sets: &[Set<'_>]) -> Vec<Result<()>> {
+        let mut unsendable: Vec<Option<Error>> = sets
+            .iter()
+            .map(|set| curl::variable(TARGET, set.address, set.value).err())
+            .collect();
+        let sendable: Vec<&Set<'_>> = sets
+            .iter()
+            .zip(&unsendable)
+            .filter_map(|(set, refusal)| refusal.is_none().then_some(set))
+            .collect();
+        let mut attempted = if sendable.is_empty() {
+            Vec::new()
+        } else {
+            self.attempt(app, &sendable)
+                .unwrap_or_else(|halt| vec![Some(halt); sendable.len()])
         }
-        let lines = curl::sending("PATCH", &[ACCEPT, NEVER_GIVEN], &[Piece::Text("{}")])?;
+        .into_iter();
+        self.vars.borrow_mut().remove(app);
+        sets.iter()
+            .zip(&mut unsendable)
+            .map(|(set, refusal)| {
+                let refusal = refusal
+                    .take()
+                    .or_else(|| Some(attempted.next()??.over(set.address)));
+                refusal.map_or(Ok(()), Err)
+            })
+            .collect()
+    }
+
+    /// Why each var was not set, or is not reported as set; an error where that
+    /// is one reason for all of them.
+    fn attempt(
+        &mut self,
+        app: &str,
+        sets: &[&Set<'_>],
+    ) -> std::result::Result<Vec<Option<Halt>>, Halt> {
+        if self.closed.contains(app) {
+            return Err(Halt::Refused(
+                "an earlier change to this app in this run could not be shown to have replaced \
+                 nobody's, so safix makes no other",
+            ));
+        }
+        // Before the vars, so that a change made between the two reads is in a
+        // release this number leaves out.
+        let before = self.newest_release(app)?;
+        let vars = self.fresh(app)?;
+        let mut halts = Vec::with_capacity(sets.len());
+        let mut going = Vec::with_capacity(sets.len());
+        for set in sets {
+            let seen = vars.value(halves(set.address).1).map_err(Halt::Failed)?;
+            let judged = self.judged.borrow();
+            let moved = judged
+                .get(set.address)
+                .is_some_and(|judged| !same(judged.as_ref(), seen.as_ref()));
+            halts.push(moved.then_some(Halt::Moved(
+                "the var was changed, created or removed after this run read it",
+            )));
+            if !moved {
+                going.push((*set, seen));
+            }
+        }
+        if going.is_empty() {
+            return Ok(halts);
+        }
+        if vars.etag.is_empty() || !vars.etag.bytes().all(|byte| (b' '..=b'~').contains(&byte)) {
+            return Err(Halt::Refused(
+                "Heroku gave no ETag with the app's config vars, so a change cannot be made \
+                 conditional on them",
+            ));
+        }
+        self.send(app, &vars.etag, &going)?;
+
+        let mut settled = match self.settle(app, before, &going) {
+            Ok(settled) => settled,
+            Err(halt) => vec![Some(halt); going.len()],
+        };
+        self.confirm(app, &going, &mut settled);
+        if settled.iter().any(Option::is_some) {
+            self.closed.insert(app.to_owned());
+        }
+        let mut settled = settled.into_iter();
+        for halt in halts.iter_mut().filter(|halt| halt.is_none()) {
+            *halt = settled.next().flatten();
+        }
+        Ok(halts)
+    }
+
+    /// Send the one change, on the condition that the vars are as `etag` had
+    /// them.
+    fn send(
+        &self,
+        app: &str,
+        etag: &str,
+        going: &[(&Set<'_>, Option<Secret>)],
+    ) -> std::result::Result<(), Halt> {
+        let names: Vec<(String, String)> = going
+            .iter()
+            .enumerate()
+            .map(|(index, (set, _))| {
+                let name = halves(set.address).1;
+                (
+                    format!(
+                        "{}{}:",
+                        if index == 0 { "{" } else { "," },
+                        serde_json::json!(name)
+                    ),
+                    format!(",{}:", serde_json::json!(companion(name))),
+                )
+            })
+            .collect();
+        let mut body = Vec::new();
+        for ((set, _), (name, beside)) in going.iter().zip(&names) {
+            body.extend([Piece::Text(name), Piece::Value(set.value)]);
+            if let Some(memory) = set.memory {
+                body.extend([Piece::Text(beside), Piece::Value(memory)]);
+            }
+        }
+        body.push(Piece::Text("}"));
+        let lines = curl::sending("PATCH", &[ACCEPT, &format!("If-Match: {etag}")], &body)
+            .map_err(|error| Halt::Failed(error.to_string()))?;
         let reply = self
             .curl
             .request(&format!("/apps/{app}/config-vars"), &lines)
-            .map_err(|failure| failure.over(TARGET, address, login))?;
-        match reply.status.as_str() {
-            "412" => {
-                self.guarded.insert(app.to_owned());
-                Ok(())
-            }
-            "401" => Err(Failure::refused(&reply).over(TARGET, address, login)),
-            status => {
-                let reason = format!(
-                    "Heroku answered with status {status} to a change that carried an ETag it \
-                     never gave, where 412 says that the condition is enforced, so safix cannot \
-                     tell it to keep another writer's change"
-                );
-                self.closed.insert(app.to_owned(), reason.clone());
-                Err(refused(address, reason))
-            }
-        }
-    }
-
-    /// Set the var at `address`, and the memory of the agreement beside it, in
-    /// one change made only on top of what this run read.
-    fn change(&mut self, address: &str, value: &Secret, memory: Option<&Secret>) -> Result<()> {
-        curl::variable(TARGET, address, value)?;
-        let (app, name) = halves(address);
-        if let Some(reason) = self.closed.get(app) {
-            return Err(refused(address, reason.clone()));
-        }
-        let seen = self.value(address)?;
-        let moved = self
-            .judged
-            .borrow()
-            .get(address)
-            .is_some_and(|judged| !same(judged.as_ref(), seen.as_ref()));
-        if moved {
-            return Err(self::moved(
-                address,
-                "the var was changed or removed after this run read it",
-            ));
-        }
-        let etag = self.with_vars(address, |vars, _| Ok(vars.etag.clone()))?;
-        if etag.is_empty() || !etag.bytes().all(|byte| (b' '..=b'~').contains(&byte)) {
-            return Err(refused(
-                address,
-                String::from(
-                    "Heroku gave no ETag with the app's config vars, so a change cannot be made \
-                     conditional on them",
-                ),
-            ));
-        }
-        self.guard(address)?;
-        let (before, held) = self
-            .newest_release(app)
-            .and_then(|version| Ok((version, self.at_release(app, version, name)?)))
-            .map_err(|failure| failure.over(TARGET, address, login))?;
-        if !same(held.as_ref(), seen.as_ref()) {
-            return Err(self::moved(
-                address,
-                "the app's newest release does not hold the var as this run read it",
-            ));
-        }
-
-        let named = format!("{{{}:", serde_json::json!(name));
-        let beside = format!(",{}:", serde_json::json!(companion(name)));
-        let mut body = vec![Piece::Text(&named), Piece::Value(value)];
-        if let Some(memory) = memory {
-            body.extend([Piece::Text(&beside), Piece::Value(memory)]);
-        }
-        body.push(Piece::Text("}"));
-        let lines = curl::sending("PATCH", &[ACCEPT, &format!("If-Match: {etag}")], &body)?;
-        let sent = self
-            .curl
-            .request(&format!("/apps/{app}/config-vars"), &lines);
-        self.vars.borrow_mut().remove(app);
-        let reply = sent.map_err(|failure| {
-            let failure = match failure {
-                Failure::Curl(output) => Failure::Curl(format!(
+            .map_err(|failure| match Halt::from(failure) {
+                Halt::Failed(output) => Halt::Failed(format!(
                     "{output}\nWhether Heroku made the change is not known; the next run reads it"
                 )),
                 other => other,
-            };
-            failure.over(TARGET, address, login)
-        })?;
+            })?;
         match reply.status.as_str() {
-            "200" => {}
-            "401" => return Err(Failure::refused(&reply).over(TARGET, address, login)),
-            "412" => {
-                return Err(self::moved(
-                    address,
-                    "the app's config vars changed after this run read them, and Heroku refused \
-                     safix's change",
-                ));
-            }
-            status => {
-                return Err(curl::failed(
-                    TARGET,
-                    address,
-                    format!(
-                        "the change was answered with status {status}{}. The answer's own message \
-                         is not shown, because it can carry the value",
-                        identified(&reply)
-                    ),
-                ));
-            }
+            "200" => Ok(()),
+            "401" => Err(Failure::refused(&reply).into()),
+            "412" => Err(Halt::Moved(
+                "the app's config vars changed after this run read them, and Heroku refused \
+                 safix's change",
+            )),
+            status => Err(Halt::Failed(format!(
+                "the change was answered with status {status}{}. The answer's own message is not \
+                 shown, because it can carry the value",
+                identified(&reply)
+            ))),
         }
-        self.settle(app, name, before, seen.as_ref(), value)
-            .and_then(|()| self.confirm(address, value, memory))
-            .map_err(|doubt| {
-                self.closed.insert(
-                    app.to_owned(),
-                    String::from(
-                        "an earlier change to this app in this run could not be shown to have \
-                         replaced nobody's, so safix makes no other",
-                    ),
-                );
-                contested(app, address, doubt)
-            })
     }
 
-    /// Hold a change that was made to having replaced nobody else's.
+    /// Hold each var of a change that was made to having replaced nobody else's.
     ///
     /// Every release from the one after `before` is safix's own or another
-    /// writer's, and `seen` is what the change was to be made on top of.
+    /// writer's.
     fn settle(
         &self,
         app: &str,
-        name: &str,
         before: u64,
-        seen: Option<&Secret>,
-        sent: &Secret,
-    ) -> std::result::Result<(), Doubt> {
+        going: &[(&Set<'_>, Option<Secret>)],
+    ) -> std::result::Result<Vec<Option<Halt>>, Halt> {
         let after = self.newest_release(app).map_err(|failure| {
-            format!(
+            Halt::contested(format!(
                 "the app's releases could not be read after it: {}",
                 why(failure)
-            )
+            ))
         })?;
+        let mut halts = vec![None; going.len()];
         let made = after.saturating_sub(before);
         match made {
             0 => {
-                return Err(Doubt::from(String::from(
+                return Err(Halt::contested(
                     "Heroku lists no release made by it, so safix cannot tell whether it replaced \
                      another writer's",
-                )));
+                ));
             }
-            1 => return Ok(()),
+            1 => return Ok(halts),
             2..=RELEASES => {}
             _ => {
-                return Err(Doubt::from(format!(
+                return Err(Halt::contested(format!(
                     "{made} releases of the app were made meanwhile, more than safix looks through \
                      for a change it replaced"
                 )));
             }
         }
         for version in before.saturating_add(1)..=after {
-            let held = self.at_release(app, version, name).map_err(|failure| {
-                format!(
+            let unread = |failure| {
+                Halt::contested(format!(
                     "another release was made meanwhile, and release v{version} could not be read: \
                      {}",
                     why(failure)
-                )
-            })?;
-            if !same(held.as_ref(), seen) && !same(held.as_ref(), Some(sent)) {
-                return Err(Doubt {
-                    reason: format!(
-                        "another writer changed the var at the same time: release v{version} {}",
-                        if held.is_some() {
-                            "holds a value that is neither the one safix read nor the one it sent"
-                        } else {
-                            "holds no such var"
-                        }
-                    ),
-                    kept_by: Some(version),
-                });
+                ))
+            };
+            let vars = self
+                .get(&format!("/apps/{app}/releases/{version}/config-vars"), &[])
+                .and_then(Vars::of)
+                .map_err(unread)?;
+            for (halt, (set, seen)) in halts.iter_mut().zip(going) {
+                let held = vars
+                    .value(halves(set.address).1)
+                    .map_err(|reason| unread(Failure::Curl(reason)))?;
+                let known =
+                    same(held.as_ref(), seen.as_ref()) || same(held.as_ref(), Some(set.value));
+                if halt.is_none() && !known {
+                    *halt = Some(Halt::Contested {
+                        reason: format!(
+                            "another writer changed the var at the same time: release v{version} {}",
+                            if held.is_some() {
+                                "holds a value that is neither the one safix read nor the one it \
+                                 sent"
+                            } else {
+                                "holds no such var"
+                            }
+                        ),
+                        kept_by: Some(version),
+                    });
+                }
             }
         }
-        Ok(())
+        Ok(halts)
     }
 
-    /// Read a change back.
-    fn confirm(
-        &self,
-        address: &str,
-        value: &Secret,
-        memory: Option<&Secret>,
-    ) -> std::result::Result<(), Doubt> {
-        let held = |address: &str| {
-            self.value(address)
-                .map_err(|error| Doubt::from(format!("it could not be read back: {error}")))
-        };
-        let kept = same(held(address)?.as_ref(), Some(value))
-            && (memory.is_none() || same(held(&companion(address))?.as_ref(), memory));
-        if kept {
-            return Ok(());
+    /// Read each var of a change back.
+    fn confirm(&self, app: &str, going: &[(&Set<'_>, Option<Secret>)], halts: &mut [Option<Halt>]) {
+        let read = self.fresh(app).map_err(why);
+        for (halt, (set, _)) in halts.iter_mut().zip(going) {
+            if halt.is_some() {
+                continue;
+            }
+            let name = halves(set.address).1;
+            let kept = read.as_ref().map_err(String::clone).and_then(|vars| {
+                Ok(same(vars.value(name)?.as_ref(), Some(set.value))
+                    && (set.memory.is_none()
+                        || same(vars.value(&companion(name))?.as_ref(), set.memory)))
+            });
+            *halt = match kept {
+                Ok(true) => None,
+                Ok(false) => Some(Halt::contested(
+                    "reading it back did not return what was sent",
+                )),
+                Err(output) => Some(Halt::contested(format!(
+                    "it could not be read back: {output}"
+                ))),
+            };
         }
-        Err(Doubt::from(String::from(
-            "reading it back did not return what was sent",
-        )))
+    }
+
+    /// Set one var.
+    fn set(&mut self, set: Set<'_>) -> Result<()> {
+        self.change(halves(set.address).0, &[set])
+            .pop()
+            .unwrap_or(Err(Error::NoValueRead))
     }
 }
 
-impl Backend for Heroku {
+impl StoreEndpoint for Heroku {
+    fn address_of(&self, mapping: &StoreMapping) -> String {
+        self.addresses.get(&mapping.id).cloned().unwrap_or_default()
+    }
+
     fn location(&self) -> String {
         self.curl.base().to_owned()
     }
 
-    fn read(&self, address: &str) -> Result<Option<Held>> {
+    fn is_companion(&self, listed: &str) -> bool {
+        listed.ends_with(STATE_SUFFIX)
+    }
+}
+
+impl Endpoint for Heroku {
+    fn target(&self) -> &'static str {
+        TARGET.word()
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        Capabilities {
+            username: Channel::Unsupported,
+            url: Channel::Unsupported,
+            notes: Channel::Unsupported,
+            tags: Channel::Unsupported,
+            multiline: true,
+        }
+    }
+
+    fn read(&self, address: &str, _declared: &ResolvedFields) -> Result<Option<Reading>> {
         let found = self.value(address)?;
         self.judged
             .borrow_mut()
             .insert(address.to_owned(), found.as_ref().map(Secret::duplicate));
-        Ok(found.map(|value| Held {
-            value: (!value.is_empty()).then_some(value),
+        Ok(found.map(|value| Reading {
+            record: Record {
+                value: (!value.is_empty()).then_some(value),
+                fields: ResolvedFields::default(),
+            },
+            memory: None,
         }))
     }
 
-    fn write(&mut self, address: &str, value: &Secret) -> Result<()> {
-        self.change(address, value, None)
+    fn recall(&self, address: &str) -> Option<Secret> {
+        self.value(&companion(address)).ok().flatten()
     }
 
-    /// Both in one change, because each change restarts the app.
-    fn agree(&mut self, address: &str, value: &Secret, memory: &Secret) -> Result<()> {
-        self.change(address, value, Some(memory))
+    fn write(
+        &mut self,
+        address: &str,
+        record: &Record,
+        _existing: Existing,
+        memory: Option<&Secret>,
+    ) -> Result<()> {
+        let value = record.value.as_ref().ok_or(Error::NoValueRead)?;
+        self.set(Set {
+            address,
+            value,
+            memory,
+        })
     }
 
-    fn companion(&self, address: &str) -> String {
-        companion(address)
+    fn together<'a>(&self, address: &'a str) -> Option<&'a str> {
+        Some(halves(address).0)
     }
 
-    fn is_companion(&self, listed: &str) -> bool {
-        listed.ends_with(STATE_SUFFIX)
+    fn write_together(&mut self, writes: &[Write<'_>]) -> Vec<Result<()>> {
+        let sets: Option<Vec<Set<'_>>> = writes
+            .iter()
+            .map(|write| {
+                Some(Set {
+                    address: write.address,
+                    value: write.record.value.as_ref()?,
+                    memory: write.memory,
+                })
+            })
+            .collect();
+        match (sets, writes.first()) {
+            (Some(sets), Some(first)) => self.change(halves(first.address).0, &sets),
+            _ => writes.iter().map(|_| Err(Error::NoValueRead)).collect(),
+        }
+    }
+
+    fn remember(
+        &mut self,
+        address: &str,
+        memory: &Secret,
+        _declared: ResolvedFields,
+    ) -> Result<()> {
+        self.set(Set {
+            address: &companion(address),
+            value: memory,
+            memory: None,
+        })
     }
 
     /// Nothing: an app's other vars are its own business.
@@ -539,8 +655,26 @@ impl Backend for Heroku {
         Ok(Vec::new())
     }
 
-    fn claimed(&self, address: &str) -> Vec<String> {
-        vec![address.to_owned()]
+    fn claims(&self, address: &str) -> Vec<String> {
+        vec![address.to_owned(), companion(address)]
+    }
+
+    fn absent(
+        &self,
+        mapping: &str,
+        address: &str,
+        mode: &'static str,
+        existing: Existing,
+    ) -> Error {
+        target_report::absent(TARGET.word(), mapping, address, mode, existing)
+    }
+
+    fn refuses(&self, error: &Error) -> bool {
+        target_report::refuses(error)
+    }
+
+    fn failed(&self, address: &str, output: String) -> Error {
+        curl::failed(TARGET, address, output)
     }
 }
 
@@ -564,32 +698,22 @@ fn why(failure: Failure) -> String {
     }
 }
 
-fn moved(address: &str, reason: &str) -> Error {
-    Error::StoreMoved {
+fn unusable(address: &str, reason: String) -> Error {
+    Error::StoreUnusable {
         target: TARGET.word(),
-        address: address.to_owned(),
-        reason: reason.to_owned(),
-    }
-}
-
-fn refused(address: &str, reason: String) -> Error {
-    Error::StoreWriteRefused {
-        target: TARGET.word(),
-        address: address.to_owned(),
+        place: address.to_owned(),
         reason,
-        remedy: String::from(
-            "Set the var yourself in the app's settings on Heroku's dashboard. Reading is not \
-             affected: heroku-to-safix and safix audit heroku still work.",
-        ),
+        remedy: String::from("Look at the var in the app's settings on Heroku's dashboard."),
     }
 }
 
-fn contested(app: &str, address: &str, doubt: Doubt) -> Error {
+fn contested(address: &str, reason: String, kept_by: Option<u64>) -> Error {
+    let app = halves(address).0;
     Error::StoreWriteContested {
         target: TARGET.word(),
         address: address.to_owned(),
-        reason: doubt.reason,
-        remedy: doubt.kept_by.map_or_else(
+        reason,
+        remedy: kept_by.map_or_else(
             || {
                 format!(
                     "Compare the var with heroku releases --app {app} before you run safix again. \

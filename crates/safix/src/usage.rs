@@ -240,6 +240,8 @@ never their contents. The exit status is the same with or without it.
   fly              a Fly.io app secret, created where absent and never read
   cloudflare       a Cloudflare Secrets Store secret, created where absent and
                    never read
+  gitlab           a GitLab CI/CD variable, created where absent and read
+  heroku           a config var of a Heroku app, restarted by every change
 
 \u{2500}\u{2500} every target \u{2500}\u{2500}
 Both sides of each selected mapping are read and compared, through the store's
@@ -352,6 +354,19 @@ compared. curl reads the token from FLY_API_TOKEN or CLOUDFLARE_API_TOKEN;
 safix does not. Names no mapping declares, in an app or store some mapping
 names, are reported as lingering.
 
+\u{2500}\u{2500} the gitlab target \u{2500}\u{2500}
+Each mapped variable is read by its key and environment scope through curl and
+GitLab's API, and compared as stored text. A hidden variable is unjudgeable,
+because GitLab never returns its value. curl reads the token from
+GITLAB_TOKEN; safix does not. Variables under a declared prefix that no
+mapping declares are reported as lingering, and none is where the list breaks
+off.
+
+\u{2500}\u{2500} the heroku target \u{2500}\u{2500}
+Heroku gives every config var of an app at once; only the mapped ones are
+compared, and no other is named. curl reads the token from HEROKU_API_KEY;
+safix does not.
+
 \u{2500}\u{2500} why this is a verb of its own and not four more rows in `check` \u{2500}\u{2500}
 `check` decrypts nothing, which is what lets one machine judge files
 belonging to people whose keys it does not have, and it needs no other store.
@@ -424,6 +439,8 @@ refusal alone, in both modes.
   fly              a Fly.io app secret, created where absent and never read
   cloudflare       a Cloudflare Secrets Store secret, created where absent and
                    never read
+  gitlab           a GitLab CI/CD variable, created where absent and read
+  heroku           a config var of a Heroku app, restarted by every change
 
 \u{2500}\u{2500} the clan target \u{2500}\u{2500}
 Moves values across the boundary to or from clan, one declared mapping at a
@@ -913,6 +930,25 @@ or later, the value in the body curl reads on standard input, and curl reads
 the token from FLY_API_TOKEN or CLOUDFLARE_API_TOKEN itself. A create that
 fails for any other reason ends this run's creates there. A created secret
 reaches an app or a Worker with its next deploy.
+
+\u{2500}\u{2500} the gitlab target \u{2500}\u{2500}
+backup creates a variable, by a request GitLab refuses where the key and
+environment scope are taken, and gitlab-to-safix reads one. safix-to-gitlab
+and two-way are refused: GitLab replaces a value without a condition and keeps
+no earlier one. The new variable is raw and has the declared protected, masked
+and hidden; what GitLab made is compared with that and read back, except a
+hidden value, which GitLab never returns. A value GitLab would not mask is
+refused before it is sent. curl reads the token from GITLAB_TOKEN itself.
+
+\u{2500}\u{2500} the heroku target \u{2500}\u{2500}
+A sync that writes restarts the app: Heroku makes a release for every change.
+The mappings of one app are set in one change, and so in one restart; a two-way
+mapping that takes Heroku's value restarts it once more to record that. A change
+carries the ETag of a read made just before it, and a var that changed since the
+run compared it is refused. The app's releases are read before and after, and a
+change of another writer's that was replaced is reported with the release that
+still holds it. Every var is read back, and none is removed. curl reads the
+token from HEROKU_API_KEY itself.
 ";
 
 /// `safix get -h`.

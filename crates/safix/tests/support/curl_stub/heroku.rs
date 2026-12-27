@@ -7,20 +7,19 @@
 //! with 206, and `GET /apps/{app}/releases/{version}/config-vars` gives the vars
 //! of a release. That a changed var makes one release is from
 //! <https://devcenter.heroku.com/articles/config-vars>. That `If-Match` is
-//! enforced on this path, and that a `PATCH` naming no var makes no release, are
-//! this stub's own assumptions, which no check has observed.
+//! enforced on this path, and that a release is listed when the change that made
+//! it is answered, are this stub's own assumptions, which no check has observed.
 //!
 //! What an app holds is `releases`, the vars each release had, the newest last.
 //!
 //! # Switches
 //!
 //! - `SAFIX_CURL_STUB_FORBIDS`: the token may not read the app.
-//! - `SAFIX_CURL_STUB_IGNORES_IF_MATCH=all|given`: no condition is enforced, or
-//!   only one naming an `ETag` that was never given.
+//! - `SAFIX_CURL_STUB_IGNORES_IF_MATCH`: no condition is enforced.
 //! - `SAFIX_CURL_STUB_MEANWHILE=<moment>:<name>=<value>`: another writer sets
 //!   the var once, or removes it where the value is empty. The moments are
-//!   `read`, after the vars were first read, and `check`, after a change's
-//!   condition was checked and before it is made.
+//!   `read`, after the vars were first read, and `change`, when a change arrives
+//!   and before its condition is checked.
 //! - `SAFIX_CURL_STUB_FAILS=<name>=<status>`: a change of the var is answered so,
 //!   quoting the request.
 //! - `SAFIX_CURL_STUB_TRIMS`: a change stores a value without its last line
@@ -132,16 +131,14 @@ fn change(request: &Request, app: &str, mut held: App, condition: &str, body: &s
             .collect::<Vec<_>>()
             .join(" "),
     );
-    if sent.values().any(|value| !value.is_string()) {
-        fail(2, "(stub) safix sets a var to text and removes none");
+    if sent.is_empty() || sent.values().any(|value| !value.is_string()) {
+        fail(
+            2,
+            "(stub) safix sends no change but one that sets vars to text",
+        );
     }
-    let ignored = named("SAFIX_CURL_STUB_IGNORES_IF_MATCH").unwrap_or_default();
-    let never_given = condition == "\"00000000000000000000000000000000\"";
-    let enforced = match ignored.as_str() {
-        "all" => false,
-        "given" => never_given,
-        _ => true,
-    };
+    held = meanwhile("change", app, held);
+    let enforced = named("SAFIX_CURL_STUB_IGNORES_IF_MATCH").is_none();
     if enforced && condition != etag(&held.vars()) {
         request.respond(
             412,
@@ -151,22 +148,19 @@ fn change(request: &Request, app: &str, mut held: App, condition: &str, body: &s
     if let Some(status) = sent.keys().find_map(|name| failing(name)) {
         request.respond(status, &json!({ "id": "invalid_params", "message": body }));
     }
-    if !sent.is_empty() {
-        held = meanwhile("check", app, held);
-        let mut vars = held.vars();
-        for (name, value) in &sent {
-            let mut value = value.as_str().unwrap_or_default();
-            if named("SAFIX_CURL_STUB_TRIMS").is_some() {
-                value = value.trim_end_matches('\n');
-            }
-            vars.insert(name.clone(), value.to_owned());
+    let mut vars = held.vars();
+    for (name, value) in &sent {
+        let mut value = value.as_str().unwrap_or_default();
+        if named("SAFIX_CURL_STUB_TRIMS").is_some() {
+            value = value.trim_end_matches('\n');
         }
-        if named("SAFIX_CURL_STUB_NO_RELEASE").is_some() {
-            held.releases.pop();
-        }
-        held.releases.push(vars);
-        store(app, &held);
+        vars.insert(name.clone(), value.to_owned());
     }
+    if named("SAFIX_CURL_STUB_NO_RELEASE").is_some() {
+        held.releases.pop();
+    }
+    held.releases.push(vars);
+    store(app, &held);
     shown(request, &held.vars())
 }
 
