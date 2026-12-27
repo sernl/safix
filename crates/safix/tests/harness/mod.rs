@@ -6235,17 +6235,7 @@ fn secret_server_stubs() -> Vec<(&'static str, &'static str, &'static str, &'sta
             curl_stub(),
             "SAFIX_CURL_STUB_SPOOL",
         ),
-        (
-            "gitlab",
-            "SAFIX_CURL",
-            curl_stub(),
-            "SAFIX_CURL_STUB_SPOOL",
-        ),
-        (
-            "heroku",
-            "SAFIX_CURL",
-            curl_stub(),
-            "SAFIX_CURL_STUB_SPOOL",
-        ),
+        ("gitlab", "SAFIX_CURL", curl_stub(), "SAFIX_CURL_STUB_SPOOL"),
+        ("heroku", "SAFIX_CURL", curl_stub(), "SAFIX_CURL_STUB_SPOOL"),
     ]
 }
