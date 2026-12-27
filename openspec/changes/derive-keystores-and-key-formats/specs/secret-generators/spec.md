@@ -5,7 +5,6 @@
 ### Requirement: A keystore is derived from a key, its certificate and an optional chain
 
 A typed generator of type `pkcs12_keystore` SHALL write a PKCS#12 file holding the private key, the certificate and the chain of the entries its `key`, `certificate` and `chain` options name, under the password the entry named by `password` holds.
-It SHALL encrypt with AES-256-CBC under PBKDF2 with HMAC-SHA-256, protect integrity with SHA-256, use 200,000 iterations, and offer no other profile.
 An empty password SHALL be written only for `empty_password = true`.
 The value SHALL be the file itself in a `binary` or `age` entry and one line of base64 of it in any other.
 
@@ -13,7 +12,6 @@ The value SHALL be the file itself in a `binary` or `age` entry and one line of 
 
 - **WHEN** a keystore is generated from an RSA, an EC or an Ed25519 key, its certificate and two issuers
 - **THEN** OpenSSL opens it with the password and gives back that key, that certificate and those issuers in that order
-- **AND** describes both encrypted parts as PBES2, PBKDF2, AES-256-CBC and hmacWithSHA256, and the MAC as sha256
 
 #### Scenario: Java reads it
 
@@ -24,6 +22,15 @@ The value SHALL be the file itself in a `binary` or `age` entry and one line of 
 
 - **WHEN** a declaration names neither `password` nor `empty_password = true`, or both
 - **THEN** evaluation refuses it in both resolvers
+
+### Requirement: A keystore has one encryption profile
+
+A keystore SHALL be encrypted with AES-256-CBC under PBKDF2 with HMAC-SHA-256, SHALL be protected by a SHA-256 MAC, and SHALL use 200,000 iterations for each, with no option for another profile.
+
+#### Scenario: OpenSSL describes the file
+
+- **WHEN** `openssl pkcs12 -info` describes a generated keystore
+- **THEN** both encrypted parts are PBES2, PBKDF2, AES-256-CBC, 200000 iterations and hmacWithSHA256, and the MAC is sha256 with 200000 iterations
 
 ### Requirement: A private key is re-encoded without becoming another key
 
@@ -106,8 +113,7 @@ A source holding a PKCS#12 file, in DER or in base64, SHALL be refused with `saf
 ### Requirement: A conversion runs OpenSSL in the envelope without nix
 
 A `pkcs12_keystore` or `reencoded_private_key` generator SHALL run the OpenSSL safix resolves for itself inside the envelope a script gets, with no network, an empty environment but for OpenSSL's configuration path, and no value in an argument vector.
-It SHALL need no nix, SHALL refuse with `safix::sandbox_unavailable` before any generator of the run mints where the envelope cannot be applied, and SHALL never run outside it.
-A result SHALL be read back through OpenSSL and compared with its sources before it is stored, and a difference refused with `safix::typed_generator_mismatch`.
+It SHALL need no nix, and where the envelope cannot be applied the run SHALL refuse with `safix::sandbox_unavailable` before any generator mints.
 
 #### Scenario: A project with no nix
 
@@ -118,6 +124,15 @@ A result SHALL be read back through OpenSSL and compared with its sources before
 
 - **WHEN** the argument vectors and environments of the processes a conversion starts are recorded
 - **THEN** they hold paths and option names, and neither the password nor any part of the key
+
+### Requirement: A derived value is read back before it is stored
+
+A result of either type SHALL be read back through OpenSSL and compared with its sources before it is stored, and a difference refused with `safix::typed_generator_mismatch`.
+
+#### Scenario: A keystore that is not its sources
+
+- **WHEN** the keystore, opened with its password, gives back another key, certificate or chain than the sources hold
+- **THEN** the run is refused and nothing is written
 
 ## MODIFIED Requirements
 
