@@ -272,6 +272,8 @@ refusal_codes! {
     VariableRefused => "safix::variable_refused",
     VariableCollision => "safix::variable_collision",
     ValueMissing => "safix::value_missing",
+    FallbackEmpty => "safix::fallback_empty",
+    FallbackNotServed => "safix::fallback_not_served",
     PresenceViolated => "safix::presence_violated",
     EncodingInvalid => "safix::encoding_invalid",
     ExtractionFailed => "safix::extraction_failed",

@@ -34,39 +34,41 @@ const FIRST: [(&str, &str); 4] = [
 /// or the entry's default delivered, on that answer alone.
 fn withheld(word: &str) -> Option<&'static str> {
     if word == "bitwarden" {
-        return Some("bw lists only the collections this account was granted, and leaves the others out without saying so");
+        return Some(
+            "bw lists only the collections this account was granted, and leaves the others out without saying so",
+        );
     }
     match StoreTarget::of(word)? {
         StoreTarget::SecretService => {
             Some("a search of a locked or unreachable collection can answer with no item")
         }
-        StoreTarget::LastPass => {
-            Some("lpass lists a restricted shared folder without the items this account may not see")
-        }
+        StoreTarget::LastPass => Some(
+            "lpass lists a restricted shared folder without the items this account may not see",
+        ),
         StoreTarget::ProtonPass => {
             Some("pass-cli lists what it was granted and does not say what it left out")
         }
         StoreTarget::Dashlane => {
             Some("dcli answers from its local copy and does not say what it left out")
         }
-        StoreTarget::Bws => {
-            Some("bws lists only the secrets its access token was granted, and leaves the others out without saying so")
-        }
-        StoreTarget::Passbolt => {
-            Some("passbolt answers for a resource this account may not open as for one that does not exist")
-        }
-        StoreTarget::Keeper => {
-            Some("Keeper Commander answers for a record that is not shared with this account as for one that does not exist")
-        }
+        StoreTarget::Bws => Some(
+            "bws lists only the secrets its access token was granted, and leaves the others out without saying so",
+        ),
+        StoreTarget::Passbolt => Some(
+            "passbolt answers for a resource this account may not open as for one that does not exist",
+        ),
+        StoreTarget::Keeper => Some(
+            "Keeper Commander answers for a record that is not shared with this account as for one that does not exist",
+        ),
         StoreTarget::Gopass => {
             Some("gopass lists the stores it has mounted and does not say that one is missing")
         }
         StoreTarget::ScalewaySecretManager => {
             Some("scw is asked for a listing filtered by name, which does not say what it left out")
         }
-        StoreTarget::Infisical => {
-            Some("infisical prints nothing for a name its token may not read, as for one that does not exist")
-        }
+        StoreTarget::Infisical => Some(
+            "infisical prints nothing for a name its token may not read, as for one that does not exist",
+        ),
         StoreTarget::Fly => Some("Fly.io never returns a stored value"),
         StoreTarget::Cloudflare => Some("Cloudflare Secrets Store never returns a stored value"),
         StoreTarget::SopsFile
@@ -163,9 +165,16 @@ impl Judge<'_> {
     }
 
     /// What `fallback` says of one entry whatever its holder.
-    fn words(&self, one: &Effective, storing: &Storing, minted: bool) -> std::result::Result<(), String> {
+    fn words(
+        &self,
+        one: &Effective,
+        storing: &Storing,
+        minted: bool,
+    ) -> std::result::Result<(), String> {
         if minted || one.generating.is_some() {
-            return Err("sets `fallback` on a generated entry, which safix generate fills".to_owned());
+            return Err(
+                "sets `fallback` on a generated entry, which safix generate fills".to_owned(),
+            );
         }
         if storing.intermediary {
             return Err("sets `fallback` on an intermediary, which is never delivered".to_owned());

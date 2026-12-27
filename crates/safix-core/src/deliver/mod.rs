@@ -12,12 +12,18 @@
 //! decrypting nothing; [`Plan::decrypt`] then decrypts. The gap is where the
 //! command records the access, so that a record precedes the decryption it
 //! describes.
+//!
+//! An entry may name mapped stores to read when safix holds no value for it.
+//! [`plan`] never asks one. [`prepare`] with fallbacks leaves such an entry
+//! undecided, [`Plan::judge`] refuses what no store could change, and
+//! [`Plan::ask`] settles the rest between the two steps.
 
 mod child;
 mod compose;
 pub mod credential;
 mod encoding;
 mod extract;
+pub mod fallback;
 pub mod format;
 pub mod redact;
 pub mod variable;
@@ -27,11 +33,15 @@ use std::path::{Path, PathBuf};
 
 use crate::ciphertext::Format;
 use crate::declaration_file::composed::{self, Segment};
+use crate::enroll::custody::DatabasePassword;
 use crate::error::{Error, Result};
-use crate::model::{ContractExtract, Presence};
+use crate::model::{ContractExtract, Fallback, Placement, Presence};
+use crate::progress::Progress;
 use crate::secret::Secret;
 use crate::staging::{self, Staging};
 use crate::workspace::Workspace;
+
+pub use fallback::Answer;
 
 pub use child::{Child, IDENTITY_VARIABLES, exit_status};
 pub use variable::{RESERVED_PREFIXES, RESERVED_VARIABLES, refused_variable};
@@ -75,6 +85,8 @@ pub struct Deliverable {
     /// Whether its placement is an intermediary: readable by a `composed`
     /// value, never selected itself.
     intermediary: bool,
+    /// The stores its value is read from when safix holds none.
+    fallback: Vec<Fallback>,
 }
 
 impl Deliverable {
@@ -146,11 +158,11 @@ pub fn deliverable_in(
                     .as_ref()
                     .and_then(|placement| held_placements.get(placement))
                     .is_some_and(|placement| placement.generator.is_some());
-            let intermediary = entry
+            let placed = entry
                 .placement
                 .as_ref()
-                .and_then(|placement| held_placements.get(placement))
-                .is_some_and(|placement| placement.intermediary);
+                .and_then(|placement| held_placements.get(placement));
+            let intermediary = placed.is_some_and(|placement| placement.intermediary);
             specs.insert(
                 name.clone(),
                 Deliverable {
@@ -166,6 +178,7 @@ pub fn deliverable_in(
                     extract: entry.extract.clone(),
                     presence: entry.presence.clone(),
                     intermediary,
+                    fallback: placed.map_or_else(Vec::new, |placement| placement.fallback.clone()),
                 },
             );
         }
@@ -189,6 +202,7 @@ pub fn deliverable_in(
                 extract: None,
                 presence: Presence::default(),
                 intermediary: placement.intermediary,
+                fallback: placement.fallback.clone(),
             },
         );
     }
@@ -208,6 +222,8 @@ pub struct Plan<'w> {
     scope_redacts: bool,
     /// The entries whose values [`Plan::decrypt`] keeps for masking.
     masked: BTreeSet<String>,
+    /// What the stores of each entry [`Plan::ask`] asked for said.
+    answers: BTreeMap<String, Answer>,
 }
 
 /// What the operator asked of masking a run's output.
@@ -430,8 +446,34 @@ pub fn selected_variables(
         .collect())
 }
 
-/// Resolve a selection for `user` under the workspace's profile, decrypting
-/// nothing.
+/// Whether a placement's value is stored, judged from the ciphertext file's
+/// structure without decrypting it.
+///
+/// # Errors
+///
+/// Whatever reading the file or its structure refuses.
+pub fn holds_value(workspace: &Workspace, placement: &Placement) -> Result<bool> {
+    if let Some(public) = &placement.public {
+        return Ok(crate::public::holds_a_value(
+            &workspace.vault_absolute(public)?,
+        ));
+    }
+    if placement.key.is_empty() || !matches!(placement.format, Format::Yaml | Format::Json) {
+        return Ok(crate::public::holds_a_value(
+            &workspace.vault_absolute(&placement.file)?,
+        ));
+    }
+    let Some(text) = workspace.read_vault_relative(&placement.file)? else {
+        return Ok(false);
+    };
+    Ok(crate::sops::document::keys_of(&text)?
+        .get(&placement.key)
+        .is_some_and(|state| !state.empty))
+}
+
+/// Resolve a selection for `user` under the workspace's profile and judge it,
+/// decrypting nothing and asking no store: an entry safix holds no value for
+/// is missing, whatever stores it names.
 ///
 /// # Errors
 ///
@@ -440,7 +482,32 @@ pub fn selected_variables(
 /// [`Error::ValueMissing`], [`Error::PresenceViolated`], or whatever reading
 /// the declarations or the ciphertext files refuses.
 pub fn plan<'w>(workspace: &'w Workspace, user: &str, selection: &Selection) -> Result<Plan<'w>> {
-    let specs = deliverable(workspace, user)?;
+    let mut plan = prepare(workspace, user, selection, false)?;
+    plan.judge()?;
+    Ok(plan)
+}
+
+/// Resolve a selection for `user` under the workspace's profile, judging no
+/// value: [`Plan::judge`] has to accept it before [`Plan::decrypt`].
+///
+/// With `fallback`, an entry safix holds no value for and that names stores
+/// is undecided until [`Plan::ask`]; without, those stores are not read.
+///
+/// # Errors
+///
+/// As [`plan`], less what judging the values refuses.
+pub fn prepare<'w>(
+    workspace: &'w Workspace,
+    user: &str,
+    selection: &Selection,
+    fallback: bool,
+) -> Result<Plan<'w>> {
+    let mut specs = deliverable(workspace, user)?;
+    if !fallback {
+        for spec in specs.values_mut() {
+            spec.fallback.clear();
+        }
+    }
     let contract = workspace.contract()?;
     let selected = resolve(workspace, user, selection, &specs, contract)?;
 
@@ -452,7 +519,7 @@ pub fn plan<'w>(workspace: &'w Workspace, user: &str, selection: &Selection) -> 
 
     let scope_redacts =
         matches!(selection, Selection::Scope(scope) if contract.redacted_scopes.contains(scope));
-    let mut plan = Plan {
+    Ok(Plan {
         workspace,
         user: user.to_owned(),
         specs,
@@ -460,9 +527,8 @@ pub fn plan<'w>(workspace: &'w Workspace, user: &str, selection: &Selection) -> 
         held: BTreeSet::new(),
         scope_redacts,
         masked: BTreeSet::new(),
-    };
-    plan.judge()?;
-    Ok(plan)
+        answers: BTreeMap::new(),
+    })
 }
 
 impl Plan<'_> {
@@ -562,23 +628,82 @@ impl Plan<'_> {
     /// Whether a stored entry holds a value, judged from the ciphertext file's
     /// structure without decrypting it.
     fn stored(&self, placement_name: &str) -> Result<bool> {
-        let placement = self.workspace.resolve(&self.user, placement_name)?;
-        if let Some(public) = &placement.public {
-            return Ok(crate::public::holds_a_value(
-                &self.workspace.vault_absolute(public)?,
-            ));
+        holds_value(
+            self.workspace,
+            self.workspace.resolve(&self.user, placement_name)?,
+        )
+    }
+
+    /// Whether an entry safix holds no value for has stores nobody has asked.
+    fn undecided(&self, name: &str, spec: &Deliverable) -> bool {
+        !spec.fallback.is_empty() && !self.answers.contains_key(name)
+    }
+
+    /// The entries [`Plan::ask`] would ask a store for, in name order: every
+    /// selected one, and every one a selected value is composed or extracted
+    /// from, that safix holds no value for and that names stores.
+    ///
+    /// # Errors
+    ///
+    /// Whatever reading the ciphertext files refuses.
+    pub fn pending(&self) -> Result<Vec<String>> {
+        if self.specs.values().all(|spec| spec.fallback.is_empty()) {
+            return Ok(Vec::new());
         }
-        if placement.key.is_empty() || !matches!(placement.format, Format::Yaml | Format::Json) {
-            return Ok(crate::public::holds_a_value(
-                &self.workspace.vault_absolute(&placement.file)?,
-            ));
+        let mut reached = BTreeSet::new();
+        self.reach(self.selected.clone(), &mut reached);
+        let mut pending = Vec::new();
+        for name in reached {
+            let Some(spec) = self.specs.get(&name) else {
+                continue;
+            };
+            if let Some(placement) = &spec.placement
+                && self.undecided(&name, spec)
+                && !self.stored(placement)?
+            {
+                pending.push(name);
+            }
         }
-        let Some(text) = self.workspace.read_vault_relative(&placement.file)? else {
-            return Ok(false);
-        };
-        Ok(crate::sops::document::keys_of(&text)?
-            .get(&placement.key)
-            .is_some_and(|state| !state.empty))
+        Ok(pending)
+    }
+
+    /// Ask the stores of every entry [`Plan::pending`] names. The plan has to
+    /// be judged again after.
+    ///
+    /// # Errors
+    ///
+    /// As [`fallback::ask`].
+    pub fn ask(
+        &mut self,
+        progress: &dyn Progress,
+        password: &mut dyn DatabasePassword,
+    ) -> Result<()> {
+        let pending = self.pending()?;
+        let wanted: Vec<fallback::Wanted<'_>> = pending
+            .iter()
+            .filter_map(|name| {
+                Some(fallback::Wanted {
+                    name,
+                    fallback: &self.specs.get(name)?.fallback,
+                })
+            })
+            .collect();
+        let answers = fallback::ask(self.workspace, progress, password, &wanted)?;
+        self.answers.extend(pending.into_iter().zip(answers));
+        Ok(())
+    }
+
+    /// The store each delivered value came from that safix does not hold, by
+    /// entry.
+    #[must_use]
+    pub fn answered(&self) -> BTreeMap<String, String> {
+        self.answers
+            .iter()
+            .filter_map(|(name, answer)| match answer {
+                Answer::Held { store, .. } => Some((name.clone(), store.clone())),
+                Answer::Absent(_) => None,
+            })
+            .collect()
     }
 
     /// The entry whose variable is `variable`, among the deliverable ones.
@@ -629,7 +754,12 @@ impl Plan<'_> {
             self.present(&from, visiting)?
         } else {
             match &spec.placement {
-                Some(placement) => self.stored(placement)? || spec.default.is_some(),
+                Some(placement) => {
+                    self.stored(placement)?
+                        || self.undecided(name, spec)
+                        || matches!(self.answers.get(name), Some(Answer::Held { .. }))
+                        || spec.default.is_some()
+                }
                 None => spec.default.is_some(),
             }
         };
@@ -637,9 +767,32 @@ impl Plan<'_> {
         Ok(answer)
     }
 
+    /// What the stores of every entry in `missing`, and of every entry those
+    /// are composed or extracted from, were asked.
+    fn asked(&self, missing: Vec<String>) -> Vec<String> {
+        let mut reached = BTreeSet::new();
+        self.reach(missing, &mut reached);
+        reached
+            .iter()
+            .filter_map(|name| match self.answers.get(name) {
+                Some(Answer::Absent(stores)) => Some(format!("{name}: {}", stores.join(", "))),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// Refuse missing required values and unsatisfied presence groups, from
-    /// structure alone.
-    fn judge(&mut self) -> Result<()> {
+    /// structure and from what the stores answered.
+    ///
+    /// An entry whose stores nobody has asked counts as holding a value, and
+    /// no presence group is judged while one is left: a store could still
+    /// change either answer.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::ValueMissing`], [`Error::PresenceViolated`], or whatever
+    /// reading the ciphertext files refuses.
+    pub fn judge(&mut self) -> Result<()> {
         let mut to_set: Vec<String> = Vec::new();
         let mut to_generate: Vec<String> = Vec::new();
         let mut held = BTreeSet::new();
@@ -660,10 +813,15 @@ impl Plan<'_> {
             }
         }
         if !to_set.is_empty() || !to_generate.is_empty() {
+            let asked = self.asked(to_set.iter().chain(&to_generate).cloned().collect());
             return Err(Error::ValueMissing {
                 to_set,
                 to_generate,
+                asked,
             });
+        }
+        if !self.pending()?.is_empty() {
+            return Ok(());
         }
 
         let mut groups: BTreeMap<(&'static str, &str), Vec<&str>> = BTreeMap::new();
@@ -885,7 +1043,17 @@ impl Plan<'_> {
             return Ok(None);
         };
         if !self.stored(placement_name)? {
-            return Ok(None);
+            return match self.answers.get(name) {
+                Some(Answer::Held { value, .. }) => Ok(Some(value.duplicate())),
+                Some(Answer::Absent(_)) => Ok(None),
+                None if spec.fallback.is_empty() => Ok(None),
+                // Never the default, nor nothing: no store was asked.
+                None => Err(Error::ValueMissing {
+                    to_set: vec![name.to_owned()],
+                    to_generate: Vec::new(),
+                    asked: Vec::new(),
+                }),
+            };
         }
         let placement = self.workspace.resolve(&self.user, placement_name)?;
         if let Some(public) = &placement.public {

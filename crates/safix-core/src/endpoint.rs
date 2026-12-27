@@ -445,6 +445,22 @@ pub trait Endpoint {
         None
     }
 
+    /// Whether the read that just returned `found` can be taken at its word by
+    /// a delivery, which asks the next store on an answer of "no such item".
+    ///
+    /// Called after [`Endpoint::read`] and only by a delivery, for a store
+    /// whose read reports as absent what it could not look at, or answers with
+    /// one of several items: a mapping's convergence reports either as its own
+    /// outcome, and a delivery has nobody to report it to.
+    ///
+    /// # Errors
+    ///
+    /// The store's refusal over that address, saying what the read passed
+    /// over.
+    fn vouch(&self, _address: &str, _found: bool) -> Result<()> {
+        Ok(())
+    }
+
     /// Whether a read error refuses the mapping, because the operator has to
     /// change something, rather than leaving it unjudged.
     fn refuses(&self, _error: &Error) -> bool {

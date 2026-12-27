@@ -37,6 +37,39 @@ pub(super) fn bulleted_remedy(items: &[String], remedy: &str) -> String {
     format!("\n\nSupplied by {remedy}:{}", bulleted(items))
 }
 
+/// What the stores of the missing entries were asked, or nothing where no
+/// store was.
+pub(super) fn asked(answers: &[String]) -> String {
+    if answers.is_empty() {
+        return String::new();
+    }
+    format!(
+        "\n\nThe stores their declarations fall back on hold no such item:{}",
+        bulleted(answers)
+    )
+}
+
+/// An item that is there and empty: not the absence that moves a delivery on
+/// to the next store.
+pub(super) fn fallback_empty(entry: &str, store: &str, address: &str) -> String {
+    format!(
+        "{entry} holds no value in safix, and the {store} item at '{address}' is there without a value.\n\
+        Nothing was delivered, and no later store was asked: the item exists, so it is not one safix may pass over.\n\
+        \n\
+        Give the item a value, or delete it if a later store is the one that holds it."
+    )
+}
+
+/// The provider's refusal of an entry that rests on a store.
+pub(super) fn fallback_not_served(entry: &str) -> String {
+    format!(
+        "{entry} holds no value in safix, and the secretspec provider reads no other store.\n\
+        \n\
+        Store it with safix sync or safix set, or run the command under safix run, which reads it \
+        from the stores its declaration names."
+    )
+}
+
 /// The declarations evaluated to a shape this runtime does not read, which is
 /// what a command and a flake module of two releases look like to each other.
 pub(super) fn nix_schema_mismatch(attribute: &str, cause: &str) -> String {

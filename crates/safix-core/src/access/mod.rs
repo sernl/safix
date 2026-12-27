@@ -16,6 +16,7 @@ pub mod config;
 pub mod log;
 pub mod reason;
 
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 pub use agent::{Detected, OPT_IN, VARIABLES, detect};
@@ -228,6 +229,29 @@ impl Access {
         self.append(progress, mode, holder, entries, command, None)
     }
 
+    /// [`Access::record`] for a delivery that read values from mapped stores:
+    /// `answered` is the store each came from, by entry, and an empty one
+    /// writes the record [`Access::record`] writes.
+    ///
+    /// # Errors
+    ///
+    /// As [`Access::record`].
+    pub fn record_answered(
+        &self,
+        progress: &dyn Progress,
+        holder: &str,
+        entries: &[&str],
+        command: Option<&str>,
+        answered: BTreeMap<String, String>,
+    ) -> Result<()> {
+        if !self.config.enabled {
+            return Ok(());
+        }
+        let mut record = self.entry(Mode::Named, holder, entries, command, None);
+        record.fallback = (!answered.is_empty()).then_some(answered);
+        self.write(progress, &[record])
+    }
+
     /// The refusal for a reason this run did not give.
     fn refusal(&self, level: Level, repository: Level) -> Error {
         let whom = match level {
@@ -345,6 +369,7 @@ impl Access {
             },
             entries: (several || entries.len() > 1)
                 .then(|| entries.iter().map(|entry| (*entry).to_owned()).collect()),
+            fallback: None,
             command: command.map(str::to_owned),
             outcome: if refused.is_some() {
                 "refused"

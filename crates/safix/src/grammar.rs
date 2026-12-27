@@ -308,6 +308,9 @@ pub(crate) const NO_REDACT: Flag = Flag::switch("--no-redact");
 /// `--repository <dir>`: the directory a credential command finds its
 /// repository from.
 pub(crate) const REPOSITORY: Flag = Flag::valued("--repository", Kind::Path);
+/// `--no-fallback`: read no mapped store for an entry safix holds no value
+/// for.
+pub(crate) const NO_FALLBACK: Flag = Flag::switch("--no-fallback");
 /// `--set-missing`: `run` asks for the selected entries that hold no value.
 pub(crate) const SET_MISSING: Flag = Flag::switch("--set-missing");
 /// `--format <shell|dotenv|json|gha>`.
@@ -405,9 +408,9 @@ pub(crate) const EDIT: Grammar = Grammar {
 /// `safix get`.
 pub(crate) const GET: Grammar = Grammar {
     name: "get",
-    form: "get [--reason <text>] [<user>] <name>",
+    form: "get [--no-fallback] [--reason <text>] [<user>] <name>",
     summary: "decrypt one key to stdout",
-    forms: &[leading(&[REASON], USER_ENTRY)],
+    forms: &[leading(&[NO_FALLBACK, REASON], USER_ENTRY)],
 };
 
 /// `safix view`.
@@ -422,7 +425,8 @@ pub(crate) const VIEW: Grammar = Grammar {
 pub(crate) const RUN: Grammar = Grammar {
     name: "run",
     form: "run --scope <scope> | --only <name>... | --all [--inherit-identity] \
-           [--allow-disk-staging] [--redact | --no-redact] [--set-missing] [--reason <text>] \
+           [--allow-disk-staging] [--redact | --no-redact] [--set-missing] [--no-fallback] \
+           [--reason <text>] \
            [<user>] -- <command> [<argument>...]",
     summary: "start a command with entries in its environment",
     // `--redact` and `--no-redact` exclude each other, so each selection has
@@ -434,6 +438,7 @@ pub(crate) const RUN: Grammar = Grammar {
             ALLOW_DISK_STAGING,
             REDACT,
             SET_MISSING,
+            NO_FALLBACK,
             REASON,
         ]),
         run_form(&[
@@ -442,6 +447,7 @@ pub(crate) const RUN: Grammar = Grammar {
             ALLOW_DISK_STAGING,
             NO_REDACT,
             SET_MISSING,
+            NO_FALLBACK,
             REASON,
         ]),
         run_form(&[
@@ -450,6 +456,7 @@ pub(crate) const RUN: Grammar = Grammar {
             ALLOW_DISK_STAGING,
             REDACT,
             SET_MISSING,
+            NO_FALLBACK,
             REASON,
         ]),
         run_form(&[
@@ -458,6 +465,7 @@ pub(crate) const RUN: Grammar = Grammar {
             ALLOW_DISK_STAGING,
             NO_REDACT,
             SET_MISSING,
+            NO_FALLBACK,
             REASON,
         ]),
         run_form(&[
@@ -466,6 +474,7 @@ pub(crate) const RUN: Grammar = Grammar {
             ALLOW_DISK_STAGING,
             REDACT,
             SET_MISSING,
+            NO_FALLBACK,
             REASON,
         ]),
         run_form(&[
@@ -474,6 +483,7 @@ pub(crate) const RUN: Grammar = Grammar {
             ALLOW_DISK_STAGING,
             NO_REDACT,
             SET_MISSING,
+            NO_FALLBACK,
             REASON,
         ]),
     ],
@@ -521,13 +531,20 @@ const CREDENTIAL_HOST: &[Kind] = &[
 pub(crate) const ENV: Grammar = Grammar {
     name: "env",
     form: "env --scope <scope> | --only <name>... | --all \
-           --format shell|dotenv|json|gha [--allow-terminal] [--reason <text>] [<user>]",
+           --format shell|dotenv|json|gha [--allow-terminal] [--no-fallback] \
+           [--reason <text>] [<user>]",
     summary: "print entries for another program to read",
     forms: &[
-        leading(&[SCOPE, FORMAT, ALLOW_TERMINAL, REASON], &[Kind::User]),
-        leading(&[ONLY, FORMAT, ALLOW_TERMINAL, REASON], &[Kind::User]),
         leading(
-            &[ALL_ENTRIES, FORMAT, ALLOW_TERMINAL, REASON],
+            &[SCOPE, FORMAT, ALLOW_TERMINAL, NO_FALLBACK, REASON],
+            &[Kind::User],
+        ),
+        leading(
+            &[ONLY, FORMAT, ALLOW_TERMINAL, NO_FALLBACK, REASON],
+            &[Kind::User],
+        ),
+        leading(
+            &[ALL_ENTRIES, FORMAT, ALLOW_TERMINAL, NO_FALLBACK, REASON],
             &[Kind::User],
         ),
     ],

@@ -83,7 +83,7 @@
 //! anyone allowed to read those versions, until it ages out of the store.
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use super::{Backend, Held, Location, StoreTarget, json, process};
@@ -98,6 +98,10 @@ pub const STATE_SUFFIX: &str = ".safix-sync-state";
 
 /// The file the CLI reads the value from: this process's pipe.
 const FROM_STDIN: &str = "file:///dev/stdin";
+
+/// What Secrets Manager says of a secret that exists without a current version,
+/// under the code it gives a name it does not hold.
+const NO_CURRENT_VERSION: &str = "secret value for staging label";
 
 /// What a read observed of one name.
 #[derive(Clone)]
@@ -125,6 +129,8 @@ pub struct Aws {
     endpoint: Option<String>,
     prefix: Option<String>,
     observed: RefCell<BTreeMap<String, Observed>>,
+    /// The secrets a read found to exist with no current version.
+    unvalued: RefCell<BTreeSet<String>>,
 }
 
 impl Aws {
@@ -149,6 +155,7 @@ impl Aws {
             endpoint: location.endpoint.clone(),
             prefix: location.prefix.clone(),
             observed: RefCell::new(BTreeMap::new()),
+            unvalued: RefCell::new(BTreeSet::new()),
         };
         let arguments = aws.arguments(&["sts", "get-caller-identity"]);
         let answer = aws.run(&arguments, None)?;
@@ -337,6 +344,13 @@ impl Aws {
 }
 
 impl Backend for Aws {
+    fn vouch(&self, address: &str, _found: bool) -> Result<()> {
+        if self.unvalued.borrow().contains(address) {
+            return Err(self.unreadable(address, "the secret exists and has no current value"));
+        }
+        Ok(())
+    }
+
     fn location(&self) -> String {
         let region = self
             .region
@@ -369,6 +383,9 @@ impl Backend for Aws {
                 self.observed
                     .borrow_mut()
                     .insert(name.to_owned(), Observed::Absent);
+                if answer.stderr.contains(NO_CURRENT_VERSION) {
+                    self.unvalued.borrow_mut().insert(name.to_owned());
+                }
                 return Ok(None);
             }
             return Err(self.failed(name, &arguments, answer.stderr));

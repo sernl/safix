@@ -40,6 +40,7 @@
           { "$ref": "#/$defs/vaultGitignoreMissing" },
           { "$ref": "#/$defs/vaultRelocationPending" },
           { "$ref": "#/$defs/valuelessOptional" },
+          { "$ref": "#/$defs/restsOnFallback" },
           { "$ref": "#/$defs/presenceUnsatisfied" },
           { "$ref": "#/$defs/toolResolvedFromPath" },
           { "$ref": "#/$defs/unknownFinding" }
@@ -245,6 +246,29 @@
         "defaulted": { "type": "boolean", "description": "Whether a default covers the missing value. The default is never part of a report." }
       }
     },
+    "restsOnFallback": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "fails", "remedies", "user", "name", "file", "fallback"],
+      "properties": {
+        "code": { "const": "safix::check::rests_on_fallback" },
+        "fails": { "const": false },
+        "remedies": { "$ref": "#/$defs/remedies" },
+        "user": { "type": "string" },
+        "name": { "type": "string" },
+        "file": { "type": "string" },
+        "fallback": {
+          "type": "array",
+          "description": "The stores a delivery asks, in order, each with the mapping it is read through. No store was asked for this report.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["target", "mapping"],
+            "properties": { "target": { "type": "string" }, "mapping": { "type": "string" } }
+          }
+        }
+      }
+    },
     "presenceUnsatisfied": {
       "type": "object",
       "additionalProperties": false,
@@ -437,6 +461,7 @@
               "safix::check::vault_gitignore_missing",
               "safix::check::vault_relocation_pending",
               "safix::check::valueless_optional",
+              "safix::check::rests_on_fallback",
               "safix::check::presence_unsatisfied",
               "safix::check::tool_resolved_from_path"
             ]

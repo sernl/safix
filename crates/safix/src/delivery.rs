@@ -77,6 +77,8 @@ pub(crate) fn selection_flag(
 }
 
 /// Settle the reason and record the access, before anything is decrypted.
+///
+/// For a plan that asks no store; [`settled`] is the one that may.
 pub(crate) fn record(
     workspace: &safix_core::Workspace,
     verb: access::Verb,
@@ -111,6 +113,7 @@ pub(crate) fn run_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     let mut allow_disk_staging = false;
     let mut masking: Option<Masking> = None;
     let mut set_missing = false;
+    let mut fallback = true;
     let mut rest = arguments;
     let command = loop {
         let Some((first, tail)) = rest.split_first() else {
@@ -126,6 +129,7 @@ pub(crate) fn run_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
             word if word == grammar::INHERIT_IDENTITY.spelling => inherit_identity = true,
             word if word == grammar::ALLOW_DISK_STAGING.spelling => allow_disk_staging = true,
             word if word == grammar::SET_MISSING.spelling => set_missing = true,
+            word if word == grammar::NO_FALLBACK.spelling => fallback = false,
             word if word == grammar::REDACT.spelling => ask(&mut masking, Masking::Every)?,
             word if word == grammar::NO_REDACT.spelling => ask(&mut masking, Masking::Off)?,
             flag if flag.starts_with('-') => return Err(Refusal::Usage { form: FORM }),
@@ -149,20 +153,24 @@ pub(crate) fn run_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
         Some(user) => user,
         None => workspace.default_user()?,
     };
-    let mut plan = match planned(&workspace, &user, &selection, set_missing)? {
+    let plan = deliver::prepare(&workspace, &user, &selection, fallback)?;
+    let mut plan = match settled(
+        &workspace,
+        plan,
+        &Settling {
+            verb: access::Verb::Run,
+            reason,
+            user: &user,
+            command: Some(program),
+            set_missing,
+            judged: false,
+        },
+    )? {
         Ok(plan) => plan,
         Err(status) => return Ok(crate::abort::exit_code(status)),
     };
     drop(held);
     plan.mask(masking.unwrap_or(Masking::Declared));
-    record(
-        &workspace,
-        access::Verb::Run,
-        reason,
-        &user,
-        &plan,
-        Some(program),
-    )?;
     let mut delivery = plan.decrypt(Files::staged(allow_disk_staging))?;
     let redactor = matcher(&mut delivery)?;
     let program_arguments: Vec<OsString> = program_arguments.iter().map(OsString::from).collect();
@@ -241,32 +249,91 @@ fn waited(
     }
 }
 
-/// `run`'s plan, after asking for the selected values it is missing when
-/// `set_missing` says to; `Err` holds the status of a set that failed.
-fn planned<'w>(
-    workspace: &'w safix_core::Workspace,
-    user: &str,
-    selection: &Selection,
+/// What [`settled`] needs beside the plan.
+struct Settling<'a> {
+    verb: access::Verb,
+    reason: Option<String>,
+    user: &'a str,
+    command: Option<&'a str>,
     set_missing: bool,
+    /// Whether the caller has judged the plan already.
+    judged: bool,
+}
+
+/// The plan judged, its undecided entries asked of their stores, and the
+/// access recorded; `Err` holds the status of a `--set-missing` write that
+/// failed.
+///
+/// An entry no store could supply is refused before one is opened, and the reason
+/// is settled before one is asked. The record is written once the stores have
+/// answered, because it names them, and before any value is delivered. Under
+/// `--set-missing` the stores are asked first, so that only an entry none of
+/// them holds is prompted for.
+fn settled<'w>(
+    workspace: &'w safix_core::Workspace,
+    mut plan: deliver::Plan<'w>,
+    settling: &Settling<'_>,
 ) -> Result<Result<deliver::Plan<'w>, i32>, Refusal> {
-    match deliver::plan(workspace, user, selection) {
+    let undecided = !plan.pending()?.is_empty();
+    if !settling.judged
+        && !(undecided && settling.set_missing)
+        && let Err(status) = judged(workspace, &mut plan, settling)?
+    {
+        return Ok(Err(status));
+    }
+    let names: Vec<String> = plan.selected().into_iter().map(str::to_owned).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let access = Access::begin(
+        workspace,
+        settling.verb,
+        settling.reason.clone().map(Supplied::flag),
+        settling.user,
+        &names,
+        &crate::Terminal,
+    )?;
+    if undecided {
+        plan.ask(&crate::Terminal, &mut crate::prompt::Prompted)?;
+        if let Err(status) = judged(workspace, &mut plan, settling)? {
+            return Ok(Err(status));
+        }
+    }
+    access.record_answered(
+        &crate::Terminal,
+        settling.user,
+        &names,
+        settling.command,
+        plan.answered(),
+    )?;
+    Ok(Ok(plan))
+}
+
+/// Judge the plan, asking for the values it is missing when `--set-missing`
+/// says to; `Err` holds the status of a set that failed.
+fn judged(
+    workspace: &safix_core::Workspace,
+    plan: &mut deliver::Plan<'_>,
+    settling: &Settling<'_>,
+) -> Result<Result<(), i32>, Refusal> {
+    match plan.judge() {
         Err(Error::ValueMissing {
             to_set,
             to_generate,
-        }) if set_missing && to_generate.is_empty() => {
+            ..
+        }) if settling.set_missing && to_generate.is_empty() => {
             let status = set::run_missing_among(
                 workspace,
                 &crate::Terminal,
                 &mut crate::prompt::Prompted,
-                user,
+                settling.user,
                 Some(&to_set),
             )?;
             if status != 0 {
                 return Ok(Err(status));
             }
-            Ok(Ok(deliver::plan(workspace, user, selection)?))
+            plan.judge()?;
+            Ok(Ok(()))
         }
-        planned => Ok(Ok(planned?)),
+        judged => Ok(Ok(judged?)),
     }
 }
 
@@ -280,6 +347,7 @@ pub(crate) fn env_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     let mut reason: Option<String> = None;
     let mut format: Option<Format> = None;
     let mut allow_terminal = false;
+    let mut fallback = true;
     let mut rest = arguments;
     while let Some((first, tail)) = rest.split_first() {
         rest = tail;
@@ -293,6 +361,7 @@ pub(crate) fn env_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
                 format = Some(Format::named(named).ok_or(Refusal::Usage { form: FORM })?);
             }
             word if word == grammar::ALLOW_TERMINAL.spelling => allow_terminal = true,
+            word if word == grammar::NO_FALLBACK.spelling => fallback = false,
             word if word == grammar::REASON.spelling => {
                 reason = Some(value_of(&mut rest, FORM)?.clone());
             }
@@ -316,7 +385,8 @@ pub(crate) fn env_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
         Some(user) => user,
         None => workspace.default_user()?,
     };
-    let plan = deliver::plan(&workspace, &user, &selection)?;
+    let mut plan = deliver::prepare(&workspace, &user, &selection, fallback)?;
+    plan.judge()?;
     deliver::format::check_variables(format, plan.variables())?;
     if let Some(entry) = plan.file_shaped().first() {
         return Err(Error::PathNotDeliverable {
@@ -324,7 +394,21 @@ pub(crate) fn env_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
         }
         .into());
     }
-    record(&workspace, access::Verb::Env, reason, &user, &plan, None)?;
+    let plan = match settled(
+        &workspace,
+        plan,
+        &Settling {
+            verb: access::Verb::Env,
+            reason,
+            user: &user,
+            command: None,
+            set_missing: false,
+            judged: true,
+        },
+    )? {
+        Ok(plan) => plan,
+        Err(status) => return Ok(crate::abort::exit_code(status)),
+    };
     let delivery = plan.decrypt(Files::Refused)?;
     deliver::format::write(
         format,

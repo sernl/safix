@@ -37,6 +37,12 @@
       "description": "The entries, for run, env and credential, which deliver several in one record.",
       "items": { "type": "string" }
     },
+    "fallback": {
+      "type": "object",
+      "description": "The mapped store each value came from that safix did not hold, by entry; absent when safix held every one. An entry a delivered value is composed or extracted from may appear here and not among the entries.",
+      "minProperties": 1,
+      "additionalProperties": { "type": "string" }
+    },
     "command": {
       "type": "string",
       "description": "The first word of the command `safix run` started, and nothing after it; for credential, the protocol: aws, cargo or terraform."
@@ -96,6 +102,10 @@
       "if": { "properties": { "verb": { "enum": ["run", "env", "credential"] } } },
       "then": { "not": { "required": ["entry"] } },
       "else": { "not": { "required": ["entries"] } }
+    },
+    {
+      "if": { "properties": { "verb": { "not": { "enum": ["get", "run", "env"] } } } },
+      "then": { "not": { "required": ["fallback"] } }
     },
     {
       "if": { "properties": { "verb": { "not": { "enum": ["run", "credential"] } } } },

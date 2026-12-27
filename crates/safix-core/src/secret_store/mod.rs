@@ -220,6 +220,12 @@ pub(crate) trait Backend {
     /// The listed names one address accounts for.
     fn claimed(&self, address: &str) -> Vec<String>;
 
+    /// [`Endpoint::vouch`], for a store whose client reports as missing a
+    /// secret that is there.
+    fn vouch(&self, _address: &str, _found: bool) -> Result<()> {
+        Ok(())
+    }
+
     /// [`Endpoint::withheld`], for a store that never returns a value.
     fn withheld(&self, _address: &str) -> Option<Error> {
         None
@@ -383,6 +389,10 @@ impl Endpoint for Store {
             mode,
             empty: existing == Existing::Present,
         }
+    }
+
+    fn vouch(&self, address: &str, found: bool) -> Result<()> {
+        self.backend.vouch(address, found)
     }
 
     fn withheld(&self, address: &str) -> Option<Error> {

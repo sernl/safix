@@ -256,6 +256,20 @@ fn entry_fields(finding: &Finding) -> Option<Value> {
             "profile": profile,
             "defaulted": defaulted,
         }),
+        Finding::RestsOnFallback {
+            user,
+            name,
+            file,
+            fallback,
+        } => json!({
+            "user": user,
+            "name": name,
+            "file": file,
+            "fallback": fallback
+                .iter()
+                .map(|store| json!({ "target": store.target, "mapping": store.mapping }))
+                .collect::<Vec<_>>(),
+        }),
         Finding::PresenceUnsatisfied {
             profile,
             group,
@@ -412,6 +426,15 @@ mod tests {
             Finding::VaultGitignoreMissing,
             Finding::VaultRelocationPending {
                 file: text("secrets/safix/users/alice/secrets.yaml"),
+            },
+            Finding::RestsOnFallback {
+                user: text("alice"),
+                name: text("api-token"),
+                file: file.clone(),
+                fallback: vec![safix_core::model::Fallback {
+                    target: text("openbao"),
+                    mapping: text("token"),
+                }],
             },
             Finding::ValuelessOptional {
                 user: text("alice"),

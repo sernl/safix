@@ -398,6 +398,24 @@ pub enum Finding {
         defaulted: bool,
     },
 
+    /// An entry safix holds no value for that a delivery reads from a mapped
+    /// store.
+    ///
+    /// Reported in place of the missing value, whether or not the entry is
+    /// required, because `run`, `env` and `get` may still deliver it. No store
+    /// is asked here, so it does not say that one holds it.
+    RestsOnFallback {
+        /// The user whose copy has no value.
+        user: String,
+        /// The placement name.
+        name: String,
+        /// The file that would hold the value.
+        file: String,
+        /// The stores asked, in order, each with the mapping it is read
+        /// through.
+        fallback: Vec<crate::model::Fallback>,
+    },
+
     /// A presence group of a profile whose members are not present the way
     /// its mode asks.
     PresenceUnsatisfied {
@@ -428,15 +446,17 @@ pub enum Finding {
 impl Finding {
     /// Whether this finding fails the run.
     ///
-    /// Every finding does except three notes: [`Finding::RecipientRosterTagMatched`],
+    /// Every finding does except four notes: [`Finding::RecipientRosterTagMatched`],
     /// which qualifies a run that found no drift rather than reporting any,
-    /// [`Finding::ValuelessOptional`] and [`Finding::ToolResolvedFromPath`].
+    /// [`Finding::ValuelessOptional`], [`Finding::RestsOnFallback`] and
+    /// [`Finding::ToolResolvedFromPath`].
     #[must_use]
     pub const fn fails(&self) -> bool {
         !matches!(
             self,
             Self::RecipientRosterTagMatched { .. }
                 | Self::ValuelessOptional { .. }
+                | Self::RestsOnFallback { .. }
                 | Self::ToolResolvedFromPath { .. }
         )
     }
@@ -518,7 +538,8 @@ fn in_scope(workspace: &Workspace, profile: &str) -> bool {
 /// Every presence group, judged per profile.
 ///
 /// A member is present when any of its holders' copies holds a value, or when
-/// a default covers it.
+/// a default covers it. A group with none present and one resting on a store is
+/// left to the delivery that asks that store.
 fn presence(
     workspace: &Workspace,
     documents: &mut Documents,
@@ -547,6 +568,9 @@ fn presence(
         }
         for ((group, mode), members) in groups {
             let mut present = Vec::new();
+            // A store decides whether such a member holds a value, so a group
+            // short of one is for the delivery that asks to judge.
+            let mut undecided = false;
             for member in &members {
                 let Some(promise) = entries.get(*member) else {
                     continue;
@@ -554,11 +578,15 @@ fn presence(
                 let mut has = promise.default.is_some();
                 if let Some(name) = &promise.placement {
                     for holder in &promise.holders {
-                        if let Some(placement) =
+                        let Some(placement) =
                             placements.held_by(holder).and_then(|held| held.get(name))
-                            && documents.has_value(workspace, &placement.file, &placement.key)?
-                        {
+                        else {
+                            continue;
+                        };
+                        if documents.has_value(workspace, &placement.file, &placement.key)? {
                             has = true;
+                        } else {
+                            undecided |= !placement.fallback.is_empty();
                         }
                     }
                 }
@@ -566,7 +594,9 @@ fn presence(
                     present.push((*member).to_owned());
                 }
             }
-            let satisfied = if mode == "exactly_one" {
+            let satisfied = if undecided && present.is_empty() {
+                true
+            } else if mode == "exactly_one" {
                 present.len() == 1
             } else {
                 !present.is_empty()
@@ -1133,6 +1163,15 @@ fn values(
                 continue;
             }
             if documents.has_value(workspace, &placement.file, &placement.key)? {
+                continue;
+            }
+            if !placement.fallback.is_empty() {
+                findings.push(Finding::RestsOnFallback {
+                    user: user.to_owned(),
+                    name: name.clone(),
+                    file: placement.file.clone(),
+                    fallback: placement.fallback.clone(),
+                });
                 continue;
             }
             if let Some((profile, entry)) = promise

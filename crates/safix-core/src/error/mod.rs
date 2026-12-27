@@ -2431,15 +2431,37 @@ pub enum Error {
 
     /// Selected entries that must be delivered hold no value and no default.
     #[error(
-        "these entries hold no value yet:{}{}",
+        "these entries hold no value yet:{}{}{}",
         bulleted_remedy(.to_set, "safix set <user> <name>"),
-        bulleted_remedy(.to_generate, "safix generate <user>")
+        bulleted_remedy(.to_generate, "safix generate <user>"),
+        prose::asked(.asked)
     )]
     ValueMissing {
         /// Entries a person stores a value for.
         to_set: Vec<String>,
         /// Entries a generator mints.
         to_generate: Vec<String>,
+        /// What the stores a missing entry names were asked, each as
+        /// `<entry>: <store> at <address>, …`; empty when none was.
+        asked: Vec<String>,
+    },
+
+    /// A store an entry falls back on holds the item with no value in it.
+    #[error("{}", prose::fallback_empty(entry, store, address))]
+    FallbackEmpty {
+        /// The entry.
+        entry: String,
+        /// The store's word.
+        store: &'static str,
+        /// The address that was read.
+        address: String,
+    },
+
+    /// The secretspec provider was asked for an entry only a store may hold.
+    #[error("{}", prose::fallback_not_served(entry))]
+    FallbackNotServed {
+        /// The entry.
+        entry: String,
     },
 
     /// A presence group is not satisfied by the selection.
