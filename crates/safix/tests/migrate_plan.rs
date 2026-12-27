@@ -1165,9 +1165,9 @@ fn a_passphrase_protected_source_identity_is_asked_for_once_and_left_nowhere() {
     commit(&fixture, "policy");
 
     let plan_path = out.join("plan.json");
-    let without_terminal = fixture.run_leading_a_session(
+    let without_terminal = fixture.run_env(
         &["migrate", plan_path.to_str().unwrap()],
-        "",
+        Some(""),
         &[NO_NIX, DUMMY_STORE],
     );
     let without_terminal = without_terminal
