@@ -562,7 +562,7 @@ fn an_entry_resting_on_a_fallback_is_refused() {
     let held = session.call("provider.get", &convention("API_TOKEN"));
     assert_eq!(held["result"]["value"], "CANARY-token-1");
     session.finish();
-    assert!(fixture.bao_recorded("argv").is_empty());
+    assert_eq!(fixture.bao_recorded("argv"), Vec::<String>::new());
 }
 
 #[test]

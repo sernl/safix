@@ -69,8 +69,7 @@ in
         ++ lib.optional p.intermediary "${at} sets fallback on an intermediary, which is never delivered"
         ++ lib.optional (repeated != [ ]) "${at} names the fallback '${builtins.head repeated}' twice"
         ++ map (
-          word:
-          "${at} names the fallback '${word}', which no missing value is read from: ${withheld.${word}}"
+          word: "${at} names the fallback '${word}', which no missing value is read from: ${withheld.${word}}"
         ) named
         ++ map (
           word:

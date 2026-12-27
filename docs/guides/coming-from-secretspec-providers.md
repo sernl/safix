@@ -12,6 +12,9 @@ A sync target keeps a safix entry and an item in the other store from drifting a
 Each row names the modes its target serves; the tool's version, where a two-way mapping keeps its memory and what was observed of each target are in [the targets at a glance](../reference/cli/password-managers.md#the-targets-at-a-glance).
 Where a row says secretspec reads through safix, the route is secretspec's `safix://` provider, described in [secretspec](secretspec.md).
 
+A secret whose `providers` list several stores becomes an entry with a mapping in each store and a [`fallback`](../reference/declaration-file.md#fallback) naming them in order, which `safix run`, `safix env` and `safix get` read while safix holds no value; the reference says which targets may be named.
+Unlike `providers`, a value safix holds always wins, and a store that cannot answer ends the run rather than being passed over.
+
 ## The providers
 
 | secretspec provider | What safix offers |
