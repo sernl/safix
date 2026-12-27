@@ -77,6 +77,7 @@ finding_codes! {
     ValuelessOptional => "safix::check::valueless_optional",
     PresenceUnsatisfied => "safix::check::presence_unsatisfied",
     ToolResolvedFromPath => "safix::check::tool_resolved_from_path",
+    AskedEachRun => "safix::check::asked_each_run",
 }
 
 /// The namespace shared by every finding code.

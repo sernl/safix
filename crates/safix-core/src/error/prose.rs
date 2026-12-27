@@ -1671,6 +1671,13 @@ pub(super) fn stamp_record_unparsable(path: &str) -> String {
     )
 }
 
+/// The clause naming the entry a refused one is read by.
+pub(super) fn read_by(entry: Option<&str>) -> String {
+    entry.map_or_else(String::new, |entry| {
+        format!(", and {entry} is read from it")
+    })
+}
+
 /// ` on line N`, or nothing for a source without lines.
 pub(super) fn on_line(line: Option<usize>) -> String {
     line.map(|line| format!(" on line {line}"))

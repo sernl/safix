@@ -2442,6 +2442,40 @@ pub enum Error {
         to_generate: Vec<String>,
     },
 
+    /// A verb other than `run` reached an entry asked for each run.
+    #[error(
+        "{name} is declared stored = false, so it holds no value{}: safix run asks for it \
+        at the terminal each time, and nothing keeps it.\n\n\
+        Deliver it with safix run --only {name} -- <command>, or drop stored = false from \
+        its declaration to store one.",
+        prose::read_by(.read_by.as_deref())
+    )]
+    EntryNotStored {
+        /// The entry declared `stored = false`.
+        name: String,
+        /// The entry that was named, where it is one read from it.
+        read_by: Option<String>,
+    },
+
+    /// `run` has entries to ask for and no terminal to ask on.
+    #[error(
+        "safix run asks for these entries at the terminal, and there is none:{}\n\n\
+        Nothing was decrypted or started. Start it from a terminal; an entry that is \
+        stored can instead be given a value beforehand with safix set.",
+        bulleted(.entries)
+    )]
+    PromptNeedsTerminal {
+        /// The entries, in the order they would be asked for.
+        entries: Vec<String>,
+    },
+
+    /// A required entry asked for by `run` was answered with nothing.
+    #[error("{entry} is required and was answered with nothing; nothing was decrypted or started")]
+    AnswerEmpty {
+        /// The entry.
+        entry: String,
+    },
+
     /// A presence group is not satisfied by the selection.
     #[error("{rule} of these entries must hold a value:{}", bulleted(.entries))]
     PresenceViolated {

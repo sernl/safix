@@ -529,12 +529,7 @@ fn refuse_undeclared(workspace: &Workspace, act: &Act, user: &str, name: &str) -
         declarations: workspace.declared(),
     })?;
     if !held.contains_key(name) {
-        return Err(Error::UnknownName {
-            user: user.to_owned(),
-            name: name.to_owned(),
-            held: held.keys().cloned().collect(),
-            declarations: workspace.declared(),
-        });
+        return Err(workspace.unheld(user, name, held.keys().cloned().collect()));
     }
     if let Act::Set(policy) = act {
         let policies = workspace.rotation_policies()?;

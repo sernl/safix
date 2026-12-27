@@ -388,6 +388,12 @@ pub fn plan(workspace: &Workspace, user: &str, source: Source, only: &[String]) 
             undeclared.push(assignment);
             continue;
         };
+        if delivered.unstored {
+            return Err(Error::EntryNotStored {
+                name: entry.clone(),
+                read_by: None,
+            });
+        }
         let Some(placement) = &delivered.placement else {
             return Err(Error::ImportEntryDerived {
                 key: assignment.key.clone(),

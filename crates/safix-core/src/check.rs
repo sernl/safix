@@ -423,14 +423,27 @@ pub enum Finding {
         /// The variable that would pin it.
         variable: &'static str,
     },
+
+    /// An entry declared `stored = false`, which `run` asks for each time.
+    ///
+    /// Said so that nobody looks for its value; it does not fail the run.
+    AskedEachRun {
+        /// The profile the declaration belongs to.
+        profile: String,
+        /// The entry.
+        name: String,
+        /// The variable a run delivers it as.
+        variable: String,
+    },
 }
 
 impl Finding {
     /// Whether this finding fails the run.
     ///
-    /// Every finding does except three notes: [`Finding::RecipientRosterTagMatched`],
+    /// Every finding does except four notes: [`Finding::RecipientRosterTagMatched`],
     /// which qualifies a run that found no drift rather than reporting any,
-    /// [`Finding::ValuelessOptional`] and [`Finding::ToolResolvedFromPath`].
+    /// [`Finding::ValuelessOptional`], [`Finding::ToolResolvedFromPath`] and
+    /// [`Finding::AskedEachRun`].
     #[must_use]
     pub const fn fails(&self) -> bool {
         !matches!(
@@ -438,6 +451,7 @@ impl Finding {
             Self::RecipientRosterTagMatched { .. }
                 | Self::ValuelessOptional { .. }
                 | Self::ToolResolvedFromPath { .. }
+                | Self::AskedEachRun { .. }
         )
     }
 }
@@ -478,8 +492,29 @@ pub fn run(workspace: &Workspace, only: Option<&str>) -> Result<Vec<Finding>> {
     vault_relocation(workspace, &mut findings)?;
     presence(workspace, &mut documents, &mut findings)?;
     tools(workspace, &mut findings);
+    asked_each_run(workspace, &mut findings)?;
 
     Ok(findings)
+}
+
+/// The entries of every reported profile that nothing stores.
+fn asked_each_run(workspace: &Workspace, findings: &mut Vec<Finding>) -> Result<()> {
+    for (profile, entries) in &workspace.contract()?.profiles {
+        if !in_scope(workspace, profile) {
+            continue;
+        }
+        findings.extend(
+            entries
+                .iter()
+                .filter(|(_, entry)| !entry.stored)
+                .map(|(name, entry)| Finding::AskedEachRun {
+                    profile: profile.clone(),
+                    name: name.clone(),
+                    variable: entry.variable.clone(),
+                }),
+        );
+    }
+    Ok(())
 }
 
 /// The tools a declaration-file run reads from `PATH` because nothing pinned
@@ -518,7 +553,8 @@ fn in_scope(workspace: &Workspace, profile: &str) -> bool {
 /// Every presence group, judged per profile.
 ///
 /// A member is present when any of its holders' copies holds a value, or when
-/// a default covers it.
+/// a default covers it. One that a run asks for each time can satisfy a group
+/// that nothing else does.
 fn presence(
     workspace: &Workspace,
     documents: &mut Documents,
@@ -547,10 +583,12 @@ fn presence(
         }
         for ((group, mode), members) in groups {
             let mut present = Vec::new();
+            let mut askable = false;
             for member in &members {
                 let Some(promise) = entries.get(*member) else {
                     continue;
                 };
+                askable |= !promise.stored;
                 let mut has = promise.default.is_some();
                 if let Some(name) = &promise.placement {
                     for holder in &promise.holders {
@@ -567,9 +605,9 @@ fn presence(
                 }
             }
             let satisfied = if mode == "exactly_one" {
-                present.len() == 1
+                present.len() == 1 || (present.is_empty() && askable)
             } else {
-                !present.is_empty()
+                !present.is_empty() || askable
             };
             if !satisfied {
                 findings.push(Finding::PresenceUnsatisfied {

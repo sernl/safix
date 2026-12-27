@@ -69,6 +69,10 @@ const DERIVED: ProtocolError = ProtocolError::new(
     Kind::InvalidParams,
     "the entry is derived from other entries and has no stored value",
 );
+const NOT_STORED: ProtocolError = ProtocolError::new(
+    Kind::InvalidParams,
+    "safix::entry_not_stored: safix run asks for the entry each time and nothing keeps it",
+);
 const NOT_HELD: ProtocolError = ProtocolError::new(Kind::PermissionDenied, "safix::unknown_name");
 
 /// The profile a request names, refused unless it is the default or declared.
@@ -134,6 +138,9 @@ fn declared_for_anyone(
 }
 
 fn entry(name: &str, deliverable: &Deliverable) -> Result<Resolved, ProtocolError> {
+    if deliverable.unstored {
+        return Err(NOT_STORED);
+    }
     deliverable
         .placement
         .clone()
