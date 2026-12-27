@@ -118,7 +118,8 @@ in
           found = map (word: { inherit word; } // mappingFor name p word) p.fallback;
         in
         {
-          refusals = if words != [ ] then words else lib.concatMap (f: lib.optional (f ? refusal) f.refusal) found;
+          refusals =
+            if words != [ ] then words else lib.concatMap (f: lib.optional (f ? refusal) f.refusal) found;
           fallback = map (f: {
             target = f.word;
             mapping = f.id;
@@ -131,8 +132,7 @@ in
           _: held:
           lib.concatLists (
             lib.mapAttrsToList (
-              name: p:
-              lib.optionals (p ? fallback && p.origin != "shared") (judged name p).refusals
+              name: p: lib.optionals (p ? fallback && p.origin != "shared") (judged name p).refusals
             ) held
           )
         ) placements

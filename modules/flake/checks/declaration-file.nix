@@ -403,12 +403,13 @@
           projection = fallbackForm { fallback = [ "pass" ]; } { };
         in
         projection.violations == [ ]
-        && projection.placements.alice.token.fallback == [
-          {
-            target = "pass";
-            mapping = "token";
-          }
-        ];
+        &&
+          projection.placements.alice.token.fallback == [
+            {
+              target = "pass";
+              mapping = "token";
+            }
+          ];
       fallbackUndeclared = (fallbackForm { } { }).placements.alice.token ? fallback;
     in
     {

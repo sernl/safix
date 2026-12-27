@@ -34,8 +34,8 @@ pub enum Answer {
         /// The word of the store that answered.
         store: String,
     },
-    /// Every one of them says it holds no such item, each as `<store> at
-    /// <address>`.
+    /// Every one of them says it holds no such item: each store, and the
+    /// address it was asked for.
     Absent(Vec<String>),
 }
 

@@ -14,6 +14,8 @@
 
       run = name: test: integration.runOne config.checks.safix-integration name "process_delivery" test;
       env = name: test: integration.runOne config.checks.safix-integration name "env_formats" test;
+      fallback =
+        name: test: integration.runOne config.checks.safix-integration name "store_fallback" test;
     in
     {
       checks = {
@@ -47,6 +49,15 @@
         # nothing reaches the terminal or the runner's file.
         # Drill: disabling the terminal test turns it red.
         safix-env-terminal = env "safix-env-terminal" "a_terminal_is_refused";
+
+        # An entry safix holds a value for is delivered without starting a
+        # store it falls back on.
+        safix-fallback-stored = fallback "safix-fallback-stored" "a_stored_value_wins_and_starts_no_store";
+
+        # A store that is signed out, sealed or refuses ends the run, and the
+        # next store is not asked.
+        # Drill: answering a refused read as an absent item turns it red.
+        safix-fallback-stops = fallback "safix-fallback-stops" "a_store_that_cannot_answer_ends_the_run";
       }
       # Linux only, as the two tests are. The canary scan reads every argument
       # vector and two environments out of `/proc`, which darwin does not have

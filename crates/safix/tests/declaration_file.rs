@@ -965,6 +965,7 @@ fn levels() -> Vec<Level> {
                 ("needed_for", "needed_for = \"users\"".to_owned()),
                 ("delivery", "delivery = \"copy\"".to_owned()),
                 ("intermediary", "intermediary = true".to_owned()),
+                ("fallback", "fallback = []".to_owned()),
                 ("restart_units", "restart_units = []".to_owned()),
                 ("reload_units", "reload_units = []".to_owned()),
             ]
