@@ -388,17 +388,8 @@ pub fn plan(workspace: &Workspace, user: &str, source: Source, only: &[String]) 
             undeclared.push(assignment);
             continue;
         };
-        if delivered.unstored {
-            return Err(Error::EntryNotStored {
-                name: entry.clone(),
-                read_by: None,
-            });
-        }
         let Some(placement) = &delivered.placement else {
-            return Err(Error::ImportEntryDerived {
-                key: assignment.key.clone(),
-                entry: entry.clone(),
-            });
+            return Err(unplaced(entry, delivered, &assignment.key));
         };
         let resolved = workspace.resolve(user, placement)?;
         if resolved.public.is_some() {
@@ -460,6 +451,21 @@ pub fn plan(workspace: &Workspace, user: &str, source: Source, only: &[String]) 
         items,
         imported: Vec::new(),
     })
+}
+
+/// The refusal for a key whose entry no file holds.
+fn unplaced(entry: &str, delivered: &Deliverable, key: &str) -> Error {
+    if delivered.unstored {
+        Error::EntryNotStored {
+            name: entry.to_owned(),
+            read_by: None,
+        }
+    } else {
+        Error::ImportEntryDerived {
+            key: key.to_owned(),
+            entry: entry.to_owned(),
+        }
+    }
 }
 
 /// Whether a key is spelled the way `safix.toml` derives a delivery variable

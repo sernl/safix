@@ -1729,6 +1729,20 @@ impl Reader<'_> {
             .is_some_and(is_intermediary)
     }
 
+    /// Refuse a mirror that names an entry nothing stores.
+    fn names_only_stored(&self, at: &str, mirror: &str, names: &[String]) -> Result<()> {
+        let unstored = self.declarations.unstored();
+        let Some(name) = names.iter().find(|name| unstored.contains(*name)) else {
+            return Ok(());
+        };
+        Err(self.invalid(
+            at,
+            format!(
+                "{mirror}.names names '{name}', which is declared stored = false: safix run asks for it each run, and no store holds or receives it"
+            ),
+        ))
+    }
+
     /// The messages that follow from the entry a mapping names: one nobody
     /// holds, one a generator also produces, one no store is ever offered.
     fn placement_rules(&self, target: &Target, mappings: &[Value]) -> Vec<String> {
@@ -2052,15 +2066,7 @@ fn expand(
                 ),
             ));
         }
-        let unstored = reader.declarations.unstored();
-        if let Some(name) = names.iter().find(|name| unstored.contains(*name)) {
-            return Err(reader.invalid(
-                &at,
-                format!(
-                    "{where_}.names names '{name}', which is declared stored = false: safix run asks for it each run, and no store holds or receives it"
-                ),
-            ));
-        }
+        reader.names_only_stored(&at, &where_, &names)?;
         let scopes = match table.get("scopes") {
             None => None,
             Some(_) => Some(reader.strings(table, &at, "scopes")?),

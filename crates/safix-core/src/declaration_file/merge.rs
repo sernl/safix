@@ -527,10 +527,8 @@ impl Judge<'_> {
                 "sets `prompt` on a value that is not required; safix asks for a stored value only when its absence would refuse the run, so set `required = true` or drop `prompt`",
             ));
         }
-        let storing = if unstored {
-            None
-        } else if derived {
-            if placement_written(&written) {
+        let storing = if unstored || derived {
+            if derived && placement_written(&written) {
                 return Err(self.invalid(
                     at,
                     "is derived rather than stored, so it has no placement; drop its custody and storage fields",

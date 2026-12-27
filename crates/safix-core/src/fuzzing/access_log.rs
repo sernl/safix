@@ -43,7 +43,7 @@ mod tests {
             any::<u32>(),
             proptest::option::of("[ -~]{0,12}"),
             proptest::option::of(proptest::collection::vec("[A-Z_]{1,4}", 0..3)),
-            proptest::collection::vec("[A-Z_]{1,4}", 0..3),
+            proptest::option::of(proptest::collection::vec("[A-Z_]{1,4}", 0..3)),
             any::<i32>(),
         )
             .prop_map(|(verb, seq, reason, entries, asked, ppid)| Record {

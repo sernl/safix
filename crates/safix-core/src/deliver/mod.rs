@@ -35,7 +35,9 @@ use std::path::{Path, PathBuf};
 use crate::ciphertext::Format;
 use crate::declaration_file::composed::{self, Segment};
 use crate::error::{Error, Result};
-use crate::model::{ContractExtract, ContractPrompt, Generator, Presence, PromptKind};
+use crate::model::{
+    ContractEntry, ContractExtract, ContractPrompt, Generator, Placement, Presence, PromptKind,
+};
 use crate::secret::Secret;
 use crate::staging::{self, Staging};
 use crate::workspace::Workspace;
@@ -170,53 +172,11 @@ pub fn deliverable_in(
             if !reaches {
                 continue;
             }
-            let generator = entry
+            let placed = entry
                 .placement
                 .as_ref()
-                .and_then(|placement| held_placements.get(placement))
-                .filter(|placement| placement.owner == user)
-                .and_then(|placement| placement.generator.as_ref());
-            let asked = entry
-                .placement
-                .as_deref()
-                .and_then(|placement| persisted_prompt(generator?, placement));
-            let prompt = match (&entry.prompt, asked) {
-                (Some(ContractPrompt::Table(table)), _) => (table.kind, table.description.clone()),
-                (_, Some(asked)) => (asked.kind, Some(asked.description.clone())),
-                _ => (PromptKind::Hidden, entry.description.clone()),
-            };
-            let generated = entry.generate.is_some()
-                || entry
-                    .placement
-                    .as_ref()
-                    .and_then(|placement| held_placements.get(placement))
-                    .is_some_and(|placement| placement.generator.is_some());
-            let intermediary = entry
-                .placement
-                .as_ref()
-                .and_then(|placement| held_placements.get(placement))
-                .is_some_and(|placement| placement.intermediary);
-            specs.insert(
-                name.clone(),
-                Deliverable {
-                    variable: entry.variable.clone(),
-                    placement: entry.placement.clone(),
-                    required: entry.required,
-                    generated,
-                    unstored: !entry.stored,
-                    prompted: !matches!(entry.prompt, None | Some(ContractPrompt::Flag(false))),
-                    asks_to_mint: asked.is_some(),
-                    prompt,
-                    default: entry.default.clone(),
-                    as_path: entry.as_path,
-                    redact: entry.redact,
-                    composed: entry.composed.clone(),
-                    encoding: entry.encoding.clone(),
-                    extract: entry.extract.clone(),
-                    presence: entry.presence.clone(),
-                    intermediary,
-                },
-            );
+                .and_then(|placement| held_placements.get(placement));
+            specs.insert(name.clone(), declared(user, entry, placed));
         }
     }
     for (name, placement) in held_placements {
@@ -253,6 +213,40 @@ pub fn deliverable_in(
         );
     }
     Ok(specs)
+}
+
+/// How `user` is delivered an entry the contract declares, `placed` being the
+/// placement they hold of it.
+fn declared(user: &str, entry: &ContractEntry, placed: Option<&Placement>) -> Deliverable {
+    let asked = entry
+        .placement
+        .as_deref()
+        .zip(placed.filter(|placement| placement.owner == user))
+        .and_then(|(name, placement)| persisted_prompt(placement.generator.as_ref()?, name));
+    let prompt = match (&entry.prompt, asked) {
+        (Some(ContractPrompt::Table(table)), _) => (table.kind, table.description.clone()),
+        (_, Some(asked)) => (asked.kind, Some(asked.description.clone())),
+        _ => (PromptKind::Hidden, entry.description.clone()),
+    };
+    Deliverable {
+        variable: entry.variable.clone(),
+        placement: entry.placement.clone(),
+        required: entry.required,
+        generated: entry.generate.is_some()
+            || placed.is_some_and(|placement| placement.generator.is_some()),
+        unstored: !entry.stored,
+        prompted: !matches!(entry.prompt, None | Some(ContractPrompt::Flag(false))),
+        asks_to_mint: asked.is_some(),
+        prompt,
+        default: entry.default.clone(),
+        as_path: entry.as_path,
+        redact: entry.redact,
+        composed: entry.composed.clone(),
+        encoding: entry.encoding.clone(),
+        extract: entry.extract.clone(),
+        presence: entry.presence.clone(),
+        intermediary: placed.is_some_and(|placement| placement.intermediary),
+    }
 }
 
 /// The prompt whose answer is the whole of what `generator` stores as

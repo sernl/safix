@@ -411,7 +411,7 @@ fn the_other_verbs_refuse_an_unstored_entry_in_words_or_pass_over_it() {
         &["env", "--only", "otp", "--format", "json"],
         &["env", "--scope", "both", "--format", "json"],
     ] {
-        let refusal = refused(&fixture, arguments);
+        let refusal = fixture.run_graphical_env(arguments, &[NO_NIX, ("EDITOR", "true")]);
         assert_eq!(refusal.refusal_code(), "entry_not_stored", "{arguments:?}");
         refusal.says("stored = false").says("safix run asks for");
     }

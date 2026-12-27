@@ -947,6 +947,8 @@ fn levels() -> Vec<Level> {
                 ("generate", "generate = true".to_owned()),
                 ("as_path", "as_path = true".to_owned()),
                 ("redact", "redact = true".to_owned()),
+                ("prompt", "prompt = true".to_owned()),
+                ("stored", "stored = false".to_owned()),
                 ("composed", "composed = \"x\"".to_owned()),
                 ("encoding", "encoding = \"hex\"".to_owned()),
                 ("extract", format!("{extract} }}")),
@@ -975,7 +977,6 @@ fn levels() -> Vec<Level> {
                 "providers",
                 "ref",
                 "refs",
-                "prompt",
                 "credentials",
                 "path",
                 "generator",
@@ -1001,6 +1002,16 @@ fn levels() -> Vec<Level> {
             ],
             refused: Vec::new(),
             unknown: declaring("required = { nonesuch = \"g\" }"),
+        },
+        Level {
+            name: "prompt",
+            properties: "/$defs/declaration/properties/prompt/anyOf/1/properties",
+            read: vec![
+                ("type", declaring("prompt = { type = \"line\" }")),
+                ("description", declaring("prompt = { description = \"d\" }")),
+            ],
+            refused: Vec::new(),
+            unknown: declaring("prompt = { nonesuch = \"x\" }"),
         },
         Level {
             name: "extract",
@@ -1218,6 +1229,14 @@ fn the_editor_schema_enumerates_the_values_the_parser_reads() {
         ));
         assert_eq!(parser_refusal(&text), None, "extract.format = {value}");
         corpus("declaration-file", &format!("value-extract-{value}"), &text);
+    }
+    for value in schema_enum(
+        &schema,
+        &format!("{declaration}/prompt/anyOf/1/properties/type/enum"),
+    ) {
+        let text = declaring(&format!("prompt = {{ type = \"{value}\" }}"));
+        assert_eq!(parser_refusal(&text), None, "prompt.type = {value}");
+        corpus("declaration-file", &format!("value-prompt-{value}"), &text);
     }
     for value in schema_enum(&schema, "/$defs/project/properties/resolver/enum") {
         let text = format!("{PROJECT}resolver = \"{value}\"\n");
