@@ -411,9 +411,12 @@ jobs:
       # takes `channels.nixos.org` out of the run — which is one less thing to be
       # down while a check is trying to establish something.
       #
-      # `--eval-workers 4` bounds the contention between nix-eval-jobs' worker
-      # processes on the shared sqlite eval cache; more workers than that turn
-      # into lock waits rather than throughput.
+      # The evaluator and the builds share the runner's memory, so what the
+      # evaluator may take is bounded: two workers, each restarted past 2 GiB.
+      # nix-fast-build's own bound is 4 GiB a worker, and four such workers beside
+      # four builds, one of them a virtual machine, can take all of it. Every
+      # build then stalls together and GitHub ends the job as a lost runner,
+      # without a failing check to name.
       #
       # nix-fast-build writes its own job summary when it finds itself on
       # Actions: successful logs folded, every failure unfolded with its last
@@ -459,7 +462,8 @@ jobs:
             --flake '.#checks.${{ matrix.system }}' \
             --skip-cached \
             --no-nom \
-            --eval-workers 4 \
+            --eval-workers 2 \
+            --eval-max-memory-size 2048 \
             --result-format junit \
             --result-file check-results.xml \
             "${scope[@]}" "${cache[@]}"
