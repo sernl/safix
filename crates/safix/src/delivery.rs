@@ -267,7 +267,9 @@ fn planned<'w>(
         return Err(Error::PromptNeedsTerminal { entries }.into());
     }
     if held.is_none() {
-        *held = crate::hold_terminal();
+        // Whatever standard input is: a pipe there is the command's, and the
+        // questions are read from the terminal.
+        *held = crate::tty::hold();
     }
     if plan.to_store().is_empty() {
         return Ok(Ok(plan));

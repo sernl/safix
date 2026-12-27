@@ -23,6 +23,6 @@
 ## 4. Documentation and verification
 
 - [x] 4.1 Describe both in the guide, with a sample a check holds, and in the reference pages.
-- [ ] 4.2 Verify `cargo test -p safix --test asked_entries`.
-- [ ] 4.3 Verify the declaration-file agreement, refusal and snippet checks.
+- [x] 4.2 Verify `cargo test -p safix --test asked_entries`.
+- [x] 4.3 Verify the declaration-file agreement, refusal and snippet checks.
 - [x] 4.4 Verify `openspec validate ask-for-values-at-run --strict`.

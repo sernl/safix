@@ -235,6 +235,33 @@ fn what_was_typed_ahead_answers_nothing() {
     assert!(!picked.drawn.contains("CANARY-early"), "{}", picked.drawn);
 }
 
+/// The question goes to the terminal, so what is piped in is the command's.
+/// The run asked is started by another, which holds the terminal for it.
+#[test]
+fn a_pipe_into_the_command_is_not_the_answer() {
+    let fixture = declared("OTP = { stored = false }");
+    let picked = fixture.pick(&Pick {
+        arguments: &[
+            "run",
+            "--inherit-identity",
+            "--only",
+            "kept",
+            "--",
+            "sh",
+            "-c",
+            "printf piped | \"$INNER\" run --only otp -- sh -c 'cat; printf \"|%s\" \"$OTP\"'",
+        ],
+        keystrokes: &[&["typed\r"]],
+        drawn_before: &[Some("otp (OTP): ")],
+        extra: &[NO_NIX, ("INNER", env!("CARGO_BIN_EXE_safix"))],
+        prompts_on_terminal: true,
+        deadline: Some(DEADLINE),
+        ..Pick::default()
+    });
+    assert_eq!(picked.run.code, Some(0), "{}", picked.drawn);
+    assert_eq!(stdout(&picked), "piped|typed");
+}
+
 #[test]
 fn an_empty_answer_refuses_a_required_entry_and_leaves_out_an_optional_one() {
     let fixture = declared("OTP = { stored = false }\nNOTE = { stored = false, required = false }");
