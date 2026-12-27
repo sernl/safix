@@ -75,12 +75,12 @@
         "safix-openbao-cli"
         "safix-pass-cli"
         "safix-pass-tree-cli"
+        # Declared linux-only in passbolt.nix.
+        "safix-passbolt-client"
         # Declared linux-only in pending-machine.nix: one evaluates a NixOS
         # host, the other boots one.
         "safix-pending-machine"
         "safix-pending-machine-vm"
-        # Declared linux-only in passbolt.nix.
-        "safix-passbolt-client"
         "safix-portability-system"
         # Declared linux-only in the release module: static linkage is a
         # property of the musl builds; the darwin archive has its own check.

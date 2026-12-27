@@ -94,7 +94,10 @@ in
                 (examples + "/web.nix")
                 {
                   nixpkgs.pkgs = pkgs;
-                  fileSystems."/".device = "none";
+                  fileSystems."/" = {
+                    device = "none";
+                    fsType = "tmpfs";
+                  };
                   boot.loader.grub.enable = false;
                   safix.installer.package = self'.packages.safix;
                   safix.installer.validate = false;
@@ -116,7 +119,10 @@ in
             flakeConfig.flake.nixosModules.safix
             {
               nixpkgs.pkgs = pkgs;
-              fileSystems."/".device = "none";
+              fileSystems."/" = {
+                device = "none";
+                fsType = "tmpfs";
+              };
               boot.loader.grub.enable = false;
               system.stateVersion = "25.11";
               safix = {
@@ -183,6 +189,36 @@ in
           '';
         } extra;
       };
+
+      pendingNode =
+        { lib, ... }:
+        {
+          imports = [ flakeConfig.flake.nixosModules.safix ];
+          environment.systemPackages = [ pkgs.sops ];
+          safix = {
+            lib = pending;
+            machine = "web";
+            identity.keyFile = "/var/lib/safix/identity.txt";
+            identity.generateKey = true;
+            installer.package = self'.packages.safix;
+            installer.useSystemdActivation = lib.mkDefault true;
+          };
+          systemd.services =
+            probe "needs" {
+              requires = [ "safix-install-secrets.service" ];
+              after = [ "safix-install-secrets.service" ];
+            }
+            // probe "wants" {
+              wants = [ "safix-install-secrets.service" ];
+              after = [ "safix-install-secrets.service" ];
+            }
+            // probe "plain" { };
+          specialisation.enrolled.configuration.safix = {
+            lib = lib.mkForce enrolled;
+            installer.validate = false;
+          };
+          specialisation.script.configuration.safix.installer.useSystemdActivation = false;
+        };
     in
     {
       checks = lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
@@ -351,35 +387,12 @@ in
 
         safix-pending-machine-vm = pkgs.testers.runNixOSTest {
           name = "safix-pending-machine-vm";
-          nodes.web =
-            { lib, ... }:
-            {
-              imports = [ flakeConfig.flake.nixosModules.safix ];
-              environment.systemPackages = [ pkgs.sops ];
-              safix = {
-                lib = pending;
-                machine = "web";
-                identity.keyFile = "/var/lib/safix/identity.txt";
-                identity.generateKey = true;
-                installer.package = self'.packages.safix;
-                installer.useSystemdActivation = lib.mkDefault true;
-              };
-              systemd.services =
-                probe "needs" {
-                  requires = [ "safix-install-secrets.service" ];
-                  after = [ "safix-install-secrets.service" ];
-                }
-                // probe "wants" {
-                  wants = [ "safix-install-secrets.service" ];
-                  after = [ "safix-install-secrets.service" ];
-                }
-                // probe "plain" { };
-              specialisation.enrolled.configuration.safix = {
-                lib = lib.mkForce enrolled;
-                installer.validate = false;
-              };
-              specialisation.script.configuration.safix.installer.useSystemdActivation = false;
-            };
+          nodes.web = pendingNode;
+          # The same host where NixOS installs from an activation script.
+          nodes.script = {
+            imports = [ pendingNode ];
+            safix.installer.useSystemdActivation = false;
+          };
           testScript =
             { nodes, ... }:
             let
@@ -425,8 +438,19 @@ in
                       assert status != 0, path
                       assert web.succeed("readlink /run/safix") == generation
                       assert web.succeed("cat /run/safix/token") == "enrolled-value"
-                      print(web.execute("systemctl show -p ActiveState -p Result needs")[1])
+                      assert web.succeed("readlink /run/current-system") == web.succeed(f"readlink -f {path}")
+                      if path == "${system}":
+                          web.fail("systemctl is-active needs")
                   assert "safix::machine_pending" in output, output
+              web.shutdown()
+
+              with subtest("a pending host that installs from a script boots, and has no installer unit to require"):
+                  script.start()
+                  script.wait_for_unit("multi-user.target")
+                  script.succeed("test -s /var/lib/safix/identity.txt.pub")
+                  script.fail("test -e /run/safix")
+                  assert script.succeed("cat /run/probe-plain").strip() == "absent"
+                  script.fail("test -e /run/probe-needs")
             '';
         };
       };

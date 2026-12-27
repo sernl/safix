@@ -195,11 +195,12 @@ What you see depends on how the host installs:
 | --- | --- | --- | --- |
 | At boot | `safix-install-secrets.service` is failed; the host reaches its login prompt | The activation reports a failed step and boot goes on | The launchd job fails; its log is `/var/log/safix-install-secrets.log` |
 | On a switch | The new configuration is active and the switch exits non-zero | The same | The activation runs to its end and exits non-zero |
-| A service with `requires` and `after` on the unit | Not started: `Dependency failed for …` in the journal | There is no such unit | launchd has no such dependency |
+| A service with `requires` and `after` on the unit | Not started: `Dependency failed for …` in the journal | Not started, on an enrolled host either: there is no such unit | launchd has no such dependency |
 | A service with `wants`, or with no dependency | Started, and its secret's path does not exist | Started, and its secret's path does not exist | Started, and its secret's path does not exist |
 
 So a service that must not run without its secret needs `requires` and `after`, or has to fail by itself when the file is missing.
-Both the script and the unit leave an earlier generation of secrets as it was, so a host you mark pending again keeps running on the values it has.
+Both the script and the unit leave an earlier generation of secrets as it was, so a host you mark pending again keeps the values it has.
+The switch that does so stops the services that require the unit, and the others run on.
 
 `safix check` reports the machine as `safix::check::machine_pending`, lists the files that wait for it, and exits 1 until it is enrolled.
 
