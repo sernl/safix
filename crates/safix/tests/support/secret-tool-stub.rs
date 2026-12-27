@@ -58,7 +58,7 @@
 //!
 //! Three more hold a count, and that many runs of the verb misbehave before
 //! the next answers as usual. The real tool does the first two now and then
-//! where libsecret is older than 0.21.8 and built with GnuTLS. The third was
+//! where libsecret is older than 0.21.8 and built with `GnuTLS`. The third was
 //! not observed; libsecret notices a secret it decrypted wrongly by the
 //! padding alone, so its source allows it.
 //!

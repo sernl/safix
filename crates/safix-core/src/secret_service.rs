@@ -97,7 +97,7 @@ const LOCKED_COLLECTION: &str = "Cannot create an item in a locked collection";
 
 /// What gnome-keyring says of a secret it could not decrypt in transit.
 ///
-/// libsecret before 0.21.8, built with GnuTLS, now and then derives a session
+/// libsecret before 0.21.8, built with `GnuTLS`, now and then derives a session
 /// key the service does not share
 /// (<https://gitlab.gnome.org/GNOME/libsecret/-/merge_requests/170>). Nothing
 /// is stored then. Each run opens a session with a key of its own, so another
