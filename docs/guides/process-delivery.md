@@ -90,6 +90,7 @@ Later runs find the first two stored and ask for `OTP` alone.
 
 `prompt = true` asks as `safix set` does: hidden and twice.
 The table form chooses how: `hidden`, `line`, `multiline` or `multiline-hidden`, with a `description` to show, and `safix generate` then asks for a missing value too.
+Storing an answer to the table form stages it as a generator's output, so on macOS the run needs `--allow-disk-staging`, as `safix generate` does there; `prompt = true` stages nothing.
 An answer left empty stores nothing, and the run is refused because the entry holds no value.
 
 An entry declared `stored = false` has no file, no holder and no recipients.

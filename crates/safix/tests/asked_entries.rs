@@ -73,6 +73,9 @@ fn ask(
     answers: &[&[&str]],
 ) -> Picked {
     let mut arguments = vec!["run"];
+    if std::env::var_os("SAFIX_TEST_DISK_STAGING").is_some() {
+        arguments.push("--allow-disk-staging");
+    }
     arguments.extend_from_slice(words);
     arguments.extend_from_slice(&["--", "sh", "-c", script]);
     let drawn: Vec<Option<&str>> = prompts.iter().map(|prompt| Some(*prompt)).collect();
