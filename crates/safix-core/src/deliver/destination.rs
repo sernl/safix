@@ -91,7 +91,7 @@ pub(super) fn settle(workspace: &Workspace, wanted: &[Wanted<'_>]) -> Result<()>
             let Some(declared) = workspace.stores()?.get(target.word()) else {
                 continue;
             };
-            well_formed(target, declared, &store.mapping)?;
+            well_formed(target, declared)?;
             confirmed(target, declared, entry.name, &store.mapping)?;
             outside(workspace, target, entry.name, &store.mapping)?;
         }
@@ -103,10 +103,11 @@ fn setting<'d>(declared: &'d StoreDeclared, name: &str) -> Option<&'d str> {
     declared.settings.get(name).and_then(Value::as_str)
 }
 
-fn well_formed(target: StoreTarget, declared: &StoreDeclared, mapping: &str) -> Result<()> {
-    let unreadable = |mapping: Option<&str>, cause: String| Error::StoreDeclarationUnreadable {
+/// The settings alone: evaluation refuses an address that begins with `-`.
+fn well_formed(target: StoreTarget, declared: &StoreDeclared) -> Result<()> {
+    let unreadable = |cause: String| Error::StoreDeclarationUnreadable {
         option: target.option(),
-        mapping: mapping.map(str::to_owned),
+        mapping: None,
         cause,
     };
     if let Some(name) = host_label(target)
@@ -115,35 +116,24 @@ fn well_formed(target: StoreTarget, declared: &StoreDeclared, mapping: &str) -> 
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
     {
-        return Err(unreadable(
-            None,
-            format!(
-                "{name} is '{value}', which is not made of letters, digits and hyphens, and it \
-                 becomes part of the host the client contacts"
-            ),
-        ));
+        return Err(unreadable(format!(
+            "{name} is '{value}', which is not made of letters, digits and hyphens, and it \
+             becomes part of the host the client contacts"
+        )));
     }
-    let side = declared
-        .mappings
-        .iter()
-        .find(|declared| declared.id == mapping)
-        .map(|declared| &declared.store);
-    for (whose, record) in [(None, Some(&declared.settings)), (Some(mapping), side)] {
-        let Some(record) = record.and_then(Value::as_object) else {
-            continue;
-        };
-        if let Some((name, value)) = record
-            .iter()
-            .filter_map(|(name, value)| Some((name, value.as_str()?)))
-            .find(|(_, value)| value.starts_with('-'))
-        {
-            return Err(unreadable(
-                whose,
-                format!("{name} is '{value}', which the client would read as an option"),
-            ));
-        }
+    let option = declared
+        .settings
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(name, value)| Some((name, value.as_str()?)))
+        .find(|(_, value)| value.starts_with('-'));
+    match option {
+        Some((name, value)) => Err(unreadable(format!(
+            "{name} is '{value}', which the client would read as an option"
+        ))),
+        None => Ok(()),
     }
-    Ok(())
 }
 
 fn confirmed(

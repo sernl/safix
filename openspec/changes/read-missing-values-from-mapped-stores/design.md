@@ -77,7 +77,8 @@ The operator's address is never used in place of the declared one: a run that si
 That needs safix to read four formats' metadata exactly as sops does, as a security boundary, for a value `safix sync` stores in one command.
 
 A client's configuration inside the repository can name a server or a program to run, so the variables that lead one there are refused.
-A setting or an address beginning with `-` is refused for the same reason: a client could read it as an option naming another host.
+A setting beginning with `-` is refused for the same reason: a client could read it as an option naming another host.
+Evaluation already refuses such an address.
 
 ### An empty item ends the run
 

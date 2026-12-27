@@ -872,11 +872,6 @@ fn a_setting_cannot_carry_a_host_or_an_option() {
             "vault = \"evil.test/\"",
             "name = \"token\"",
         ),
-        (
-            "openbao",
-            "",
-            "name = \"-address=evil.test\", key = \"token\"",
-        ),
     ] {
         let fixture = resting_on(target, settings, side);
         contacts_nobody(&fixture, &[], "store_declaration_unreadable");

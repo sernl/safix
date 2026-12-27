@@ -52,7 +52,7 @@ Where the variable is unset or differs, the run SHALL be refused with `safix::fa
 ### Requirement: A client is not configured by the repository
 
 `run`, `env` and `get` SHALL refuse with `safix::fallback_config_in_repository`, before any client is started, a store whose client's configuration variable or local configuration leads into the repository or its vault.
-A declared setting that becomes part of a vendor's host name and is not letters, digits and hyphens, and a setting or address beginning with `-`, SHALL be refused alike with `safix::store_declaration_unreadable`.
+A declared setting that becomes part of a vendor's host name and is not letters, digits and hyphens, and a setting beginning with `-`, SHALL be refused alike with `safix::store_declaration_unreadable`.
 
 #### Scenario: A kubeconfig in the clone
 
