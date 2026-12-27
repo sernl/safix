@@ -61,6 +61,11 @@ mod linux {
     /// travels only between the script, the runtime and sops.
     const MINTED: &str = "CANARY-minted-traced";
 
+    /// The value the hostile fragment mints. Its own, because the residue sweep
+    /// of the minted reading walks every fixture's staging root, and this
+    /// fragment's may be live beside it.
+    const HOSTILE: &str = "CANARY-hostile-traced";
+
     /// The value the import leg carries, distinct from the export's so that
     /// neither leg's observation can be satisfied by the other's write.
     const IMPORTED: &str = "CANARY-imported-traced";
@@ -416,8 +421,8 @@ mod linux {
                     "network": false,
                     "runtimeInputs": [],
                     "script": format!(
-                        "printf '{MINTED}' > \"$out/api-token\"\n\
-                         printf '{MINTED}' > \"$SAFIX_TEST_ESCAPE\""
+                        "printf '{HOSTILE}' > \"$out/api-token\"\n\
+                         printf '{HOSTILE}' > \"$SAFIX_TEST_ESCAPE\""
                     ),
                     "validation": null,
                 }),
