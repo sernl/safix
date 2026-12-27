@@ -507,9 +507,6 @@ pub fn selected_variables(
     let specs = deliverable(workspace, user)?;
     let contract = workspace.contract()?;
     let mut chosen = resolve(workspace, user, selection, &specs, contract)?;
-    if *selection == Selection::All {
-        ask::pass_over(&specs, &mut chosen);
-    }
     chosen.sort();
     Ok(chosen
         .into_iter()
