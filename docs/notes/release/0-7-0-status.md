@@ -45,8 +45,10 @@ On `eb5cf45f`, x86_64-linux only, each check that had failed was built and passe
 
 ## What is not verified
 
-- No macOS run has got past `closed_stream.rs`, so its fix is untested there and later failures may be hidden behind it.
-- Nothing was built for aarch64-linux after the fixes.
+- The second CI run, on `71a2d72d`, passed on aarch64-linux and did not pass elsewhere.
+  On macOS the integration suite ran to its end for the first time, with one failure: a test in `migrate_plan.rs` started safix through `setsid`, which macOS does not ship.
+  The checks built from that suite were therefore not built there.
+  On x86_64-linux GitHub lost its runner 12 minutes into the check build and kept no log, so that run says nothing about the checks.
 - `nix flake check` has never completed on this tree. Two local runs were interrupted, with no failure up to that point.
 - Twelve heavy checks were not rebuilt after the fixes: the VM checks, the secretspec conformance checks, the NixOS walks and the release archives. The Vaultwarden, installer, installer phases and Finix VM checks passed in the first CI run.
 - Many store targets were tested only against stand-ins. `docs/guides/coming-from-secretspec-providers.md` and each target's guide say what was observed.
