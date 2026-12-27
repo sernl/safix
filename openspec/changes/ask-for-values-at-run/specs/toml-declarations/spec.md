@@ -26,31 +26,6 @@ The refused set SHALL include secretspec's provider vocabulary and the surfaces 
 - **WHEN** a declaration carries a field no table defines
 - **THEN** the file is refused naming that field, and nothing is evaluated or written
 
-### Requirement: The nix form declares delivery
-
-`flake.safix.delivery.entries.<name>` SHALL accept `variable`, `description`, `required` (null, a boolean, or `{ atLeastOne; exactlyOne; }`), `asPath`, `redact`, `composed`, `encoding`, `extract` (`{ format; pointer; from; }`), `prompt` (null, a boolean, or `{ type; description; }` beside `stored = false`) and `stored`, and `flake.safix.delivery.scopes.<name>` SHALL accept `secrets` and `redact`.
-The nix form SHALL be read and judged as `[profiles.default]` and `[scopes]` of a declaration file are, with a null project and each stored entry's holders the users who hold its placement.
-
-#### Scenario: The two forms project one contract
-
-- **WHEN** the `delivery` fixture's `module.nix` and its `safix.toml` declare the same users, custody, entries and scopes in the two forms
-- **THEN** their contracts are byte for byte equal apart from `project`, and the Rust resolver's contract for the file equals the nix translator's
-
-#### Scenario: Nothing declared, nothing projected
-
-- **WHEN** a nix-form repository declares users and entries and nothing under `flake.safix.delivery`
-- **THEN** its contract is the empty contract
-
-#### Scenario: The nix form is refused where the file is
-
-- **WHEN** a nix-form entry composes an undeclared variable, sets `composed` with `encoding`, names an unknown `encoding` or an `extract` with a bad format or pointer, reads `from` an undeclared entry, forms a cycle, declares a presence group of one member or of two modes, a malformed or colliding `variable` or key, or a scope that is empty or names an undeclared entry
-- **THEN** evaluating the contract fails
-
-#### Scenario: A flake's delivery reaches run
-
-- **WHEN** the contract declares `mail-password` with `variable = "MAIL_SECRET"` and `redact = true`, and `safix run --only mail-password -- <command>` prints `$MAIL_SECRET`
-- **THEN** the output shows `[REDACTED]`; with `redact = false` a `--redact --scope` run shows the value; and with `redact` unset a run of a scope declared `redact = true` shows `[REDACTED]`
-
 ### Requirement: The nix form refuses what has no declaration-file meaning
 
 An entry of `flake.safix.delivery` that is stored and that no user holds a placement of SHALL be refused, an entry declared `stored = false` that a user holds a placement of SHALL be refused, an entry named `defaults` SHALL be refused, and any delivery declaration beside `flake.safix.declarationFile` SHALL be refused.
@@ -82,6 +57,16 @@ Both resolvers SHALL project a declaration with `stored = false` into the contra
 
 - **WHEN** `default` declares `deploy-password` with `prompt = true` and `otp` with `stored = false`, and a profile sets `prompt = false` on the one and `stored = true` on the other
 - **THEN** under that profile a run asks for neither, and `otp` has a placement
+
+### Requirement: The nix form declares prompts and unstored entries
+
+`flake.safix.delivery.entries.<name>` SHALL accept `prompt`, null or a boolean, or `{ type; description; }` beside `stored = false`, and `stored`, null or a boolean.
+A stored entry's prompt type SHALL be declared by its generator's persisted prompt.
+
+#### Scenario: The two forms agree
+
+- **WHEN** the `asked-delivery` fixture's `module.nix` and its `safix.toml` declare the same entries in the two forms
+- **THEN** their contracts are byte for byte equal apart from `project`
 
 ### Requirement: A declaration that contradicts its prompt or its storage is refused
 

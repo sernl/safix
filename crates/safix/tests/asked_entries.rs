@@ -128,8 +128,6 @@ fn holds(directory: &std::path::Path, needle: &str) -> bool {
 
 // ── stored = false ─────────────────────────────────────────────────────────
 
-/// Drill: writing the answers into the record in place of the names turns
-/// this red on the scan of the state directory.
 #[test]
 fn an_unstored_entry_is_asked_for_at_each_run_and_kept_nowhere() {
     let fixture = declared("OTP = { stored = false, description = \"the six digits\" }");
@@ -174,7 +172,7 @@ fn a_run_that_asks_for_nothing_records_no_question() {
     assert!(records[0].get("asked").is_none(), "{records:?}");
 }
 
-/// Drill: planning the run as `env` plans one turns this red on the code.
+/// Drill: skipping the terminal test turns this red on the code.
 #[test]
 fn no_terminal_is_refused_naming_every_entry_before_anything_is_decrypted() {
     let fixture =
@@ -366,7 +364,7 @@ fn an_answer_is_decoded_extracted_staged_and_masked_as_a_stored_value_is() {
 /// nothing of the group, and a run asks for it only when it is what the group
 /// needs.
 ///
-/// Drill: judging an unstored member as absent turns this red on both.
+/// Drill: judging an unstored member as absent in `check` turns this red.
 #[test]
 fn a_presence_group_counts_an_unstored_entry_as_one_that_can_be_supplied() {
     let fixture = declared(
@@ -409,12 +407,13 @@ fn the_other_verbs_refuse_an_unstored_entry_in_words_or_pass_over_it() {
         &["set", "alice", "otp"],
         &["edit", "alice", "otp"],
         &["generate", "alice", "otp"],
+        &["rotate", "alice", "otp", "--yes"],
         &["env", "--only", "otp", "--format", "json"],
         &["env", "--scope", "both", "--format", "json"],
     ] {
         let refusal = refused(&fixture, arguments);
         assert_eq!(refusal.refusal_code(), "entry_not_stored", "{arguments:?}");
-        refusal.says("stored = false").says("safix run asks for it");
+        refusal.says("stored = false").says("safix run asks for");
     }
     let everything =
         run(&fixture, &["env", "--all", "--format", "json"], None).expect_success("env --all");
@@ -662,7 +661,7 @@ fn asking_and_setting_together_is_a_usage_error() {
             &fixture,
             &["run", flags[0], flags[1], "--only", "token", "--", "true"],
         );
-        run.says("--set-missing | --ask-missing");
+        assert_eq!(run.refusal_code(), "usage");
         assert_eq!(run.code, Some(1));
     }
 }

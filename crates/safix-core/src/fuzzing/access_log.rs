@@ -43,9 +43,10 @@ mod tests {
             any::<u32>(),
             proptest::option::of("[ -~]{0,12}"),
             proptest::option::of(proptest::collection::vec("[A-Z_]{1,4}", 0..3)),
+            proptest::collection::vec("[A-Z_]{1,4}", 0..3),
             any::<i32>(),
         )
-            .prop_map(|(verb, seq, reason, entries, ppid)| Record {
+            .prop_map(|(verb, seq, reason, entries, asked, ppid)| Record {
                 schema: SCHEMA.to_owned(),
                 time: "2026-12-13T00:00:00Z".to_owned(),
                 run: "run".to_owned(),
@@ -55,6 +56,7 @@ mod tests {
                 holder: "alice".to_owned(),
                 entry: None,
                 entries,
+                asked,
                 command: None,
                 outcome: "ok".to_owned(),
                 code: None,

@@ -42,7 +42,6 @@ An entry that holds a value SHALL NOT be asked for.
 ### Requirement: run asks for an unstored entry each time and keeps nothing
 
 A run SHALL ask once for each entry declared `stored = false` that is selected or that a selected entry is composed from, and SHALL deliver the answer with the entry's `variable`, `as_path`, `encoding`, `extract` and masking as it delivers a stored value.
-The questions SHALL follow the order of the scope's list, or of `--only`, or the names' order under `--all`.
 The answer SHALL reach the command alone: no file, commit, record or digest of it SHALL be written, apart from the staging root of an entry delivered as a file.
 
 #### Scenario: Asked for at each run
@@ -64,6 +63,15 @@ The answer SHALL reach the command alone: no file, commit, record or digest of i
 
 - **WHEN** an unstored entry shares an `exactly_one` group with a stored one
 - **THEN** a run asks for it only while the stored one holds no value
+
+### Requirement: run asks in the order of the selection
+
+Questions SHALL follow the order of the scope's list, or of `--only`, or the names' order under `--all`, an entry read by a composed one standing where that one does, and those whose answers are stored SHALL come first.
+
+#### Scenario: A scope's order
+
+- **WHEN** a scope lists `mid`, composed from `${ZETA}` and `${ALPHA}`, and then `alpha`, and both components are unstored
+- **THEN** the run asks for `zeta`, then `alpha`, once each
 
 ### Requirement: --ask-missing asks without storing
 

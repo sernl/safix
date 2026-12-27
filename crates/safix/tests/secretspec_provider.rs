@@ -439,7 +439,7 @@ fn an_entry_stored_nowhere_is_refused_rather_than_not_found() {
         assert_ne!(kind(&refused), "not_found");
         assert!(refused["error"].is_object(), "{refused}");
         assert!(
-            refused.to_string().contains("safix run asks for it"),
+            refused.to_string().contains("safix::entry_not_stored"),
             "{refused}"
         );
     }
