@@ -1,8 +1,9 @@
 //! The registry resolved into the projection: placements, audiences, governed
 //! files, recipients, rotation and the generator plan, computed by the rules of
 //! `modules/flake/safix/resolve.nix` restricted to what a declaration file can
-//! declare — people, their entries and their grants, typed generators, and no
-//! machine, service, group, organization, vault or script generator.
+//! declare — people, their entries and their grants, typed generators and
+//! generators that ask for their value, and no machine, service, group,
+//! organization, vault or script.
 //!
 //! The reference stays the nix resolver. Every function here names the
 //! function of `resolve.nix` it follows, and the agreement check compares the
@@ -327,7 +328,8 @@ impl Registry {
         let mut waiting: Vec<(&String, BTreeSet<&String>)> = generating
             .iter()
             .map(|(name, generator)| {
-                let after = options::dependencies(generator.kind, &generator.options)
+                let after = generator
+                    .dependencies()
                     .iter()
                     .filter_map(|dependency| producers.get(dependency.as_str()).copied())
                     .filter(|producer| producer != name)
@@ -695,10 +697,13 @@ fn audience_rows(registry: &Registry) -> Vec<AudienceRow> {
 /// with every default written out.
 fn typed_shape(refuse: &Refuse<'_>, name: &str, generator: &Generator) -> Result<Options> {
     let at = format!("'{name}'");
-    let kind = generator.kind.as_str();
-    let effective = options::effective(generator.kind, &generator.options)
+    let Some(typed) = generator.kind else {
+        return Ok(Options::new());
+    };
+    let kind = typed.as_str();
+    let effective = options::effective(typed, &generator.options)
         .map_err(|rule| refuse.at(&at, format!("its generator: {rule}")))?;
-    let command = generator.kind == TypedKind::Command;
+    let command = typed == TypedKind::Command;
     if !command && generator.network {
         return Err(refuse.at(&at, format!("is a typed {kind} generator and takes no network grant; only command runs a fragment of its own")));
     }
@@ -712,7 +717,7 @@ fn typed_shape(refuse: &Refuse<'_>, name: &str, generator: &Generator) -> Result
     if !command && generator.runtime_inputs != ["coreutils"] {
         return Err(refuse.at(&at, format!("is a typed {kind} generator and takes no runtime_inputs; only command runs a fragment of its own")));
     }
-    let roles = options::roles(generator.kind);
+    let roles = options::roles(typed);
     let mut claimed: BTreeMap<&str, &String> = BTreeMap::new();
     for (file, record) in &generator.files {
         let Some(role) = record.output.as_deref() else {
@@ -846,7 +851,7 @@ fn source_violations(refuse: &Refuse<'_>, registry: &Registry, user: &String) ->
         let recipients = |owner: &str, entry: &str| {
             registry.audience_recipients(&registry.audience_of(owner, entry))
         };
-        for source in options::dependencies(generator.kind, &generator.options) {
+        for source in generator.dependencies() {
             if source == *name {
                 return Err(refuse.at(
                     &at,
@@ -972,16 +977,19 @@ impl Resolved<'_> {
                 .is_some_and(|(held, (_, owner))| registry.is_shared(owner, held))
         };
         let share = shared(name) && generator.files.keys().all(|file| shared(file));
-        let runtime_inputs: Vec<&str> = options::runtime_inputs_of(generator.kind).map_or_else(
-            || {
-                generator
-                    .runtime_inputs
-                    .iter()
-                    .map(String::as_str)
-                    .collect()
-            },
-            <[&str]>::to_vec,
-        );
+        let runtime_inputs: Vec<&str> = generator
+            .kind
+            .and_then(options::runtime_inputs_of)
+            .map_or_else(
+                || {
+                    generator
+                        .runtime_inputs
+                        .iter()
+                        .map(String::as_str)
+                        .collect()
+                },
+                <[&str]>::to_vec,
+            );
         let files: Map<String, Value> = generator
             .files
             .iter()
@@ -992,18 +1000,32 @@ impl Resolved<'_> {
                 )
             })
             .collect();
+        let prompts: Map<String, Value> = generator
+            .prompt
+            .iter()
+            .map(|prompt| {
+                (
+                    name.to_owned(),
+                    json!({
+                        "type": prompt.kind,
+                        "description": prompt.description,
+                        "persist": true,
+                    }),
+                )
+            })
+            .collect();
         json!({
-            "dependencies": options::dependencies(generator.kind, &generator.options),
+            "dependencies": generator.dependencies(),
             "description": null,
             "files": files,
             "network": generator.network,
             "tags": generator.tags,
             "options": self.options.get(name).map_or(Value::Null, options_json),
-            "prompts": {},
+            "prompts": prompts,
             "runtimeInputs": runtime_inputs,
             "script": "",
             "share": share,
-            "type": generator.kind.as_str(),
+            "type": generator.kind.map(TypedKind::as_str),
             "validation": null,
         })
     }
@@ -1141,10 +1163,10 @@ impl Resolved<'_> {
         json!({ "groups": {}, "managedBy": {}, "managers": {}, "subjects": users })
     }
 
-    /// `generatorPlanIn`: a typed generator reads the entries its options name
-    /// and nothing else. A grantee reads a granted value and never runs its
-    /// owner's generator, so a person's plan holds the generators they own and
-    /// no other.
+    /// `generatorPlanIn`: a typed generator reads the entries its options name,
+    /// and a generator that asks reads its own prompt. A grantee reads a
+    /// granted value and never runs its owner's generator, so a person's plan
+    /// holds the generators they own and no other.
     pub(crate) fn generator_plan(&self) -> Value {
         let registry = self.registry;
         Value::Object(
@@ -1166,14 +1188,17 @@ impl Resolved<'_> {
                     let inputs: Map<String, Value> = generating
                         .iter()
                         .map(|(name, generator)| {
-                            let read: Map<String, Value> =
-                                options::dependencies(generator.kind, &generator.options)
-                                    .into_iter()
-                                    .map(|source| {
-                                        let input = json!({ "kind": "dependency", "name": source });
-                                        (source, input)
-                                    })
-                                    .collect();
+                            let read: Map<String, Value> = generator
+                                .dependencies()
+                                .into_iter()
+                                .map(|source| {
+                                    let input = json!({ "kind": "dependency", "name": source });
+                                    (source, input)
+                                })
+                                .chain(generator.prompt.iter().map(|_| {
+                                    ((*name).clone(), json!({ "kind": "prompt", "name": name }))
+                                }))
+                                .collect();
                             ((*name).clone(), Value::Object(read))
                         })
                         .collect();

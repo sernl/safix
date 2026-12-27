@@ -29,7 +29,8 @@ Each finding prints the command that resolves it, and carries one of these codes
 | `safix::check::valueless_name` | A required declared name has no value, saying whether a generator mints it |
 | `safix::check::valueless_optional` | A note: an optional declared name has no value |
 | `safix::check::valueless_public` | A public output's plaintext file holds nothing; the remedy names the generator that writes it |
-| `safix::check::presence_unsatisfied` | A presence group's members are not present the way its rule asks |
+| `safix::check::asked_each_run` | A note: an entry declared `stored = false`, which `safix run` asks for each time and nothing stores |
+| `safix::check::presence_unsatisfied` | A presence group's members are not present the way its rule asks; an entry declared `stored = false` counts as one that can be supplied |
 | `safix::check::unclaimed_value` | A value in a governed file that no declaration claims |
 | `safix::check::stranded_value` | An encrypted file under the storage roots that no placement names, with everyone its metadata names outside the current audience of what it holds |
 | `safix::check::storage_root_unwalkable` | A storage root that is, or sits under, a symbolic link or a `.git` directory, and was not searched |

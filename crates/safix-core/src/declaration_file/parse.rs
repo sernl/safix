@@ -12,7 +12,7 @@ use toml_edit::{Document, Item, TableLike};
 
 use super::names;
 use crate::access::Level;
-use crate::model::{OptionValue, TypedKind};
+use crate::model::{OptionValue, PromptKind, TypedKind};
 use crate::{Error, Result};
 
 /// The vocabulary revision this reader accepts in `[project] revision`.
@@ -107,6 +107,20 @@ pub(crate) struct Generate {
     pub(crate) tags: Option<Vec<String>>,
 }
 
+/// A declaration's `prompt`, as written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Prompt {
+    /// `prompt = false`, which a profile writes over an inherited prompt.
+    Off,
+    /// `prompt = true`: `run` asks for the value when none is stored.
+    On,
+    /// A table saying how the value is asked for.
+    Table {
+        kind: Option<String>,
+        description: Option<String>,
+    },
+}
+
 /// One declaration as written, every field absent until written.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) struct Declaration {
@@ -123,6 +137,9 @@ pub(crate) struct Declaration {
     /// Whether `run` masks the value in its command's output: always, never,
     /// or as the run and its scope ask.
     pub(crate) redact: Option<bool>,
+    pub(crate) prompt: Option<Prompt>,
+    /// `false` for a value asked for each run and kept nowhere.
+    pub(crate) stored: Option<bool>,
     pub(crate) composed: Option<String>,
     pub(crate) encoding: Option<String>,
     pub(crate) extract: Option<Extract>,
@@ -214,7 +231,6 @@ const NIX_CUSTODY: &str = "custody is declared on each secret, with held_by, sha
 const NIX_HOSTS: &str = "a per-host or per-tag scope reaches hosts, which are declared in nix only";
 const NIX_ESCROW: &str = "escrow and delegation reach organizations, which are declared in nix \
     only";
-const NO_PROMPT: &str = "safix asks for no value from a declaration; set one with safix set";
 const NO_CONVERSION: &str = "safix does not convert between key formats; store the format the \
     consumer reads";
 const NO_PATH: &str = "where a value lands is a host's choice, declared in nix";
@@ -934,6 +950,8 @@ impl Reader<'_> {
                 "generate" => declaration.generate = self.generate(item, at)?,
                 "as_path" => declaration.as_path = Some(self.flag(item, at, key)?),
                 "redact" => declaration.redact = Some(self.flag(item, at, key)?),
+                "prompt" => declaration.prompt = Some(self.prompt(item, at)?),
+                "stored" => declaration.stored = Some(self.flag(item, at, key)?),
                 "composed" => declaration.composed = Some(self.string(item, at, key)?),
                 "encoding" => {
                     let encoding = self.string(item, at, key)?;
@@ -957,7 +975,6 @@ impl Reader<'_> {
                     declaration.format = Some(format);
                 }
                 "providers" | "ref" | "refs" => return Err(self.refused(at, key, PROVIDERS)),
-                "prompt" => return Err(self.refused(at, key, NO_PROMPT)),
                 "credentials" => return Err(self.refused(at, key, NO_CONVERSION)),
                 "path" => return Err(self.refused(at, key, NO_PATH)),
                 "generator" => return Err(self.refused(at, key, NO_SCRIPT)),
@@ -966,6 +983,42 @@ impl Reader<'_> {
             }
         }
         Ok(())
+    }
+
+    /// `prompt`: whether the value is asked for, or how.
+    fn prompt(&self, item: &Item, at: &str) -> Result<Prompt> {
+        match item.as_bool() {
+            Some(false) => return Ok(Prompt::Off),
+            Some(true) => return Ok(Prompt::On),
+            None => {}
+        }
+        let table = item
+            .as_table_like()
+            .ok_or_else(|| self.invalid(at, "`prompt` is neither true, false nor a table"))?;
+        let mut kind = None;
+        let mut description = None;
+        for (key, item) in table.iter() {
+            match key {
+                "type" => {
+                    let word = self.string(item, at, "prompt.type")?;
+                    if !PromptKind::TABLE
+                        .iter()
+                        .any(|(_, spelled)| *spelled == word)
+                    {
+                        return Err(self.invalid(
+                            at,
+                            "`prompt.type` is not hidden, line, multiline or multiline-hidden",
+                        ));
+                    }
+                    kind = Some(word);
+                }
+                "description" => {
+                    description = Some(self.string(item, at, "prompt.description")?);
+                }
+                other => return Err(self.unknown(at, &format!("prompt.{other}"))),
+            }
+        }
+        Ok(Prompt::Table { kind, description })
     }
 
     /// `generate`: `false` for none, `true` for the type's defaults, or a table
@@ -1258,17 +1311,12 @@ mod tests {
     }
 
     /// Entry fields a `safix.toml` refuses.
-    fn entry_rows() -> [Row; 8] {
+    fn entry_rows() -> [Row; 7] {
         [
             (
                 "[profiles.default]\nA = { needed_for_users = true }\n".into(),
                 "needed_for_users",
                 NEEDED_FOR_USERS,
-            ),
-            (
-                "[profiles.default]\nA = { prompt = \"value?\" }\n".into(),
-                "prompt",
-                NO_PROMPT,
             ),
             (
                 "[profiles.default]\nA = { credentials = {} }\n".into(),

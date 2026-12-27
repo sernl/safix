@@ -12,7 +12,8 @@ use std::process::ExitCode;
 use safix_core::Error;
 use safix_core::access::{self, Access, Mode, Supplied};
 use safix_core::deliver::redact::{self, Redactor};
-use safix_core::deliver::{self, Child, Files, Masking, Selection, format::Format};
+use safix_core::deliver::{self, Child, Files, Masking, Missing, Selection, format::Format};
+use safix_core::generate::{self, Interaction as _};
 use safix_core::scratch;
 use safix_core::set;
 
@@ -110,7 +111,7 @@ pub(crate) fn run_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     let mut inherit_identity = false;
     let mut allow_disk_staging = false;
     let mut masking: Option<Masking> = None;
-    let mut set_missing = false;
+    let mut missing: Option<Missing> = None;
     let mut rest = arguments;
     let command = loop {
         let Some((first, tail)) = rest.split_first() else {
@@ -125,9 +126,10 @@ pub(crate) fn run_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
             word if selection_flag(word, &mut rest, &mut chosen, FORM)? => {}
             word if word == grammar::INHERIT_IDENTITY.spelling => inherit_identity = true,
             word if word == grammar::ALLOW_DISK_STAGING.spelling => allow_disk_staging = true,
-            word if word == grammar::SET_MISSING.spelling => set_missing = true,
-            word if word == grammar::REDACT.spelling => ask(&mut masking, Masking::Every)?,
-            word if word == grammar::NO_REDACT.spelling => ask(&mut masking, Masking::Off)?,
+            word if word == grammar::SET_MISSING.spelling => either(&mut missing, Missing::Set)?,
+            word if word == grammar::ASK_MISSING.spelling => either(&mut missing, Missing::Ask)?,
+            word if word == grammar::REDACT.spelling => either(&mut masking, Masking::Every)?,
+            word if word == grammar::NO_REDACT.spelling => either(&mut masking, Masking::Off)?,
             flag if flag.starts_with('-') => return Err(Refusal::Usage { form: FORM }),
             user if chosen.user.is_none() => chosen.user = Some(user.to_owned()),
             _ => return Err(Refusal::Usage { form: FORM }),
@@ -137,32 +139,32 @@ pub(crate) fn run_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
         return Err(Refusal::Usage { form: FORM });
     };
     let selection = chosen.selection("run")?;
-    if set_missing && !stream::stdin_is_a_terminal() {
+    if missing == Some(Missing::Set) && !stream::stdin_is_a_terminal() {
         return Err(Error::MissingNeedsTerminal.into());
     }
     // As `set --missing` does: what is typed before a prompt appears is not
     // echoed. Released before the command starts, which keeps the terminal.
-    let held = set_missing.then(crate::hold_terminal).flatten();
+    let mut held = missing.and_then(|_| crate::hold_terminal());
 
     let workspace = crate::workspace()?;
     let user = match chosen.user {
         Some(user) => user,
         None => workspace.default_user()?,
     };
-    let mut plan = match planned(&workspace, &user, &selection, set_missing)? {
+    let mut plan = match planned(
+        &workspace,
+        &user,
+        &selection,
+        missing.unwrap_or(Missing::Declared),
+        allow_disk_staging,
+        &mut held,
+    )? {
         Ok(plan) => plan,
         Err(status) => return Ok(crate::abort::exit_code(status)),
     };
-    drop(held);
     plan.mask(masking.unwrap_or(Masking::Declared));
-    record(
-        &workspace,
-        access::Verb::Run,
-        reason,
-        &user,
-        &plan,
-        Some(program),
-    )?;
+    ask_and_record(&workspace, reason, &user, &mut plan, program)?;
+    drop(held);
     let mut delivery = plan.decrypt(Files::staged(allow_disk_staging))?;
     let redactor = matcher(&mut delivery)?;
     let program_arguments: Vec<OsString> = program_arguments.iter().map(OsString::from).collect();
@@ -201,15 +203,15 @@ pub(crate) fn run_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     Ok(crate::abort::exit_code(deliver::exit_status(status)))
 }
 
-/// Take `asked` as the run's masking; `--redact` with `--no-redact` is a
-/// usage error.
-fn ask(masking: &mut Option<Masking>, asked: Masking) -> Result<(), Refusal> {
-    if masking.is_some_and(|already| already != asked) {
+/// Take `said` as the run's answer to a question two flags answer; both
+/// flags together, as `--redact` with `--no-redact`, are a usage error.
+fn either<T: Copy + PartialEq>(answer: &mut Option<T>, said: T) -> Result<(), Refusal> {
+    if answer.is_some_and(|already| already != said) {
         return Err(Refusal::Usage {
             form: grammar::RUN.form,
         });
     }
-    *masking = Some(asked);
+    *answer = Some(said);
     Ok(())
 }
 
@@ -241,33 +243,106 @@ fn waited(
     }
 }
 
-/// `run`'s plan, after asking for the selected values it is missing when
-/// `set_missing` says to; `Err` holds the status of a set that failed.
+/// `run`'s plan, once every value it asks for and stores is stored; `Err`
+/// holds the status of a store that failed.
+///
+/// Refuses a run that has anything to ask for and no terminal to ask on
+/// before it asks for the first.
 fn planned<'w>(
     workspace: &'w safix_core::Workspace,
     user: &str,
     selection: &Selection,
-    set_missing: bool,
+    missing: Missing,
+    allow_disk_staging: bool,
+    held: &mut Option<crate::tty::Hold>,
 ) -> Result<Result<deliver::Plan<'w>, i32>, Refusal> {
-    match deliver::plan(workspace, user, selection) {
-        Err(Error::ValueMissing {
-            to_set,
-            to_generate,
-        }) if set_missing && to_generate.is_empty() => {
-            let status = set::run_missing_among(
+    let plan = deliver::plan_run(workspace, user, selection, missing)?;
+    let mut entries = plan.to_store().to_vec();
+    entries.extend(plan.asks()?.into_iter().map(str::to_owned));
+    if entries.is_empty() {
+        return Ok(Ok(plan));
+    }
+    let answered_on_stdin = missing == Missing::Set && stream::stdin_is_a_terminal();
+    if !answered_on_stdin && !crate::prompt::terminal_reachable() {
+        return Err(Error::PromptNeedsTerminal { entries }.into());
+    }
+    if held.is_none() {
+        // Whatever standard input is: a pipe there is the command's, and the
+        // questions are read from the terminal.
+        *held = crate::tty::hold();
+    }
+    if plan.to_store().is_empty() {
+        return Ok(Ok(plan));
+    }
+    let minted = |entry: &String| plan.minted_by_asking(entry).is_some();
+    for group in plan
+        .to_store()
+        .chunk_by(|one, next| !minted(one) && !minted(next))
+    {
+        let status = match group {
+            [entry] if minted(entry) => generate::run(
                 workspace,
                 &crate::Terminal,
                 &mut crate::prompt::Prompted,
                 user,
-                Some(&to_set),
-            )?;
-            if status != 0 {
-                return Ok(Err(status));
-            }
-            Ok(Ok(deliver::plan(workspace, user, selection)?))
+                generate::Select::Name(plan.minted_by_asking(entry).unwrap_or(entry)),
+                generate::Options {
+                    allow_disk_staging,
+                    ..generate::Options::default()
+                },
+            )?,
+            entries => set::run_missing_among(
+                workspace,
+                &crate::Terminal,
+                &mut crate::prompt::Prompted,
+                user,
+                Some(entries),
+            )?,
+        };
+        if status != 0 {
+            return Ok(Err(status));
         }
-        planned => Ok(Ok(planned?)),
     }
+    let plan = deliver::plan_run(workspace, user, selection, missing)?;
+    if !plan.to_store().is_empty() {
+        return Err(plan.still_missing().into());
+    }
+    Ok(Ok(plan))
+}
+
+/// Ask for every entry the run keeps nowhere, and record the access.
+///
+/// The reason is settled before a value is typed, and the record is written
+/// after, when what was asked for is known, and before the decryption.
+fn ask_and_record(
+    workspace: &safix_core::Workspace,
+    reason: Option<String>,
+    user: &str,
+    plan: &mut deliver::Plan<'_>,
+    program: &str,
+) -> Result<(), Refusal> {
+    let access = Access::begin(
+        workspace,
+        access::Verb::Run,
+        reason.map(Supplied::flag),
+        user,
+        &plan.selected(),
+        &crate::Terminal,
+    )?;
+    let asked = asked(plan, program)?;
+    access.record_run(&crate::Terminal, user, &plan.selected(), asked, program)?;
+    Ok(())
+}
+
+/// Ask for every entry the run keeps nowhere, and return the ones asked for.
+fn asked(plan: &mut deliver::Plan<'_>, program: &str) -> Result<Vec<String>, Refusal> {
+    if plan.asks()?.is_empty() {
+        return Ok(Vec::new());
+    }
+    crate::output::errln!("safix: what is typed here goes to {program} alone; nothing keeps it.");
+    Ok(plan.answer(&mut |question| {
+        crate::prompt::Prompted.prompt(question.kind, question.entry, question.description)
+    })?)
 }
 
 /// Print the selected entries in one format.
@@ -317,6 +392,13 @@ pub(crate) fn env_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
         None => workspace.default_user()?,
     };
     let plan = deliver::plan(&workspace, &user, &selection)?;
+    if !plan.passed_over().is_empty() {
+        crate::output::errln!(
+            "safix: left out, because each is asked for by safix run or made from what is, and \
+             nothing keeps it: {}",
+            plan.passed_over().join(", ")
+        );
+    }
     deliver::format::check_variables(format, plan.variables())?;
     if let Some(entry) = plan.file_shaped().first() {
         return Err(Error::PathNotDeliverable {

@@ -7,11 +7,11 @@ use std::path::{Path, PathBuf};
 
 use super::composed;
 use super::parse::{
-    self, Declaration, DeclarationFile, Defaults, Extract, Generate, Profile, Project, RecoveryKey,
-    Required, User,
+    self, Declaration, DeclarationFile, Defaults, Extract, Generate, Profile, Project, Prompt,
+    RecoveryKey, Required, User,
 };
 use super::{DEFAULT_PROFILE, FILE_NAME};
-use crate::model::{OptionValue, TypedKind};
+use crate::model::{OptionValue, PromptKind, TypedKind};
 use crate::{Error, Result};
 
 /// The three storage roots, with the defaults filled in.
@@ -79,6 +79,16 @@ pub(crate) struct Generating {
     pub(crate) written: Generate,
 }
 
+/// How a value is asked for, when its declaration has safix ask.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Asking {
+    /// The word of the prompt kind.
+    pub(crate) kind: String,
+    pub(crate) description: Option<String>,
+    /// Whether `prompt` was a table, which has `generate` ask as well.
+    pub(crate) table: bool,
+}
+
 /// One declaration as it stands in one profile.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Effective {
@@ -92,10 +102,14 @@ pub(crate) struct Effective {
     pub(crate) kind: Option<String>,
     pub(crate) as_path: bool,
     pub(crate) redact: Option<bool>,
+    /// `None` for a value safix asks for only when a flag says to.
+    pub(crate) asking: Option<Asking>,
+    /// Whether a value is asked for each run and kept nowhere.
+    pub(crate) unstored: bool,
     pub(crate) composed: Option<String>,
     pub(crate) encoding: Option<String>,
     pub(crate) extract: Option<Extract>,
-    /// `None` for a value derived rather than stored.
+    /// `None` for a value derived, or asked for each run, rather than stored.
     pub(crate) storing: Option<Storing>,
     /// `None` for a value nothing generates.
     pub(crate) generating: Option<Generating>,
@@ -166,6 +180,20 @@ impl Declarations {
         self.profiles
             .get(profile)
             .map(|entries| entries.keys().map(String::as_str).collect())
+    }
+
+    /// The placement name every value asked for each run would have, were it
+    /// stored.
+    pub(crate) fn unstored(&self) -> BTreeSet<String> {
+        self.profiles
+            .iter()
+            .flat_map(|(profile, entries)| {
+                entries
+                    .iter()
+                    .filter(|(_, one)| one.unstored)
+                    .map(|(entry, _)| super::names::placement_name(entry, profile))
+            })
+            .collect()
     }
 
     /// Every declared scope, in name order.
@@ -366,6 +394,8 @@ fn overlay(own: &Declaration, base: &Declaration) -> Declaration {
         generate: own.generate.clone().or_else(|| base.generate.clone()),
         as_path: own.as_path.or(base.as_path),
         redact: own.redact.or(base.redact),
+        prompt: own.prompt.clone().or_else(|| base.prompt.clone()),
+        stored: own.stored.or(base.stored),
         composed: own.composed.clone().or_else(|| base.composed.clone()),
         encoding: own.encoding.clone().or_else(|| base.encoding.clone()),
         extract: own.extract.clone().or_else(|| base.extract.clone()),
@@ -485,11 +515,13 @@ impl Judge<'_> {
         if derived && written.default.is_some() {
             return Err(self.invalid(at, "a declaration derived with `from` sets no default"));
         }
+        let unstored = written.stored == Some(false);
+        let asking = self.asking(at, &written, derived)?;
         let explicit = written.required.clone();
         if matches!(explicit, Some(Required::Flag(true))) && written.default.is_some() {
             return Err(self.invalid(at, "sets both `default` and `required = true`"));
         }
-        let default = if derived || explicit.is_some() {
+        let default = if derived || unstored || asking.is_some() || explicit.is_some() {
             written.default.clone()
         } else {
             written.default.clone().or_else(|| defaults.default.clone())
@@ -503,8 +535,14 @@ impl Judge<'_> {
             None if default.is_some() => (false, Vec::new(), Vec::new()),
             None => (defaults.required.unwrap_or(true), Vec::new(), Vec::new()),
         };
-        let storing = if derived {
-            if placement_written(&written) {
+        if asking.is_some() && !unstored && !required {
+            return Err(self.invalid(
+                at,
+                "sets `prompt` on a value that is not required; safix asks for a stored value only when its absence would refuse the run, so set `required = true` or drop `prompt`",
+            ));
+        }
+        let storing = if unstored || derived {
+            if derived && placement_written(&written) {
                 return Err(self.invalid(
                     at,
                     "is derived rather than stored, so it has no placement; drop its custody and storage fields",
@@ -516,7 +554,7 @@ impl Judge<'_> {
         };
         let generating = match &written.generate {
             None => None,
-            Some(_) if storing.is_none() => {
+            Some(_) if derived => {
                 return Err(self.invalid(
                     at,
                     "is derived rather than stored, so nothing is generated into it; drop `generate`",
@@ -550,12 +588,67 @@ impl Judge<'_> {
             kind: written.kind,
             as_path: written.as_path.unwrap_or(false),
             redact: written.redact,
+            asking,
+            unstored,
             composed: written.composed,
             encoding: written.encoding,
             extract: written.extract,
             storing,
             generating,
         })
+    }
+
+    /// How a value is asked for, refusing what contradicts asking for it or
+    /// keeping it nowhere.
+    fn asking(&self, at: &str, written: &Declaration, derived: bool) -> Result<Option<Asking>> {
+        let unstored = written.stored == Some(false);
+        let asking = match &written.prompt {
+            None | Some(Prompt::Off) => None,
+            Some(Prompt::On) => Some(Asking {
+                kind: PromptKind::Hidden.as_str().to_owned(),
+                description: written.description.clone(),
+                table: false,
+            }),
+            Some(Prompt::Table { kind, description }) => Some(Asking {
+                kind: kind
+                    .clone()
+                    .unwrap_or_else(|| PromptKind::Hidden.as_str().to_owned()),
+                description: description.clone().or_else(|| written.description.clone()),
+                table: true,
+            }),
+        };
+        if derived && (asking.is_some() || written.stored.is_some()) {
+            return Err(self.invalid(
+                at,
+                "is derived from other declarations, so safix neither asks for it nor stores it; drop `prompt` and `stored`",
+            ));
+        }
+        if unstored {
+            if written.prompt == Some(Prompt::Off) {
+                return Err(self.invalid(
+                    at,
+                    "sets both `stored = false` and `prompt = false`; a value that is not stored is asked for each run",
+                ));
+            }
+            if written.default.is_some() || written.generate.is_some() {
+                return Err(self.invalid(
+                    at,
+                    "sets `stored = false` beside `default` or `generate`; the value is asked for each run, and nothing stands in for it",
+                ));
+            }
+            if placement_written(written) {
+                return Err(self.invalid(
+                    at,
+                    "sets `stored = false`, so it has no placement; drop its custody and storage fields, or declare it in a profile that does not inherit them",
+                ));
+            }
+        } else if asking.is_some() && (written.default.is_some() || written.generate.is_some()) {
+            return Err(self.invalid(
+                at,
+                "sets `prompt` beside `default` or `generate`; one value has one source",
+            ));
+        }
+        Ok(asking)
     }
 
     fn user(&self, at: &str, field: &str, user: &str) -> Result<()> {
@@ -765,6 +858,18 @@ impl Judge<'_> {
                 continue;
             };
             for (entry, file) in &generating.written.files {
+                if effective
+                    .get(entry)
+                    .is_some_and(|target| target.unstored || target.asking.is_some())
+                {
+                    return Err(self.invalid(
+                        &format!("[profiles.{profile}.{}]", one.key),
+                        format!(
+                            "`generate.files` names `{}`, which is asked for rather than generated",
+                            file.key
+                        ),
+                    ));
+                }
                 if !effective.contains_key(entry) {
                     return Err(self.invalid(
                         &format!("[profiles.{profile}.{}]", one.key),
@@ -786,6 +891,9 @@ impl Judge<'_> {
                     Some(entry) => match effective.get(&entry) {
                         None => format!(
                             "`generate.{option}` names `{key}`, which profile '{profile}' does not declare"
+                        ),
+                        Some(source) if source.unstored => format!(
+                            "`generate.{option}` names `{key}`, which is asked for each run rather than stored, so a generator cannot read it"
                         ),
                         Some(source) if source.storing.is_none() => format!(
                             "`generate.{option}` names `{key}`, which is derived rather than stored, so a generator cannot read it"

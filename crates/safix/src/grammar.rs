@@ -312,6 +312,8 @@ pub(crate) const NO_REDACT: Flag = Flag::switch("--no-redact");
 pub(crate) const REPOSITORY: Flag = Flag::valued("--repository", Kind::Path);
 /// `--set-missing`: `run` asks for the selected entries that hold no value.
 pub(crate) const SET_MISSING: Flag = Flag::switch("--set-missing");
+/// `--ask-missing`: the same, with the answers kept nowhere.
+pub(crate) const ASK_MISSING: Flag = Flag::switch("--ask-missing");
 /// `--format <shell|dotenv|json|gha>`.
 pub(crate) const FORMAT: Flag = Flag::valued(
     "--format",
@@ -420,64 +422,43 @@ pub(crate) const VIEW: Grammar = Grammar {
     forms: &[leading(&[NO_PREVIEW, REASON], USER_ENTRY)],
 };
 
+/// One `run` form per selection, masking and answer to a missing value.
+macro_rules! run_forms {
+    ($(($select:ident, $masking:ident, $missing:ident)),* $(,)?) => {
+        &[$(run_form(&[
+            $select,
+            INHERIT_IDENTITY,
+            ALLOW_DISK_STAGING,
+            $masking,
+            $missing,
+            REASON,
+        ])),*]
+    };
+}
+
 /// `safix run`, one form per way of selecting.
 pub(crate) const RUN: Grammar = Grammar {
     name: "run",
     form: "run --scope <scope> | --only <name>... | --all [--inherit-identity] \
-           [--allow-disk-staging] [--redact | --no-redact] [--set-missing] [--reason <text>] \
-           [<user>] -- <command> [<argument>...]",
+           [--allow-disk-staging] [--redact | --no-redact] \
+           [--set-missing | --ask-missing] [--reason <text>] [<user>] -- <command> [<argument>...]",
     summary: "start a command with entries in its environment",
-    // `--redact` and `--no-redact` exclude each other, so each selection has
-    // one form with either.
-    forms: &[
-        run_form(&[
-            SCOPE,
-            INHERIT_IDENTITY,
-            ALLOW_DISK_STAGING,
-            REDACT,
-            SET_MISSING,
-            REASON,
-        ]),
-        run_form(&[
-            SCOPE,
-            INHERIT_IDENTITY,
-            ALLOW_DISK_STAGING,
-            NO_REDACT,
-            SET_MISSING,
-            REASON,
-        ]),
-        run_form(&[
-            ONLY,
-            INHERIT_IDENTITY,
-            ALLOW_DISK_STAGING,
-            REDACT,
-            SET_MISSING,
-            REASON,
-        ]),
-        run_form(&[
-            ONLY,
-            INHERIT_IDENTITY,
-            ALLOW_DISK_STAGING,
-            NO_REDACT,
-            SET_MISSING,
-            REASON,
-        ]),
-        run_form(&[
-            ALL_ENTRIES,
-            INHERIT_IDENTITY,
-            ALLOW_DISK_STAGING,
-            REDACT,
-            SET_MISSING,
-            REASON,
-        ]),
-        run_form(&[
-            ALL_ENTRIES,
-            INHERIT_IDENTITY,
-            ALLOW_DISK_STAGING,
-            NO_REDACT,
-            SET_MISSING,
-            REASON,
-        ]),
+    // `--redact` and `--no-redact` exclude each other, and so do
+    // `--set-missing` and `--ask-missing`, so each selection has one form with
+    // either of each.
+    forms: run_forms![
+        (SCOPE, REDACT, SET_MISSING),
+        (SCOPE, NO_REDACT, SET_MISSING),
+        (SCOPE, REDACT, ASK_MISSING),
+        (SCOPE, NO_REDACT, ASK_MISSING),
+        (ONLY, REDACT, SET_MISSING),
+        (ONLY, NO_REDACT, SET_MISSING),
+        (ONLY, REDACT, ASK_MISSING),
+        (ONLY, NO_REDACT, ASK_MISSING),
+        (ALL_ENTRIES, REDACT, SET_MISSING),
+        (ALL_ENTRIES, NO_REDACT, SET_MISSING),
+        (ALL_ENTRIES, REDACT, ASK_MISSING),
+        (ALL_ENTRIES, NO_REDACT, ASK_MISSING),
     ],
 };
 

@@ -520,3 +520,19 @@ fn cargo_itself_gets_a_registry_token_from_safix() {
     assert_eq!(last["command"], "cargo");
     assert_eq!(last["entries"], json!(["cargo_registries_local_token"]));
 }
+
+/// A credential nothing stores is refused as one, however it is selected,
+/// rather than reported as undeclared.
+#[test]
+fn an_unstored_credential_is_refused_in_words() {
+    let fixture = declared(
+        "AWS_ACCESS_KEY_ID = { stored = false }\nAWS_SECRET_ACCESS_KEY = { stored = false }",
+    );
+    for selection in [&["--all"][..], &["--only", "aws_access_key_id"]] {
+        let mut arguments = vec!["credential", "aws"];
+        arguments.extend_from_slice(selection);
+        let refusal = fixture.run_graphical_env(&arguments, &[NO_NIX]);
+        assert_eq!(refusal.refusal_code(), "entry_not_stored");
+        assert_eq!(refusal.stdout, b"");
+    }
+}

@@ -145,6 +145,9 @@ No message quotes a `default`: a refusal names the file, the table and the key.
 | `safix::variable_refused` | An entry would be delivered under a variable the loader, the shell, the runtime or safix itself reads, such as `PATH`, `LD_PRELOAD` or `BASH_ENV` | Declare the entry under another name; under `--format gha`, a name beginning `GITHUB_` is refused too |
 | `safix::variable_collision` | Two selected entries would be delivered under one variable | It names both entries; rename one or select one |
 | `safix::value_missing` | A selected required entry holds no value | It lists the entries to `safix set` and those to `safix generate` |
+| `safix::entry_not_stored` | A verb other than `run` named an entry declared `stored = false`, or one read from it | Deliver it with `safix run`, or drop `stored = false` to store a value |
+| `safix::prompt_needs_terminal` | `run` has entries to ask for and no terminal to ask on; nothing was decrypted or started | It names the entries; start it from a terminal, or give a stored one its value beforehand with `safix set` |
+| `safix::answer_empty` | A required entry `run` asked for was answered with nothing; nothing was decrypted or started | Run it again and answer, or declare the entry `required = false` |
 | `safix::presence_violated` | A presence group among the selected entries is not satisfied | It names the group's rule and its members |
 | `safix::encoding_invalid` | A decrypted value is not in its declared `encoding` | Store the value encoded; refused after decryption, naming the entry and no value |
 | `safix::extraction_failed` | A declared `extract` pointer selects nothing, or what it selects is not text | It names the entry, the format and the pointer; refused after decryption |

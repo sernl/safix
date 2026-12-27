@@ -184,6 +184,8 @@ Masking is GitHub's best-effort filter over the job's log, not containment: a va
 
 A value typed at a hidden prompt reaches neither the screen nor anything safix writes but the file it is stored in.
 A run that may ask for one holds the terminal's echo off from its start, and every prompt and every question discards what was typed before it appeared, so a value or an answer typed early is neither shown nor read; see [What a run does to the terminal](../reference/cli.md#what-a-run-does-to-the-terminal).
+A `safix run` that asks because a declaration has it ask, without `--set-missing` or `--ask-missing`, learns of the question from the declarations, so what is typed before it has read them is shown, though never read as the answer.
+A value typed for an entry declared `stored = false`, or under `--ask-missing`, reaches the command and nothing safix writes: no file, no commit and no digest.
 What the terminal echoed before safix started, and what a tool safix starts reads at its own prompt, are outside that.
 A visible prompt, `line` or `multiline`, shows its answer on the screen and in its scrollback, which is what the visible types are for.
 

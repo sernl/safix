@@ -286,6 +286,11 @@ fn entry_fields(finding: &Finding) -> Option<Value> {
         Finding::MachinePending { machine, files } => {
             json!({ "machine": machine, "files": files })
         }
+        Finding::AskedEachRun {
+            profile,
+            name,
+            variable,
+        } => json!({ "profile": profile, "name": name, "variable": variable }),
         _ => return recovery_fields(finding),
     })
 }
@@ -505,6 +510,11 @@ mod tests {
             Finding::MachinePending {
                 machine: text("web"),
                 files: vec![text("secrets/safix/shared/alice,web/secrets.yaml")],
+            },
+            Finding::AskedEachRun {
+                profile: text("default"),
+                name: text("otp"),
+                variable: text("OTP"),
             },
         ]
     }

@@ -9,7 +9,7 @@ use safix_core::model::Placement;
 use safix_core::stamps::{Deadline, Stamps};
 
 use super::Envelope;
-use super::context::{Contract, Declaration};
+use super::context::{Asked, Contract, Declaration};
 
 /// The schema a `list` document names.
 pub const SCHEMA: &str = "list/1";
@@ -76,6 +76,9 @@ pub struct Document {
     pub profile: String,
     /// Every name they hold, in name order.
     pub entries: Vec<Entry>,
+    /// The entries a run asks for each time, which nobody holds.
+    #[serde(rename = "askedEachRun", skip_serializing_if = "Vec::is_empty")]
+    pub asked: Vec<Asked>,
 }
 
 impl Document {
@@ -118,7 +121,15 @@ impl Document {
             declaration,
             profile,
             entries,
+            asked: Vec::new(),
         }
+    }
+
+    /// The listing with the entries a run asks for each time.
+    #[must_use]
+    pub fn asking(mut self, asked: Vec<Asked>) -> Self {
+        self.asked = asked;
+        self
     }
 }
 

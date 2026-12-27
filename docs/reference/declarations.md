@@ -210,6 +210,21 @@ Whether the value is delivered as the path of a file holding it rather than as i
 Whether `safix run` masks the value in its command's standard output and standard error: `true` masks it in every run that delivers it, `false` never masks it, even under `--redact` or a scope's `redact`, and `null` follows the scope and the flag.
 See [Mask values in what the command prints](../guides/process-delivery.md#mask-values-in-what-the-command-prints) for what masking covers and what it does not.
 
+#### `flake.safix.delivery.entries.<name>.prompt`
+
+*Type:* null, boolean, or `{ type; description; }`. *Default:* `null`.
+
+Whether `safix run` asks for the entry's value when it is selected and none is stored; the answer is stored and committed as `safix set` stores one.
+The entry has to be held by someone, required, without a `default`, and minted by no generator but one that persists a prompt of the entry's name.
+The table form is accepted only beside `stored = false`, where `type` is one of the types a generator's prompt takes and `description` defaults to the entry's; a stored entry declares its prompt's type on [its generator](#flakesafixcataloguenamegeneratorprompts).
+
+#### `flake.safix.delivery.entries.<name>.stored`
+
+*Type:* null or boolean. *Default:* `null`.
+
+`false` declares an entry nothing stores: `safix run` asks for its value each time it is selected or read by a `composed` entry, and hands it to the command alone.
+Such an entry takes no `default` and `prompt = false`, and is refused when a user holds an entry of the name or a mapping names it; `null` is `true`.
+
 #### `flake.safix.delivery.entries.<name>.composed`
 
 *Type:* null or string. *Default:* `null`.
@@ -450,7 +465,7 @@ Whether the answer is also stored, byte for byte, as this generator's output of 
 The prompt's name must name an output of the generator, which is the entry it is declared on or one of its `files`, or evaluation refuses it.
 A generator whose every output is a persisted prompt needs no `script`, and runs nothing in the sandbox.
 A `hidden` or `multiline-hidden` answer persisted into an output with `secret = false` is refused, because it would publish in the clear a value read without echo.
-Only a declaration in nix can persist a prompt, because a `safix.toml` declares no prompts; there, `safix set` stores a typed value.
+In a `safix.toml`, a declaration's `prompt` table is a generator of one persisted prompt; see [Declaration file](declaration-file.md#a-declaration).
 
 #### `flake.safix.catalogue.<name>.generator.dependencies`
 
@@ -638,6 +653,7 @@ The `generate` table holds the type's options beside four keys safix reads itsel
 
 Under a profile other than `default`, the entry and every `files` name are placed as `<entry>--<profile>`, and a `files` entry that profile does not declare is refused with `safix::declaration_invalid`.
 `script`, `prompts`, `dependencies` and `validation` in `generate` are refused with `safix::declaration_field_refused`; a script generator is declared in nix.
+A value that is one typed answer needs none of them: it is the declaration's own [`prompt`](declaration-file.md#a-declaration).
 Under a `safix.toml` resolved without nix, a run whose order holds a `command` or `x509_identity` generator refuses with `safix::needs_nix` before anything mints, naming those entries; every other entry can still be minted alone with `safix generate <user> <name>`.
 
 ### Differences from secretspec

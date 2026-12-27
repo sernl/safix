@@ -257,15 +257,22 @@ impl Workspace {
     ///
     /// # Errors
     ///
-    /// [`Error::UnknownProfile`], or whatever reading the contract refuses.
+    /// [`Error::UnknownProfile`], [`Error::EntryNotStored`] for an entry the
+    /// profile asks for each run, or whatever reading the contract refuses.
     pub fn placement_name(&self, name: &str) -> Result<String> {
         if self.profile() == DEFAULT_PROFILE {
             return Ok(name.to_owned());
         }
         self.require_profile()?;
-        Ok(self
-            .contract()?
-            .entry(self.profile(), name)
+        let declared = self.contract()?.entry(self.profile(), name);
+        // The default profile's value of the same name must not stand in.
+        if declared.is_some_and(|entry| !entry.stored) {
+            return Err(Error::EntryNotStored {
+                name: name.to_owned(),
+                read_by: None,
+            });
+        }
+        Ok(declared
             .and_then(|entry| entry.placement.clone())
             .unwrap_or_else(|| name.to_owned()))
     }
@@ -678,12 +685,9 @@ impl Workspace {
             declared: placements.users().map(str::to_owned).collect(),
             declarations: self.declared(),
         })?;
-        let placement = held.get(name).ok_or_else(|| Error::UnknownName {
-            user: user.to_owned(),
-            name: name.to_owned(),
-            held: held.keys().cloned().collect(),
-            declarations: self.declared(),
-        })?;
+        let placement = held
+            .get(name)
+            .ok_or_else(|| self.unheld(user, name, held.keys().cloned().collect()))?;
 
         if placement.file.is_empty() {
             return Err(Error::NoFileForName {
@@ -703,6 +707,32 @@ impl Workspace {
             });
         }
         Ok(placement)
+    }
+
+    /// The refusal for a name `user` holds no placement of: that a run asks for
+    /// it, when it is declared `stored = false`, and otherwise that nobody
+    /// declares it for them.
+    pub(crate) fn unheld(&self, user: &str, name: &str, held: Vec<String>) -> Error {
+        let unstored = self.contract().is_ok_and(|contract| {
+            contract.profiles.iter().any(|(profile, entries)| {
+                entries.iter().any(|(entry, declared)| {
+                    !declared.stored
+                        && crate::declaration_file::names::placement_name(entry, profile) == name
+                })
+            })
+        });
+        if unstored {
+            return Error::EntryNotStored {
+                name: name.to_owned(),
+                read_by: None,
+            };
+        }
+        Error::UnknownName {
+            user: user.to_owned(),
+            name: name.to_owned(),
+            held,
+            declarations: self.declared(),
+        }
     }
 
     /// Refuse a user the declarations do not name, without resolving a name.

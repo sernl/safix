@@ -1075,7 +1075,7 @@ safix run --scope <scope> [<user>] -- <command> [<argument>...]
 safix run --only <name>... [<user>] -- <command> [<argument>...]
 safix run --all [<user>] -- <command> [<argument>...]
   [--inherit-identity] [--allow-disk-staging] [--redact | --no-redact]
-  [--set-missing] [--reason <text>]
+  [--set-missing | --ask-missing] [--reason <text>]
 
 Start <command> with the selected entries in its environment and exit with its
 status. Exactly one of --scope, --only or --all is given: a scope the
@@ -1096,7 +1096,17 @@ unsatisfied presence group.
 
 --set-missing asks, at a terminal, for each selected required entry that holds
 no value and has no generator, as set --missing does, committing each value,
-and then starts the command; an entry left empty is still refused.
+and then starts the command; an entry left empty is still refused. An entry
+declared prompt = true is asked for this way without the flag.
+
+--ask-missing asks for the same entries once each and stores nothing: the
+answers go to the command alone and are forgotten when it exits. An entry
+declared stored = false is asked for this way at every run that selects it, or
+an entry composed from it; answered with nothing, a required one is refused and
+an optional one is left out. The access log names the entries asked for and
+says nothing of the answers. Both ways of asking read the terminal, not
+standard input, so a pipe into the command still reaches it, and without a
+terminal the run is refused before anything is decrypted.
 
 The command inherits the environment safix was started with, less the
 variables of held entries the selection leaves out and, unless

@@ -179,12 +179,7 @@ pub fn run(
     let order: Vec<String> = match select {
         Select::Name(want) => {
             if !held.contains_key(want) {
-                return Err(Error::UnknownName {
-                    user: user.to_owned(),
-                    name: want.to_owned(),
-                    held: held.keys().cloned().collect(),
-                    declarations: workspace.declared(),
-                });
+                return Err(workspace.unheld(user, want, held.keys().cloned().collect()));
             }
             let producer = mine
                 .and_then(|mine| mine.producer_of(want))

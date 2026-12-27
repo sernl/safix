@@ -3223,6 +3223,50 @@ pub struct ContractEntry {
     pub encoding: Option<String>,
     /// The field selected out of a structured value.
     pub extract: Option<ContractExtract>,
+    /// Whether and how the value is asked for, or `None` when only a flag has
+    /// `run` ask.
+    #[serde(default)]
+    pub prompt: Option<ContractPrompt>,
+    /// Whether the value is kept at all: `false` for one asked for each run,
+    /// which has no placement and no holder.
+    #[serde(default = "stored_unless_said")]
+    pub stored: bool,
+}
+
+const fn stored_unless_said() -> bool {
+    true
+}
+
+/// A declaration's `prompt`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(untagged)]
+pub enum ContractPrompt {
+    /// `prompt = true`, asked for on one unechoed line.
+    Flag(bool),
+    /// How the value is asked for.
+    Table(ContractPromptTable),
+}
+
+/// The table form of a declaration's `prompt`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ContractPromptTable {
+    /// How the answer is read.
+    #[serde(rename = "type")]
+    pub kind: PromptKind,
+    /// What is asked for, shown at the prompt.
+    pub description: Option<String>,
+}
+
+impl ContractEntry {
+    /// How the value is asked for.
+    #[must_use]
+    pub fn prompt_kind(&self) -> PromptKind {
+        match &self.prompt {
+            Some(ContractPrompt::Table(table)) => table.kind,
+            _ => PromptKind::Hidden,
+        }
+    }
 }
 
 /// A declaration's presence groups.

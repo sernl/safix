@@ -1,0 +1,10 @@
+[project]
+name = "fixture"
+revision = "1.0"
+
+[users.alice]
+recipient = "age1fixturedeclaaa0000000000000000000000000000000000000000000000"
+
+[profiles.default]
+token = { held_by = "alice", prompt = true, required = { at_least_one = "forge" } }
+other = { held_by = "alice", required = { at_least_one = "forge" } }

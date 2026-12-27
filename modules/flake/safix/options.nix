@@ -384,6 +384,38 @@ in
                     default = null;
                     description = "Whether `safix run` masks the value in its command's standard output and standard error: true always, false never, null as the run and its scope ask.";
                   };
+                  prompt = lib.mkOption {
+                    type = lib.types.nullOr (
+                      lib.types.either lib.types.bool (
+                        lib.types.submodule {
+                          options = {
+                            type = lib.mkOption {
+                              type = lib.types.enum [
+                                "hidden"
+                                "line"
+                                "multiline"
+                                "multiline-hidden"
+                              ];
+                              default = "hidden";
+                              description = "How the answer is read, as a generator's `prompts.<name>.type` says.";
+                            };
+                            description = lib.mkOption {
+                              type = lib.types.nullOr lib.types.str;
+                              default = null;
+                              description = "What is asked for, shown at the prompt; null for the entry's own description.";
+                            };
+                          };
+                        }
+                      )
+                    );
+                    default = null;
+                    description = "Whether `safix run` asks at the terminal for the entry when it holds no value, storing and committing the answer; a set, accepted only beside `stored = false`, says how it is asked for.";
+                  };
+                  stored = lib.mkOption {
+                    type = lib.types.nullOr lib.types.bool;
+                    default = null;
+                    description = "false for a value `safix run` asks for each time and nothing keeps, such as a one-time code; such an entry names no placement. null for stored.";
+                  };
                   composed = lib.mkOption {
                     type = lib.types.nullOr lib.types.str;
                     default = null;

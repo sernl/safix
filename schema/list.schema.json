@@ -61,7 +61,27 @@
           "description": { "type": ["string", "null"] },
           "variable": { "type": "string" },
           "scopes": { "type": "array", "items": { "type": "string" } },
-          "recoverableBy": { "type": "array", "items": { "type": "string" }, "description": "The recovery keys that can open it besides those who hold it. Absent when it names none." }
+          "recoverableBy": { "type": "array", "items": { "type": "string" }, "description": "The recovery keys that can open it besides those who hold it. Absent when it names none." },
+          "prompt": { "enum": ["hidden", "line", "multiline", "multiline-hidden"], "description": "How `safix run` asks for the value while none is stored; absent when the declaration does not have it ask." }
+        }
+      }
+    },
+    "askedEachRun": {
+      "type": "array",
+      "description": "The entries declared `stored = false`, which `safix run` asks for each time and nobody holds; absent when there are none.",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "profile", "prompt", "required", "description", "variable", "scopes"],
+        "properties": {
+          "name": { "type": "string" },
+          "profile": { "type": "string" },
+          "prompt": { "enum": ["hidden", "line", "multiline", "multiline-hidden"] },
+          "required": { "type": "boolean" },
+          "description": { "type": ["string", "null"] },
+          "variable": { "type": "string" },
+          "scopes": { "type": "array", "items": { "type": "string" } }
         }
       }
     }

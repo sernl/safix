@@ -46,7 +46,8 @@ A `refusal/1` document carries the first two and no `ok`, and an `access-log-rec
 The exit status does not change under `--json`: a run exits non-zero exactly when it would without the flag, and `ok` is false exactly then.
 
 Documents that depend on the declarations also carry `declaration`, naming the source kind (`flake`, `nix-entry` or `declaration-file`) and its repository-relative path, and `profile`, the selected profile's name.
-Each entry of a `list/1` or `check/1` document carries what the selected profile's contract declares for it: `required`, `description`, `variable` and `scopes`.
+Each entry of a `list/1` or `check/1` document carries what the selected profile's contract declares for it: `required`, `description`, `variable` and `scopes`, and `prompt`, how a run asks for a missing value, only where the declaration has it ask.
+The `askedEachRun` array of a `list/1` document names the entries declared `stored = false`, which nobody holds and `entries` therefore omits; it is absent when there are none.
 Under a declaration file these are read from `safix.toml`, and an entry of a profile other than `default` is matched through its placement `<entry>--<profile>`.
 Under a flake or a nix entry these are read from `flake.safix.delivery`, which declares the default profile and the scopes; an entry it does not declare, and every entry when it declares nothing, is required, has no description and no scope, and takes the variable its name yields.
 A declared `default` is a value, and no document carries it.
@@ -69,7 +70,7 @@ The finding codes live under their own `safix::check::` namespace and never coll
 
 A consumer applies the exit rule without knowing any code: the run fails exactly when some finding has `fails` true.
 A code a consumer does not recognise is a finding a later release of the same major added; read its `fails` and its `remedies` and carry on.
-Six findings have `fails` false: `safix::check::recipient_roster_tag_matched`, the note that a raw age file's roster matched by tag only; `safix::check::valueless_optional`, an optional entry holding no value; `safix::check::tool_resolved_from_path`, a run under a declaration file that found `sops` or `age` on `PATH` because `SAFIX_SOPS` or `SAFIX_AGE` does not name it; and the three about [recovery keys](#recovery-keys).
+Seven findings have `fails` false: `safix::check::recipient_roster_tag_matched`, the note that a raw age file's roster matched by tag only; `safix::check::valueless_optional`, an optional entry holding no value; `safix::check::asked_each_run`, an entry declared `stored = false`; `safix::check::tool_resolved_from_path`, a run under a declaration file that found `sops` or `age` on `PATH` because `SAFIX_SOPS` or `SAFIX_AGE` does not name it; and the three about [recovery keys](#recovery-keys).
 
 `safix::check::stranded_value` names an encrypted file under the storage roots that no placement names.
 `file` is relative to the vault root when `inVault` is true and to the declaration root otherwise.

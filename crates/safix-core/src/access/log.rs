@@ -61,6 +61,9 @@ pub struct Record {
     /// The entries, for a verb that delivers several.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub entries: Option<Vec<String>>,
+    /// The entries `run` asked its operator for and kept nowhere.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asked: Option<Vec<String>>,
     /// The first word of the command `run` started, and nothing after it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command: Option<String>,
@@ -334,6 +337,7 @@ mod tests {
             holder: "alice".to_owned(),
             entry: Some("api-token".to_owned()),
             entries: None,
+            asked: None,
             command: None,
             outcome: "allowed".to_owned(),
             code: None,

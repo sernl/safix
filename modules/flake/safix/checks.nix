@@ -514,6 +514,8 @@ let
       agePlugins ? { },
       # Read: an audience naming a recovery key resolves through its record.
       recoveryKeys ? { },
+      # Read: a mapping naming one of these is refused in words of its own.
+      unstored ? [ ],
       # Read, unlike `namingKey`: `safix-no-catch-all`'s tree-shaped probes and
       # every generated `pathRegex` follow the configured roots, so a check
       # built here over a renamed root must probe the renamed tree.
@@ -561,6 +563,7 @@ let
           storage
           agePlugins
           recoveryKeys
+          unstored
           ;
       };
     in

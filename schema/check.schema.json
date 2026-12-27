@@ -46,6 +46,7 @@
           { "$ref": "#/$defs/recoveryKeyPending" },
           { "$ref": "#/$defs/recoveryAudienceChanged" },
           { "$ref": "#/$defs/machinePending" },
+          { "$ref": "#/$defs/askedEachRun" },
           { "$ref": "#/$defs/unknownFinding" }
         ]
       }
@@ -292,6 +293,19 @@
         "present": { "$ref": "#/$defs/names" }
       }
     },
+    "askedEachRun": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "fails", "remedies", "profile", "name", "variable"],
+      "properties": {
+        "code": { "const": "safix::check::asked_each_run" },
+        "fails": { "const": false },
+        "remedies": { "$ref": "#/$defs/remedies" },
+        "profile": { "type": "string" },
+        "name": { "type": "string" },
+        "variable": { "type": "string" }
+      }
+    },
     "toolResolvedFromPath": {
       "type": "object",
       "additionalProperties": false,
@@ -528,7 +542,8 @@
               "safix::check::valueless_optional",
               "safix::check::presence_unsatisfied",
               "safix::check::tool_resolved_from_path",
-              "safix::check::machine_pending"
+              "safix::check::machine_pending",
+              "safix::check::asked_each_run"
             ]
           }
         },
@@ -568,7 +583,8 @@
         "description": { "type": ["string", "null"] },
         "variable": { "type": "string" },
         "scopes": { "$ref": "#/$defs/names" },
-        "recoverableBy": { "$ref": "#/$defs/names", "description": "The recovery keys that can open it besides those who hold it. Absent when it names none." }
+        "recoverableBy": { "$ref": "#/$defs/names", "description": "The recovery keys that can open it besides those who hold it. Absent when it names none." },
+        "prompt": { "enum": ["hidden", "line", "multiline", "multiline-hidden"], "description": "How `safix run` asks for the value while none is stored; absent when the declaration does not have it ask." }
       }
     }
   }

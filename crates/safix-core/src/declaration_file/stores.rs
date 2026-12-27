@@ -1877,6 +1877,20 @@ impl Reader<'_> {
             .is_some_and(is_intermediary)
     }
 
+    /// Refuse a mirror that names an entry nothing stores.
+    fn names_only_stored(&self, at: &str, mirror: &str, names: &[String]) -> Result<()> {
+        let unstored = self.declarations.unstored();
+        let Some(name) = names.iter().find(|name| unstored.contains(*name)) else {
+            return Ok(());
+        };
+        Err(self.invalid(
+            at,
+            format!(
+                "{mirror}.names names '{name}', which is declared stored = false: safix run asks for it each run, and no store holds or receives it"
+            ),
+        ))
+    }
+
     /// The messages that follow from the entry a mapping names: one nobody
     /// holds, one a generator also produces, one no store is ever offered.
     fn placement_rules(&self, target: &Target, mappings: &[Value]) -> Vec<String> {
@@ -1895,9 +1909,11 @@ impl Reader<'_> {
                     "{} names the user '{user}', which flake.safix.users does not declare",
                     at(&id)
                 )),
-                Some(held) if !held.contains_key(&name) => messages.push(format!(
-                    "{} names the secret '{name}', which flake.safix.users.{user} does not hold",
-                    at(&id)
+                Some(held) if !held.contains_key(&name) => messages.push(unheld(
+                    &at(&id),
+                    &user,
+                    &name,
+                    self.declarations.unstored().contains(&name),
                 )),
                 Some(held) => sound.push((m, held.get(&name))),
             }
@@ -2203,6 +2219,7 @@ fn expand(
                 ),
             ));
         }
+        reader.names_only_stored(&at, &where_, &names)?;
         let scopes = match table.get("scopes") {
             None => None,
             Some(_) => Some(reader.strings(table, &at, "scopes")?),
@@ -2330,6 +2347,17 @@ fn judge_expansion(
         result.insert(target.table, mirrored);
     }
     Ok(result)
+}
+
+/// Why a mapping cannot name `name`, which `user` does not hold.
+fn unheld(at: &str, user: &str, name: &str, unstored: bool) -> String {
+    if unstored {
+        format!(
+            "{at} names '{name}', which is declared stored = false: safix run asks for it each run, and no store holds or receives it"
+        )
+    } else {
+        format!("{at} names the secret '{name}', which flake.safix.users.{user} does not hold")
+    }
 }
 
 #[cfg(test)]
