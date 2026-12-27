@@ -205,7 +205,7 @@ The claim `safix provider register` writes names the executable and the variable
 
 ## Values copied into another store
 
-`safix sync` copies a mapped value into another store, one of [31 targets](../reference/cli/password-managers.md#the-targets-at-a-glance) from clan and password managers to a cluster or a cloud secret store, and from there it is that store's: its encryption, its sharing, its backups, its devices and its own history decide who can read it, and nothing safix records reaches it.
+`safix sync` copies a mapped value into another store, one of [the targets](../reference/cli/password-managers.md#the-targets-at-a-glance) from clan and password managers to a cluster or a cloud secret store, and from there it is that store's: its encryption, its sharing, its backups, its devices and its own history decide who can read it, and nothing safix records reaches it.
 Removing a person from a safix audience does not remove them from a store they can read, and a new value written in safix reaches a store only on the next `sync`.
 On the way, a value travels on the store command's standard streams, never in an argument vector, and is held in memory by safix and by that command while it runs; the Bitwarden client's session key is in the environment of its child processes, where the same user can read it.
 One run judges the mappings of one entry together on every target but clan, so a value moved in one of those stores reaches the others mapped to the same entry in that run; with safix as the hub, each store mapped to an entry can read what any other store mapped to it last changed.
@@ -220,6 +220,10 @@ Google Secret Manager, Azure Key Vault and Scaleway Secret Manager offer none ei
 Doppler and Infisical offer no condition on a write either: safix reads the secret again immediately before writing and reads it back after, and a change another writer makes between that second read and the write is replaced, remaining only in the service's version history.
 On both, the companion secret of a two-way mapping is handed to every program the service injects its secrets into.
 Fly.io and Cloudflare Secrets Store never return a stored value, so safix only creates a secret there that does not exist, by a request the service refuses where the name is taken, and can never confirm afterwards what the service holds; a rotated value does not reach either until you replace it yourself.
+GitLab replaces a variable without a condition and keeps no earlier value, so safix only creates one there that does not exist, which GitLab refuses where the key and scope are taken, and reads the rest; what it created is compared with the declaration and read back, except a hidden variable, whose value GitLab never returns.
+On Heroku every change carries the `ETag` of a read made just before it, and nothing rests on Heroku enforcing that: the app's releases are read before and after, so a change of another writer's that was replaced all the same is reported with the release that still holds it.
+A read of one Heroku config var returns every var of the app, which safix holds in memory and names to nobody, and the companion of a two-way mapping is in the app's environment.
+On Kubernetes a patch carries the `resourceVersion` this run read, and a create fails where the Secret exists, so the server refuses safix's write over a change made in between and that change stays.
 
 ## Shell completion
 

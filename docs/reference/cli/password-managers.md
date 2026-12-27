@@ -67,6 +67,8 @@ No check reaches a company's or a cloud provider's own service.
 | `infisical` | `infisical` 0.44.2 | All four | Standard input, read by the client through a link to `/dev/stdin` | The secret `<NAME>_SAFIX_SYNC_STATE` | Stand-in; the real client was run by hand against a local one for the API |
 | `fly` | `curl` 8.3.0 or later, with the Machines API document 1.0 | `backup` | The request body, in the configuration `curl` reads on standard input | None | Stand-in for the service; what safix writes to `curl` is held to a real 8.22.0 over loopback |
 | `cloudflare` | `curl` 8.3.0 or later, with the API reference 4.0.0 | `backup` | The request body, in the configuration `curl` reads on standard input | None | Stand-in for the service; what safix writes to `curl` is held to a real 8.22.0 over loopback |
+| `gitlab` | `curl` 8.3.0 or later, with GitLab's source of 2026-12-28 | `backup`, `gitlab-to-safix` | The request body, in the configuration `curl` reads on standard input | None | Stand-in for the service; what safix writes to `curl` is held to a real one over loopback |
+| `heroku` | `curl` 8.3.0 or later, with the Platform API reference, version 3 | All four | The request body, in the configuration `curl` reads on standard input | The config var `<NAME>_SAFIX_SYNC_STATE` | Stand-in for the service; what safix writes to `curl` is held to a real one over loopback |
 
 A read crosses on the command's standard output on every target that reads a value, except `macos-keychain`, where `security` prints it on standard error.
 Which fields each target carries is in [Declaration options](../declarations.md#the-other-store-targets), and the `safix.toml` table of each is in [Declaration file](../declaration-file.md#target-and-targetmappingsid).
@@ -352,6 +354,7 @@ An address is `<namespace>/<secret>#<key>`.
 Every invocation names the declared context; the current context is never used.
 A run asks the server for its version first and refuses where it does not answer.
 A Secret that is not there is created from a manifest on standard input; one that is there receives a merge patch on standard input naming the one key, so its other keys, labels and type stay.
+The patch carries the `resourceVersion` this run read, so a Secret another writer changed, created or removed in between is refused with `safix::store_moved` and left as it is.
 Every write is read back, and nothing is deleted.
 A two-way mapping remembers its last agreement in the Secret `<secret>.safix-sync-state`, under the same key.
 No field is carried.
@@ -467,3 +470,41 @@ Both run `curl` 8.3.0 or later, which reads the token from `FLY_API_TOKEN` or `C
 The value is in the request body `curl` reads on standard input.
 After a create that fails for any reason but an existing name, the run sends that service no further create.
 A created secret reaches an app or a Worker with its next deploy; see [Copying a value into Fly.io app secrets](../../guides/fly-secrets.md) and [Copying a value into Cloudflare Secrets Store](../../guides/cloudflare-secrets-store.md).
+
+## GitLab CI/CD variables
+
+```text
+safix audit gitlab [<mapping>...] [--json]
+safix sync gitlab [<mapping>...] [--json]
+```
+
+Compares `flake.safix.gitlab.mappings` with variables of GitLab projects and groups, creates the absent ones and pulls from the others.
+An address is `projects/<project>#<key>@<environment scope>`, or `groups/<group>#…`.
+
+`backup` creates a variable by a request GitLab refuses where the key and scope are taken; `gitlab-to-safix` reads.
+`safix-to-gitlab` and `two-way` are refused at evaluation and with `safix::store_mode_refused`, because GitLab replaces a value without a condition and keeps no earlier one.
+A variable is created raw, with the declared `protected`, `masked` and `hidden`; GitLab's answer is held to the declaration and the value is read back, and what differs is `safix::store_write_contested`.
+A hidden variable is created and never compared: `audit` reports it as `unjudgeable`.
+A value GitLab would not mask is refused before it is sent.
+`audit` lists the variables under the declared `prefix` that no mapping declares as lingering, and names none where any page of the list fails.
+`curl` 8.3.0 or later reads the token from `GITLAB_TOKEN` itself.
+The refusals are under [Registered store targets](../refusals.md#registered-store-targets); the guide is [Syncing with GitLab CI/CD variables](../../guides/gitlab-variables.md).
+
+## Heroku config vars
+
+```text
+safix audit heroku [<mapping>...] [--json]
+safix sync heroku [<mapping>...] [--json]
+```
+
+Compares or converges `flake.safix.heroku.mappings` with single config vars of Heroku apps, in all four modes.
+An address is `<app>/<NAME>`.
+
+A sync that writes restarts the app, because Heroku makes a release for every change; the mapped vars of one app are set in one change.
+A change carries `If-Match` with the `ETag` of a read made just before it, and a var that changed after this run compared it is refused with `safix::store_moved`.
+The app's newest release is read before and after a change, and a change of another writer's that was replaced is `safix::store_write_contested`, naming the release that still holds it.
+Every change is read back, and no var is removed.
+A read returns every var of the app; only mapped ones are compared or named.
+A two-way mapping remembers its last agreement in the config var `<NAME>_SAFIX_SYNC_STATE`, set in one change with the value, and in a change and a restart of its own after a pull.
+`curl` 8.3.0 or later reads the token from `HEROKU_API_KEY` itself.
+The refusals are under [Registered store targets](../refusals.md#registered-store-targets); the guide is [Syncing with Heroku config vars](../../guides/heroku-config-vars.md).

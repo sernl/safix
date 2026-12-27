@@ -181,6 +181,8 @@ A setting marked "once mapped" is needed as soon as the target has a mapping, a 
 | `[infisical]` | `project` and `environment`, once mapped; (`address`), (`path`), (`prefix`) | `name` | [Infisical](../guides/doppler-and-infisical.md#infisical) |
 | `[fly]` | none | `app`, `name` | [Fly.io](../guides/fly-secrets.md#declare-a-mapping) |
 | `[cloudflare]` | none | `account`, `store`, `name`, (`scopes`) | [Cloudflare Secrets Store](../guides/cloudflare-secrets-store.md#declare-a-mapping) |
+| `[gitlab]` | (`address`), (`prefix`) | `project` or `group`, `key`, (`environment`), (`protected`), (`masked`), (`hidden`) | [GitLab](../guides/gitlab-variables.md#declare-a-mapping) |
+| `[heroku]` | none | `app`, `name` | [Heroku](../guides/heroku-config-vars.md#declare-a-mapping) |
 
 A mode a store cannot serve, such as `backup` into `dashlane` or `two-way` with `fly`, is refused by both resolvers.
 `[bridge]`, the clan target, is declared in nix alone.

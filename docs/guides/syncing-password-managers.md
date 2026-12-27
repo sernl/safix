@@ -438,6 +438,8 @@ Each has a page of its own, and [the table of every target](../reference/cli/pas
 | `doppler`, `infisical` | all four | [Syncing to Doppler and Infisical](doppler-and-infisical.md) |
 | `fly` | `backup` | [Copying a value into Fly.io app secrets](fly-secrets.md) |
 | `cloudflare` | `backup` | [Copying a value into Cloudflare Secrets Store](cloudflare-secrets-store.md) |
+| `gitlab` | `backup`, `gitlab-to-safix` | [Syncing with GitLab CI/CD variables](gitlab-variables.md) |
+| `heroku` | all four; a sync that writes restarts the app | [Syncing with Heroku config vars](heroku-config-vars.md) |
 
 ## `audit` against `check`
 
