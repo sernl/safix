@@ -584,8 +584,12 @@ fn list(arguments: &[String]) -> Result<ExitCode, Refusal> {
     }
     let stamps = |name: &str| recorded.get(name).copied().flatten();
 
+    let declared = workspace.contract()?;
+    let asked = json::context::asked(
+        declared,
+        workspace.profile_selected().then(|| workspace.profile()),
+    );
     if json::requested() {
-        let declared = workspace.contract()?;
         json::emit(&json::list::Document::new(
             user,
             json::context::declaration(&workspace),
@@ -593,12 +597,18 @@ fn list(arguments: &[String]) -> Result<ExitCode, Refusal> {
             held,
             stamps,
             |name| json::context::contract(declared, workspace.profile(), name),
+            asked,
             safix_core::stamps::now(),
         ));
-    } else if held.is_empty() {
+        return Ok(ExitCode::SUCCESS);
+    }
+    if held.is_empty() {
         crate::output::outln!("{} holds no secret.", workspace.declared().user(&user));
     } else {
         crate::output::out!("{}", table::aligned(&render::listing(held, stamps)));
+    }
+    if !asked.is_empty() {
+        crate::output::out!("{}", render::asked_each_run(&asked));
     }
     Ok(ExitCode::SUCCESS)
 }

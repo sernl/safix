@@ -272,6 +272,11 @@ fn entry_fields(finding: &Finding) -> Option<Value> {
         Finding::ToolResolvedFromPath { tool, variable } => {
             json!({ "tool": tool, "variable": variable })
         }
+        Finding::AskedEachRun {
+            profile,
+            name,
+            variable,
+        } => json!({ "profile": profile, "name": name, "variable": variable }),
         _ => return None,
     })
 }
@@ -430,6 +435,11 @@ mod tests {
             Finding::ToolResolvedFromPath {
                 tool: "sops",
                 variable: "SAFIX_SOPS",
+            },
+            Finding::AskedEachRun {
+                profile: text("default"),
+                name: text("otp"),
+                variable: text("OTP"),
             },
         ]
     }

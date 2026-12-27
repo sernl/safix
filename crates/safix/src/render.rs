@@ -106,6 +106,9 @@ pub fn explanation(entries: &[crate::json::explain::Entry]) -> String {
         if !entry.contract.required {
             states.push(String::from("optional"));
         }
+        if entry.contract.prompt.is_some() {
+            states.push(String::from("asked for by a run while it has no value"));
+        }
         out.push_str("  ");
         out.push_str(&entry.user);
         out.push(' ');
@@ -188,7 +191,8 @@ fn push_finding(out: &mut String, finding: &Finding, declared: &Declared) {
         Finding::RotationDue { .. } => push_rotation(out, finding, declared),
         Finding::ValuelessOptional { .. }
         | Finding::PresenceUnsatisfied { .. }
-        | Finding::ToolResolvedFromPath { .. } => push_declaration_file(out, finding),
+        | Finding::ToolResolvedFromPath { .. }
+        | Finding::AskedEachRun { .. } => push_declaration_file(out, finding),
         _ => {}
     }
 }
@@ -244,6 +248,18 @@ fn push_declaration_file(out: &mut String, finding: &Finding) {
                 out,
                 &format!(
                     "{tool} is the one found on PATH, because no flake pins it here. Set {variable} to pin one."
+                ),
+            );
+        }
+        Finding::AskedEachRun {
+            profile,
+            name,
+            variable,
+        } => {
+            headline(
+                out,
+                &format!(
+                    "'{name}' in profile {profile} is asked for at each run that delivers {variable}, and nothing stores it."
                 ),
             );
         }
@@ -1183,6 +1199,28 @@ pub fn listing(
             .map(|(name, placement)| listing_row(name, placement, stamps(name))),
     );
     rows
+}
+
+/// The entries `list` names after the held ones: each asked for by a run, and
+/// held by nobody.
+#[must_use]
+pub fn asked_each_run(entries: &[crate::json::context::Asked]) -> String {
+    let mut out = String::from("\nAsked for at each run, and stored nowhere:\n");
+    for entry in entries {
+        out.push_str("  ");
+        out.push_str(&entry.name);
+        if entry.profile != safix_core::declaration_file::DEFAULT_PROFILE {
+            out.push_str(" (profile ");
+            out.push_str(&entry.profile);
+            out.push(')');
+        }
+        if let Some(description) = &entry.description {
+            out.push_str(": ");
+            out.push_str(description);
+        }
+        out.push('\n');
+    }
+    out
 }
 
 /// What a transfer run did, one line per mapping and a closing count.

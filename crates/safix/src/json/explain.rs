@@ -211,6 +211,7 @@ mod tests {
             description: None,
             variable: variable_of(name),
             scopes: Vec::new(),
+            prompt: None,
         }
     }
 
