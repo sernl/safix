@@ -74,6 +74,9 @@ const SIGNED_OUT: &str = "SAFIX_OP_STUB_SIGNED_OUT";
 /// `item get` reports the item as not found, whatever the store holds.
 const UNKNOWN_ITEM: &str = "SAFIX_OP_STUB_UNKNOWN_ITEM";
 
+/// `item get` reports the title as one several items carry.
+const AMBIGUOUS: &str = "SAFIX_OP_STUB_AMBIGUOUS";
+
 /// Every item command refuses, naming the vault.
 const UNKNOWN_VAULT: &str = "SAFIX_OP_STUB_UNKNOWN_VAULT";
 
@@ -203,6 +206,13 @@ fn item_get(rest: &[&str], title: &str) -> ! {
     if named(UNKNOWN_ITEM).is_some() {
         record("exit", "unknown-item");
         refuse(&not_an_item(title));
+    }
+    if named(AMBIGUOUS).is_some() {
+        record("exit", "ambiguous");
+        refuse(&format!(
+            "[ERROR] 2026/09/16 12:00:00 More than one item matches \"{title}\". Try again and \
+             specify the item by its ID"
+        ));
     }
     let Some(held) = stored(&vault, title) else {
         record("exit", "absent");
