@@ -1,8 +1,8 @@
-# State of the 0.7.0 release candidate
+# How 0.7.0 was verified and released
 
-Recorded on 2026-12-27.
-0.7.0 is not released: there is no `v0.7.0` tag, and `main` is at 0.6.2 (`02d7bc88`).
-The `## [0.7.0]` section of `CHANGELOG.md` and the version in `Cargo.toml` describe the candidate, not a published release.
+0.7.0 was released on 2026-12-28 (New Zealand time) from `d99665e5`, which is `main` and the tag `v0.7.0`.
+The seventh run of the `check` workflow passed on that commit on x86_64-linux, aarch64-linux and aarch64-darwin.
+What follows was recorded before the release; the branch `release-0-7-0` it names was merged into `main` and removed.
 
 ## Where the work is
 
@@ -57,8 +57,3 @@ On `eb5cf45f`, x86_64-linux only, each check that had failed was built and passe
   The two are `safix-rs-clippy` and `safix-fuzz-lints`, over a name without backticks in a comment.
 - `nix flake check` has never completed locally on this tree. Two runs were interrupted, with no failure up to that point.
 - Many store targets were tested only against stand-ins. `docs/guides/coming-from-secretspec-providers.md` and each target's guide say what was observed.
-
-## What remains before the release
-
-1. The `check` workflow passes on all three platforms for the head of `release-0-7-0`.
-2. That commit goes to `main`, is tagged `v0.7.0` and published, and the downloaded archives are checked against `SHA256SUMS` and their attestations.
