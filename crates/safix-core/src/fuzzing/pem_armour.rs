@@ -17,15 +17,15 @@ pub fn oracle(input: &[u8]) {
     let Some(found) = blocks(input) else {
         return;
     };
-    let mut rest = std::str::from_utf8(input).expect("a value read as text is text");
+    let mut rest = std::str::from_utf8(input).unwrap_or_default();
     let mut joined = String::new();
     for block in &found {
-        let at = rest
-            .find(block.text)
-            .expect("a block is not where the one before it ended");
-        rest = rest
-            .get(at.saturating_add(block.text.len())..)
-            .unwrap_or_default();
+        let after = rest.split_once(block.text).map(|(_, after)| after);
+        assert!(
+            after.is_some(),
+            "a block is not where the one before it ended"
+        );
+        rest = after.unwrap_or_default();
         assert!(
             block
                 .text
@@ -48,8 +48,11 @@ pub fn oracle(input: &[u8]) {
             .map(|block| (block.label.to_owned(), block.encrypted))
             .collect()
     };
-    let again = blocks(joined.as_bytes()).expect("the blocks alone do not read back");
-    assert_eq!(labels(&found), labels(&again));
+    assert_eq!(
+        Some(labels(&found)),
+        blocks(joined.as_bytes()).map(|again| labels(&again)),
+        "the blocks alone do not read back"
+    );
     assert!(
         !archive || !input.starts_with(b"-----BEGIN "),
         "armour was read as a PKCS#12 file"

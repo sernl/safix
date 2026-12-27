@@ -301,6 +301,10 @@ pub(crate) fn conversion_envelope(generator: &str) -> Result<ToolEnvelope> {
 /// source that is not what its option takes,
 /// [`Error::TypedGeneratorMismatch`] for a result that does not read back as
 /// its sources, and [`Error::GeneratorToolFailed`].
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one mint's whole context, read here once"
+)]
 pub(crate) fn convert(
     kind: TypedKind,
     record: &Generator,

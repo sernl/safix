@@ -527,16 +527,21 @@ pub(crate) fn spec(kind: TypedKind, declared: &Options) -> Result<Spec, String> 
         TypedKind::X509Identity => x509(&read)?,
         TypedKind::Dhparams => dhparams(&read)?,
         TypedKind::Pkcs12Keystore => pkcs12(&read)?,
-        TypedKind::ReencodedPrivateKey => Spec::ReencodedPrivateKey {
-            key: read.required_entry("key")?,
-            format: match read.string("format")? {
-                None => return Err("reencoded_private_key requires format".to_owned()),
-                Some(_) => match read.one_of("format", "", &["pkcs8", "pkcs1", "sec1"])? {
-                    "pkcs1" => KeyFormat::Pkcs1,
-                    "sec1" => KeyFormat::Sec1,
-                    _ => KeyFormat::Pkcs8,
-                },
-            },
+        TypedKind::ReencodedPrivateKey => reencoded(&read)?,
+    })
+}
+
+fn reencoded(read: &Reader<'_>) -> Result<Spec, String> {
+    let key = read.required_entry("key")?;
+    if read.string("format")?.is_none() {
+        return Err("reencoded_private_key requires format".to_owned());
+    }
+    Ok(Spec::ReencodedPrivateKey {
+        key,
+        format: match read.one_of("format", "", &["pkcs8", "pkcs1", "sec1"])? {
+            "pkcs1" => KeyFormat::Pkcs1,
+            "sec1" => KeyFormat::Sec1,
+            _ => KeyFormat::Pkcs8,
         },
     })
 }
@@ -774,6 +779,44 @@ fn flags(first: (bool, &str), second: (bool, &str)) -> OptionValue {
 }
 
 impl Spec {
+    /// The options of the two types that read other entries.
+    fn conversion_options(&self, put: &mut impl FnMut(&str, OptionValue)) {
+        match self {
+            Self::Pkcs12Keystore {
+                key,
+                certificate,
+                chain,
+                password,
+                friendly_name,
+            } => {
+                put("key", text(key));
+                put("certificate", text(certificate));
+                put("empty_password", OptionValue::Bool(password.is_none()));
+                for (name, value) in [
+                    ("chain", chain),
+                    ("password", password),
+                    ("friendly_name", friendly_name),
+                ] {
+                    if let Some(value) = value {
+                        put(name, text(value));
+                    }
+                }
+            }
+            Self::ReencodedPrivateKey { key, format } => {
+                put("key", text(key));
+                put(
+                    "format",
+                    text(match format {
+                        KeyFormat::Pkcs8 => "pkcs8",
+                        KeyFormat::Pkcs1 => "pkcs1",
+                        KeyFormat::Sec1 => "sec1",
+                    }),
+                );
+            }
+            _ => {}
+        }
+    }
+
     /// The options this record is read from, every default written out and
     /// every list in its canonical order.
     pub(crate) fn options(&self) -> Options {
@@ -812,36 +855,8 @@ impl Spec {
                     put("bits", number(*bits));
                 }
             },
-            Self::Pkcs12Keystore {
-                key,
-                certificate,
-                chain,
-                password,
-                friendly_name,
-            } => {
-                put("key", text(key));
-                put("certificate", text(certificate));
-                put("empty_password", OptionValue::Bool(password.is_none()));
-                for (name, value) in [
-                    ("chain", chain),
-                    ("password", password),
-                    ("friendly_name", friendly_name),
-                ] {
-                    if let Some(value) = value {
-                        put(name, text(value));
-                    }
-                }
-            }
-            Self::ReencodedPrivateKey { key, format } => {
-                put("key", text(key));
-                put(
-                    "format",
-                    text(match format {
-                        KeyFormat::Pkcs8 => "pkcs8",
-                        KeyFormat::Pkcs1 => "pkcs1",
-                        KeyFormat::Sec1 => "sec1",
-                    }),
-                );
+            Self::Pkcs12Keystore { .. } | Self::ReencodedPrivateKey { .. } => {
+                self.conversion_options(&mut put);
             }
             Self::OpenpgpPrivateKey {
                 user_id,

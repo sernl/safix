@@ -325,7 +325,7 @@ impl Conversion<'_> {
             return Err(self.mismatch());
         }
         let written = self.work.join("key.pem");
-        self.write(&written, &value)?;
+        write(&written, &value)?;
         let written = utf8(&written)?;
         let public = self.openssl(&["pkey", "-in", &written, "-pubout", "-outform", "DER"])?;
         if public.as_deref() != Some(&*key.public) {
@@ -335,21 +335,6 @@ impl Conversion<'_> {
             primary: value,
             roles: Vec::new(),
         })
-    }
-
-    fn write(&self, path: &Path, value: &[u8]) -> Result<()> {
-        use std::io::Write as _;
-        use std::os::unix::fs::OpenOptionsExt as _;
-        std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(path)
-            .and_then(|mut file| file.write_all(value))
-            .map_err(|cause| Error::StagingUnusable {
-                path: path.display().to_string(),
-                cause,
-            })
     }
 
     /// Refuse a certificate that is not the key's.
@@ -370,8 +355,13 @@ impl Conversion<'_> {
     }
 
     /// The chain's certificates as DER, each of them the issuer of the one
-    /// before it, the first of `leaf`.
-    fn chain(&self, source: &Source, leaf: &str) -> Result<Vec<Zeroizing<Vec<u8>>>> {
+    /// before it, the first of `certificate`, which is the file `leaf`.
+    fn chain(
+        &self,
+        source: &Source,
+        leaf: &str,
+        certificate: &[u8],
+    ) -> Result<Vec<Zeroizing<Vec<u8>>>> {
         let value = self.read(source)?;
         let blocks = judge_certificates(&value).map_err(|reason| self.refused(source, reason))?;
         if blocks.is_empty() {
@@ -385,7 +375,7 @@ impl Conversion<'_> {
         for (index, block) in blocks.iter().enumerate() {
             let position = index.saturating_add(1);
             let path = self.work.join(format!("chain-{position}.pem"));
-            self.write(&path, block.text.as_bytes())?;
+            write(&path, block.text.as_bytes())?;
             let path = utf8(&path)?;
             if self.openssl(&["x509", "-in", &path, "-noout"])?.is_none() {
                 return Err(self.refused(
@@ -393,18 +383,33 @@ impl Conversion<'_> {
                     format!("OpenSSL cannot read certificate {position} of it"),
                 ));
             }
+            let der = der::pem(block.text.as_bytes(), "CERTIFICATE").ok_or_else(|| {
+                self.refused(
+                    source,
+                    format!("certificate {position} of it is not strict PEM"),
+                )
+            })?;
             // The link alone: whether the pair is in date or anchored in a
-            // root is the reader's question, on the day it reads.
-            let linked = self.openssl(&[
-                "verify",
-                "-partial_chain",
-                "-no_check_time",
-                "-ignore_critical",
-                "-trusted",
-                &path,
-                &before,
-            ])?;
-            if linked.is_none() {
+            // root is the reader's question, on the day it reads. OpenSSL
+            // calls a certificate verified by itself where it is the trusted
+            // one, so a repeated one is told apart first.
+            let repeated = chain
+                .last()
+                .map_or(certificate, |last: &Zeroizing<Vec<u8>>| last.as_slice())
+                == der.as_slice();
+            let linked = !repeated
+                && self
+                    .openssl(&[
+                        "verify",
+                        "-partial_chain",
+                        "-no_check_time",
+                        "-ignore_critical",
+                        "-trusted",
+                        &path,
+                        &before,
+                    ])?
+                    .is_some();
+            if !linked {
                 return Err(self.refused(
                     source,
                     format!(
@@ -417,14 +422,7 @@ impl Conversion<'_> {
                     ),
                 ));
             }
-            chain.push(
-                der::pem(block.text.as_bytes(), "CERTIFICATE").ok_or_else(|| {
-                    self.refused(
-                        source,
-                        format!("certificate {position} of it is not strict PEM"),
-                    )
-                })?,
-            );
+            chain.push(der);
             before = path;
         }
         Ok(chain)
@@ -494,7 +492,7 @@ impl Conversion<'_> {
         }
         if chained {
             let source = self.source("chain")?;
-            chain = self.chain(source, &certificate_path)?;
+            chain = self.chain(source, &certificate_path, &certificate)?;
             chain_path = utf8(&source.path)?;
             arguments.extend(["-certfile", &chain_path]);
         }
@@ -572,6 +570,22 @@ impl Conversion<'_> {
             _ => Ok(None),
         }
     }
+}
+
+/// Write one of a conversion's own files.
+fn write(path: &Path, value: &[u8]) -> Result<()> {
+    use std::io::Write as _;
+    use std::os::unix::fs::OpenOptionsExt as _;
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)
+        .and_then(|mut file| file.write_all(value))
+        .map_err(|cause| Error::StagingUnusable {
+            path: path.display().to_string(),
+            cause,
+        })
 }
 
 fn utf8(path: &Path) -> Result<String> {

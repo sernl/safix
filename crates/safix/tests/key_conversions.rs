@@ -777,7 +777,9 @@ fn a_conversion_goes_stale_with_its_source_and_follows_a_rotation() {
     let reported = fixture.run_graphical_env(&["check"], &[NO_NIX]);
     assert_ne!(reported.code, Some(0));
     assert!(
-        reported.combined().contains("derived_value_stale"),
+        reported
+            .combined()
+            .contains("derived from 'key', and 'key' has been written since"),
         "{}",
         reported.combined()
     );
