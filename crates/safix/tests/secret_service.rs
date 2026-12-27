@@ -105,6 +105,12 @@ fn switch(spool: &Path, name: &str) {
     std::fs::write(spool.join(name), "").unwrap();
 }
 
+/// The next `count` runs a counted switch governs misbehave.
+fn next_runs(spool: &Path, name: &str, count: usize) {
+    std::fs::create_dir_all(spool).unwrap();
+    std::fs::write(spool.join(name), count.to_string()).unwrap();
+}
+
 /// A word the stub fails any invocation for carrying in its argument vector.
 fn forbid(spool: &Path, words: &[&str]) {
     std::fs::create_dir_all(spool).unwrap();
@@ -182,14 +188,15 @@ fn a_push_stores_the_value_on_standard_input() {
         recorded(&spool, "argv")
             .iter()
             .rev()
-            .take(2)
+            .take(3)
             .map(String::as_str)
             .collect::<Vec<_>>(),
         [
             "lookup account alice service grafana",
+            "lookup account alice service grafana",
             "store --label=Grafana (alice) account alice service grafana",
         ],
-        "the write was not one store invocation, attributes as pairs, read back once"
+        "the write was not one store invocation, attributes as pairs, read back twice"
     );
 
     let again = fixture
@@ -233,6 +240,73 @@ fn a_pull_writes_the_items_value_into_safix() {
         "keyring-smtp\nsecond line",
         "safix did not converge to the item's value"
     );
+}
+
+/// A value the service failed to receive is stored again, and one that never
+/// arrives is refused in the service's own words with nothing stored.
+#[test]
+fn a_push_whose_transfer_fails_is_made_again() {
+    let fixture = declared();
+    let spool = fixture.secret_service_spool();
+    let extra = fixture.secret_service_env();
+    let extra = borrowed(&extra);
+    fixture
+        .run_with(&["set", "alice", "push-me"], "safix-push-me")
+        .expect_success("seeding the safix side");
+
+    next_runs(&spool, "failing-transfers", 100);
+    let refused = fixture
+        .run_sync(&["sync", "secret-service", "push"], NOTHING_TO_FEED, &extra)
+        .expect_refusal("a transfer that never succeeds");
+    refused.says("transferred or encrypted in an invalid way");
+    assert!(
+        keyring(&spool).is_empty(),
+        "a refused push stored something"
+    );
+
+    next_runs(&spool, "failing-transfers", 3);
+    fixture
+        .run_sync(&["sync", "secret-service", "push"], NOTHING_TO_FEED, &extra)
+        .expect_success("a transfer that fails three times and then succeeds")
+        .says("safix-to-secret-service  updated");
+    assert_eq!(keyring(&spool)[0].2, b"safix-push-me");
+}
+
+/// A reading that comes back silent or garbled is never taken for the item's
+/// value nor for its absence.
+#[test]
+fn a_pull_takes_only_a_value_two_readings_agree_on() {
+    let fixture = declared();
+    let spool = fixture.secret_service_spool();
+    keyring_holds(
+        &spool,
+        &[(
+            "smtp".to_owned(),
+            attributes(&[("account", "alice"), ("service", "smtp")]),
+            b"keyring-smtp".to_vec(),
+        )],
+    );
+    let extra = fixture.secret_service_env();
+    let extra = borrowed(&extra);
+    fixture
+        .run_with(&["set", "alice", "pull-me"], "safix-before-the-pull")
+        .expect_success("seeding the entry a pull overwrites");
+
+    next_runs(&spool, "silent-lookups", 100);
+    fixture
+        .run_sync(&["sync", "secret-service", "pull"], NOTHING_TO_FEED, &extra)
+        .expect_refusal("an item no lookup answers for");
+    assert_eq!(
+        fixture.value(ALICE_FILE, "pull-me"),
+        "safix-before-the-pull"
+    );
+
+    next_runs(&spool, "silent-lookups", 1);
+    next_runs(&spool, "garbled-lookups", 1);
+    fixture
+        .run_sync(&["sync", "secret-service", "pull"], NOTHING_TO_FEED, &extra)
+        .expect_success("one silent reading, one garbled, then the value twice");
+    assert_eq!(fixture.value(ALICE_FILE, "pull-me"), "keyring-smtp");
 }
 
 /// A backup never overwrites an item that holds a different value.
