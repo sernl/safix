@@ -97,6 +97,8 @@
         # Declared linux-only in typed-generator-tools.nix: `wireguard-tools`
         # and the bubblewrap sandbox the `x509_identity` mint runs in.
         "safix-typed-generator-tools"
+        # Declared linux-only in vault-lifecycle.nix.
+        "safix-vault-lifecycle"
         # `safix-wrapper-path` is declared linux-only in rust.nix: the wrapper
         # text is the same on every platform, so one platform reads it.
         "safix-wrapper-path"
