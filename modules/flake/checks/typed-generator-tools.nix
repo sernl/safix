@@ -23,7 +23,10 @@
 # `checks.safix-key-conversions` holds the two types that derive a value from
 # others, `pkcs12_keystore` and `reencoded_private_key`, to `openssl` and to
 # Java's `keytool`, which is the reader a keystore is mostly written for. The
-# Java runtime is an input of this check alone.
+# Java runtime is an input of this check alone. With the comparison of
+# neighbouring certificates dropped from `convert.rs`, its
+# `each_source_a_keystore_cannot_use_is_refused_by_name` fails, because
+# `openssl verify -partial_chain` accepts a certificate as its own issuer.
 #
 # Drills, observed with `nix build` of `safix-typed-generator-tools`: the
 # x25519 scalar left unclamped fails `the_private_key_is_clamped` while the
