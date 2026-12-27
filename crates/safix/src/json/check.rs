@@ -82,6 +82,7 @@ fn holders(holders: &Holders) -> Value {
 pub fn finding(finding: &Finding, declared: &Declared) -> Value {
     let fields = audience_fields(finding)
         .or_else(|| entry_fields(finding))
+        .or_else(|| contract_fields(finding))
         .unwrap_or_else(|| json!({}));
     let mut object = Map::new();
     object.insert(String::from("code"), Value::from(finding.code().as_str()));
@@ -174,11 +175,11 @@ fn audience_fields(finding: &Finding) -> Option<Value> {
     })
 }
 
-/// The fields of a finding about one entry's value, its generator, its
-/// deadline or the selected profile's contract.
+/// The fields of a finding about one entry's value, its generator or its
+/// deadline.
 ///
-/// A variant this release does not know reaches neither match and is written
-/// with the three common fields alone.
+/// A variant this release does not know reaches none of the three matches and
+/// is written with the three common fields alone.
 fn entry_fields(finding: &Finding) -> Option<Value> {
     Some(match finding {
         Finding::ValuelessName {
@@ -243,6 +244,14 @@ fn entry_fields(finding: &Finding) -> Option<Value> {
             "overdueSeconds": overdue_seconds,
             "generator": generator,
         }),
+        _ => return None,
+    })
+}
+
+/// The fields of a finding about the selected profile's contract, or about the
+/// tools a run under a declaration file found.
+fn contract_fields(finding: &Finding) -> Option<Value> {
+    Some(match finding {
         Finding::ValuelessOptional {
             user,
             name,

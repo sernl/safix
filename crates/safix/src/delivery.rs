@@ -275,8 +275,8 @@ fn settled<'w>(
     settling: &Settling<'_>,
 ) -> Result<Result<deliver::Plan<'w>, i32>, Refusal> {
     let undecided = !plan.pending()?.is_empty();
-    if !settling.judged
-        && !(undecided && settling.set_missing)
+    let judged_first = !(settling.judged || (undecided && settling.set_missing));
+    if judged_first
         && let Err(status) = judged(workspace, &mut plan, settling)?
     {
         return Ok(Err(status));
