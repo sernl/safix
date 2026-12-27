@@ -85,13 +85,14 @@
       };
       grantedToken = (resolve.placementsOf granted).alice.token;
 
-      vaulted = fleetOf {
-        users.alice = person "alice" { private.token = recoverable; };
-        recoveryKeys = { inherit offsite; };
-      }
-      // {
-        namingKey = lib.concatStrings (lib.replicate 64 "a");
-      };
+      vaulted =
+        fleetOf {
+          users.alice = person "alice" { private.token = recoverable; };
+          recoveryKeys = { inherit offsite; };
+        }
+        // {
+          namingKey = lib.concatStrings (lib.replicate 64 "a");
+        };
       vaultedToken = (resolve.placementsOf vaulted).alice.token;
 
       # Two groups one silo set holds apart, one member each.
@@ -143,16 +144,15 @@
           };
 
           oneKeyAcrossASilo = refusal (siloed { inherit offsite; } "offsite" "offsite");
-          oneKeyPerSide =
-            resolve.violations (
-              siloed {
-                inherit offsite;
-                vault = {
-                  recipient = keyOf "vault";
-                  note = "the bank";
-                };
-              } "offsite" "vault"
-            );
+          oneKeyPerSide = resolve.violations (
+            siloed {
+              inherit offsite;
+              vault = {
+                recipient = keyOf "vault";
+                note = "the bank";
+              };
+            } "offsite" "vault"
+          );
 
           grantedTo = misplaced {
             users.alice = person "alice" {

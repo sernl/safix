@@ -567,10 +567,13 @@ let
         else
           [ ref ];
       expanded = expandGroups r seed;
-      direct = map (leaf: {
-        inherit leaf;
-        service = null;
-      }) (lib.filter (n: isPerson r n || isMachine r n || isOrganization r n || isRecoveryKey r n) expanded);
+      direct =
+        map
+          (leaf: {
+            inherit leaf;
+            service = null;
+          })
+          (lib.filter (n: isPerson r n || isMachine r n || isOrganization r n || isRecoveryKey r n) expanded);
       viaService = lib.concatMap (
         service:
         map (leaf: { inherit leaf service; }) (lib.filter (isMachine r) r.services.${service}.machines)
@@ -1691,10 +1694,17 @@ let
 
             # A public output is stored in the clear, so there is no file for a
             # recovery key to open. Judged once, by the entry's owner.
-            recoverablePublic = map (
-              n:
-              "flake.safix.users.${user}'s '${n}' names recovery keys in recoverableBy, but it is a public output of a generator, stored in the clear, so there is no encrypted file for them to open; drop recoverableBy"
-            ) (lib.filter (n: p.${n}.public != null && p.${n}.origin != "shared" && p.${n} ? recoverableBy) (builtins.attrNames p));
+            recoverablePublic =
+              map
+                (
+                  n:
+                  "flake.safix.users.${user}'s '${n}' names recovery keys in recoverableBy, but it is a public output of a generator, stored in the clear, so there is no encrypted file for them to open; drop recoverableBy"
+                )
+                (
+                  lib.filter (n: p.${n}.public != null && p.${n}.origin != "shared" && p.${n} ? recoverableBy) (
+                    builtins.attrNames p
+                  )
+                );
 
             unsafePromptName = lib.concatMap (
               n:
@@ -2743,17 +2753,25 @@ let
         let
           held =
             lib.concatMap (
-              user: map (key: { inherit key; where = "flake.safix.users.${user}"; }) (recipientsOf r.users.${user})
+              user:
+              map (key: {
+                inherit key;
+                where = "flake.safix.users.${user}";
+              }) (recipientsOf r.users.${user})
             ) names
             ++ lib.concatMap (
               machine:
-              map (key: { inherit key; where = "flake.safix.machines.${machine}"; }) (subjectRecipientsOf r machine)
+              map (key: {
+                inherit key;
+                where = "flake.safix.machines.${machine}";
+              }) (subjectRecipientsOf r machine)
             ) (lib.filter (machine: r.machines.${machine}.recipient != null) (builtins.attrNames r.machines))
             ++ lib.concatMap (
               organization:
-              map (key: { inherit key; where = "flake.safix.organizations.${organization}"; }) (
-                custodyOf r.organizations.${organization}
-              )
+              map (key: {
+                inherit key;
+                where = "flake.safix.organizations.${organization}";
+              }) (custodyOf r.organizations.${organization})
             ) (builtins.attrNames r.organizations);
           byKey = lib.groupBy (h: recipientIdentity h.key) held;
           byRecoveryKey = lib.groupBy (key: recipientIdentity r.recoveryKeys.${key}.recipient) (
@@ -2787,9 +2805,7 @@ let
             lib.concatMap (
               name:
               let
-                leaves = lib.unique (
-                  lib.concatMap (e: leavesOf r (refOfElement e)) (audienceOf r owner name)
-                );
+                leaves = lib.unique (lib.concatMap (e: leavesOf r (refOfElement e)) (audienceOf r owner name));
               in
               lib.concatMap (
                 key: map (m: m // { inherit key owner name; }) (lib.concatMap (siloMembershipsOf r) leaves)
@@ -2797,8 +2813,7 @@ let
             ) (ownedNames r.users.${owner})
           ) names;
           side =
-            row:
-            "flake.safix.users.${row.owner}'s '${row.name}' on the flake.safix.groups.${row.group} side";
+            row: "flake.safix.users.${row.owner}'s '${row.name}' on the flake.safix.groups.${row.group} side";
         in
         lib.optionals (crossSiloAudience == [ ]) (
           lib.concatLists (

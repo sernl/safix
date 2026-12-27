@@ -190,17 +190,20 @@ let
     ++ primary
     ++ hosts
     ++ lib.sort (a: b: a.anchor < b.anchor) custody
-    ++ map (name: {
-      anchor = resolve.recoveryAnchorOf name;
-      key = recoveryKeys.${name}.recipient;
-      inherit (recoveryKeys.${name}) note;
-    }) (
-      sortNames (
-        builtins.attrNames (
-          lib.filterAttrs (_n: declared: builtins.elem declared.recipient keysInUse) recoveryKeys
-        )
-      )
-    );
+    ++
+      map
+        (name: {
+          anchor = resolve.recoveryAnchorOf name;
+          key = recoveryKeys.${name}.recipient;
+          inherit (recoveryKeys.${name}) note;
+        })
+        (
+          sortNames (
+            builtins.attrNames (
+              lib.filterAttrs (_n: declared: builtins.elem declared.recipient keysInUse) recoveryKeys
+            )
+          )
+        );
 
   audienceNote =
     audience:
@@ -229,9 +232,8 @@ let
       audiences = resolve.audiencesOf registry;
 
       recoveryKeys = registry.recoveryKeys or { };
-      anchors =
-        anchorsOf registry.users (registry.machines or { }) (registry.organizations or { }) recoveryKeys
-          (lib.unique (lib.concatMap (a: a.recipients) (lib.attrValues audiences)));
+      anchors = anchorsOf registry.users (registry.machines or { }) (registry.organizations or { }
+      ) recoveryKeys (lib.unique (lib.concatMap (a: a.recipients) (lib.attrValues audiences)));
       anchorOfKey = lib.listToAttrs (map (a: lib.nameValuePair a.key a.anchor) anchors);
       order = lib.imap0 (i: a: lib.nameValuePair a.anchor i) anchors;
       rankOf = lib.listToAttrs order;
