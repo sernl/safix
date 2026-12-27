@@ -968,7 +968,7 @@ mod tests {
                     .iter()
                     .map(|der| {
                         let body = der.len().div_ceil(3) * 4;
-                        body + body.div_ceil(64) + 2 * label.len() + 33
+                        body + body.div_ceil(64) + 2 * label.len() + 32
                     })
                     .sum();
                 assert_eq!(armoured(&blocks, label).len(), expected);

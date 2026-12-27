@@ -130,8 +130,7 @@ HQYDVR0OBBYEFHnNhQPSavHw7a7GN9CKCdKWAjJtMB8GA1UdIwQYMBaAFMsAo13O\n\
 zBfKKlmQJ+4hRx9lOH2iMAoGCCqGSM49BAMCA0cAMEQCIEN0FTmyerbiNIzu9mdE\n\
 fCO7/D7TSWQKprNk3fUhgcNaAiAasDy4HscJ0hGjY77Nma7LiHtwiKb4lcolAZv/\n\
 SSl7CA==\n\
------END CERTIFICATE-----\n
-";
+-----END CERTIFICATE-----\n";
 
 /// The certificate of the issuer of [`CERTIFICATE_LEAF`], issued by [`CERTIFICATE_ROOT`].
 pub(crate) const CERTIFICATE_INTERMEDIATE: &str = "\
@@ -145,8 +144,7 @@ EwEB/wQFMAMBAf8wHQYDVR0OBBYEFMsAo13OzBfKKlmQJ+4hRx9lOH2iMB8GA1Ud\n\
 IwQYMBaAFICkGP53EZkJglvXK8aNegPNvtjJMAoGCCqGSM49BAMCA0gAMEUCIAvi\n\
 UbijXi5LPhykzT7lLApoisKkn61hHXsp3TW8vQPlAiEAhs7MOxy4XNUO9Ct8imc3\n\
 OOKJdISZGwp8G4dvSmGhIlI=\n\
------END CERTIFICATE-----\n
-";
+-----END CERTIFICATE-----\n";
 
 /// A self-signed certificate.
 pub(crate) const CERTIFICATE_ROOT: &str = "\
@@ -160,8 +158,7 @@ Jave5HqY+IrPOCSCMMQQnOOjV6wgOyWpA27CJHW/o1MwUTAdBgNVHQ4EFgQUgKQY\n\
 2MkwDwYDVR0TAQH/BAUwAwEB/zAKBggqhkjOPQQDAgNIADBFAiBjQdYwd+u0vjOC\n\
 O2SEY4wt9qIBEa9DpeRkDv2e1EyV/QIhAMUCuCwRChCEdUC1FW2h726e1TBu8qRX\n\
 0Fws9IwxX42k\n\
------END CERTIFICATE-----\n
-";
+-----END CERTIFICATE-----\n";
 
 /// The request [`CERTIFICATE_LEAF`] answers.
 pub(crate) const CERTIFICATE_REQUEST: &str = "\
@@ -171,8 +168,7 @@ PQIBBggqhkjOPQMBBwNCAASZTLunOcPRznX3Dk06Ex3sgtp75sKINQn7zgEzMJIp\n\
 9DLF1s4JVEtrDSsV+eI5oFTeHniGGK3RGLj91Dc+tDqgoAAwCgYIKoZIzj0EAwID\n\
 SAAwRQIgdRiYT8+jEXcKPdaSsm4X44hVimtYAfo3e6cXFDC8/9YCIQDzxtuBDmPg\n\
 +t10gEJk63f+I00S4E57usd06p7cPItDbw==\n\
------END CERTIFICATE REQUEST-----\n
-";
+-----END CERTIFICATE REQUEST-----\n";
 
 /// An EC key as `openssl genpkey` writes it.
 pub(crate) const KEY_PKCS8: &str = "\
@@ -180,8 +176,7 @@ pub(crate) const KEY_PKCS8: &str = "\
 MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgW/28rYQTt6x2VK2Q\n\
 H15uMomeeOiIu/I2UUtmp4EM3sihRANCAASZTLunOcPRznX3Dk06Ex3sgtp75sKI\n\
 NQn7zgEzMJIp9DLF1s4JVEtrDSsV+eI5oFTeHniGGK3RGLj91Dc+tDqg\n\
------END PRIVATE KEY-----\n
-";
+-----END PRIVATE KEY-----\n";
 
 /// [`KEY_PKCS8`] as `openssl ec` writes it.
 pub(crate) const KEY_SEC1: &str = "\
@@ -189,8 +184,7 @@ pub(crate) const KEY_SEC1: &str = "\
 MHcCAQEEIFv9vK2EE7esdlStkB9ebjKJnnjoiLvyNlFLZqeBDN7IoAoGCCqGSM49\n\
 AwEHoUQDQgAEmUy7pznD0c519w5NOhMd7ILae+bCiDUJ+84BMzCSKfQyxdbOCVRL\n\
 aw0rFfniOaBU3h54hhit0Ri4/dQ3PrQ6oA==\n\
------END EC PRIVATE KEY-----\n
-";
+-----END EC PRIVATE KEY-----\n";
 
 /// [`KEY_PKCS8`] under the password `fixture`, as `openssl pkcs8` writes it.
 pub(crate) const KEY_PKCS8_ENCRYPTED: &str = "\
@@ -201,8 +195,7 @@ YBRn9gSBkFjG41mgJ+RftQpObNPhmIlEvIhdIoodSmX//r6aY2Ucifu1ZgyoBwLc\n\
 PGTnncuxw3830W9F32zWgqFM5AhsYP03O2ydWMEAcQUC8TF7cuOWsdA3fqJDlbXJ\n\
 nozSmw+xltHIp9LPNoNdx2/bs1fq5uRqePK2Kqn6b/K3m+R7u3vB8n7KoSIhfgio\n\
 diAmasRENw==\n\
------END ENCRYPTED PRIVATE KEY-----\n
-";
+-----END ENCRYPTED PRIVATE KEY-----\n";
 
 /// [`KEY_PKCS8`] under the password `fixture` with PEM headers, as `openssl ec -aes128` writes it.
 pub(crate) const KEY_SEC1_ENCRYPTED: &str = "\
@@ -213,8 +206,7 @@ DEK-Info: AES-128-CBC,34F61927818F6616A4919237D5003CE0\n\
 rt+M8I7f9N7OG4qQdb5h6UQ/H26OC1ifYE1q1W0OAW7VzuLAuwjlHdd3KGDVqehz\n\
 GgLz328ZZpxmsxhXu/46QnCDrBPNmUaBo9mLCpUDL+EgoIhIw7fefZIyGrs0owZK\n\
 wGAYtWdaE0NCu2Cs9B/GD5fxjNeSAS8YQ/g4unI/mrk=\n\
------END EC PRIVATE KEY-----\n
-";
+-----END EC PRIVATE KEY-----\n";
 
 /// [`KEY_PKCS8`] and [`CERTIFICATE_LEAF`] in a PKCS#12 archive under the empty
 /// password, in base64.

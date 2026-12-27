@@ -1186,10 +1186,21 @@ fn the_editor_schema_enumerates_the_values_the_parser_reads() {
     let known: Vec<String> = safix_core::model::TypedKind::ALL
         .iter()
         .map(|kind| kind.as_str().to_owned())
+        .chain(
+            safix_core::key_format::KeyType::ALL
+                .iter()
+                .map(|kind| kind.as_str().to_owned()),
+        )
         .collect();
-    assert_eq!(types, known, "the schema's types are not the fifteen");
+    assert_eq!(
+        types, known,
+        "the schema's types are not the generated and the converted ones"
+    );
 
     for format in schema_enum(&schema, &format!("{declaration}/format/enum")) {
+        if safix_core::key_format::KeyEncoding::from_name(&format).is_some() {
+            continue;
+        }
         serde_json::from_value::<safix_core::ciphertext::Format>(serde_json::Value::String(
             format.clone(),
         ))

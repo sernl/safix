@@ -2,11 +2,9 @@
 
 ### Requirement: A certificate or key is converted in memory at delivery
 
-`run` and `env` SHALL deliver a converted declaration as the first certificate of its source, every certificate after the first, every certificate, or the one PKCS#8 private key, as its `type` says, written as PEM in 64-column lines or as DER.
-Certificates SHALL be delivered in the order they are stored, and issuer order SHALL NOT be claimed to be verified.
-The source SHALL be read as PEM blocks with LF or CRLF line endings and any text outside them, or as one DER structure.
-Each block delivered SHALL carry the label the type delivers and hold one complete DER structure shaped as that type.
-The stored value SHALL NOT change, and no key's structure SHALL be changed.
+`run` and `env` SHALL deliver a converted declaration as the first certificate of its source, every certificate after it, all of them, or the one PKCS#8 private key, as its `type` says.
+Certificates SHALL keep the order they are stored in; whether each issued the one before it SHALL NOT be claimed to be verified.
+The stored value and the key's structure SHALL NOT change.
 
 #### Scenario: What is delivered is what openssl writes
 
@@ -17,6 +15,11 @@ The stored value SHALL NOT change, and no key's structure SHALL be changed.
 
 - **WHEN** a bundle holding a private key is delivered as a certificate, a chain or an issuer chain
 - **THEN** the value holds certificates alone
+
+### Requirement: What does not convert is refused by what it is
+
+The source SHALL be read as PEM blocks, with LF or CRLF line endings and any text outside them, or as one DER structure.
+Each block delivered SHALL carry the label its type delivers and hold one complete DER structure shaped as that type.
 
 #### Scenario: A value that does not convert starts nothing
 

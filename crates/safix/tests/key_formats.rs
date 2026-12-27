@@ -345,7 +345,7 @@ fn a_converted_value_is_masked_in_each_encoding() {
         ("key", "printf %s \"$KEY\" | base64 -w0"),
         (
             "key",
-            "printf %s \"$KEY\" | openssl pkey -outform DER | base64 -w0",
+            "printf %s \"$KEY\" | openssl pkcs8 -topk8 -nocrypt -outform DER | base64 -w0",
         ),
     ] {
         let shown = String::from_utf8(printed(&fixture, &[entry], &["--redact"], script)).unwrap();
