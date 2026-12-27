@@ -409,11 +409,12 @@ fn relocate(
     }
 
     let placements = workspace.placements()?;
-    let documents = relocation::secret_documents(placements);
-    let pending: Vec<&SecretDocument> = documents
-        .iter()
-        .filter(|document| document_move(workspace, rollback, document).is_some())
-        .collect();
+    let mut pending = Vec::new();
+    for document in relocation::secret_documents(placements) {
+        if let Some(held) = held_document(workspace, rollback, document)? {
+            pending.push(held);
+        }
+    }
 
     let config = if rollback || pending.is_empty() {
         None
@@ -422,7 +423,7 @@ fn relocate(
     };
 
     let mut moved = !pending.is_empty();
-    for document in pending {
+    for document in &pending {
         if let Some(status) = relocate_document(workspace, rollback, document, config.as_deref())? {
             return Ok(RelocateOutcome::Interrupted(status));
         }
@@ -474,6 +475,36 @@ fn document_move<'a>(
         &document.opaque_file,
         &document.logical_file,
     )
+}
+
+/// The document as a move would carry it, without the names its source holds
+/// no value for, or `None` when nothing would move.
+///
+/// Read from the document's structure, so a name that was never set is told
+/// apart from one that does not decrypt. Only a keyed YAML document holds more
+/// than one name; every other source file holds its one value by existing.
+fn held_document(
+    workspace: &Workspace,
+    rollback: bool,
+    mut document: SecretDocument,
+) -> Result<Option<SecretDocument>> {
+    let Some((source_root, source_relative, _, _)) = document_move(workspace, rollback, &document)
+    else {
+        return Ok(None);
+    };
+    let source = source_root.join(source_relative);
+    if crate::ciphertext::Format::from_path(&source)? == crate::ciphertext::Format::Yaml {
+        let text = std::fs::read_to_string(&source).map_err(|cause| Error::FileUnreadable {
+            path: source.display().to_string(),
+            cause,
+        })?;
+        let held = crate::sops::document::keys_of(&text)?;
+        document.keys.retain(|(opaque, logical)| {
+            let key = if rollback { opaque } else { logical };
+            key.is_empty() || held.contains_key(key)
+        });
+    }
+    Ok((!document.keys.is_empty()).then_some(document))
 }
 
 /// The same shape [`document_move`] returns, for one plaintext leaf.

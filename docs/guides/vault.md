@@ -41,6 +41,7 @@ A vault is declared in nix; a `safix.toml` refuses `[vault]`.
 
    Each readable-layout document, public output and definition record is decrypted under your own identity, re-encrypted into its opaque destination, and then removed from the declaration root.
    A destination that is already present is left alone, so an interrupted run resumes where it stopped.
+   A declared name that holds no value yet moves nothing and stops nothing; `safix set` writes it into the vault later.
 
 4. Commit in the order the run's closing note names, and update the pin afterwards:
 
