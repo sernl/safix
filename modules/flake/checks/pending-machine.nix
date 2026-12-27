@@ -3,9 +3,9 @@
 # pending to enrolled. Every recipient is a disposable fixture.
 #
 # Drilled red: dropping the `isPending` clause from `noRecipientKey` refuses the
-# whole fleet; projecting `pending` where it is false fails `inert`; dropping
-# the clause from `identityPreflight` fails `nixos.preflight`; and an installer
-# that ignores `pendingMachine` starts `needs` on the pending host.
+# whole fleet; projecting `pending` where it is false fails `inert`; keeping the
+# identity preflight on a pending machine fails `nixos.preflight`; and an
+# installer that ignores `pendingMachine` fails the VM on its refusal code.
 {
   config,
   inputs,

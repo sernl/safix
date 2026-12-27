@@ -492,23 +492,29 @@ struct Resolved {
 ///
 /// # Errors
 ///
-/// Every refusal this module raises: a manifest that does not read or parse, a
-/// version it does not know, a mode, owner, group or key it cannot resolve, an
-/// identity file it cannot read, a document that does not decrypt, a mount it
-/// cannot make, and any filesystem step that fails.
+/// [`Error::MachinePending`] for a machine declared before its recipient is
+/// known, before anything is changed, and every other refusal this module
+/// raises: a manifest that does not read or parse, a version it does not know,
+/// a mode, owner, group or key it cannot resolve, an identity file it cannot
+/// read, a document that does not decrypt, a mount it cannot make, and any
+/// filesystem step that fails.
 pub fn run(manifest_path: &Path, options: &Options, progress: &dyn Progress) -> Result<()> {
-    let mut manifest = load(manifest_path)?;
+    let manifest = load(manifest_path)?;
     manifest.validate_version()?;
-    if options.check_mode == CheckMode::Off
-        && let Some(machine) = &manifest.pending_machine
-    {
-        return Err(crate::pending::refuse(
+    match &manifest.pending_machine {
+        Some(machine) if options.check_mode == CheckMode::Off => Err(crate::pending::refuse(
             &manifest,
             machine,
             &ssh_to_age_binary(),
             progress,
-        ));
+        )),
+        _ => install(manifest, options, progress),
     }
+}
+
+/// [`run`], over a manifest of a known version for an enrolled machine, or for
+/// any machine in a check mode.
+fn install(mut manifest: Manifest, options: &Options, progress: &dyn Progress) -> Result<()> {
     if manifest.user_mode && options.check_mode == CheckMode::Off {
         expand_user_paths(&mut manifest, &runtime_directory()?);
     }
