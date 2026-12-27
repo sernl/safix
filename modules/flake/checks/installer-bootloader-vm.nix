@@ -140,9 +140,11 @@ in
                   return f"{SPECIALISATIONS}{name}/bin/switch-to-configuration {action} 2>&1"
 
 
+              # The guest's shell stops at a failing pipeline, so an initrd without
+              # the value must not end the loop before the next is read.
               def written(value, where="/boot"):
-                  _, found = machine.execute(
-                      f"for initrd in {where}/EFI/nixos/*initrd*; do zstd -dcqf \"$initrd\" | grep -aoF -- {value}; done | sort -u"
+                  found = machine.succeed(
+                      f"for initrd in {where}/EFI/nixos/*initrd*; do zstd -dcqf \"$initrd\" | grep -aoF -- {value} || true; done | sort -u"
                   )
                   return found.strip() == value
 
