@@ -10,11 +10,11 @@
 
 ## 2. Tests
 
-- [ ] 2.1 Verify `cargo test -p safix --locked` with `--test gitlab`, `--test heroku`, `--test kubernetes` and `--test declaration_file`.
-- [ ] 2.2 Verify `cargo test -p safix-core --locked --lib`, with the configuration held to a real curl.
-- [ ] 2.3 Build `checks.safix-gitlab`, `checks.safix-heroku`, `checks.safix-kubernetes-cli` and the declaration file's agreement check.
+- [x] 2.1 Verify `cargo test -p safix --locked` with `--test gitlab`, `--test heroku`, `--test kubernetes` and `--test declaration_file`.
+- [x] 2.2 Verify `cargo test -p safix-core --locked --lib`, with the configuration held to a real curl.
+- [x] 2.3 Build `checks.safix-gitlab`, `checks.safix-heroku`, `checks.safix-kubernetes-cli` and the declaration file's agreement check.
 
 ## 3. Documentation
 
 - [x] 3.1 Write the two guides, and update the Kubernetes guide, the threat model and the reference pages.
-- [ ] 3.2 Verify `openspec validate sync-readable-stores --strict`.
+- [x] 3.2 Verify `openspec validate sync-readable-stores --strict`.

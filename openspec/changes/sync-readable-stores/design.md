@@ -10,7 +10,7 @@ Kubernetes answers yes to the first two.
 ## Goals and non-goals
 
 - No value is replaced without a refusal that names it, and no error is read as absence.
-- An assumption only the live service can settle is tested by the run itself, or fails into a refusal or a reported conflict.
+- An assumption only the live service can settle is checked by the run against what the service answers, and fails into a refusal or a reported conflict.
 - Listing the other vars of a Heroku app as undeclared is not a goal, because every answer carries all of them.
 
 ## Decisions

@@ -259,7 +259,7 @@ fn a_change_to_another_var_at_the_same_time_loses_nothing() {
 }
 
 /// A change that leaves no release, one that is stored differently and an
-/// answer without an ETag are each reported rather than taken for done.
+/// answer without an `ETag` are each reported rather than taken for done.
 #[test]
 fn a_change_that_cannot_be_shown_is_reported() {
     let fixture = declared("safix-to-heroku", "ours-s3cret", &json!({ "DB": "old" }));
