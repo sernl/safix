@@ -16,6 +16,10 @@
       env = name: test: integration.runOne config.checks.safix-integration name "env_formats" test;
       fallback =
         name: test: integration.runOne config.checks.safix-integration name "store_fallback" test;
+      supplied =
+        name: test:
+        integration.runOne config.checks.safix-integration name "supplied_values" test;
+      asked = name: test: integration.runOne config.checks.safix-integration name "asked_entries" test;
     in
     {
       checks = {
@@ -62,6 +66,31 @@
         # A server only the repository names is refused with no client started.
         # Drill: returning from the comparison without judging it turns it red.
         safix-fallback-server = fallback "safix-fallback-server" "a_declared_server_is_asked_only_where_the_operator_names_it";
+
+        # The reason, the stores, the stored questions, the unstored ones and
+        # then the record, which names both sources.
+        # Drill: asking before the stores turns it red at the first prompt.
+        safix-run-supply-order = supplied "safix-run-supply-order" "a_run_asks_the_stores_and_then_the_operator_and_records_both";
+
+        # A value asked for each run reaches the command, and neither the
+        # repository, its history nor the access log.
+        safix-run-asks-unstored = asked "safix-run-asks-unstored" "an_unstored_entry_is_asked_for_at_each_run_and_kept_nowhere";
+
+        # An entry declared `prompt` is asked for once, stored and committed.
+        # Drill: ignoring the declaration's `prompt` turns it red.
+        safix-run-asks-prompted = asked "safix-run-asks-prompted" "a_prompted_entry_is_asked_for_once_stored_and_committed";
+
+        # --ask-missing stores nothing.
+        # Drill: storing the answer turns it red.
+        safix-run-ask-missing = asked "safix-run-ask-missing" "ask_missing_delivers_a_missing_value_and_stores_nothing";
+
+        # With no terminal, a run with something to ask for decrypts and starts
+        # nothing.
+        # Drill: skipping the terminal test turns it red.
+        safix-run-ask-no-terminal = asked "safix-run-ask-no-terminal" "no_terminal_is_refused_naming_every_entry_before_anything_is_decrypted";
+
+        # Ctrl-C and Ctrl-D at the question put the terminal's echo back.
+        safix-run-ask-interrupted = asked "safix-run-ask-interrupted" "an_interrupt_or_an_end_of_input_restores_the_terminal";
       }
       # Linux only, as the two tests are. The canary scan reads every argument
       # vector and two environments out of `/proc`, which darwin does not have

@@ -115,6 +115,8 @@ A refusal that follows one of those signals, such as sops failing because the sa
 `set`, `set --missing`, `generate`, `rotate`, `enroll`, and `sync` and `audit` over every target or over the keepassxc or bitwarden target, may ask for a value without echoing it.
 Each of them turns the terminal's echo off as its first act when standard input is a terminal, and keeps it off until the run ends, so nothing typed while the run evaluates its declarations, decrypts or runs a generator is shown.
 Line editing and the signal keys stay as they were, so Ctrl-C still interrupts.
+`run --set-missing` and `run --ask-missing` do the same, and give the terminal back before the command starts.
+A `run` that asks only because a declaration has it ask turns echo off once it has read the declarations, so a key typed before that is shown, and is discarded all the same.
 
 A visible question gets the echo back for as long as it reads: a yes/no confirmation, a `line` prompt and a `multiline` prompt.
 Every question and every first prompt of a value discards what was typed before it appeared, so a stray Enter, or a `y` typed ahead, answers nothing; only what is typed after the question is read.

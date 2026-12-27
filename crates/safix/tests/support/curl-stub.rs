@@ -1,6 +1,7 @@
-//! A `curl` that answers as Fly.io's Machines API for app secrets and as
-//! Cloudflare's API for Secrets Store, whose behaviour is asserted rather than
-//! assumed.
+//! A `curl` that answers as Fly.io's Machines API for app secrets, as
+//! Cloudflare's API for Secrets Store and for a Worker's versions, and as
+//! Vercel's API for environment variables, whose behaviour is asserted rather
+//! than assumed.
 //!
 //! # Where its fidelity comes from
 //!
@@ -29,8 +30,18 @@
 //! <https://github.com/wildbitca/provider-upjet-cloudflare/pull/44> report from
 //! the service.
 //!
-//! Every other error text is this stub's own, and neither service is observed
-//! by any check.
+//! A Worker's are those of the same schema: `GET
+//! .../workers/scripts/{script}/deployments`, whose first entry is the one
+//! serving traffic, and `.../workers/workers/{worker}/versions`, whose patch of
+//! `latest` makes a new version with the next number out of the latest one and
+//! deploys nothing. A version's bindings carry no secret's text.
+//!
+//! Vercel's are those of <https://openapi.vercel.sh/> (read on 2026-12-28). A
+//! taken variable is answered 400 with `ENV_CONFLICT`, as Vercel's Terraform
+//! provider reads it; the document gives 403 and no code.
+//!
+//! Every other error text is this stub's own, and no service is observed by
+//! any check.
 //!
 //! # What it enforces rather than records
 //!
@@ -39,10 +50,11 @@
 //!   carries a line of the spool's `forbidden` file, and the token is in no
 //!   argument and no configuration line.
 //! - Any option safix does not write fails, `insecure` and `location` among
-//!   them, and so does any host but the two services', and a token sent to the
-//!   other service's.
-//! - Any request but a listing and a create fails: the endpoints that replace
-//!   or delete are never reached.
+//!   them, and so does any host but the three services', and a token sent to
+//!   another service's.
+//! - Any request but a read, a create and the patch that stages a version
+//!   fails: the endpoints that replace, deploy or delete are never reached, and
+//!   neither `upsert` nor `deploy` is ever asked for.
 //!
 //! # Switches
 //!
@@ -52,6 +64,23 @@
 //!   creates the name.
 //! - `SAFIX_CURL_STUB_FAILS=<name>=<status>`: a create of that name is
 //!   answered with that status and an error quoting the request.
+//! - `SAFIX_CURL_STUB_REFUSES=<status>=<code>`: Vercel answers a create with
+//!   that status and error code.
+//! - `SAFIX_CURL_STUB_FORBIDS_WRITES`: a write is answered 403.
+//! - `SAFIX_CURL_STUB_LOSES_ANSWER`: a write is made and curl times out before
+//!   its answer.
+//! - `SAFIX_CURL_STUB_RACES`: another writer makes a version just before a
+//!   patch.
+//! - `SAFIX_CURL_STUB_REDEPLOYS`: another writer deploys an older version just
+//!   after a patch.
+//! - `SAFIX_CURL_STUB_REPLACES`: a patch replaces the bindings rather than
+//!   merging into them.
+//! - `SAFIX_CURL_STUB_LAGS=<reads>`: that many reads of a Worker's list of
+//!   versions show none newer than the deployed one.
+//! - `SAFIX_CURL_STUB_LIST_FAILS`: a Worker's list of versions is answered 500.
+
+// Reading an absent member of a JSON document yields null rather than a panic.
+#![allow(clippy::indexing_slicing)]
 
 use std::collections::BTreeMap;
 use std::io::{Read as _, Write as _};
@@ -61,6 +90,7 @@ const SPOOL: &str = "SAFIX_CURL_STUB_SPOOL";
 const SWITCHES: &str = "SAFIX_CURL_STUB_";
 const FLY: &str = "https://api.machines.dev";
 const CLOUDFLARE: &str = "https://api.cloudflare.com/client/v4";
+const VERCEL: &str = "https://api.vercel.com";
 
 /// The secrets one app or store holds, by name.
 type Held = BTreeMap<String, String>;
@@ -116,6 +146,7 @@ struct Request {
     url: String,
     authorization: String,
     json: bool,
+    merge_patch: bool,
     body: Option<String>,
     write_out: String,
 }
@@ -151,6 +182,9 @@ impl Request {
                 token.clone_into(&mut self.authorization);
             }
             "header" if parameter == "Content-Type: application/json" => self.json = true,
+            "header" if parameter == "Content-Type: application/merge-patch+json" => {
+                self.merge_patch = true;
+            }
             "request" => self.method = Some(parameter.to_owned()),
             "url" => parameter.clone_into(&mut self.url),
             "write-out" => parameter.clone_into(&mut self.write_out),
@@ -163,6 +197,8 @@ impl Request {
         let method = self.method.clone().unwrap_or("GET".to_owned());
         let (host, token) = if self.url.starts_with(FLY) {
             (FLY, "FLY_API_TOKEN")
+        } else if self.url.starts_with(VERCEL) {
+            (VERCEL, "VERCEL_TOKEN")
         } else {
             (CLOUDFLARE, "CLOUDFLARE_API_TOKEN")
         };
@@ -213,6 +249,15 @@ impl Request {
                 ],
                 Some(body),
             ) if self.json => self.cloudflare_create(&format!("{account}%{store}"), body),
+            (CLOUDFLARE, _, ["accounts", account, "workers", rest @ ..], body) => {
+                self.worker_answer(&method, account, rest, query, body.as_deref())
+            }
+            (VERCEL, "GET", ["v10", "projects", project, "env"], None) => {
+                self.vercel_list(&owned(project, query))
+            }
+            (VERCEL, "POST", ["v10", "projects", project, "env"], Some(body)) if self.json => {
+                self.vercel_create(&owned(project, query), body)
+            }
             _ => fail(2, &format!("(stub) safix never requests {method} {path}")),
         }
     }
@@ -311,6 +356,207 @@ impl Request {
         )
     }
 
+    fn succeed(&self, result: &serde_json::Value) -> ! {
+        self.respond(
+            200,
+            &serde_json::json!({
+                "success": true, "errors": [], "messages": [], "result": result,
+            }),
+        )
+    }
+
+    fn worker_answer(
+        &self,
+        method: &str,
+        account: &str,
+        rest: &[&str],
+        query: &str,
+        body: Option<&str>,
+    ) -> ! {
+        match (method, rest, body) {
+            ("GET", ["scripts", worker, "deployments"], None) => {
+                let state = self.worker(account, worker);
+                self.succeed(&serde_json::json!({
+                    "deployments": [{ "id": "d", "versions": state["deployed"] }],
+                }))
+            }
+            ("GET", ["workers", worker, "versions"], None) => {
+                self.worker_versions(account, worker, query)
+            }
+            ("GET", ["workers", worker, "versions", id], None) => {
+                let versions = versions_of(&self.worker(account, worker));
+                let found = versions
+                    .iter()
+                    .rev()
+                    .find(|version| *id == "latest" || version["id"] == *id);
+                match found {
+                    Some(version) => self.succeed(&described(version)),
+                    None => self.cloudflare_refuse(404, 10_000, "version not found"),
+                }
+            }
+            ("PATCH", ["workers", worker, "versions", "latest"], Some(body))
+                if self.merge_patch && !self.json && query.is_empty() =>
+            {
+                self.worker_patch(account, worker, body)
+            }
+            _ => fail(
+                2,
+                &format!("(stub) safix never requests {method} {rest:?} {query}"),
+            ),
+        }
+    }
+
+    /// A Worker as its file describes it: `deployed`, the shares of its latest
+    /// deployment, and `versions`, oldest first.
+    fn worker(&self, account: &str, worker: &str) -> serde_json::Value {
+        document(&format!("worker%{account}%{worker}")).unwrap_or_else(|| {
+            self.cloudflare_refuse(404, 10_007, "This Worker does not exist on your account.")
+        })
+    }
+
+    fn worker_versions(&self, account: &str, worker: &str, query: &str) -> ! {
+        if named("SAFIX_CURL_STUB_LIST_FAILS").is_some() {
+            self.cloudflare_refuse(500, 10_013, "internal error");
+        }
+        if query != "per_page=100&page=1" {
+            fail(
+                2,
+                &format!("(stub) no Worker here has a second page: {query}"),
+            );
+        }
+        let state = self.worker(account, worker);
+        let lags: usize = named("SAFIX_CURL_STUB_LAGS")
+            .and_then(|reads| reads.parse().ok())
+            .unwrap_or_default();
+        let read = std::fs::read_to_string(spool().join("lists"))
+            .unwrap_or_default()
+            .lines()
+            .count();
+        record("lists", "read");
+        let deployed = &state["deployed"][0]["version_id"];
+        let mut versions = versions_of(&state);
+        if read < lags {
+            let until = versions
+                .iter()
+                .position(|version| version["id"] == *deployed)
+                .map_or(0, |at| at.saturating_add(1));
+            versions.truncate(until);
+        }
+        let shown: Vec<serde_json::Value> = versions.iter().rev().map(described).collect();
+        self.succeed(&serde_json::json!(shown))
+    }
+
+    fn worker_patch(&self, account: &str, worker: &str, body: &str) -> ! {
+        if named("SAFIX_CURL_STUB_FORBIDS_WRITES").is_some() {
+            self.cloudflare_refuse(403, 10_000, "Authentication error");
+        }
+        let mut state = self.worker(account, worker);
+        let sent: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
+        let entries = sent["env"].as_object().cloned().unwrap_or_default();
+        let whole = sent.as_object().is_some_and(|sent| sent.len() == 1);
+        let [(name, binding)] = entries.iter().collect::<Vec<_>>()[..] else {
+            self.cloudflare_refuse(400, 10_026, "Could not parse request body.");
+        };
+        if !whole || binding["type"] != "secret_text" {
+            fail(2, "(stub) safix patches one secret and nothing else");
+        }
+        if let Some(status) = failing(name) {
+            self.cloudflare_refuse(status, 10_021, body);
+        }
+        let mut versions = versions_of(&state);
+        if named("SAFIX_CURL_STUB_RACES").is_some() {
+            next(
+                &mut versions,
+                "RACE",
+                &serde_json::json!({ "type": "plain_text" }),
+            );
+        }
+        if named("SAFIX_CURL_STUB_REPLACES").is_some()
+            && let Some(latest) = versions.last_mut()
+        {
+            latest["env"] = serde_json::json!({});
+        }
+        let made = next(&mut versions, name, binding);
+        if named("SAFIX_CURL_STUB_REDEPLOYS").is_some() {
+            state["deployed"] =
+                serde_json::json!([{ "version_id": versions[0]["id"], "percentage": 100 }]);
+        }
+        state["versions"] = serde_json::Value::Array(versions);
+        keep(&format!("worker%{account}%{worker}"), &state);
+        lose_the_answer();
+        self.succeed(&described(&made))
+    }
+
+    fn vercel_list(&self, holder: &str) -> ! {
+        let Some(mut state) = document(holder) else {
+            self.vercel_refuse(404, "not_found", "Project not found.");
+        };
+        let shown = state.clone();
+        if let Some(rule) = named("SAFIX_CURL_STUB_APPEARS")
+            && let Some((key, value)) = rule.split_once('=')
+            && let Some(envs) = state["envs"].as_array_mut()
+        {
+            envs.push(serde_json::json!({
+                "key": key, "type": "sensitive", "target": ["production"], "value": value,
+            }));
+            keep(holder, &state);
+        }
+        self.respond(200, &shown)
+    }
+
+    fn vercel_create(&self, holder: &str, body: &str) -> ! {
+        if let Some(rule) = named("SAFIX_CURL_STUB_REFUSES")
+            && let Some((status, code)) = rule.split_once('=')
+        {
+            self.vercel_refuse(status.parse().unwrap_or(500), code, body);
+        }
+        if named("SAFIX_CURL_STUB_FORBIDS_WRITES").is_some() {
+            self.vercel_refuse(403, "forbidden", "Not authorized");
+        }
+        let Some(mut state) = document(holder) else {
+            self.vercel_refuse(404, "not_found", "Project not found.");
+        };
+        let sent: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
+        if sent["type"] != "sensitive" {
+            fail(2, "(stub) safix creates sensitive variables and no other");
+        }
+        let words = |variable: &serde_json::Value| -> Vec<String> {
+            variable["target"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|target| target.as_str().map(str::to_owned))
+                .collect()
+        };
+        let asked = words(&sent);
+        let Some(envs) = state["envs"].as_array_mut() else {
+            fail(2, "(stub) a project's file has no envs");
+        };
+        if envs.iter().any(|held| {
+            held["key"] == sent["key"]
+                && held["gitBranch"] == sent["gitBranch"]
+                && words(held).iter().any(|target| asked.contains(target))
+        }) {
+            self.vercel_refuse(400, "ENV_CONFLICT", body);
+        }
+        envs.push(sent.clone());
+        keep(holder, &state);
+        lose_the_answer();
+        let mut created = sent;
+        created["value"] = serde_json::json!("eyJ2IjoidjIifQ==");
+        self.respond(
+            201,
+            &serde_json::json!({ "created": created, "failed": [] }),
+        )
+    }
+
+    fn vercel_refuse(&self, status: u16, code: &str, message: &str) -> ! {
+        self.respond(
+            status,
+            &serde_json::json!({ "error": { "code": code, "message": message } }),
+        )
+    }
+
     fn cloudflare_refuse(&self, status: u16, code: u64, message: &str) -> ! {
         self.respond(
             status,
@@ -324,11 +570,82 @@ impl Request {
     fn respond(&self, status: u16, body: &serde_json::Value) -> ! {
         print!(
             "{body}{}",
-            self.write_out.replace("%{http_code}", &status.to_string())
+            self.write_out
+                .replace("%header{etag}", "")
+                .replace("%header{x-next-page}", "")
+                .replace("%{http_code}", &status.to_string())
         );
         let _ = std::io::stdout().flush();
         std::process::exit(0);
     }
+}
+
+/// A Worker's versions, oldest first.
+fn versions_of(state: &serde_json::Value) -> Vec<serde_json::Value> {
+    state["versions"].as_array().cloned().unwrap_or_default()
+}
+
+/// What the API says of a version, which never includes a secret's text.
+fn described(version: &serde_json::Value) -> serde_json::Value {
+    let env: serde_json::Map<String, serde_json::Value> = version["env"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .map(|(name, binding)| (name.clone(), serde_json::json!({ "type": binding["type"] })))
+        .collect();
+    let bindings: Vec<serde_json::Value> = env
+        .iter()
+        .map(|(name, binding)| serde_json::json!({ "name": name, "type": binding["type"] }))
+        .collect();
+    serde_json::json!({
+        "id": version["id"], "number": version["number"], "bindings": bindings, "env": env,
+        "urls": [], "created_on": "2026-12-28T00:00:00Z",
+    })
+}
+
+/// A new version out of the latest one, with `binding` as `name`.
+fn next(
+    versions: &mut Vec<serde_json::Value>,
+    name: &str,
+    binding: &serde_json::Value,
+) -> serde_json::Value {
+    let latest = versions.last().cloned().unwrap_or_default();
+    let number = latest["number"]
+        .as_u64()
+        .unwrap_or_default()
+        .saturating_add(1);
+    let mut made = latest;
+    made["number"] = serde_json::json!(number);
+    made["id"] = serde_json::json!(format!("00000000-0000-4000-8000-{number:012}"));
+    made["env"][name] = binding.clone();
+    versions.push(made.clone());
+    made
+}
+
+/// The file of a project, by the team its request names.
+fn owned(project: &str, query: &str) -> String {
+    match query.strip_prefix("teamId=") {
+        Some(team) if !team.contains('&') => format!("{team}%{project}"),
+        None if query.is_empty() => project.to_owned(),
+        _ => fail(2, &format!("(stub) safix never asks Vercel for {query}")),
+    }
+}
+
+fn lose_the_answer() {
+    if named("SAFIX_CURL_STUB_LOSES_ANSWER").is_some() {
+        fail(
+            28,
+            "curl: (28) Operation timed out after 60001 milliseconds with 0 bytes received",
+        );
+    }
+}
+
+fn document(holder: &str) -> Option<serde_json::Value> {
+    serde_json::from_str(&std::fs::read_to_string(spool().join("held").join(holder)).ok()?).ok()
+}
+
+fn keep(holder: &str, document: &serde_json::Value) {
+    let _ = std::fs::write(spool().join("held").join(holder), document.to_string());
 }
 
 /// What the API says of a secret, which never includes its value.
@@ -394,7 +711,7 @@ fn split(line: &str) -> (&str, String) {
 }
 
 fn refuse_the_token(place: &str, text: &str) {
-    if ["FLY_API_TOKEN", "CLOUDFLARE_API_TOKEN"]
+    if ["FLY_API_TOKEN", "CLOUDFLARE_API_TOKEN", "VERCEL_TOKEN"]
         .into_iter()
         .filter_map(named)
         .any(|token| text.contains(&token))

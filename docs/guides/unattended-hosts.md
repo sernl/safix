@@ -98,42 +98,146 @@ A GnuPG identity is usable at system scope only when it is unlockable without a 
 
    `--directory` writes a plain tree for `nixos-anywhere --extra-files` or for installer media, and makes no connection.
    `--to` reads the key the address currently presents before it writes anything.
+   A host that is to mint its own identity needs neither; see [Bringing up a new host](#bringing-up-a-new-host).
    Neither form triggers a deploy: the machine's own next rebuild activates what was written.
    See [`upload`](../reference/cli/people-and-identities.md#upload).
 
-## Enrolling a host that minted its own identity
+## Bringing up a new host
 
-A host with no key yet can mint one at its first activation, so no person handles its private half at all.
-Nothing is encrypted to it until its real recipient is declared: the first deployment carries no grant for the machine, and safix refuses a grant to a machine whose recipient is null rather than encrypting to a placeholder.
+A new host has no key, so nobody can encrypt to it yet.
+There are two ways to give it one, and the declarations end the same either way.
 
-1. Declare the machine with no recipient and no grants, and wire the profile with a key file it generates:
+- The host makes its own identity at its first boot, and no person handles its private half.
+  You declare it pending, deploy it twice, and its secrets arrive with the second deployment.
+  That is the path below.
+- You make the key first and put it on the disk with `safix upload --directory`, as in step 6 above.
+  The host has its secrets from its first boot, at the cost of a person holding its private key for a while.
+  Use it for a host that needs a secret to be reached at all: a login password, or a disk key.
 
-   ```nix
-   {
-     safix.machine = "web";
-     safix.identity.deriveHostKeys = false;
-     safix.identity.keyFile = "/var/lib/safix/identity.txt";
-     safix.identity.generateKey = true;
-   }
-   ```
+### 1. Declare the host as pending
 
-   See [`safix.identity.generateKey`](../reference/profile-options.md#safixidentitygeneratekey).
+```nix title="examples/new-host/machine-pending.nix"
+{
+  flake.safix.machines.web = {
+    owner = "alice";
+    pending = true;
+  };
+}
+```
 
-2. Deploy.
-   The activation mints the identity, prints its recipient, and writes it to `/var/lib/safix/identity.txt.pub`, mode 0444.
-   It does so whether or not `safix.enable` is set, and before any installation step.
+Grant it what it will need, as you would for a host that has a key:
 
-3. Read the recipient from the host and declare it:
+```nix title="examples/new-host/secrets.nix"
+{
+  flake.safix.users.alice = {
+    recipient = "age1exampleaaa00000000000000000000000000000000000000000000000";
+    private.api-token = { };
+    sharedWith.web.api-token = { };
+  };
+}
+```
 
-   ```console
-   $ ssh root@web cat /var/lib/safix/identity.txt.pub
-   age1pq1…
-   ```
+`pending` stands where the recipient will be, and declaring both is refused.
+Nothing is encrypted to a pending machine, and nothing stands in for its key.
+See [`flake.safix.machines.<name>.pending`](../reference/declarations.md#flakesafixmachinesnamepending).
 
-   The recipient is a hybrid one of about 2,000 characters; copy it whole.
-   A host that is to share a raw age file with an SSH-derived recipient sets [`safix.identity.generateKeyKind`](../reference/profile-options.md#safixidentitygeneratekeykind) to `"classic"` before this first activation.
+Run `safix fix`, then set the values now or later.
+They are encrypted to everyone else who may read them, here alice, and the command says who cannot yet:
 
-   Set `flake.safix.machines.web.recipient` to it, add the grants, run `safix fix` to encrypt to the new audience, and deploy again.
+```console
+$ safix set alice api-token
+  web is pending, so it cannot read this yet; `safix fix` admits it once flake.safix.machines.web.recipient is declared and pending is removed.
+```
+
+### 2. Write the host's whole configuration
+
+```nix title="examples/new-host/web.nix"
+{ config, inputs, ... }:
+{
+  imports = [ inputs.safix.nixosModules.safix ];
+
+  safix.flake = inputs.self;
+  safix.machine = "web";
+  safix.identity.keyFile = "/var/lib/safix/identity.txt";
+  safix.identity.generateKey = true;
+  safix.installer.useSystemdActivation = true;
+
+  systemd.services.api = {
+    wantedBy = [ "multi-user.target" ];
+    requires = [ "safix-install-secrets.service" ];
+    after = [ "safix-install-secrets.service" ];
+    serviceConfig.LoadCredential = "token:${config.safix.secrets.api-token.path}";
+    script = ''
+      test -s "$CREDENTIALS_DIRECTORY/token"
+    '';
+  };
+
+  networking.hostName = "web";
+  system.stateVersion = "26.05";
+}
+```
+
+It evaluates and builds with every path known, before any value has been set.
+Entries with `neededFor` set to `"users"`, `"initrd"` or `"bootloader"` are refused at evaluation on a pending machine.
+A missing password or disk key can lock you out of the host, and no boot loader is installed while a value it reads is missing, so withhold those grants until it is enrolled, or use `safix upload --directory` for that host.
+
+`requires` and `after` are what keep the service from starting without its secret.
+They need the installer to be a unit, which `useSystemdActivation` makes it; without that option NixOS installs from an activation script unless `systemd.sysusers` or `userborn` manages its users, and there is no unit to require.
+
+### 3. Deploy it, and expect the installation to refuse
+
+The activation mints the identity first, and writes its recipient to `/var/lib/safix/identity.txt.pub`.
+The installer then refuses with `safix::machine_pending`, prints the recipient on a line of its own, and exits non-zero before it touches the secret store.
+
+What you see depends on how the host installs:
+
+| | NixOS, installer unit | NixOS or Finix, activation script | nix-darwin |
+| --- | --- | --- | --- |
+| At boot | `safix-install-secrets.service` is failed; the host reaches its login prompt | The activation reports a failed step and boot goes on | The launchd job fails; its log is `/var/log/safix-install-secrets.log` |
+| On a switch | The new configuration is active and the switch exits non-zero | The same | The activation runs to its end and exits non-zero |
+| A service with `requires` and `after` on the unit | Not started: `Dependency failed for …` in the journal | Not started, on an enrolled host either: there is no such unit | launchd has no such dependency |
+| A service with `wants`, or with no dependency | Started, and its secret's path does not exist | Started, and its secret's path does not exist | Started, and its secret's path does not exist |
+
+So a service that must not run without its secret needs `requires` and `after`, or has to fail by itself when the file is missing.
+Both the script and the unit leave an earlier generation of secrets as it was, so a host you mark pending again keeps the values it has.
+The switch that does so stops the services that require the unit, and the others run on.
+
+`safix check` reports the machine as `safix::check::machine_pending`, lists the files that wait for it, and exits 1 until it is enrolled.
+
+### 4. Declare its recipient
+
+Read it from the host, or from the refusal in its journal:
+
+```console
+$ ssh root@web cat /var/lib/safix/identity.txt.pub
+age1pq1…
+```
+
+The recipient is a hybrid one of about 2,000 characters; copy it whole.
+A host that is to share a raw age file with an SSH-derived recipient sets [`safix.identity.generateKeyKind`](../reference/profile-options.md#safixidentitygeneratekeykind) to `"classic"` before this first activation.
+A host that uses its SSH host key instead of a key file prints that key's recipient, once sshd has made the key.
+
+Put the recipient in place of `pending`:
+
+```nix title="examples/new-host/machine-enrolled.nix"
+{
+  flake.safix.machines.web = {
+    owner = "alice";
+    recipient = "age1exampleweb00000000000000000000000000000000000000000000000";
+  };
+}
+```
+
+### 5. Admit it and deploy again
+
+```console
+$ safix fix
+$ safix check
+```
+
+`fix` encrypts the files that waited to the host as well; no value is typed again and no file moves.
+Commit what it changed and deploy again.
+That installation succeeds, and the services that required it start.
 
 An existing key file is never replaced, and the `.pub` file is rewritten from it at every activation, so the recipient you read is always the one the host decrypts with.
 
@@ -169,6 +273,7 @@ Removing a grant afterwards narrows future ciphertext and takes nothing back —
 - `safix::unknown_machine` — the name you passed to `upload` is not declared.
   A person's name is refused here the same way.
 - `safix::machine_has_no_recipient` — the machine is declared with no recipient, so nothing wraps to it.
+- `safix::machine_pending` — the host is declared pending, so its installation refused; step 4 of [Bringing up a new host](#bringing-up-a-new-host) is next.
 - `safix::upload_needs_identity` — `--to` found no key presented and has no `--identity` to write.
 - `safix::supplied_identity_mismatch` — the private key you passed derives a recipient the declaration does not carry.
   Nothing is written.

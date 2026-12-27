@@ -42,6 +42,14 @@ let
     "safix: '${toString file}', the ciphertext file of resolved entry '${name}', is not in the Nix store. Add it to the Nix store or set safix.installer.validate to false";
   wasSet = option: option.highestPrio < (lib.mkOptionDefault null).priority;
 
+  # Whether the machine this profile is bound to has yet to be enrolled. Read
+  # with a default because the projection carries the field only where it is set.
+  isPending =
+    cfg:
+    cfg.machine != null
+    && cfg.lib != null
+    && (cfg.lib.subjects.machines.${cfg.machine} or { }).pending or false;
+
   deploymentOptions = {
     mode = mkOption {
       type = types.str;
@@ -95,6 +103,7 @@ let
     users = "-for-users";
     activation = "-for-activation";
     initrd = "-for-initrd";
+    bootloader = "-for-bootloader";
   };
   defaultPath =
     {
@@ -166,14 +175,112 @@ let
               "users"
               "activation"
               "initrd"
+              "bootloader"
             ];
             default = "services";
-            description = "When the value is installed. services: after users exist, before services start. users: before user creation, for a password file. activation: during activation, for another activation step that names safixInstallActivationSecrets among its deps. initrd: in a systemd initrd, removed before it hands over to the root filesystem. Every phase but services installs into a root-only store of its own, so its entries are root-owned with owner-only permission bits. Every phase but services is refused at home scope and on nix-darwin, and initrd on Finix.";
+            description = "When the value is installed. services: after users exist, before services start. users: before user creation, for a password file. activation: during activation, for another activation step that names safixInstallActivationSecrets among its deps. initrd: in a systemd initrd, removed before it hands over to the root filesystem. bootloader: immediately before the boot loader is installed, for a boot.initrd.secrets source or a GRUB password file, and removed once that installation has run; it needs acceptUnencryptedBoot. Every phase but services installs into a root-only store of its own, so its entries are root-owned with owner-only permission bits. Every phase but services is refused at home scope and on nix-darwin, and initrd and bootloader on Finix.";
+          };
+          acceptUnencryptedBoot = mkOption {
+            type = types.bool;
+            default = false;
+            description = "Declare that this value may lie on the boot partition, which on most machines is not encrypted: the boot loader's installation copies what it reads there, and whoever can read that partition, or the disk while the machine is off, reads the value. An entry with neededFor = \"bootloader\" is refused without it, and any other entry with it.";
           };
           neededForUsers = retiredNeededForUsers;
+          conversion = mkOption {
+            type = types.nullOr (
+              types.submodule {
+                options = {
+                  type = mkOption {
+                    type = types.enum conversionTypes;
+                    description = "The certificate or key installed.";
+                  };
+                  format = mkOption {
+                    type = types.enum keyEncodings;
+                    description = "The encoding it is written in.";
+                  };
+                };
+              }
+            );
+            default = null;
+            internal = true;
+            description = "What the decrypted value is converted to before it is written, set through safix.convertedSecrets.";
+          };
         };
       }
     );
+  conversionTypes = [
+    "x509_certificate"
+    "x509_certificate_chain"
+    "x509_issuer_chain"
+    "pkcs8_private_key"
+  ];
+  keyEncodings = [
+    "pem"
+    "der"
+  ];
+  # An entry that names its value as part of another's. It has no ciphertext
+  # `format`, so `format` here is the encoding alone.
+  convertedSecretType = types.submodule {
+    options = deploymentOptions // {
+      from = mkOption {
+        type = types.str;
+        description = "The resolved secret whose value is converted, by its name in safix.secrets.";
+      };
+      type = mkOption {
+        type = types.enum conversionTypes;
+        description = "What is installed: x509_certificate, the first certificate stored; x509_issuer_chain, every certificate after it; x509_certificate_chain, all of them in the order stored; or pkcs8_private_key, the one private key, which must be stored as unencrypted PKCS#8.";
+      };
+      format = mkOption {
+        type = types.enum keyEncodings;
+        default = "pem";
+        description = "The encoding written: pem, or der for one certificate or key.";
+      };
+      path = mkOption {
+        type = types.nullOr types.str;
+        default = null;
+        description = "Installed path; null for the entry name below symlinkPath, as for any other secret.";
+      };
+      neededFor = mkOption {
+        type = types.enum (builtins.attrNames phaseSuffix);
+        default = "services";
+        description = "When it is installed, as for any other secret.";
+      };
+    };
+  };
+  # The converted entries as entries of the resolved set: each reads the
+  # document, key and ciphertext format of the entry `from` names, so what a
+  # host decrypts and with which identity is unchanged.
+  convertedEntries =
+    { cfg, sources }:
+    lib.mapAttrs (
+      name: one:
+      let
+        at = "safix: safix.convertedSecrets.\"${name}\"";
+        source = sources.${one.from};
+      in
+      if sources ? ${name} then
+        throw "${at} has the name of a resolved secret. Give the converted one a name of its own."
+      else if cfg.convertedSecrets ? ${one.from} then
+        throw "${at} converts '${one.from}', which is converted itself. Name the secret that one reads."
+      else if !(sources ? ${one.from}) then
+        throw "${at} converts '${one.from}', which this configuration does not resolve."
+      else if one.format == "der" && lib.hasSuffix "_chain" one.type then
+        throw "${at} asks for ${one.type} as der. A chain is several certificates, which only pem carries."
+      else
+        builtins.removeAttrs one [
+          "from"
+          "type"
+          "format"
+          "path"
+        ]
+        // {
+          inherit (source) sopsFile;
+          key = source.key or (source.name or one.from);
+          format = source.format or "yaml";
+          conversion = { inherit (one) type format; };
+        }
+        // lib.optionalAttrs (one.path != null) { inherit (one) path; }
+    ) cfg.convertedSecrets;
   templateType =
     { cfg }:
     types.submodule (
@@ -207,24 +314,27 @@ let
         };
       }
     );
-  entryManifest = entry: {
-    inherit (entry)
-      name
-      key
-      path
-      mode
-      owner
-      group
-      uid
-      gid
-      sopsFile
-      format
-      restartUnits
-      reloadUnits
-      neededFor
-      delivery
-      ;
-  };
+  entryManifest =
+    entry:
+    {
+      inherit (entry)
+        name
+        key
+        path
+        mode
+        owner
+        group
+        uid
+        gid
+        sopsFile
+        format
+        restartUnits
+        reloadUnits
+        neededFor
+        delivery
+        ;
+    }
+    // lib.optionalAttrs (entry.conversion != null) { inherit (entry) conversion; };
   templateManifests =
     cfg:
     map (t: {
@@ -260,6 +370,17 @@ let
     && e.uid == 0
     && e.gid == 0
     && builtins.match "0?[0-7]00" e.mode != null;
+
+  bootAcceptanceErrors =
+    entries:
+    map (
+      e:
+      "safix: '${e.name}' is installed in the bootloader phase, so the boot loader writes its value to the boot partition, which on most machines is not encrypted: whoever can read that partition, or the disk while the machine is off, reads the value. Set acceptUnencryptedBoot = true on the entry to declare that you accept the exposure."
+    ) (lib.filter (e: e.neededFor == "bootloader" && !e.acceptUnencryptedBoot) entries)
+    ++ map (
+      e:
+      "safix: '${e.name}' sets acceptUnencryptedBoot, which only an entry with neededFor = \"bootloader\" takes; its phase is ${e.neededFor}. Set neededFor = \"bootloader\", or remove acceptUnencryptedBoot."
+    ) (lib.filter (e: e.acceptUnencryptedBoot && e.neededFor != "bootloader") entries);
 
   # Validate public deployment metadata without rendering any template.
   deploymentErrors =
@@ -297,10 +418,27 @@ let
     ++ map (e: retiredNeededForUsersMessage "safix.secrets.${e.name}") (
       lib.filter (e: e.neededForUsers != null) entries
     )
+    ++ bootAcceptanceErrors entries
     ++ map (
       e:
       "safix: '${e.name}' is delivered as a copy to ${e.path}, inside the current-generation link, which would write it into the generation. Leave path at its default, below copy under the mount point, or name a path outside the store."
     ) copiesIntoTheLink
+    ++
+      map
+        (
+          e:
+          "safix: '${e.name}' is installed in the ${e.neededFor} phase, and flake.safix.machines.${cfg.machine} is pending, so nothing would be there to read: a missing password or disk key can lock you out of the host, and without a bootloader entry's value no boot loader is installed. Give the host an identity first (`safix upload ${cfg.machine} --directory`), declare its recipient and remove pending; or withhold this entry until the host is enrolled."
+        )
+        (
+          lib.filter (
+            e:
+            builtins.elem e.neededFor [
+              "users"
+              "initrd"
+              "bootloader"
+            ]
+          ) (lib.optionals (isPending cfg) entries)
+        )
     ++ (
       if scope == "system" then
         lib.map (
@@ -377,10 +515,24 @@ let
         default = { };
         description = "Explicit encrypted sources, including migration-produced declarations. Merged with the registry resolution; colliding entries are refused. This does not declare recipient policy.";
       };
+      convertedSecrets = mkOption {
+        type = types.attrsOf convertedSecretType;
+        default = { };
+        example = lib.literalExpression ''
+          {
+            "tls.der" = {
+              from = "tls";
+              type = "x509_certificate";
+              format = "der";
+            };
+          }
+        '';
+        description = "Certificates and keys installed as part of another resolved secret, in the encoding a program reads. Each is converted in memory at installation, from a value that stays as it is stored, and joins safix.secrets under its own name.";
+      };
       secrets = mkOption {
         type = secretsType;
         readOnly = true;
-        description = "Resolved registry entries merged once with importedSecrets, with deployment defaults applied.";
+        description = "Resolved registry entries merged once with importedSecrets and convertedSecrets, with deployment defaults applied.";
       };
       templates = mkOption {
         type = types.attrsOf (templateType {
@@ -421,7 +573,7 @@ let
           type = types.nullOr (types.nonEmptyListOf types.str);
           default = null;
           example = lib.literalExpression ''[ "''${pkgs.tpm2-ssh-key}/bin/print-host-key" ]'';
-          description = "A program, named by absolute path, and its arguments, run without a shell at every installation; whatever it prints on standard output is an ed25519 SSH private key, converted to its age form in memory and never written to a disk or placed in an argument vector. For a host whose key is held by a TPM or an agent rather than in a file. A failure of the command refuses the installation. The arguments are in the Nix store, so they must name no secret.";
+          description = "A program, named by absolute path, and its arguments, run without a shell at every installation; whatever it prints on standard output is an ed25519 SSH private key, converted to its age form in memory and never written to a file or placed in an argument vector. For a host whose key is held by a TPM or an agent rather than in a file. A failure of the command refuses the installation. The arguments are in the Nix store, so they must name no secret.";
         };
         generateKey = mkOption {
           type = types.bool;
@@ -475,11 +627,12 @@ let
             inherit scope;
           } target;
       collisions = builtins.attrNames (builtins.intersectAttrs registry cfg.importedSecrets);
+      sources = registry // cfg.importedSecrets;
     in
     if collisions != [ ] then
       throw "safix: importedSecrets collide with registry entries: ${lib.concatStringsSep ", " collisions}"
     else
-      registry // cfg.importedSecrets;
+      sources // convertedEntries { inherit cfg sources; };
 
   assertionsFor = { cfg, configured }: [
     {
@@ -613,6 +766,8 @@ let
   '';
 
   # Presence/readability only: this deliberately does not decrypt during preflight.
+  # Absent for a pending machine, whose installer refuses in one voice whether or
+  # not its identity is there yet.
   identityPreflight =
     {
       cfg,
@@ -627,7 +782,7 @@ let
       command = identity.sshKeyCommand or null;
       q = lib.escapeShellArg;
     in
-    ''
+    lib.optionalString (!isPending cfg) ''
       safixIdentityFailed=0
       ${lib.optionalString (key != null && !generateKey) ''
         if [ ! -f ${q (toString key)} ] || [ ! -r ${q (toString key)} ]; then
@@ -831,6 +986,10 @@ let
     }:
     let
       errors = deploymentErrors cfg;
+      pending = isPending cfg;
+      # Nothing opens a pending machine's documents, which may not have been
+      # written yet, so its manifest names them as text and is held to its schema.
+      validate = cfg.installer.validate && !pending;
       files = lib.unique (map (e: e.sopsFile) entries);
       fileErrors = lib.concatMap (
         e:
@@ -846,7 +1005,7 @@ let
               file = e.sopsFile;
             })
       ) entries;
-      failures = errors ++ lib.optionals cfg.installer.validate fileErrors;
+      failures = errors ++ lib.optionals validate fileErrors;
       suffix = phaseSuffix.${phase};
     in
     if failures != [ ] then
@@ -857,7 +1016,9 @@ let
         text = builtins.toJSON (
           {
             version = 1;
-            secrets = map entryManifest entries;
+            secrets = map (
+              e: entryManifest e // lib.optionalAttrs pending { sopsFile = toString e.sopsFile; }
+            ) entries;
             inherit templates;
             secretsMountPoint = "${cfg.installer.secretsMountPoint}${suffix}";
             symlinkPath = "${cfg.installer.symlinkPath}${suffix}";
@@ -872,7 +1033,7 @@ let
               secretChanges = builtins.elem "secretChanges" cfg.installer.log;
             };
             manifestInputHash =
-              if cfg.installer.validate then
+              if validate then
                 builtins.hashString "sha256" (lib.concatMapStrings (file: builtins.hashFile "sha256" file) files)
               else
                 null;
@@ -880,10 +1041,11 @@ let
           // lib.optionalAttrs ((identity.gnupgHome or null) != null) {
             gnupgHome = toString identity.gnupgHome;
           }
+          // lib.optionalAttrs pending { pendingMachine = cfg.machine; }
         );
         checkPhase = ''
           ${cfg.installer.validationPackage}/bin/safix install --check-mode=${
-            if cfg.installer.validate then "document" else "manifest"
+            if validate then "document" else "manifest"
           } --ignore-passwd "$out"
         '';
       };

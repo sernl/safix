@@ -19,10 +19,11 @@ TIME                  VERB  MODE   HOLDER  ENTRY                    OUTCOME  AGE
 
 ## What a record holds
 
-One JSON line per access, written and flushed before the value is decrypted, carrying `"schema": "access-log-record/1"`.
+One JSON line per access, written and flushed before a value is decrypted, carrying `"schema": "access-log-record/1"`.
 It holds the time, the verb, how the value was reached (`named`, `preview` or `chosen`), the holder, the entry or entries, the outcome and any refusal code, the reason and where it came from, the uid, `USER`, the coding agent detected, the parent process id and the repository path.
 Where `run`, `env` or `get` read a value from a mapped store because safix held none, the record also names, for each such entry, the store that answered; it is written once the store has answered and before any value is delivered.
 A `run` record also holds the first word of the command started, and nothing after it.
+Where the run asked for values that nothing stores, its record names those entries as `asked`, and is written once they are answered and before anything is decrypted; a run refused before then leaves none for them.
 A `credential` record holds the protocol answered, `aws`, `cargo` or `terraform`, in the same field.
 No value, and no digest or encoding of one, is ever recorded.
 Entry names, holder names, repository paths and reasons are themselves metadata a reader learns something from, so treat the file as sensitive.

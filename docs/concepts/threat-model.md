@@ -10,7 +10,7 @@ The guides repeat the part that concerns them; this page is the whole list.
 
 ## What safix protects, and against whom
 
-A value is encrypted in the repository to its audience: the recipients of the people, machines, services, groups and organizations its declarations name, and each person's recovery recipients.
+A value is encrypted in the repository to its audience: the recipients of the people, machines, services, groups and organizations its declarations name, each person's recovery recipients, and the recovery keys the entry names.
 Someone who can read the repository and holds none of those identities learns no value.
 That covers a public mirror, a fork, a CI log of a `git clone`, a backup of the repository, and a vault host.
 
@@ -25,6 +25,8 @@ The plaintext trees hold a timestamp record beside each value, a digest of each 
 `safix.toml` and the nix declarations are plaintext, and a `default` declared in `safix.toml` is a value committed in the clear.
 
 A [vault](../guides/vault.md) replaces every file name and in-document key with an opaque name, so its host learns counts, lengths, recipients and commit times, and no names.
+
+A [recovery key](custody.md#recovery-keys) is disclosed the same way: its name, its recipient, its note and the directory of every file it opens are in the clear, so a note says where the key is kept to everybody who can read the repository.
 
 ## A repository cloned from someone else
 
@@ -90,13 +92,14 @@ $ git commit -m 'chore: new data key' -- 'secrets/safix/shared/alice,bob/secrets
 
 ## Installed files on a host
 
-The NixOS module installs values into a store on ramfs, or on tmpfs mounted `noswap`, so on NixOS they are never written to a disk or to swap.
+The NixOS module installs values into a store on ramfs, or on tmpfs mounted `noswap`, so on a NixOS host that does not hibernate they are never written to a disk or to swap.
+[Hibernation and copies of memory](#hibernation-and-copies-of-memory) says what a host that does writes.
 Each installed file has the mode, owner and group its entry declares, and is readable by that account and root.
 On nix-darwin the store is tmpfs, which macOS can page out to swap files it encrypts; [nix-darwin](../guides/nix-darwin.md) states what follows.
 A host's own identity is unattended by construction, so whoever takes its disk takes every value granted to the machine and to the services on it.
 
 An entry delivered as a copy is a regular file at its path rather than a link into the store.
-Its directory must be on a filesystem no weaker than the store: on NixOS, ramfs or tmpfs mounted `noswap`, so a copy is never written to a disk or to swap either; at home scope on linux, any tmpfs or ramfs; on nix-darwin, a tmpfs, or at home scope the store's own filesystem.
+Its directory must be on a filesystem no weaker than the store: on NixOS, ramfs or tmpfs mounted `noswap`, so a copy is kept out of disks and swap exactly as the store is; at home scope on linux, any tmpfs or ramfs, and a tmpfs without `noswap` can be paged out to swap; on nix-darwin, a tmpfs, or at home scope the store's own filesystem.
 The store records the copies it placed, by path and with no value, and deletes a copy whose entry is gone after it publishes the next generation; a copy left by a module that was disabled stays until reboot, on NixOS, or until the module's removal, on nix-darwin.
 A copy is not inside the store, so a program running as its owner that can write its directory can replace it, as it can replace a link.
 
@@ -110,6 +113,34 @@ Evaluation refuses an embedded identity unless `safix.initrd.acceptUnencryptedId
 An identity printed by `safix.identity.sshKeyCommand` reaches the installer through a pipe and the converter through another, and is in no file and no argument vector; its age form is written to the identity file on the store, as a converted key file's is.
 Whatever the command reads the key from is the command's.
 
+A value installed in the bootloader phase ends up on the boot partition, because the boot loader's installation copies it there, into the initrd or into `grub.cfg`.
+On most machines that partition is not encrypted: whoever reads it, or the disk while the machine is off, has the value, and a rotation does not erase the blocks the old one was in.
+NixOS's own program that adds secrets to the initrd also copies them through a directory under `$TMPDIR` or `/tmp`, which it deletes and does not overwrite; the same holds for an identity embedded with `safix.initrd.identity.embedFrom`.
+Evaluation refuses such an entry unless its declaration sets `acceptUnencryptedBoot`.
+safix's own copy is in a root-only memory store that exists only while the boot loader is being installed.
+
+### Hibernation and copies of memory
+
+Hibernating a machine writes its memory to the resume device, and the kernel makes no exception for ramfs or for tmpfs mounted `noswap`: every installed value, and the identity in the store, is in the image in plaintext, unless the device is encrypted.
+The image is not erased when the machine resumes, so the values can stay readable on that device until something overwrites them.
+
+One of these closes it:
+
+- `security.protectKernelImage = true;`, or `"nohibernate"` in `boot.kernelParams`, either of which makes the kernel refuse to hibernate; NixOS sets the second itself on a host with ZFS, unless `boot.zfs.unsafeAllowHibernation` is set;
+- a resume device encrypted with a key that is not on the disk, such as a LUKS volume opened with a passphrase.
+
+The NixOS module warns when a configuration that installs values can hibernate to a device it does not know to be encrypted; [`safix.installer.acceptHibernation`](../reference/profile-options.md#safixinstalleraccepthibernation) says how it decides and how to silence it.
+Suspending to memory writes nothing to a disk.
+home-manager, nix-darwin and Finix give no such warning, and the same holds for a value installed there on a machine that hibernates; a Mac's sleep image is outside what safix controls.
+
+Two other things copy memory in the same way, and safix can neither see nor prevent them:
+
+- a snapshot of a virtual machine that includes its memory puts every installed value where the hypervisor keeps it;
+- a kernel crash dump holds whatever memory it was told to keep.
+
+On a host whose own identity is in the clear on the same disk, the image adds little, because whoever takes that disk can already decrypt every value granted to the host.
+It matters most where the identity is held by a TPM or the root filesystem is encrypted and the swap device is not.
+
 ## Staging while a run is in progress
 
 `edit`, script generators, the key-pair typed generators that call `ssh-keygen` or `gpg`, `enroll`'s proof, `upload` and `run` for an entry delivered as a file write plaintext into a staging root of mode `0700`, with files of mode `0600`, or `0400` for a file `run` delivers.
@@ -119,7 +150,7 @@ The root is overwritten and removed on return, on error and on interrupt.
 What remains exposed is stated in [Generators](../guides/generators.md#the-sandbox) and here:
 
 - every process running as you can read the root while the run lasts, your shell, your editor and any agent included;
-- a tmpfs page can be written to swap before it is overwritten, and only encrypted swap on the host closes that;
+- a tmpfs page can be written to swap before it is overwritten, and hibernating during the run writes it to the resume device, on tmpfs and ramfs alike; only encrypted swap on the host closes both;
 - a run killed with `SIGKILL` leaves its root until the next run on that mount, a logout that clears the runtime directory, or a reboot;
 - an editor or a script that copies the value elsewhere has put plaintext where safix does not look.
 
@@ -185,6 +216,8 @@ Masking is GitHub's best-effort filter over the job's log, not containment: a va
 
 A value typed at a hidden prompt reaches neither the screen nor anything safix writes but the file it is stored in.
 A run that may ask for one holds the terminal's echo off from its start, and every prompt and every question discards what was typed before it appeared, so a value or an answer typed early is neither shown nor read; see [What a run does to the terminal](../reference/cli.md#what-a-run-does-to-the-terminal).
+A `safix run` that asks because a declaration has it ask, without `--set-missing` or `--ask-missing`, learns of the question from the declarations, so what is typed before it has read them is shown, though never read as the answer.
+A value typed for an entry declared `stored = false`, or under `--ask-missing`, reaches the command and nothing safix writes: no file, no commit and no digest.
 What the terminal echoed before safix started, and what a tool safix starts reads at its own prompt, are outside that.
 A visible prompt, `line` or `multiline`, shows its answer on the screen and in its scrollback, which is what the visible types are for.
 
@@ -209,7 +242,7 @@ The claim `safix provider register` writes names the executable and the variable
 
 ## Values copied into another store
 
-`safix sync` copies a mapped value into another store, one of [31 targets](../reference/cli/password-managers.md#the-targets-at-a-glance) from clan and password managers to a cluster or a cloud secret store, and from there it is that store's: its encryption, its sharing, its backups, its devices and its own history decide who can read it, and nothing safix records reaches it.
+`safix sync` copies a mapped value into another store, one of [the targets](../reference/cli/password-managers.md#the-targets-at-a-glance) from clan and password managers to a cluster or a cloud secret store, and from there it is that store's: its encryption, its sharing, its backups, its devices and its own history decide who can read it, and nothing safix records reaches it.
 Removing a person from a safix audience does not remove them from a store they can read, and a new value written in safix reaches a store only on the next `sync`.
 On the way, a value travels on the store command's standard streams, never in an argument vector, and is held in memory by safix and by that command while it runs; the Bitwarden client's session key is in the environment of its child processes, where the same user can read it.
 One run judges the mappings of one entry together on every target but clan, so a value moved in one of those stores reaches the others mapped to the same entry in that run; with safix as the hub, each store mapped to an entry can read what any other store mapped to it last changed.
@@ -223,7 +256,8 @@ AWS Secrets Manager and Parameter Store offer no check-and-set on a change: safi
 Google Secret Manager, Azure Key Vault and Scaleway Secret Manager offer none either and are rechecked and read back the same way; none of the three has been observed, because they do not run offline.
 Doppler and Infisical offer no condition on a write either: safix reads the secret again immediately before writing and reads it back after, and a change another writer makes between that second read and the write is replaced, remaining only in the service's version history.
 On both, the companion secret of a two-way mapping is handed to every program the service injects its secrets into.
-Fly.io and Cloudflare Secrets Store never return a stored value, so safix only creates a secret there that does not exist, by a request the service refuses where the name is taken, and can never confirm afterwards what the service holds; a rotated value does not reach either until you replace it yourself.
+Fly.io, Cloudflare Secrets Store and Vercel's sensitive variables never return a stored value, so safix only creates a secret there that does not exist, by a request the service refuses where the name is taken, and can never confirm afterwards what the service holds; a rotated value does not reach any of them until you replace it yourself.
+A Cloudflare Worker's secrets are not returned either, and adding one is not a request Cloudflare refuses where the name is taken: safix adds the secret to a version that is not deployed, checks that the version was built on the one it read and holds nothing else new, and leaves the deployment to you, so a change another writer makes at the same moment is found before it is in service.
 
 ## Shell completion
 

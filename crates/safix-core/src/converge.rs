@@ -180,6 +180,25 @@ impl ValueSource for Held {
     }
 }
 
+/// Report each write a store cannot confirm as refused, for its reason.
+fn take_back(
+    doubted: Vec<(String, Error)>,
+    index: usize,
+    links: &[Link<'_>],
+    outcomes: &mut [Option<Outcome>],
+) {
+    for (address, reason) in doubted {
+        let written = links.iter().zip(&mut *outcomes).find(|(link, outcome)| {
+            link.endpoint == index
+                && link.address == address
+                && matches!(outcome, Some(Outcome::Updated))
+        });
+        if let Some((_, outcome)) = written {
+            *outcome = Some(Outcome::Refused(reason));
+        }
+    }
+}
+
 /// Converge every link, and return what happened to each, in link order.
 ///
 /// `endpoints` are the opened stores; each link names one by index.
@@ -282,6 +301,11 @@ pub fn converge(
                 }
             });
         }
+        let doubted = endpoints
+            .get_mut(index)
+            .map(|endpoint| endpoint.unconfirmed())
+            .unwrap_or_default();
+        take_back(doubted, index, links, &mut outcomes);
     }
 
     outcomes

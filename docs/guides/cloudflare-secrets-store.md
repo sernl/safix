@@ -8,7 +8,7 @@ This page shows you how to copy a declared entry into Cloudflare Secrets Store a
 At the end a mapping names both sides, `safix sync cloudflare` creates the secret once, and `safix audit cloudflare` tells you whether the name is there.
 
 Secrets Store is the account-level store that Workers, AI Gateway and other Cloudflare services bind to.
-It is not the same as a Worker's own secrets, the ones `wrangler secret put` writes; [the last section](#a-workers-own-secrets) covers those, for which safix has no target.
+It is not the same as a Worker's own secrets, the ones `wrangler secret put` writes; [the last section](#a-workers-own-secrets) covers those, which have a target of their own.
 
 Cloudflare never returns a stored value.
 safix therefore cannot compare the value Cloudflare holds with its own, pull it, or tell which side changed, and this target does less than [the others](secret-servers.md):
@@ -139,9 +139,10 @@ The tests run safix against a stand-in that answers as they say, and hold the co
 
 ## A Worker's own secrets
 
-safix has no target for the secrets `wrangler secret put` writes into one Worker.
-[That API](https://developers.cloudflare.com/api/resources/workers/subresources/scripts/subresources/secrets/methods/update) replaces a secret unconditionally and never returns a value, so safix could neither avoid overwriting one nor verify what it wrote.
+The secrets `wrangler secret put` writes belong to one Worker and are another store, with a target of their own: `safix sync cloudflare-worker` adds a secret the Worker does not have to a new version and leaves deploying it to you.
+[Staging a Cloudflare Worker's secret](cloudflare-worker-secrets.md) is the guide.
 
+safix does not use [the endpoint `wrangler secret put` calls](https://developers.cloudflare.com/api/resources/workers/subresources/scripts/subresources/secrets/methods/update), because it replaces a secret unconditionally and deploys the result at once.
 You can compose the two commands yourself:
 
 ```console
@@ -151,9 +152,9 @@ $ safix get db-password | wrangler secret put DATABASE_PASSWORD --name web-produ
 `wrangler` 4.156.0 reads the value from standard input when that is not a terminal, so it is in no argument vector.
 What this command does is yours to weigh:
 
-- It overwrites the secret without asking, whoever set it, and safix does not track it: no audit reports it and no rotation reaches it.
+- It overwrites the secret without asking, whoever set it, and safix does not track it: no rotation reaches it.
 - `wrangler` removes white space from the end of the value, a trailing newline included.
-- It creates a new version of the Worker with the secret in it.
+- It creates a new version of the Worker with the secret in it, and deploys it.
 - If no Worker has that name, `wrangler` creates an empty one and adds the secret to it, without asking when its input is a pipe; check the name first with `wrangler secret list --name web-production`.
 
 This was read in `wrangler` 4.156.0's source and Cloudflare's API reference on 2026-12-25, and not run against Cloudflare.

@@ -223,6 +223,9 @@ let
           A typed generator other than `command` takes no `script`, `prompts`,
           `dependencies`, `network` or `runtimeInputs`; `command` takes no
           `script`, `prompts` or `dependencies`.
+
+          `pkcs12_keystore` and `reencoded_private_key` read other entries,
+          which their `options` name; those are their dependencies.
         '';
       };
 
@@ -538,9 +541,15 @@ let
           "users"
           "activation"
           "initrd"
+          "bootloader"
         ];
         default = "services";
-        description = "When a system scope installs the value: after users exist, before services start (services); before user creation (users); during activation, for another activation step (activation); or in the initrd (initrd). A home-manager scope installs only at services.";
+        description = "When a system scope installs the value: after users exist, before services start (services); before user creation (users); during activation, for another activation step (activation); in the initrd (initrd); or immediately before the boot loader is installed, for what its installation reads (bootloader). A home-manager scope installs only at services.";
+      };
+      acceptUnencryptedBoot = lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        description = "Declare that this value may lie on the boot partition, which on most machines is not encrypted: the boot loader's installation copies what it reads there. An entry with neededFor = \"bootloader\" is refused without it, and any other entry with it.";
       };
       delivery = lib.mkOption {
         type = lib.types.enum [
@@ -710,6 +719,22 @@ let
           its host key and installing nothing does not take that away.
         '';
       };
+      recoverableBy = lib.mkOption {
+        type = lib.types.listOf lib.types.str;
+        default = [ ];
+        example = [ "offsite" ];
+        description = ''
+          The recovery keys, by name in `flake.safix.recoveryKeys`, that can
+          open this value besides the people and subjects who hold it.
+
+          Each named key joins the entry's audience, so the entry moves to a
+          file of its own that no unnamed entry shares. Naming one is a
+          widening: whoever holds the key can read this value, and
+          `safix check` names every entry each key opens. Removing the name
+          stops new values reaching the key and takes nothing back, so set a
+          new value as well. On a `shared` entry it applies to every carrier.
+        '';
+      };
       sopsFile = lib.mkOption {
         type = lib.types.nullOr lib.types.path;
         default = null;
@@ -795,6 +820,32 @@ let
     };
   };
 
+  # A key of nobody's: it holds no entry, runs no generator, opens no session and
+  # is reached only through the entries that name it.
+  recoveryKey = lib.types.submodule {
+    options = {
+      recipient = lib.mkOption {
+        type = lib.types.str;
+        example = "age1exampleoffsite0000000000000000000000000000000000000000000";
+        description = ''
+          The public half of the key, in any form a person's recovery recipient
+          takes: an age recipient, an SSH public key, or a recipient of a
+          declared plugin or a card. It may be nobody else's recipient, because
+          that subject would then open every entry naming this key.
+        '';
+      };
+      note = lib.mkOption {
+        type = lib.types.lines;
+        example = "in the safe deposit box, on two USB sticks";
+        description = ''
+          Where the private half is kept and who can reach it. Required, and
+          emitted above the key in the generated policy, because the note is
+          what finds the key when it is needed.
+        '';
+      };
+    };
+  };
+
   # A machine, as a subject. It carries no `carries`, no `private` and no
   # `sharedWith`: everything a machine holds arrives through a grant aimed at it,
   # so `flake.safix.users` stays the only place a secret is declared and a
@@ -828,7 +879,32 @@ let
 
           Null is inert rather than an error: a machine that records no recipient
           and that no audience names changes nothing. A grant naming one is
-          refused, because there is no key to wrap a data key for.
+          refused, because there is no key to wrap a data key for, unless
+          `pending` says that the host has yet to mint its key.
+        '';
+      };
+
+      pending = lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        description = ''
+          Whether this machine is declared before its identity exists, so that
+          a host which mints its own identity at its first boot can be granted
+          secrets, evaluated and deployed first.
+
+          Accepted only while `recipient` is null; declaring both is refused.
+          Nothing is encrypted to a pending machine and nothing stands in for
+          its recipient: a file it shares with others is encrypted to the
+          others. Its configuration evaluates and builds with every installed
+          path known, and its installer refuses with `safix::machine_pending`,
+          before it touches the secret store, printing the recipient to declare
+          here. An entry with `neededFor = "users"` or `"initrd"` is refused at
+          evaluation on it, because a missing password or disk key can lock its
+          owner out.
+
+          `safix check` reports a pending machine and exits non-zero. Declare
+          `recipient`, remove `pending`, run `safix fix` and deploy again to
+          enrol it.
         '';
       };
 
@@ -1317,5 +1393,6 @@ in
     group
     silo
     organization
+    recoveryKey
     ;
 }

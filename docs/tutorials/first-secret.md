@@ -247,7 +247,7 @@ $ sudo nixos-rebuild switch --flake .#web
 ```
 
 The switch decrypts both values with the host key and installs them at `/run/safix/grafana-admin-password` and `/run/safix/grafana-secret-key`, which is what `config.safix.secrets.<name>.path` evaluates to.
-Each lands owned by root with mode `0400`, in a store on ramfs or on tmpfs mounted without swap.
+Each lands owned by root with mode `0400`, in a store on ramfs or on tmpfs mounted without swap; a host that hibernates still writes that memory to its resume device, as [Threat model](../concepts/threat-model.md#hibernation-and-copies-of-memory) says.
 systemd reads both before dropping privileges and copies them into `/run/credentials/grafana.service/`, which is where the `$__file{}` settings point, and grafana starts with the password you typed.
 
 Adding `restartUnits = [ "grafana.service" ]` to an entry's declaration makes the installer restart the unit whenever that value changes; see [Templates and services](../guides/templates-and-services.md).

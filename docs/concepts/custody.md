@@ -86,6 +86,27 @@ So nothing an organization declares widens anybody's audience by itself.
 The organization can then rotate a custody key in its own declaration, and one `safix fix` re-wraps every consenting person's files with no person's declaration changing.
 See [Identity backup](../guides/identity-backup.md) for the mechanics of holding a second identity.
 
+## Recovery keys
+
+A recovery key opens the entries that name it and nothing else.
+`flake.safix.recoveryKeys.<k>`, or `[recovery_keys.<k>]` in `safix.toml`, declares its recipient and a required note saying where it is kept, and an entry's `recoverableBy` names it.
+
+It is the narrow counterpart of a recovery recipient.
+A recovery recipient is one more identity of a person and opens everything that person holds; a recovery key is nobody's, and is reached one entry at a time.
+
+A recovery key holds no entry, cannot be granted to or put in a group, installs nowhere and runs nothing, and it is never the only recipient of a file.
+Its name shares the one name space of people, machines, services, groups and organizations, and no other subject may declare its recipient.
+
+Naming one widens who can read the value.
+The entry moves to a file of its own audience, because one file has one data key, and `safix check`, `safix fix` and `safix audit` print every key with every entry it opens.
+Dropping one is a narrowing like any other, so the value needs replacing.
+
+Naming one recovery key from entries on two sides of a silo set is refused.
+Each file stays on its own side, so the refusal is not about a file: it is about whoever holds the key, who would read both sides.
+Declare one key per side.
+
+See [Recovery keys](../guides/recovery-keys.md).
+
 ## Delegation is not authorization
 
 `flake.safix.organizations.<o>.managers` names the people who scaffold on the organization's behalf.
@@ -117,7 +138,7 @@ sops keeps a file's data key when it re-wraps the file and when it writes into i
 So `safix fix` gives a file it takes a recipient out of a new data key, and every safix command that writes a new value into an existing SOPS file gives that file a new data key as it writes.
 Up to 0.6.0 neither did, and a value minted into a narrowed file stayed readable by whoever had left it; [the threat model](threat-model.md#the-exposure-in-060-and-earlier) says what to do about a removal made then.
 
-Every narrowing is the same shape: removing a grant, a person leaving a group, a machine leaving a service, a change of owner, a withdrawn escrow consent.
+Every narrowing is the same shape: removing a grant, a person leaving a group, a machine leaving a service, a change of owner, a withdrawn escrow consent, a recovery key no longer named.
 Each re-wraps files and none of them unreads a value.
 
 [After removing access](../guides/after-removing-access.md) walks the sequence, and [Rotating secrets](../guides/rotating-secrets.md) covers doing it on a schedule.

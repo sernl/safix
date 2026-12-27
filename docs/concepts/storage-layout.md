@@ -47,10 +47,11 @@ secrets/safix/shared/alice,web/secrets.yaml
 secrets/safix/shared/%grafana,alice/secrets.yaml
 secrets/safix/shared/@oncall,alice/secrets.yaml
 secrets/safix/shared/=acme,alice/secrets.yaml
+secrets/safix/shared/alice,offsite/secrets.yaml
 ```
 
 `%` marks a service, `@` a group, `@~` the owner of a machine and `=` an organization.
-People and machines carry no marker.
+People, machines and recovery keys carry no marker; `offsite` above is a [recovery key](custody.md#recovery-keys).
 
 Every generated rule is start-anchored under the encrypted root, extension-terminated, and covers one directory level.
 There is no catch-all rule and the generator emits none, so an unmatched path fails closed with the encryption tool's own "no matching creation rules found" instead of picking up a default recipient set.

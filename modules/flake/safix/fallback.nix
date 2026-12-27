@@ -35,6 +35,8 @@ let
     infisical = "infisical prints nothing for a name its token may not read, as for one that does not exist";
     fly = "Fly.io never returns a stored value";
     cloudflare = "Cloudflare Secrets Store never returns a stored value";
+    cloudflare-worker = "Cloudflare never returns a Worker's secret";
+    vercel = "Vercel never returns a sensitive variable";
   };
   admitted = lib.filter (word: !(withheld ? ${word})) (builtins.attrNames attributeOf);
 

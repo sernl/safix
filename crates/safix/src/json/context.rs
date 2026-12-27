@@ -72,6 +72,63 @@ pub struct Contract {
     pub variable: String,
     /// The scopes that name the entry, in name order.
     pub scopes: Vec<String>,
+    /// How a run asks for the value while none is stored, where the
+    /// declaration has it ask.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<&'static str>,
+}
+
+/// One entry a run asks for each time and nothing stores.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Asked {
+    /// Its name.
+    pub name: String,
+    /// The profile that declares it.
+    pub profile: String,
+    /// How it is asked for.
+    pub prompt: &'static str,
+    /// Whether a run is refused when it is answered with nothing.
+    pub required: bool,
+    /// Its description, where one is declared.
+    pub description: Option<String>,
+    /// The environment variable it is delivered as.
+    pub variable: String,
+    /// The scopes that name it, in name order.
+    pub scopes: Vec<String>,
+}
+
+/// The entries nothing stores, of `profile` alone or of every profile.
+#[must_use]
+pub fn asked(declared: &model::Contract, profile: Option<&str>) -> Vec<Asked> {
+    declared
+        .profiles
+        .iter()
+        .filter(|(name, _)| profile.is_none_or(|wanted| wanted == name.as_str()))
+        .flat_map(|(profile, entries)| {
+            entries
+                .iter()
+                .filter(|(_, entry)| !entry.stored)
+                .map(|(name, entry)| Asked {
+                    name: name.clone(),
+                    profile: profile.clone(),
+                    prompt: entry.prompt_kind().as_str(),
+                    required: entry.required,
+                    description: entry.description.clone(),
+                    variable: entry.variable.clone(),
+                    scopes: scopes_of(declared, name),
+                })
+        })
+        .collect()
+}
+
+/// The scopes that name `entry`, in name order.
+fn scopes_of(declared: &model::Contract, entry: &str) -> Vec<String> {
+    declared
+        .scopes
+        .iter()
+        .filter(|(_, entries)| entries.iter().any(|listed| listed == entry))
+        .map(|(scope, _)| scope.clone())
+        .collect()
 }
 
 /// The contract of the placement `name` under `profile`.
@@ -97,18 +154,15 @@ pub fn contract(declared: &model::Contract, profile: &str, name: &str) -> Contra
             description: None,
             variable: variable_of(name),
             scopes: Vec::new(),
+            prompt: None,
         };
     };
     Contract {
         required: entry.required,
         description: entry.description.clone(),
         variable: entry.variable.clone(),
-        scopes: declared
-            .scopes
-            .iter()
-            .filter(|(_, entries)| entries.contains(key))
-            .map(|(scope, _)| scope.clone())
-            .collect(),
+        scopes: scopes_of(declared, key),
+        prompt: entry.prompt.is_some().then(|| entry.prompt_kind().as_str()),
     }
 }
 

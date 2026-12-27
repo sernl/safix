@@ -65,6 +65,20 @@
       planFires = private: fires (resolve.generatorPlanOf { users = fleetOf private; });
       placementsOf = private: (resolve.placementsOf { users = fleetOf private; }).alice;
 
+      # alice's entries, with some of them granted to bob.
+      grantedFleet = private: granted: {
+        alice = typed types.profile {
+          inherit private;
+          recipient = fixtureRecipient;
+          sharedWith.bob = lib.genAttrs granted (_: { });
+        };
+        bob = typed types.profile {
+          recipient = "age1fixturebob0000000000000000000000000000000000000000000000000";
+        };
+      };
+      grantedViolations =
+        private: granted: resolve.generatorViolations { users = grantedFleet private granted; };
+
       # A typed generator with nothing but what a fixture states.
       gen = generator: { inherit generator; };
 
@@ -204,6 +218,56 @@
           a-pub = { };
         };
         neitherScriptNorType.a = gen { };
+
+        conversion = {
+          a-store = gen {
+            type = "pkcs12_keystore";
+            options = {
+              key = "tls-key-pkcs8";
+              certificate = "tls-cert";
+              password = "store-password";
+            };
+          };
+          tls-key-pkcs8 = gen {
+            type = "reencoded_private_key";
+            options = {
+              key = "tls-key";
+              format = "pkcs8";
+            };
+          };
+          tls-key = { };
+          tls-cert = { };
+          store-password = gen { type = "password"; };
+        };
+        conversionDependencies = {
+          a = gen {
+            type = "reencoded_private_key";
+            options = {
+              key = "b";
+              format = "pkcs8";
+            };
+            dependencies = [ "b" ];
+          };
+          b = { };
+        };
+        conversionUnheld.a = gen {
+          type = "reencoded_private_key";
+          options = {
+            key = "nowhere";
+            format = "pkcs8";
+          };
+        };
+        conversionNoPassword = {
+          a = gen {
+            type = "pkcs12_keystore";
+            options = {
+              key = "b";
+              certificate = "c";
+            };
+          };
+          b = { };
+          c = { };
+        };
       };
 
       valid = placementsOf fixtures.valid;
@@ -213,14 +277,14 @@
       # its TOML blocks are the `guide-*` fixtures of the declaration-file check,
       # each past the two paragraphs of project and user every fixture opens
       # with, which both resolvers read there.
-      guideSection =
+      sectionOf =
+        heading:
         let
           after = lib.last (
-            lib.splitString "\n## Typed generators\n" (builtins.readFile ../../../docs/guides/generators.md)
+            lib.splitString "\n## ${heading}\n" (builtins.readFile ../../../docs/guides/generators.md)
           );
         in
-        lib.head (lib.splitString "\n## Script generators\n" after);
-      fences = lib.splitString "```" guideSection;
+        lib.head (lib.splitString "\n## " after);
       blockOf =
         part:
         let
@@ -230,9 +294,16 @@
           language = lib.head lines;
           body = lib.concatStringsSep "\n" (lib.tail lines);
         };
-      guideBlocks = lib.filter (block: block.language != "console") (
-        lib.genList (index: blockOf (lib.elemAt fences (2 * index + 1))) ((lib.length fences - 1) / 2)
-      );
+      blocksOf =
+        heading:
+        let
+          fences = lib.splitString "```" (sectionOf heading);
+        in
+        lib.filter (block: block.language != "console") (
+          lib.genList (index: blockOf (lib.elemAt fences (2 * index + 1))) ((lib.length fences - 1) / 2)
+        );
+      guideBlocks = blocksOf "Typed generators";
+      conversionFleet = (import ./typed-generators/guide-conversions.nix).flake.safix.users.alice.private;
       fixtureBlock =
         name:
         lib.concatStringsSep "\n\n" (
@@ -310,6 +381,34 @@
           roleOnScriptFires = planFires fixtures.roleOnScript;
           neitherScriptNorTypeMessages = violationsOf fixtures.neitherScriptNorType;
           neitherScriptNorTypeFires = planFires fixtures.neitherScriptNorType;
+
+          conversionMessages = violationsOf fixtures.conversion;
+          conversionProjection = {
+            inherit ((placementsOf fixtures.conversion).a-store.generator)
+              dependencies
+              options
+              runtimeInputs
+              ;
+          };
+          conversionOrder = (resolve.generatorPlanOf { users = fleetOf fixtures.conversion; }).alice.order;
+          conversionDependenciesMessages = violationsOf fixtures.conversionDependencies;
+          conversionUnheldFires = planFires fixtures.conversionUnheld;
+          conversionNoPasswordMessages = violationsOf fixtures.conversionNoPassword;
+          conversionNoPasswordFires = planFires fixtures.conversionNoPassword;
+          # The keystore alone reaches bob, then the keystore and everything
+          # in it.
+          conversionWidenedMessages = grantedViolations fixtures.conversion [ "a-store" ];
+          conversionGrantedMessages = grantedViolations fixtures.conversion [
+            "a-store"
+            "tls-key"
+            "tls-key-pkcs8"
+            "tls-cert"
+            "store-password"
+          ];
+
+          conversionBlocks = blocksOf "Keystores and key formats";
+          conversionGuideMessages = violationsOf conversionFleet;
+          conversionGuidePlans = !(planFires conversionFleet);
 
           inherit guideBlocks;
           guideMessages = violationsOf guideFleet;
@@ -437,6 +536,60 @@
               "${at} declares neither a script nor a type, so it would mint nothing"
             ];
             neitherScriptNorTypeFires = true;
+
+            conversionMessages = [ ];
+            conversionProjection = {
+              dependencies = [
+                "tls-key-pkcs8"
+                "tls-cert"
+                "store-password"
+              ];
+              options = {
+                key = "tls-key-pkcs8";
+                certificate = "tls-cert";
+                password = "store-password";
+                empty_password = false;
+              };
+              runtimeInputs = [ "coreutils" ];
+            };
+            conversionOrder = [
+              "store-password"
+              "tls-key-pkcs8"
+              "a-store"
+            ];
+            conversionDependenciesMessages = [
+              "${at} is a typed reencoded_private_key generator and takes no dependencies; the entries it reads are the ones its options name"
+            ];
+            conversionUnheldFires = true;
+            conversionNoPasswordMessages = [
+              "${at}: pkcs12_keystore requires password, or empty_password = true for a keystore anyone who reads it can open"
+            ];
+            conversionNoPasswordFires = true;
+            conversionWidenedMessages =
+              map
+                (
+                  source:
+                  "flake.safix.users.alice's generator on 'a-store' derives its value from '${source}' and is read by bob, who cannot read '${source}'; a derived value reaches nobody its sources do not reach"
+                )
+                [
+                  "tls-key-pkcs8"
+                  "tls-cert"
+                  "store-password"
+                ];
+            conversionGrantedMessages = [ ];
+
+            conversionBlocks = [
+              {
+                language = "toml";
+                body = fixtureBlock "guide-conversions";
+              }
+              {
+                language = "nix";
+                body = builtins.readFile ./typed-generators/guide-conversions.nix;
+              }
+            ];
+            conversionGuideMessages = [ ];
+            conversionGuidePlans = true;
 
             guideBlocks = [
               {

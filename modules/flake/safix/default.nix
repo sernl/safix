@@ -113,9 +113,20 @@ let
     # being read anywhere else.
     inherit (cfg) rotation;
 
+    # The entries declared `stored = false`, for the rules that would otherwise
+    # say only that nobody holds one.
+    unstored =
+      if declared then
+        declarationFileLib.unstoredOf declarationFile.contract
+      else
+        declarationFileLib.unstoredOfDelivery cfg.delivery;
+
     # The declared age plugins, threaded the same way: the recipient rules
     # read them, and nothing else does.
     inherit (cfg) agePlugins;
+
+    # The declared recovery keys: what an entry's `recoverableBy` names.
+    inherit (cfg) recoveryKeys;
   };
 
   # The registry the policy is rendered from, which also says whether a
@@ -157,6 +168,7 @@ in
         requireReason = lib.mkIf declared declarationFile.requireReason;
         mirrors = lib.mkIf declared (declarationFile.stores.mirrors or { });
         agePlugins = lib.mkIf declared declarationFile.agePlugins;
+        recoveryKeys = lib.mkIf declared declarationFile.recoveryKeys;
       }
       # Every store table a declaration file may name, per option rather than
       # per table: each is an option set, and a condition over a whole set
@@ -411,7 +423,8 @@ in
     recipients =
       lib.mapAttrs (_: resolve.recipientsOf) cfg.users
       // lib.mapAttrs (_: m: lib.optional (m.recipient != null) m.recipient) cfg.machines
-      // lib.mapAttrs (_: resolve.custodyOf) cfg.organizations;
+      // lib.mapAttrs (_: resolve.custodyOf) cfg.organizations
+      // lib.mapAttrs (_: key: [ key.recipient ]) cfg.recoveryKeys;
 
     # What the scaffolding verbs read to know whose act they are performing: the
     # managers each organization declares, the organization each consenting person
@@ -426,10 +439,14 @@ in
     delegation = resolve.delegationOf registry;
 
     # The subject records themselves, as the consumption modules read them: a
-    # machine's tags default a profile that names it, and nothing else here is
-    # read outside this namespace.
+    # machine's tags default a profile that names it, `pending` makes its
+    # installer refuse, and nothing else here is read outside this namespace.
+    # `pending` is present only where it is set, so a fleet declaring none
+    # projects the records it always has.
     subjects = {
-      machines = lib.mapAttrs (_: m: { inherit (m) owner tags; }) cfg.machines;
+      machines = lib.mapAttrs (
+        _: m: { inherit (m) owner tags; } // lib.optionalAttrs m.pending { inherit (m) pending; }
+      ) cfg.machines;
       services = lib.mapAttrs (_: s: {
         inherit (s)
           machines
@@ -551,9 +568,14 @@ in
     # Every store target added since the first four, keyed by its word: its
     # settings and its mappings, hand-written and expanded from a mirror, in
     # the one shape `crates/safix-core/src/target_report.rs` reads.
-    stores = lib.mapAttrs' (
-      key: target: lib.nameValuePair target.word (target.projectionOf cfg.${key} storeMappings.${key})
-    ) storeTargets;
+    stores =
+      lib.mapAttrs'
+        (key: target: lib.nameValuePair target.word (target.projectionOf cfg.${key} storeMappings.${key}))
+        (
+          lib.filterAttrs (
+            key: target: !(target.omittedWhenEmpty && storeMappings.${key} == [ ])
+          ) storeTargets
+        );
 
     # The alphabet a user, anchor or secret name must be drawn from, as the
     # unanchored pattern resolve.nix matches with. `safix adduser` reads it to
@@ -621,6 +643,12 @@ in
         # `secrets/` is.
         publicRoot = if cfg.vault == null then cfg.storage.plaintextOutputs else "public";
         recordsRoot = if cfg.vault == null then cfg.storage.generatorRecords else "state";
+      }
+      # name -> note, for the reports that name each key and what it opens.
+      # Carried here because `safix check` reads this attribute already, and
+      # absent where none is declared.
+      // lib.optionalAttrs (cfg.recoveryKeys != { }) {
+        recoveryKeys = lib.mapAttrs (_: key: key.note) cfg.recoveryKeys;
       };
 
     # The recipient policy these declarations imply, as text and as the
@@ -644,6 +672,24 @@ in
           inherit (cfg) delivery;
           holders = lib.zipAttrsWith (_: sortNames) (
             lib.mapAttrsToList (user: lib.mapAttrs (_: _: user)) config.flake.safix.lib.placements
+          );
+          generated = lib.unique (
+            lib.concatMap (
+              placed:
+              lib.concatLists (
+                lib.mapAttrsToList (
+                  name: p:
+                  lib.optionals (p.generator != null) (
+                    lib.optional (
+                      p.generator.type != null
+                      || p.generator.script != ""
+                      || !(p.generator.prompts.${name}.persist or false)
+                    ) name
+                    ++ builtins.attrNames p.generator.files
+                  )
+                ) placed
+              )
+            ) (builtins.attrValues config.flake.safix.lib.placements)
           );
         };
 

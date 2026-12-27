@@ -1,0 +1,55 @@
+[project]
+name = "fixture"
+revision = "1.0"
+
+[users.alice]
+recipient = "age1fixturedeclaaa0000000000000000000000000000000000000000000000"
+
+[users.bob]
+recipient = "age1fixturedeclbbb0000000000000000000000000000000000000000000000"
+
+[profiles.default]
+deploy-password = { held_by = "alice", description = "Deploy password", prompt = true }
+tls-key = { held_by = "alice", shared_with = ["bob"], description = "TLS key", prompt = { type = "multiline-hidden" } }
+badge = { carried_by = ["alice", "bob"], prompt = {} }
+otp = { stored = false, description = "One-time code", prompt = { type = "line", description = "the six digits" } }
+unlock-key = { stored = false, prompt = true, type = "base64", encoding = "base64", as_path = true, redact = true }
+session = { stored = false, extract = { format = "json", pointer = "/token" }, required = false }
+github-token = { held_by = "alice", required = { exactly_one = "forge" } }
+forge-code = { stored = false, required = { exactly_one = "forge" } }
+login = { composed = "alice:${OTP}" }
+
+[profiles.production]
+deploy-password = { held_by = "bob", prompt = false }
+otp = { description = "Production one-time code" }
+
+[profiles.kept]
+otp = { held_by = "bob", stored = true }
+
+[profiles.loose.defaults]
+inherit = false
+default = "none"
+
+[profiles.loose]
+password = { held_by = "alice", prompt = true }
+code = { stored = false }
+level = { held_by = "alice" }
+
+[profiles.optional.defaults]
+inherit = false
+required = false
+
+[profiles.optional]
+code = { stored = false }
+
+[scopes.deploy]
+secrets = ["otp", "deploy-password"]
+
+[mirrors.team]
+users = ["alice"]
+names = ["*"]
+scopes = ["deploy"]
+
+[mirrors.team.pass]
+mode = "safix-to-pass"
+pass = { path = "{user}/{name}" }

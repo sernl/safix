@@ -66,6 +66,9 @@ pub struct Record {
     /// absent when safix held every one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fallback: Option<BTreeMap<String, String>>,
+    /// The entries `run` asked its operator for and kept nowhere.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asked: Option<Vec<String>>,
     /// The first word of the command `run` started, and nothing after it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command: Option<String>,
@@ -340,6 +343,7 @@ mod tests {
             entry: Some("api-token".to_owned()),
             entries: None,
             fallback: None,
+            asked: None,
             command: None,
             outcome: "allowed".to_owned(),
             code: None,

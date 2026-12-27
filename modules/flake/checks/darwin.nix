@@ -101,6 +101,11 @@
           owner = "alice";
           restartUnits = [ "org.nixos.web" ];
         };
+        safix.convertedSecrets."tls.der" = {
+          from = "token";
+          type = "x509_certificate";
+          format = "der";
+        };
         safix.templates."app.env".content = "TOKEN=<safix:token>\n";
       };
 
@@ -150,7 +155,7 @@
           lib.filter (a: !a.assertion && lib.hasPrefix "safix:" a.message) cfg.assertions
         );
 
-      # One configuration carrying all three refusals, because each fixture is
+      # One configuration carrying every refusal, because each fixture is
       # a whole nix-darwin evaluation. The early entry is root-owned and no
       # template references it, so what it draws is the platform's refusal
       # rather than the rules every scope applies to early entries.
@@ -165,6 +170,11 @@
         safix.importedSecrets.boot = {
           sopsFile = document;
           neededFor = "initrd";
+        };
+        safix.importedSecrets.loader = {
+          sopsFile = document;
+          neededFor = "bootloader";
+          acceptUnencryptedBoot = true;
         };
         safix.templates."app.env" = {
           content = lib.mkForce "OTHER=<safix:other>\n";
@@ -287,15 +297,19 @@
               userMode
               ageSshKeyPaths
               ;
-            secrets = map (e: {
-              inherit (e)
-                name
-                owner
-                restartUnits
-                neededFor
-                delivery
-                ;
-            }) manifest.secrets;
+            secrets = map (
+              e:
+              {
+                inherit (e)
+                  name
+                  owner
+                  restartUnits
+                  neededFor
+                  delivery
+                  ;
+              }
+              // lib.optionalAttrs (e ? conversion) { inherit (e) conversion; }
+            ) manifest.secrets;
             templates = map (t: t.name) manifest.templates;
           };
 
@@ -399,6 +413,17 @@
             ageSshKeyPaths = [ "/etc/ssh/ssh_host_ed25519_key" ];
             secrets = [
               {
+                name = "tls.der";
+                owner = null;
+                restartUnits = [ ];
+                neededFor = "services";
+                delivery = "link";
+                conversion = {
+                  type = "x509_certificate";
+                  format = "der";
+                };
+              }
+              {
                 name = "token";
                 owner = "alice";
                 restartUnits = [ "org.nixos.web" ];
@@ -437,6 +462,7 @@
           refusals = [
             "safix: secret 'token' sets neededFor = \"users\", which nix-darwin has no use for: it sets no user password from a file, so nothing reads a secret before user creation. Remove neededFor."
             "safix: secret 'boot' sets neededFor = \"initrd\", which nix-darwin does not have: it has no initrd, and its activation is a fixed sequence of fragments no step can be ordered against. Remove neededFor."
+            "safix: secret 'loader' sets neededFor = \"bootloader\", which nix-darwin does not have: it installs no boot loader. Remove neededFor and acceptUnencryptedBoot."
             "safix: 'token' names reloadUnits, which launchd has no verb for. Name the job's label in restartUnits instead, or deliver the signal the program expects from a script of your own."
             "safix: 'app.env' names reloadUnits, which launchd has no verb for. Name the job's label in restartUnits instead, or deliver the signal the program expects from a script of your own."
           ];

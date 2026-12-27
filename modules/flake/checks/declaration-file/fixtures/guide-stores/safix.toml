@@ -307,3 +307,25 @@ store = "023e105f4ecef8ad9ca31a8372d0c353"
 name = "DATABASE_PASSWORD"
 scopes = ["workers"]
 # --8<-- [end:cloudflare]
+
+# --8<-- [start:cloudflare-worker]
+[cloudflare-worker.mappings.database]
+mode = "backup"
+safix = { user = "alice", name = "db-password" }
+
+[cloudflare-worker.mappings.database.cloudflare-worker]
+account = "985e105f4ecef8ad9ca31a8372d0c353"
+worker = "web-production"
+name = "DATABASE_PASSWORD"
+# --8<-- [end:cloudflare-worker]
+
+# --8<-- [start:vercel]
+[vercel.mappings.database]
+mode = "backup"
+safix = { user = "alice", name = "db-password" }
+
+[vercel.mappings.database.vercel]
+project = "web"
+name = "DATABASE_PASSWORD"
+targets = ["production", "preview"]
+# --8<-- [end:vercel]

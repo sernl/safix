@@ -17,12 +17,20 @@ deploy-key = { carried_by = ["alice", "bob"], shared = true, fallback = ["pass"]
 mail-password = { carried_by = ["alice", "bob"], fallback = ["aws-parameter-store"] }
 db-url = { held_by = "bob", default = "sqlite://", fallback = ["ejson"] }
 plain = { held_by = "bob" }
+# Asked for at a run only once the store holds no such item.
+asked = { held_by = "alice", prompt = true, fallback = ["openbao"] }
 
 [profiles.production]
+asked = { fallback = [] }
 api-token = { fallback = [] }
 db-url = { fallback = ["keepassxc"] }
 deploy-key = { fallback = [] }
 mail-password = { fallback = [] }
+
+[openbao.mappings.asked]
+mode = "openbao-to-safix"
+safix = { user = "alice", name = "asked" }
+openbao = { name = "apps/asked" }
 
 [openbao.mappings.token]
 mode = "openbao-to-safix"

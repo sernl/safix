@@ -9,7 +9,7 @@ use safix_core::model::Placement;
 use safix_core::stamps::{Deadline, Stamps};
 
 use super::Envelope;
-use super::context::{Contract, Declaration};
+use super::context::{Asked, Contract, Declaration};
 
 /// The schema a `list` document names.
 pub const SCHEMA: &str = "list/1";
@@ -54,6 +54,9 @@ pub struct Entry {
     pub updated: Option<u64>,
     /// Its rotation deadline.
     pub rotation: Rotation,
+    /// The recovery keys that open it besides those who hold it.
+    #[serde(rename = "recoverableBy", skip_serializing_if = "Vec::is_empty")]
+    pub recoverable_by: Vec<String>,
     /// What the selected profile's contract declares for it.
     #[serde(flatten)]
     pub contract: Contract,
@@ -73,6 +76,9 @@ pub struct Document {
     pub profile: String,
     /// Every name they hold, in name order.
     pub entries: Vec<Entry>,
+    /// The entries a run asks for each time, which nobody holds.
+    #[serde(rename = "askedEachRun", skip_serializing_if = "Vec::is_empty")]
+    pub asked: Vec<Asked>,
 }
 
 impl Document {
@@ -104,6 +110,7 @@ impl Document {
                     created: recorded.map(|stamps| stamps.created),
                     updated: recorded.map(|stamps| stamps.updated),
                     rotation: rotation(placement, recorded, now),
+                    recoverable_by: placement.recoverable_by.clone(),
                     contract: contract(name),
                 }
             })
@@ -114,7 +121,15 @@ impl Document {
             declaration,
             profile,
             entries,
+            asked: Vec::new(),
         }
+    }
+
+    /// The listing with the entries a run asks for each time.
+    #[must_use]
+    pub fn asking(mut self, asked: Vec<Asked>) -> Self {
+        self.asked = asked;
+        self
     }
 }
 

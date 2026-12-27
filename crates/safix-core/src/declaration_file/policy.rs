@@ -45,6 +45,21 @@ const EXTENDED_VARIANT: [(&str, &str); 3] = [
     ),
 ];
 
+/// The passages that name recovery keys, written only where a rule holds one.
+///
+/// Identical to the declaration-file rows of `recoveryFrom` and `recoveryTo` in
+/// `policy.nix`, and applied after [`DECLARATION_FILE_VARIANT`].
+const RECOVERY_VARIANT: [(&str, &str); 2] = [
+    (
+        "(`held_by`, `shared_with`, `carried_by`) — together with any flake.safix\ndeclarations a flake sets beside it.",
+        "(`held_by`, `shared_with`, `carried_by`, `recoverable_by`) and the keys\nunder [recovery_keys] — together with any flake.safix declarations a flake\nsets beside it.",
+    ),
+    (
+        "machines, a group, or an organization holding recovery custody. A group\nappears as",
+        "machines, a group, an organization holding recovery custody, or a recovery\nkey, which opens only the files whose entries name it. A group\nappears as",
+    ),
+];
+
 struct Anchor {
     name: String,
     key: String,
@@ -56,6 +71,8 @@ struct Rule {
     format: String,
     path_regex: String,
     audience: Vec<String>,
+    /// The recovery keys among the audience.
+    recovery_keys: Vec<String>,
     anchors: Vec<String>,
 }
 
@@ -139,7 +156,21 @@ fn audience_note(audience: &[String]) -> String {
     }
 }
 
-/// `anchorsOf`, for people alone.
+/// `recoveryNote`.
+fn recovery_note(names: &[String]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => {
+            format!("\n{one} is a recovery key, which opens only the files whose entries name it.")
+        }
+        _ => format!(
+            "\n{} are recovery keys, each of which opens only the files whose\nentries name it.",
+            names.join(", ")
+        ),
+    }
+}
+
+/// `anchorsOf`, for people and recovery keys.
 fn anchors(resolved: &Resolved<'_>) -> Vec<Anchor> {
     let users = &resolved.registry.users;
     let mut recovery: BTreeMap<&str, Anchor> = BTreeMap::new();
@@ -159,7 +190,22 @@ fn anchors(resolved: &Resolved<'_>) -> Vec<Anchor> {
             note: person.recipient_note.clone(),
         })
     });
-    recovery.into_values().chain(primary).collect()
+    let keys = resolved
+        .registry
+        .recovery_keys
+        .iter()
+        .filter(|(_, key)| {
+            resolved
+                .audiences
+                .values()
+                .any(|row| row.recipients.contains(&key.recipient))
+        })
+        .map(|(name, key)| Anchor {
+            name: super::resolve::recovery_anchor(name),
+            key: key.recipient.clone(),
+            note: Some(key.note.clone()),
+        });
+    recovery.into_values().chain(primary).chain(keys).collect()
 }
 
 /// `plan`.
@@ -192,6 +238,12 @@ fn plan(resolved: &Resolved<'_>, anchors: &[Anchor]) -> Vec<Rule> {
                     format!("^{}$", escape_regex(file))
                 },
                 audience: row.audience.clone(),
+                recovery_keys: row
+                    .audience
+                    .iter()
+                    .filter(|member| resolved.registry.recovery_keys.contains_key(*member))
+                    .cloned()
+                    .collect(),
                 anchors: named,
             }
         })
@@ -252,6 +304,11 @@ fn header(encrypted: &str, anchors: &[Anchor], rules: &[Rule]) -> String {
     for (from, to) in DECLARATION_FILE_VARIANT {
         text = text.replace(from, to);
     }
+    if rules.iter().any(|rule| !rule.recovery_keys.is_empty()) {
+        for (from, to) in RECOVERY_VARIANT {
+            text = text.replace(from, to);
+        }
+    }
     let historical = rules.iter().all(|rule| {
         rule.format == "yaml" && rule.path_regex == directory_wildcard(&dir_of(&rule.file))
     }) && !anchors.iter().any(|anchor| is_pgp(&anchor.key));
@@ -289,7 +346,14 @@ pub(crate) fn render(resolved: &Resolved<'_>) -> String {
         .map(|rule| {
             format!(
                 "{}  - path_regex: {}\n{}",
-                comment_lines("  ", &audience_note(&rule.audience)),
+                comment_lines(
+                    "  ",
+                    &format!(
+                        "{}{}",
+                        audience_note(&rule.audience),
+                        recovery_note(&rule.recovery_keys)
+                    )
+                ),
                 rule.path_regex,
                 render_groups(&anchors, rule)
             )
@@ -330,6 +394,17 @@ mod tests {
         }
     }
 
+    #[test]
+    fn every_recovery_passage_is_present_in_the_declaration_file_header() {
+        let mut header = HEADER.to_owned();
+        for (from, to) in DECLARATION_FILE_VARIANT {
+            header = header.replace(from, to);
+        }
+        for (from, _) in RECOVERY_VARIANT {
+            assert!(header.contains(from), "{from}");
+        }
+    }
+
     /// A rule is held to the wildcard of its own file's directory, as
     /// `headerFor` holds it, and not to any pattern that ends like one.
     #[test]
@@ -339,6 +414,7 @@ mod tests {
             format: "yaml".to_owned(),
             path_regex,
             audience: vec!["alice".to_owned()],
+            recovery_keys: Vec::new(),
             anchors: Vec::new(),
         };
         let own = header("secrets", &[], &[rule(directory_wildcard("secrets/alice"))]);

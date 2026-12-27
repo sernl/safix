@@ -13,11 +13,20 @@
 //! command records the access, so that a record precedes the decryption it
 //! describes.
 //!
-//! An entry may name mapped stores to read when safix holds no value for it.
-//! [`plan`] never asks one. [`prepare`] with fallbacks leaves such an entry
-//! undecided, [`Plan::judge`] refuses what no store could change, and
-//! [`Plan::ask`] settles the rest between the two steps.
+//! A value safix does not hold can come from two more places, and [`prepare`]
+//! says which a verb may use. An entry may name mapped stores, which
+//! [`Plan::ask_stores`] reads: [`Plan::pending`] names the entries they decide,
+//! and an entry a store holds is asked of nobody. A run may also ask its
+//! operator: [`Plan::to_store`] names what is asked for and stored,
+//! [`Plan::asks`] what is asked for and kept nowhere, and [`Plan::answer`] takes
+//! the answers of the second kind. What a store or a person answered is held in
+//! this process's memory, is delivered as a decrypted value is, and goes when
+//! the delivery is dropped.
+//!
+//! [`Plan::judge`] is called before the stores are asked, where it refuses what
+//! nothing could supply, and after each source that can change its answer.
 
+mod ask;
 mod child;
 mod compose;
 pub mod credential;
@@ -36,15 +45,19 @@ use crate::ciphertext::Format;
 use crate::declaration_file::composed::{self, Segment};
 use crate::enroll::custody::DatabasePassword;
 use crate::error::{Error, Result};
-use crate::model::{ContractExtract, Fallback, Placement, Presence};
+use crate::key_format;
+use crate::model::{
+    ContractConversion, ContractEntry, ContractExtract, ContractPrompt, Fallback, Generator,
+    Placement, Presence, PromptKind,
+};
 use crate::progress::Progress;
 use crate::secret::Secret;
 use crate::staging::{self, Staging};
 use crate::workspace::Workspace;
 
-pub use fallback::Answer;
-
+pub use ask::Question;
 pub use child::{Child, IDENTITY_VARIABLES, exit_status};
+pub use fallback::Answer;
 pub use variable::{RESERVED_PREFIXES, RESERVED_VARIABLES, refused_variable};
 
 /// Which entries a delivery carries.
@@ -58,30 +71,53 @@ pub enum Selection {
     All,
 }
 
+/// What a run does about a required entry that holds no value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Missing {
+    /// Ask for the ones declared `prompt`, store the answers, and refuse the
+    /// rest.
+    Declared,
+    /// Ask for every one no generator mints, and store the answers.
+    Set,
+    /// Ask for every one no generator mints, and keep the answers nowhere.
+    Ask,
+}
+
 /// What one deliverable entry promises, from the contract or, for a placement
 /// no declaration file reaches, from the defaults.
 #[derive(Debug, Clone)]
 #[expect(
     clippy::struct_excessive_bools,
-    reason = "four independent facts about one entry, each read on its own by a \
+    reason = "independent facts about one entry, each read on its own by a \
               different caller; no one of them is a state of another"
 )]
 pub struct Deliverable {
     /// The variable it is delivered as.
     pub variable: String,
     /// The placement name its value is stored under, or `None` for a derived
-    /// value.
+    /// value and one asked for each run.
     pub placement: Option<String>,
     /// Whether a delivery selecting it is refused when it holds no value.
     pub required: bool,
     /// Whether a generator mints it, rather than a person storing it.
     pub generated: bool,
+    /// Whether it is asked for each run and kept nowhere.
+    pub unstored: bool,
+    /// Whether its declaration has a run ask for it when it holds no value.
+    prompted: bool,
+    /// Whether its generator does nothing but ask for it, and is this person's
+    /// to run.
+    asks_to_mint: bool,
+    /// How it is asked for, and as what.
+    prompt: (PromptKind, Option<String>),
     default: Option<String>,
     as_path: bool,
     redact: Option<bool>,
     composed: Option<String>,
     encoding: Option<String>,
     extract: Option<ContractExtract>,
+    conversion: Option<ContractConversion>,
     presence: Presence,
     /// Whether its placement is an intermediary: readable by a `composed`
     /// value, never selected itself.
@@ -91,6 +127,17 @@ pub struct Deliverable {
 }
 
 impl Deliverable {
+    /// The entry whose value this one is read out of, when `from` names one.
+    fn source(&self) -> Option<&str> {
+        self.extract
+            .as_ref()
+            .and_then(|extract| extract.from.as_deref())
+            .or(self
+                .conversion
+                .as_ref()
+                .map(|conversion| conversion.from.as_str()))
+    }
+
     /// Whether it is an intermediary, which a `composed` value of the same
     /// profile reads and which no selection or provider serves itself.
     #[must_use]
@@ -153,41 +200,22 @@ pub fn deliverable_in(
             if !reaches {
                 continue;
             }
-            let generated = entry.generate.is_some()
-                || entry
-                    .placement
-                    .as_ref()
-                    .and_then(|placement| held_placements.get(placement))
-                    .is_some_and(|placement| placement.generator.is_some());
             let placed = entry
                 .placement
                 .as_ref()
                 .and_then(|placement| held_placements.get(placement));
-            let intermediary = placed.is_some_and(|placement| placement.intermediary);
-            specs.insert(
-                name.clone(),
-                Deliverable {
-                    variable: entry.variable.clone(),
-                    placement: entry.placement.clone(),
-                    required: entry.required,
-                    generated,
-                    default: entry.default.clone(),
-                    as_path: entry.as_path,
-                    redact: entry.redact,
-                    composed: entry.composed.clone(),
-                    encoding: entry.encoding.clone(),
-                    extract: entry.extract.clone(),
-                    presence: entry.presence.clone(),
-                    intermediary,
-                    fallback: placed.map_or_else(Vec::new, |placement| placement.fallback.clone()),
-                },
-            );
+            specs.insert(name.clone(), declared(user, entry, placed));
         }
     }
     for (name, placement) in held_placements {
         if covered.contains(name.as_str()) || specs.contains_key(name) {
             continue;
         }
+        let asked = placement
+            .generator
+            .as_ref()
+            .filter(|_| placement.owner == user)
+            .and_then(|generator| persisted_prompt(generator, name));
         specs.insert(
             name.clone(),
             Deliverable {
@@ -195,12 +223,19 @@ pub fn deliverable_in(
                 placement: Some(name.clone()),
                 required: true,
                 generated: placement.generator.is_some(),
+                unstored: false,
+                prompted: false,
+                asks_to_mint: asked.is_some(),
+                prompt: asked.map_or((PromptKind::Hidden, None), |asked| {
+                    (asked.kind, Some(asked.description.clone()))
+                }),
                 default: None,
                 as_path: matches!(placement.format, Format::Binary | Format::Age),
                 redact: None,
                 composed: None,
                 encoding: None,
                 extract: None,
+                conversion: None,
                 presence: Presence::default(),
                 intermediary: placement.intermediary,
                 fallback: placement.fallback.clone(),
@@ -210,21 +245,86 @@ pub fn deliverable_in(
     Ok(specs)
 }
 
+/// How `user` is delivered an entry the contract declares, `placed` being the
+/// placement they hold of it.
+fn declared(user: &str, entry: &ContractEntry, placed: Option<&Placement>) -> Deliverable {
+    let asked = entry
+        .placement
+        .as_deref()
+        .zip(placed.filter(|placement| placement.owner == user))
+        .and_then(|(name, placement)| persisted_prompt(placement.generator.as_ref()?, name));
+    let prompt = match (&entry.prompt, asked) {
+        (Some(ContractPrompt::Table(table)), _) => (table.kind, table.description.clone()),
+        (_, Some(asked)) => (asked.kind, Some(asked.description.clone())),
+        _ => (PromptKind::Hidden, entry.description.clone()),
+    };
+    Deliverable {
+        variable: entry.variable.clone(),
+        placement: entry.placement.clone(),
+        required: entry.required,
+        generated: entry.generate.is_some()
+            || placed.is_some_and(|placement| placement.generator.is_some()),
+        unstored: !entry.stored,
+        prompted: !matches!(entry.prompt, None | Some(ContractPrompt::Flag(false))),
+        asks_to_mint: asked.is_some(),
+        prompt,
+        default: entry.default.clone(),
+        as_path: entry.as_path,
+        redact: entry.redact,
+        composed: entry.composed.clone(),
+        encoding: entry.encoding.clone(),
+        extract: entry.extract.clone(),
+        conversion: entry.conversion.clone(),
+        presence: entry.presence.clone(),
+        intermediary: placed.is_some_and(|placement| placement.intermediary),
+        fallback: placed.map_or_else(Vec::new, |placement| placement.fallback.clone()),
+    }
+}
+
+/// The prompt whose answer is the whole of what `generator` stores as
+/// `output`, when it runs nothing over it.
+fn persisted_prompt<'g>(
+    generator: &'g Generator,
+    output: &str,
+) -> Option<&'g crate::model::Prompt> {
+    if generator.kind.is_some() || generator.runs_a_fragment() {
+        return None;
+    }
+    generator
+        .prompts
+        .get(output)
+        .filter(|prompt| prompt.persist)
+}
+
 /// A selection resolved against the declarations, before anything is
 /// decrypted.
-#[derive(Debug)]
 pub struct Plan<'w> {
     workspace: &'w Workspace,
     user: String,
     specs: BTreeMap<String, Deliverable>,
     selected: Vec<String>,
+    /// The selected entries in the order they are asked for: a scope's as it
+    /// lists them, `--only`'s as given, and every entry by name.
+    order: Vec<String>,
     held: BTreeSet<String>,
+    /// The entries `--all` leaves out because only `run` can ask for them.
+    passed_over: Vec<String>,
+    /// The entries whose answers are kept nowhere.
+    transient: BTreeSet<String>,
+    /// What a required entry holding no value comes to, or `None` where the
+    /// verb asks nobody.
+    missing: Option<Missing>,
+    /// What the stores of each entry [`Plan::ask_stores`] asked for said.
+    stores: BTreeMap<String, Answer>,
+    /// The answers to those asked so far, `None` for one left empty.
+    answers: BTreeMap<String, Option<Secret>>,
+    /// The entries to ask for and store before this selection can be
+    /// delivered.
+    to_store: Vec<String>,
     /// Whether the selection is a scope declared `redact = true`.
     scope_redacts: bool,
     /// The entries whose values [`Plan::decrypt`] keeps for masking.
     masked: BTreeSet<String>,
-    /// What the stores of each entry [`Plan::ask`] asked for said.
-    answers: BTreeMap<String, Answer>,
 }
 
 /// What the operator asked of masking a run's output.
@@ -310,6 +410,15 @@ impl Files {
     }
 }
 
+/// What one delivery has computed so far.
+#[derive(Default)]
+struct Values {
+    /// Each entry's logical value, or nothing where it holds none.
+    logical: BTreeMap<String, Option<Secret>>,
+    /// Further spellings of the converted values a run masks, by entry.
+    spellings: Vec<(String, Secret)>,
+}
+
 /// One delivered value.
 pub enum Value {
     /// The value itself.
@@ -344,7 +453,8 @@ pub struct Delivery {
     pub components: Vec<Secret>,
     /// The value of every entry [`Plan::mask`] chose, by entry: what a run
     /// masks in its command's output. A file-delivered entry's is the file's
-    /// contents.
+    /// contents, and a converted entry appears once more for each other
+    /// encoding of what it delivers.
     pub masked: Vec<(String, Secret)>,
 }
 
@@ -365,8 +475,8 @@ impl std::fmt::Debug for Delivery {
     }
 }
 
-/// The entries a selection names, in name order, refusing an unknown scope or
-/// an entry the person cannot be delivered.
+/// The entries a selection names, in the order it names them, refusing an
+/// unknown scope or an entry the person cannot be delivered.
 fn resolve(
     workspace: &Workspace,
     user: &str,
@@ -419,7 +529,6 @@ fn resolve(
             chosen.push(name.clone());
         }
     }
-    chosen.sort();
     Ok(chosen)
 }
 
@@ -438,7 +547,9 @@ pub fn selected_variables(
 ) -> Result<Vec<(String, String)>> {
     let specs = deliverable(workspace, user)?;
     let contract = workspace.contract()?;
-    Ok(resolve(workspace, user, selection, &specs, contract)?
+    let mut chosen = resolve(workspace, user, selection, &specs, contract)?;
+    chosen.sort();
+    Ok(chosen
         .into_iter()
         .filter_map(|name| {
             let variable = specs.get(&name)?.variable.clone();
@@ -473,8 +584,7 @@ pub fn holds_value(workspace: &Workspace, placement: &Placement) -> Result<bool>
 }
 
 /// Resolve a selection for `user` under the workspace's profile and judge it,
-/// decrypting nothing and asking no store: an entry safix holds no value for
-/// is missing, whatever stores it names.
+/// decrypting nothing and asking neither a store nor a person.
 ///
 /// # Errors
 ///
@@ -482,25 +592,33 @@ pub fn holds_value(workspace: &Workspace, placement: &Placement) -> Result<bool>
 /// [`Error::VariableRefused`], [`Error::VariableCollision`],
 /// [`Error::ValueMissing`], [`Error::PresenceViolated`], or whatever reading
 /// the declarations or the ciphertext files refuses.
+/// [`Error::EntryNotStored`] when the selection names an entry asked for each
+/// run, or one read from it: `--all` leaves those out, as [`Plan::passed_over`]
+/// says.
 pub fn plan<'w>(workspace: &'w Workspace, user: &str, selection: &Selection) -> Result<Plan<'w>> {
-    let mut plan = prepare(workspace, user, selection, false)?;
+    let mut plan = prepare(workspace, user, selection, None, false)?;
     plan.judge()?;
     Ok(plan)
 }
 
-/// Resolve a selection for `user` under the workspace's profile, judging no
-/// value: [`Plan::judge`] has to accept it before [`Plan::decrypt`].
+/// [`plan`] judging no value yet: [`Plan::judge`] has to accept it before
+/// anything is asked, and again before [`Plan::decrypt`].
 ///
-/// With `fallback`, an entry safix holds no value for and that names stores
-/// is undecided until [`Plan::ask`]; without, those stores are not read.
+/// With `missing`, for a run, which can ask at a terminal: an entry kept
+/// nowhere is one [`Plan::asks`] names, and `missing` says what becomes of a
+/// required one that holds no value. With `fallback`, an entry safix holds no
+/// value for and that names stores is undecided until [`Plan::ask_stores`];
+/// without, those stores are not read.
 ///
 /// # Errors
 ///
-/// As [`plan`], less what judging the values refuses.
+/// As [`plan`], less what judging the values refuses, and less
+/// [`Error::EntryNotStored`] for a run.
 pub fn prepare<'w>(
     workspace: &'w Workspace,
     user: &str,
     selection: &Selection,
+    missing: Option<Missing>,
     fallback: bool,
 ) -> Result<Plan<'w>> {
     let mut specs = deliverable(workspace, user)?;
@@ -510,7 +628,23 @@ pub fn prepare<'w>(
         }
     }
     let contract = workspace.contract()?;
-    let selected = resolve(workspace, user, selection, &specs, contract)?;
+    let mut order = resolve(workspace, user, selection, &specs, contract)?;
+    let mut passed_over = Vec::new();
+    let mut transient = BTreeSet::new();
+    if missing.is_some() {
+        transient.extend(
+            specs
+                .iter()
+                .filter(|(_, spec)| spec.unstored)
+                .map(|(name, _)| name.clone()),
+        );
+    } else if *selection == Selection::All {
+        passed_over = ask::pass_over(&specs, &mut order);
+    } else {
+        ask::refuse_unstored(&specs, &order)?;
+    }
+    let mut selected = order.clone();
+    selected.sort();
 
     variable::check(selected.iter().filter_map(|name| {
         specs
@@ -525,11 +659,76 @@ pub fn prepare<'w>(
         user: user.to_owned(),
         specs,
         selected,
+        order,
         held: BTreeSet::new(),
+        passed_over,
+        transient,
+        missing,
+        stores: BTreeMap::new(),
+        answers: BTreeMap::new(),
+        to_store: Vec::new(),
         scope_redacts,
         masked: BTreeSet::new(),
-        answers: BTreeMap::new(),
     })
+}
+
+/// Whether an entry holds a value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Present {
+    /// It does not.
+    No,
+    /// It will if it, or what it is read from, is answered.
+    Asked,
+    /// It will if one of the stores it names holds one; nobody has asked them.
+    Undecided,
+    /// It does.
+    Yes,
+}
+
+impl Present {
+    fn held(held: bool) -> Self {
+        if held { Self::Yes } else { Self::No }
+    }
+}
+
+/// The entry of `specs` delivered as `variable`.
+fn by_variable<'s>(specs: &'s BTreeMap<String, Deliverable>, variable: &str) -> Option<&'s str> {
+    specs
+        .iter()
+        .find(|(_, spec)| spec.variable == variable)
+        .map(|(name, _)| name.as_str())
+}
+
+/// The entries `spec` is composed or extracted from, in the order its
+/// template names them.
+fn read_by<'s>(specs: &'s BTreeMap<String, Deliverable>, spec: &'s Deliverable) -> Vec<&'s str> {
+    let mut read = Vec::new();
+    if let Some(template) = &spec.composed
+        && let Ok(segments) = composed::parse(template)
+    {
+        read.extend(
+            composed::references(&segments)
+                .into_iter()
+                .filter_map(|reference| by_variable(specs, reference)),
+        );
+    }
+    read.extend(spec.source());
+    read
+}
+
+/// Every entry in `from` and every entry its values are composed, extracted or
+/// converted from, into `into`.
+fn reach(
+    specs: &BTreeMap<String, Deliverable>,
+    mut from: Vec<String>,
+    into: &mut BTreeSet<String>,
+) {
+    while let Some(name) = from.pop() {
+        if let Some(spec) = specs.get(&name).filter(|_| !into.contains(&name)) {
+            from.extend(read_by(specs, spec).into_iter().map(str::to_owned));
+        }
+        into.insert(name);
+    }
 }
 
 impl Plan<'_> {
@@ -598,32 +797,8 @@ impl Plan<'_> {
 
     /// Every entry in `from` and every entry its values are composed or
     /// extracted from, into `into`.
-    fn reach(&self, mut from: Vec<String>, into: &mut BTreeSet<String>) {
-        while let Some(name) = from.pop() {
-            if !into.insert(name.clone()) {
-                continue;
-            }
-            let Some(spec) = self.specs.get(&name) else {
-                continue;
-            };
-            if let Some(template) = &spec.composed
-                && let Ok(segments) = composed::parse(template)
-            {
-                from.extend(
-                    composed::references(&segments)
-                        .into_iter()
-                        .filter_map(|reference| self.by_variable(reference))
-                        .map(str::to_owned),
-                );
-            }
-            if let Some(source) = spec
-                .extract
-                .as_ref()
-                .and_then(|extract| extract.from.clone())
-            {
-                from.push(source);
-            }
-        }
+    fn reach(&self, from: Vec<String>, into: &mut BTreeSet<String>) {
+        reach(&self.specs, from, into);
     }
 
     /// Whether a stored entry holds a value, judged from the ciphertext file's
@@ -637,10 +812,10 @@ impl Plan<'_> {
 
     /// Whether an entry safix holds no value for has stores nobody has asked.
     fn undecided(&self, name: &str, spec: &Deliverable) -> bool {
-        !spec.fallback.is_empty() && !self.answers.contains_key(name)
+        !spec.fallback.is_empty() && !self.stores.contains_key(name)
     }
 
-    /// The entries [`Plan::ask`] would ask a store for, in name order: every
+    /// The entries [`Plan::ask_stores`] would ask a store for, in name order: every
     /// selected one, and every one a selected value is composed or extracted
     /// from, that safix holds no value for and that names stores.
     ///
@@ -674,7 +849,7 @@ impl Plan<'_> {
     /// # Errors
     ///
     /// As [`fallback::ask`].
-    pub fn ask(
+    pub fn ask_stores(
         &mut self,
         progress: &dyn Progress,
         password: &mut dyn DatabasePassword,
@@ -690,7 +865,7 @@ impl Plan<'_> {
             })
             .collect();
         let answers = fallback::ask(self.workspace, progress, password, &wanted)?;
-        self.answers.extend(pending.into_iter().zip(answers));
+        self.stores.extend(pending.into_iter().zip(answers));
         Ok(())
     }
 
@@ -698,7 +873,7 @@ impl Plan<'_> {
     /// entry.
     #[must_use]
     pub fn answered(&self) -> BTreeMap<String, String> {
-        self.answers
+        self.stores
             .iter()
             .filter_map(|(name, answer)| match answer {
                 Answer::Held { store, .. } => Some((name.clone(), store.clone())),
@@ -707,19 +882,39 @@ impl Plan<'_> {
             .collect()
     }
 
+    /// The refusal for `names`, which hold no value: what each takes, and what
+    /// the stores of each, and of what it is read from, were asked.
+    fn value_missing(&self, names: impl IntoIterator<Item = String>) -> Error {
+        let names: BTreeSet<String> = names.into_iter().collect();
+        let mut reached = BTreeSet::new();
+        self.reach(names.iter().cloned().collect(), &mut reached);
+        let asked = reached
+            .iter()
+            .filter_map(|name| match self.stores.get(name) {
+                Some(Answer::Absent(stores)) => Some(format!("{name}: {}", stores.join(", "))),
+                _ => None,
+            })
+            .collect();
+        let (to_generate, to_set) = names
+            .into_iter()
+            .partition(|name| self.specs.get(name).is_some_and(|spec| spec.generated));
+        Error::ValueMissing {
+            to_set,
+            to_generate,
+            asked,
+        }
+    }
+
     /// The entry whose variable is `variable`, among the deliverable ones.
     fn by_variable(&self, variable: &str) -> Option<&str> {
-        self.specs
-            .iter()
-            .find(|(_, spec)| spec.variable == variable)
-            .map(|(name, _)| name.as_str())
+        by_variable(&self.specs, variable)
     }
 
     /// Whether an entry will hold a value once decrypted, and every entry the
     /// answer depends on.
-    fn present(&self, name: &str, visiting: &mut Vec<String>) -> Result<bool> {
+    fn present(&self, name: &str, visiting: &mut Vec<String>) -> Result<Present> {
         let Some(spec) = self.specs.get(name) else {
-            return Ok(false);
+            return Ok(Present::No);
         };
         if visiting.iter().any(|seen| seen == name) {
             return Err(Error::CompositionUnresolved {
@@ -734,7 +929,7 @@ impl Plan<'_> {
                     entry: name.to_owned(),
                     problem: format!("its template does not parse: {malformed}"),
                 })?;
-            let mut all = true;
+            let mut all = Present::Yes;
             for reference in composed::references(&segments) {
                 let Some(input) = self.by_variable(reference) else {
                     return Err(Error::CompositionUnresolved {
@@ -744,118 +939,31 @@ impl Plan<'_> {
                         ),
                     });
                 };
-                all &= self.present(input, visiting)?;
+                all = all.min(self.present(input, visiting)?);
             }
             all
-        } else if let Some(from) = spec
-            .extract
-            .as_ref()
-            .and_then(|extract| extract.from.clone())
-        {
-            self.present(&from, visiting)?
+        } else if let Some(from) = spec.source() {
+            self.present(from, visiting)?
         } else {
-            match &spec.placement {
-                Some(placement) => {
-                    self.stored(placement)?
-                        || self.undecided(name, spec)
-                        || matches!(self.answers.get(name), Some(Answer::Held { .. }))
-                        || spec.default.is_some()
+            match self.answers.get(name) {
+                Some(answer) => Present::held(answer.is_some()),
+                None if self.transient.contains(name) => Present::Asked,
+                None if matches!(self.stores.get(name), Some(Answer::Held { .. })) => Present::Yes,
+                None => {
+                    let stored = match &spec.placement {
+                        Some(placement) => self.stored(placement)?,
+                        None => false,
+                    };
+                    if !stored && self.undecided(name, spec) {
+                        Present::Undecided
+                    } else {
+                        Present::held(stored || spec.default.is_some())
+                    }
                 }
-                None => spec.default.is_some(),
             }
         };
         visiting.pop();
         Ok(answer)
-    }
-
-    /// What the stores of every entry in `missing`, and of every entry those
-    /// are composed or extracted from, were asked.
-    fn asked(&self, missing: Vec<String>) -> Vec<String> {
-        let mut reached = BTreeSet::new();
-        self.reach(missing, &mut reached);
-        reached
-            .iter()
-            .filter_map(|name| match self.answers.get(name) {
-                Some(Answer::Absent(stores)) => Some(format!("{name}: {}", stores.join(", "))),
-                _ => None,
-            })
-            .collect()
-    }
-
-    /// Refuse missing required values and unsatisfied presence groups, from
-    /// structure and from what the stores answered.
-    ///
-    /// An entry whose stores nobody has asked counts as holding a value, and
-    /// no presence group is judged while one is left: a store could still
-    /// change either answer.
-    ///
-    /// # Errors
-    ///
-    /// [`Error::ValueMissing`], [`Error::PresenceViolated`], or whatever
-    /// reading the ciphertext files refuses.
-    pub fn judge(&mut self) -> Result<()> {
-        let mut to_set: Vec<String> = Vec::new();
-        let mut to_generate: Vec<String> = Vec::new();
-        let mut held = BTreeSet::new();
-        for name in &self.selected {
-            if self.present(name, &mut Vec::new())? {
-                held.insert(name.clone());
-                continue;
-            }
-            let Some(spec) = self.specs.get(name) else {
-                continue;
-            };
-            if spec.required {
-                if spec.generated {
-                    to_generate.push(name.clone());
-                } else {
-                    to_set.push(name.clone());
-                }
-            }
-        }
-        if !to_set.is_empty() || !to_generate.is_empty() {
-            let asked = self.asked(to_set.iter().chain(&to_generate).cloned().collect());
-            return Err(Error::ValueMissing {
-                to_set,
-                to_generate,
-                asked,
-            });
-        }
-        if !self.pending()?.is_empty() {
-            return Ok(());
-        }
-
-        let mut groups: BTreeMap<(&'static str, &str), Vec<&str>> = BTreeMap::new();
-        for name in &self.selected {
-            let Some(spec) = self.specs.get(name) else {
-                continue;
-            };
-            for group in &spec.presence.at_least_one {
-                groups
-                    .entry(("at least one", group))
-                    .or_default()
-                    .push(name);
-            }
-            for group in &spec.presence.exactly_one {
-                groups.entry(("exactly one", group)).or_default().push(name);
-            }
-        }
-        for ((rule, _), members) in groups {
-            let count = members.iter().filter(|name| held.contains(**name)).count();
-            let satisfied = if rule == "exactly one" {
-                count == 1
-            } else {
-                count >= 1
-            };
-            if !satisfied {
-                return Err(Error::PresenceViolated {
-                    rule,
-                    entries: members.into_iter().map(str::to_owned).collect(),
-                });
-            }
-        }
-        self.held = held;
-        Ok(())
     }
 
     /// Decrypt every selected value and every input one needs, and place
@@ -867,8 +975,12 @@ impl Plan<'_> {
     /// entry, [`Error::ValueNotEnvironmentSafe`] for a NUL bound for the
     /// environment, and [`Error::PathNotDeliverable`] or a staging refusal for
     /// a file-shaped value.
+    ///
+    /// [`Error::PromptNeedsTerminal`] when an entry is still to be asked for,
+    /// and [`Error::ValueMissing`] when the stores of one were never asked.
     pub fn decrypt(self, mut files: Files) -> Result<Delivery> {
-        let mut values: BTreeMap<String, Option<Secret>> = BTreeMap::new();
+        self.refuse_unanswered()?;
+        let mut values = Values::default();
         let mut delivered = Vec::new();
         let mut withheld: Vec<String> = Vec::new();
         for name in &self.selected {
@@ -907,15 +1019,17 @@ impl Plan<'_> {
         withheld.retain(|variable| !delivered.iter().any(|one| one.variable == *variable));
         withheld.sort();
         withheld.dedup();
-        let masked = self
+        let mut masked: Vec<(String, Secret)> = self
             .masked
             .iter()
-            .filter_map(|name| match values.get(name) {
+            .filter_map(|name| match values.logical.get(name) {
                 Some(Some(value)) => Some((name.clone(), value.duplicate())),
                 _ => None,
             })
             .collect();
+        masked.append(&mut values.spellings);
         let components = values
+            .logical
             .into_iter()
             .filter(|(name, _)| !delivered.iter().any(|one| one.entry == *name))
             .filter_map(|(_, value)| value)
@@ -933,11 +1047,11 @@ impl Plan<'_> {
     fn value(
         &self,
         name: &str,
-        memo: &mut BTreeMap<String, Option<Secret>>,
+        memo: &mut Values,
         files: &mut Files,
         visiting: &mut Vec<String>,
     ) -> Result<Option<Secret>> {
-        if let Some(known) = memo.get(name) {
+        if let Some(known) = memo.logical.get(name) {
             return Ok(known.as_ref().map(Secret::duplicate));
         }
         let Some(spec) = self.specs.get(name) else {
@@ -952,6 +1066,23 @@ impl Plan<'_> {
         visiting.push(name.to_owned());
         let computed = if let Some(template) = &spec.composed {
             self.compose(name, template, memo, files, visiting)?
+        } else if let Some(conversion) = &spec.conversion {
+            match self.value(&conversion.from, memo, files, visiting)? {
+                Some(source) => {
+                    let converted =
+                        key_format::convert(name, conversion.kind, conversion.format, &source)?;
+                    if self.masked.contains(name) {
+                        memo.spellings.extend(
+                            converted
+                                .spellings()?
+                                .into_iter()
+                                .map(|spelling| (name.to_owned(), spelling)),
+                        );
+                    }
+                    Some(converted.value()?)
+                }
+                None => None,
+            }
         } else if let Some(extract) = &spec.extract
             && let Some(from) = &extract.from
         {
@@ -965,7 +1096,12 @@ impl Plan<'_> {
                 None => None,
             }
         } else {
-            match self.stored_value(name, spec)? {
+            let held = match (self.answers.get(name), self.stores.get(name)) {
+                (Some(answer), _) => answer.as_ref().map(Secret::duplicate),
+                (None, Some(Answer::Held { value, .. })) => Some(value.duplicate()),
+                (None, _) => self.stored_value(name, spec)?,
+            };
+            match held {
                 Some(stored) => {
                     let decoded = match &spec.encoding {
                         Some(encoding) => encoding::decode(name, encoding, &stored)?,
@@ -986,7 +1122,7 @@ impl Plan<'_> {
         };
         visiting.pop();
         let returned = computed.as_ref().map(Secret::duplicate);
-        memo.insert(name.to_owned(), computed);
+        memo.logical.insert(name.to_owned(), computed);
         Ok(returned)
     }
 
@@ -996,7 +1132,7 @@ impl Plan<'_> {
         &self,
         name: &str,
         template: &str,
-        memo: &mut BTreeMap<String, Option<Secret>>,
+        memo: &mut Values,
         files: &mut Files,
         visiting: &mut Vec<String>,
     ) -> Result<Option<Secret>> {
@@ -1044,17 +1180,7 @@ impl Plan<'_> {
             return Ok(None);
         };
         if !self.stored(placement_name)? {
-            return match self.answers.get(name) {
-                Some(Answer::Held { value, .. }) => Ok(Some(value.duplicate())),
-                Some(Answer::Absent(_)) => Ok(None),
-                None if spec.fallback.is_empty() => Ok(None),
-                // Never the default, nor nothing: no store was asked.
-                None => Err(Error::ValueMissing {
-                    to_set: vec![name.to_owned()],
-                    to_generate: Vec::new(),
-                    asked: Vec::new(),
-                }),
-            };
+            return Ok(None);
         }
         let placement = self.workspace.resolve(&self.user, placement_name)?;
         if let Some(public) = &placement.public {

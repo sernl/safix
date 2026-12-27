@@ -102,6 +102,7 @@
 { lib }:
 let
   typed = import ./typed.nix { inherit lib; };
+  unstoredLib = import ./unstored.nix { };
 
   mergeSets = lib.foldl' (a: b: a // b) { };
 
@@ -139,6 +140,12 @@ let
       # The declared age plugins, defaulted the same way: a registry that
       # declares none may name the card plugin's recipients and no other's.
       agePlugins ? { },
+      # The declared recovery keys, defaulted the same way: a registry that
+      # declares none has no entry one can open.
+      recoveryKeys ? { },
+      # The entries declared `stored = false`, which only the wording of a
+      # refusal reads.
+      unstored ? [ ],
     }:
     {
       inherit
@@ -153,6 +160,8 @@ let
         storage
         rotation
         agePlugins
+        recoveryKeys
+        unstored
         ;
     };
 
@@ -191,6 +200,19 @@ let
   # agrees with this one by inspection.
   nameRegex = "[a-z0-9][a-z0-9_-]*";
   wellFormedName = n: builtins.match nameRegex n != null;
+
+  # A recipient as the key it names: an SSH public key's trailing comment names
+  # nobody, so two spellings of one key compare equal without it.
+  recipientIdentity =
+    key:
+    if lib.hasPrefix "ssh-" key then
+      lib.concatStringsSep " " (lib.take 2 (lib.filter (part: part != "") (lib.splitString " " key)))
+    else
+      key;
+
+  # The policy anchor one recovery key renders under, shaped like a person's
+  # `<user>-safix` so that a reader tells the two apart by suffix.
+  recoveryAnchorOf = name: "${name}-recovery";
 
   # The vault's naming key must be at least 64 lowercase hexadecimal
   # characters — 32 bytes of entropy, hex-encoded — because it is the only
@@ -372,12 +394,14 @@ let
   # declarations was written.
   isPerson = r: name: r.users ? ${name};
   isMachine = r: name: r.machines ? ${name};
+  isPending = r: name: isMachine r name && r.machines.${name}.pending or false;
   isService = r: name: r.services ? ${name};
   isGroup = r: name: r.groups ? ${name};
   isOrganization = r: name: r.organizations ? ${name};
   isSubject =
     r: name:
     isPerson r name || isMachine r name || isService r name || isGroup r name || isOrganization r name;
+  isRecoveryKey = r: name: r.recoveryKeys ? ${name};
 
   # The subject kinds, as the record each is declared in paired with the option
   # path a refusal about one names. Named once so that a kind added to the model
@@ -390,6 +414,12 @@ let
     "groups"
     "organizations"
   ];
+
+  # The records whose names share the one name space. A recovery key is named by
+  # entries and by nothing else, so it is no subject a grant, a group or an owner
+  # may name, and is kept out of `subjectKinds` for that; its name still becomes
+  # an audience element beside theirs, so it is held apart from them here.
+  namedKinds = subjectKinds ++ [ "recoveryKeys" ];
 
   # "flake.safix.users, flake.safix.machines, flake.safix.services,
   # flake.safix.groups or flake.safix.organizations", as every refusal about an
@@ -543,10 +573,13 @@ let
         else
           [ ref ];
       expanded = expandGroups r seed;
-      direct = map (leaf: {
-        inherit leaf;
-        service = null;
-      }) (lib.filter (n: isPerson r n || isMachine r n || isOrganization r n) expanded);
+      direct =
+        map
+          (leaf: {
+            inherit leaf;
+            service = null;
+          })
+          (lib.filter (n: isPerson r n || isMachine r n || isOrganization r n || isRecoveryKey r n) expanded);
       viaService = lib.concatMap (
         service:
         map (leaf: { inherit leaf service; }) (lib.filter (isMachine r) r.services.${service}.machines)
@@ -575,6 +608,8 @@ let
       recipientsOf r.users.${name}
     else if isOrganization r name then
       custodyOf r.organizations.${name}
+    else if isRecoveryKey r name then
+      [ r.recoveryKeys.${name}.recipient ]
     else
       [ ];
 
@@ -637,17 +672,46 @@ let
       builtins.attrNames r.users.${owner}.sharedWith
     );
 
+  # The recovery keys one entry names, off its base record: no override carries
+  # the field, because one file serves every carrier and every host. A name the
+  # catalogue does not have is refused where it is looked up.
+  recoverableByOf =
+    r: owner: name:
+    let
+      entry = r.users.${owner}.private.${name} or r.catalogue.${name} or { };
+    in
+    entry.recoverableBy or [ ];
+
+  # The machines an audience names whose recipient has yet to be declared: who
+  # the file is for and is not encrypted to.
+  pendingIn =
+    r: audience:
+    sortNames (
+      lib.unique (
+        lib.concatMap (element: lib.filter (isPending r) (leavesOf r (refOfElement element))) audience
+      )
+    );
+
   # A shared entry has one audience for every carrier, so `owner` does not enter
   # it — which is the point: a catalogue entry has no owner, and deriving the
   # audience from the selection is the only statement of custody available to
   # one. An unshared name is its owner plus the elements every reference their
-  # `sharedWith` names renders as.
+  # `sharedWith` names renders as. Either way the recovery keys the entry names
+  # join as elements of their own, unmarked for the reason a machine is: each is
+  # one declared recipient, and the path states it in full.
   audienceOf =
     r: owner: name:
-    if isShared r owner name then
-      carriersOf r name
-    else
-      sortNames (lib.unique ([ owner ] ++ map (elementOf r) (grantRefsOf r owner name)));
+    sortNames (
+      lib.unique (
+        (
+          if isShared r owner name then
+            carriersOf r name
+          else
+            [ owner ] ++ map (elementOf r) (grantRefsOf r owner name)
+        )
+        ++ recoverableByOf r owner name
+      )
+    );
 
   # The keyed YAML document per audience. Other documents share its directory.
   # A lone unmarked element keeps that subject's
@@ -780,6 +844,7 @@ let
           audience = audienceOf r owner name;
           format = entry.format or "yaml";
           file = entryFile r.storage audience name entry;
+          pending = pendingIn r audience;
         in
         {
           inherit file audience format;
@@ -787,6 +852,7 @@ let
           legacy = format == "yaml" && entryKey entry name != "";
           recipients = audienceRecipients r audience;
         }
+        // lib.optionalAttrs (pending != [ ]) { inherit pending; }
       ) (ownedNames r.users.${owner})
     ) (builtins.attrNames r.users);
 
@@ -1087,6 +1153,12 @@ let
               // lib.optionalAttrs (entry.generator.type != null) {
                 options = (typed.effective entry.generator.type entry.generator.options).options;
               }
+              # A type that derives its value reads the entries its options
+              # name, and they are its dependencies in every sense: they order
+              # the plan, carry a rotation, and date the staleness check.
+              // lib.optionalAttrs (typed.sources ? ${toString entry.generator.type}) {
+                dependencies = typed.dependenciesOf entry.generator.type entry.generator.options;
+              }
               # The x509 fragment is the runtime's, and so are the tools it
               # needs from nixpkgs.
               // lib.optionalAttrs (entry.generator.type == "x509_identity") {
@@ -1098,6 +1170,12 @@ let
           # mapping it reads through, which no function here can see.
           inherit (entry) fallback;
         }
+        # Present only where an entry names one, so a tree that names none
+        # projects the placements it always did.
+        // lib.optionalAttrs (recoverableByOf r src.owner src.name != [ ]) {
+          recoverableBy = sortNames (recoverableByOf r src.owner src.name);
+        }
+        // lib.optionalAttrs (entry.acceptUnencryptedBoot or false) { acceptUnencryptedBoot = true; }
       ) sources
     ) r.users;
 
@@ -1374,7 +1452,12 @@ let
                 takes "prompts; a declaration that needs prompts is a script generator"
               )
               ++ lib.optional (g.dependencies != [ ]) (
-                takes "dependencies; a declaration that reads another value is a script generator"
+                takes (
+                  if typed.sources ? ${t} then
+                    "dependencies; the entries it reads are the ones its options name"
+                  else
+                    "dependencies; a declaration that reads another value is a script generator"
+                )
               )
               ++ lib.optional (!command && g.network) (
                 takes "network grant; only command runs a fragment of its own"
@@ -1472,6 +1555,25 @@ let
                 ) (ownersOf d)
               ) (lib.filter (d: !(lib.hasInfix "/" d) && !(p ? ${d})) (deps n))
             ) gens;
+
+            # A type that derives its value writes the content of its sources
+            # into it, so whoever reads the one reads the others. A script
+            # computes what it likes from a dependency and is not judged here.
+            widenedAudience = lib.concatMap (
+              n:
+              lib.concatMap (
+                d:
+                let
+                  recipientsOfAudience = audienceRecipients r;
+                  readers = recipientsOfAudience (audienceOf r p.${d}.owner d);
+                  beyond = lib.filter (e: lib.subtractLists readers (recipientsOfAudience [ e ]) != [ ]) (
+                    audienceOf r p.${n}.owner n
+                  );
+                in
+                lib.optional (beyond != [ ])
+                  "${at n} derives its value from '${d}' and is read by ${lib.concatStringsSep ", " beyond}, who cannot read '${d}'; a derived value reaches nobody its sources do not reach"
+              ) (lib.filter (d: p ? ${d} && p.${d}.public == null) (deps n))
+            ) (lib.filter (n: typed.sources ? ${typeOf n}) typedGens);
 
             unsafeTag = lib.concatMap (
               n:
@@ -1644,6 +1746,20 @@ let
               ) (persisted n)
             ) scriptGens;
 
+            # A public output is stored in the clear, so there is no file for a
+            # recovery key to open. Judged once, by the entry's owner.
+            recoverablePublic =
+              map
+                (
+                  n:
+                  "flake.safix.users.${user}'s '${n}' names recovery keys in recoverableBy, but it is a public output of a generator, stored in the clear, so there is no encrypted file for them to open; drop recoverableBy"
+                )
+                (
+                  lib.filter (n: p.${n}.public != null && p.${n}.origin != "shared" && p.${n} ? recoverableBy) (
+                    builtins.attrNames p
+                  )
+                );
+
             unsafePromptName = lib.concatMap (
               n:
               map (
@@ -1675,7 +1791,9 @@ let
               ++ unsafePromptName
               ++ scriptShape
               ++ persistShape
-              ++ typedShape;
+              ++ recoverablePublic
+              ++ typedShape
+              ++ widenedAudience;
 
             cyclic =
               let
@@ -2012,6 +2130,7 @@ let
             "users"
             "machines"
             "organizations"
+            "recoveryKeys"
           ];
       # recipientKindErrors: a plugin recipient whose plugin is not declared,
       # and a recipient that needs a person present as a person's or a
@@ -2056,7 +2175,10 @@ let
           lib.concatMap (judged "flake.safix.organizations.${organization}" false) (
             custodyOf r.organizations.${organization}
           )
-        ) (builtins.attrNames r.organizations);
+        ) (builtins.attrNames r.organizations)
+        ++ lib.concatMap (
+          key: judged "flake.safix.recoveryKeys.${key}" false r.recoveryKeys.${key}.recipient
+        ) (builtins.attrNames r.recoveryKeys);
       # agePluginNameErrors: `recipient::undeclarable_plugin` is the Rust half.
       agePluginNameErrors = lib.concatMap (
         name:
@@ -2154,7 +2276,7 @@ let
           name:
           "flake.safix.${field} names '${name}', which is not [a-z0-9][a-z0-9_-]* and so cannot be interpolated into a secrets path or a recipient rule's path_regex"
         ) (lib.filter (n: !(wellFormedName n)) (builtins.attrNames r.${field}))
-      ) (lib.filter (field: field != "users") subjectKinds);
+      ) (lib.filter (field: field != "users") namedKinds);
 
       unsafeAnchorName = lib.concatMap (
         user:
@@ -2183,7 +2305,7 @@ let
       # of the two declarations was written.
       subjectDeclarations = lib.concatMap (
         field: map (name: { inherit name field; }) (builtins.attrNames r.${field})
-      ) subjectKinds;
+      ) namedKinds;
 
       subjectNameCollision = lib.concatLists (
         lib.mapAttrsToList (
@@ -2191,7 +2313,12 @@ let
           lib.optional (builtins.length declared > 1) (
             "'${name}' is declared as more than one kind of subject, by "
             + lib.concatMapStringsSep " and " (d: "flake.safix.${d.field}") declared
-            + "; people, machines, services, groups and organizations share one name space"
+            + (
+              if lib.any (d: d.field == "recoveryKeys") declared then
+                "; people, machines, services, groups, organizations and recovery keys share one name space"
+              else
+                "; people, machines, services, groups and organizations share one name space"
+            )
           )
         ) (lib.groupBy (d: d.name) subjectDeclarations)
       );
@@ -2264,7 +2391,12 @@ let
             inherit (escrow) key;
             where = "flake.safix.organizations.${organization}";
           }) r.organizations.${organization}.custody
-        ) (builtins.attrNames r.organizations);
+        ) (builtins.attrNames r.organizations)
+        ++ lib.mapAttrsToList (name: declared: {
+          anchor = recoveryAnchorOf name;
+          key = declared.recipient;
+          where = "flake.safix.recoveryKeys.${name}";
+        }) r.recoveryKeys;
 
       anchorConflict = lib.concatLists (
         lib.mapAttrsToList (
@@ -2289,9 +2421,16 @@ let
         map
           (
             name:
-            "flake.safix.users.${user} declares '${name}', but flake.safix.users.${user}.recipient is null, so ${
-              audienceFileOf r.storage (audienceOf r user name)
-            } has no recipient to encrypt it to"
+            let
+              audience = audienceOf r user name;
+              pending = pendingIn r audience;
+            in
+            "flake.safix.users.${user} declares '${name}', but flake.safix.users.${user}.recipient is null, so ${audienceFileOf r.storage audience} has no recipient to encrypt it to"
+            + lib.optionalString (pending != [ ]) (
+              "; ${
+                lib.concatMapStringsSep " and " (m: "flake.safix.machines.${m}") pending
+              }, which it is granted to, is pending and cannot read it either, so declare flake.safix.users.${user}.recipient before setting a value"
+            )
           )
           (
             lib.optionals (r.users.${user}.recipient == null) (
@@ -2357,7 +2496,9 @@ let
           at = "flake.safix.users.${ref.owner}.sharedWith";
         in
         lib.optional (!(referenceResolves r ref.reference)) (
-          if !(isOwnerRef ref.reference) then
+          if isRecoveryKey r ref.reference then
+            "${at} names flake.safix.recoveryKeys.${ref.reference}, which holds nothing and cannot be granted to; name it in the entry's recoverableBy"
+          else if !(isOwnerRef ref.reference) then
             "${at} names '${ref.reference}', which is not a declared subject of ${declaredSubjectPaths}"
           else if !(r.machines ? ${machine}) then
             "${at} names the owner of '${machine}', which is not a declared machine of flake.safix.machines"
@@ -2472,7 +2613,10 @@ let
         group:
         map (
           member:
-          "flake.safix.groups.${group}.members names '${member}', which is not a declared subject of ${declaredSubjectPaths}"
+          if isRecoveryKey r member then
+            "flake.safix.groups.${group}.members names flake.safix.recoveryKeys.${member}, which is a key rather than a member; an entry it is to open names it in recoverableBy"
+          else
+            "flake.safix.groups.${group}.members names '${member}', which is not a declared subject of ${declaredSubjectPaths}"
         ) (lib.filter (member: !(isSubject r member)) r.groups.${group}.members)
       ) (builtins.attrNames r.groups);
 
@@ -2527,8 +2671,12 @@ let
 
       notHeld = lib.concatMap (
         g:
-        lib.optional (!(holds r.users.${g.owner} g.name))
-          "${grantPath g} names '${g.name}', which flake.safix.users.${g.owner} declares in neither carries nor private"
+        lib.optional (!(holds r.users.${g.owner} g.name)) (
+          if unstoredLib.isUnstored r g.name then
+            "${grantPath g} names '${g.name}', which is declared stored = false: safix run asks for it each run, so there is no copy to share"
+          else
+            "${grantPath g} names '${g.name}', which flake.safix.users.${g.owner} declares in neither carries nor private"
+        )
       ) resolvable;
 
       # A grant to a service that runs nowhere. Its own sentence rather than the
@@ -2563,12 +2711,24 @@ let
         ) resolvable
       );
 
+      # A pending machine has no recipient, so declaring one ends the state.
+      pendingWithRecipient =
+        map
+          (
+            machine:
+            "flake.safix.machines.${machine} declares both recipient and pending; pending is for a machine whose recipient is not known yet, so remove pending, then run `safix fix` to admit the machine to its files"
+          )
+          (
+            lib.filter (m: isPending r m && r.machines.${m}.recipient != null) (builtins.attrNames r.machines)
+          );
+
       # An organization is excluded because the sentence is not true of one: it has
       # no `recipient` field to be null, and `emptyCustodyReach` says what is wrong
       # in the words its own declaration uses.
       noRecipientKey = lib.concatMap (
         g:
-        lib.optional (!(isOrganization r g.leaf) && subjectRecipientsOf r g.leaf == [ ])
+        lib.optional
+          (!(isOrganization r g.leaf) && !(isPending r g.leaf) && subjectRecipientsOf r g.leaf == [ ])
           "${grantPath g} shares '${g.name}'${reachClause r g}, but ${subjectPath r g.leaf}.recipient is null, so no copy can be encrypted to them"
       ) reaches;
 
@@ -2638,6 +2798,124 @@ let
         ) (ownedNames r.users.${owner})
       ) names;
 
+      # ── recovery keys ──
+      unknownRecoveryKey = lib.concatMap (
+        site:
+        let
+          named = site.entry.recoverableBy or [ ];
+        in
+        map (
+          key:
+          "${site.where}.recoverableBy names '${key}', which "
+          + (
+            if isSubject r key then
+              "is ${subjectPath r key} rather than a recovery key; grant to it through sharedWith"
+            else
+              "flake.safix.recoveryKeys does not declare"
+          )
+        ) (lib.filter (key: !(isRecoveryKey r key)) named)
+        ++ lib.optional (
+          builtins.length (lib.unique named) != builtins.length named
+        ) "${site.where}.recoverableBy names one recovery key twice"
+      ) entrySites;
+
+      emptyRecoveryNote = map (
+        key:
+        "flake.safix.recoveryKeys.${key}.note is empty; say where the key is kept, because the note is what finds it when it is needed"
+      ) (lib.filter (key: lib.trim r.recoveryKeys.${key}.note == "") (builtins.attrNames r.recoveryKeys));
+
+      # A recovery key opens the files whose entries name it and no other, which
+      # a recipient some subject also holds would make untrue: that subject would
+      # gain every file the key is named for, under a name that is not theirs.
+      sharedRecoveryRecipient =
+        let
+          held =
+            lib.concatMap (
+              user:
+              map (key: {
+                inherit key;
+                where = "flake.safix.users.${user}";
+              }) (recipientsOf r.users.${user})
+            ) names
+            ++ lib.concatMap (
+              machine:
+              map (key: {
+                inherit key;
+                where = "flake.safix.machines.${machine}";
+              }) (subjectRecipientsOf r machine)
+            ) (lib.filter (machine: r.machines.${machine}.recipient != null) (builtins.attrNames r.machines))
+            ++ lib.concatMap (
+              organization:
+              map (key: {
+                inherit key;
+                where = "flake.safix.organizations.${organization}";
+              }) (custodyOf r.organizations.${organization})
+            ) (builtins.attrNames r.organizations);
+          byKey = lib.groupBy (h: recipientIdentity h.key) held;
+          byRecoveryKey = lib.groupBy (key: recipientIdentity r.recoveryKeys.${key}.recipient) (
+            builtins.attrNames r.recoveryKeys
+          );
+        in
+        lib.concatMap (
+          key:
+          let
+            identity = recipientIdentity r.recoveryKeys.${key}.recipient;
+            elsewhere =
+              map (h: h.where) (byKey.${identity} or [ ])
+              ++ map (other: "flake.safix.recoveryKeys.${other}") (
+                lib.filter (other: other < key) byRecoveryKey.${identity}
+              );
+          in
+          lib.optional (elsewhere != [ ]) (
+            "flake.safix.recoveryKeys.${key} declares a recipient that ${lib.concatStringsSep " and " (lib.unique elsewhere)} also declares; "
+            + "a recovery key opens only the entries that name it, so mint a key of its own"
+          )
+        ) (builtins.attrNames r.recoveryKeys);
+
+      # One recovery key on two sides of a silo set. Each file stays within its
+      # own side, so `crossSiloAudience` has nothing to say; whoever holds the key
+      # reads both, which is what the set forbids. Silent while a file itself
+      # spans the set, so that one fault is one sentence.
+      crossSiloRecoveryKey =
+        let
+          uses = lib.concatMap (
+            owner:
+            lib.concatMap (
+              name:
+              let
+                leaves = lib.unique (lib.concatMap (e: leavesOf r (refOfElement e)) (audienceOf r owner name));
+              in
+              lib.concatMap (
+                key: map (m: m // { inherit key owner name; }) (lib.concatMap (siloMembershipsOf r) leaves)
+              ) (recoverableByOf r owner name)
+            ) (ownedNames r.users.${owner})
+          ) names;
+          side =
+            row: "flake.safix.users.${row.owner}'s '${row.name}' on the flake.safix.groups.${row.group} side";
+        in
+        lib.optionals (crossSiloAudience == [ ]) (
+          lib.concatLists (
+            lib.mapAttrsToList (
+              key: rows:
+              lib.concatLists (
+                lib.mapAttrsToList (
+                  silo: spanned:
+                  let
+                    byGroup = lib.groupBy (row: row.group) spanned;
+                  in
+                  lib.optional (builtins.length (builtins.attrNames byGroup) > 1) (
+                    "flake.safix.recoveryKeys.${key} is named across silo set flake.safix.silos.${silo}: by "
+                    + lib.concatMapStringsSep " and by " (group: side (builtins.head byGroup.${group})) (
+                      builtins.attrNames byGroup
+                    )
+                    + ". Whoever holds that key would read both sides; declare one recovery key per side and name each only in its own side's entries."
+                  )
+                ) (lib.groupBy (row: row.silo) rows)
+              )
+            ) (lib.groupBy (row: row.key) uses)
+          )
+        );
+
       # An intermediary is never installed, and an audience naming a machine
       # would hand that machine's host key a value nothing on it is meant to
       # read: installing nothing does not take the decryption away.
@@ -2693,6 +2971,7 @@ let
         ++ emptyCustodyReach
         ++ undeclaredManager
         ++ undeclaredManagedBy
+        ++ pendingWithRecipient
         ++ noRecipientKey
         ++ ownerWithoutRecipient
         ++ keylessCarrier
@@ -2700,7 +2979,11 @@ let
         ++ sharedTwice
         ++ sharedAndGranted
         ++ sharedPrivateEntry
+        ++ unknownRecoveryKey
+        ++ emptyRecoveryNote
+        ++ sharedRecoveryRecipient
         ++ crossSiloAudience
+        ++ crossSiloRecoveryKey
         ++ intermediaryReachesMachine;
 
       # sops-nix's name for the users phase, and safix's up to 0.6.x, named
@@ -2722,8 +3005,35 @@ let
         ++ lib.concatMap (user: retired "flake.safix.users.${user}.private" r.users.${user}.private) (
           sortNames (builtins.attrNames r.users)
         );
+
+      # The boot loader copies a bootloader-phase value to the boot partition,
+      # so the declaration has to say that is accepted, and an acceptance on
+      # any other phase accepts nothing.
+      bootAcceptance =
+        let
+          judged =
+            path: entries:
+            lib.concatMap (
+              name:
+              let
+                e = entries.${name};
+                bootloader = (e.neededFor or "services") == "bootloader";
+                accepted = e.acceptUnencryptedBoot or false;
+              in
+              lib.optional (bootloader && !accepted)
+                "${path}.${name} sets neededFor = \"bootloader\", so the boot loader writes its value to the boot partition, which on most machines is not encrypted; set acceptUnencryptedBoot = true to accept that"
+              ++ lib.optional (
+                accepted && !bootloader
+              ) "${path}.${name} sets acceptUnencryptedBoot, which only neededFor = \"bootloader\" takes"
+            ) (sortNames (builtins.attrNames entries));
+        in
+        judged "flake.safix.catalogue" r.catalogue
+        ++ lib.concatMap (user: judged "flake.safix.users.${user}.private" r.users.${user}.private) (
+          sortNames (builtins.attrNames r.users)
+        );
     in
     retiredNeededForUsers
+    ++ bootAcceptance
     ++ baseErrors
     ++ entryErrors
     ++ undefinedRotationPolicy
@@ -2919,6 +3229,9 @@ let
       # Accepted and forwarded for `rotation`'s reason: the registry `bound`
       # hands over carries the declared plugins the recipient rules read.
       agePlugins ? { },
+      recoveryKeys ? { },
+      # Carried only because the flake module hands over one whole registry.
+      unstored ? [ ],
       root,
       user ? null,
       machine ? null,
@@ -2938,6 +3251,8 @@ let
           storage
           rotation
           agePlugins
+          recoveryKeys
+          unstored
           ;
       };
 
@@ -3240,6 +3555,7 @@ let
             restartUnits = secret.restartUnits or [ ];
             reloadUnits = secret.reloadUnits or [ ];
           }
+          // lib.optionalAttrs (secret.acceptUnencryptedBoot or false) { acceptUnencryptedBoot = true; }
           // lib.optionalAttrs (secret.path != null) { path = secret.path cfg; }
           // lib.optionalAttrs (args.namingKey or null != null || secret.sopsKey != null) {
             key = secret.sopsKey;
@@ -3267,6 +3583,7 @@ in
     refOfElement
     publicFileOf
     recipientsOf
+    recoveryAnchorOf
     rotationSeconds
     custodyOf
     selectFor
@@ -3309,6 +3626,7 @@ in
       groups ? { },
       organizations ? { },
       silos ? { },
+      recoveryKeys ? { },
       user,
     }:
     sourcesIn (registryOf {
@@ -3320,6 +3638,7 @@ in
         groups
         organizations
         silos
+        recoveryKeys
         ;
     }) user;
 }

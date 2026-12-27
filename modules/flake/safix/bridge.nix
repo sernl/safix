@@ -15,6 +15,7 @@
 { lib }:
 let
   resolve = import ./resolve.nix { inherit lib; };
+  unstored = import ./unstored.nix { };
   reserved = import ./reserved.nix;
 
   # Written as its endpoints rather than as a verb.
@@ -272,7 +273,7 @@ let
           ]
         else if !(resolves m) then
           [
-            "flake.safix.bridge.mappings.${m.id} names the secret '${m.safix.name}', which flake.safix.users.${m.safix.user} does not hold"
+            (unstored.notHeld registry "flake.safix.bridge.mappings.${m.id}" m.safix.user m.safix.name)
           ]
         else
           [ ]

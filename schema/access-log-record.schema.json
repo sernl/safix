@@ -43,6 +43,12 @@
       "minProperties": 1,
       "additionalProperties": { "type": "string" }
     },
+    "asked": {
+      "type": "array",
+      "description": "The entries `safix run` asked its operator for and kept nowhere, in the order asked; absent when it asked for none. Nothing about the answers is recorded.",
+      "minItems": 1,
+      "items": { "type": "string" }
+    },
     "command": {
       "type": "string",
       "description": "The first word of the command `safix run` started, and nothing after it; for credential, the protocol: aws, cargo or terraform."
@@ -106,6 +112,10 @@
     {
       "if": { "properties": { "verb": { "not": { "enum": ["get", "run", "env"] } } } },
       "then": { "not": { "required": ["fallback"] } }
+    },
+    {
+      "if": { "properties": { "verb": { "not": { "const": "run" } } } },
+      "then": { "not": { "required": ["asked"] } }
     },
     {
       "if": { "properties": { "verb": { "not": { "enum": ["run", "credential"] } } } },

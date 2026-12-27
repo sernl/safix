@@ -9,6 +9,8 @@
           "1password"
         ];
         api-token--production = { };
+        asked.fallback = [ "openbao" ];
+        asked--production = { };
       };
       carries = {
         deploy-key = { };
@@ -46,6 +48,14 @@
       mail-password--production = { };
     };
 
+    openbao.mappings.asked = {
+      mode = "openbao-to-safix";
+      safix = {
+        user = "alice";
+        name = "asked";
+      };
+      openbao.name = "apps/asked";
+    };
     openbao.mappings.token = {
       mode = "openbao-to-safix";
       safix = {

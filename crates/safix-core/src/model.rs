@@ -17,6 +17,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Deserialize;
 
+use crate::key_format::{KeyEncoding, KeyType};
+
 /// Where a placement's declaration came from.
 ///
 /// The three sources a secret can be declared in, and the only three the
@@ -196,12 +198,16 @@ pub enum TypedKind {
     X509Identity,
     /// Finite-field Diffie-Hellman parameters in PKCS#3 PEM.
     Dhparams,
+    /// A PKCS#12 file of a private key and its certificate, each an entry.
+    Pkcs12Keystore,
+    /// An RSA or EC private key, itself an entry, in another PEM envelope.
+    ReencodedPrivateKey,
 }
 
 impl TypedKind {
     /// Every type: secretspec's, in the order its documentation lists them,
     /// then the ones safix adds.
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 17] = [
         Self::Password,
         Self::Passphrase,
         Self::Mnemonic,
@@ -217,6 +223,8 @@ impl TypedKind {
         Self::AgeIdentity,
         Self::X509Identity,
         Self::Dhparams,
+        Self::Pkcs12Keystore,
+        Self::ReencodedPrivateKey,
     ];
 
     /// The type's name, as a declaration spells it.
@@ -238,11 +246,13 @@ impl TypedKind {
             Self::AgeIdentity => "age_identity",
             Self::X509Identity => "x509_identity",
             Self::Dhparams => "dhparams",
+            Self::Pkcs12Keystore => "pkcs12_keystore",
+            Self::ReencodedPrivateKey => "reencoded_private_key",
         }
     }
 
     /// The type a declaration spells `name`, or `None` for a name that is not
-    /// one of the fifteen.
+    /// one of them.
     #[must_use]
     pub fn from_name(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|kind| kind.as_str() == name)
@@ -253,6 +263,14 @@ impl TypedKind {
     #[must_use]
     pub const fn needs_envelope(self) -> bool {
         matches!(self, Self::Command | Self::X509Identity)
+    }
+
+    /// Whether this type derives its value from other entries, which its
+    /// options name and its `dependencies` are projected from. Such a type runs
+    /// OpenSSL inside the envelope and needs a sandbox backend, but no nix.
+    #[must_use]
+    pub const fn converts(self) -> bool {
+        matches!(self, Self::Pkcs12Keystore | Self::ReencodedPrivateKey)
     }
 }
 
@@ -442,6 +460,11 @@ pub struct Placement {
     /// none of it.
     #[serde(rename = "neededFor", default)]
     pub needed_for: crate::install::Phase,
+    /// Whether the declaration accepts that the boot loader writes the value to
+    /// the boot partition, which the bootloader phase requires. Projected only
+    /// where it is accepted.
+    #[serde(rename = "acceptUnencryptedBoot", default)]
+    pub accept_unencrypted_boot: bool,
     /// Whether the installed path is a link into the generation or a copy.
     #[serde(default)]
     pub delivery: crate::install::Delivery,
@@ -459,6 +482,10 @@ pub struct Placement {
     /// Units the profile reloads when the installed value changes.
     #[serde(rename = "reloadUnits", default)]
     pub reload_units: Vec<String>,
+    /// The recovery keys that open the value besides the people and subjects
+    /// who hold it, by name; empty for an entry naming none.
+    #[serde(rename = "recoverableBy", default)]
+    pub recoverable_by: Vec<String>,
     /// What mints the value, when anything does.
     pub generator: Option<Generator>,
     /// The repository-relative path of the plaintext value, when this entry is
@@ -951,6 +978,10 @@ pub struct Audience {
     /// The container whose recipient metadata is inspected.
     #[serde(default)]
     pub format: crate::ciphertext::Format,
+    /// Machines the file is for and is not encrypted to, because each is
+    /// declared pending, in name order; absent from the projection when empty.
+    #[serde(default)]
+    pub pending: Vec<String>,
 }
 
 /// `file -> audience`, over every file a declaration places a secret in.
@@ -1014,12 +1045,16 @@ pub struct GovernedFiles {
     /// vault's own `state` bucket with one.
     #[serde(rename = "recordsRoot")]
     pub records_root: String,
+    /// Every declared recovery key and its note; empty where none is declared,
+    /// and carried here because this is an attribute `check` reads already.
+    #[serde(rename = "recoveryKeys", default)]
+    pub recovery_keys: BTreeMap<String, String>,
 }
 
 /// `subject -> every age key that subject holds of its own`.
 ///
 /// A person's own recipient and their recovery keys, a machine's host identity, an
-/// organization's custody. [`Audiences`] answers the same question per file and
+/// organization's custody, a recovery key. [`Audiences`] answers the same question per file and
 /// loses which key is whose; a report that has found a stanza and wants to say who
 /// left it there needs the direction this way round.
 ///
@@ -1963,6 +1998,10 @@ pub struct MachineSubject {
     pub owner: Option<String>,
     /// The tags this machine carries.
     pub tags: Vec<String>,
+    /// Whether the machine is declared before its recipient is known; absent
+    /// from the projection when false.
+    #[serde(default)]
+    pub pending: bool,
 }
 
 /// One declared service, as `flake.safix.lib.subjects.services` projects it.
@@ -3205,6 +3244,54 @@ pub struct ContractEntry {
     pub encoding: Option<String>,
     /// The field selected out of a structured value.
     pub extract: Option<ContractExtract>,
+    /// Whether and how the value is asked for, or `None` when only a flag has
+    /// `run` ask.
+    #[serde(default)]
+    pub prompt: Option<ContractPrompt>,
+    /// Whether the value is kept at all: `false` for one asked for each run,
+    /// which has no placement and no holder.
+    #[serde(default = "stored_unless_said")]
+    pub stored: bool,
+    /// The certificate or key another entry's value is converted to. Absent
+    /// from the projection, rather than null, for every other entry.
+    #[serde(default)]
+    pub conversion: Option<ContractConversion>,
+}
+
+const fn stored_unless_said() -> bool {
+    true
+}
+
+/// A declaration's `prompt`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(untagged)]
+pub enum ContractPrompt {
+    /// `prompt = true`, asked for on one unechoed line.
+    Flag(bool),
+    /// How the value is asked for.
+    Table(ContractPromptTable),
+}
+
+/// The table form of a declaration's `prompt`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ContractPromptTable {
+    /// How the answer is read.
+    #[serde(rename = "type")]
+    pub kind: PromptKind,
+    /// What is asked for, shown at the prompt.
+    pub description: Option<String>,
+}
+
+impl ContractEntry {
+    /// How the value is asked for.
+    #[must_use]
+    pub fn prompt_kind(&self) -> PromptKind {
+        match &self.prompt {
+            Some(ContractPrompt::Table(table)) => table.kind,
+            _ => PromptKind::Hidden,
+        }
+    }
 }
 
 /// A declaration's presence groups.
@@ -3215,6 +3302,20 @@ pub struct Presence {
     pub at_least_one: Vec<String>,
     /// Groups exactly one member of which must be present.
     pub exactly_one: Vec<String>,
+}
+
+/// A certificate or key read out of another entry's value and written in the
+/// encoding its consumer reads.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ContractConversion {
+    /// What is delivered.
+    #[serde(rename = "type")]
+    pub kind: KeyType,
+    /// How it is written.
+    pub format: KeyEncoding,
+    /// The entry whose value is read.
+    pub from: String,
 }
 
 /// One field selected out of a structured value.

@@ -32,7 +32,7 @@
     let
       mkStructuralCheck = import ./mk-structural-check.nix pkgs;
 
-      # Every check that is legitimately Linux-only today: the nine
+      # Every check that is legitimately Linux-only today: the
       # `safix-installer-*` checks (each of which evaluates a real
       # `nixosSystem`), the VM tests (each of which boots one),
       # `safix-generate-envelope`, `safix-memory-backing`,
@@ -54,8 +54,15 @@
         # `safix-installer-phases-vm` is: each boots a VM.
         "safix-finix-vm"
         "safix-generate-envelope"
+        # Declared linux-only in installer-bootloader-vm.nix, as the two
+        # `safix-installer-bootloader-*` VM tests are.
+        "safix-hibernation-vm"
+        "safix-installer-bootloader"
+        "safix-installer-bootloader-grub-vm"
+        "safix-installer-bootloader-vm"
         "safix-installer-coexistence"
         "safix-installer-generate-key-kind"
+        "safix-installer-hibernation"
         "safix-installer-identity"
         "safix-installer-ordering"
         "safix-installer-overrides"
@@ -67,6 +74,9 @@
         "safix-installer-store"
         "safix-installer-type"
         "safix-installer-vm"
+        # Declared linux-only in typed-generator-tools.nix, for the same reason
+        # as `safix-typed-generator-tools`.
+        "safix-key-conversions"
         # Declared linux-only in lastpass.nix: the client's build on darwin was
         # not observed.
         "safix-lastpass"
@@ -77,6 +87,10 @@
         "safix-pass-tree-cli"
         # Declared linux-only in passbolt.nix.
         "safix-passbolt-client"
+        # Declared linux-only in pending-machine.nix: one evaluates a NixOS
+        # host, the other boots one.
+        "safix-pending-machine"
+        "safix-pending-machine-vm"
         "safix-portability-system"
         # Declared linux-only in the release module: static linkage is a
         # property of the musl builds; the darwin archive has its own check.

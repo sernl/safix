@@ -121,7 +121,7 @@ One access-log record for each preview decryption and one for the value shown; a
 safix run --scope <scope> [<user>] -- <command> [<argument>...]
 safix run --only <name>... [<user>] -- <command> [<argument>...]
 safix run --all [<user>] -- <command> [<argument>...]
-  [--redact | --no-redact] [--set-missing] [--inherit-identity] [--allow-disk-staging]
+  [--redact | --no-redact] [--set-missing | --ask-missing] [--inherit-identity] [--allow-disk-staging]
   [--no-fallback] [--reason <text>]
 ```
 
@@ -137,6 +137,14 @@ What the command inherits and what it does not is in [Environment variables](../
 The selection is judged before anything is decrypted: a refused variable, two entries under one variable, a required entry holding no value and an unsatisfied presence group each stop the run before the command starts.
 With `--set-missing`, a selected required entry that holds no value and has no generator is first asked for at the terminal, written and committed as [`set --missing`](writing-values.md#set) does, and the selection is judged again; an answer left empty leaves the entry missing, and a selection missing a generated entry is refused before anything is asked.
 Without a terminal on standard input, `--set-missing` is refused with `safix::missing_needs_terminal`.
+An entry declared `prompt` is asked for and stored this way without the flag.
+
+With `--ask-missing`, the same entries are asked for and nothing is stored: each answer goes to the command and is forgotten when safix exits.
+The two flags exclude each other, and `--ask-missing` applies to an entry declared `prompt` too.
+An entry declared `stored = false` is asked for in this way whenever it is selected or an entry composed from it is, with either flag or none.
+Entries are asked for in the order the scope lists them or `--only` names them, or by name under `--all`, those to be stored first, and each once.
+An empty answer to one of these is refused with `safix::answer_empty` for a required entry and leaves out an optional one, and a member of an `exactly_one` group is asked for only while no other member is present.
+These questions go to the controlling terminal and not to standard input; without a terminal the run is refused with `safix::prompt_needs_terminal` before anything is decrypted.
 
 An entry that declares [`fallback`](../declaration-file.md#fallback) and holds no value is read from the mapped stores it names, in order, once everything no store could supply has been found present and the reason has been settled.
 The next store is asked only when one says the item does not exist; any other answer ends the run with that store's refusal, and the command is not started.
@@ -172,7 +180,9 @@ Masking is not containment: what the command writes anywhere else is not masked.
 --reason <text>       why the values are revealed, for the access log
 --redact              mask every delivered value in the command's output
 --no-redact           mask nothing, whatever the declarations say
---set-missing         ask for each selected required entry holding no value first
+--set-missing         ask for each selected required entry holding no value first,
+                      and store what is typed
+--ask-missing         ask for the same entries and store nothing
 --no-fallback         read no mapped store for an entry safix holds no value for
 ```
 
@@ -197,8 +207,10 @@ The command's own status; `128 + n` for a command ended by signal `n`; 127 for a
 | `safix::fallback_server_unconfirmed`, `safix::fallback_config_in_repository` | A store an entry falls back on is at a server, or read with a client configuration, that only the repository chose; no store was contacted |
 | `safix::fallback_empty` | A store an entry falls back on holds the item without a value |
 | The refusals of a [store target](password-managers.md) | A store an entry falls back on is signed out, locked, unreachable, denies the read or finds several items |
+| `safix::prompt_needs_terminal`, `safix::answer_empty` | There is an entry to ask for and no terminal, or a required one was answered with nothing |
 | `safix::composition_unresolved` | A `composed` reference names no deliverable entry or one holding no value, the references form a cycle, or the template does not parse |
 | `safix::encoding_invalid`, `safix::extraction_failed` | After decryption, a value is not in its declared encoding or its `extract` pointer selects nothing |
+| `safix::key_unconvertible` | After decryption, a value does not hold the certificate or key its declaration converts it to |
 | `safix::value_not_environment_safe` | A value holds a NUL byte; declare the entry `as_path` |
 | `safix::staging_not_memory_backed`, `safix::staging_unusable` | A file-delivered entry has nowhere safe to be staged |
 | `safix::command_unavailable` | The command was not found or could not be executed |
@@ -325,6 +337,7 @@ Prints every name the person holds, one row each, with nine columns: `NAME`, `OR
 `CREATED` and `UPDATED` come from the per-value record, in local time, and show `-` for a value written before that record existed.
 `ROTATES` reads `12d 04:12:09` for a value with time left, days alone beyond a year, `due` past the deadline, and `-` for an entry naming no policy.
 
+Entries declared `stored = false` are named under the table, since nobody holds them.
 `--json` prints the same rows as one `list/1` document.
 Its `created` and `updated` are whole seconds since the epoch, or `null` where the table shows `-`.
 Its `rotation.state` is `none`, `remaining` or `due`, with `seconds` left where it is `remaining`.

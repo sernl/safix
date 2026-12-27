@@ -767,6 +767,7 @@ in
                 mode = "0440";
                 name = "alice-alone";
                 neededFor = "services";
+                acceptUnencryptedBoot = false;
                 # The option 0.7.0 replaced, null unless somebody still sets it.
                 neededForUsers = null;
                 owner = null;

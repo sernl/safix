@@ -461,6 +461,13 @@ pub trait Endpoint {
         Ok(())
     }
 
+    /// Confirm this run's writes together, once every one of them was made, for
+    /// a store that can only be asked about them afterwards; the addresses
+    /// whose write does not stand, each with why.
+    fn unconfirmed(&mut self) -> Vec<(String, Error)> {
+        Vec::new()
+    }
+
     /// Whether a read error refuses the mapping, because the operator has to
     /// change something, rather than leaving it unjudged.
     fn refuses(&self, _error: &Error) -> bool {

@@ -35,4 +35,6 @@
   infisical = (import ./config-stores.nix { inherit lib; }).infisical;
   fly = import ./fly.nix { inherit lib; };
   cloudflare = import ./cloudflare.nix { inherit lib; };
+  cloudflareWorker = import ./cloudflare-worker.nix { inherit lib; };
+  vercel = import ./vercel.nix { inherit lib; };
 }

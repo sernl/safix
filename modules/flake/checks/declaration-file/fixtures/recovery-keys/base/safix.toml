@@ -1,0 +1,29 @@
+[project]
+name = "fixture"
+revision = "1.0"
+
+[age_plugins.tpm]
+
+[users.alice]
+recipient = "age1fixturedeclaaa0000000000000000000000000000000000000000000000"
+
+[users.alice.recovery_recipients.alice-spare]
+key = "age1fixturedeclddd0000000000000000000000000000000000000000000000"
+
+[users.bob]
+recipient = "age1fixturedeclbbb0000000000000000000000000000000000000000000000"
+
+[recovery_keys.offsite]
+recipient = "age1fixturedeclfff0000000000000000000000000000000000000000000000"
+note = "Replaced by the child file."
+
+[recovery_keys.vault]
+recipient = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFixtureKeyVault vault@fixture"
+note = """
+The bank's vault.
+
+Two people sign it out."""
+
+[profiles.default]
+INHERITED = { held_by = "alice", recoverable_by = ["offsite", "vault"] }
+CLEARED = { held_by = "alice", recoverable_by = ["offsite"] }

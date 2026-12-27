@@ -46,7 +46,9 @@ pub mod aws;
 pub mod azure;
 mod cloud;
 mod cloudflare;
+pub(crate) mod cloudflare_worker;
 mod create_only;
+mod curl;
 pub mod doppler;
 mod fly;
 pub mod google;
@@ -56,6 +58,7 @@ mod process;
 pub mod scaleway;
 mod unconditional;
 pub mod vault;
+pub(crate) mod vercel;
 
 pub(crate) use cloud::STATE_SUFFIX as CLOUD_STATE_SUFFIX;
 
@@ -66,8 +69,9 @@ use serde::Deserialize;
 
 use crate::endpoint::{Capabilities, Channel, Endpoint, Existing, Reading, Record, ResolvedFields};
 use crate::error::{Error, Result};
+use crate::progress::Progress;
 use crate::secret::Secret;
-use crate::target_report::{StoreDeclared, StoreEndpoint, StoreMapping, StoreTarget};
+use crate::target_report::{Staged, StoreDeclared, StoreEndpoint, StoreMapping, StoreTarget};
 
 /// Open one target's store from its declaration, reading every mapping's
 /// store half before the client is run.
@@ -79,10 +83,13 @@ use crate::target_report::{StoreDeclared, StoreEndpoint, StoreMapping, StoreTarg
 pub(crate) fn open<'p>(
     target: StoreTarget,
     declared: &StoreDeclared,
+    progress: &'p dyn Progress,
 ) -> Result<Box<dyn StoreEndpoint + 'p>> {
     match target {
         StoreTarget::Fly => return fly::open(declared),
         StoreTarget::Cloudflare => return cloudflare::open(declared),
+        StoreTarget::Vercel => return vercel::open(declared),
+        StoreTarget::CloudflareWorker => return cloudflare_worker::open(declared, progress),
         _ => {}
     }
     let location: Location = declared.settings(target)?;
@@ -226,6 +233,16 @@ pub(crate) trait Backend {
         Ok(())
     }
 
+    /// [`Endpoint::settle`], for a store whose writes are confirmed together.
+    fn unconfirmed(&mut self) -> Vec<(String, Error)> {
+        Vec::new()
+    }
+
+    /// [`StoreEndpoint::staged`], for a store whose writes wait to be deployed.
+    fn staged(&self, _address: &str) -> Option<Staged> {
+        None
+    }
+
     /// [`Endpoint::withheld`], for a store that never returns a value.
     fn withheld(&self, _address: &str) -> Option<Error> {
         None
@@ -233,14 +250,14 @@ pub(crate) trait Backend {
 }
 
 /// One opened store, for the length of one run.
-pub struct Store {
+pub struct Store<'b> {
     kind: StoreTarget,
-    backend: Box<dyn Backend>,
+    backend: Box<dyn Backend + 'b>,
     /// Each declared mapping's address, by mapping name.
     addresses: BTreeMap<String, String>,
 }
 
-impl Store {
+impl Store<'_> {
     /// Open one target's store: find its client and check it is
     /// authenticated.
     ///
@@ -286,7 +303,7 @@ impl Store {
     }
 }
 
-impl StoreEndpoint for Store {
+impl StoreEndpoint for Store<'_> {
     fn address_of(&self, mapping: &StoreMapping) -> String {
         // Every mapping's address was read when the store was opened; a
         // mapping that is not among them was not in the declaration.
@@ -300,9 +317,13 @@ impl StoreEndpoint for Store {
     fn is_companion(&self, address: &str) -> bool {
         self.backend.is_companion(address)
     }
+
+    fn staged(&self, address: &str) -> Option<Staged> {
+        self.backend.staged(address)
+    }
 }
 
-impl Endpoint for Store {
+impl Endpoint for Store<'_> {
     fn target(&self) -> &'static str {
         self.kind.word()
     }
@@ -397,6 +418,10 @@ impl Endpoint for Store {
 
     fn withheld(&self, address: &str) -> Option<Error> {
         self.backend.withheld(address)
+    }
+
+    fn unconfirmed(&mut self) -> Vec<(String, Error)> {
+        self.backend.unconfirmed()
     }
 
     fn refuses(&self, error: &Error) -> bool {

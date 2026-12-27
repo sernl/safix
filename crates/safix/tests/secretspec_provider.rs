@@ -65,6 +65,7 @@ fn declared() -> Fixture {
          DB_PASSWORD = {{ held_by = \"alice\" }}\n\
          UNSET_KEY = {{ held_by = \"alice\" }}\n\
          BOB_ONLY = {{ held_by = \"bob\" }}\n\
+         OTP = {{ stored = false }}\n\
          \n\
          [profiles.staging]\n\
          API_TOKEN = {{ held_by = \"alice\" }}\n",
@@ -422,6 +423,26 @@ fn an_entry_the_holder_does_not_hold_is_permission_denied() {
     assert_eq!(kind(&refused), "permission_denied");
     let by_reference = session.call("provider.get", &native("bob_only"));
     assert_eq!(kind(&by_reference), "permission_denied");
+    session.finish();
+}
+
+/// An entry declared `stored = false` is refused in words: `not_found` would
+/// send secretspec on to its other providers for a value safix knows it does
+/// not keep.
+#[test]
+fn an_entry_stored_nowhere_is_refused_rather_than_not_found() {
+    let fixture = declared();
+    allow(&fixture);
+    let mut session = ready(&fixture, &[]);
+    for address in [convention("OTP"), native("otp")] {
+        let refused = session.call("provider.get", &address);
+        assert_ne!(kind(&refused), "not_found");
+        assert!(refused["error"].is_object(), "{refused}");
+        assert!(
+            refused.to_string().contains("safix::entry_not_stored"),
+            "{refused}"
+        );
+    }
     session.finish();
 }
 

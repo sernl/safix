@@ -7,11 +7,12 @@ use std::path::{Path, PathBuf};
 
 use super::composed;
 use super::parse::{
-    self, Declaration, DeclarationFile, Defaults, Extract, Generate, Profile, Project, Required,
-    User,
+    self, Declaration, DeclarationFile, Defaults, Extract, Generate, Profile, Project, Prompt,
+    RecoveryKey, Required, User,
 };
 use super::{DEFAULT_PROFILE, FILE_NAME};
-use crate::model::TypedKind;
+use crate::key_format::{KeyEncoding, KeyType};
+use crate::model::{OptionValue, PromptKind, TypedKind};
 use crate::{Error, Result};
 
 /// The three storage roots, with the defaults filled in.
@@ -57,6 +58,8 @@ impl Custody {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Storing {
     pub(crate) custody: Custody,
+    /// Sorted, and empty where no recovery key opens the value.
+    pub(crate) recoverable_by: Vec<String>,
     pub(crate) format: String,
     pub(crate) sops_key: Option<String>,
     pub(crate) rotation: Option<String>,
@@ -64,6 +67,7 @@ pub(crate) struct Storing {
     pub(crate) owner: Option<String>,
     pub(crate) group: Option<String>,
     pub(crate) needed_for: String,
+    pub(crate) accept_unencrypted_boot: bool,
     pub(crate) delivery: String,
     pub(crate) intermediary: bool,
     /// The store targets read, in order, when safix holds no value.
@@ -79,6 +83,25 @@ pub(crate) struct Generating {
     pub(crate) written: Generate,
 }
 
+/// How a value is asked for, when its declaration has safix ask.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Asking {
+    /// The word of the prompt kind.
+    pub(crate) kind: String,
+    pub(crate) description: Option<String>,
+    /// Whether `prompt` was a table, which has `generate` ask as well.
+    pub(crate) table: bool,
+}
+
+/// The certificate or key a derived declaration delivers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Conversion {
+    pub(crate) kind: KeyType,
+    pub(crate) format: KeyEncoding,
+    /// The entry name whose value is converted.
+    pub(crate) from: String,
+}
+
 /// One declaration as it stands in one profile.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Effective {
@@ -92,10 +115,15 @@ pub(crate) struct Effective {
     pub(crate) kind: Option<String>,
     pub(crate) as_path: bool,
     pub(crate) redact: Option<bool>,
+    /// `None` for a value safix asks for only when a flag says to.
+    pub(crate) asking: Option<Asking>,
+    /// Whether a value is asked for each run and kept nowhere.
+    pub(crate) unstored: bool,
     pub(crate) composed: Option<String>,
     pub(crate) encoding: Option<String>,
     pub(crate) extract: Option<Extract>,
-    /// `None` for a value derived rather than stored.
+    pub(crate) conversion: Option<Conversion>,
+    /// `None` for a value derived, or asked for each run, rather than stored.
     pub(crate) storing: Option<Storing>,
     /// `None` for a value nothing generates.
     pub(crate) generating: Option<Generating>,
@@ -115,6 +143,7 @@ pub struct Declarations {
     pub(crate) storage: Storage,
     pub(crate) rotation: BTreeMap<String, String>,
     pub(crate) age_plugins: BTreeMap<String, crate::recipient::Plugin>,
+    pub(crate) recovery_keys: BTreeMap<String, RecoveryKey>,
     pub(crate) profiles: BTreeMap<String, BTreeMap<String, Effective>>,
     pub(crate) scopes: BTreeMap<String, Vec<String>>,
     pub(crate) stores: BTreeMap<String, serde_json::Value>,
@@ -165,6 +194,20 @@ impl Declarations {
         self.profiles
             .get(profile)
             .map(|entries| entries.keys().map(String::as_str).collect())
+    }
+
+    /// The placement name every value asked for each run would have, were it
+    /// stored.
+    pub(crate) fn unstored(&self) -> BTreeSet<String> {
+        self.profiles
+            .iter()
+            .flat_map(|(profile, entries)| {
+                entries
+                    .iter()
+                    .filter(|(_, one)| one.unstored)
+                    .map(|(entry, _)| super::names::placement_name(entry, profile))
+            })
+            .collect()
     }
 
     /// Every declared scope, in name order.
@@ -251,6 +294,7 @@ fn merge(files: Vec<DeclarationFile>) -> Result<Declarations> {
     let mut storage = parse::Storage::default();
     let mut rotation = BTreeMap::new();
     let mut age_plugins = BTreeMap::new();
+    let mut recovery_keys = BTreeMap::new();
     let mut profiles: BTreeMap<String, Profile> = BTreeMap::new();
     let mut scopes = BTreeMap::new();
     let mut stores = BTreeMap::new();
@@ -263,6 +307,7 @@ fn merge(files: Vec<DeclarationFile>) -> Result<Declarations> {
         storage.generator_records = file.storage.generator_records.or(storage.generator_records);
         rotation.extend(file.rotation);
         age_plugins.extend(file.age_plugins);
+        recovery_keys.extend(file.recovery_keys);
         for (name, profile) in file.profiles {
             let merged = profiles.entry(name).or_default();
             merged.defaults = overlay_defaults(profile.defaults, &merged.defaults);
@@ -297,6 +342,7 @@ fn merge(files: Vec<DeclarationFile>) -> Result<Declarations> {
     let judge = Judge {
         file: &file,
         users: &users,
+        recovery_keys: &recovery_keys,
     };
     let mut effective = BTreeMap::new();
     for (name, profile) in &profiles {
@@ -325,6 +371,7 @@ fn merge(files: Vec<DeclarationFile>) -> Result<Declarations> {
         storage,
         rotation,
         age_plugins,
+        recovery_keys,
         profiles: effective,
         scopes,
         stores,
@@ -342,6 +389,8 @@ fn overlay_defaults(own: Defaults, base: &Defaults) -> Defaults {
 
 /// A declaration's own fields over the ones it inherits. The custody fields
 /// move as one group: a profile that says who holds its value says all of it.
+/// `recoverable_by` is not of that group, so a profile adds or clears recovery
+/// keys without restating who holds the value.
 fn overlay(own: &Declaration, base: &Declaration) -> Declaration {
     let custody_written = own.held_by.is_some()
         || own.shared_with.is_some()
@@ -359,13 +408,23 @@ fn overlay(own: &Declaration, base: &Declaration) -> Declaration {
         generate: own.generate.clone().or_else(|| base.generate.clone()),
         as_path: own.as_path.or(base.as_path),
         redact: own.redact.or(base.redact),
+        prompt: own.prompt.clone().or_else(|| base.prompt.clone()),
+        stored: own.stored.or(base.stored),
         composed: own.composed.clone().or_else(|| base.composed.clone()),
         encoding: own.encoding.clone().or_else(|| base.encoding.clone()),
         extract: own.extract.clone().or_else(|| base.extract.clone()),
+        convert_from: own
+            .convert_from
+            .clone()
+            .or_else(|| base.convert_from.clone()),
         held_by: custody.held_by.clone(),
         shared_with: custody.shared_with.clone(),
         carried_by: custody.carried_by.clone(),
         shared: custody.shared,
+        recoverable_by: own
+            .recoverable_by
+            .clone()
+            .or_else(|| base.recoverable_by.clone()),
         format: own.format.clone().or_else(|| base.format.clone()),
         sops_key: own.sops_key.clone().or_else(|| base.sops_key.clone()),
         rotation: own.rotation.clone().or_else(|| base.rotation.clone()),
@@ -373,6 +432,7 @@ fn overlay(own: &Declaration, base: &Declaration) -> Declaration {
         owner: own.owner.clone().or_else(|| base.owner.clone()),
         group: own.group.clone().or_else(|| base.group.clone()),
         needed_for: own.needed_for.clone().or_else(|| base.needed_for.clone()),
+        accept_unencrypted_boot: own.accept_unencrypted_boot.or(base.accept_unencrypted_boot),
         delivery: own.delivery.clone().or_else(|| base.delivery.clone()),
         intermediary: own.intermediary.or(base.intermediary),
         fallback: own.fallback.clone().or_else(|| base.fallback.clone()),
@@ -390,6 +450,7 @@ fn overlay(own: &Declaration, base: &Declaration) -> Declaration {
 struct Judge<'a> {
     file: &'a str,
     users: &'a BTreeMap<String, User>,
+    recovery_keys: &'a BTreeMap<String, RecoveryKey>,
 }
 
 impl Judge<'_> {
@@ -398,6 +459,15 @@ impl Judge<'_> {
             file: self.file.to_owned(),
             table: table.to_owned(),
             rule: rule.into(),
+        }
+    }
+
+    fn refused(&self, table: &str, field: &str, reason: &str) -> Error {
+        Error::DeclarationFieldRefused {
+            file: self.file.to_owned(),
+            table: table.to_owned(),
+            field: field.to_owned(),
+            reason: reason.to_owned(),
         }
     }
 
@@ -449,13 +519,74 @@ impl Judge<'_> {
         Ok(effective)
     }
 
+    /// The conversion a declaration's `type` asks for, taking `format` and
+    /// `from` with it, so that what is left is judged as any derived
+    /// declaration is.
+    fn conversion(&self, at: &str, written: &mut Declaration) -> Result<Option<Conversion>> {
+        let Some(kind) = written.kind.as_deref().and_then(KeyType::from_name) else {
+            if written.convert_from.is_some() {
+                return Err(self.refused(at, "from", parse::NO_CONVERSION));
+            }
+            if written
+                .format
+                .as_deref()
+                .is_some_and(|format| KeyEncoding::from_name(format).is_some())
+            {
+                return Err(self.refused(at, "format", NO_KEY_ENCODING));
+            }
+            return Ok(None);
+        };
+        if written.composed.is_some() || written.extract.is_some() || written.encoding.is_some() {
+            return Err(self.invalid(
+                at,
+                "converts another declaration's value, so it sets no composed, extract or encoding; those belong on the declaration `from` names",
+            ));
+        }
+        let from = written.convert_from.take().ok_or_else(|| {
+            self.invalid(
+                at,
+                format!(
+                    "sets the conversion type {} without `from`, which names the declaration converted",
+                    kind.as_str()
+                ),
+            )
+        })?;
+        let format = match written.format.take() {
+            None => KeyEncoding::default(),
+            Some(format) => KeyEncoding::from_name(&format).ok_or_else(|| {
+                self.invalid(
+                    at,
+                    "beside a conversion `type`, `format` is pem or der; the ciphertext format belongs on the declaration `from` names",
+                )
+            })?,
+        };
+        if format == KeyEncoding::Der && !kind.has_der() {
+            return Err(self.invalid(
+                at,
+                format!(
+                    "asks for {} as der; a chain is several certificates, which only pem carries",
+                    kind.as_str()
+                ),
+            ));
+        }
+        if format == KeyEncoding::Der && written.as_path != Some(true) {
+            return Err(self.invalid(
+                at,
+                "asks for der, whose bytes no environment variable carries; set as_path = true to deliver a file",
+            ));
+        }
+        Ok(Some(Conversion { kind, format, from }))
+    }
+
     fn declaration(
         &self,
         at: &str,
-        written: Declaration,
+        mut written: Declaration,
         defaults: &Defaults,
     ) -> Result<Effective> {
-        let derived = written.composed.is_some()
+        let conversion = self.conversion(at, &mut written)?;
+        let derived = conversion.is_some()
+            || written.composed.is_some()
             || written
                 .extract
                 .as_ref()
@@ -474,11 +605,13 @@ impl Judge<'_> {
         if derived && written.default.is_some() {
             return Err(self.invalid(at, "a declaration derived with `from` sets no default"));
         }
+        let unstored = written.stored == Some(false);
+        let asking = self.asking(at, &written, derived)?;
         let explicit = written.required.clone();
         if matches!(explicit, Some(Required::Flag(true))) && written.default.is_some() {
             return Err(self.invalid(at, "sets both `default` and `required = true`"));
         }
-        let default = if derived || explicit.is_some() {
+        let default = if derived || unstored || asking.is_some() || explicit.is_some() {
             written.default.clone()
         } else {
             written.default.clone().or_else(|| defaults.default.clone())
@@ -492,8 +625,14 @@ impl Judge<'_> {
             None if default.is_some() => (false, Vec::new(), Vec::new()),
             None => (defaults.required.unwrap_or(true), Vec::new(), Vec::new()),
         };
-        let storing = if derived {
-            if placement_written(&written) {
+        if asking.is_some() && !unstored && !required {
+            return Err(self.invalid(
+                at,
+                "sets `prompt` on a value that is not required; safix asks for a stored value only when its absence would refuse the run, so set `required = true` or drop `prompt`",
+            ));
+        }
+        let storing = if unstored || derived {
+            if derived && placement_written(&written) {
                 return Err(self.invalid(
                     at,
                     "is derived rather than stored, so it has no placement; drop its custody and storage fields",
@@ -503,28 +642,7 @@ impl Judge<'_> {
         } else {
             Some(self.storing(at, &written)?)
         };
-        let generating = match &written.generate {
-            None => None,
-            Some(_) if storing.is_none() => {
-                return Err(self.invalid(
-                    at,
-                    "is derived rather than stored, so nothing is generated into it; drop `generate`",
-                ));
-            }
-            Some(generate) => Some(Generating {
-                kind: written
-                    .kind
-                    .as_deref()
-                    .and_then(TypedKind::from_name)
-                    .ok_or_else(|| {
-                        self.invalid(
-                            at,
-                            "sets `generate` without a `type`; the type is what is generated",
-                        )
-                    })?,
-                written: generate.clone(),
-            }),
-        };
+        let generating = self.generating(at, &written, derived)?;
         Ok(Effective {
             variable: written
                 .variable
@@ -539,17 +657,110 @@ impl Judge<'_> {
             kind: written.kind,
             as_path: written.as_path.unwrap_or(false),
             redact: written.redact,
+            asking,
+            unstored,
             composed: written.composed,
             encoding: written.encoding,
             extract: written.extract,
+            conversion,
             storing,
             generating,
         })
     }
 
+    /// What `generate` mints, which needs a stored value and a `type`.
+    fn generating(
+        &self,
+        at: &str,
+        written: &Declaration,
+        derived: bool,
+    ) -> Result<Option<Generating>> {
+        let Some(generate) = &written.generate else {
+            return Ok(None);
+        };
+        if derived {
+            return Err(self.invalid(
+                at,
+                "is derived rather than stored, so nothing is generated into it; drop `generate`",
+            ));
+        }
+        let kind = written
+            .kind
+            .as_deref()
+            .and_then(TypedKind::from_name)
+            .ok_or_else(|| {
+                self.invalid(
+                    at,
+                    "sets `generate` without a `type`; the type is what is generated",
+                )
+            })?;
+        Ok(Some(Generating {
+            kind,
+            written: generate.clone(),
+        }))
+    }
+
+    /// How a value is asked for, refusing what contradicts asking for it or
+    /// keeping it nowhere.
+    fn asking(&self, at: &str, written: &Declaration, derived: bool) -> Result<Option<Asking>> {
+        let unstored = written.stored == Some(false);
+        let asking = match &written.prompt {
+            None | Some(Prompt::Off) => None,
+            Some(Prompt::On) => Some(Asking {
+                kind: PromptKind::Hidden.as_str().to_owned(),
+                description: written.description.clone(),
+                table: false,
+            }),
+            Some(Prompt::Table { kind, description }) => Some(Asking {
+                kind: kind
+                    .clone()
+                    .unwrap_or_else(|| PromptKind::Hidden.as_str().to_owned()),
+                description: description.clone().or_else(|| written.description.clone()),
+                table: true,
+            }),
+        };
+        if derived && (asking.is_some() || written.stored.is_some()) {
+            return Err(self.invalid(
+                at,
+                "is derived from other declarations, so safix neither asks for it nor stores it; drop `prompt` and `stored`",
+            ));
+        }
+        if unstored {
+            if written.prompt == Some(Prompt::Off) {
+                return Err(self.invalid(
+                    at,
+                    "sets both `stored = false` and `prompt = false`; a value that is not stored is asked for each run",
+                ));
+            }
+            if written.default.is_some() || written.generate.is_some() {
+                return Err(self.invalid(
+                    at,
+                    "sets `stored = false` beside `default` or `generate`; the value is asked for each run, and nothing stands in for it",
+                ));
+            }
+            if placement_written(written) {
+                return Err(self.invalid(
+                    at,
+                    "sets `stored = false`, so it has no placement; drop its custody and storage fields, or declare it in a profile that does not inherit them",
+                ));
+            }
+        } else if asking.is_some() && (written.default.is_some() || written.generate.is_some()) {
+            return Err(self.invalid(
+                at,
+                "sets `prompt` beside `default` or `generate`; one value has one source",
+            ));
+        }
+        Ok(asking)
+    }
+
     fn user(&self, at: &str, field: &str, user: &str) -> Result<()> {
         if self.users.contains_key(user) {
             Ok(())
+        } else if self.recovery_keys.contains_key(user) {
+            Err(self.invalid(
+                at,
+                format!("`{field}` names '{user}', a recovery key, which holds nothing; name it in `recoverable_by`"),
+            ))
         } else {
             Err(self.invalid(
                 at,
@@ -635,9 +846,48 @@ impl Judge<'_> {
         })
     }
 
+    fn recoverable_by(&self, at: &str, written: &Declaration) -> Result<Vec<String>> {
+        let mut names = written.recoverable_by.clone().unwrap_or_default();
+        names.sort();
+        if names.windows(2).any(|pair| pair.first() == pair.last()) {
+            return Err(self.invalid(at, "`recoverable_by` names one recovery key twice"));
+        }
+        match names
+            .iter()
+            .find(|name| !self.recovery_keys.contains_key(*name))
+        {
+            Some(name) => Err(self.invalid(
+                at,
+                format!("`recoverable_by` names '{name}', which [recovery_keys] does not declare"),
+            )),
+            None => Ok(names),
+        }
+    }
+
     fn storing(&self, at: &str, written: &Declaration) -> Result<Storing> {
+        let accepted = written.accept_unencrypted_boot.unwrap_or(false);
+        let bootloader = written.needed_for.as_deref() == Some("bootloader");
+        if bootloader && !accepted {
+            return Err(self.invalid(
+                at,
+                format!(
+                    "`{}` has needed_for = \"bootloader\", so the boot loader writes its value to the boot partition, which on most machines is not encrypted; set accept_unencrypted_boot = true to accept that",
+                    written.key
+                ),
+            ));
+        }
+        if accepted && !bootloader {
+            return Err(self.invalid(
+                at,
+                format!(
+                    "`{}` sets accept_unencrypted_boot, which only needed_for = \"bootloader\" takes",
+                    written.key
+                ),
+            ));
+        }
         Ok(Storing {
             custody: self.custody(at, written)?,
+            recoverable_by: self.recoverable_by(at, written)?,
             format: written.format.clone().unwrap_or_else(|| "yaml".to_owned()),
             sops_key: written.sops_key.clone(),
             rotation: written.rotation.clone(),
@@ -648,6 +898,7 @@ impl Judge<'_> {
                 .needed_for
                 .clone()
                 .unwrap_or_else(|| "services".to_owned()),
+            accept_unencrypted_boot: accepted,
             delivery: written
                 .delivery
                 .clone()
@@ -691,8 +942,9 @@ impl Judge<'_> {
                 .extract
                 .as_ref()
                 .and_then(|extract| extract.from.as_ref())
+                .or(one.conversion.as_ref().map(|conversion| &conversion.from))
             {
-                let (target, _) = effective.get_key_value(source).ok_or_else(|| {
+                let (target, read) = effective.get_key_value(source).ok_or_else(|| {
                     self.invalid(
                         at,
                         format!(
@@ -701,6 +953,7 @@ impl Judge<'_> {
                         ),
                     )
                 })?;
+                self.source(at, one, read)?;
                 targets.push(target.as_str());
             }
             edges.insert(entry, targets);
@@ -719,7 +972,38 @@ impl Judge<'_> {
         Ok(())
     }
 
-    /// Every `generate.files` entry is a declaration of the same profile.
+    /// What `from` may name: not a converted declaration, whose own source is
+    /// the one to read, and for a conversion not a PKCS#12 archive.
+    fn source(&self, at: &str, one: &Effective, read: &Effective) -> Result<()> {
+        if read.conversion.is_some() {
+            return Err(self.invalid(
+                at,
+                format!(
+                    "`{}` reads from `{}`, which is converted itself; name the declaration that one reads from",
+                    one.key, read.key
+                ),
+            ));
+        }
+        let remedy = match read.kind.as_deref() {
+            Some("x509_identity") => {
+                "an x509_identity, which is a PKCS#12 archive and is not decoded; convert the certificate or private_key output of its generator"
+            }
+            Some("pkcs12_keystore") => {
+                "a pkcs12_keystore, which is a PKCS#12 archive and is not decoded; convert the declaration its key or certificate comes from"
+            }
+            _ => return Ok(()),
+        };
+        if one.conversion.is_some() {
+            return Err(self.invalid(
+                at,
+                format!("`{}` converts `{}`, {remedy}", one.key, read.key),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Every `generate.files` entry, and every entry an option names as a
+    /// source, is a declaration of the same profile.
     fn generated_files(
         &self,
         profile: &str,
@@ -730,6 +1014,18 @@ impl Judge<'_> {
                 continue;
             };
             for (entry, file) in &generating.written.files {
+                if effective
+                    .get(entry)
+                    .is_some_and(|target| target.unstored || target.asking.is_some())
+                {
+                    return Err(self.invalid(
+                        &format!("[profiles.{profile}.{}]", one.key),
+                        format!(
+                            "`generate.files` names `{}`, which is asked for rather than generated",
+                            file.key
+                        ),
+                    ));
+                }
                 if !effective.contains_key(entry) {
                     return Err(self.invalid(
                         &format!("[profiles.{profile}.{}]", one.key),
@@ -739,6 +1035,29 @@ impl Judge<'_> {
                         ),
                     ));
                 }
+            }
+            for option in crate::typed::options::sources(generating.kind) {
+                let Some(OptionValue::Str(key)) = generating.written.options.get(*option) else {
+                    continue;
+                };
+                let rule = match super::names::entry_of(key) {
+                    None => {
+                        format!("`generate.{option}` names `{key}`, which is not a declaration key")
+                    }
+                    Some(entry) => match effective.get(&entry) {
+                        None => format!(
+                            "`generate.{option}` names `{key}`, which profile '{profile}' does not declare"
+                        ),
+                        Some(source) if source.unstored => format!(
+                            "`generate.{option}` names `{key}`, which is asked for each run rather than stored, so a generator cannot read it"
+                        ),
+                        Some(source) if source.storing.is_none() => format!(
+                            "`generate.{option}` names `{key}`, which is derived rather than stored, so a generator cannot read it"
+                        ),
+                        Some(_) => continue,
+                    },
+                };
+                return Err(self.invalid(&format!("[profiles.{profile}.{}]", one.key), rule));
             }
         }
         Ok(())
@@ -776,11 +1095,16 @@ impl Judge<'_> {
     }
 }
 
+/// Why `pem` and `der` are refused where nothing is converted.
+const NO_KEY_ENCODING: &str = "pem and der are the encodings of a conversion `type`; on a stored \
+    declaration `format` is the ciphertext format";
+
 fn placement_written(written: &Declaration) -> bool {
     written.held_by.is_some()
         || written.shared_with.is_some()
         || written.carried_by.is_some()
         || written.shared.is_some()
+        || written.recoverable_by.is_some()
         || written.format.is_some()
         || written.sops_key.is_some()
         || written.rotation.is_some()
@@ -788,6 +1112,7 @@ fn placement_written(written: &Declaration) -> bool {
         || written.owner.is_some()
         || written.group.is_some()
         || written.needed_for.is_some()
+        || written.accept_unencrypted_boot.is_some()
         || written.delivery.is_some()
         || written.intermediary.is_some()
         || written.fallback.is_some()
@@ -843,6 +1168,122 @@ mod tests {
 
     fn declarations(body: &str) -> Result<Declarations> {
         Declarations::from_file(parse::parse_named(&format!("{HEAD}{body}"), "safix.toml")?)
+    }
+
+    #[test]
+    fn a_conversion_is_derived_and_takes_its_encoding_from_format() {
+        let declared = declarations(
+            "[profiles.default]\nTLS = { format = \"binary\" }\n\
+             CERT = { type = \"x509_certificate\", from = \"TLS\" }\n\
+             [profiles.production]\nCERT = { format = \"der\", as_path = true }\n",
+        )
+        .unwrap();
+        let cert = one(&declared, "default", "cert");
+        assert_eq!(
+            cert.conversion,
+            Some(Conversion {
+                kind: KeyType::Certificate,
+                format: KeyEncoding::Pem,
+                from: "tls".to_owned(),
+            })
+        );
+        assert_eq!(cert.storing, None);
+        let production = one(&declared, "production", "cert");
+        assert_eq!(
+            production.conversion.as_ref().map(|one| one.format),
+            Some(KeyEncoding::Der)
+        );
+        assert_eq!(
+            one(&declared, "default", "tls")
+                .storing
+                .as_ref()
+                .map(|storing| storing.format.as_str()),
+            Some("binary")
+        );
+    }
+
+    #[test]
+    fn key_encodings_and_sources_without_a_conversion_are_refused_by_name() {
+        for (body, field) in [
+            ("A = { format = \"pem\" }", "`format`"),
+            ("A = { type = \"password\", format = \"der\" }", "`format`"),
+            ("A = {}\nB = { from = \"A\" }", "`from`"),
+            (
+                "A = {}\nB = { type = \"x509_identity\", from = \"A\" }",
+                "`from`",
+            ),
+        ] {
+            let error = declarations(&format!("[profiles.default]\n{body}\n")).unwrap_err();
+            assert_eq!(
+                error.code().as_str(),
+                "safix::declaration_field_refused",
+                "{body}: {error}"
+            );
+            assert!(error.to_string().contains(field), "{body}: {error}");
+        }
+    }
+
+    #[test]
+    fn a_conversion_is_refused_each_misuse() {
+        for (fields, says) in [
+            ("type = \"x509_certificate\"", "without `from`"),
+            (
+                "type = \"x509_certificate\", from = \"TLS\", format = \"binary\"",
+                "is pem or der",
+            ),
+            (
+                "type = \"x509_certificate\", from = \"TLS\", format = \"der\"",
+                "as_path = true",
+            ),
+            (
+                "type = \"x509_certificate_chain\", from = \"TLS\", format = \"der\", as_path = true",
+                "only pem carries",
+            ),
+            (
+                "type = \"x509_certificate\", from = \"TLS\", encoding = \"base64\"",
+                "sets no composed, extract or encoding",
+            ),
+            (
+                "type = \"x509_certificate\", from = \"TLS\", mode = \"0444\"",
+                "has no placement",
+            ),
+            (
+                "type = \"x509_certificate\", from = \"TLS\", default = \"d\"",
+                "sets no default",
+            ),
+            (
+                "type = \"x509_certificate\", from = \"TLS\", generate = true",
+                "nothing is generated into it",
+            ),
+            (
+                "type = \"x509_certificate\", from = \"NONE\"",
+                "does not declare",
+            ),
+            (
+                "type = \"x509_certificate\", from = \"OTHER\"",
+                "is converted itself",
+            ),
+            (
+                "from = \"OTHER\", extract = { format = \"json\", pointer = \"/a\" }",
+                "is converted itself",
+            ),
+            (
+                "type = \"pkcs8_private_key\", from = \"P12\"",
+                "PKCS#12 archive",
+            ),
+        ] {
+            let error = declarations(&format!(
+                "[profiles.default]\nTLS = {{}}\nP12 = {{ type = \"x509_identity\" }}\n\
+                 OTHER = {{ type = \"x509_issuer_chain\", from = \"TLS\" }}\nX = {{ {fields} }}\n"
+            ))
+            .unwrap_err();
+            assert_eq!(
+                error.code().as_str(),
+                "safix::declaration_invalid",
+                "{fields}: {error}"
+            );
+            assert!(error.to_string().contains(says), "{fields}: {error}");
+        }
     }
 
     #[test]

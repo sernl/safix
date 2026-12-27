@@ -1,0 +1,15 @@
+[project]
+name = "fixture"
+revision = "1.0"
+
+[users.alice]
+recipient = "age1fixturedeclaaa0000000000000000000000000000000000000000000000"
+
+[profiles.default]
+deploy-password = { description = "Deploy password", prompt = true }
+otp = { stored = false, description = "One-time code", prompt = { type = "line" } }
+unlock-key = { stored = false, prompt = true, encoding = "base64", as_path = true }
+login = { composed = "alice:${OTP}" }
+
+[scopes.deploy]
+secrets = ["deploy-password", "login"]

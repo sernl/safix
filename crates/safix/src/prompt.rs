@@ -353,6 +353,12 @@ fn terminal() -> Option<File> {
         .and_then(|_| File::options().read(true).open(crate::tty::DEVICE).ok())
 }
 
+/// Whether a prompt would be read from the terminal rather than from standard
+/// input.
+pub fn terminal_reachable() -> bool {
+    terminal().is_some()
+}
+
 /// Which answers mean yes, which is the shell runtime's own list.
 fn affirmative(answer: Option<&str>) -> bool {
     matches!(answer, Some("y" | "Y" | "yes" | "YES"))

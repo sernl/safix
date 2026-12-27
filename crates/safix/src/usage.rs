@@ -240,6 +240,11 @@ never their contents. The exit status is the same with or without it.
   fly              a Fly.io app secret, created where absent and never read
   cloudflare       a Cloudflare Secrets Store secret, created where absent and
                    never read
+  cloudflare-worker
+                   a secret of one Cloudflare Worker, added to a new version
+                   and left undeployed
+  vercel           a sensitive Vercel environment variable, created where
+                   absent and never read
 
 \u{2500}\u{2500} every target \u{2500}\u{2500}
 Both sides of each selected mapping are read and compared, through the store's
@@ -344,13 +349,21 @@ INFISICAL_TOKEN or INFISICAL_UNIVERSAL_AUTH_ACCESS_TOKEN; safix never logs in.
 Secrets under a declared prefix that no mapping declares are reported as
 lingering, leaving out the companions named <NAME>_SAFIX_SYNC_STATE.
 
-\u{2500}\u{2500} the fly and cloudflare targets \u{2500}\u{2500}
-Fly.io and Cloudflare Secrets Store never return a stored value, so only names
-are read, through curl and the service's API: a declared name that is absent
-is diverged, and one that exists is unjudgeable, because its value cannot be
-compared. curl reads the token from FLY_API_TOKEN or CLOUDFLARE_API_TOKEN;
-safix does not. Names no mapping declares, in an app or store some mapping
-names, are reported as lingering.
+\u{2500}\u{2500} the fly, cloudflare and vercel targets \u{2500}\u{2500}
+Fly.io, Cloudflare Secrets Store and Vercel never return a stored value, so
+only names are read, through curl and the service's API: a declared name that
+is absent is diverged, and one that exists is unjudgeable, because its value
+cannot be compared. curl reads the token from FLY_API_TOKEN,
+CLOUDFLARE_API_TOKEN or VERCEL_TOKEN; safix does not. Names no mapping
+declares, in an app, store or project some mapping names, are reported as
+lingering. On vercel a name exists where one of the declared environments has
+it for the same branch.
+
+\u{2500}\u{2500} the cloudflare-worker target \u{2500}\u{2500}
+The names of the Worker's deployed versions and of its latest one are read. A
+name in neither is diverged. One in the deployed version, one only in a
+version nobody has deployed and one another kind of binding has are each
+unjudgeable, with the reason and, for the second, the version.
 
 \u{2500}\u{2500} why this is a verb of its own and not four more rows in `check` \u{2500}\u{2500}
 `check` decrypts nothing, which is what lets one machine judge files
@@ -424,6 +437,11 @@ refusal alone, in both modes.
   fly              a Fly.io app secret, created where absent and never read
   cloudflare       a Cloudflare Secrets Store secret, created where absent and
                    never read
+  cloudflare-worker
+                   a secret of one Cloudflare Worker, added to a new version
+                   and left undeployed
+  vercel           a sensitive Vercel environment variable, created where
+                   absent and never read
 
 \u{2500}\u{2500} the clan target \u{2500}\u{2500}
 Moves values across the boundary to or from clan, one declared mapping at a
@@ -904,15 +922,27 @@ back after it. No mode deletes a secret; the values a write replaces stay in
 the service's version history. A run without a token the service accepts is
 refused before any mapping is read, naming what you run.
 
-\u{2500}\u{2500} the fly and cloudflare targets \u{2500}\u{2500}
-Fly.io and Cloudflare Secrets Store never return a stored value, so backup is
+\u{2500}\u{2500} the fly, cloudflare and vercel targets \u{2500}\u{2500}
+Fly.io, Cloudflare Secrets Store and Vercel never return a value, so backup is
 the only mode: it creates a name that is absent, with a request the service
 refuses where the name exists, and replaces none. A name that exists is
 refused with the command that replaces it. The request goes through curl 8.3.0
 or later, the value in the body curl reads on standard input, and curl reads
-the token from FLY_API_TOKEN or CLOUDFLARE_API_TOKEN itself. A create that
-fails for any other reason ends this run's creates there. A created secret
-reaches an app or a Worker with its next deploy.
+the token from FLY_API_TOKEN, CLOUDFLARE_API_TOKEN or VERCEL_TOKEN itself. A
+create that fails for any other reason ends this run's creates there. A
+created secret reaches an app, a Worker or a project with its next deploy.
+
+\u{2500}\u{2500} the cloudflare-worker target \u{2500}\u{2500}
+backup is the only mode: it adds a secret the Worker does not have to a new
+version and deploys nothing. The report names the version and prints the
+command that deploys it. The latest version has to be the only one deployed,
+so nothing but the secret waits in the new one; a name any binding has is
+refused. safix then checks that the new version directly follows the one it
+read, and refuses it as a conflict, naming the version not to deploy, where
+another change came in between. Cloudflare's list of versions can lag, and the
+run waits for it for up to five and a half minutes. Until the version is
+deployed, wrangler secret put is refused for that Worker, and its next upload
+inherits the secret.
 ";
 
 /// `safix get -h`.
@@ -928,8 +958,8 @@ can offer a choice of what to show; a script wants this one.
 
 Under a safix.toml, <name> is the entry name (`DATABASE_URL` is `database_url`)
 and is read in the profile --profile selects. `get` prints the value as stored:
-a declaration's `encoding`, `extract` and `as_path` take effect in `safix run`,
-not here.
+a declaration's `encoding`, `extract` and `as_path`, and a certificate or key
+converted to PEM or DER, take effect in `safix run`, not here.
 
 An entry declaring `fallback` that holds no value in safix is read from the
 stores it names, as run reads it; --no-fallback refuses it as missing instead.
@@ -1048,7 +1078,7 @@ safix run --scope <scope> [<user>] -- <command> [<argument>...]
 safix run --only <name>... [<user>] -- <command> [<argument>...]
 safix run --all [<user>] -- <command> [<argument>...]
   [--inherit-identity] [--allow-disk-staging] [--redact | --no-redact]
-  [--set-missing] [--no-fallback] [--reason <text>]
+  [--set-missing | --ask-missing] [--no-fallback] [--reason <text>]
 
 Start <command> with the selected entries in its environment and exit with its
 status. Exactly one of --scope, --only or --all is given: a scope the
@@ -1060,7 +1090,8 @@ case with every other character an underscore. An entry declared as_path, and
 an age or binary entry, is written to a file readable by its owner alone in a
 memory-backed staging root, and its variable holds the file's path; the root is
 removed when the command exits. --allow-disk-staging accepts a disk-backed root
-where no memory-backed one exists.
+where no memory-backed one exists. A certificate, a chain or a PKCS#8 key read
+`from` another entry is converted in memory to the PEM or DER it declares.
 
 Refused before anything is decrypted: a variable the loader or the shell reads
 (PATH, LD_PRELOAD, BASH_ENV and the rest safix::variable_refused lists), two
@@ -1069,7 +1100,17 @@ unsatisfied presence group.
 
 --set-missing asks, at a terminal, for each selected required entry that holds
 no value and has no generator, as set --missing does, committing each value,
-and then starts the command; an entry left empty is still refused.
+and then starts the command; an entry left empty is still refused. An entry
+declared prompt = true is asked for this way without the flag.
+
+--ask-missing asks for the same entries once each and stores nothing: the
+answers go to the command alone and are forgotten when it exits. An entry
+declared stored = false is asked for this way at every run that selects it, or
+an entry composed from it; answered with nothing, a required one is refused and
+an optional one is left out. The access log names the entries asked for and
+says nothing of the answers. Both ways of asking read the terminal, not
+standard input, so a pipe into the command still reaches it, and without a
+terminal the run is refused before anything is decrypted.
 
 An entry declaring `fallback` that holds no value in safix is read from the
 mapped stores it names, in order. The next store is asked only when one says
@@ -1210,14 +1251,19 @@ it, and the run exits non-zero when at least one finding fails:
   - generated values a dependency of which was written after them, by set,
     edit or sync
   - values past the deadline their rotation policy set
+  - a machine declared pending, whose recipient is not declared yet, with the
+    files that wait for it
 
-Four findings are notes, which do not fail the run: a raw age file whose
+Some findings are notes, which do not fail the run: a raw age file whose
 stanzas are all SSH and match its declared SSH recipients, because a four-byte
 tag can be collided with, so the match does not establish the keys; an optional
 entry that holds no value; an entry declaring `fallback` that holds none, which
 run, env and get read from the mapped stores it names and no profile installs;
-and, under a declaration file, a sops or age program found on PATH because
-SAFIX_SOPS or SAFIX_AGE does not name one. A report of notes alone closes with \"no drift\" and exits zero.
+under a declaration file, a sops or age program found on PATH because SAFIX_SOPS
+or SAFIX_AGE does not name one; and a recovery key that no entry names, that a
+file does not hold yet, or whose entry left a value in the file it moved from,
+with the commands that finish the move. A report of notes alone closes with
+\"no drift\" and exits zero.
 
 `fix` handles the policy and the recipients. The rest are decisions rather than
 convergences — a value is minted or typed, an unclaimed one is declared or
@@ -1225,6 +1271,9 @@ deleted, a file no placement names is removed after a new value if its readers
 are to lose it, a value whose generator has changed is either regenerated or
 the edit is reverted, and a value derived before its input changed is
 regenerated by its own entry — so nothing here does them for you.
+
+Where recovery keys are declared, the report ends with each one, its note and
+every entry it can open.
 
 The generator classes are answered from the generator-record tree — plaintext
 files per value, under `flake.safix.storage.generatorRecords` or
@@ -1329,9 +1378,10 @@ refusal rather than a silent fall back to somewhere else \u{2014} and it is
 verified like any one of them.
 
 What that bounds, and what it does not. Overwriting a page of a memory-backed
-filesystem does not reach a copy already written to swap. A mode-0700 directory
-is readable by every process running as you for the length of the run, where the
-pipe this replaced was readable by neither a third process nor a shell.
+filesystem does not reach a copy already written to swap or to a hibernation
+image. A mode-0700 directory is readable by every process running as you for the
+length of the run, where the pipe this replaced was readable by neither a third
+process nor a shell.
 
 What the directory no longer has to carry alone is the script. It runs inside a
 sandbox, so a copy of $in/dep/name to somewhere this command does not look fails
@@ -1352,6 +1402,11 @@ remains yours to get right is what a granted connection carries.
 
 There is no --no-sandbox and nothing spelled otherwise. Where no backend runs,
 this refuses before the first fragment and names what it looked for.
+
+A pkcs12_keystore or reencoded_private_key generator reads the entries its
+options name and runs openssl over them in the same sandbox, started without
+nix: SAFIX_OPENSSL and, on linux, SAFIX_BWRAP name the programs. A PKCS#12 file
+is written and never read in.
 
 \u{2500}\u{2500} under --entry \u{2500}\u{2500}
 The sandbox above resolves its own tools through nix shell, a flake-only
@@ -1861,6 +1916,10 @@ moment it boots. safix mints no machine identity: --identity PATH names a
 private key the operator already holds, and the command refuses before
 writing anything when its derived recipient does not match the machine's
 declared one.
+
+A host that mints its own identity at its first activation needs no upload:
+declare it with flake.safix.machines.<machine>.pending instead, and declare the
+recipient its refused installation prints.
 
 \u{2500}\u{2500} --directory: a pre-seed tree, touching no network \u{2500}\u{2500}
 Writes DIR/etc/ssh/ssh_host_ed25519_key at mode 0600 and

@@ -33,6 +33,16 @@
         "$ref": "#/$defs/agePlugin"
       }
     },
+    "recovery_keys": {
+      "description": "Keys that open the entries naming them in `recoverable_by` and nothing else.",
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/name"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/recoveryKey"
+      }
+    },
     "rotation": {
       "type": "object",
       "additionalProperties": {
@@ -147,6 +157,12 @@
     "cloudflare": {
       "$ref": "#/$defs/cloudflare"
     },
+    "cloudflare-worker": {
+      "$ref": "#/$defs/cloudflare-worker"
+    },
+    "vercel": {
+      "$ref": "#/$defs/vercel"
+    },
     "mirrors": {
       "type": "object",
       "additionalProperties": {
@@ -207,6 +223,24 @@
         "generate": {
           "description": "The arguments `age-plugin-<name>` prints a new identity for on standard output, run by `safix enroll --plugin <name>`.",
           "$ref": "#/$defs/strings"
+        }
+      }
+    },
+    "recoveryKey": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "recipient",
+        "note"
+      ],
+      "properties": {
+        "recipient": {
+          "description": "The public half of the key, which no user and no other recovery key may also have.",
+          "type": "string"
+        },
+        "note": {
+          "description": "Where the private half is kept.",
+          "type": "string"
         }
       }
     },
@@ -462,7 +496,13 @@
             "jwk_private_key",
             "age_identity",
             "x509_identity",
-            "dhparams"
+            "dhparams",
+            "pkcs12_keystore",
+            "reencoded_private_key",
+            "x509_certificate",
+            "x509_certificate_chain",
+            "x509_issuer_chain",
+            "pkcs8_private_key"
           ]
         },
         "generate": {
@@ -489,6 +529,33 @@
           ]
         },
         "redact": {
+          "type": "boolean"
+        },
+        "prompt": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "type": {
+                  "enum": [
+                    "hidden",
+                    "line",
+                    "multiline",
+                    "multiline-hidden"
+                  ]
+                },
+                "description": {
+                  "type": "string"
+                }
+              }
+            }
+          ]
+        },
+        "stored": {
           "type": "boolean"
         },
         "extract": {
@@ -526,6 +593,10 @@
         "carried_by": {
           "$ref": "#/$defs/strings"
         },
+        "recoverable_by": {
+          "description": "The recovery keys, by name in [recovery_keys], that open the value besides those who hold it.",
+          "$ref": "#/$defs/strings"
+        },
         "shared": {
           "type": "boolean"
         },
@@ -536,7 +607,9 @@
             "dotenv",
             "ini",
             "binary",
-            "age"
+            "age",
+            "pem",
+            "der"
           ]
         },
         "sops_key": {
@@ -559,8 +632,12 @@
             "services",
             "users",
             "activation",
-            "initrd"
+            "initrd",
+            "bootloader"
           ]
+        },
+        "accept_unencrypted_boot": {
+          "type": "boolean"
         },
         "delivery": {
           "enum": [
@@ -583,7 +660,6 @@
         "providers": false,
         "ref": false,
         "refs": false,
-        "prompt": false,
         "credentials": false,
         "path": false,
         "generator": false,
@@ -3115,6 +3191,168 @@
         }
       }
     },
+    "cloudflare-workerSide": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "account",
+        "worker",
+        "name"
+      ],
+      "properties": {
+        "account": {
+          "type": "string"
+        },
+        "worker": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "fields": {
+          "$ref": "#/$defs/storeFields"
+        }
+      }
+    },
+    "cloudflare-workerMapping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "safix",
+        "cloudflare-worker"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "backup"
+          ]
+        },
+        "safix": {
+          "$ref": "#/$defs/storeSafixSide"
+        },
+        "cloudflare-worker": {
+          "$ref": "#/$defs/cloudflare-workerSide"
+        }
+      }
+    },
+    "cloudflare-workerMirrorLeg": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "cloudflare-worker"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "backup"
+          ]
+        },
+        "cloudflare-worker": {
+          "$ref": "#/$defs/cloudflare-workerSide"
+        }
+      }
+    },
+    "cloudflare-worker": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mappings": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/cloudflare-workerMapping"
+          }
+        }
+      }
+    },
+    "vercelSide": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "project",
+        "name"
+      ],
+      "properties": {
+        "team": {
+          "type": "string"
+        },
+        "project": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "targets": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "production",
+              "preview",
+              "development"
+            ]
+          }
+        },
+        "branch": {
+          "type": "string"
+        },
+        "fields": {
+          "$ref": "#/$defs/storeFields"
+        }
+      }
+    },
+    "vercelMapping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "safix",
+        "vercel"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "backup"
+          ]
+        },
+        "safix": {
+          "$ref": "#/$defs/storeSafixSide"
+        },
+        "vercel": {
+          "$ref": "#/$defs/vercelSide"
+        }
+      }
+    },
+    "vercelMirrorLeg": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "vercel"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "backup"
+          ]
+        },
+        "vercel": {
+          "$ref": "#/$defs/vercelSide"
+        }
+      }
+    },
+    "vercel": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mappings": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/vercelMapping"
+          }
+        }
+      }
+    },
     "mirror": {
       "description": "Mappings expanded for every entry the named users hold whose name matches one of the globs and, with `scopes`, that one of those scopes lists; `{user}` and `{name}` are substituted in the far side's strings.",
       "type": "object",
@@ -3231,6 +3469,12 @@
         },
         "cloudflare": {
           "$ref": "#/$defs/cloudflareMirrorLeg"
+        },
+        "cloudflare-worker": {
+          "$ref": "#/$defs/cloudflare-workerMirrorLeg"
+        },
+        "vercel": {
+          "$ref": "#/$defs/vercelMirrorLeg"
         }
       }
     }

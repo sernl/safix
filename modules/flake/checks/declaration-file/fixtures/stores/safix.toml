@@ -270,6 +270,21 @@ mode = "backup"
 safix = { user = "alice", name = "mail-password" }
 cloudflare = { account = "985e105f4ecef8ad9ca31a8372d0c353", store = "023e105f4ecef8ad9ca31a8372d0c353", name = "MAIL_PASSWORD_2", scopes = ["ai_gateway", "workers"] }
 
+[cloudflare-worker.mappings.mail]
+mode = "backup"
+safix = { user = "alice", name = "mail-password" }
+cloudflare-worker = { account = "985e105f4ecef8ad9ca31a8372d0c353", worker = "web", name = "MAIL_PASSWORD" }
+
+[vercel.mappings.mail]
+mode = "backup"
+safix = { user = "alice", name = "mail-password" }
+vercel = { team = "team_a1", project = "web", name = "MAIL_PASSWORD", targets = ["preview", "production"] }
+
+[vercel.mappings.branch]
+mode = "backup"
+safix = { user = "alice", name = "mail-password" }
+vercel = { team = "team_a1", project = "web", name = "MAIL_PASSWORD", targets = ["preview"], branch = "feature-1" }
+
 [mirrors.servers]
 users = ["bob"]
 names = ["api-key"]
@@ -284,6 +299,8 @@ doppler = { mode = "backup", doppler = { name = "{name}" } }
 infisical = { mode = "backup", infisical = { name = "{name}" } }
 fly = { mode = "backup", fly = { app = "{user}", name = "API_KEY" } }
 cloudflare = { mode = "backup", cloudflare = { account = "985e105f4ecef8ad9ca31a8372d0c353", store = "023e105f4ecef8ad9ca31a8372d0c353", name = "{name}", scopes = [] } }
+cloudflare-worker = { mode = "backup", cloudflare-worker = { account = "985e105f4ecef8ad9ca31a8372d0c353", worker = "{user}", name = "API_KEY" } }
+vercel = { mode = "backup", vercel = { project = "{user}", name = "API_KEY", targets = ["production"] } }
 
 [mirrors.keyring]
 users = ["alice", "bob"]

@@ -745,6 +745,8 @@ fn levels() -> Vec<Level> {
     let recovery = format!("{PROJECT}[users.alice.recovery_recipients.paper]\nkey = \"k\"\n");
     let storage = format!("{PROJECT}[storage]\n");
     let plugin = format!("{PROJECT}[age_plugins.tpm]\n");
+    let recovery_key =
+        format!("{PROJECT}[recovery_keys.offsite]\nrecipient = \"age1x\"\nnote = \"n\"\n");
     let rotation = format!("{PROJECT}[rotation.weekly]\nevery = \"1w\"\n");
     let scope = format!("{PROJECT}[scopes.db]\nsecrets = [\"TOKEN\"]\n");
     let defaults = format!("{PROJECT}[profiles.default.defaults]\n");
@@ -757,6 +759,7 @@ fn levels() -> Vec<Level> {
                 ("project", PROJECT.to_owned()),
                 ("users", users.clone()),
                 ("age_plugins", plugin.clone()),
+                ("recovery_keys", recovery_key.clone()),
                 ("storage", storage.clone()),
                 ("rotation", rotation.clone()),
                 ("profiles", format!("{PROJECT}[profiles.default]\n")),
@@ -801,6 +804,11 @@ fn levels() -> Vec<Level> {
                 ("infisical", format!("{PROJECT}[infisical]\n")),
                 ("fly", format!("{PROJECT}[fly]\n")),
                 ("cloudflare", format!("{PROJECT}[cloudflare]\n")),
+                (
+                    "cloudflare-worker",
+                    format!("{PROJECT}[cloudflare-worker]\n"),
+                ),
+                ("vercel", format!("{PROJECT}[vercel]\n")),
                 ("bitwarden", format!("{PROJECT}[bitwarden]\n")),
                 ("onepassword", format!("{PROJECT}[onepassword]\n")),
                 ("mirrors", format!("{PROJECT}[mirrors]\n")),
@@ -913,6 +921,16 @@ fn levels() -> Vec<Level> {
             unknown: format!("{plugin}nonesuch = \"x\"\n"),
         },
         Level {
+            name: "recovery-key",
+            properties: "/$defs/recoveryKey/properties",
+            read: vec![
+                ("recipient", recovery_key.clone()),
+                ("note", recovery_key.clone()),
+            ],
+            refused: Vec::new(),
+            unknown: format!("{recovery_key}nonesuch = \"x\"\n"),
+        },
+        Level {
             name: "scope",
             properties: "/$defs/scope/properties",
             read: vec![
@@ -947,6 +965,8 @@ fn levels() -> Vec<Level> {
                 ("generate", "generate = true".to_owned()),
                 ("as_path", "as_path = true".to_owned()),
                 ("redact", "redact = true".to_owned()),
+                ("prompt", "prompt = true".to_owned()),
+                ("stored", "stored = false".to_owned()),
                 ("composed", "composed = \"x\"".to_owned()),
                 ("encoding", "encoding = \"hex\"".to_owned()),
                 ("extract", format!("{extract} }}")),
@@ -955,6 +975,7 @@ fn levels() -> Vec<Level> {
                 ("held_by", "held_by = \"alice\"".to_owned()),
                 ("shared_with", "shared_with = []".to_owned()),
                 ("carried_by", "carried_by = []".to_owned()),
+                ("recoverable_by", "recoverable_by = []".to_owned()),
                 ("shared", "shared = true".to_owned()),
                 ("format", "format = \"json\"".to_owned()),
                 ("sops_key", "sops_key = \"k\"".to_owned()),
@@ -963,6 +984,10 @@ fn levels() -> Vec<Level> {
                 ("owner", "owner = \"root\"".to_owned()),
                 ("group", "group = \"root\"".to_owned()),
                 ("needed_for", "needed_for = \"users\"".to_owned()),
+                (
+                    "accept_unencrypted_boot",
+                    "needed_for = \"bootloader\", accept_unencrypted_boot = true".to_owned(),
+                ),
                 ("delivery", "delivery = \"copy\"".to_owned()),
                 ("intermediary", "intermediary = true".to_owned()),
                 ("fallback", "fallback = []".to_owned()),
@@ -976,7 +1001,6 @@ fn levels() -> Vec<Level> {
                 "providers",
                 "ref",
                 "refs",
-                "prompt",
                 "credentials",
                 "path",
                 "generator",
@@ -1002,6 +1026,16 @@ fn levels() -> Vec<Level> {
             ],
             refused: Vec::new(),
             unknown: declaring("required = { nonesuch = \"g\" }"),
+        },
+        Level {
+            name: "prompt",
+            properties: "/$defs/declaration/properties/prompt/anyOf/1/properties",
+            read: vec![
+                ("type", declaring("prompt = { type = \"line\" }")),
+                ("description", declaring("prompt = { description = \"d\" }")),
+            ],
+            refused: Vec::new(),
+            unknown: declaring("prompt = { nonesuch = \"x\" }"),
         },
         Level {
             name: "extract",
@@ -1187,10 +1221,21 @@ fn the_editor_schema_enumerates_the_values_the_parser_reads() {
     let known: Vec<String> = safix_core::model::TypedKind::ALL
         .iter()
         .map(|kind| kind.as_str().to_owned())
+        .chain(
+            safix_core::key_format::KeyType::ALL
+                .iter()
+                .map(|kind| kind.as_str().to_owned()),
+        )
         .collect();
-    assert_eq!(types, known, "the schema's types are not the fifteen");
+    assert_eq!(
+        types, known,
+        "the schema's types are not the generated and the converted ones"
+    );
 
     for format in schema_enum(&schema, &format!("{declaration}/format/enum")) {
+        if safix_core::key_format::KeyEncoding::from_name(&format).is_some() {
+            continue;
+        }
         serde_json::from_value::<safix_core::ciphertext::Format>(serde_json::Value::String(
             format.clone(),
         ))
@@ -1219,6 +1264,14 @@ fn the_editor_schema_enumerates_the_values_the_parser_reads() {
         ));
         assert_eq!(parser_refusal(&text), None, "extract.format = {value}");
         corpus("declaration-file", &format!("value-extract-{value}"), &text);
+    }
+    for value in schema_enum(
+        &schema,
+        &format!("{declaration}/prompt/anyOf/1/properties/type/enum"),
+    ) {
+        let text = declaring(&format!("prompt = {{ type = \"{value}\" }}"));
+        assert_eq!(parser_refusal(&text), None, "prompt.type = {value}");
+        corpus("declaration-file", &format!("value-prompt-{value}"), &text);
     }
     for value in schema_enum(&schema, "/$defs/project/properties/resolver/enum") {
         let text = format!("{PROJECT}resolver = \"{value}\"\n");
@@ -1249,6 +1302,10 @@ fn shapes_the_parser_reads_the_editor_schema_accepts() {
             declaring("required = { at_least_one = [\"a\", \"b\"], exactly_one = \"c\" }"),
         ),
         ("generate-false", declaring("generate = false")),
+        (
+            "conversion",
+            declaring("type = \"x509_certificate\", from = \"OTHER\", format = \"der\""),
+        ),
         (
             "generate-options",
             declaring(
@@ -1328,7 +1385,6 @@ fn shapes_the_parser_refuses_the_editor_schema_refuses() {
         ),
         ("type-conversion", declaring("type = \"pkcs12\"")),
         ("type-unknown", declaring("type = \"nonesuch\"")),
-        ("format-pem", declaring("format = \"pem\"")),
         ("format-unknown", declaring("format = \"xml\"")),
         ("encoding", declaring("encoding = \"base32\"")),
         (

@@ -1,0 +1,17 @@
+[project]
+name = "fixture"
+revision = "1.0"
+
+[users.alice]
+recipient = "age1fixturedeclaaa0000000000000000000000000000000000000000000000"
+
+[profiles.default]
+otp = { stored = false }
+
+[mirrors.team]
+users = ["alice"]
+names = ["otp"]
+
+[mirrors.team.pass]
+mode = "safix-to-pass"
+pass = { path = "{name}" }

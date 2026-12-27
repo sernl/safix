@@ -187,7 +187,7 @@ fn a_run_on_a_terminal_hands_its_programs_no_master() {
 }
 
 /// The operator's own places, each of which some tool the suite starts reads.
-const OPERATORS: [&str; 57] = [
+const OPERATORS: [&str; 58] = [
     "HOME",
     "XDG_CONFIG_HOME",
     "XDG_DATA_HOME",
@@ -242,6 +242,7 @@ const OPERATORS: [&str; 57] = [
     "FLY_ACCESS_TOKEN",
     "CLOUDFLARE_ACCOUNT_ID",
     "CF_API_TOKEN",
+    "VERCEL_TOKEN",
     "SOPS_AGE_KEY_FILE",
     "SOPS_AGE_SSH_PRIVATE_KEY_FILE",
     "AGE_PASSPHRASE",

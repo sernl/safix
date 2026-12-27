@@ -57,7 +57,7 @@ In a coding agent's session the flag is the only way to give one, and `SAFIX_REA
 An entry declared with `as_path = true`, and an `age` or `binary` entry, reaches the command as a path to a file of mode `0400` in a staging root of mode `0700`, removed when the command exits.
 On Linux the root goes on `/dev/shm` or `$XDG_RUNTIME_DIR`, after safix has asked the kernel that the mount is tmpfs or ramfs.
 macOS has no mount safix can establish is memory-backed, so there such a run refuses unless you pass `--allow-disk-staging`, and the file is then written to disk, under `$TMPDIR` unless `SAFIX_STAGING_DIR` or `XDG_RUNTIME_DIR` names a directory.
-A tmpfs page can still be written to swap; ramfs cannot.
+A tmpfs page can still be written to swap; a ramfs page cannot, except by hibernation, which writes both to the resume device.
 
 To use a variable in the command line itself, let a shell inside the run expand it:
 
@@ -149,6 +149,69 @@ Without that the run is refused before any store is contacted, because your toke
 Some stores cannot be named, because their answer for an item they withhold is their answer for one that does not exist; the [declaration reference](../reference/declaration-file.md#fallback) lists which.
 No host installs a value this way, because an activation has no signed-in session, and neither `safix credential` nor the secretspec provider reads a store.
 
+## Ask for a value when the command starts
+
+An entry can have `safix run` ask for its value, either once, to store it, or each time, to store nothing.
+
+```toml title="modules/flake/checks/declaration-file/fixtures/guide-asked/safix.toml#entries"
+[profiles.default]
+DEPLOY_TOKEN = { description = "the deploy token", prompt = true }
+RELEASE_KEY = { prompt = { type = "multiline-hidden", description = "the PEM key the CA issued" }, as_path = true }
+OTP = { description = "the six digits", stored = false }
+
+[scopes.release]
+secrets = ["DEPLOY_TOKEN", "RELEASE_KEY", "OTP"]
+```
+
+```console
+$ safix run --scope release -- ./release.sh
+```
+
+The first run asks for `DEPLOY_TOKEN` and `RELEASE_KEY`, encrypts each to the people its declaration names, commits it and then asks for `OTP`.
+Later runs find the first two stored and ask for `OTP` alone.
+
+`prompt = true` asks as `safix set` does: hidden and twice.
+The table form chooses how: `hidden`, `line`, `multiline` or `multiline-hidden`, with a `description` to show, and `safix generate` then asks for a missing value too.
+Storing an answer to the table form stages it as a generator's output, so on macOS the run needs `--allow-disk-staging`, as `safix generate` does there; `prompt = true` stages nothing.
+An answer left empty stores nothing, and the run is refused because the entry holds no value.
+
+An entry declared `stored = false` has no file, no holder and no recipients.
+Its value is asked for at each run that delivers it or an entry composed from it, goes into the command's environment, and is forgotten when safix exits.
+Nothing about the value is written anywhere; the access log names the entry as one that was asked for.
+Answered with nothing, a required entry is refused with `safix::answer_empty` and an optional one is left out.
+`safix check` notes every such entry, `safix list` lists it apart from the stored ones, and `get`, `set`, `env` and the sync targets refuse it or pass over it, because there is no value to read.
+
+To do the same once, for an entry that is meant to be stored but holds nothing yet, pass `--ask-missing`; `--set-missing` is the flag that asks and stores:
+
+```console
+$ safix run --ask-missing --scope server -- npm run dev
+```
+
+Under a flake, declare both on the delivery entry; a stored one is still placed under a user:
+
+```nix
+{
+  flake.safix = {
+    users.alice.private.deploy-token = { };
+    delivery.entries = {
+      deploy-token.prompt = true;
+      otp = {
+        description = "the six digits";
+        stored = false;
+      };
+    };
+  };
+}
+```
+
+A stored entry that needs another kind of prompt declares it on its generator there, as in [Prompted secrets](generators.md#prompted-secrets).
+
+The questions are put to your terminal rather than read from standard input, so you can still pipe into the command.
+They are shown on standard error, so a run whose standard error you redirect asks without showing what for.
+With no terminal, as in CI, the run is refused with `safix::prompt_needs_terminal` before anything is decrypted.
+What you type before a question appears is discarded, and Ctrl-C leaves without starting the command and restores the terminal.
+A value typed for one run is still a value the command holds: everything [below](#what-each-way-of-delivering-exposes) about `run` applies to it.
+
 ## Mask values in what the command prints
 
 A command that logs its configuration, or a test that prints a failed request, can put a value it was given into its output, and from there into your terminal's scrollback or a CI log.
@@ -162,6 +225,7 @@ connecting to [REDACTED]
 The values masked are the delivered ones, each value a delivered one is composed or extracted from, such as `DB_PASSWORD` above, and the contents of each file `as_path` delivers.
 Each is also masked in its standard and URL-safe base64 spellings, padded or not, in its percent-encoded spelling with upper or lower hex, as a JSON string escapes it, and without one trailing newline.
 A value split across two of the command's writes is still masked.
+A certificate or key [converted](certificates-and-keys.md) on delivery is masked in both of its encodings, the bytes of each block and the PEM, and one delivered as `der` also in the wrapped lines `base64` prints.
 
 To mask without the flag, declare it: `redact = true` on a scope masks every run of that scope, and `redact = true` on an entry masks that entry whenever it is decrypted for a run.
 `redact = false` on an entry keeps it visible even when its scope or `--redact` asks for masking, and `--no-redact` turns masking off for one run.

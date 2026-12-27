@@ -31,6 +31,8 @@ See the revocation rule in [Custody](../concepts/custody.md).
 
    In `safix.toml`, remove the person from the entry's `shared_with` or `carried_by` list and commit; `safix group` refuses there, because groups are declared in nix.
 
+   For a recovery key, take its name out of the entry's `recoverableBy`, or `recoverable_by` in `safix.toml`; the entry then moves as a removed grant moves it.
+
 2. Read the shrink:
 
    ```console

@@ -76,6 +76,7 @@ Nothing here escrows it for you.
 The same rule decides a person's independence from an operator.
 Leaving [`flake.safix.users.<name>.recoveryRecipients`](../reference/declarations.md#flakesafixusersnamerecoveryrecipients) empty keeps their custody independent at a cost no later edit undoes: with only their activation key, losing it makes their files unopenable by everyone, operator included.
 An offline master key or a hardware token the person holds is the mitigation that keeps the independence — see [Hardware keys](hardware-keys.md).
+A key that opens a few chosen values rather than everything one person holds is a [recovery key](recovery-keys.md).
 
 ## Where the private material lives
 

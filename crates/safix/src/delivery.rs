@@ -12,7 +12,8 @@ use std::process::ExitCode;
 use safix_core::Error;
 use safix_core::access::{self, Access, Mode, Supplied};
 use safix_core::deliver::redact::{self, Redactor};
-use safix_core::deliver::{self, Child, Files, Masking, Selection, format::Format};
+use safix_core::deliver::{self, Child, Files, Masking, Missing, Selection, format::Format};
+use safix_core::generate::{self, Interaction as _};
 use safix_core::scratch;
 use safix_core::set;
 
@@ -78,7 +79,8 @@ pub(crate) fn selection_flag(
 
 /// Settle the reason and record the access, before anything is decrypted.
 ///
-/// For a plan that asks no store; [`settled`] is the one that may.
+/// For a plan that asks neither a store nor a person; [`settled`] is the one
+/// that may.
 pub(crate) fn record(
     workspace: &safix_core::Workspace,
     verb: access::Verb,
@@ -112,7 +114,7 @@ pub(crate) fn run_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     let mut inherit_identity = false;
     let mut allow_disk_staging = false;
     let mut masking: Option<Masking> = None;
-    let mut set_missing = false;
+    let mut missing: Option<Missing> = None;
     let mut fallback = true;
     let mut rest = arguments;
     let command = loop {
@@ -128,10 +130,11 @@ pub(crate) fn run_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
             word if selection_flag(word, &mut rest, &mut chosen, FORM)? => {}
             word if word == grammar::INHERIT_IDENTITY.spelling => inherit_identity = true,
             word if word == grammar::ALLOW_DISK_STAGING.spelling => allow_disk_staging = true,
-            word if word == grammar::SET_MISSING.spelling => set_missing = true,
+            word if word == grammar::SET_MISSING.spelling => either(&mut missing, Missing::Set)?,
+            word if word == grammar::ASK_MISSING.spelling => either(&mut missing, Missing::Ask)?,
             word if word == grammar::NO_FALLBACK.spelling => fallback = false,
-            word if word == grammar::REDACT.spelling => ask(&mut masking, Masking::Every)?,
-            word if word == grammar::NO_REDACT.spelling => ask(&mut masking, Masking::Off)?,
+            word if word == grammar::REDACT.spelling => either(&mut masking, Masking::Every)?,
+            word if word == grammar::NO_REDACT.spelling => either(&mut masking, Masking::Off)?,
             flag if flag.starts_with('-') => return Err(Refusal::Usage { form: FORM }),
             user if chosen.user.is_none() => chosen.user = Some(user.to_owned()),
             _ => return Err(Refusal::Usage { form: FORM }),
@@ -141,34 +144,32 @@ pub(crate) fn run_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
         return Err(Refusal::Usage { form: FORM });
     };
     let selection = chosen.selection("run")?;
-    if set_missing && !stream::stdin_is_a_terminal() {
+    if missing == Some(Missing::Set) && !stream::stdin_is_a_terminal() {
         return Err(Error::MissingNeedsTerminal.into());
     }
     // As `set --missing` does: what is typed before a prompt appears is not
     // echoed. Released before the command starts, which keeps the terminal.
-    let held = set_missing.then(crate::hold_terminal).flatten();
+    let mut held = missing.and_then(|_| crate::hold_terminal());
 
     let workspace = crate::workspace()?;
     let user = match chosen.user {
         Some(user) => user,
         None => workspace.default_user()?,
     };
-    let plan = deliver::prepare(&workspace, &user, &selection, fallback)?;
-    let mut plan = match settled(
-        &workspace,
-        plan,
-        &Settling {
-            verb: access::Verb::Run,
-            reason,
-            user: &user,
-            command: Some(program),
-            set_missing,
-            judged: false,
-        },
-    )? {
-        Ok(plan) => plan,
-        Err(status) => return Ok(crate::abort::exit_code(status)),
+    let missing = missing.unwrap_or(Missing::Declared);
+    let mut plan = deliver::prepare(&workspace, &user, &selection, Some(missing), fallback)?;
+    plan.judge()?;
+    let settling = Settling {
+        workspace: &workspace,
+        verb: access::Verb::Run,
+        user: &user,
+        command: Some(program),
+        missing: Some(missing),
+        allow_disk_staging,
     };
+    if let Err(status) = settling.settled(&mut plan, reason, &mut held)? {
+        return Ok(crate::abort::exit_code(status));
+    }
     drop(held);
     plan.mask(masking.unwrap_or(Masking::Declared));
     let mut delivery = plan.decrypt(Files::staged(allow_disk_staging))?;
@@ -209,15 +210,15 @@ pub(crate) fn run_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     Ok(crate::abort::exit_code(deliver::exit_status(status)))
 }
 
-/// Take `asked` as the run's masking; `--redact` with `--no-redact` is a
-/// usage error.
-fn ask(masking: &mut Option<Masking>, asked: Masking) -> Result<(), Refusal> {
-    if masking.is_some_and(|already| already != asked) {
+/// Take `said` as the run's answer to a question two flags answer; both
+/// flags together, as `--redact` with `--no-redact`, are a usage error.
+fn either<T: Copy + PartialEq>(answer: &mut Option<T>, said: T) -> Result<(), Refusal> {
+    if answer.is_some_and(|already| already != said) {
         return Err(Refusal::Usage {
             form: grammar::RUN.form,
         });
     }
-    *masking = Some(asked);
+    *answer = Some(said);
     Ok(())
 }
 
@@ -249,89 +250,147 @@ fn waited(
     }
 }
 
-/// What [`settled`] needs beside the plan.
+/// What [`Settling::settled`] needs beside the plan.
 struct Settling<'a> {
+    workspace: &'a safix_core::Workspace,
     verb: access::Verb,
-    reason: Option<String>,
     user: &'a str,
     command: Option<&'a str>,
-    set_missing: bool,
-    /// Whether the caller has judged the plan already.
-    judged: bool,
+    /// What a run does about a missing value; `None` for a verb that asks
+    /// nobody.
+    missing: Option<Missing>,
+    allow_disk_staging: bool,
 }
 
-/// The plan judged, its undecided entries asked of their stores, and the
-/// access recorded; `Err` holds the status of a `--set-missing` write that
-/// failed.
-///
-/// An entry no store could supply is refused before one is opened, and the reason
-/// is settled before one is asked. The record is written once the stores have
-/// answered, because it names them, and before any value is delivered. Under
-/// `--set-missing` the stores are asked first, so that only an entry none of
-/// them holds is prompted for.
-fn settled<'w>(
-    workspace: &'w safix_core::Workspace,
-    mut plan: deliver::Plan<'w>,
-    settling: &Settling<'_>,
-) -> Result<Result<deliver::Plan<'w>, i32>, Refusal> {
-    let undecided = !plan.pending()?.is_empty();
-    let judged_first = !(settling.judged || (undecided && settling.set_missing));
-    if judged_first && let Err(status) = judged(workspace, &mut plan, settling)? {
-        return Ok(Err(status));
-    }
-    let names: Vec<String> = plan.selected().into_iter().map(str::to_owned).collect();
-    let names: Vec<&str> = names.iter().map(String::as_str).collect();
-    let access = Access::begin(
-        workspace,
-        settling.verb,
-        settling.reason.clone().map(Supplied::flag),
-        settling.user,
-        &names,
-        &crate::Terminal,
-    )?;
-    if undecided {
-        plan.ask(&crate::Terminal, &mut crate::prompt::Prompted)?;
-        if let Err(status) = judged(workspace, &mut plan, settling)? {
-            return Ok(Err(status));
+impl Settling<'_> {
+    /// Supply what a judged plan is missing and record the access; `Err` holds
+    /// the status of a value that could not be stored.
+    ///
+    /// A run certain to ask is refused for want of a terminal first. The reason
+    /// comes before every store and every question, so a run refused for want
+    /// of one has contacted nobody and thrown no answer away. The stores come
+    /// before the operator, who is asked only for what none of them holds, and
+    /// answers that are stored before those that are not, because storing one
+    /// may fail. The record names both sources, so it follows them, and
+    /// precedes every decryption.
+    fn settled(
+        &self,
+        plan: &mut deliver::Plan<'_>,
+        reason: Option<String>,
+        held: &mut Option<crate::tty::Hold>,
+    ) -> Result<Result<(), i32>, Refusal> {
+        self.refuse_without_a_terminal(plan)?;
+        let names: Vec<String> = plan.selected().into_iter().map(str::to_owned).collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let access = Access::begin(
+            self.workspace,
+            self.verb,
+            reason.map(Supplied::flag),
+            self.user,
+            &names,
+            &crate::Terminal,
+        )?;
+        if !plan.pending()?.is_empty() {
+            plan.ask_stores(&crate::Terminal, &mut crate::prompt::Prompted)?;
+            plan.judge()?;
+            self.refuse_without_a_terminal(plan)?;
         }
+        let asked = match self.asked(plan, held)? {
+            Ok(asked) => asked,
+            Err(status) => return Ok(Err(status)),
+        };
+        access.record_supplied(
+            &crate::Terminal,
+            self.user,
+            &names,
+            self.command,
+            plan.answered(),
+            asked,
+        )?;
+        Ok(Ok(()))
     }
-    access.record_answered(
-        &crate::Terminal,
-        settling.user,
-        &names,
-        settling.command,
-        plan.answered(),
-    )?;
-    Ok(Ok(plan))
-}
 
-/// Judge the plan, asking for the values it is missing when `--set-missing`
-/// says to; `Err` holds the status of a set that failed.
-fn judged(
-    workspace: &safix_core::Workspace,
-    plan: &mut deliver::Plan<'_>,
-    settling: &Settling<'_>,
-) -> Result<Result<(), i32>, Refusal> {
-    match plan.judge() {
-        Err(Error::ValueMissing {
-            to_set,
-            to_generate,
-            ..
-        }) if settling.set_missing && to_generate.is_empty() => {
-            let status = set::run_missing_among(
-                workspace,
-                &crate::Terminal,
-                &mut crate::prompt::Prompted,
-                settling.user,
-                Some(&to_set),
-            )?;
-            if status != 0 {
+    /// Refuse a plan with something to ask for and no terminal to ask on,
+    /// naming every such entry.
+    fn refuse_without_a_terminal(&self, plan: &deliver::Plan<'_>) -> Result<(), Refusal> {
+        let mut entries = plan.to_store().to_vec();
+        entries.extend(plan.asks()?.into_iter().map(str::to_owned));
+        let answered_on_stdin =
+            self.missing == Some(Missing::Set) && stream::stdin_is_a_terminal();
+        if entries.is_empty() || answered_on_stdin || crate::prompt::terminal_reachable() {
+            return Ok(());
+        }
+        Err(Error::PromptNeedsTerminal { entries }.into())
+    }
+
+    /// Ask for every value the plan is still missing, first those that are
+    /// stored, and return the entries whose answers are kept nowhere.
+    fn asked(
+        &self,
+        plan: &mut deliver::Plan<'_>,
+        held: &mut Option<crate::tty::Hold>,
+    ) -> Result<Result<Vec<String>, i32>, Refusal> {
+        if plan.to_store().is_empty() && plan.asks()?.is_empty() {
+            return Ok(Ok(Vec::new()));
+        }
+        if held.is_none() {
+            // Whatever standard input is: a pipe there is the command's, and
+            // the questions are read from the terminal.
+            *held = crate::tty::hold();
+        }
+        if !plan.to_store().is_empty() {
+            if let Err(status) = self.stored(plan)? {
                 return Ok(Err(status));
             }
             plan.judge()?;
-            Ok(Ok(()))
+            if !plan.to_store().is_empty() {
+                return Err(plan.still_missing().into());
+            }
         }
-        judged => Ok(Ok(judged?)),
+        if plan.asks()?.is_empty() {
+            return Ok(Ok(Vec::new()));
+        }
+        crate::output::errln!(
+            "safix: what is typed here goes to {} alone; nothing keeps it.",
+            self.command.unwrap_or(self.verb.as_str())
+        );
+        Ok(Ok(plan.answer(&mut |question| {
+            crate::prompt::Prompted.prompt(question.kind, question.entry, question.description)
+        })?))
+    }
+
+    /// Ask for every entry the plan has to store, and store and commit it.
+    fn stored(&self, plan: &deliver::Plan<'_>) -> Result<Result<(), i32>, Refusal> {
+        let minted = |entry: &String| plan.minted_by_asking(entry).is_some();
+        for group in plan
+            .to_store()
+            .chunk_by(|one, next| !minted(one) && !minted(next))
+        {
+            let status = match group {
+                [entry] if minted(entry) => generate::run(
+                    self.workspace,
+                    &crate::Terminal,
+                    &mut crate::prompt::Prompted,
+                    self.user,
+                    generate::Select::Name(plan.minted_by_asking(entry).unwrap_or(entry)),
+                    generate::Options {
+                        allow_disk_staging: self.allow_disk_staging,
+                        ..generate::Options::default()
+                    },
+                )?,
+                entries => set::run_missing_among(
+                    self.workspace,
+                    &crate::Terminal,
+                    &mut crate::prompt::Prompted,
+                    self.user,
+                    Some(entries),
+                )?,
+            };
+            if status != 0 {
+                return Ok(Err(status));
+            }
+        }
+        Ok(Ok(()))
     }
 }
 
@@ -383,8 +442,15 @@ pub(crate) fn env_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
         Some(user) => user,
         None => workspace.default_user()?,
     };
-    let mut plan = deliver::prepare(&workspace, &user, &selection, fallback)?;
+    let mut plan = deliver::prepare(&workspace, &user, &selection, None, fallback)?;
     plan.judge()?;
+    if !plan.passed_over().is_empty() {
+        crate::output::errln!(
+            "safix: left out, because each is asked for by safix run or made from what is, and \
+             nothing keeps it: {}",
+            plan.passed_over().join(", ")
+        );
+    }
     deliver::format::check_variables(format, plan.variables())?;
     if let Some(entry) = plan.file_shaped().first() {
         return Err(Error::PathNotDeliverable {
@@ -392,21 +458,17 @@ pub(crate) fn env_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
         }
         .into());
     }
-    let plan = match settled(
-        &workspace,
-        plan,
-        &Settling {
-            verb: access::Verb::Env,
-            reason,
-            user: &user,
-            command: None,
-            set_missing: false,
-            judged: true,
-        },
-    )? {
-        Ok(plan) => plan,
-        Err(status) => return Ok(crate::abort::exit_code(status)),
+    let settling = Settling {
+        workspace: &workspace,
+        verb: access::Verb::Env,
+        user: &user,
+        command: None,
+        missing: None,
+        allow_disk_staging: false,
     };
+    if let Err(status) = settling.settled(&mut plan, reason, &mut None)? {
+        return Ok(crate::abort::exit_code(status));
+    }
     let delivery = plan.decrypt(Files::Refused)?;
     deliver::format::write(
         format,

@@ -8,9 +8,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::merge::{Custody, Declarations, Generating, Storage, Storing};
+use super::merge::{Asking, Custody, Declarations, Generating, Storage, Storing};
 use super::names;
-use super::parse::Recovery;
+use super::parse::{Recovery, RecoveryKey};
 use crate::model::{OptionValue, TypedKind};
 
 /// One further output of a generator, under its placement name.
@@ -20,16 +20,34 @@ pub(crate) struct GeneratorFile {
     pub(crate) output: Option<String>,
 }
 
-/// A typed generator, with every name expanded to its placement name.
+/// The one persisted prompt of a generator that asks for its value.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Prompt {
+    pub(crate) kind: String,
+    pub(crate) description: String,
+}
+
+/// A generator, with every name expanded to its placement name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Generator {
-    pub(crate) kind: TypedKind,
+    /// The type a typed generator mints, or `None` for one that asks.
+    pub(crate) kind: Option<TypedKind>,
+    pub(crate) prompt: Option<Prompt>,
     /// The options as written; the resolver judges them and fills defaults.
     pub(crate) options: BTreeMap<String, OptionValue>,
     pub(crate) files: BTreeMap<String, GeneratorFile>,
     pub(crate) runtime_inputs: Vec<String>,
     pub(crate) network: bool,
     pub(crate) tags: Vec<String>,
+}
+
+impl Generator {
+    /// The entries its options name as sources; none where it asks.
+    pub(crate) fn dependencies(&self) -> Vec<String> {
+        self.kind.map_or_else(Vec::new, |kind| {
+            crate::typed::options::dependencies(kind, &self.options)
+        })
+    }
 }
 
 /// What a placement carries about the entry it places.
@@ -39,7 +57,9 @@ pub(crate) struct Entry {
     pub(crate) sops_key: Option<String>,
     pub(crate) rotation: Option<String>,
     pub(crate) shared: bool,
+    pub(crate) recoverable_by: Vec<String>,
     pub(crate) needed_for: String,
+    pub(crate) accept_unencrypted_boot: bool,
     pub(crate) delivery: String,
     pub(crate) intermediary: bool,
     pub(crate) restart_units: Vec<String>,
@@ -68,6 +88,7 @@ pub(crate) struct Registry {
     pub(crate) rotation: BTreeMap<String, String>,
     /// `[age_plugins]` and the card plugin.
     pub(crate) age_plugins: crate::recipient::Plugins,
+    pub(crate) recovery_keys: BTreeMap<String, RecoveryKey>,
 }
 
 fn entry_of(storing: &Storing, shared: bool, generator: Option<Generator>) -> Entry {
@@ -76,7 +97,9 @@ fn entry_of(storing: &Storing, shared: bool, generator: Option<Generator>) -> En
         sops_key: storing.sops_key.clone(),
         rotation: storing.rotation.clone(),
         shared,
+        recoverable_by: storing.recoverable_by.clone(),
         needed_for: storing.needed_for.clone(),
+        accept_unencrypted_boot: storing.accept_unencrypted_boot,
         delivery: storing.delivery.clone(),
         intermediary: storing.intermediary,
         restart_units: storing.restart_units.clone(),
@@ -85,12 +108,22 @@ fn entry_of(storing: &Storing, shared: bool, generator: Option<Generator>) -> En
     }
 }
 
-/// A generator under one profile: its `files` named as the entries they place.
+/// A generator under one profile: its `files`, and the entries its options name
+/// as sources, named as the entries they place.
 fn generator_of(generating: &Generating, profile: &str) -> Generator {
     let written = &generating.written;
+    let mut options = written.options.clone();
+    for option in crate::typed::options::sources(generating.kind) {
+        if let Some(OptionValue::Str(key)) = options.get_mut(*option)
+            && let Some(entry) = names::entry_of(key)
+        {
+            *key = names::placement_name(&entry, profile);
+        }
+    }
     Generator {
-        kind: generating.kind,
-        options: written.options.clone(),
+        kind: Some(generating.kind),
+        prompt: None,
+        options,
         files: written
             .files
             .iter()
@@ -110,6 +143,26 @@ fn generator_of(generating: &Generating, profile: &str) -> Generator {
             .unwrap_or_else(|| vec!["coreutils".to_owned()]),
         network: written.network.unwrap_or(false),
         tags: written.tags.clone().unwrap_or_default(),
+    }
+}
+
+/// The generator `prompt = { … }` declares on the entry placed as `name`: no
+/// script, and one prompt of the entry's own name, persisted as its value.
+fn asking_generator(asking: &Asking, name: &str) -> Generator {
+    Generator {
+        kind: None,
+        prompt: Some(Prompt {
+            kind: asking.kind.clone(),
+            description: asking
+                .description
+                .clone()
+                .unwrap_or_else(|| name.to_owned()),
+        }),
+        options: BTreeMap::new(),
+        files: BTreeMap::new(),
+        runtime_inputs: vec!["coreutils".to_owned()],
+        network: false,
+        tags: Vec::new(),
     }
 }
 
@@ -140,7 +193,14 @@ pub(crate) fn registry(declarations: &Declarations) -> Registry {
             let generator = effective
                 .generating
                 .as_ref()
-                .map(|generating| generator_of(generating, profile));
+                .map(|generating| generator_of(generating, profile))
+                .or_else(|| {
+                    effective
+                        .asking
+                        .as_ref()
+                        .filter(|asking| asking.table)
+                        .map(|asking| asking_generator(asking, &name))
+                });
             match &storing.custody {
                 Custody::Held {
                     holder,
@@ -176,6 +236,7 @@ pub(crate) fn registry(declarations: &Declarations) -> Registry {
         storage: declarations.storage.clone(),
         rotation: declarations.rotation.clone(),
         age_plugins: crate::recipient::Plugins::with_declared(&declarations.age_plugins),
+        recovery_keys: declarations.recovery_keys.clone(),
     }
 }
 

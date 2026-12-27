@@ -1,0 +1,15 @@
+[project]
+name = "fixture"
+revision = "1.0"
+
+[users.alice]
+recipient = "age1fixturedeclaaa0000000000000000000000000000000000000000000000"
+
+[profiles.default]
+api-token = { held_by = "alice" }
+db-password = { held_by = "alice", type = "password", generate = true }
+
+[vercel.mappings.m]
+mode = "backup"
+safix = { user = "alice", name = "api-token" }
+vercel = { project = "web", name = "MY-TOKEN", targets = ["production"] }

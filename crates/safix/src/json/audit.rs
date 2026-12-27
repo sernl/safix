@@ -65,6 +65,20 @@ pub struct Mapping {
     /// outcome of `conflict` the hub raised across stores.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub contested_with: Option<Vec<String>>,
+    /// Where a value a sync wrote waits to be deployed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub staged: Option<Staged>,
+}
+
+/// A value written to a version nobody has deployed.
+#[derive(Debug, Serialize)]
+pub struct Staged {
+    /// The version's id.
+    pub version: String,
+    /// Its number.
+    pub number: u64,
+    /// The command that deploys it with everything else the run staged there.
+    pub deploy: String,
 }
 
 /// One target's section of a report.
@@ -96,6 +110,9 @@ pub struct Document {
     /// Every safix entry more than one compared store mapping names.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub linked: Vec<Linked>,
+    /// What each recovery key an entry names can open.
+    #[serde(rename = "recoveryKeys", skip_serializing_if = "Vec::is_empty")]
+    pub recovery_keys: Vec<super::recovery::RecoveryKey>,
 }
 
 /// One safix entry mapped to more than one store.
@@ -207,7 +224,15 @@ impl Document {
             envelope: Envelope::new(SCHEMA, report.is_clean()),
             targets,
             linked: linked(&report.linked),
+            recovery_keys: Vec::new(),
         }
+    }
+
+    /// The document naming what each recovery key can open.
+    #[must_use]
+    pub fn with_recovery_keys(mut self, opened: &[safix_core::recovery::Opened]) -> Self {
+        self.recovery_keys = super::recovery::keys(opened);
+        self
     }
 }
 
@@ -315,6 +340,7 @@ fn compared(
         fields: fields.map(<[&'static str]>::to_vec),
         refusal: refusal.map(cause),
         contested_with: None,
+        staged: None,
     }
 }
 
@@ -396,6 +422,7 @@ fn clan_target(report: &audit::ClanReport) -> Target {
                     fields: None,
                     refusal,
                     contested_with: None,
+                    staged: None,
                 }
             })
             .collect(),

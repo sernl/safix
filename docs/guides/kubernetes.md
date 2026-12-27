@@ -109,7 +109,8 @@ The refusal codes are under [Registered store targets](../reference/refusals.md#
 ## ConfigMaps
 
 A ConfigMap is not a target.
-It is not a secret store: anybody who can list the namespace's configuration reads it.
+The difference is who reads it and how the tools treat it, not encryption: the API server keeps both unencrypted unless the cluster was set up otherwise.
+Kubernetes' built-in `view` role reads ConfigMaps and not Secrets, `kubectl describe` prints a ConfigMap's values and only the size of a Secret's, and a node keeps a mounted Secret in memory and a mounted ConfigMap on its disk.
 If you find a secret in one, take it out with `kubectl get configmap <name> -o jsonpath='{.data.<key>}'` piped into `safix set`, map it into a Secret, and change it, because it has been readable.
 
 ## What was observed and what was not

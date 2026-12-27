@@ -6,13 +6,14 @@
 # A tutorial or guide whose blocks are all quoted from a sample is listed here,
 # so a sample changed without its document, or the reverse, fails naming both.
 #
-# `storeGuides` are the guides of the sync targets. Each titled block there is a
-# region of the `guide-stores` fixture, which ./declaration-file.nix resolves
-# with both resolvers and ./json.nix holds to the published schema. Their nix
-# blocks carry no title and are evaluated nowhere, so the fixture is what a
-# `safix.toml` sample rests on and the nix blocks are not. The delivery guide is
-# held the same way to `guide-fallback`, whose nix half ./declaration-file.nix
-# evaluates beside its `safix.toml`.
+# `fixtureGuides` are the guides whose titled blocks are regions of a `guide-*`
+# declaration-file fixture: those of the sync targets, of process delivery, of
+# recovery keys and of certificates and keys, whose nix files
+# ./declaration-file.nix and ./key-formats.nix evaluate.
+# ./declaration-file.nix resolves each fixture with both resolvers and
+# ./json.nix holds it to the published schema. The other nix blocks
+# carry no title and are evaluated nowhere, so the fixture is what a
+# `safix.toml` sample rests on and the nix blocks are not.
 {
   perSystem =
     { lib, pkgs, ... }:
@@ -25,11 +26,16 @@
         safix-guide-migrating-snippets = "docs/guides/migrating-from-sops-nix-and-agenix.md";
       };
 
-      storeGuides = [
+      # Titled blocks alone: the guide also shows fragments no sample holds.
+      partlyQuoted.safix-guide-unattended-hosts-snippets = "docs/guides/unattended-hosts.md";
+
+      fixtureGuides = [
         "age-dotenv"
         "bitwarden-secrets-manager"
+        "certificates-and-keys"
         "cloud-secret-stores"
         "cloudflare-secrets-store"
+        "cloudflare-worker-secrets"
         "dashlane"
         "doppler-and-infisical"
         "ejson"
@@ -42,11 +48,13 @@
         "passbolt"
         "process-delivery"
         "proton-pass"
+        "recovery-keys"
         "secret-servers"
         "secret-service"
         "setec"
         "sops-files"
         "syncing-password-managers"
+        "vercel-environment-variables"
       ];
       fixtures = "modules/flake/checks/declaration-file/fixtures";
     in
@@ -61,8 +69,9 @@
             examples = ../../../examples;
             examplesName = "examples";
             description = "every titled block of ${document} matches the example file it names";
+            untitledNix = partlyQuoted ? ${name};
           }
-        ) documents
+        ) (documents // partlyQuoted)
         // lib.listToAttrs (
           map (
             guide:
@@ -80,7 +89,7 @@
                 untitledNix = true;
               }
             )
-          ) storeGuides
+          ) fixtureGuides
         );
     };
 }

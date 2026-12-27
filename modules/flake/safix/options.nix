@@ -234,6 +234,36 @@ in
       '';
     };
 
+    recoveryKeys = lib.mkOption {
+      default = { };
+      type = lib.types.attrsOf types.recoveryKey;
+      example = lib.literalExpression ''
+        {
+          offsite = {
+            recipient = "age1...";
+            note = "in the safe deposit box, on two USB sticks";
+          };
+        }
+      '';
+      description = ''
+        Keys that open the entries naming them and nothing else, kept for the day
+        nobody else can open a value.
+
+        `recoverableBy` on an entry of the catalogue or of a person's `private`
+        names the keys it is also encrypted to. A key holds no entry of its own,
+        cannot be granted to or put in a group, installs nowhere, and is never an
+        entry's only recipient. A person's own spare key belongs in
+        `flake.safix.users.<u>.recoveryRecipients` instead, which opens
+        everything they hold.
+
+        Names share one name space with people, machines, services, groups and
+        organizations. Naming one key from entries on two sides of a silo set is
+        refused, because whoever holds it would read both.
+
+        Declaring a key is inert until an entry names it.
+      '';
+    };
+
     silos = lib.mkOption {
       default = { };
       type = lib.types.attrsOf types.silo;
@@ -354,6 +384,38 @@ in
                     default = null;
                     description = "Whether `safix run` masks the value in its command's standard output and standard error: true always, false never, null as the run and its scope ask.";
                   };
+                  prompt = lib.mkOption {
+                    type = lib.types.nullOr (
+                      lib.types.either lib.types.bool (
+                        lib.types.submodule {
+                          options = {
+                            type = lib.mkOption {
+                              type = lib.types.enum [
+                                "hidden"
+                                "line"
+                                "multiline"
+                                "multiline-hidden"
+                              ];
+                              default = "hidden";
+                              description = "How the answer is read, as a generator's `prompts.<name>.type` says.";
+                            };
+                            description = lib.mkOption {
+                              type = lib.types.nullOr lib.types.str;
+                              default = null;
+                              description = "What is asked for, shown at the prompt; null for the entry's own description.";
+                            };
+                          };
+                        }
+                      )
+                    );
+                    default = null;
+                    description = "Whether `safix run` asks at the terminal for the entry when it holds no value, storing and committing the answer; a set, accepted only beside `stored = false`, says how it is asked for.";
+                  };
+                  stored = lib.mkOption {
+                    type = lib.types.nullOr lib.types.bool;
+                    default = null;
+                    description = "false for a value `safix run` asks for each time and nothing keeps, such as a one-time code; such an entry names no placement. null for stored.";
+                  };
                   composed = lib.mkOption {
                     type = lib.types.nullOr lib.types.str;
                     default = null;
@@ -387,6 +449,21 @@ in
                     default = null;
                     description = "The field of a structured value that is delivered instead of the whole value.";
                   };
+                  type = lib.mkOption {
+                    type = lib.types.nullOr lib.types.str;
+                    default = null;
+                    description = ''The certificate or key another entry's value is converted to: "x509_certificate", "x509_certificate_chain", "x509_issuer_chain" or "pkcs8_private_key", which makes this entry derived; it needs `from`.'';
+                  };
+                  from = lib.mkOption {
+                    type = lib.types.nullOr lib.types.str;
+                    default = null;
+                    description = "The entry a conversion `type` reads; an extraction names its source as `extract.from`.";
+                  };
+                  format = lib.mkOption {
+                    type = lib.types.nullOr lib.types.str;
+                    default = null;
+                    description = ''The encoding a conversion `type` is delivered in: "pem", as null is, or "der" for one certificate or key, which needs `asPath`.'';
+                  };
                 };
               }
             );
@@ -403,8 +480,9 @@ in
               How each entry of the default profile is delivered to a process,
               keyed by its entry name or its variable, as `[profiles.default]`
               of a `safix.toml` declares it. An entry stored here names a
-              placement some user holds; a `composed` entry or one that
-              extracts `from` another is derived and is stored nowhere.
+              placement some user holds; a `composed` entry, one that extracts
+              `from` another and one converted `from` another are derived and
+              are stored nowhere.
             '';
           };
           scopes = lib.mkOption {

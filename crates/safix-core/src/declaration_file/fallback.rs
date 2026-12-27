@@ -73,6 +73,8 @@ fn withheld(word: &str) -> Option<&'static str> {
         ),
         StoreTarget::Fly => Some("Fly.io never returns a stored value"),
         StoreTarget::Cloudflare => Some("Cloudflare Secrets Store never returns a stored value"),
+        StoreTarget::CloudflareWorker => Some("Cloudflare never returns a Worker's secret"),
+        StoreTarget::Vercel => Some("Vercel never returns a sensitive variable"),
         StoreTarget::SopsFile => Some(
             "a SOPS file names the key services that open it, and sops would take your cloud session to the ones the file chose",
         ),
@@ -232,7 +234,10 @@ pub(crate) fn annotate(
             else {
                 continue;
             };
-            let minted = entries.values().any(|other| {
+            // A `prompt` table projects a generator, and no store is pulled onto
+            // a generated entry, so there is no mapping it could name.
+            let minted = one.asking.as_ref().is_some_and(|asking| asking.table)
+                || entries.values().any(|other| {
                 other
                     .generating
                     .as_ref()

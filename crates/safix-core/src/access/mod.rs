@@ -229,26 +229,30 @@ impl Access {
         self.append(progress, mode, holder, entries, command, None)
     }
 
-    /// [`Access::record`] for a delivery that read values from mapped stores:
-    /// `answered` is the store each came from, by entry, and an empty one
-    /// writes the record [`Access::record`] writes.
+    /// [`Access::record`] for a delivery that took values from elsewhere than
+    /// safix: `answered` is the mapped store each came from, by entry, and
+    /// `asked` the entries a run asked its operator for and kept nowhere. The
+    /// record names them and nothing about the values, and with neither it is
+    /// the one [`Access::record`] writes.
     ///
     /// # Errors
     ///
     /// As [`Access::record`].
-    pub fn record_answered(
+    pub fn record_supplied(
         &self,
         progress: &dyn Progress,
         holder: &str,
         entries: &[&str],
         command: Option<&str>,
         answered: BTreeMap<String, String>,
+        asked: Vec<String>,
     ) -> Result<()> {
         if !self.config.enabled {
             return Ok(());
         }
         let mut record = self.entry(Mode::Named, holder, entries, command, None);
         record.fallback = (!answered.is_empty()).then_some(answered);
+        record.asked = (!asked.is_empty()).then_some(asked);
         self.write(progress, &[record])
     }
 
@@ -370,6 +374,7 @@ impl Access {
             entries: (several || entries.len() > 1)
                 .then(|| entries.iter().map(|entry| (*entry).to_owned()).collect()),
             fallback: None,
+            asked: None,
             command: command.map(str::to_owned),
             outcome: if refused.is_some() {
                 "refused"
