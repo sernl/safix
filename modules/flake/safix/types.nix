@@ -844,7 +844,32 @@ let
 
           Null is inert rather than an error: a machine that records no recipient
           and that no audience names changes nothing. A grant naming one is
-          refused, because there is no key to wrap a data key for.
+          refused, because there is no key to wrap a data key for, unless
+          `pending` says that the host has yet to mint its key.
+        '';
+      };
+
+      pending = lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        description = ''
+          Whether this machine is declared before its identity exists, so that
+          a host which mints its own identity at its first boot can be granted
+          secrets, evaluated and deployed first.
+
+          Accepted only while `recipient` is null; declaring both is refused.
+          Nothing is encrypted to a pending machine and nothing stands in for
+          its recipient: a file it shares with others is encrypted to the
+          others. Its configuration evaluates and builds with every installed
+          path known, and its installer refuses with `safix::machine_pending`,
+          before it touches the secret store, printing the recipient to declare
+          here. An entry with `neededFor = "users"` or `"initrd"` is refused at
+          evaluation on it, because a missing password or disk key can lock its
+          owner out.
+
+          `safix check` reports a pending machine and exits non-zero. Declare
+          `recipient`, remove `pending`, run `safix fix` and deploy again to
+          enrol it.
         '';
       };
 

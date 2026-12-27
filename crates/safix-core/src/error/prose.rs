@@ -15,6 +15,33 @@
 use crate::declared::Declared;
 use crate::delegation::Refused;
 
+/// An installation on a machine whose recipient nobody has declared yet.
+pub(super) fn machine_pending(machine: &str, printed: bool) -> String {
+    let first = if printed {
+        format!(
+            "In the repository that declares it, set flake.safix.machines.{machine}.recipient\n\
+            to the recipient printed above, remove pending, run"
+        )
+    } else {
+        format!(
+            "No identity of this host could be read. Set safix.identity.generateKey, or place\n\
+            the identity its profile names, and activate again to print its recipient. Then,\n\
+            in the repository that declares it, set flake.safix.machines.{machine}.recipient\n\
+            to that recipient, remove pending, run"
+        )
+    };
+    format!(
+        "'{machine}' is pending: no recipient is declared for it, so nothing is encrypted\n\
+        to it and nothing was installed. The secret store is as it was.\n\
+        \n\
+        {first}\n\
+        \n\
+        \x20   safix fix\n\
+        \n\
+        and deploy this host again."
+    )
+}
+
 /// The one-per-line bulleted continuation the shell writes with `sed 's/^/  - /'`.
 ///
 /// Empty for an empty list, and leading rather than trailing with its newline,

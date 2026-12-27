@@ -1197,6 +1197,8 @@ it, and the run exits non-zero when at least one finding fails:
   - generated values a dependency of which was written after them, by set,
     edit or sync
   - values past the deadline their rotation policy set
+  - a machine declared pending, whose recipient is not declared yet, with the
+    files that wait for it
 
 Some findings are notes, which do not fail the run: a raw age file whose
 stanzas are all SSH and match its declared SSH recipients, because a four-byte
@@ -1852,6 +1854,10 @@ moment it boots. safix mints no machine identity: --identity PATH names a
 private key the operator already holds, and the command refuses before
 writing anything when its derived recipient does not match the machine's
 declared one.
+
+A host that mints its own identity at its first activation needs no upload:
+declare it with flake.safix.machines.<machine>.pending instead, and declare the
+recipient its refused installation prints.
 
 \u{2500}\u{2500} --directory: a pre-seed tree, touching no network \u{2500}\u{2500}
 Writes DIR/etc/ssh/ssh_host_ed25519_key at mode 0600 and

@@ -389,6 +389,7 @@ let
   # declarations was written.
   isPerson = r: name: r.users ? ${name};
   isMachine = r: name: r.machines ? ${name};
+  isPending = r: name: isMachine r name && r.machines.${name}.pending or false;
   isService = r: name: r.services ? ${name};
   isGroup = r: name: r.groups ? ${name};
   isOrganization = r: name: r.organizations ? ${name};
@@ -676,6 +677,16 @@ let
     in
     entry.recoverableBy or [ ];
 
+  # The machines an audience names whose recipient has yet to be declared: who
+  # the file is for and is not encrypted to.
+  pendingIn =
+    r: audience:
+    sortNames (
+      lib.unique (
+        lib.concatMap (element: lib.filter (isPending r) (leavesOf r (refOfElement element))) audience
+      )
+    );
+
   # A shared entry has one audience for every carrier, so `owner` does not enter
   # it — which is the point: a catalogue entry has no owner, and deriving the
   # audience from the selection is the only statement of custody available to
@@ -828,6 +839,7 @@ let
           audience = audienceOf r owner name;
           format = entry.format or "yaml";
           file = entryFile r.storage audience name entry;
+          pending = pendingIn r audience;
         in
         {
           inherit file audience format;
@@ -835,6 +847,7 @@ let
           legacy = format == "yaml" && entryKey entry name != "";
           recipients = audienceRecipients r audience;
         }
+        // lib.optionalAttrs (pending != [ ]) { inherit pending; }
       ) (ownedNames r.users.${owner})
     ) (builtins.attrNames r.users);
 
@@ -2366,9 +2379,16 @@ let
         map
           (
             name:
-            "flake.safix.users.${user} declares '${name}', but flake.safix.users.${user}.recipient is null, so ${
-              audienceFileOf r.storage (audienceOf r user name)
-            } has no recipient to encrypt it to"
+            let
+              audience = audienceOf r user name;
+              pending = pendingIn r audience;
+            in
+            "flake.safix.users.${user} declares '${name}', but flake.safix.users.${user}.recipient is null, so ${audienceFileOf r.storage audience} has no recipient to encrypt it to"
+            + lib.optionalString (pending != [ ]) (
+              "; ${
+                lib.concatMapStringsSep " and " (m: "flake.safix.machines.${m}") pending
+              }, which it is granted to, is pending and cannot read it either, so declare flake.safix.users.${user}.recipient before setting a value"
+            )
           )
           (
             lib.optionals (r.users.${user}.recipient == null) (
@@ -2645,12 +2665,24 @@ let
         ) resolvable
       );
 
+      # A pending machine has no recipient, so declaring one ends the state.
+      pendingWithRecipient =
+        map
+          (
+            machine:
+            "flake.safix.machines.${machine} declares both recipient and pending; pending is for a machine whose recipient is not known yet, so remove pending, then run `safix fix` to admit the machine to its files"
+          )
+          (
+            lib.filter (m: isPending r m && r.machines.${m}.recipient != null) (builtins.attrNames r.machines)
+          );
+
       # An organization is excluded because the sentence is not true of one: it has
       # no `recipient` field to be null, and `emptyCustodyReach` says what is wrong
       # in the words its own declaration uses.
       noRecipientKey = lib.concatMap (
         g:
-        lib.optional (!(isOrganization r g.leaf) && subjectRecipientsOf r g.leaf == [ ])
+        lib.optional
+          (!(isOrganization r g.leaf) && !(isPending r g.leaf) && subjectRecipientsOf r g.leaf == [ ])
           "${grantPath g} shares '${g.name}'${reachClause r g}, but ${subjectPath r g.leaf}.recipient is null, so no copy can be encrypted to them"
       ) reaches;
 
@@ -2893,6 +2925,7 @@ let
         ++ emptyCustodyReach
         ++ undeclaredManager
         ++ undeclaredManagedBy
+        ++ pendingWithRecipient
         ++ noRecipientKey
         ++ ownerWithoutRecipient
         ++ keylessCarrier

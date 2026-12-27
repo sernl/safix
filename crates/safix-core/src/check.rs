@@ -481,6 +481,15 @@ pub enum Finding {
         /// What mints a new value.
         mint: Mint,
     },
+
+    /// A machine is declared pending: granted, built for and not yet
+    /// encrypted to, because its recipient is not declared.
+    MachinePending {
+        /// The machine.
+        machine: String,
+        /// Every file whose audience names it, in path order.
+        files: Vec<String>,
+    },
 }
 
 impl Finding {
@@ -519,6 +528,7 @@ pub fn run(workspace: &Workspace, only: Option<&str>) -> Result<Vec<Finding>> {
     let mut documents = Documents::default();
 
     policy(workspace, &mut findings)?;
+    pending(workspace, &mut findings)?;
     let fences = fenced(
         workspace,
         workspace.governed_files()?,
@@ -543,6 +553,35 @@ pub fn run(workspace: &Workspace, only: Option<&str>) -> Result<Vec<Finding>> {
     tools(workspace, &mut findings);
 
     Ok(findings)
+}
+
+/// Every machine declared pending, and the files that wait for it.
+///
+/// A pending machine has an empty row among the recipients this run reads
+/// anyway, so a fleet in which every subject holds a key costs no further
+/// evaluation here.
+fn pending(workspace: &Workspace, findings: &mut Vec<Finding>) -> Result<()> {
+    if !workspace.recipients()?.0.values().any(Vec::is_empty) {
+        return Ok(());
+    }
+    let audiences = workspace.audiences()?;
+    for (machine, _) in workspace
+        .subjects()?
+        .machines
+        .iter()
+        .filter(|(_, subject)| subject.pending)
+    {
+        findings.push(Finding::MachinePending {
+            machine: machine.clone(),
+            files: audiences
+                .0
+                .iter()
+                .filter(|(_, audience)| audience.pending.contains(machine))
+                .map(|(file, _)| file.clone())
+                .collect(),
+        });
+    }
+    Ok(())
 }
 
 /// The tools a declaration-file run reads from `PATH` because nothing pinned

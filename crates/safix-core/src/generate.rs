@@ -1436,6 +1436,7 @@ fn write(
         &committed,
         Some(&identity),
     )?;
+    crate::pending::disclose(workspace, progress, distinct)?;
     if workspace.vault_root() != workspace.root() {
         progress.write(&workspace.disclose_lock_bump());
     }

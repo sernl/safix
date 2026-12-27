@@ -416,7 +416,7 @@ The targets added since the Secret Service share these codes; each message names
 
 | Code | What it means | Remedy |
 | --- | --- | --- |
-| `safix::machine_has_no_recipient` | The machine is declared with no recipient, so there is nothing to check supplied identity material against | Declare that machine's recipient |
+| `safix::machine_has_no_recipient` | The machine is declared with no recipient, so there is nothing to check supplied identity material against | Declare that machine's recipient, and remove its `pending` where it has one |
 | `safix::upload_needs_identity` | A host identity was to be written and none was supplied | Pass `--identity`; nothing was written |
 | `safix::supplied_identity_mismatch` | The supplied identity derives to something other than the machine's declared recipient | It names both; seeding it would not match what that machine's audience is already wrapped to |
 | `safix::presented_identity_mismatch` | The machine already presents a host key that is neither absent nor its declared recipient | Seed it anyway with `--force` and a matching `--identity`, or investigate first |
@@ -453,6 +453,7 @@ The targets added since the Secret Service share these codes; each message names
 | `safix::install_mount_failed` | A secret store's filesystem could not be mounted | It names the filesystem and the path |
 | `safix::install_runtime_dir_unknown` | The variable a user-mode manifest's `%r` expands from names no runtime directory | It names the variable |
 | `safix::install_ssh_key_command_failed` | The command `identity.sshKeyCommand` names could not be run, exited non-zero, printed nothing, or printed a key that does not convert | It names the program and how it failed; its own error output is above |
+| `safix::machine_pending` | The host is declared `pending`, so no recipient is declared for it and there is nothing to install; the store is as it was | The host's recipient is printed above it; set `flake.safix.machines.<name>.recipient` to it, remove `pending`, run `safix fix` and deploy again |
 | `safix::install_copy_destination_unsafe` | A copy is declared at a path whose filesystem keeps a value less well than the store does | It names the entry, the path and the filesystem; place the copy at its default path, or on ramfs or a `noswap` tmpfs |
 
 ## Migration

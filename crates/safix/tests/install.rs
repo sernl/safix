@@ -1199,3 +1199,126 @@ fn a_copy_on_a_disk_filesystem_is_refused_before_decrypting() {
         "nothing was decrypted into a generation"
     );
 }
+
+/// The manifest a module builds for a pending machine: the entries it will
+/// install once enrolled, none of whose documents need exist.
+fn pending_manifest(store: &Store) -> Value {
+    let mut manifest = store.manifest();
+    manifest["pendingMachine"] = json!("web");
+    let absent = store.fixture.repo.join("secrets/not-written-yet.yaml");
+    for entry in manifest["secrets"].as_array_mut().unwrap() {
+        entry["sopsFile"] = json!(absent);
+    }
+    manifest
+}
+
+/// A pending machine's installation refuses with its own code in a real run
+/// and a dry one, prints the recipient its own key decrypts with on a line of
+/// its own, and leaves the generation an earlier installation published.
+#[test]
+fn a_pending_machine_is_refused_before_the_store_is_touched() {
+    let store = Store::new("pending");
+    let enrolled = store.write("enrolled", &store.manifest());
+    store
+        .install(&["install", enrolled.to_str().unwrap()])
+        .expect_success("the generation that must survive");
+    let generation = std::fs::read_link(store.store_root()).unwrap();
+    let record = std::fs::read_dir(store.runtime.join("safix.d"))
+        .unwrap()
+        .count();
+
+    let pending = store.write("pending", &pending_manifest(&store));
+    let pending = pending.to_str().unwrap();
+    store
+        .install(&["install", "--check-mode=manifest", pending])
+        .expect_success("a pending machine's manifest builds");
+
+    let recipient = recipient_of(&store.identity);
+    for action in ["switch", "dry-activate"] {
+        let refused = store.fixture.run_graphical_env(
+            &["install", pending],
+            &[
+                store.runtime_environment().as_slice(),
+                &[("NIXOS_ACTION", action)],
+            ]
+            .concat(),
+        );
+        assert_eq!(refused.refusal_code(), "machine_pending");
+        let refused = refused.expect_refusal("an installation on a pending machine");
+        assert!(
+            refused.stderr.lines().any(|line| line == recipient),
+            "the recipient is not whole on a line of its own:\n{}",
+            refused.stderr
+        );
+        refused.says("flake.safix.machines.web.recipient");
+        refused.says("safix fix");
+    }
+
+    assert_eq!(std::fs::read_link(store.store_root()).unwrap(), generation);
+    assert_eq!(
+        std::fs::read_to_string(store.store_root().join("alice-alone")).unwrap(),
+        "a value"
+    );
+    assert_eq!(
+        std::fs::read_dir(store.runtime.join("safix.d"))
+            .unwrap()
+            .count(),
+        record
+    );
+}
+
+/// On a host that never installed, the refusal creates neither store nor link,
+/// and one with no identity yet says how to get one.
+#[test]
+fn a_pending_machine_without_an_identity_is_told_how_to_get_one() {
+    let store = Store::new("pending-bare");
+    let mut manifest = pending_manifest(&store);
+    manifest["ageKeyFile"] = json!(store.runtime.join("absent.txt"));
+    let path = store.write("pending-bare", &manifest);
+    let refused = store
+        .install(&["install", path.to_str().unwrap()])
+        .expect_refusal("a pending machine with no identity");
+    refused.says("absent.txt");
+    refused.says("safix.identity.generateKey");
+    refused.silent_about("printed above");
+    assert!(std::fs::symlink_metadata(store.store_root()).is_err());
+    assert!(!store.runtime.join("safix.d").exists());
+}
+
+/// A host whose identity is its ssh host keys is told the age form of an
+/// ed25519 key and the `ssh-rsa` line of an RSA one, and no private text.
+#[test]
+fn a_pending_machine_prints_the_recipients_of_its_ssh_host_keys() {
+    let store = Store::new("pending-ssh");
+    let mut paths = Vec::new();
+    for (kind, bits) in [("ed25519", "256"), ("rsa", "2048")] {
+        let private = store.fixture.tmpdir().join(format!("pending-{kind}"));
+        let generated = harness::confined("ssh-keygen")
+            .args(["-q", "-t", kind, "-b", bits, "-N", "", "-f"])
+            .arg(&private)
+            .output()
+            .unwrap();
+        assert!(generated.status.success());
+        paths.push(private);
+    }
+    let converted = harness::confined("ssh-to-age")
+        .arg("-i")
+        .arg(paths[0].with_extension("pub"))
+        .output()
+        .unwrap();
+    let ed25519 = String::from_utf8(converted.stdout).unwrap();
+    let rsa = std::fs::read_to_string(paths[1].with_extension("pub")).unwrap();
+    let rsa: Vec<&str> = rsa.split(' ').take(2).collect();
+
+    let mut manifest = pending_manifest(&store);
+    manifest["ageKeyFile"] = Value::Null;
+    manifest["ageSshKeyPaths"] = json!(paths);
+    let path = store.write("pending-ssh", &manifest);
+    let refused = store
+        .install(&["install", path.to_str().unwrap()])
+        .expect_refusal("a pending machine with ssh host keys");
+    refused.says(&format!("\n{}\n", ed25519.trim()));
+    refused.says(&format!("\n{}\n", rsa.join(" ")));
+    refused.silent_about("PRIVATE KEY");
+    refused.silent_about("AGE-SECRET-KEY");
+}

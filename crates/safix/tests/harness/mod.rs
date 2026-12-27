@@ -1153,6 +1153,18 @@ impl Fixture {
         self.write_fixtures();
     }
 
+    /// Declare a machine whose recipient is not known yet, named by these
+    /// files' audiences, as the module projects one: a `pending` field on its
+    /// record and on each file that waits for it, and no key anywhere.
+    pub fn declare_pending_machine(&mut self, machine: &str, files: &[&str]) {
+        self.declare_machine(machine, None);
+        self.subject_records["machines"][machine]["pending"] = json!(true);
+        for file in files {
+            self.audiences[*file]["pending"] = json!([machine]);
+        }
+        self.write_fixtures();
+    }
+
     /// Declare one more person in the tree the evaluation reads, with a recipient.
     ///
     /// The recipient policy's keys block is derived from the tracked declarations

@@ -151,3 +151,4 @@ An entry delivered as a copy is written as a regular file at its path instead of
 | `safix::install_runtime_dir_unknown`, `safix::install_mount_failed` | A user-scope install has no runtime directory, or the memory-backed mount failed |
 | `safix::install_ssh_key_command_failed` | The SSH key command failed, printed nothing, or printed a key that does not convert |
 | `safix::install_copy_destination_unsafe` | A copy is declared on a filesystem weaker than the store |
+| `safix::machine_pending` | The machine is declared `pending`; refused before the store is touched, in a dry run too, after printing the recipient to declare |

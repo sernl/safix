@@ -378,6 +378,13 @@ pub struct Manifest {
     /// `deny_unknown_fields` from refusing the field that carries that
     /// property.
     pub manifest_input_hash: Option<String>,
+    /// The machine this manifest is for, where its declaration is still
+    /// pending; its presence is what makes an installation refuse.
+    ///
+    /// Absent from every other manifest, so an installer that predates it
+    /// refuses the field by name instead of installing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_machine: Option<String>,
 }
 
 impl Manifest {
@@ -485,13 +492,29 @@ struct Resolved {
 ///
 /// # Errors
 ///
-/// Every refusal this module raises: a manifest that does not read or parse, a
-/// version it does not know, a mode, owner, group or key it cannot resolve, an
-/// identity file it cannot read, a document that does not decrypt, a mount it
-/// cannot make, and any filesystem step that fails.
+/// [`Error::MachinePending`] for a machine declared before its recipient is
+/// known, before anything is changed, and every other refusal this module
+/// raises: a manifest that does not read or parse, a version it does not know,
+/// a mode, owner, group or key it cannot resolve, an identity file it cannot
+/// read, a document that does not decrypt, a mount it cannot make, and any
+/// filesystem step that fails.
 pub fn run(manifest_path: &Path, options: &Options, progress: &dyn Progress) -> Result<()> {
-    let mut manifest = load(manifest_path)?;
+    let manifest = load(manifest_path)?;
     manifest.validate_version()?;
+    match &manifest.pending_machine {
+        Some(machine) if options.check_mode == CheckMode::Off => Err(crate::pending::refuse(
+            &manifest,
+            machine,
+            &ssh_to_age_binary(),
+            progress,
+        )),
+        _ => install(manifest, *options, progress),
+    }
+}
+
+/// [`run`], over a manifest of a known version for an enrolled machine, or for
+/// any machine in a check mode.
+fn install(mut manifest: Manifest, options: Options, progress: &dyn Progress) -> Result<()> {
     if manifest.user_mode && options.check_mode == CheckMode::Off {
         expand_user_paths(&mut manifest, &runtime_directory()?);
     }
@@ -1500,7 +1523,7 @@ fn ssh_to_age_binary() -> PathBuf {
 ///
 /// [`Error::InstallSshKeyCommandFailed`] when the command cannot be run, exits
 /// non-zero or prints nothing, and when its output does not convert.
-fn convert_commanded_ssh_key(converter: &Path, command: &[String]) -> Result<Secret> {
+pub(crate) fn convert_commanded_ssh_key(converter: &Path, command: &[String]) -> Result<Secret> {
     let (program, arguments) = command
         .split_first()
         .ok_or_else(|| layout_error("an ssh key command must name a program"))?;
@@ -1581,7 +1604,7 @@ fn convert_commanded_ssh_key(converter: &Path, command: &[String]) -> Result<Sec
 /// conversion against a script without setting a variable in its own process
 /// — `std::env::set_var` is `unsafe` under the 2024 edition and this
 /// workspace forbids unsafe code.
-fn convert_ssh_key(program: &Path, key: &Path) -> Result<Secret> {
+pub(crate) fn convert_ssh_key(program: &Path, key: &Path) -> Result<Secret> {
     let mut child = Command::new(program)
         .arg("-private-key")
         .arg("-i")

@@ -80,6 +80,7 @@ finding_codes! {
     RecoveryKeyUnused => "safix::check::recovery_key_unused",
     RecoveryKeyPending => "safix::check::recovery_key_pending",
     RecoveryAudienceChanged => "safix::check::recovery_audience_changed",
+    MachinePending => "safix::check::machine_pending",
 }
 
 /// The namespace shared by every finding code.

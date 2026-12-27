@@ -180,6 +180,7 @@
         ./modules/flake/checks/passbolt.nix
         ./modules/flake/checks/policy.nix
         ./modules/flake/checks/portability.nix
+        ./modules/flake/checks/pending-machine.nix
         ./modules/flake/checks/process-delivery.nix
         ./modules/flake/checks/secretspec-provider.nix
         ./modules/flake/checks/secretspec-walk.nix
