@@ -21,7 +21,8 @@ use std::time::Duration;
 
 use serde::Deserialize;
 
-use super::create_only::{self, Created, Creation, Page, Place, Reply, Service};
+use super::create_only::{self, Created, Creation, Page, Place, Service};
+use super::curl::Reply;
 use super::json;
 use crate::error::{Error, Result};
 use crate::secret::Secret;

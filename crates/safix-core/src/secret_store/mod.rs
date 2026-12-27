@@ -47,6 +47,7 @@ pub mod azure;
 mod cloud;
 mod cloudflare;
 mod create_only;
+mod curl;
 pub mod doppler;
 mod fly;
 pub mod google;
