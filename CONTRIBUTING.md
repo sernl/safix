@@ -167,7 +167,7 @@ What an adapter answers, method by method:
 - `write`: the value, its declared fields and, when given, the memory, and nothing else; `existing` says whether `read` found something there.
 - `remember`: the memory alone, for a pull into safix, without changing the value the store holds.
 - `list` and `claims`: every address under the declared namespace, and the addresses one mapping accounts for, so the report can name what nobody declares.
-- `settle`: the writes of the run that the store turns out not to hold as asked, asked once after the target's last write, for a store whose own answer to a write is not enough and whose list is slow to show it; most targets have none.
+- `unconfirmed`: the writes of the run that the store turns out not to hold as asked, asked once after the target's last write, for a store whose own answer to a write is not enough and whose list is slow to show it; most targets have none.
 - `absent`, `refuses` and `failed`: the target's own refusals for an empty pulling side, for a read error that refuses the mapping rather than leaving the store unknown (an ambiguous address), and for a failed write.
 
 The rules an adapter keeps, each of which a test must be able to fail on:

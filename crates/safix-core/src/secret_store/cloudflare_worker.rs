@@ -754,7 +754,7 @@ impl Backend for Workers<'_> {
         }
     }
 
-    fn settle(&mut self) -> Vec<(String, Error)> {
+    fn unconfirmed(&mut self) -> Vec<(String, Error)> {
         let mut chains = std::mem::take(&mut self.chains);
         let mut doubted = Vec::new();
         for (worker, chain) in &mut chains {

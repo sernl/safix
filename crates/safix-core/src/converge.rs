@@ -284,7 +284,7 @@ pub fn converge(
         }
         let unsettled = endpoints
             .get_mut(index)
-            .map(|endpoint| endpoint.settle())
+            .map(|endpoint| endpoint.unconfirmed())
             .unwrap_or_default();
         for (address, reason) in unsettled {
             let written = links.iter().zip(&mut outcomes).find(|(link, outcome)| {

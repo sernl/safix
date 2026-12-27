@@ -228,7 +228,7 @@ pub(crate) trait Backend {
     fn claimed(&self, address: &str) -> Vec<String>;
 
     /// [`Endpoint::settle`], for a store whose writes are confirmed together.
-    fn settle(&mut self) -> Vec<(String, Error)> {
+    fn unconfirmed(&mut self) -> Vec<(String, Error)> {
         Vec::new()
     }
 
@@ -410,8 +410,8 @@ impl Endpoint for Store<'_> {
         self.backend.withheld(address)
     }
 
-    fn settle(&mut self) -> Vec<(String, Error)> {
-        self.backend.settle()
+    fn unconfirmed(&mut self) -> Vec<(String, Error)> {
+        self.backend.unconfirmed()
     }
 
     fn refuses(&self, error: &Error) -> bool {

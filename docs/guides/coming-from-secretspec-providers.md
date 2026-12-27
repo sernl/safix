@@ -50,3 +50,17 @@ Where a row says secretspec reads through safix, the route is secretspec's `safi
 | `file` | An entry declared `as_path` is delivered by `safix run` as a file only its owner can read, on a memory-backed filesystem, removed when the command exits; on a NixOS or nix-darwin host the installer places each entry at `config.safix.secrets.<name>.path`. |
 | `null` | Nothing is needed: safix is the store. A value nobody types is minted by `safix generate`. |
 | `systemd-credential` | The installer places each entry at `/run/safix/<name>` by default, and a unit takes it with `LoadCredential=<id>:${config.safix.secrets.<name>.path}`: [Templates and services](templates-and-services.md). |
+
+## Stores that have no target
+
+People coming from other tools ask for these as well.
+safix writes a store that never returns a value only where it can keep from overwriting one, and these offer no way to:
+
+- **GitHub Actions and Dependabot secrets.**
+  The one request that writes a secret creates or replaces it, whichever applies.
+  Its answer does tell the two apart, 201 for a created secret and 204 for a replaced one, but by then the old value is gone.
+  In a workflow, run `safix env --format gha` instead, which gives a job the entries it needs from the repository itself: [Using safix in CI](ci.md).
+- **Netlify environment variables.**
+  Netlify has a request that creates a variable and does not document what it answers, or does, when the name is taken.
+
+safix also creates secrets in Vercel, which secretspec does not reach: [Copying a value into Vercel environment variables](vercel-environment-variables.md).

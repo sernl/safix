@@ -448,7 +448,7 @@ pub trait Endpoint {
     /// Confirm this run's writes together, once every one of them was made, for
     /// a store that can only be asked about them afterwards; the addresses
     /// whose write does not stand, each with why.
-    fn settle(&mut self) -> Vec<(String, Error)> {
+    fn unconfirmed(&mut self) -> Vec<(String, Error)> {
         Vec::new()
     }
 
