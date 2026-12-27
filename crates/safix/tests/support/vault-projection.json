@@ -1,0 +1,210 @@
+{
+  "audiences": {
+    "secrets/29ff9abd5aa52627328f16aedf670fe50eb470b8cd651951dcbe55ddcbe29f70.age": {
+      "audience": [
+        "alice"
+      ],
+      "dir": "secrets",
+      "format": "age",
+      "legacy": false,
+      "recipients": [
+        "age1fixturealice"
+      ],
+      "sharedKeys": {}
+    },
+    "secrets/49de471561b63dceeb0edc0b29d324f49d1ec33bd7f21a2f312b47e8836248ea.yaml": {
+      "audience": [
+        "alice"
+      ],
+      "dir": "secrets",
+      "format": "yaml",
+      "legacy": false,
+      "recipients": [
+        "age1fixturealice"
+      ],
+      "sharedKeys": {
+        "fleet-token": "897d91ab2edc4af97b2507d010a402887b95f3aefe9553197a6c50f0941cfb39"
+      }
+    },
+    "secrets/873b6adfa41ee669e5896f0fe90bee8c5738b31b8491b39ade5c690a02741b26.yaml": {
+      "audience": [
+        "alice",
+        "bob"
+      ],
+      "dir": "secrets",
+      "format": "yaml",
+      "legacy": false,
+      "recipients": [
+        "age1fixturealice",
+        "age1fixturebob"
+      ],
+      "sharedKeys": {
+        "fleet-token": "921c7ad8e1fe08132fafe21cb993c15ed5b4b1654f251063976a9c989ba7b2c4"
+      }
+    }
+  },
+  "governedFiles": {
+    "encryptedRoot": "secrets",
+    "extra": [],
+    "managed": [
+      "secrets/29ff9abd5aa52627328f16aedf670fe50eb470b8cd651951dcbe55ddcbe29f70.age",
+      "secrets/49de471561b63dceeb0edc0b29d324f49d1ec33bd7f21a2f312b47e8836248ea.yaml",
+      "secrets/873b6adfa41ee669e5896f0fe90bee8c5738b31b8491b39ade5c690a02741b26.yaml"
+    ],
+    "publicRoot": "public",
+    "readableRoot": "secrets/safix",
+    "recordsRoot": "state",
+    "required": [
+      "secrets/29ff9abd5aa52627328f16aedf670fe50eb470b8cd651951dcbe55ddcbe29f70.age",
+      "secrets/49de471561b63dceeb0edc0b29d324f49d1ec33bd7f21a2f312b47e8836248ea.yaml",
+      "secrets/873b6adfa41ee669e5896f0fe90bee8c5738b31b8491b39ade5c690a02741b26.yaml"
+    ]
+  },
+  "placements": {
+    "alice": {
+      "aliased-secret": {
+        "audienceRecord": null,
+        "definitionRecord": "state/b260b17bde62441e77e52731cec00e430fd1eddadbc563e899f0939a24c4b799",
+        "file": "secrets/49de471561b63dceeb0edc0b29d324f49d1ec33bd7f21a2f312b47e8836248ea.yaml",
+        "key": "9c2b2cba5eb2df50f7899ad08d747d4f25d0193380e6ab5d63f34c0ec1ca287c",
+        "logicalAudience": null,
+        "logicalFile": "secrets/safix/users/alice/secrets.yaml",
+        "logicalKey": "custom-key",
+        "logicalPublic": null,
+        "logicalRecord": "state/safix/definitions/alice/aliased-secret",
+        "logicalStamp": "state/safix/definitions/alice/aliased-secret.stamps",
+        "public": null,
+        "stampRecord": "state/84f47d2f5f0e17a7932395fb7783c58b2b9f308cce13ceea8da7a2730d4413e7"
+      },
+      "api-token": {
+        "audienceRecord": null,
+        "definitionRecord": "state/bf23927f1bb02936d41fc8f9730f5e98431724e6ff6bfe7b0f1da168d71450b6",
+        "file": "secrets/49de471561b63dceeb0edc0b29d324f49d1ec33bd7f21a2f312b47e8836248ea.yaml",
+        "key": "6aec486973c1530ed15e672a3e69f95d5030dbd2f808a3f43bebd238331d5fd1",
+        "logicalAudience": null,
+        "logicalFile": "secrets/safix/users/alice/secrets.yaml",
+        "logicalKey": "api-token",
+        "logicalPublic": null,
+        "logicalRecord": "state/safix/definitions/alice/api-token",
+        "logicalStamp": "state/safix/definitions/alice/api-token.stamps",
+        "public": null,
+        "stampRecord": "state/2e54ed1efaa901181510f06d0db9af37058d852ae0ccd08b5b01ca6e42c5ec2d"
+      },
+      "deploy-key": {
+        "audienceRecord": "state/9d13eaea351b34799df49b6f79d53a0b206847f483749b10e5d89059ca700429",
+        "definitionRecord": "state/cb1423c929f3855478f830c252947403e8c32285c29b70683efc5f6c9db420f5",
+        "file": "secrets/29ff9abd5aa52627328f16aedf670fe50eb470b8cd651951dcbe55ddcbe29f70.age",
+        "key": "",
+        "logicalAudience": "state/safix/definitions/alice/deploy-key.audience",
+        "logicalFile": "secrets/safix/users/alice/deploy-key.age",
+        "logicalKey": "",
+        "logicalPublic": null,
+        "logicalRecord": "state/safix/definitions/alice/deploy-key",
+        "logicalStamp": "state/safix/definitions/alice/deploy-key.stamps",
+        "public": null,
+        "stampRecord": "state/c3bbc5ece09649004849a615a0ec45aaba4fd1401cae1adbc1fe22f0cae25e5e"
+      },
+      "fleet-token": {
+        "audienceRecord": null,
+        "definitionRecord": "state/63ab6079cff5facdfe01730d47c6dd0177ff95e86f831e6ee4db7c37ed9a5437",
+        "file": "secrets/873b6adfa41ee669e5896f0fe90bee8c5738b31b8491b39ade5c690a02741b26.yaml",
+        "key": "921c7ad8e1fe08132fafe21cb993c15ed5b4b1654f251063976a9c989ba7b2c4",
+        "logicalAudience": null,
+        "logicalFile": "secrets/safix/shared/alice,bob/secrets.yaml",
+        "logicalKey": "fleet-token",
+        "logicalPublic": null,
+        "logicalRecord": "state/safix/definitions/shared/alice,bob/fleet-token",
+        "logicalStamp": "state/safix/definitions/shared/alice,bob/fleet-token.stamps",
+        "public": null,
+        "stampRecord": "state/fb678949eebf737dd873665255ff8054d5197b366b7172ab7289e597eb10c19b"
+      },
+      "host-key": {
+        "audienceRecord": null,
+        "definitionRecord": "state/676dbf71c0c3280eeb04d631230df1cac6eed5d1ee4f00b83df5c0019d96e064",
+        "file": "secrets/49de471561b63dceeb0edc0b29d324f49d1ec33bd7f21a2f312b47e8836248ea.yaml",
+        "key": "c1317d97208bdd2f69976864af9db7e31e29b17ac51517614cb72c1c64be2411",
+        "logicalAudience": null,
+        "logicalFile": "secrets/safix/users/alice/secrets.yaml",
+        "logicalKey": "host-key",
+        "logicalPublic": "public/safix/users/alice/host-key/value",
+        "logicalRecord": "state/safix/definitions/alice/host-key",
+        "logicalStamp": "state/safix/definitions/alice/host-key.stamps",
+        "public": "public/662de5cdc16fc6e9d1f0809b5b6a22ce74aee202ef163267556904884892b81f",
+        "stampRecord": "state/ad498ea92592d2936ab0d85d2a36896c70cf48d48dad4120e6f9356e41b5527b"
+      },
+      "host-secret": {
+        "audienceRecord": null,
+        "definitionRecord": "state/3f2898b40010da6d73357b02f2db99ef84cbafddd0f9a5dc75209bace2dc9017",
+        "file": "secrets/49de471561b63dceeb0edc0b29d324f49d1ec33bd7f21a2f312b47e8836248ea.yaml",
+        "key": "b90311f1e313cbaa1d8c3c8fb15441ee9a295e199931f384e8dd62fa5716804c",
+        "logicalAudience": null,
+        "logicalFile": "secrets/safix/users/alice/secrets.yaml",
+        "logicalKey": "host-secret",
+        "logicalPublic": null,
+        "logicalRecord": "state/safix/definitions/alice/host-secret",
+        "logicalStamp": "state/safix/definitions/alice/host-secret.stamps",
+        "public": null,
+        "stampRecord": "state/d0ef50710dda510ef6ae3945ad0f7a7b8fde554d52cc9cba09dd67d5bbad5c8c"
+      },
+      "mail-password": {
+        "audienceRecord": null,
+        "definitionRecord": "state/e5d7b432fc258c7e07e7a22bd5d74dac31f377268142362434ce111bbb15c224",
+        "file": "secrets/49de471561b63dceeb0edc0b29d324f49d1ec33bd7f21a2f312b47e8836248ea.yaml",
+        "key": "1796eff0972dc0def3e1d17c665ce77a853a69fed53492690f6f160a7fb66637",
+        "logicalAudience": null,
+        "logicalFile": "secrets/safix/users/alice/secrets.yaml",
+        "logicalKey": "mail-password",
+        "logicalPublic": null,
+        "logicalRecord": "state/safix/definitions/alice/mail-password",
+        "logicalStamp": "state/safix/definitions/alice/mail-password.stamps",
+        "public": null,
+        "stampRecord": "state/0830f6f4918293df81539cbee717d12175caa702b87f9802bbee8af1065cbb43"
+      },
+      "wifi-psk": {
+        "audienceRecord": null,
+        "definitionRecord": "state/7af00220b4ba6ea724572230dda741fe543df7cefe3a8777bdc6ab75feb955de",
+        "file": "secrets/873b6adfa41ee669e5896f0fe90bee8c5738b31b8491b39ade5c690a02741b26.yaml",
+        "key": "beea75a0e2160c340acb6e4904bc883e06d8cc2a45e7371d1d703ff1357ce75e",
+        "logicalAudience": null,
+        "logicalFile": "secrets/safix/shared/alice,bob/secrets.yaml",
+        "logicalKey": "wifi-psk",
+        "logicalPublic": null,
+        "logicalRecord": "state/safix/definitions/bob/wifi-psk",
+        "logicalStamp": "state/safix/definitions/bob/wifi-psk.stamps",
+        "public": null,
+        "stampRecord": "state/c9e88f3c2128b9fb05e0e657eda097ca46fa323ab9c0995ea12287f7e8660874"
+      }
+    },
+    "bob": {
+      "fleet-token": {
+        "audienceRecord": null,
+        "definitionRecord": "state/63ab6079cff5facdfe01730d47c6dd0177ff95e86f831e6ee4db7c37ed9a5437",
+        "file": "secrets/873b6adfa41ee669e5896f0fe90bee8c5738b31b8491b39ade5c690a02741b26.yaml",
+        "key": "921c7ad8e1fe08132fafe21cb993c15ed5b4b1654f251063976a9c989ba7b2c4",
+        "logicalAudience": null,
+        "logicalFile": "secrets/safix/shared/alice,bob/secrets.yaml",
+        "logicalKey": "fleet-token",
+        "logicalPublic": null,
+        "logicalRecord": "state/safix/definitions/shared/alice,bob/fleet-token",
+        "logicalStamp": "state/safix/definitions/shared/alice,bob/fleet-token.stamps",
+        "public": null,
+        "stampRecord": "state/fb678949eebf737dd873665255ff8054d5197b366b7172ab7289e597eb10c19b"
+      },
+      "wifi-psk": {
+        "audienceRecord": null,
+        "definitionRecord": "state/7af00220b4ba6ea724572230dda741fe543df7cefe3a8777bdc6ab75feb955de",
+        "file": "secrets/873b6adfa41ee669e5896f0fe90bee8c5738b31b8491b39ade5c690a02741b26.yaml",
+        "key": "beea75a0e2160c340acb6e4904bc883e06d8cc2a45e7371d1d703ff1357ce75e",
+        "logicalAudience": null,
+        "logicalFile": "secrets/safix/shared/alice,bob/secrets.yaml",
+        "logicalKey": "wifi-psk",
+        "logicalPublic": null,
+        "logicalRecord": "state/safix/definitions/bob/wifi-psk",
+        "logicalStamp": "state/safix/definitions/bob/wifi-psk.stamps",
+        "public": null,
+        "stampRecord": "state/c9e88f3c2128b9fb05e0e657eda097ca46fa323ab9c0995ea12287f7e8660874"
+      }
+    }
+  },
+  "vaultCreationRulesText": "creation_rules:\n  - path_regex: ^secrets/873b6adfa41ee669e5896f0fe90bee8c5738b31b8491b39ade5c690a02741b26\\.yaml$\n    key_groups:\n      - age:\n          - age1fixturealice\n          - age1fixturebob\n\n  - path_regex: ^secrets/49de471561b63dceeb0edc0b29d324f49d1ec33bd7f21a2f312b47e8836248ea\\.yaml$\n    key_groups:\n      - age:\n          - age1fixturealice\n\n  # Raw age recipient declaration for safix; not a SOPS operation or verified roster.\n  - path_regex: ^secrets/29ff9abd5aa52627328f16aedf670fe50eb470b8cd651951dcbe55ddcbe29f70\\.age$\n    key_groups:\n      - age:\n          - age1fixturealice\n"
+}

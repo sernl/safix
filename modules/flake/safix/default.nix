@@ -107,7 +107,7 @@ let
     declarationFile = declared;
   };
 
-  audiences = resolve.audiencesOf registry;
+  audiences = resolve.documentAudiencesOf registry;
 
   # Every entry's file is derived from its audience, and the result is a path
   # under the flake source rather than a repository-relative string, because

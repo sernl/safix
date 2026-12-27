@@ -12,7 +12,7 @@ mod harness;
 
 use std::io::Write as _;
 
-use harness::{ALICE_FILE, Fixture, real_sops, shim};
+use harness::{ALICE_FILE, Fixture, SHARED_FILE, real_sops, shim, vault_file};
 
 /// `.sops.yaml`'s write and read sites never read `vault_root`, with or
 /// without a vault declared.
@@ -99,10 +99,7 @@ fn the_scratch_rules_file_never_survives_a_run() {
     // itself refuses.
     let mut fixture = Fixture::new();
     let vault = fixture.declare_vault();
-    fixture.set_vault_rules(
-        "secrets/safix/users/bob/other.yaml",
-        &[&fixture.alice.clone()],
-    );
+    fixture.set_vault_rules(SHARED_FILE, &[&fixture.alice.clone()]);
     fixture
         .run_env(
             &["set", "alice", "api-token"],
@@ -140,16 +137,17 @@ fn the_scratch_rules_file_never_survives_a_run() {
 }
 
 /// `decrypt` and `set` against an already-encrypted vault-rooted document
-/// succeed with no scratch rules file ever written — no rule is declared for
-/// the fixture at all, which is what proves neither call needed one.
+/// succeed with no scratch rules file ever written — no rule covers the
+/// document, which is what proves neither call needed one.
 #[test]
 fn setting_an_existing_vault_rooted_document_needs_no_scratch_rules() {
     let mut fixture = Fixture::new();
     let vault = fixture.declare_vault();
+    fixture.set_vault_rules(SHARED_FILE, &[&fixture.alice.clone()]);
     fixture.encrypt_to_vault(ALICE_FILE, &[&fixture.alice.clone()], "api-token: before\n");
     fixture.vault_git(&["config", "user.email", "selftest@example.com"]);
     fixture.vault_git(&["config", "user.name", "selftest"]);
-    fixture.vault_git(&["add", "--", ALICE_FILE]);
+    fixture.vault_git(&["add", "--", &vault_file(ALICE_FILE)]);
     fixture.vault_git(&[
         "commit",
         "-q",

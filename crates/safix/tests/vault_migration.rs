@@ -647,7 +647,9 @@ fn the_opaque_name_break_is_visible_but_does_not_relocate_itself() {
     for entry in ["declares 'api-token'", "declares 'fleet-token'"] {
         before.says(entry);
     }
-    before.says(&format!("{OPAQUE_SHARED_FILE} holds no value for it"));
+    before.says(&format!(
+        "declares 'fleet-token' and {OPAQUE_SHARED_FILE} holds no value for it"
+    ));
     // Nothing is pending: the readable layout is not at the declaration
     // root, so there is nothing for the relocation to queue.
     before.silent_about("has not yet moved it into the vault");
@@ -693,6 +695,5 @@ fn the_opaque_name_break_is_visible_but_does_not_relocate_itself() {
     for entry in ["declares 'api-token'", "declares 'fleet-token'"] {
         after.silent_about(entry);
     }
-    after.silent_about(&format!("{OPAQUE_SHARED_FILE} holds no value for it"));
     after.silent_about("has not yet moved it into the vault");
 }

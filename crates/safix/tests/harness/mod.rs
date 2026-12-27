@@ -741,11 +741,8 @@ pub struct Fixture {
     /// fixture's default: nothing about the vault is set up until a test asks
     /// for it.
     vault: Option<PathBuf>,
-    /// The vault's disposable creation rules text, once
-    /// [`Fixture::set_vault_rules`] has rendered one. `None` is every
-    /// fixture's default and is what `write_fixtures` answers `null` with,
-    /// the same answer a consumer who has never heard of a vault evaluates
-    /// to.
+    /// The creation rules a test chose with [`Fixture::set_vault_rules`] in
+    /// place of the ones a declared vault's audiences imply.
     vault_rules: Option<String>,
     /// The declaring flake's lock nodes the lock-bump disclosure reads back —
     /// each a name and the local path its `locked` source names. Empty by
@@ -933,6 +930,10 @@ impl Fixture {
 
     /// Stand up a second git repository as this fixture's vault, and answer
     /// `vaultDeclared: true` from here on.
+    ///
+    /// Every placement and audience is projected from then on as the modules
+    /// project it with a vault: a test keeps naming files and keys readably,
+    /// and [`vault_file`] and [`vault_key`] give the names the vault holds.
     ///
     /// Returns the vault's own path. [`Fixture::environment`] never sets
     /// `SAFIX_VAULT_ROOT` itself — the vault-root resolution tests each need one of the four
@@ -2960,6 +2961,83 @@ impl Fixture {
             .collect()
     }
 
+    /// The placements as the modules emit them with this fixture's vault.
+    fn vault_placements(&self) -> Value {
+        let mut placements = self.placements.clone();
+        for held in placements
+            .as_object_mut()
+            .into_iter()
+            .flat_map(serde_json::Map::values_mut)
+            .filter_map(Value::as_object_mut)
+        {
+            for placement in held.values_mut() {
+                *placement = vault_placement(placement);
+            }
+        }
+        placements
+    }
+
+    /// The audiences as the modules emit them with this fixture's vault:
+    /// `documentAudiencesIn` in `modules/flake/safix/resolve.nix`.
+    ///
+    /// `checks.safix-vault-fixtures` holds this and [`vault_placement`] to the
+    /// modules' own answer over the fleet a new fixture declares.
+    fn vault_audiences(&self) -> Value {
+        let shared: std::collections::BTreeSet<&str> = self
+            .placements
+            .as_object()
+            .into_iter()
+            .flat_map(serde_json::Map::values)
+            .filter_map(Value::as_object)
+            .flat_map(serde_json::Map::values)
+            .filter(|placement| placement["shared"] == json!(true))
+            .filter_map(|placement| {
+                placement["logicalKey"]
+                    .as_str()
+                    .or_else(|| placement["key"].as_str())
+            })
+            .filter(|key| !key.is_empty())
+            .collect();
+        let mut audiences = serde_json::Map::new();
+        for (file, row) in self.audiences.as_object().into_iter().flatten() {
+            let mut row = row.clone();
+            let format = row["format"].as_str().unwrap_or("yaml").to_owned();
+            row["format"] = json!(format);
+            row["dir"] = json!("secrets");
+            row["legacy"] = json!(false);
+            row["sharedKeys"] = if format == "yaml" {
+                shared
+                    .iter()
+                    .map(|key| ((*key).to_owned(), json!(vault_key(file, key))))
+                    .collect::<serde_json::Map<_, _>>()
+                    .into()
+            } else {
+                json!({})
+            };
+            audiences.insert(vault_file(file), row);
+        }
+        Value::Object(audiences)
+    }
+
+    /// `renderVaultRules` in `modules/flake/safix/policy.nix`, over this
+    /// fixture's audiences.
+    fn implied_vault_rules(&self) -> String {
+        let rules: Vec<(String, Vec<&str>)> = self
+            .audiences
+            .as_object()
+            .into_iter()
+            .flatten()
+            .map(|(file, row)| {
+                let recipients = row["recipients"].as_array().into_iter().flatten();
+                (
+                    vault_file(file),
+                    recipients.filter_map(Value::as_str).collect(),
+                )
+            })
+            .collect();
+        vault_rules_text(&rules)
+    }
+
     /// Write every fixture document the stubbed evaluator answers with.
     ///
     /// `governedFiles` is computed here from the audiences and the extras, as
@@ -2967,8 +3045,12 @@ impl Fixture {
     /// extra changes all three of `required`, `extra` and `managed` the way an
     /// evaluation would.
     fn write_fixtures(&self) {
-        let required: Vec<&String> = self
-            .audiences
+        let (placements, audiences) = if self.vault.is_some() {
+            (self.vault_placements(), self.vault_audiences())
+        } else {
+            (self.placements.clone(), self.audiences.clone())
+        };
+        let required: Vec<&String> = audiences
             .as_object()
             .unwrap()
             .keys()
@@ -3001,8 +3083,8 @@ impl Fixture {
             "recordsRoot": if self.vault.is_some() { "state" } else { "state/safix/definitions" },
         });
 
-        write_json(&self.work.join("placements.json"), &self.placements);
-        write_json(&self.work.join("audiences.json"), &self.audiences);
+        write_json(&self.work.join("placements.json"), &placements);
+        write_json(&self.work.join("audiences.json"), &audiences);
         write_json(&self.work.join("genplan.json"), &self.genplan);
         write_json(&self.work.join("bridge.json"), &self.bridge);
         write_json(&self.work.join("keepassxc.json"), &self.keepassxc);
@@ -3017,13 +3099,14 @@ impl Fixture {
             &self.work.join("vault-declared.json"),
             &json!(self.vault.is_some()),
         );
-        // A vault-declared fixture's disposable creation rules text: `null`
-        // until a test calls `set_vault_rules`, the same answer a consumer
-        // who has never heard of a vault evaluates to.
-        write_json(
-            &self.work.join("vault-rules.json"),
-            &json!(self.vault_rules),
-        );
+        // The disposable creation rules: `null` with no vault, and with one
+        // the text a test chose or else the one its audiences imply.
+        let rules = self.vault.as_ref().map(|_| {
+            self.vault_rules
+                .clone()
+                .unwrap_or_else(|| self.implied_vault_rules())
+        });
+        write_json(&self.work.join("vault-rules.json"), &json!(rules));
         // The declaring flake's lock nodes the lock-bump disclosure searches —
         // empty by default, which is the lock file naming no matching input.
         let mut lock_nodes = serde_json::Map::new();
@@ -4075,8 +4158,10 @@ impl Fixture {
     }
 
     /// One key's value, decrypted from the vault repository with the
-    /// identity minted for this fixture.
+    /// identity minted for this fixture. Both names are the readable ones, as
+    /// [`vault_file`] and [`vault_key`] take them.
     pub fn vault_value(&self, relative: &str, key: &str) -> String {
+        let (relative, key) = (vault_file(relative), vault_key(relative, key));
         let mut command = confined("sops");
         command
             .arg("decrypt")
@@ -4088,14 +4173,15 @@ impl Fixture {
         capture(&mut command)
     }
 
-    /// Whether a file exists in the vault repository.
+    /// Whether a file exists in the vault repository, named as
+    /// [`vault_file`] takes it.
     pub fn vault_exists(&self, relative: &str) -> bool {
-        self.vault_root().join(relative).exists()
+        self.vault_root().join(vault_file(relative)).exists()
     }
 
-    /// The bytes of a vault repository file.
+    /// The bytes of a vault repository file, named as [`vault_file`] takes it.
     pub fn vault_read(&self, relative: &str) -> String {
-        std::fs::read_to_string(self.vault_root().join(relative)).unwrap()
+        std::fs::read_to_string(self.vault_root().join(vault_file(relative))).unwrap()
     }
 
     /// Whether a file exists in the repository.
@@ -4219,10 +4305,19 @@ impl Fixture {
     /// repository, going around the creation rules — the vault-rooted
     /// counterpart of [`Fixture::encrypt_to`], for a document a test wants to
     /// exist at [`Fixture::vault_root`] without going through `safix` itself.
+    ///
+    /// `relative` and the keys of `contents`, one `key: value` a line, are the
+    /// readable names; what is written has the vault's.
     pub fn encrypt_to_vault(&self, relative: &str, recipients: &[&str], contents: &str) {
         let vault = self.vault_root();
         let plain = self.work.join("vault-straight.yaml");
-        std::fs::write(&plain, contents).unwrap();
+        let mut keyed = String::new();
+        for line in contents.lines() {
+            let (key, value) = line.split_once(": ").unwrap();
+            writeln!(keyed, "{}: {value}", vault_key(relative, key)).unwrap();
+        }
+        std::fs::write(&plain, keyed).unwrap();
+        let relative = &vault_file(relative);
         if let Some(parent) = vault.join(relative).parent() {
             std::fs::create_dir_all(parent).unwrap();
         }
@@ -4244,29 +4339,14 @@ impl Fixture {
         std::fs::write(vault.join(relative), encrypted).unwrap();
     }
 
-    /// The vault's disposable creation rules text: a literal, anchored rule
-    /// per call, granting `recipients` for the document at `relative`.
+    /// Replace the creation rules this fixture's vault implies with one rule,
+    /// granting `recipients` for the document the readable path `relative`
+    /// names.
     ///
-    /// Rendered the shape `renderVaultRules` (`modules/flake/safix/policy.nix`)
-    /// specifies rather than [`rules_block`]'s: no header, no `Audience:`
-    /// comment, no `keys:` anchor block, and each rule's `key_groups` lists
-    /// the raw recipient keys inline. `declare_vault` must run first, so a
-    /// vault-rooted document has somewhere to be created; every fixture with
-    /// no call to this answers `null`, the same answer a consumer who has
-    /// never heard of a vault evaluates to.
+    /// For a test about rules that disagree with the audiences; a vault whose
+    /// rules are the ones its audiences imply needs no call to this.
     pub fn set_vault_rules(&mut self, relative: &str, recipients: &[&str]) {
-        let mut text = String::from("creation_rules:\n");
-        writeln!(
-            text,
-            "  - path_regex: ^{}$\n    key_groups:\n      - age:",
-            relative.replace('.', "\\.")
-        )
-        .unwrap();
-        for recipient in recipients {
-            writeln!(text, "          - {recipient}").unwrap();
-        }
-        self.vault_rules = Some(text);
-        self.write_fixtures();
+        self.set_vault_rules_many(&[(relative, recipients)]);
     }
 
     /// [`Fixture::set_vault_rules`], generalized to cover several documents
@@ -4274,19 +4354,11 @@ impl Fixture {
     /// shape — for a fixture relocating more than one document in the same
     /// run.
     pub fn set_vault_rules_many(&mut self, rules: &[(&str, &[&str])]) {
-        let mut text = String::from("creation_rules:\n");
-        for (relative, recipients) in rules {
-            writeln!(
-                text,
-                "  - path_regex: ^{}$\n    key_groups:\n      - age:",
-                relative.replace('.', "\\.")
-            )
-            .unwrap();
-            for recipient in *recipients {
-                writeln!(text, "          - {recipient}").unwrap();
-            }
-        }
-        self.vault_rules = Some(text);
+        let rules: Vec<(String, Vec<&str>)> = rules
+            .iter()
+            .map(|(relative, recipients)| (vault_file(relative), recipients.to_vec()))
+            .collect();
+        self.vault_rules = Some(vault_rules_text(&rules));
         self.write_fixtures();
     }
 
@@ -4640,6 +4712,130 @@ fn placement(file: &str, name: &str, key: &str, origin: &str, owner: &str) -> Va
         "logicalStamp": null,
         "rotation": null,
     })
+}
+
+/// The naming key of every vault a fixture declares, which is the one
+/// `modules/flake/checks/vault.nix` declares.
+const NAMING_KEY: &str = "fc84b416cd03fedc2c02116b068d75c543d327361f19e3d18d9e8aa3de0f4ad2";
+
+/// The readable tree a vault's documents are named from.
+const ENCRYPTED_ROOT: &str = "secrets/safix/";
+
+/// `resolve.nix`'s `opaqueOf`, under [`NAMING_KEY`].
+fn opaque(tag: &str, logical: &str) -> String {
+    safix_core::digest::sha256_hex(format!("{NAMING_KEY}|{tag}|{logical}").as_bytes())
+}
+
+/// The name a vault gives the document a readable path names, as
+/// `resolve.nix`'s `vaultFile` computes it; any other path is returned as it is.
+pub fn vault_file(file: &str) -> String {
+    match (
+        file.strip_prefix(ENCRYPTED_ROOT),
+        Path::new(file)
+            .extension()
+            .and_then(std::ffi::OsStr::to_str),
+    ) {
+        (Some(logical), Some(format)) => {
+            format!("secrets/{}.{format}", opaque("secrets", logical))
+        }
+        _ => file.to_owned(),
+    }
+}
+
+/// The key a vault gives `key` inside the document a readable path names, as
+/// `resolve.nix`'s `opaqueKeyOf` computes it; under any other path, and for a
+/// whole-document entry, `key` itself.
+pub fn vault_key(file: &str, key: &str) -> String {
+    match file.strip_prefix(ENCRYPTED_ROOT) {
+        Some(logical) if !key.is_empty() => opaque("key", &format!("{logical}#{key}")),
+        _ => key.to_owned(),
+    }
+}
+
+/// A placement as the modules emit it once a vault is declared: every
+/// vault-rooted name opaque, and each readable one beside it.
+///
+/// A placement a test seeded with both forms already is left as it is.
+fn vault_placement(placement: &Value) -> Value {
+    let mut placed = placement.clone();
+    let Some(file) = placement["file"].as_str() else {
+        return placed;
+    };
+    if !placement["logicalFile"].is_null() || !file.starts_with(ENCRYPTED_ROOT) {
+        return placed;
+    }
+    let key = placement["key"].as_str().unwrap_or_default();
+    placed["file"] = json!(vault_file(file));
+    placed["key"] = json!(vault_key(file, key));
+    placed["logicalFile"] = json!(file);
+    placed["logicalKey"] = json!(key);
+    for (field, twin, root, bucket, tag) in [
+        (
+            "public",
+            "logicalPublic",
+            "public/safix/",
+            "public",
+            "public",
+        ),
+        (
+            "definitionRecord",
+            "logicalRecord",
+            "state/safix/definitions/",
+            "state",
+            "state",
+        ),
+        (
+            "stampRecord",
+            "logicalStamp",
+            "state/safix/definitions/",
+            "state",
+            "stamps",
+        ),
+        (
+            "audienceRecord",
+            "logicalAudience",
+            "state/safix/definitions/",
+            "state",
+            "audience",
+        ),
+    ] {
+        let Some(readable) = placement[field].as_str() else {
+            continue;
+        };
+        let logical = readable.strip_prefix(root).unwrap_or(readable);
+        placed[field] = json!(format!("{bucket}/{}", opaque(tag, logical)));
+        placed[twin] = json!(readable);
+    }
+    placed
+}
+
+/// A vault's disposable creation rules, in the shape `renderVaultRules`
+/// (`modules/flake/safix/policy.nix`) renders rather than [`rules_block`]'s: no
+/// header, no `Audience:` comment, no `keys:` anchors, one literal rule per
+/// document and each one's recipients inline.
+fn vault_rules_text(rules: &[(String, Vec<&str>)]) -> String {
+    let rules: Vec<String> = rules
+        .iter()
+        .map(|(document, recipients)| {
+            let mut rule = String::new();
+            if Path::new(document).extension().is_some_and(|kind| kind == "age") {
+                rule.push_str(
+                    "  # Raw age recipient declaration for safix; not a SOPS operation or verified roster.\n",
+                );
+            }
+            writeln!(
+                rule,
+                "  - path_regex: ^{}$\n    key_groups:\n      - age:",
+                document.replace('.', "\\.")
+            )
+            .unwrap();
+            for recipient in recipients {
+                writeln!(rule, "          - {recipient}").unwrap();
+            }
+            rule
+        })
+        .collect();
+    format!("creation_rules:\n{}", rules.join("\n"))
 }
 
 /// The creation rules, with the shared audience's granting the named anchors.

@@ -37,7 +37,7 @@ use crate::age_audience;
 use crate::age_header;
 use crate::definition;
 use crate::error::{Error, Result};
-use crate::model::{Audiences, GovernedFiles, Holders, Placements, Recipients};
+use crate::model::{Audiences, GovernedFiles, Holders, Placement, Placements, Recipients};
 use crate::sops::document::{self, KeyState};
 use crate::stamps::{self, Deadline};
 use crate::workspace::{self, Workspace};
@@ -1002,7 +1002,7 @@ fn shared(
     let managed = &workspace.governed_files()?.managed;
 
     let mut shared_entries: BTreeMap<String, Mint> = BTreeMap::new();
-    let mut shared_files: BTreeMap<String, (String, String)> = BTreeMap::new();
+    let mut shared_files: BTreeMap<String, &Placement> = BTreeMap::new();
     for user in placements.users() {
         for (name, placement) in placements.held_by(user).into_iter().flatten() {
             if !placement.shared || shared_entries.contains_key(name) {
@@ -1016,21 +1016,20 @@ fn shared(
                     generated: placement.generator.is_some(),
                 },
             );
-            shared_files.insert(
-                name.clone(),
-                (placement.file.clone(), placement.key.clone()),
-            );
+            shared_files.insert(name.clone(), placement);
         }
     }
 
     let mut strays = BTreeSet::new();
     for (name, mint) in &shared_entries {
-        let Some((audience_file, key)) = shared_files.get(name) else {
+        let Some(placement) = shared_files.get(name) else {
             continue;
         };
-        if key.is_empty() {
+        if placement.key.is_empty() {
             continue;
         }
+        let audience_file = &placement.file;
+        let readable_key = placement.logical_key.as_ref().unwrap_or(&placement.key);
         let declared = audiences
             .for_file(audience_file)
             .map_or(&[] as &[String], |audience| audience.recipients.as_slice());
@@ -1042,6 +1041,10 @@ fn shared(
             {
                 continue;
             }
+            let key = audiences
+                .for_file(file)
+                .and_then(|audience| audience.shared_keys.get(readable_key))
+                .unwrap_or(&placement.key);
             if !documents.has_value(workspace, file, key)? {
                 continue;
             }
