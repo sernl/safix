@@ -400,6 +400,7 @@
           conversionWidenedMessages = grantedViolations fixtures.conversion [ "a-store" ];
           conversionGrantedMessages = grantedViolations fixtures.conversion [
             "a-store"
+            "tls-key"
             "tls-key-pkcs8"
             "tls-cert"
             "store-password"

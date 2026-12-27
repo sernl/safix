@@ -741,7 +741,7 @@ impl Judge<'_> {
                 let Some(OptionValue::Str(key)) = generating.written.options.get(*option) else {
                     continue;
                 };
-                let rule = match names::entry_of(key) {
+                let rule = match super::names::entry_of(key) {
                     None => {
                         format!("`generate.{option}` names `{key}`, which is not a declaration key")
                     }
