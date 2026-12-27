@@ -307,7 +307,10 @@ let
     suite: name:
     pkgs.runCommand name
       {
-        nativeBuildInputs = backendsWith age;
+        # One test runs the `cargo` that built the suite, with safix as its
+        # credential provider. `cargo test` names itself in `CARGO` for the tests
+        # it runs; this run has no `cargo test` around it.
+        nativeBuildInputs = backendsWith age ++ [ pkgs.cargo ];
         env =
           programsOf suite
           // suiteEnv

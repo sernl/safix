@@ -10,10 +10,11 @@
 # The pseudo-terminal is Python's `pty`, from $WALK_PYTHON, an absolute path
 # into the check's closure. It behaves the same on linux and darwin, where
 # util-linux `script` and the BSD `script` take different arguments and a
-# darwin build has neither on PATH. A yes is written before the command asks,
-# as a person typing ahead would. A value is written only once its prompt has
-# appeared, because `set` discards whatever was typed before it showed the
-# prompt, so that nothing typed ahead is stored as a value.
+# darwin build has neither on PATH. An answer is written only once its prompt
+# has appeared, because `init` and `set` discard whatever was typed before they
+# asked. A command that prints nothing for 15 minutes is waiting for an answer
+# nobody will type: it is killed and the walk fails, naming the prompts it
+# never showed.
 #
 # The walk runs under `bash -x`, so a failing run's log shows every command up
 # to the one that failed.
@@ -26,32 +27,29 @@ safix_bin="$(command -v safix)"
 walk_value="${WALK_VALUE:-c0ffee-and-cream}"
 export safix_bin walk_value WALK_PYTHON
 
-# Run the arguments on a pseudo-terminal, typing $1 into it, and exit with
-# the command's own status. Carriage returns the terminal adds before each
-# newline are dropped from what is printed.
-on_a_terminal() {
-  local answer="$1"
-  shift
-  printf '%s' "$answer" |
-    "$WALK_PYTHON" -c '
-import os, pty, sys
-sys.exit(os.waitstatus_to_exitcode(pty.spawn(sys.argv[1:])))
-' "$@" | tr -d '\r'
-  return "${PIPESTATUS[1]}"
-}
-
-# Run the arguments on a pseudo-terminal, typing $walk_value after each of the
-# two prompts `set` shows, and exit with the command's own status.
-on_value_prompts() {
+# Run a command on a pseudo-terminal, typing each answer after its prompt has
+# appeared, and exit with the command's own status. Carriage returns the
+# terminal adds before each newline are dropped from what is printed.
+#
+# Usage: on_prompts [<prompt> <answer>]... -- <command> [<argument>]...
+on_prompts() {
   "$WALK_PYTHON" -c '
-import os, pty, sys
-value = os.environ["walk_value"].encode() + b"\n"
+import os, pty, select, signal, sys
+SILENCE = 900
+split = sys.argv.index("--")
+asked, command = sys.argv[1:split], sys.argv[split + 1:]
+prompts = [(p.encode(), a.encode() + b"\n") for p, a in zip(asked[::2], asked[1::2])]
 pid, fd = pty.fork()
 if pid == 0:
-    os.execv(sys.argv[1], sys.argv[1:])
-prompts = [b"value: ", b"again: "]
+    os.execv(command[0], command)
 seen = b""
 while True:
+    if not select.select([fd], [], [], SILENCE)[0]:
+        unseen = [p.decode() for p, _ in prompts]
+        print(f"walk: no output for {SILENCE} seconds; prompts not shown: {unseen}", file=sys.stderr)
+        os.kill(pid, signal.SIGKILL)
+        os.waitpid(pid, 0)
+        sys.exit(1)
     try:
         chunk = os.read(fd, 4096)
     except OSError:
@@ -61,9 +59,10 @@ while True:
     sys.stdout.buffer.write(chunk)
     sys.stdout.buffer.flush()
     seen += chunk
-    if prompts and prompts[0] in seen:
-        seen = seen.split(prompts.pop(0), 1)[1]
-        os.write(fd, value)
+    if prompts and prompts[0][0] in seen:
+        prompt, answer = prompts.pop(0)
+        seen = seen.split(prompt, 1)[1]
+        os.write(fd, answer)
 sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))
 ' "$@" | tr -d '\r'
   return "${PIPESTATUS[0]}"
@@ -71,11 +70,11 @@ sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))
 
 safix() {
   case "$1" in
-    init | import) on_a_terminal $'y\n' "$safix_bin" "$@" ;;
-    set) on_value_prompts "$safix_bin" "$@" ;;
+    init | import) on_prompts '[y/N] ' y -- "$safix_bin" "$@" ;;
+    set) on_prompts 'value: ' "$walk_value" 'again: ' "$walk_value" -- "$safix_bin" "$@" ;;
     *) "$safix_bin" "$@" ;;
   esac
 }
-export -f on_a_terminal on_value_prompts safix
+export -f on_prompts safix
 
 bash -x "$walk"

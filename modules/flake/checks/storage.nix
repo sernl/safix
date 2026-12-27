@@ -545,7 +545,9 @@
               "cipher/shared/alice,bob/secrets.yaml"
               "cipher/users/alice/secrets.yaml"
             ];
+            publicRoot = "clear";
             readableRoot = null;
+            recordsRoot = "bookkeeping";
             required = [
               "cipher/shared/alice,bob/secrets.yaml"
               "cipher/users/alice/secrets.yaml"

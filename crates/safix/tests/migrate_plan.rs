@@ -25,7 +25,7 @@ use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
-use harness::{Fixture, Run, mint_identity, recipient_of};
+use harness::{Fixture, Run, mint_classic_identity, mint_identity, recipient_of};
 use serde_json::Value;
 
 /// No program by this name exists, so a run over `safix.toml` that evaluated a
@@ -1364,8 +1364,9 @@ fn a_plugin_source_identity_is_read_through_its_plugin() {
         .lines()
         .find_map(|line| line.strip_prefix("# public key: ").map(str::to_owned))
         .unwrap();
+    // One raw age file is written to both, and the card's recipient is classic.
     let software = keys.join("software.txt");
-    mint_identity(&software);
+    mint_classic_identity(&software);
     let software_recipient = recipient_of(&software);
     std::fs::write(
         legacy.join("secrets.nix"),

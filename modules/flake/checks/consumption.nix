@@ -767,6 +767,8 @@ in
                 mode = "0440";
                 name = "alice-alone";
                 neededFor = "services";
+                # The option 0.7.0 replaced, null unless somebody still sets it.
+                neededForUsers = null;
                 owner = null;
                 path = "/home/alice/.config/safix-fixture/alice-alone";
                 reloadUnits = [ ];

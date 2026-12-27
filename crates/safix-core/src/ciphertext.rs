@@ -85,7 +85,9 @@ pub struct Identities {
     /// An explicitly selected `GnuPG` keyring.
     pub gnupg_home: Option<PathBuf>,
     /// The kinds of identity offered, each in a child of its own, in this
-    /// order; a kind left out is not offered.
+    /// order; a kind left out is not offered. Kept out of the migration
+    /// receipt, which records where the identities were and nothing else.
+    #[serde(skip, default = "crate::offer::IdentityKind::default_order")]
     pub order: Vec<crate::offer::IdentityKind>,
     /// Only process-level CLI discovery may inherit ambient identity sources.
     #[serde(skip)]
