@@ -17,8 +17,8 @@
 
 ## 4. Tests and checks
 
-- [ ] 4.1 Compare delivery and installation with `openssl` in `safix-key-formats` and `safix-installer-key-formats`.
-- [ ] 4.2 Hold the host option at system and home scope in `safix-converted-secrets` and on nix-darwin in `safix-darwin-module`.
+- [x] 4.1 Compare delivery and installation with `openssl` in `safix-key-formats` and `safix-installer-key-formats`.
+- [x] 4.2 Hold the host option at system and home scope in `safix-converted-secrets` and on nix-darwin in `safix-darwin-module`.
 
 ## 5. Documentation
 

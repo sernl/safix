@@ -1243,7 +1243,7 @@ fn holding(store: &Store, value: &str) {
 }
 
 // Drill: installing `stored` in place of the converted value turns the first
-// comparison red; converting after the generation is made leaves a second one.
+// comparison red.
 #[test]
 fn converted_entries_install_what_openssl_writes_and_a_refusal_keeps_the_generation() {
     let store = Store::new("converted");

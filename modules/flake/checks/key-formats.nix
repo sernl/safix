@@ -13,8 +13,8 @@
 # its source, that a manifest names a conversion only where one is declared,
 # and that each misuse is refused at evaluation. `safix-darwin-module` holds the option
 # on a real nix-darwin system.
-# Drill: `convertedEntries` taking the ciphertext format from the encoding
-# turns the `tls.der` row red.
+# Drill: `convertedEntries` reading the key under the source's name rather than
+# under the source's `key` turns the converted rows red.
 {
   perSystem =
     {

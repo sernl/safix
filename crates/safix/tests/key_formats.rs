@@ -363,8 +363,6 @@ fn a_converted_value_is_masked_in_each_encoding() {
     assert_eq!(raw, b"[REDACTED]");
 }
 
-// Drill: starting the child before the selection is converted leaves the
-// marker behind.
 #[test]
 fn a_value_that_does_not_convert_starts_nothing_and_is_not_quoted() {
     if !openssl_installed() {
