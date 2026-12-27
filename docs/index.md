@@ -44,6 +44,7 @@ Each is a complete tree under [`examples/`](../examples/README.md) that this rep
 - [Runbooks](guides/runbooks/index.md): procedures for exercising the nix-darwin module and hardware enrollment on real hardware, with what to observe and when to stop.
 - [Verifying a release download](guides/verifying-a-release.md): the release archives, checking a checksum and a provenance attestation, and what the archives are not.
 - [Identity backup](guides/identity-backup.md): minting, backing up and restoring an identity, and the independence rule.
+- [Recovery keys](guides/recovery-keys.md): one more key that opens the secrets you name and nothing else, proved with that key alone.
 - [Vaults](guides/vault.md): opaque names, the two roots and the commit order.
 - [Syncing to password managers](guides/syncing-password-managers.md): mappings, modes, conflicts, one entry in several stores and mirrors, with a section each for clan, KeePassXC, pass, Bitwarden and 1Password and a table of the other targets.
 - [Syncing with the desktop keyring](guides/secret-service.md): the Secret Service through `secret-tool`, and what it refuses.

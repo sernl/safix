@@ -10,7 +10,7 @@ The guides repeat the part that concerns them; this page is the whole list.
 
 ## What safix protects, and against whom
 
-A value is encrypted in the repository to its audience: the recipients of the people, machines, services, groups and organizations its declarations name, and each person's recovery recipients.
+A value is encrypted in the repository to its audience: the recipients of the people, machines, services, groups and organizations its declarations name, each person's recovery recipients, and the recovery keys the entry names.
 Someone who can read the repository and holds none of those identities learns no value.
 That covers a public mirror, a fork, a CI log of a `git clone`, a backup of the repository, and a vault host.
 
@@ -25,6 +25,8 @@ The plaintext trees hold a timestamp record beside each value, a digest of each 
 `safix.toml` and the nix declarations are plaintext, and a `default` declared in `safix.toml` is a value committed in the clear.
 
 A [vault](../guides/vault.md) replaces every file name and in-document key with an opaque name, so its host learns counts, lengths, recipients and commit times, and no names.
+
+A [recovery key](custody.md#recovery-keys) is disclosed the same way: its name, its recipient, its note and the directory of every file it opens are in the clear, so a note says where the key is kept to everybody who can read the repository.
 
 ## A repository cloned from someone else
 

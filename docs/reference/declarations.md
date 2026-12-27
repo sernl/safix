@@ -65,6 +65,30 @@ The groups an audience may name, each a set of subjects whose membership lives i
 
 The organizations an audience may name, each holding its own recovery custody and naming the people who scaffold for it.
 
+#### `flake.safix.recoveryKeys`
+
+*Type:* attribute set of recovery key records. *Default:* `{ }`.
+
+Keys that open the entries naming them in [`recoverableBy`](#flakesafixcataloguenamerecoverableby) and nothing else.
+A key holds no entry, cannot be granted to or put in a group, and installs nowhere; one no entry names changes nothing.
+Naming one key from entries on two sides of a silo set is refused, because whoever holds it would read both.
+Written in `safix.toml` as [`[recovery_keys.<name>]`](declaration-file.md#recovery_keysname).
+See [Recovery keys](../guides/recovery-keys.md).
+
+#### `flake.safix.recoveryKeys.<name>.recipient`
+
+*Type:* string. *No default.*
+
+The public half of the key: an age recipient, an SSH public key, a PGP fingerprint written `pgp:<FINGERPRINT>`, or a recipient of a card or a declared plugin.
+A recipient that a person, a machine, an organization or another recovery key declares is refused.
+
+#### `flake.safix.recoveryKeys.<name>.note`
+
+*Type:* lines. *No default.*
+
+Where the private half is kept and who can reach it, written beside the key in the recipient policy.
+An empty note is refused.
+
 #### `flake.safix.silos`
 
 *Type:* attribute set of silo sets. *Default:* `{ }`.
@@ -359,6 +383,15 @@ How `safix generate` mints this secret's value, or `null` when the value comes f
 
 The [`flake.safix.rotation`](#flakesafixrotation) policy deciding how long this value may live, or `null` for a value with no deadline.
 The deadline is the entry's last recorded write plus the policy's interval, and an entry with a policy and no timestamp record is due at once.
+
+#### `flake.safix.catalogue.<name>.recoverableBy`
+
+*Type:* list of strings. *Default:* `[ ]`.
+
+The recovery keys, by name in [`flake.safix.recoveryKeys`](#flakesafixrecoverykeys), that open this value besides whoever holds it.
+Each joins the entry's audience, so the entry lives in a file no entry without the same keys shares.
+On a `shared` entry it applies to every carrier.
+A public output of a generator may not name one, because it is not encrypted.
 
 #### `flake.safix.catalogue.<name>.sopsFile`
 

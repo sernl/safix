@@ -52,6 +52,14 @@ interactive = false
 generate = ["--generate", "--tpm-recipient"]
 ```
 
+#### `[recovery_keys.<name>]`
+
+One key that opens the declarations naming it in `recoverable_by` and nothing else; the same record as [`flake.safix.recoveryKeys.<name>`](declarations.md#flakesafixrecoverykeys).
+`recipient` (string, required) is its public half, in any form a recovery recipient takes.
+`note` (string, required) says where the private half is kept, and is written beside the key in the recipient policy.
+A name matches `[a-z0-9][a-z0-9_-]*` and may not be a user's, and the recipient may not be one that a user or another recovery key declares.
+A key nothing names is reported by `safix check` as a note.
+
 #### `[storage]`
 
 `encrypted`, `plaintext_outputs` and `generator_records` (strings) are the three storage roots, defaulting to `secrets/safix`, `public/safix` and `state/safix/definitions`.
@@ -91,6 +99,7 @@ Every key of the table is one declaration, written as an inline table or as its 
 | `shared_with` | array | Users the holder grants a copy to. |
 | `carried_by` | array | Users who each carry the entry. |
 | `shared` | boolean | With `carried_by`, whether the carriers hold one value between them rather than one each. |
+| `recoverable_by` | array | Recovery keys, by name in `[recovery_keys]`, that open the value besides those who hold it. |
 | `format` | string | The ciphertext format: `yaml` (default), `json`, `dotenv`, `ini`, `binary` or `age`. |
 | `sops_key` | string | The key inside the encrypted file; empty selects the whole document. |
 | `rotation` | string | A policy of `[rotation]`. |
@@ -107,6 +116,9 @@ A declaration that is `composed`, or that reads `from` another, is derived: noth
 `held_by` names the user whose file holds the value, and `shared_with` grants copies.
 `carried_by` names the users who carry it; with `shared = true` they hold one value in one file encrypted to them all, and without it each holds their own.
 With exactly one user declared, a declaration naming neither holds its value with that user; with more than one, it is refused.
+
+`recoverable_by` adds [recovery keys](../guides/recovery-keys.md) to whichever of these applies.
+It is inherited and overridden apart from the three fields above, so a profile can add a key, or clear one with `recoverable_by = []`, without restating who holds the value.
 
 ## Names
 
