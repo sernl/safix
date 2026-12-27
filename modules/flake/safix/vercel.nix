@@ -41,6 +41,7 @@ storeTarget.make {
   key = "vercel";
   title = "Vercel environment variables";
   capabilities = fields.channels.secretStore;
+  omittedWhenEmpty = true;
   sideOptions = {
     team = lib.mkOption {
       type = lib.types.nullOr lib.types.str;

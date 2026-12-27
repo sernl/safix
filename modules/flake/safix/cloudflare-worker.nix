@@ -23,6 +23,7 @@ storeTarget.make {
   key = "cloudflareWorker";
   title = "a Cloudflare Worker";
   capabilities = fields.channels.secretStore;
+  omittedWhenEmpty = true;
   sideOptions = {
     account = text "023e105f4ecef8ad9ca31a8372d0c353" "The id of the Cloudflare account holding the Worker.";
     worker = text "web-production" "The Worker's name.";

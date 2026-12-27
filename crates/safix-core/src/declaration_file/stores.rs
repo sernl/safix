@@ -123,6 +123,9 @@ struct Target {
     /// What is wrong with the target's settings, each completing the option's
     /// name, given whether any mapping is declared.
     settings_refuse: fn(&Map<String, Value>, bool) -> Vec<String>,
+    /// Whether the projection leaves the target out while it has no mapping, as
+    /// the nix half's `omittedWhenEmpty` says.
+    omitted_when_empty: bool,
     /// username, url, notes, tags.
     channels: [Channel; 4],
 }
@@ -157,6 +160,7 @@ const PLAIN: Target = Target {
     mapping_refuses: |_, _, _| None,
     overlaps: |_, _| false,
     settings_refuse: |_, _| Vec::new(),
+    omitted_when_empty: false,
     channels: [Channel::Unsupported; 4],
 };
 
@@ -1387,6 +1391,7 @@ static CLOUDFLARE_WORKER: Target = Target {
     table: "cloudflare-worker",
     option: "flake.safix.cloudflareWorker",
     word: "cloudflare-worker",
+    omitted_when_empty: true,
     side: "cloudflare-worker",
     address: &[
         field("account", Holds::Required),
@@ -1440,6 +1445,7 @@ static VERCEL: Target = Target {
     table: "vercel",
     option: "flake.safix.vercel",
     word: "vercel",
+    omitted_when_empty: true,
     side: "vercel",
     address: &[
         field("team", Holds::Optional),
@@ -2121,10 +2127,15 @@ pub(crate) fn project(
     }
     let stores: Map<String, Value> = StoreTarget::ALL
         .iter()
-        .map(|target| {
+        .filter_map(|target| {
             let target = registered(*target);
             let record = records.remove(target.table).unwrap_or_default();
-            (target.word.to_owned(), uniform(target, record))
+            let empty = record
+                .get("mappings")
+                .and_then(Value::as_array)
+                .is_none_or(Vec::is_empty);
+            (!(target.omitted_when_empty && empty))
+                .then(|| (target.word.to_owned(), uniform(target, record)))
         })
         .collect();
     let mut projected: BTreeMap<&'static str, Value> = records
@@ -2458,6 +2469,42 @@ mod tests {
         assert!(matches("a?c", "abc"));
         assert!(!matches("a.c", "abc"));
         assert!(matches("*", ""));
+    }
+
+    /// The words `flake.safix.lib.stores` has for a file ending in `tables`.
+    fn projected_stores(tables: &str) -> Vec<String> {
+        let text = format!(
+            "[project]\nname = \"demo\"\nrevision = \"1.0\"\n\
+             [users.alice]\nrecipient = \"age1alice\"\n\
+             [profiles.default]\ntoken = {{ held_by = \"alice\" }}\n{tables}"
+        );
+        let file = super::super::parse::parse_named(&text, "safix.toml").unwrap();
+        let declarations = Declarations::from_file(file).unwrap();
+        let projection = super::super::resolve(&declarations).unwrap();
+        projection
+            .json(crate::nix::Attribute::Stores)
+            .as_object()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect()
+    }
+
+    #[test]
+    fn a_target_omitted_when_empty_is_projected_only_with_a_mapping() {
+        let without = projected_stores("");
+        assert!(without.contains(&String::from("cloudflare")));
+        assert!(!without.contains(&String::from("cloudflare-worker")));
+        assert!(!without.contains(&String::from("vercel")));
+        assert_eq!(projected_stores("[vercel]\n"), without);
+
+        let with = projected_stores(
+            "[vercel.mappings.t]\nmode = \"backup\"\n\
+             safix = { user = \"alice\", name = \"token\" }\n\
+             vercel = { project = \"web\", name = \"TOKEN\", targets = [\"production\"] }\n",
+        );
+        assert!(with.contains(&String::from("vercel")));
+        assert!(!with.contains(&String::from("cloudflare-worker")));
     }
 
     fn scoped_mirror(mirror: &str) -> Result<Vec<String>> {

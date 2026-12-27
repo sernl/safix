@@ -17,4 +17,4 @@
 
 - [x] 3.1 Write both guides, the CLI reference, the option and refusal rows, the environment entries and the threat-model sentences.
 - [x] 3.2 Correct the reasons given for ConfigMaps, a Worker's own secrets and invented prompt answers, and say why GitHub Actions, Dependabot and Netlify have no target.
-- [ ] 3.3 Verify `openspec validate stage-worker-secrets-and-create-vercel-variables --strict`.
+- [x] 3.3 Verify `openspec validate stage-worker-secrets-and-create-vercel-variables --strict`.
