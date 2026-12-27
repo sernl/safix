@@ -152,7 +152,7 @@ In nix an entry's generator, with its type, is `flake.safix.users.<name>.private
 *Type:* attribute set of delivery declarations. *Default:* `{ }`.
 
 An entry stored here names a placement some user holds under `users` or `catalogue`, and one no user holds is refused.
-A `composed` entry, or one that extracts `from` another, is derived and names no placement.
+A `composed` entry, or one extracted or converted `from` another, is derived and names no placement.
 
 #### `flake.safix.delivery.entries.<name>.variable`
 
@@ -206,6 +206,27 @@ How the stored value is decoded before delivery.
 The field of a structured value delivered instead of the whole value: `format` is `"json"` with a JSON pointer, or `"ini"` with `/section/key`.
 `from` names the entry whose value is read, which makes this entry derived; `null` reads the entry's own value.
 An entry `from` names that the profile does not declare, or a cycle through `from` and `composed`, is refused.
+
+#### `flake.safix.delivery.entries.<name>.type`
+
+*Type:* null or one of `"x509_certificate"`, `"x509_certificate_chain"`, `"x509_issuer_chain"`, `"pkcs8_private_key"`. *Default:* `null`.
+
+The certificate or key delivered out of the value of the entry `from` names, which makes this entry derived.
+[Certificates and keys](declaration-file.md#certificates-and-keys) says what each type delivers and what is refused.
+
+#### `flake.safix.delivery.entries.<name>.from`
+
+*Type:* null or string. *Default:* `null`.
+
+The entry a conversion `type` reads.
+An extraction names its source as `extract.from`, and an entry setting both is refused.
+
+#### `flake.safix.delivery.entries.<name>.format`
+
+*Type:* null or one of `"pem"`, `"der"`. *Default:* `null`, which is `"pem"`.
+
+The encoding a conversion `type` is delivered in; `"der"` is for one certificate or key and needs `asPath = true`.
+An entry's ciphertext format is [`format`](#flakesafixcataloguenameformat) on the entry itself, and naming one here is refused.
 
 #### `flake.safix.delivery.scopes`
 

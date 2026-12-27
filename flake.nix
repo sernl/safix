@@ -171,6 +171,7 @@
         ./modules/flake/checks/installer-phases-vm.nix
         ./modules/flake/checks/json.nix
         ./modules/flake/checks/keepassxc.nix
+        ./modules/flake/checks/key-formats.nix
         ./modules/flake/checks/lastpass.nix
         ./modules/flake/checks/materialization.nix
         ./modules/flake/checks/mirrors.nix

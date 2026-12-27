@@ -18,6 +18,9 @@ signing-key = { carried_by = ["alice", "bob"], encoding = "base64" }
 service-config = { held_by = "bob", description = "Service configuration" }
 port = { from = "service-config", extract = { format = "json", pointer = "/server/port" }, redact = false }
 own-field = { held_by = "alice", extract = { format = "ini", pointer = "/section/key" } }
+tls = { held_by = "alice", format = "binary", description = "Certificate, chain and key" }
+tls-certificate = { type = "x509_certificate", from = "tls", format = "der", as_path = true, redact = true }
+tls-chain = { type = "x509_certificate_chain", from = "TLS", required = false }
 api-key = { held_by = "bob", variable = "SERVICE_API_KEY" }
 
 [scopes.database]

@@ -70,6 +70,7 @@
         guide-password = "guide-password";
         guide-keypairs = "guide-keypairs";
         guide-stores = "guide-stores";
+        guide-key-formats = "guide-key-formats";
         stores = "stores";
         delivery = "delivery";
         age-plugins = "age-plugins";
@@ -197,8 +198,13 @@
 
       withoutProject = contract: builtins.removeAttrs contract [ "project" ];
 
-      tomlContract = (vault (fixtures + "/delivery/safix.toml")).config.flake.safix.lib.contract;
-      nixContract = (moduleForm (fixtures + "/delivery/module.nix")).config.flake.safix.lib.contract;
+      # Each directory here holds one project in both forms.
+      bothForms = [
+        "delivery"
+        "guide-key-formats"
+      ];
+      tomlContract = name: (vault (fixtures + "/${name}/safix.toml")).config.flake.safix.lib.contract;
+      nixContract = name: (moduleForm (fixtures + "/${name}/module.nix")).config.flake.safix.lib.contract;
 
       alice = {
         recipient = "age1fixturedeclaaa0000000000000000000000000000000000000000000000";
@@ -255,6 +261,47 @@
             format = "json";
             pointer = "/a";
             from = "token";
+          };
+        };
+        declaration_field_refused-conversion-type.token = {
+          type = "pkcs12";
+          from = "other";
+        };
+        declaration_field_refused-conversion-from.token.from = "other";
+        declaration_field_refused-conversion-format.token.format = "pem";
+        declaration_invalid-conversion-without-from.token.type = "x509_certificate";
+        declaration_invalid-conversion-from-unknown.token = {
+          type = "x509_certificate";
+          from = "missing";
+        };
+        declaration_invalid-conversion-ciphertext-format.token = {
+          type = "x509_certificate";
+          from = "other";
+          format = "binary";
+        };
+        declaration_invalid-conversion-der-variable.token = {
+          type = "x509_certificate";
+          from = "other";
+          format = "der";
+        };
+        declaration_invalid-conversion-der-chain.token = {
+          type = "x509_certificate_chain";
+          from = "other";
+          format = "der";
+          asPath = true;
+        };
+        declaration_invalid-conversion-encoding.token = {
+          type = "x509_certificate";
+          from = "other";
+          encoding = "base64";
+        };
+        conversion-generated-type.token.type = "password";
+        ciphertext-format.token.format = "json";
+        from-beside-extract.token = {
+          from = "other";
+          extract = {
+            format = "json";
+            pointer = "/a";
           };
         };
         declaration_invalid-presence-one-member.token.required.atLeastOne = [ "lonely" ];
@@ -392,12 +439,20 @@
           ''
             set -eu
             failed=0
-            if ! cmp -s ${contractJson "toml" (withoutProject tomlContract)} ${contractJson "nix" (withoutProject nixContract)}; then
-              echo "delivery: the nix form and the declaration file project different contracts:" >&2
-              diff <(tr ',' '\n' < ${contractJson "toml" (withoutProject tomlContract)}) \
-                <(tr ',' '\n' < ${contractJson "nix" (withoutProject nixContract)}) >&2 || true
-              failed=1
-            fi
+            ${lib.concatMapStrings (
+              name:
+              let
+                toml = contractJson "${name}-toml" (withoutProject (tomlContract name));
+                nix = contractJson "${name}-nix" (withoutProject (nixContract name));
+              in
+              ''
+                if ! cmp -s ${toml} ${nix}; then
+                  echo "${name}: the nix form and the declaration file project different contracts:" >&2
+                  diff <(tr ',' '\n' < ${toml}) <(tr ',' '\n' < ${nix}) >&2 || true
+                  failed=1
+                fi
+              ''
+            ) bothForms}
             if ! cmp -s ${contractJson "undeclared" undeclared} ${contractJson "empty" emptyContract}; then
               echo "a nix-form repository declaring no delivery projects $(cat ${contractJson "undeclared" undeclared})" >&2
               failed=1

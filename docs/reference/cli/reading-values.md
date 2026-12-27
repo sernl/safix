@@ -185,6 +185,7 @@ The command's own status; `128 + n` for a command ended by signal `n`; 127 for a
 | `safix::value_missing`, `safix::presence_violated` | A required entry holds no value, or a presence group is unsatisfied |
 | `safix::composition_unresolved` | A `composed` reference names no deliverable entry or one holding no value, the references form a cycle, or the template does not parse |
 | `safix::encoding_invalid`, `safix::extraction_failed` | After decryption, a value is not in its declared encoding or its `extract` pointer selects nothing |
+| `safix::key_unconvertible` | After decryption, a value does not hold the certificate or key its declaration converts it to |
 | `safix::value_not_environment_safe` | A value holds a NUL byte; declare the entry `as_path` |
 | `safix::staging_not_memory_backed`, `safix::staging_unusable` | A file-delivered entry has nowhere safe to be staged |
 | `safix::command_unavailable` | The command was not found or could not be executed |

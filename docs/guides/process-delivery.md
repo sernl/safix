@@ -80,6 +80,7 @@ connecting to [REDACTED]
 The values masked are the delivered ones, each value a delivered one is composed or extracted from, such as `DB_PASSWORD` above, and the contents of each file `as_path` delivers.
 Each is also masked in its standard and URL-safe base64 spellings, padded or not, in its percent-encoded spelling with upper or lower hex, as a JSON string escapes it, and without one trailing newline.
 A value split across two of the command's writes is still masked.
+A certificate or key [converted](certificates-and-keys.md) on delivery is masked in both of its encodings, the bytes of each block and the PEM, and one delivered as `der` also in the wrapped lines `base64` prints.
 
 To mask without the flag, declare it: `redact = true` on a scope masks every run of that scope, and `redact = true` on an entry masks that entry whenever it is decrypted for a run.
 `redact = false` on an entry keeps it visible even when its scope or `--redact` asks for masking, and `--no-redact` turns masking off for one run.
