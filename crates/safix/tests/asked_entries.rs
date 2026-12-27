@@ -327,12 +327,9 @@ fn the_source_of_a_converted_entry_is_asked_for() {
         &[&["CANARY-no-certificate\r"]],
     );
     assert_eq!(picked.run.code, Some(1), "{}", picked.drawn);
-    assert!(
-        picked.drawn.contains("safix::key_unconvertible"),
-        "{}",
-        picked.drawn
-    );
-    assert!(!picked.drawn.contains("CANARY-no"), "{}", picked.drawn);
+    let said = format!("{}{}", picked.drawn, picked.run.stderr);
+    assert!(said.contains("safix::key_unconvertible"), "{said}");
+    assert!(!said.contains("CANARY-no"), "{said}");
     assert_eq!(stdout(&picked), "");
 }
 
