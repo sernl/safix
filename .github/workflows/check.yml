@@ -412,11 +412,12 @@ jobs:
       # down while a check is trying to establish something.
       #
       # The evaluator and the builds share the runner's memory, so what the
-      # evaluator may take is bounded: two workers, each restarted past 2 GiB.
-      # nix-fast-build's own bound is 4 GiB a worker, and four such workers beside
-      # four builds, one of them a virtual machine, can take all of it. Every
-      # build then stalls together and GitHub ends the job as a lost runner,
-      # without a failing check to name.
+      # evaluator may take is bounded. The bound is one budget for all its
+      # workers, their number times `--eval-max-memory-size`: 8 GiB here.
+      # At 16 GiB, beside four builds and a virtual machine, every build stalled
+      # together and GitHub ended the job as a lost runner, with no failing
+      # check to name. At 4 GiB `safix-installer-ordering`, which evaluates
+      # several NixOS systems, does not fit and is reported as failed unbuilt.
       #
       # nix-fast-build writes its own job summary when it finds itself on
       # Actions: successful logs folded, every failure unfolded with its last
@@ -463,7 +464,7 @@ jobs:
             --skip-cached \
             --no-nom \
             --eval-workers 2 \
-            --eval-max-memory-size 2048 \
+            --eval-max-memory-size 4096 \
             --result-format junit \
             --result-file check-results.xml \
             "${scope[@]}" "${cache[@]}"
