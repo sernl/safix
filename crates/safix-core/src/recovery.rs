@@ -37,10 +37,8 @@ pub struct Opened {
 /// not again under the grantee, because it is one value in one file.
 #[must_use]
 pub fn opened(placements: &Placements, notes: &BTreeMap<String, String>) -> Vec<Opened> {
-    let mut entries: BTreeMap<&str, Vec<OpenedEntry>> = notes
-        .keys()
-        .map(|key| (key.as_str(), Vec::new()))
-        .collect();
+    let mut entries: BTreeMap<&str, Vec<OpenedEntry>> =
+        notes.keys().map(|key| (key.as_str(), Vec::new())).collect();
     for user in placements.users() {
         for (name, placement) in placements.held_by(user).into_iter().flatten() {
             if placement.owner != user {

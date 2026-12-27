@@ -605,8 +605,7 @@ impl Reader<'_> {
                     other => return Err(self.unknown(&at, other)),
                 }
             }
-            let recipient =
-                recipient.ok_or_else(|| self.invalid(&at, "`recipient` is missing"))?;
+            let recipient = recipient.ok_or_else(|| self.invalid(&at, "`recipient` is missing"))?;
             let note = note.ok_or_else(|| {
                 self.invalid(&at, "`note` is missing; it says where the key is kept")
             })?;

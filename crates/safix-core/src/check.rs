@@ -1361,8 +1361,9 @@ fn recovery(
     }
     let placements = workspace.placements()?;
     let audiences = workspace.audiences()?;
-    let placed: Vec<Held<'_>> =
-        Strays::new(placements, audiences, workspace.recipients()?).placed().collect();
+    let placed: Vec<Held<'_>> = Strays::new(placements, audiences, workspace.recipients()?)
+        .placed()
+        .collect();
     for (key, note) in declared {
         if !placed
             .iter()

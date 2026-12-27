@@ -183,8 +183,7 @@ fn the_reports_name_the_key_and_every_entry_it_opens() {
     tree.run(&["check", "--explain"])
         .says("recoverable by offsite");
 
-    let opens =
-        json!([{ "user": "alice", "name": "production_db", "file": OFFSITE_FILE }]);
+    let opens = json!([{ "user": "alice", "name": "production_db", "file": OFFSITE_FILE }]);
     let report = tree.run(&["check", "--json"]).json();
     assert_eq!(
         report["recoveryKeys"],
@@ -229,7 +228,10 @@ fn the_reports_name_the_key_and_every_entry_it_opens() {
 #[test]
 fn a_tree_without_recovery_keys_says_nothing_about_them() {
     let tree = Tree::new();
-    tree.declare_with("", "[profiles.default]\nAPI_TOKEN = { held_by = \"alice\" }\n");
+    tree.declare_with(
+        "",
+        "[profiles.default]\nAPI_TOKEN = { held_by = \"alice\" }\n",
+    );
     tree.fix().silent_about("ecovery key");
     tree.set("alice", "api_token", "CANARY-token");
     tree.run(&["check"]).silent_about("ecovery key");
@@ -250,7 +252,9 @@ fn a_key_no_entry_names_is_a_note() {
     tree.declare("[profiles.default]\nAPI_TOKEN = { held_by = \"alice\" }\n");
     tree.fix();
     tree.set("alice", "api_token", "CANARY-token");
-    let check = tree.run(&["check"]).expect_success("an unused key fails nothing");
+    let check = tree
+        .run(&["check"])
+        .expect_success("an unused key fails nothing");
     check.says("Recovery key offsite is declared and no entry names it");
     check.says("offsite (in the safe deposit box): opens nothing");
     let policy = std::fs::read_to_string(tree.fixture.repo.join(".sops.yaml")).unwrap();
@@ -279,8 +283,11 @@ fn a_value_follows_its_entry_to_a_recoverable_file_and_back_as_check_says() {
     let check = tree.run(&["check"]);
     assert_eq!(check.code, Some(1));
     check.says(&format!("now:    {OFFSITE_FILE}"));
-    check.says(&format!("before: {ALICE_FILE}, which still holds a value of it"));
-    check.says("This widens who can read it: offsite can open every value written to the new file.");
+    check.says(&format!(
+        "before: {ALICE_FILE}, which still holds a value of it"
+    ));
+    check
+        .says("This widens who can read it: offsite can open every value written to the new file.");
     let changed = findings(&tree.run(&["check", "--json"]), CHANGED);
     assert_eq!(changed.len(), 1);
     assert_eq!(changed[0]["fails"], false);
@@ -316,7 +323,9 @@ fn a_value_follows_its_entry_to_a_recoverable_file_and_back_as_check_says() {
     tree.fix();
     let check = tree.run(&["check"]);
     assert_eq!(check.code, Some(1));
-    check.says("offsite can no longer open new values, and still opens the old file in every commit");
+    check.says(
+        "offsite can no longer open new values, and still opens the old file in every commit",
+    );
     check.says("so write a new value rather than carrying the old one over.");
     let back = findings(&tree.run(&["check", "--json"]), CHANGED);
     assert_eq!(back[0]["removed"], json!(["offsite"]));
@@ -379,7 +388,8 @@ fn a_replaced_recovery_recipient_is_shut_out_by_fix() {
     );
     tree.get_with(&old, "alice", "production_db")
         .expect_refusal("the replaced key still opens the file");
-    tree.run(&["check"]).expect_success("the replacement converged");
+    tree.run(&["check"])
+        .expect_success("the replacement converged");
 }
 
 /// Shared, granted, generated and raw age entries, a second profile and a key
@@ -451,7 +461,11 @@ fn every_kind_of_entry_can_be_recoverable() {
         .filter(|entry| entry["name"] == "team")
         .map(|entry| entry["user"].as_str().unwrap())
         .collect();
-    assert_eq!(teams, ["alice", "bob"], "each carrier of a shared entry is named");
+    assert_eq!(
+        teams,
+        ["alice", "bob"],
+        "each carrier of a shared entry is named"
+    );
     assert_eq!(
         opens
             .as_array()
@@ -479,7 +493,9 @@ fn a_raw_age_entry_that_moves_is_named_with_an_age_command() {
     let changed = findings(&tree.run(&["check", "--json"]), CHANGED);
     assert_eq!(
         commands(&changed[0], "age --decrypt"),
-        ["age --decrypt --identity <identity file> secrets/safix/users/alice/raw.age | safix set alice raw"]
+        [
+            "age --decrypt --identity <identity file> secrets/safix/users/alice/raw.age | safix set alice raw"
+        ]
     );
     assert_eq!(
         commands(&changed[0], "git rm"),
@@ -495,9 +511,8 @@ fn a_misused_recovery_key_is_refused() {
         format!("[recovery_keys.{name}]\nrecipient = \"{recipient}\"\nnote = \"n\"\n\n")
     };
     let offsite = key("offsite", &tree.offsite);
-    let entry = |fields: &str| {
-        format!("[profiles.default]\nTOKEN = {{ held_by = \"alice\", {fields} }}\n")
-    };
+    let entry =
+        |fields: &str| format!("[profiles.default]\nTOKEN = {{ held_by = \"alice\", {fields} }}\n");
     let named = entry("recoverable_by = [\"offsite\"]");
     for (keys, profiles, says) in [
         (

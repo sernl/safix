@@ -272,7 +272,11 @@ pub fn undeclarable_plugin(name: &str) -> Option<&'static str> {
 /// recipient as written.
 pub(crate) fn identity(recipient: &str) -> String {
     if recipient.starts_with("ssh-") {
-        let parts: Vec<&str> = recipient.split(' ').filter(|part| !part.is_empty()).take(2).collect();
+        let parts: Vec<&str> = recipient
+            .split(' ')
+            .filter(|part| !part.is_empty())
+            .take(2)
+            .collect();
         parts.join(" ")
     } else {
         recipient.to_owned()

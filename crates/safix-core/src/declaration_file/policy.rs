@@ -160,9 +160,9 @@ fn audience_note(audience: &[String]) -> String {
 fn recovery_note(names: &[String]) -> String {
     match names {
         [] => String::new(),
-        [one] => format!(
-            "\n{one} is a recovery key, which opens only the files whose entries name it."
-        ),
+        [one] => {
+            format!("\n{one} is a recovery key, which opens only the files whose entries name it.")
+        }
         _ => format!(
             "\n{} are recovery keys, each of which opens only the files whose\nentries name it.",
             names.join(", ")

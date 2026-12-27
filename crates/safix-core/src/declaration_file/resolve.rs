@@ -379,7 +379,9 @@ fn violations(refuse: &Refuse<'_>, registry: &Registry) -> Result<()> {
     {
         return Err(refuse.at(
             format!("[recovery_keys.{name}]"),
-            format!("'{name}' is declared in [users] too; users and recovery keys share one name space"),
+            format!(
+                "'{name}' is declared in [users] too; users and recovery keys share one name space"
+            ),
         ));
     }
     // anchorConflict
