@@ -434,12 +434,11 @@ mod tests {
 
     /// The variants about one entry's value, generator, deadline or contract.
     fn entry_variants(file: &str) -> Vec<Finding> {
-        let file = file.to_owned();
-        vec![
+        let mut variants = vec![
             Finding::ValuelessName {
                 user: text("alice"),
                 name: text("api-token"),
-                file: file.clone(),
+                file: text(file),
                 generated: false,
             },
             Finding::ValuelessPublic {
@@ -449,7 +448,7 @@ mod tests {
                 generator: text("wg-private"),
             },
             Finding::UnclaimedValue {
-                file: file.clone(),
+                file: text(file),
                 key: text("stray"),
             },
             Finding::StrandedValue {
@@ -491,17 +490,25 @@ mod tests {
             Finding::VaultRelocationPending {
                 file: text("secrets/safix/users/alice/secrets.yaml"),
             },
+        ];
+        variants.extend(delivery_variants(file));
+        variants
+    }
+
+    /// Every finding a delivery, a recovery key or a pending machine adds.
+    fn delivery_variants(file: &str) -> Vec<Finding> {
+        vec![
             Finding::ValuelessOptional {
                 user: text("alice"),
                 name: text("log_level--production"),
-                file: file.clone(),
+                file: text(file),
                 profile: text("production"),
                 defaulted: true,
             },
             Finding::RestsOnFallback {
                 user: text("alice"),
                 name: text("api-token"),
-                file: file.clone(),
+                file: text(file),
                 fallback: vec![safix_core::model::Fallback {
                     target: text("openbao"),
                     mapping: text("token"),
