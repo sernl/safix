@@ -147,6 +147,12 @@
     "cloudflare": {
       "$ref": "#/$defs/cloudflare"
     },
+    "gitlab": {
+      "$ref": "#/$defs/gitlab"
+    },
+    "heroku": {
+      "$ref": "#/$defs/heroku"
+    },
     "mirrors": {
       "type": "object",
       "additionalProperties": {
@@ -3087,6 +3093,176 @@
         }
       }
     },
+    "gitlabSide": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key"
+      ],
+      "properties": {
+        "project": {
+          "type": "string"
+        },
+        "group": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "environment": {
+          "type": "string"
+        },
+        "protected": {
+          "type": "boolean"
+        },
+        "masked": {
+          "type": "boolean"
+        },
+        "hidden": {
+          "type": "boolean"
+        },
+        "fields": {
+          "$ref": "#/$defs/storeFields"
+        }
+      }
+    },
+    "gitlabMapping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "safix",
+        "gitlab"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "gitlab-to-safix",
+            "backup"
+          ]
+        },
+        "safix": {
+          "$ref": "#/$defs/storeSafixSide"
+        },
+        "gitlab": {
+          "$ref": "#/$defs/gitlabSide"
+        }
+      }
+    },
+    "gitlabMirrorLeg": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "gitlab"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "gitlab-to-safix",
+            "backup"
+          ]
+        },
+        "gitlab": {
+          "$ref": "#/$defs/gitlabSide"
+        }
+      }
+    },
+    "gitlab": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "address": {
+          "type": "string"
+        },
+        "prefix": {
+          "type": "string"
+        },
+        "mappings": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/gitlabMapping"
+          }
+        }
+      }
+    },
+    "herokuSide": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "app",
+        "name"
+      ],
+      "properties": {
+        "app": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "fields": {
+          "$ref": "#/$defs/storeFields"
+        }
+      }
+    },
+    "herokuMapping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "safix",
+        "heroku"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "safix-to-heroku",
+            "heroku-to-safix",
+            "two-way",
+            "backup"
+          ]
+        },
+        "safix": {
+          "$ref": "#/$defs/storeSafixSide"
+        },
+        "heroku": {
+          "$ref": "#/$defs/herokuSide"
+        }
+      }
+    },
+    "herokuMirrorLeg": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "heroku"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "safix-to-heroku",
+            "heroku-to-safix",
+            "two-way",
+            "backup"
+          ]
+        },
+        "heroku": {
+          "$ref": "#/$defs/herokuSide"
+        }
+      }
+    },
+    "heroku": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mappings": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/herokuMapping"
+          }
+        }
+      }
+    },
     "mirror": {
       "description": "Mappings expanded for every entry the named users hold whose name matches one of the globs and, with `scopes`, that one of those scopes lists; `{user}` and `{name}` are substituted in the far side's strings.",
       "type": "object",
@@ -3203,6 +3379,12 @@
         },
         "cloudflare": {
           "$ref": "#/$defs/cloudflareMirrorLeg"
+        },
+        "gitlab": {
+          "$ref": "#/$defs/gitlabMirrorLeg"
+        },
+        "heroku": {
+          "$ref": "#/$defs/herokuMirrorLeg"
         }
       }
     }

@@ -166,6 +166,8 @@ pub(crate) const TARGETS: &[&str] = &[
     "infisical",
     "fly",
     "cloudflare",
+    "gitlab",
+    "heroku",
 ];
 
 /// `--entry <file>`.

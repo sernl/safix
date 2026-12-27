@@ -607,6 +607,8 @@ mod tests {
                 "infisical",
                 "fly",
                 "cloudflare",
+                "gitlab",
+                "heroku",
             ]
         );
     }

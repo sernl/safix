@@ -20,6 +20,7 @@ use super::names;
 use crate::bridge::RESERVED_MAPPING_WORDS;
 use crate::endpoint::{Capabilities, Channel};
 use crate::secret_service::STATE_ATTRIBUTE;
+use crate::secret_store::gitlab;
 use crate::target_report::StoreTarget;
 use crate::{Error, Result};
 
@@ -44,6 +45,8 @@ enum Holds {
     Optional,
     /// A string with the default the target's nix option gives it.
     Default(&'static str),
+    /// `true` or `false`, which is `false` where the file leaves it out.
+    Flag,
     /// A table of strings under names of the declaration's own choosing, that
     /// must be given.
     Names,
@@ -136,6 +139,11 @@ fn is_intermediary(placement: &Value) -> bool {
 /// One string of a projected record, or nothing where it holds none.
 fn text<'v>(record: &'v Value, field: &str) -> &'v str {
     record.get(field).and_then(Value::as_str).unwrap_or("")
+}
+
+/// One string of a projected record, told apart from one it leaves out.
+fn given<'v>(record: &'v Value, field: &str) -> Option<&'v str> {
+    record.get(field).and_then(Value::as_str)
 }
 
 /// What a target that adds no rule or setting of its own leaves out.
@@ -276,6 +284,8 @@ fn registered(target: StoreTarget) -> &'static Target {
         StoreTarget::Infisical => &INFISICAL,
         StoreTarget::Fly => &FLY,
         StoreTarget::Cloudflare => &CLOUDFLARE,
+        StoreTarget::Gitlab => &GITLAB,
+        StoreTarget::Heroku => &HEROKU,
     }
 }
 
@@ -1376,6 +1386,82 @@ static CLOUDFLARE: Target = Target {
     ..PLAIN
 };
 
+static GITLAB: Target = Target {
+    table: "gitlab",
+    option: "flake.safix.gitlab",
+    word: "gitlab",
+    side: "gitlab",
+    settings: &[
+        field("address", Holds::Default(gitlab::DEFAULT_ADDRESS)),
+        field("prefix", Holds::Optional),
+    ],
+    address: &[
+        field("project", Holds::Optional),
+        field("group", Holds::Optional),
+        field("key", Holds::Required),
+        field("environment", Holds::Default(gitlab::EVERY_ENVIRONMENT)),
+        field("protected", Holds::Flag),
+        field("masked", Holds::Flag),
+        field("hidden", Holds::Flag),
+    ],
+    names: |_, side| {
+        gitlab::address(
+            &gitlab::holder(given(side, "project"), given(side, "group")),
+            text(side, "key"),
+            text(side, "environment"),
+        )
+    },
+    refuses: |side| {
+        gitlab::problem(
+            given(side, "project"),
+            given(side, "group"),
+            text(side, "key"),
+            text(side, "environment"),
+        )
+        .map(str::to_owned)
+    },
+    refused_modes: &[
+        ("safix-to-gitlab", gitlab::NO_PUSH),
+        ("two-way", gitlab::NO_TWO_WAY),
+    ],
+    mapping_refuses: |_, mapping, _| {
+        let hidden = mapping.pointer("/gitlab/hidden") == Some(&Value::Bool(true));
+        (hidden && text(mapping, "mode") == "gitlab-to-safix")
+            .then(|| gitlab::HIDDEN_PULL.to_owned())
+    },
+    settings_refuse: |settings, mapped| {
+        settings
+            .get("address")
+            .and_then(Value::as_str)
+            .filter(|address| mapped && !gitlab::is_instance(address))
+            .map(|address| {
+                format!(
+                    ".address is '{address}', which is not https:// and a host, with no '/' at its end"
+                )
+            })
+            .into_iter()
+            .collect()
+    },
+    ..PLAIN
+};
+
+static HEROKU: Target = Target {
+    table: "heroku",
+    option: "flake.safix.heroku",
+    word: "heroku",
+    side: "heroku",
+    address: &[
+        field("app", Holds::Required),
+        field("name", Holds::Required),
+    ],
+    names: |_, side| format!("{}/{}", text(side, "app"), text(side, "name")),
+    refuses: |side| {
+        crate::secret_store::heroku::problem(text(side, "app"), text(side, "name"))
+            .map(str::to_owned)
+    },
+    ..PLAIN
+};
+
 /// Every target a declaration file may name.
 fn targets() -> impl Iterator<Item = &'static Target> {
     FIRST
@@ -1531,6 +1617,15 @@ impl Reader<'_> {
                     self.string(table, at, field.name)?
                         .unwrap_or_else(|| default.to_owned()),
                 ),
+                Holds::Flag => match table.get(field.name) {
+                    None => Value::Bool(false),
+                    Some(Value::Bool(flag)) => Value::Bool(*flag),
+                    Some(_) => {
+                        return Err(
+                            self.invalid(at, format!("`{}` is not true or false", field.name))
+                        );
+                    }
+                },
                 Holds::Names => {
                     let at = format!("{at}.{}", field.name);
                     let names = self.object(
@@ -2202,6 +2297,7 @@ mod tests {
                     "additionalProperties": { "type": "string" },
                 }),
                 Holds::OneOf(words) => json!({ "enum": words }),
+                Holds::Flag => json!({ "type": "boolean" }),
                 Holds::Strings => json!({ "type": "array", "items": { "type": "string" } }),
                 Holds::SomeOf { of, .. } => {
                     json!({ "type": "array", "items": { "enum": of } })

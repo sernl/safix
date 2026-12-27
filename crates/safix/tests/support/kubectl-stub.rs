@@ -9,9 +9,14 @@
 //! driving the real command against such a double. The wording of a server's own
 //! refusals is Kubernetes' published wording and was not observed.
 //!
-//! A Secret is the spool's `<namespace>.<name>.json`. Switches: `down`, no
+//! A Secret is the spool's `<namespace>.<name>.json`, whose `resourceVersion` is
+//! 1 where the file names none and one more after each write. Switches: `down`, no
 //! server answers; `unauthorized`, a Secret may not be read; `lossy`, a write
-//! stores another value than it was sent.
+//! stores another value than it was sent; `unversioned`, a Secret comes without
+//! a `resourceVersion`; `meanwhile`, whose first line names a Secret and whose
+//! rest replaces it, or removes it where there is none, once it was next read;
+//! `after-write`, the same with data laid over the Secret's once it was next
+//! written.
 
 mod spool;
 
@@ -55,9 +60,15 @@ fn main() {
                     ),
                 );
             }
-            if let Some(held) = held(namespace, name) {
+            if let Some(mut held) = held(namespace, name) {
+                if switched("unversioned")
+                    && let Some(metadata) = held.get_mut("metadata").and_then(Value::as_object_mut)
+                {
+                    metadata.remove("resourceVersion");
+                }
                 println!("{held}");
             }
+            meanwhile(namespace, name);
         }
         [
             "--context",
@@ -103,6 +114,20 @@ fn main() {
                 );
             };
             let sent = sent();
+            let Some(version) = sent.pointer("/metadata/resourceVersion") else {
+                fail(
+                    2,
+                    "a patch without a resourceVersion overwrites whatever is there",
+                );
+            };
+            if secret.pointer("/metadata/resourceVersion") != Some(version) {
+                fail(
+                    1,
+                    &format!(
+                        "Error from server (Conflict): Operation cannot be fulfilled on secrets \"{name}\": the object has been modified; please apply your changes to the latest version and try again"
+                    ),
+                );
+            }
             for (part, contents) in sent.as_object().into_iter().flatten() {
                 let held = secret.get_mut(part).and_then(Value::as_object_mut);
                 let sent = contents.as_object().cloned();
@@ -127,7 +152,34 @@ fn sent() -> Value {
 
 fn held(namespace: &str, name: &str) -> Option<Value> {
     let text = std::fs::read_to_string(spool::path(&format!("{namespace}.{name}.json"))).ok()?;
-    serde_json::from_str(&text).ok()
+    let mut secret: Value = serde_json::from_str(&text).ok()?;
+    let metadata = secret
+        .as_object_mut()?
+        .entry("metadata")
+        .or_insert_with(|| json!({}));
+    if metadata.get("resourceVersion").is_none() {
+        metadata["resourceVersion"] = json!("1");
+    }
+    Some(secret)
+}
+
+/// Let another writer act on the Secret just read, once.
+fn meanwhile(namespace: &str, name: &str) {
+    let switch = spool::path("meanwhile");
+    let Ok(rule) = std::fs::read_to_string(&switch) else {
+        return;
+    };
+    let (named, theirs) = rule.split_once('\n').unwrap_or((&rule, ""));
+    if named != name {
+        return;
+    }
+    let _ = std::fs::remove_file(switch);
+    let file = spool::path(&format!("{namespace}.{name}.json"));
+    let _ = if theirs.is_empty() {
+        std::fs::remove_file(file)
+    } else {
+        std::fs::write(file, theirs)
+    };
 }
 
 fn store(namespace: &str, name: &str, mut secret: Value) {
@@ -141,10 +193,37 @@ fn store(namespace: &str, name: &str, mut secret: Value) {
             *value = json!("bG9zdA==");
         }
     }
+    let version = held(namespace, name)
+        .and_then(|held| {
+            held.pointer("/metadata/resourceVersion")?
+                .as_str()?
+                .parse::<u64>()
+                .ok()
+        })
+        .unwrap_or(0);
+    secret["metadata"]["resourceVersion"] = json!(version.saturating_add(1).to_string());
     let _ = std::fs::write(
         spool::path(&format!("{namespace}.{name}.json")),
         secret.to_string(),
     );
     append("mutations", &format!("{namespace}/{name}"));
+    let after = spool::path("after-write");
+    if let Some((named, theirs)) = std::fs::read_to_string(&after)
+        .ok()
+        .as_deref()
+        .and_then(|rule| rule.split_once('\n'))
+        && named == name
+        && let Ok(Value::Object(theirs)) = serde_json::from_str(theirs)
+    {
+        let _ = std::fs::remove_file(after);
+        for (key, value) in theirs {
+            secret["data"][key] = value;
+        }
+        secret["metadata"]["resourceVersion"] = json!(version.saturating_add(2).to_string());
+        let _ = std::fs::write(
+            spool::path(&format!("{namespace}.{name}.json")),
+            secret.to_string(),
+        );
+    }
     println!("secret/{name}");
 }

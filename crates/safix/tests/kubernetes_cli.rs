@@ -5,7 +5,10 @@
 //! a read, a create, a merge patch and `/version`. It proves what `kubectl` does
 //! with the invocations safix makes: that it takes a manifest and a patch from
 //! standard input, sends the merge patch as one, and prints nothing for a Secret
-//! that is not there. What a real server decides, such as admission, encryption
+//! that is not there, and that a patch against an older `resourceVersion` or a
+//! create of a Secret that exists ends in the words safix reads. The double
+//! compares the version as the API's reference says a server does. What a real
+//! server decides by itself, such as admission, encryption
 //! at rest and immutability, it does not prove.
 //!
 //! Absent rather than trivially green where kubectl is not installed:
@@ -35,6 +38,29 @@ use serde_json::{Value, json};
 struct Cluster {
     secrets: BTreeMap<String, Value>,
     writes: Vec<(String, String, Value)>,
+    /// The version the last write made.
+    version: u64,
+    /// Data another writer lays over the first Secret once it was next read.
+    meanwhile: Option<Value>,
+    /// Whether another writer creates the Secret a read did not find.
+    created_meanwhile: bool,
+}
+
+impl Cluster {
+    fn next_version(&mut self) -> Value {
+        self.version += 1;
+        json!(self.version.to_string())
+    }
+}
+
+fn refusal(code: u16, reason: &str, message: &str) -> (u16, Value) {
+    (
+        code,
+        json!({
+            "kind": "Status", "apiVersion": "v1", "status": "Failure",
+            "reason": reason, "message": message, "code": code,
+        }),
+    )
 }
 
 fn serve(cluster: &Arc<Mutex<Cluster>>) -> u16 {
@@ -128,29 +154,55 @@ fn respond(
             .writes
             .push((method.to_owned(), content.to_owned(), body.clone())),
     }
-    let absent = (
-        404,
-        json!({
-            "kind": "Status", "apiVersion": "v1", "status": "Failure",
-            "reason": "NotFound", "message": "not found", "code": 404,
-        }),
-    );
+    let absent = refusal(404, "NotFound", "not found");
     match method {
-        "GET" => cluster
-            .secrets
-            .get(path)
-            .map_or(absent, |held| (200, held.clone())),
+        "GET" => {
+            let found = cluster
+                .secrets
+                .get(path)
+                .map_or(absent, |held| (200, held.clone()));
+            let theirs = cluster.meanwhile.take();
+            let version = cluster.next_version();
+            if let (Some(theirs), Some(held)) = (theirs, cluster.secrets.get_mut(path)) {
+                held["data"] = theirs;
+                held["metadata"]["resourceVersion"] = version;
+            } else if found.0 == 404 && std::mem::take(&mut cluster.created_meanwhile) {
+                cluster.secrets.insert(
+                    path.to_owned(),
+                    json!({
+                        "kind": "Secret", "apiVersion": "v1", "type": "Opaque",
+                        "metadata": { "name": "web", "namespace": "app", "resourceVersion": version },
+                        "data": { "token": "dGhlaXJz" },
+                    }),
+                );
+            }
+            found
+        }
         "POST" if path == SECRETS => {
             let name = body["metadata"]["name"].as_str().unwrap_or_default();
-            cluster
-                .secrets
-                .insert(format!("{SECRETS}/{name}"), body.clone());
-            (201, body)
+            let at = format!("{SECRETS}/{name}");
+            if cluster.secrets.contains_key(&at) {
+                let message = format!("secrets \"{name}\" already exists");
+                return refusal(409, "AlreadyExists", &message);
+            }
+            let mut made = body.clone();
+            made["metadata"]["resourceVersion"] = cluster.next_version();
+            cluster.secrets.insert(at, made.clone());
+            (201, made)
         }
         "PATCH" => {
+            let version = cluster.next_version();
             let Some(held) = cluster.secrets.get_mut(path) else {
                 return absent;
             };
+            if body["metadata"]["resourceVersion"] != held["metadata"]["resourceVersion"] {
+                return refusal(
+                    409,
+                    "Conflict",
+                    "Operation cannot be fulfilled on secrets \"web\": the object has been modified; please apply your changes to the latest version and try again",
+                );
+            }
+            held["metadata"]["resourceVersion"] = version;
             for (key, value) in body["data"].as_object().into_iter().flatten() {
                 held["data"][key] = value.clone();
             }
@@ -229,6 +281,7 @@ fn kubectl_carries_a_value_both_ways_on_its_standard_streams() {
         cluster.secrets.get_mut(&web).unwrap()["data"]["password"] = json!("a2VwdA==");
         cluster.writes.clear();
     }
+    let read = cluster.lock().unwrap().secrets[&web]["metadata"]["resourceVersion"].clone();
 
     fixture
         .run_with(&["set", "alice", "token"], "second")
@@ -244,7 +297,9 @@ fn kubectl_carries_a_value_both_ways_on_its_standard_streams() {
             (
                 "PATCH".to_owned(),
                 "application/merge-patch+json".to_owned(),
-                json!({ "data": { "token": "c2Vjb25k" } }),
+                json!({
+                    "metadata": { "resourceVersion": read }, "data": { "token": "c2Vjb25k" },
+                }),
             )
         );
         assert_eq!(
@@ -259,4 +314,30 @@ fn kubectl_carries_a_value_both_ways_on_its_standard_streams() {
         .expect_success("a pull")
         .says("pulled");
     assert_eq!(fixture.exact_value(ALICE_FILE, "token"), "theirs");
+
+    fixture
+        .run_with(&["set", "alice", "token"], "third")
+        .expect_success("changing the safix side again");
+    cluster.lock().unwrap().meanwhile = Some(json!({ "token": "dGhlaXJz", "other": "eA==" }));
+    fixture
+        .run_sync(&["sync", "kubernetes"], "", &env)
+        .expect_refusal("a patch against an older version")
+        .says("another writer changed the Secret");
+    {
+        let mut cluster = cluster.lock().unwrap();
+        assert_eq!(
+            cluster.secrets[&web]["data"],
+            json!({ "token": "dGhlaXJz", "other": "eA==" })
+        );
+        cluster.secrets.clear();
+        cluster.created_meanwhile = true;
+    }
+    fixture
+        .run_sync(&["sync", "kubernetes"], "", &env)
+        .expect_refusal("a create of a Secret that is there by now")
+        .says("another writer has created it since");
+    assert_eq!(
+        cluster.lock().unwrap().secrets[&web]["data"],
+        json!({ "token": "dGhlaXJz" })
+    );
 }

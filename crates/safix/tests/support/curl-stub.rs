@@ -1,6 +1,7 @@
-//! A `curl` that answers as Fly.io's Machines API for app secrets and as
-//! Cloudflare's API for Secrets Store, whose behaviour is asserted rather than
-//! assumed.
+//! A `curl` that answers as Fly.io's Machines API for app secrets, as
+//! Cloudflare's API for Secrets Store, as GitLab's API for CI/CD variables and
+//! as Heroku's Platform API for config vars, whose behaviour is asserted rather
+//! than assumed.
 //!
 //! # Where its fidelity comes from
 //!
@@ -29,8 +30,11 @@
 //! <https://github.com/wildbitca/provider-upjet-cloudflare/pull/44> report from
 //! the service.
 //!
-//! Every other error text is this stub's own, and neither service is observed
-//! by any check.
+//! GitLab's and Heroku's are in `curl_stub/gitlab.rs` and `curl_stub/heroku.rs`,
+//! each with its sources and switches.
+//!
+//! Every other error text is this stub's own, and no service is observed by any
+//! check.
 //!
 //! # What it enforces rather than records
 //!
@@ -39,10 +43,10 @@
 //!   carries a line of the spool's `forbidden` file, and the token is in no
 //!   argument and no configuration line.
 //! - Any option safix does not write fails, `insecure` and `location` among
-//!   them, and so does any host but the two services', and a token sent to the
-//!   other service's.
-//! - Any request but a listing and a create fails: the endpoints that replace
-//!   or delete are never reached.
+//!   them, and so does any host but the four services', and a token sent to
+//!   another service's.
+//! - Any request but the ones the target's own header names fails: an endpoint
+//!   that replaces without a condition, or deletes, is never reached.
 //!
 //! # Switches
 //!
@@ -53,6 +57,11 @@
 //! - `SAFIX_CURL_STUB_FAILS=<name>=<status>`: a create of that name is
 //!   answered with that status and an error quoting the request.
 
+#[path = "curl_stub/gitlab.rs"]
+mod gitlab;
+#[path = "curl_stub/heroku.rs"]
+mod heroku;
+
 use std::collections::BTreeMap;
 use std::io::{Read as _, Write as _};
 use std::path::PathBuf;
@@ -61,6 +70,16 @@ const SPOOL: &str = "SAFIX_CURL_STUB_SPOOL";
 const SWITCHES: &str = "SAFIX_CURL_STUB_";
 const FLY: &str = "https://api.machines.dev";
 const CLOUDFLARE: &str = "https://api.cloudflare.com/client/v4";
+const GITLAB: &str = "https://gitlab.example.com/api/v4";
+const HEROKU: &str = "https://api.heroku.com";
+
+/// The variable each service's token is read from.
+const TOKENS: [(&str, &str); 4] = [
+    (FLY, "FLY_API_TOKEN"),
+    (CLOUDFLARE, "CLOUDFLARE_API_TOKEN"),
+    (GITLAB, "GITLAB_TOKEN"),
+    (HEROKU, "HEROKU_API_KEY"),
+];
 
 /// The secrets one app or store holds, by name.
 type Held = BTreeMap<String, String>;
@@ -116,6 +135,8 @@ struct Request {
     url: String,
     authorization: String,
     json: bool,
+    /// Every other request header, whole.
+    headers: Vec<String>,
     body: Option<String>,
     write_out: String,
 }
@@ -151,6 +172,7 @@ impl Request {
                 token.clone_into(&mut self.authorization);
             }
             "header" if parameter == "Content-Type: application/json" => self.json = true,
+            "header" => self.headers.push(parameter.to_owned()),
             "request" => self.method = Some(parameter.to_owned()),
             "url" => parameter.clone_into(&mut self.url),
             "write-out" => parameter.clone_into(&mut self.write_out),
@@ -161,12 +183,10 @@ impl Request {
 
     fn answer(self) -> ! {
         let method = self.method.clone().unwrap_or("GET".to_owned());
-        let (host, token) = if self.url.starts_with(FLY) {
-            (FLY, "FLY_API_TOKEN")
-        } else {
-            (CLOUDFLARE, "CLOUDFLARE_API_TOKEN")
-        };
-        let Some(path) = self.url.strip_prefix(host) else {
+        let Some((host, token, path)) = TOKENS
+            .iter()
+            .find_map(|(host, token)| Some((*host, *token, self.url.strip_prefix(host)?)))
+        else {
             fail(
                 6,
                 &format!("curl: (6) Could not resolve host: {}", self.url),
@@ -180,6 +200,12 @@ impl Request {
         }
         let (path, query) = path.split_once('?').unwrap_or((path, ""));
         let parts: Vec<&str> = path.split('/').skip(1).collect();
+        match host {
+            GITLAB => gitlab::answer(&self, &method, &parts, query),
+            HEROKU => heroku::answer(&self, &method, &parts),
+            _ if !self.headers.is_empty() => fail(2, "(stub) this service is sent no such header"),
+            _ => {}
+        }
         match (host, method.as_str(), parts.as_slice(), &self.body) {
             (FLY, "GET", ["v1", "apps", app, "secrets"], None) => self.fly_list(app),
             (FLY, "POST", ["v1", "apps", app, "secrets", name, "create"], Some(body))
@@ -218,7 +244,7 @@ impl Request {
     }
 
     fn fly_list(&self, app: &str) -> ! {
-        let Some(held) = load(app) else {
+        let Some(held) = load::<Held>(app) else {
             self.respond(404, &serde_json::json!({ "error": "app not found" }));
         };
         let secrets: Vec<serde_json::Value> = held
@@ -233,7 +259,7 @@ impl Request {
         if let Some(status) = failing(name) {
             self.respond(status, &serde_json::json!({ "error": body }));
         }
-        let Some(mut held) = load(app) else {
+        let Some(mut held) = load::<Held>(app) else {
             self.respond(404, &serde_json::json!({ "error": "app not found" }));
         };
         let sent: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
@@ -256,7 +282,7 @@ impl Request {
     }
 
     fn cloudflare_list(&self, holder: &str, query: &str) -> ! {
-        let Some(held) = load(holder) else {
+        let Some(held) = load::<Held>(holder) else {
             self.cloudflare_refuse(404, 1000, "not_found");
         };
         let asked = |name: &str, default: usize| {
@@ -294,7 +320,7 @@ impl Request {
         if let Some(status) = failing(&name) {
             self.cloudflare_refuse(status, 1003, body);
         }
-        let Some(mut held) = load(holder) else {
+        let Some(mut held) = load::<Held>(holder) else {
             self.cloudflare_refuse(404, 1000, "not_found");
         };
         if held.contains_key(&name) {
@@ -322,10 +348,18 @@ impl Request {
     }
 
     fn respond(&self, status: u16, body: &serde_json::Value) -> ! {
-        print!(
-            "{body}{}",
-            self.write_out.replace("%{http_code}", &status.to_string())
-        );
+        self.respond_with(status, &[], body)
+    }
+
+    fn respond_with(&self, status: u16, headers: &[(&str, &str)], body: &serde_json::Value) -> ! {
+        let mut written = self.write_out.replace("%{http_code}", &status.to_string());
+        for (name, value) in headers {
+            written = written.replace(&format!("%header{{{name}}}"), value);
+        }
+        for name in ["etag", "x-next-page"] {
+            written = written.replace(&format!("%header{{{name}}}"), "");
+        }
+        print!("{body}{written}");
         let _ = std::io::stdout().flush();
         std::process::exit(0);
     }
@@ -394,9 +428,9 @@ fn split(line: &str) -> (&str, String) {
 }
 
 fn refuse_the_token(place: &str, text: &str) {
-    if ["FLY_API_TOKEN", "CLOUDFLARE_API_TOKEN"]
-        .into_iter()
-        .filter_map(named)
+    if TOKENS
+        .iter()
+        .filter_map(|(_, token)| named(token))
         .any(|token| text.contains(&token))
     {
         fail(2, &format!("(stub) {place} carries the token"));
@@ -411,11 +445,11 @@ fn forbidden() -> Vec<String> {
         .collect()
 }
 
-fn load(holder: &str) -> Option<Held> {
+fn load<T: serde::de::DeserializeOwned>(holder: &str) -> Option<T> {
     serde_json::from_str(&std::fs::read_to_string(spool().join("held").join(holder)).ok()?).ok()
 }
 
-fn store(holder: &str, held: &Held) {
+fn store<T: serde::Serialize>(holder: &str, held: &T) {
     let _ = std::fs::write(
         spool().join("held").join(holder),
         serde_json::to_string(held).unwrap_or_default(),

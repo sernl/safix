@@ -59,5 +59,7 @@
     "infisical"
     "fly"
     "cloudflare"
+    "gitlab"
+    "heroku"
   ];
 }

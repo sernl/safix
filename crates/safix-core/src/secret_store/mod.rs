@@ -50,7 +50,9 @@ mod create_only;
 mod curl;
 pub mod doppler;
 mod fly;
+pub(crate) mod gitlab;
 pub mod google;
+pub(crate) mod heroku;
 pub mod infisical;
 mod json;
 mod process;
@@ -84,6 +86,8 @@ pub(crate) fn open<'p>(
     match target {
         StoreTarget::Fly => return fly::open(declared),
         StoreTarget::Cloudflare => return cloudflare::open(declared),
+        StoreTarget::Gitlab => return gitlab::open(declared),
+        StoreTarget::Heroku => return heroku::open(declared),
         _ => {}
     }
     let location: Location = declared.settings(target)?;
@@ -207,6 +211,22 @@ pub(crate) trait Backend {
     /// observed whether the write creates or replaces, and refuses where the
     /// store moved since.
     fn write(&mut self, address: &str, value: &Secret) -> Result<()>;
+
+    /// Write a value and the memory of the agreement it makes, the memory never
+    /// before the value.
+    fn agree(&mut self, address: &str, value: &Secret, memory: &Secret) -> Result<()> {
+        self.write(address, value)?;
+        self.remember(address, memory)
+    }
+
+    /// Write the memory of an agreement beside the address it is about.
+    fn remember(&mut self, address: &str, memory: &Secret) -> Result<()> {
+        let companion = self.companion(address);
+        // Read first, so the backend knows whether the companion is created or
+        // replaced and on top of which version.
+        self.read(&companion)?;
+        self.write(&companion, memory)
+    }
 
     /// The companion address a two-way agreement is remembered at.
     fn companion(&self, address: &str) -> String;
@@ -340,10 +360,9 @@ impl Endpoint for Store {
         let Some(value) = record.value.as_ref() else {
             return Err(Error::NoValueRead);
         };
-        self.backend.write(address, value)?;
         match memory {
-            Some(memory) => self.remember(address, memory, ResolvedFields::default()),
-            None => Ok(()),
+            Some(memory) => self.backend.agree(address, value, memory),
+            None => self.backend.write(address, value),
         }
     }
 
@@ -353,11 +372,7 @@ impl Endpoint for Store {
         memory: &Secret,
         _declared: ResolvedFields,
     ) -> Result<()> {
-        let companion = self.backend.companion(address);
-        // Read first, so the backend knows whether the companion is created or
-        // replaced and on top of which version.
-        self.backend.read(&companion)?;
-        self.backend.write(&companion, memory)
+        self.backend.remember(address, memory)
     }
 
     fn list(&self) -> Result<Vec<String>> {
@@ -393,7 +408,9 @@ impl Endpoint for Store {
     fn refuses(&self, error: &Error) -> bool {
         matches!(
             error,
-            Error::SecretStoreAnswerUnreadable { .. } | Error::SecretStoreAddressAmbiguous { .. }
+            Error::SecretStoreAnswerUnreadable { .. }
+                | Error::SecretStoreAddressAmbiguous { .. }
+                | Error::StoreUnusable { .. }
         )
     }
 

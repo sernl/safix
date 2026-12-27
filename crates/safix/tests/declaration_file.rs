@@ -801,6 +801,8 @@ fn levels() -> Vec<Level> {
                 ("infisical", format!("{PROJECT}[infisical]\n")),
                 ("fly", format!("{PROJECT}[fly]\n")),
                 ("cloudflare", format!("{PROJECT}[cloudflare]\n")),
+                ("gitlab", format!("{PROJECT}[gitlab]\n")),
+                ("heroku", format!("{PROJECT}[heroku]\n")),
                 ("bitwarden", format!("{PROJECT}[bitwarden]\n")),
                 ("onepassword", format!("{PROJECT}[onepassword]\n")),
                 ("mirrors", format!("{PROJECT}[mirrors]\n")),

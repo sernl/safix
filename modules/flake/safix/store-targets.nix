@@ -35,4 +35,6 @@
   infisical = (import ./config-stores.nix { inherit lib; }).infisical;
   fly = import ./fly.nix { inherit lib; };
   cloudflare = import ./cloudflare.nix { inherit lib; };
+  gitlab = import ./gitlab.nix { inherit lib; };
+  heroku = import ./heroku.nix { inherit lib; };
 }

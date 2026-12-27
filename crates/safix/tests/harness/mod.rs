@@ -381,10 +381,10 @@ pub fn infisical_stub() -> &'static str {
     .as_str()
 }
 
-/// The `curl` the Fly.io and Cloudflare tests delegate across, answering as
-/// both services.
+/// The `curl` the Fly.io, Cloudflare, GitLab and Heroku tests delegate across,
+/// answering as each service.
 ///
-/// No check reaches either. See the head of `tests/support/curl-stub.rs`.
+/// No check reaches any. See the head of `tests/support/curl-stub.rs`.
 pub fn curl_stub() -> &'static str {
     static PATH: OnceLock<String> = OnceLock::new();
     PATH.get_or_init(|| {
@@ -396,7 +396,7 @@ pub fn curl_stub() -> &'static str {
     .as_str()
 }
 
-/// The token every Fly.io and Cloudflare run in this suite presents. Plainly
+/// The token every run of those four targets in this suite presents. Plainly
 /// not one.
 pub const CURL_FIXTURE_TOKEN: &str = "FlyV1 fm2_safix-fixture-token";
 
@@ -2260,7 +2260,7 @@ impl Fixture {
         self.work.join("curl-spool")
     }
 
-    /// The environment a Fly.io or Cloudflare run needs: `curl` pointed at the
+    /// The environment a run of a target reached through `curl` needs: `curl` pointed at the
     /// stub, the spool it keeps its secrets in, and a token that is a fixture
     /// in the variable the target has curl read.
     pub fn curl_env(&self, token: &str) -> Vec<(String, String)> {
@@ -5287,7 +5287,7 @@ fn is_the_operators(variable: &str) -> bool {
         "DBUS_SESSION_BUS_ADDRESS",
         "KUBECONFIG",
     ];
-    const PREFIXES: [&str; 32] = [
+    const PREFIXES: [&str; 34] = [
         "XDG_",
         "PASSWORD_STORE_",
         "GOPASS_",
@@ -5320,6 +5320,8 @@ fn is_the_operators(variable: &str) -> bool {
         "DOPPLER_",
         "INFISICAL_",
         "GITHUB_TOKEN",
+        "GITLAB_",
+        "HEROKU_",
     ];
     NAMES.contains(&variable) || PREFIXES.iter().any(|prefix| variable.starts_with(prefix))
 }
@@ -6229,6 +6231,18 @@ fn secret_server_stubs() -> Vec<(&'static str, &'static str, &'static str, &'sta
         ("fly", "SAFIX_CURL", curl_stub(), "SAFIX_CURL_STUB_SPOOL"),
         (
             "cloudflare",
+            "SAFIX_CURL",
+            curl_stub(),
+            "SAFIX_CURL_STUB_SPOOL",
+        ),
+        (
+            "gitlab",
+            "SAFIX_CURL",
+            curl_stub(),
+            "SAFIX_CURL_STUB_SPOOL",
+        ),
+        (
+            "heroku",
             "SAFIX_CURL",
             curl_stub(),
             "SAFIX_CURL_STUB_SPOOL",

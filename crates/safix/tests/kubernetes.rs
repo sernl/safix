@@ -45,7 +45,7 @@ fn a_push_creates_then_changes_one_key() {
             "apiVersion": "v1",
             "kind": "Secret",
             "type": "Opaque",
-            "metadata": { "name": "web", "namespace": "app" },
+            "metadata": { "name": "web", "namespace": "app", "resourceVersion": "1" },
             "data": { "token": "Zmlyc3QtdmFsdWU=" },
         })
     );
@@ -62,6 +62,7 @@ fn a_push_creates_then_changes_one_key() {
     store.safix_holds("second-value");
     store.sync().expect_success("a patch").says("updated");
     theirs["data"]["token"] = json!("c2Vjb25kLXZhbHVl");
+    theirs["metadata"]["resourceVersion"] = json!("2");
     assert_eq!(secret(&store, "web"), theirs);
 }
 
@@ -169,4 +170,127 @@ fn a_value_the_cluster_did_not_keep_is_reported() {
         .sync()
         .expect_refusal("a lossy write")
         .says("did not give back the value");
+}
+
+/// Another writer's change to the Secret after this run read it is refused by
+/// the server and stays, whichever key it was, and a second run settles it.
+#[test]
+fn a_secret_changed_after_the_read_is_not_overwritten() {
+    for theirs in [
+        json!({ "token": "dGhlaXJz" }),
+        json!({ "token": "b2xk", "other": "dGhlaXJz" }),
+    ] {
+        let store = store("safix-to-kubernetes");
+        store.safix_holds("ours");
+        store.switch(
+            "app.web.json",
+            r#"{"kind":"Secret","data":{"token":"b2xk"}}"#,
+        );
+        let changed = json!({
+            "kind": "Secret", "metadata": { "resourceVersion": "2" }, "data": theirs,
+        });
+        store.switch("meanwhile", &format!("web\n{changed}"));
+
+        store
+            .sync()
+            .expect_refusal("a change made on top of an older Secret")
+            .says("another writer changed the Secret")
+            .says("safix sync kubernetes")
+            .silent_about("ours");
+        assert_eq!(secret(&store, "web"), changed);
+        assert_eq!(store.recorded("mutations"), "");
+
+        store.sync().expect_success("a second run").says("updated");
+        let mut settled = theirs.clone();
+        settled["token"] = json!("b3Vycw==");
+        assert_eq!(secret(&store, "web")["data"], settled);
+    }
+}
+
+/// A Secret another writer creates after this run found none is not replaced,
+/// and one removed after this run read it is not made again.
+#[test]
+fn a_secret_that_came_or_went_after_the_read_is_left_as_it_is() {
+    let store = store("safix-to-kubernetes");
+    store.safix_holds("ours");
+    store.switch(
+        "meanwhile",
+        "web\n{\"kind\":\"Secret\",\"data\":{\"token\":\"dGhlaXJz\"}}",
+    );
+    store
+        .sync()
+        .expect_refusal("a create of a Secret that is there by now")
+        .says("another writer has created it since");
+    assert_eq!(secret(&store, "web")["data"]["token"], json!("dGhlaXJz"));
+
+    store.switch("meanwhile", "web\n");
+    store
+        .sync()
+        .expect_refusal("a change to a Secret that is gone")
+        .says("was removed after this run read it");
+    assert_eq!(secret(&store, "web"), Value::Null);
+    assert_eq!(store.recorded("mutations"), "");
+}
+
+/// Two mappings onto one Secret both land, each on the version the other left.
+/// Where another writer changed the second key between the two writes, that key
+/// is not taken for the one this run compared.
+#[test]
+fn a_second_key_is_held_to_what_this_run_compared() {
+    let mut store = store("safix-to-kubernetes");
+    store.fixture.seed_output("second", harness::ALICE_FILE);
+    store.fixture.seed_store_mapping(
+        "kubernetes",
+        "zweite",
+        "safix-to-kubernetes",
+        ("alice", "second"),
+        &json!({ "namespace": "app", "secret": "web", "key": "second" }),
+        &json!({}),
+    );
+    store
+        .fixture
+        .store_settings_are("kubernetes", json!({ "context": "fixture" }));
+    store
+        .fixture
+        .run_with(&["set", "alice", "second"], "value-two")
+        .expect_success("seeding the second entry");
+    store.safix_holds("value-one");
+    store.sync().expect_success("two creates").says("2 updated");
+    assert_eq!(
+        secret(&store, "web")["data"],
+        json!({ "token": "dmFsdWUtb25l", "second": "dmFsdWUtdHdv" })
+    );
+
+    store
+        .fixture
+        .run_with(&["set", "alice", "second"], "value-drei")
+        .expect_success("changing the second entry");
+    store.safix_holds("value-eins");
+    store.switch("after-write", "web\n{\"second\":\"dGhlaXJz\"}");
+    store
+        .sync()
+        .expect_refusal("a second key changed between the two writes")
+        .says("1 updated")
+        .says("the key changed after this run read it");
+    assert_eq!(
+        secret(&store, "web")["data"],
+        json!({ "token": "dmFsdWUtZWlucw==", "second": "dGhlaXJz" })
+    );
+}
+
+/// A Secret without a version to hold a change to is not changed.
+#[test]
+fn a_secret_without_a_version_is_not_changed() {
+    let store = store("safix-to-kubernetes");
+    store.safix_holds("ours");
+    store.switch(
+        "app.web.json",
+        r#"{"kind":"Secret","data":{"token":"b2xk"}}"#,
+    );
+    store.switch("unversioned", "");
+    store
+        .sync()
+        .expect_refusal("a Secret without a resourceVersion")
+        .says("without a resourceVersion");
+    assert_eq!(store.recorded("mutations"), "");
 }

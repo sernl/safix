@@ -97,6 +97,10 @@ pub enum StoreTarget {
     Fly,
     /// Cloudflare Secrets Store, through `curl` and Cloudflare's API.
     Cloudflare,
+    /// GitLab CI/CD variables, through `curl` and GitLab's API.
+    Gitlab,
+    /// Heroku config vars, through `curl` and Heroku's Platform API.
+    Heroku,
 }
 
 impl StoreTarget {
@@ -128,6 +132,8 @@ impl StoreTarget {
         Self::Infisical,
         Self::Fly,
         Self::Cloudflare,
+        Self::Gitlab,
+        Self::Heroku,
     ];
 
     /// The word the command line, the modes and the reports name this target
@@ -161,6 +167,8 @@ impl StoreTarget {
             Self::Infisical => "infisical",
             Self::Fly => "fly",
             Self::Cloudflare => "cloudflare",
+            Self::Gitlab => "gitlab",
+            Self::Heroku => "heroku",
         }
     }
 
@@ -195,6 +203,8 @@ impl StoreTarget {
             Self::Infisical => "flake.safix.infisical.mappings",
             Self::Fly => "flake.safix.fly.mappings",
             Self::Cloudflare => "flake.safix.cloudflare.mappings",
+            Self::Gitlab => "flake.safix.gitlab.mappings",
+            Self::Heroku => "flake.safix.heroku.mappings",
         }
     }
 
@@ -228,6 +238,8 @@ impl StoreTarget {
             Self::Infisical => "the infisical target",
             Self::Fly => "the fly target",
             Self::Cloudflare => "the cloudflare target",
+            Self::Gitlab => "the gitlab target",
+            Self::Heroku => "the heroku target",
         }
     }
 
@@ -275,6 +287,8 @@ impl StoreTarget {
             Self::Infisical => ["safix-to-infisical", "infisical-to-safix"],
             Self::Fly => ["safix-to-fly", "fly-to-safix"],
             Self::Cloudflare => ["safix-to-cloudflare", "cloudflare-to-safix"],
+            Self::Gitlab => ["safix-to-gitlab", "gitlab-to-safix"],
+            Self::Heroku => ["safix-to-heroku", "heroku-to-safix"],
         }
     }
 
@@ -456,7 +470,19 @@ pub(crate) fn open<'p>(
         | StoreTarget::Doppler
         | StoreTarget::Infisical
         | StoreTarget::Fly
-        | StoreTarget::Cloudflare => crate::secret_store::open(target, declared),
+        | StoreTarget::Cloudflare
+        | StoreTarget::Gitlab
+        | StoreTarget::Heroku => crate::secret_store::open(target, declared),
+    }
+}
+
+/// Whether two readings of one address found the same: the same bytes, or
+/// nothing both times.
+pub(crate) fn same(one: Option<&Secret>, other: Option<&Secret>) -> bool {
+    match (one, other) {
+        (Some(one), Some(other)) => one.equals(other),
+        (None, None) => true,
+        _ => false,
     }
 }
 

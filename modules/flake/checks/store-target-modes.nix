@@ -134,6 +134,14 @@
           store = "023e105f4ecef8ad9ca31a8372d0c353";
           name = "DB_PASSWORD";
         };
+        gitlab = {
+          project = "acme/shop";
+          key = "DB_PASSWORD";
+        };
+        heroku = {
+          app = "web";
+          name = "DB_PASSWORD";
+        };
       };
 
       modesOf =
@@ -252,6 +260,13 @@
             infisical = every;
             fly = backupOnly;
             cloudflare = backupOnly;
+            gitlab = {
+              push = false;
+              pull = true;
+              two-way = false;
+              backup = true;
+            };
+            heroku = every;
           };
           tagless = [
             "gopass"
