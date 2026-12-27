@@ -23,4 +23,4 @@
 ## 5. Documentation
 
 - [x] 5.1 Write `docs/guides/certificates-and-keys.md` with a snippet check, and the declaration, option and refusal references.
-- [ ] 5.2 Verify `openspec validate convert-certificates-and-keys --strict`.
+- [x] 5.2 Verify `openspec validate convert-certificates-and-keys --strict`.
