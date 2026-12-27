@@ -187,7 +187,7 @@ fn a_run_on_a_terminal_hands_its_programs_no_master() {
 }
 
 /// The operator's own places, each of which some tool the suite starts reads.
-const OPERATORS: [&str; 57] = [
+const OPERATORS: [&str; 59] = [
     "HOME",
     "XDG_CONFIG_HOME",
     "XDG_DATA_HOME",
