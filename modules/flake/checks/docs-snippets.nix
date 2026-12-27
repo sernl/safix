@@ -45,6 +45,7 @@
         "setec"
         "sops-files"
         "syncing-password-managers"
+        "vercel-environment-variables"
       ];
       fixtures = "modules/flake/checks/declaration-file/fixtures";
     in

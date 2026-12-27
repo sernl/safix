@@ -390,6 +390,7 @@ pub(super) mod tests {
     use crate::secret_store::cloudflare::Cloudflare;
     use crate::secret_store::curl::tests::{Served, answered, ready, real_curl};
     use crate::secret_store::fly::Fly;
+    use crate::secret_store::vercel::Vercel;
     use zeroize::Zeroizing;
 
     pub(in crate::secret_store) fn value(text: &str) -> Secret {
@@ -444,6 +445,47 @@ pub(super) mod tests {
         );
         let sent: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(sent, serde_json::json!({ "value": awkward }));
+    }
+
+    #[test]
+    fn a_real_curl_asks_vercel_for_a_sensitive_variable_and_never_a_replacement() {
+        if !ready(
+            module_path!(),
+            "a_real_curl_asks_vercel_for_a_sensitive_variable_and_never_a_replacement",
+        ) {
+            return;
+        }
+        let (base, served) = answered(
+            "403 Forbidden",
+            "",
+            r#"{"error":{"code":"ENV_ALREADY_EXISTS","message":"s3cret"}}"#,
+        );
+        let place = Place {
+            holder: String::from("team_a1/web"),
+            name: String::from("DB@preview:feature-1"),
+        };
+
+        let refusal = real(Vercel, base)
+            .create(&place, &value("s3cret\n"))
+            .unwrap_err();
+
+        let Served { request, body, .. } = served.join().unwrap();
+        assert_eq!(
+            request,
+            "POST /v10/projects/web/env?teamId=team_a1 HTTP/1.1"
+        );
+        let sent: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(
+            sent,
+            serde_json::json!({
+                "key": "DB", "type": "sensitive", "target": ["preview"],
+                "gitBranch": "feature-1", "value": "s3cret\n",
+            })
+        );
+        assert!(matches!(
+            refusal,
+            Error::SecretStoreNameExists { raced: true, .. }
+        ));
     }
 
     #[test]
