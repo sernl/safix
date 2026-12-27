@@ -55,6 +55,16 @@
 //! - `unreachable`: there is no session bus.
 //! - `no-service`: the bus has no Secret Service, and the command never ends.
 //! - `refuse-store`: `store` fails with the service's own complaint.
+//!
+//! Three more hold a count, and that many runs of the verb misbehave before
+//! the next answers as usual. The real tool and gnome-keyring do the first two
+//! now and then with nothing else using the keyring. The third was not
+//! observed; libsecret notices a secret it decrypted wrongly by the padding
+//! alone, so its source allows it.
+//!
+//! - `failing-transfers`: `store` stores nothing and says the transfer failed.
+//! - `silent-lookups`: `lookup` of an item that exists exits 1 saying nothing.
+//! - `garbled-lookups`: `lookup` prints other bytes and exits 0.
 
 use std::collections::BTreeMap;
 use std::io::{Read as _, Write as _};
@@ -145,6 +155,13 @@ fn store(label: &str, rest: &[&str]) {
             "secret-tool: The secret service refused to store the item",
         );
     }
+    if spend("failing-transfers") {
+        fail(
+            1,
+            "secret-tool: Couldn't create item: The secret was transferred or encrypted in \
+             an invalid way.",
+        );
+    }
     let mut items = keyring();
     let encoded = hex(&value);
     match items.iter_mut().find(|item| item.1 == wanted) {
@@ -166,6 +183,13 @@ fn lookup(rest: &[&str]) {
     let Some(item) = keyring().into_iter().find(|item| matches(item, &wanted)) else {
         std::process::exit(1);
     };
+    if spend("silent-lookups") {
+        std::process::exit(1);
+    }
+    if spend("garbled-lookups") {
+        let _ = std::io::stdout().write_all(b"\x9c\x01garbled");
+        std::process::exit(0);
+    }
     let _ = std::io::stdout().write_all(&unhex(&item.2));
     std::process::exit(0);
 }
@@ -213,6 +237,20 @@ fn refuse_a_value_in_argv(arguments: &[String]) {
             }
         }
     }
+}
+
+/// Whether a counted switch has a run left, which this takes.
+fn spend(name: &str) -> bool {
+    let path = spool().join(name);
+    let left = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|text| text.trim().parse::<usize>().ok())
+        .unwrap_or_default();
+    let Some(rest) = left.checked_sub(1) else {
+        return false;
+    };
+    let _ = std::fs::write(&path, rest.to_string());
+    true
 }
 
 fn spool() -> PathBuf {

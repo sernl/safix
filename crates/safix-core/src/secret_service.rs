@@ -95,6 +95,19 @@ const LOCKED: &str = "Cannot get secret of a locked object";
 /// What secret-tool says when asked to store into a locked collection.
 const LOCKED_COLLECTION: &str = "Cannot create an item in a locked collection";
 
+/// What gnome-keyring says of a secret it could not decrypt in transit.
+///
+/// A service in good order says it now and then and stores nothing. Each run
+/// opens a session with a key of its own, so another run is the remedy.
+const TRANSFER_FAILED: &str = "The secret was transferred or encrypted in an invalid way";
+
+/// How many times a value is stored before a refusal of the kind
+/// [`TRANSFER_FAILED`] names, or a value that does not read back, is reported.
+const STORES: usize = 4;
+
+/// How many times an item is read for two readings to agree.
+const LOOKUPS: usize = 6;
+
 /// How long the opening question may wait for a Secret Service to answer.
 ///
 /// A running keyring answers in milliseconds and one D-Bus starts on demand in
@@ -267,8 +280,48 @@ impl SecretService {
         })
     }
 
-    /// The value of the one item carrying the attributes.
+    /// The value of the one item carrying the attributes, once two readings
+    /// of it agree.
+    ///
+    /// `lookup` prints nothing and exits 1 for an item that exists when
+    /// libsecret cannot decrypt what the service sent, which happens now and
+    /// then to a service in good order. libsecret notices only by the padding,
+    /// so a secret decrypted wrongly can also pass for a value. Two runs share
+    /// no session key, so a value both print is the item's.
     fn lookup(&self, address: &str, attributes: &BTreeMap<String, String>) -> Result<Secret> {
+        let mut previous: Option<Secret> = None;
+        let mut silent = None;
+        for _ in 0..LOOKUPS {
+            match self.lookup_once(address, attributes) {
+                Ok(value) => {
+                    if previous.as_ref().is_some_and(|held| held.equals(&value)) {
+                        return Ok(value);
+                    }
+                    previous = Some(value);
+                }
+                Err(Error::SecretServiceCommandFailed {
+                    address,
+                    arguments,
+                    output,
+                }) if output.is_empty() => {
+                    silent = Some(Error::SecretServiceCommandFailed {
+                        address,
+                        arguments,
+                        output,
+                    });
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        Err(silent.unwrap_or_else(|| Error::SecretServiceCommandFailed {
+            address: address.to_owned(),
+            arguments: format!("lookup {}", pairs(attributes).join(" ")),
+            output: format!("(nothing: no two of {LOOKUPS} readings of the item agreed)"),
+        }))
+    }
+
+    /// One `lookup`, as it answered.
+    fn lookup_once(&self, address: &str, attributes: &BTreeMap<String, String>) -> Result<Secret> {
         let mut arguments = vec![String::from("lookup")];
         arguments.extend(pairs(attributes));
         let mut child = self
@@ -293,8 +346,31 @@ impl SecretService {
         Ok(value)
     }
 
-    /// Store one value under the attributes, on standard input, and read it back.
+    /// Store one value under the attributes and read it back, again where the
+    /// transfer failed.
+    ///
+    /// Storing twice is storing once: an item whose attributes equal the given
+    /// ones is updated in place.
     fn store(
+        &self,
+        address: &str,
+        label: &str,
+        attributes: &BTreeMap<String, String>,
+        value: &Secret,
+    ) -> Result<()> {
+        for _ in 1..STORES {
+            match self.store_once(address, label, attributes, value) {
+                Err(Error::SecretServiceCommandFailed { output, .. })
+                    if output.contains(TRANSFER_FAILED) => {}
+                Err(Error::StoreWriteNotHeld { .. }) => {}
+                settled => return settled,
+            }
+        }
+        self.store_once(address, label, attributes, value)
+    }
+
+    /// One `store`, on standard input, read back.
+    fn store_once(
         &self,
         address: &str,
         label: &str,
