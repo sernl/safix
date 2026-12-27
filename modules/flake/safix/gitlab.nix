@@ -138,13 +138,11 @@ storeTarget.make {
       null;
   settingsProblems =
     record:
-    lib.optional
-      (
-        record.mappings != { }
-        && (
-          !(matches "https://[A-Za-z0-9_-][A-Za-z0-9.:/_-]*" record.address)
-          || lib.hasSuffix "/" record.address
-        )
+    lib.optional (
+      record.mappings != { }
+      && (
+        !(matches "https://[A-Za-z0-9_-][A-Za-z0-9.:/_-]*" record.address)
+        || lib.hasSuffix "/" record.address
       )
-      ".address is '${record.address}', which is not https:// and a host, with no '/' at its end";
+    ) ".address is '${record.address}', which is not https:// and a host, with no '/' at its end";
 }

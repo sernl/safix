@@ -270,6 +270,25 @@ mode = "backup"
 safix = { user = "alice", name = "mail-password" }
 cloudflare = { account = "985e105f4ecef8ad9ca31a8372d0c353", store = "023e105f4ecef8ad9ca31a8372d0c353", name = "MAIL_PASSWORD_2", scopes = ["ai_gateway", "workers"] }
 
+[gitlab]
+address = "https://gitlab.example.com"
+prefix = ""
+
+[gitlab.mappings.mail]
+mode = "gitlab-to-safix"
+safix = { user = "alice", name = "mail-password" }
+gitlab = { project = "acme/shop", key = "MAIL_PASSWORD" }
+
+[gitlab.mappings.scoped]
+mode = "backup"
+safix = { user = "alice", name = "mail-password" }
+gitlab = { group = "acme", key = "MAIL_PASSWORD", environment = "review/*", protected = true, masked = true, hidden = true }
+
+[heroku.mappings.mail]
+mode = "two-way"
+safix = { user = "alice", name = "mail-password" }
+heroku = { app = "web-1", name = "MAIL_PASSWORD" }
+
 [mirrors.servers]
 users = ["bob"]
 names = ["api-key"]
@@ -283,6 +302,8 @@ scaleway-secret-manager = { mode = "backup", scaleway-secret-manager = { name = 
 doppler = { mode = "backup", doppler = { name = "{name}" } }
 infisical = { mode = "backup", infisical = { name = "{name}" } }
 fly = { mode = "backup", fly = { app = "{user}", name = "API_KEY" } }
+gitlab = { mode = "backup", gitlab = { project = "{user}/app", key = "API_KEY", masked = true } }
+heroku = { mode = "safix-to-heroku", heroku = { app = "{user}", name = "API_KEY" } }
 cloudflare = { mode = "backup", cloudflare = { account = "985e105f4ecef8ad9ca31a8372d0c353", store = "023e105f4ecef8ad9ca31a8372d0c353", name = "{name}", scopes = [] } }
 
 [mirrors.keyring]
