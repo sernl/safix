@@ -508,13 +508,13 @@ pub fn run(manifest_path: &Path, options: &Options, progress: &dyn Progress) -> 
             &ssh_to_age_binary(),
             progress,
         )),
-        _ => install(manifest, options, progress),
+        _ => install(manifest, *options, progress),
     }
 }
 
 /// [`run`], over a manifest of a known version for an enrolled machine, or for
 /// any machine in a check mode.
-fn install(mut manifest: Manifest, options: &Options, progress: &dyn Progress) -> Result<()> {
+fn install(mut manifest: Manifest, options: Options, progress: &dyn Progress) -> Result<()> {
     if manifest.user_mode && options.check_mode == CheckMode::Off {
         expand_user_paths(&mut manifest, &runtime_directory()?);
     }
