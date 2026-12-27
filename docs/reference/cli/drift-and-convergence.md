@@ -40,6 +40,7 @@ Each finding prints the command that resolves it, and carries one of these codes
 | `safix::check::vault_gitignore_missing` | A vault is declared and its `.gitignore` does not cover `.sops-vault-rules.yaml` |
 | `safix::check::vault_relocation_pending` | A vault is declared and a document, public output or definition record still sits at the declaration root |
 | `safix::check::tool_resolved_from_path` | A note: under a declaration file, `sops` or `age` was found on `PATH` because `SAFIX_SOPS` or `SAFIX_AGE` does not name it |
+| `safix::check::machine_pending` | A machine is declared pending, so nothing is encrypted to it and its installer refuses; lists the files whose audience names it |
 
 The three notes do not fail the run.
 A report holding notes alone closes with `safix: no drift; the note(s) above qualify that.`

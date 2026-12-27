@@ -343,7 +343,7 @@ The derived host identity paths, shared by the manifest, the preflight and the m
 
 Generate the configured age `keyFile` at activation where it is absent, and publish its public recipient beside it as `<keyFile>.pub`, mode 0444; an existing private identity is never overwritten, and the recipient file is rewritten from it at every activation.
 The activation prints the recipient when it mints one.
-At system scope the step runs whether or not `safix.enable` is set, so a host with nothing to install yet mints the identity it will be enrolled with, and it runs before every installation step; see [Unattended hosts](../guides/unattended-hosts.md#enrolling-a-host-that-minted-its-own-identity).
+At system scope the step runs whether or not `safix.enable` is set, so a host with nothing to install yet mints the identity it will be enrolled with, and it runs before every installation step; see [Unattended hosts](../guides/unattended-hosts.md#bringing-up-a-new-host).
 Requires `keyFile`.
 The identity is the kind [`safix.identity.generateKeyKind`](#safixidentitygeneratekeykind) names, hybrid by default, asked of the `age-keygen` that `SAFIX_AGE_KEYGEN` names (by default the one this module was built with) as `-pq=true` or `-pq=false` wherever its help names `-pq`, because the unflagged default differs between age versions.
 Its recipient is read back before the file is installed, and an `age-keygen` that mints any other kind fails the step, naming itself and the kind it minted, and leaves no key file.

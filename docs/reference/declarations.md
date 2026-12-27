@@ -725,6 +725,15 @@ Overrides the rotation policy in this scope; `null` leaves the entry's policy st
 The age public key this machine's system scope already decrypts with, the `ssh-to-age` form of the host's ed25519 key, so declaring a machine mints no second identity.
 A host with only an RSA host key declares its `ssh-rsa` line, of 2048 bits or more, and derives from it with `safix.identity.deriveHostKeyTypes`; see [RSA host keys](../guides/migrating-from-sops-nix-and-agenix.md#rsa-host-keys).
 
+#### `flake.safix.machines.<name>.pending`
+
+*Type:* boolean. *Default:* `false`.
+
+Whether the machine is declared before its recipient is known, for a host that mints its identity at its first boot; accepted only while `recipient` is null.
+A grant to it is then accepted: files are encrypted to the rest of their audience, its configuration evaluates and builds, its installer refuses with `safix::machine_pending`, and `safix check` fails until it is enrolled.
+An entry with `neededFor = "users"` or `"initrd"` is refused at evaluation on it.
+See [Bringing up a new host](../guides/unattended-hosts.md#bringing-up-a-new-host).
+
 #### `flake.safix.machines.<name>.recipientNote`
 
 *Type:* null or lines. *Default:* `null`.

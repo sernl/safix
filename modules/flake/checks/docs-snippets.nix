@@ -23,6 +23,9 @@
         safix-guide-migrating-snippets = "docs/guides/migrating-from-sops-nix-and-agenix.md";
       };
 
+      # Titled blocks alone: the guide also shows fragments no sample holds.
+      partlyQuoted.safix-guide-unattended-hosts-snippets = "docs/guides/unattended-hosts.md";
+
       storeGuides = [
         "age-dotenv"
         "bitwarden-secrets-manager"
@@ -58,8 +61,9 @@
             examples = ../../../examples;
             examplesName = "examples";
             description = "every titled block of ${document} matches the example file it names";
+            untitledNix = partlyQuoted ? ${name};
           }
-        ) documents
+        ) (documents // partlyQuoted)
         // lib.listToAttrs (
           map (
             guide:
