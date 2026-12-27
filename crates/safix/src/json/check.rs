@@ -188,7 +188,7 @@ fn audience_fields(finding: &Finding) -> Option<Value> {
 /// The fields of a finding about one entry's value, its generator, its
 /// deadline or the selected profile's contract.
 ///
-/// A variant this release does not know reaches neither match and is written
+/// A variant this release does not know reaches no arm and is written
 /// with the three common fields alone.
 fn entry_fields(finding: &Finding) -> Option<Value> {
     Some(match finding {
@@ -283,6 +283,13 @@ fn entry_fields(finding: &Finding) -> Option<Value> {
         Finding::ToolResolvedFromPath { tool, variable } => {
             json!({ "tool": tool, "variable": variable })
         }
+        _ => return recovery_fields(finding),
+    })
+}
+
+/// The fields of a finding about a recovery key.
+fn recovery_fields(finding: &Finding) -> Option<Value> {
+    Some(match finding {
         Finding::RecoveryKeyUnused { key, note } => json!({ "key": key, "note": note }),
         Finding::RecoveryKeyPending {
             file,

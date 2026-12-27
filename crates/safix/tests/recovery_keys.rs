@@ -341,7 +341,7 @@ fn a_value_follows_its_entry_to_a_recoverable_file_and_back_as_check_says() {
     let back = findings(&tree.run(&["check", "--json"]), CHANGED);
     assert_eq!(back[0]["removed"], json!(["offsite"]));
     assert_eq!(back[0]["oldFileInUse"], false);
-    assert!(commands(&back[0], "sops decrypt").is_empty());
+    assert_eq!(commands(&back[0], "sops decrypt"), [] as [String; 0]);
     assert_eq!(
         commands(&back[0], "safix set"),
         ["safix set alice production_db"]
@@ -552,9 +552,7 @@ fn a_misused_recovery_key_is_refused() {
             .run(&["fix", "--yes"])
             .expect_refusal("a misused recovery key was accepted");
         refused.says(says);
-        let coded = tree
-            .fixture
-            .run_graphical_env(&["fix", "--yes"], &[NO_NIX]);
+        let coded = tree.fixture.run_graphical_env(&["fix", "--yes"], &[NO_NIX]);
         assert_eq!(coded.refusal_code(), "declaration_invalid");
     }
 }
