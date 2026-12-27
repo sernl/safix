@@ -48,8 +48,11 @@ On `eb5cf45f`, x86_64-linux only, each check that had failed was built and passe
 - The third CI run, on `25f0cf68`, passed on aarch64-darwin and x86_64-linux and failed on aarch64-linux, where the second had passed.
   Two failures there were intermittent.
   A test in `syscall_proof.rs` read another test's live staging directory as residue, because both staged the same marker value; safix left nothing behind.
-  gnome-keyring refused one `secret-tool store`, which it does now and then with nothing else using it; safix now stores again and takes a value only once two readings agree.
-  Both corrections are tested on x86_64-linux with the stand-in; the retry was not run against the real keyring outside CI.
+  One `secret-tool store` was refused, which libsecret before 0.21.8 causes now and then where it is built with GnuTLS, as nixpkgs' 0.21.7 is; safix now stores again and takes a value only once two readings agree.
+- The fourth and fifth CI runs had no failing test.
+  The fourth, on `78d335a9`, passed on aarch64-linux and aarch64-darwin and lost its x86_64-linux runner while four builds stalled together, which reads as memory exhaustion.
+  The fifth, on `2b7420b9`, limited the evaluator to 4 GiB, too little for `safix-installer-ordering`, which was the only one of 456 checks to fail on x86_64-linux and the only one to fail on aarch64-linux; aarch64-darwin passed.
+  The limit is now 8 GiB.
 - `nix flake check` has never completed on this tree. Two local runs were interrupted, with no failure up to that point.
 - Twelve heavy checks were not rebuilt after the fixes: the VM checks, the secretspec conformance checks, the NixOS walks and the release archives. The Vaultwarden, installer, installer phases and Finix VM checks passed in the first CI run.
 - Many store targets were tested only against stand-ins. `docs/guides/coming-from-secretspec-providers.md` and each target's guide say what was observed.
