@@ -80,6 +80,8 @@ Every key of the table is one declaration, written as an inline table or as its 
 | `default` | string | The value delivered when none is stored. It is committed plaintext. |
 | `type` | string | One of the fifteen secret types in [Typed generators](declarations.md#typed-generators). With `generate` it is what is minted; without it, nothing is minted. A conversion type is refused, and any other string is refused with `safix::declaration_invalid`. |
 | `generate` | boolean or table | `false`, the default, mints nothing. `true` mints the `type` with its default options. A table holds the type's options beside `files`, `runtime_inputs`, `network` and `tags`; see [In `safix.toml`](declarations.md#in-safixtoml). `generate` without `type` is refused, and a tag that is not a name is refused with `safix::declaration_invalid`. |
+| `prompt` | boolean or table | `true` has `safix run` ask for the value when it is selected and none is stored, and store the answer as `safix set` does. The table `{ type = …, description = … }` chooses between `hidden` (default), `line`, `multiline` and `multiline-hidden`, and has `safix generate` ask as well. `false` turns off a prompt the declaration inherits. |
+| `stored` | boolean | `true` by default. `false` stores nothing: `safix run` asks for the value each time it is delivered, hands it to the command alone and forgets it. |
 | `as_path` | boolean | Deliver a path to a file holding the value rather than the value. |
 | `redact` | boolean | `true` masks the value in the output of a `safix run` that decrypts it; `false` never masks it, even under `--redact` or a scope's `redact = true`. Unset follows the scope and the flag. |
 | `composed` | string | A value built from others: `${NAME}` is the value of the declaration whose variable is `NAME`, and `$$` is a literal `$`. |
@@ -101,6 +103,12 @@ Every key of the table is one declaration, written as an inline table or as its 
 | `restart_units`, `reload_units` | array | Units to restart or reload when the value changes. |
 
 A declaration that is `composed`, or that reads `from` another, is derived: nothing is stored for it, and it takes no custody or storage field.
+
+A declaration with `prompt` is stored, and takes no `default` and no `generate`; it is required, because a run asks for what it cannot start without.
+A declaration with `stored = false` takes no `default`, no `generate`, no `prompt = false`, no custody or storage field and no `rotation`; it may be optional or a member of a presence group, and takes `as_path`, `redact`, `encoding` and `extract` as a stored one does.
+Neither is given to a derived declaration, and `[<target>.mappings]` and a mirror's `names` refuse to name one that is not stored.
+A profile inherits both fields, so `prompt = false` or `stored = true` in it takes the setting back.
+See [Ask for a value when the command starts](../guides/process-delivery.md#ask-for-a-value-when-the-command-starts).
 
 ## Custody
 
@@ -228,7 +236,6 @@ Each of these is refused with `safix::declaration_field_refused`, naming the fie
 | a user's `per_host`, `per_tag` | reach hosts, declared in nix only |
 | `path` | where a value lands is a host's choice |
 | `generator`, and `script`, `prompts`, `dependencies` or `validation` inside `generate` | a script generator is declared in nix only |
-| `prompt` | safix asks for no value from a declaration |
 | `from` without `extract`, `credentials`, a conversion `type` (`pkcs12`, `pkcs8_private_key`, `x509_certificate`, `x509_certificate_chain`, `x509_issuer_chain`), `format = "pem"` or `"der"` | safix does not convert between key formats |
 
 Any other unknown field is refused with `safix::declaration_invalid`.

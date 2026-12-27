@@ -6,11 +6,12 @@
 # A tutorial or guide whose blocks are all quoted from a sample is listed here,
 # so a sample changed without its document, or the reverse, fails naming both.
 #
-# `storeGuides` are the guides of the sync targets. Each titled block there is a
-# region of the `guide-stores` fixture, which ./declaration-file.nix resolves
-# with both resolvers and ./json.nix holds to the published schema. Their nix
-# blocks carry no title and are evaluated nowhere, so the fixture is what a
-# `safix.toml` sample rests on and the nix blocks are not.
+# `fixtureGuides` are the guides of the sync targets and of process delivery.
+# Each titled block there is a region of a `guide-*` fixture, which
+# ./declaration-file.nix resolves with both resolvers and ./json.nix holds to
+# the published schema. Their nix blocks carry no title and are evaluated
+# nowhere, so the fixture is what a `safix.toml` sample rests on and the nix
+# blocks are not.
 {
   perSystem =
     { lib, pkgs, ... }:
@@ -23,7 +24,7 @@
         safix-guide-migrating-snippets = "docs/guides/migrating-from-sops-nix-and-agenix.md";
       };
 
-      storeGuides = [
+      fixtureGuides = [
         "age-dotenv"
         "bitwarden-secrets-manager"
         "cloud-secret-stores"
@@ -38,6 +39,7 @@
         "lastpass"
         "macos-keychain"
         "passbolt"
+        "process-delivery"
         "proton-pass"
         "secret-servers"
         "secret-service"
@@ -77,7 +79,7 @@
                 untitledNix = true;
               }
             )
-          ) storeGuides
+          ) fixtureGuides
         );
     };
 }

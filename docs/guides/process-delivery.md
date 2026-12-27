@@ -67,6 +67,68 @@ $ safix run --only stripe_key -- sh -c 'curl -u "$STRIPE_KEY:" https://api.strip
 
 Written as `safix run --only stripe_key -- curl -u "$STRIPE_KEY:" ...`, your own shell would expand `$STRIPE_KEY` before safix starts, to whatever it held then.
 
+## Ask for a value when the command starts
+
+An entry can have `safix run` ask for its value, either once, to store it, or each time, to store nothing.
+
+```toml title="modules/flake/checks/declaration-file/fixtures/guide-asked/safix.toml#entries"
+[profiles.default]
+DEPLOY_TOKEN = { description = "the deploy token", prompt = true }
+RELEASE_KEY = { prompt = { type = "multiline-hidden", description = "the PEM key the CA issued" }, as_path = true }
+OTP = { description = "the six digits", stored = false }
+
+[scopes.release]
+secrets = ["DEPLOY_TOKEN", "RELEASE_KEY", "OTP"]
+```
+
+```console
+$ safix run --scope release -- ./release.sh
+```
+
+The first run asks for `DEPLOY_TOKEN` and `RELEASE_KEY`, encrypts each to the people its declaration names, commits it and then asks for `OTP`.
+Later runs find the first two stored and ask for `OTP` alone.
+
+`prompt = true` asks as `safix set` does: hidden and twice.
+The table form chooses how: `hidden`, `line`, `multiline` or `multiline-hidden`, with a `description` to show, and `safix generate` then asks for a missing value too.
+An answer left empty stores nothing, and the run is refused because the entry holds no value.
+
+An entry declared `stored = false` has no file, no holder and no recipients.
+Its value is asked for at each run that delivers it or an entry composed from it, goes into the command's environment, and is forgotten when safix exits.
+Nothing about the value is written anywhere; the access log names the entry as one that was asked for.
+Answered with nothing, a required entry is refused with `safix::answer_empty` and an optional one is left out.
+`safix check` notes every such entry, `safix list` lists it apart from the stored ones, and `get`, `set`, `env` and the sync targets refuse it or pass over it, because there is no value to read.
+
+To do the same once, for an entry that is meant to be stored but holds nothing yet, pass `--ask-missing`; `--set-missing` is the flag that asks and stores:
+
+```console
+$ safix run --ask-missing --scope server -- npm run dev
+```
+
+Under a flake, declare both on the delivery entry; a stored one is still placed under a user:
+
+```nix
+{
+  flake.safix = {
+    users.alice.private.deploy-token = { };
+    delivery.entries = {
+      deploy-token.prompt = true;
+      otp = {
+        description = "the six digits";
+        stored = false;
+      };
+    };
+  };
+}
+```
+
+A stored entry that needs another kind of prompt declares it on its generator there, as in [Prompted secrets](generators.md#prompted-secrets).
+
+The questions are put to your terminal rather than read from standard input, so you can still pipe into the command.
+They are shown on standard error, so a run whose standard error you redirect asks without showing what for.
+With no terminal, as in CI, the run is refused with `safix::prompt_needs_terminal` before anything is decrypted.
+What you type before a question appears is discarded, and Ctrl-C leaves without starting the command and restores the terminal.
+A value typed for one run is still a value the command holds: everything [below](#what-each-way-of-delivering-exposes) about `run` applies to it.
+
 ## Mask values in what the command prints
 
 A command that logs its configuration, or a test that prints a failed request, can put a value it was given into its output, and from there into your terminal's scrollback or a CI log.

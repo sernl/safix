@@ -70,6 +70,7 @@
         guide-password = "guide-password";
         guide-keypairs = "guide-keypairs";
         guide-stores = "guide-stores";
+        guide-asked = "guide-asked";
         stores = "stores";
         delivery = "delivery";
         asked = "asked";

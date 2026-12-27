@@ -253,7 +253,8 @@ Each line is edited as the terminal edits a line, so Backspace does not reach ba
 The prompt's name has to name an output of its generator, which is the entry it is declared on or one of its `files`, and evaluation refuses it otherwise.
 A generator with a script as well runs it after the persisted outputs are in place, so the script can read `$out/<name>` and derive the rest.
 A hidden answer persisted into an output with `secret = false` is refused, because it would put a value read without echo in the clear.
-A `safix.toml` declares no prompts; there, `safix set` stores a value you type.
+In a `safix.toml`, an entry whose value is one answer declares it as `prompt = { type = "multiline-hidden", description = "…" }`, without a generator; a prompt feeding a script is declared in nix only.
+See [Ask for a value when the command starts](process-delivery.md#ask-for-a-value-when-the-command-starts).
 
 ## Answering prompts without a terminal
 
