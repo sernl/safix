@@ -70,9 +70,11 @@
         guide-password = "guide-password";
         guide-keypairs = "guide-keypairs";
         guide-stores = "guide-stores";
+        guide-recovery-keys = "guide-recovery-keys";
         stores = "stores";
         delivery = "delivery";
         age-plugins = "age-plugins";
+        recovery-keys = "recovery-keys/child";
       };
 
       refused = builtins.attrNames (builtins.readDir (fixtures + "/refused"));
