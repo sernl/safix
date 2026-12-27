@@ -79,6 +79,9 @@
 //!   versions show none newer than the deployed one.
 //! - `SAFIX_CURL_STUB_LIST_FAILS`: a Worker's list of versions is answered 500.
 
+// Reading an absent member of a JSON document yields null rather than a panic.
+#![allow(clippy::indexing_slicing)]
+
 use std::collections::BTreeMap;
 use std::io::{Read as _, Write as _};
 use std::path::PathBuf;
@@ -246,77 +249,8 @@ impl Request {
                 ],
                 Some(body),
             ) if self.json => self.cloudflare_create(&format!("{account}%{store}"), body),
-            (
-                CLOUDFLARE,
-                "GET",
-                [
-                    "accounts",
-                    account,
-                    "workers",
-                    "scripts",
-                    worker,
-                    "deployments",
-                ],
-                None,
-            ) => {
-                let state = self.worker(account, worker);
-                self.succeed(&serde_json::json!({
-                    "deployments": [{ "id": "d", "versions": state["deployed"] }],
-                }))
-            }
-            (
-                CLOUDFLARE,
-                "GET",
-                [
-                    "accounts",
-                    account,
-                    "workers",
-                    "workers",
-                    worker,
-                    "versions",
-                ],
-                None,
-            ) => self.worker_versions(account, worker, query),
-            (
-                CLOUDFLARE,
-                "GET",
-                [
-                    "accounts",
-                    account,
-                    "workers",
-                    "workers",
-                    worker,
-                    "versions",
-                    id,
-                ],
-                None,
-            ) => {
-                let state = self.worker(account, worker);
-                let versions = versions_of(&state);
-                let found = versions
-                    .iter()
-                    .rev()
-                    .find(|version| *id == "latest" || version["id"] == *id);
-                match found {
-                    Some(version) => self.succeed(&described(version)),
-                    None => self.cloudflare_refuse(404, 10_000, "version not found"),
-                }
-            }
-            (
-                CLOUDFLARE,
-                "PATCH",
-                [
-                    "accounts",
-                    account,
-                    "workers",
-                    "workers",
-                    worker,
-                    "versions",
-                    "latest",
-                ],
-                Some(body),
-            ) if self.merge_patch && !self.json && query.is_empty() => {
-                self.worker_patch(account, worker, body)
+            (CLOUDFLARE, _, ["accounts", account, "workers", rest @ ..], body) => {
+                self.worker_answer(&method, account, rest, query, body.as_deref())
             }
             (VERCEL, "GET", ["v10", "projects", project, "env"], None) => {
                 self.vercel_list(&owned(project, query))
@@ -429,6 +363,47 @@ impl Request {
                 "success": true, "errors": [], "messages": [], "result": result,
             }),
         )
+    }
+
+    fn worker_answer(
+        &self,
+        method: &str,
+        account: &str,
+        rest: &[&str],
+        query: &str,
+        body: Option<&str>,
+    ) -> ! {
+        match (method, rest, body) {
+            ("GET", ["scripts", worker, "deployments"], None) => {
+                let state = self.worker(account, worker);
+                self.succeed(&serde_json::json!({
+                    "deployments": [{ "id": "d", "versions": state["deployed"] }],
+                }))
+            }
+            ("GET", ["workers", worker, "versions"], None) => {
+                self.worker_versions(account, worker, query)
+            }
+            ("GET", ["workers", worker, "versions", id], None) => {
+                let versions = versions_of(&self.worker(account, worker));
+                let found = versions
+                    .iter()
+                    .rev()
+                    .find(|version| *id == "latest" || version["id"] == *id);
+                match found {
+                    Some(version) => self.succeed(&described(version)),
+                    None => self.cloudflare_refuse(404, 10_000, "version not found"),
+                }
+            }
+            ("PATCH", ["workers", worker, "versions", "latest"], Some(body))
+                if self.merge_patch && !self.json && query.is_empty() =>
+            {
+                self.worker_patch(account, worker, body)
+            }
+            _ => fail(
+                2,
+                &format!("(stub) safix never requests {method} {rest:?} {query}"),
+            ),
+        }
     }
 
     /// A Worker as its file describes it: `deployed`, the shares of its latest
