@@ -134,6 +134,8 @@ refusal_codes! {
     RandomnessUnavailable => "safix::randomness_unavailable",
     GeneratorToolFailed => "safix::generator_tool_failed",
     TypedGeneratorMismatch => "safix::typed_generator_mismatch",
+    GeneratorSourceRefused => "safix::generator_source_refused",
+    Pkcs12NotImported => "safix::pkcs12_not_imported",
     ValidationRejected => "safix::validation_rejected",
     CascadeDeclined => "safix::cascade_declined",
     PruneDeclined => "safix::prune_declined",

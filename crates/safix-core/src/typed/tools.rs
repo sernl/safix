@@ -56,13 +56,20 @@ impl Tool {
         Self::resolve("openssl", "SAFIX_OPENSSL")
     }
 
-    fn failed(&self, generator: &str, outcome: String) -> Error {
+    pub(crate) fn failed(&self, generator: &str, outcome: String) -> Error {
         Error::GeneratorToolFailed {
             generator: generator.to_owned(),
             tool: self.name,
             variable: self.variable,
             outcome,
         }
+    }
+
+    /// Where the tool is, as a path that names it inside the envelope too:
+    /// found on `PATH` where it is a bare name, and with every link resolved,
+    /// because what a profile links to is in the store and the profile is not.
+    pub(crate) fn located(&self) -> Option<PathBuf> {
+        crate::sandbox::locate(&self.program)?.canonicalize().ok()
     }
 
     /// Run with these arguments, feed `input` to standard input when given,

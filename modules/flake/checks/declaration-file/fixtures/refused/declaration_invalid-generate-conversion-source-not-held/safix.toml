@@ -1,0 +1,15 @@
+[project]
+name = "fixture"
+revision = "1.0"
+
+[users.alice]
+recipient = "age1fixturedeclaaa0000000000000000000000000000000000000000000000"
+
+[users.bob]
+recipient = "age1fixturedeclbbb0000000000000000000000000000000000000000000000"
+
+[profiles.default]
+KEY = { held_by = "bob" }
+CERT = { held_by = "alice" }
+PW = { held_by = "alice" }
+STORE = { held_by = "alice", type = "pkcs12_keystore", generate = { key = "KEY", certificate = "CERT", password = "PW" } }

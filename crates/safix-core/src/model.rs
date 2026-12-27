@@ -196,12 +196,16 @@ pub enum TypedKind {
     X509Identity,
     /// Finite-field Diffie-Hellman parameters in PKCS#3 PEM.
     Dhparams,
+    /// A PKCS#12 file of a private key and its certificate, each an entry.
+    Pkcs12Keystore,
+    /// An RSA or EC private key, itself an entry, in another PEM envelope.
+    ReencodedPrivateKey,
 }
 
 impl TypedKind {
     /// Every type: secretspec's, in the order its documentation lists them,
     /// then the ones safix adds.
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 17] = [
         Self::Password,
         Self::Passphrase,
         Self::Mnemonic,
@@ -217,6 +221,8 @@ impl TypedKind {
         Self::AgeIdentity,
         Self::X509Identity,
         Self::Dhparams,
+        Self::Pkcs12Keystore,
+        Self::ReencodedPrivateKey,
     ];
 
     /// The type's name, as a declaration spells it.
@@ -238,11 +244,13 @@ impl TypedKind {
             Self::AgeIdentity => "age_identity",
             Self::X509Identity => "x509_identity",
             Self::Dhparams => "dhparams",
+            Self::Pkcs12Keystore => "pkcs12_keystore",
+            Self::ReencodedPrivateKey => "reencoded_private_key",
         }
     }
 
     /// The type a declaration spells `name`, or `None` for a name that is not
-    /// one of the fifteen.
+    /// one of them.
     #[must_use]
     pub fn from_name(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|kind| kind.as_str() == name)
@@ -253,6 +261,14 @@ impl TypedKind {
     #[must_use]
     pub const fn needs_envelope(self) -> bool {
         matches!(self, Self::Command | Self::X509Identity)
+    }
+
+    /// Whether this type derives its value from other entries, which its
+    /// options name and its `dependencies` are projected from. Such a type runs
+    /// OpenSSL inside the envelope and needs a sandbox backend, but no nix.
+    #[must_use]
+    pub const fn converts(self) -> bool {
+        matches!(self, Self::Pkcs12Keystore | Self::ReencodedPrivateKey)
     }
 }
 

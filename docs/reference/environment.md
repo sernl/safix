@@ -178,7 +178,8 @@ Each variable below names the executable to run instead of the one `PATH` finds.
 | `SAFIX_AGE_KEYGEN` | `age-keygen` |
 | `SAFIX_AGE_PLUGIN_YUBIKEY` | `age-plugin-yubikey`, which `enroll` generates a card identity with |
 | `SAFIX_SSH_TO_AGE` | `ssh-to-age` |
-| `SAFIX_OPENSSL` | `openssl`, which the `dhparams` generator type mints Diffie-Hellman parameters with |
+| `SAFIX_OPENSSL` | `openssl`, which the `dhparams` generator type mints Diffie-Hellman parameters with, and the `pkcs12_keystore` and `reencoded_private_key` types convert keys with |
+| `SAFIX_BWRAP` | `bwrap`, the sandbox those two types run `openssl` in on Linux; a script's sandbox comes from nixpkgs and does not read this |
 | `SAFIX_GPG` | `gpg` |
 | `SAFIX_GPGCONF` | `gpgconf`; unset, the `gpgconf` beside `SAFIX_GPG` |
 | `SAFIX_GIT` | `git` |
@@ -218,7 +219,7 @@ Each variable below names the executable to run instead of the one `PATH` finds.
 | `SAFIX_TAR` | `tar` |
 | `SAFIX_SYSTEMCTL` | `systemctl` |
 
-The `safix` package the flake builds sets `SAFIX_SOPS`, `SAFIX_AGE`, `SAFIX_AGE_KEYGEN`, `SAFIX_GPG`, `SAFIX_GPGCONF`, `SAFIX_SSH_TO_AGE` and `SAFIX_OPENSSL` to its pinned tools where the environment does not already set them, and puts age, sops, GnuPG, OpenSSH, OpenSSL, ssh-to-age, git and nix ahead of the operator's own `PATH` entries.
+The `safix` package the flake builds sets `SAFIX_SOPS`, `SAFIX_AGE`, `SAFIX_AGE_KEYGEN`, `SAFIX_GPG`, `SAFIX_GPGCONF`, `SAFIX_SSH_TO_AGE`, `SAFIX_OPENSSL` and, on Linux, `SAFIX_BWRAP` to its pinned tools where the environment does not already set them, and puts age, sops, GnuPG, OpenSSH, OpenSSL, ssh-to-age, git, nix and, on Linux, bubblewrap ahead of the operator's own `PATH` entries.
 It appends `age-plugin-yubikey` after the operator's entries and sets no `SAFIX_AGE_PLUGIN_YUBIKEY`, because sops finds the plugin through `PATH` alone, and `enroll` has to generate with the same plugin sops wraps to.
 The NixOS, home-manager and nix-darwin installers set the same six variables for `safix install`, again only where they are unset; see [`safix.installer.environment`](profile-options.md#safixinstallerenvironment).
 

@@ -1,0 +1,14 @@
+[project]
+name = "fixture"
+revision = "1.0"
+
+[users.alice]
+recipient = "age1fixturedeclaaa0000000000000000000000000000000000000000000000"
+
+[profiles.default]
+TLS_KEY = {}
+TLS_CERTIFICATE = {}
+TLS_CHAIN = {}
+KEYSTORE_PASSWORD = { type = "password", generate = true }
+NIFI_KEYSTORE = { format = "binary", type = "pkcs12_keystore", generate = { key = "TLS_KEY", certificate = "TLS_CERTIFICATE", chain = "TLS_CHAIN", password = "KEYSTORE_PASSWORD", friendly_name = "nifi" } }
+TLS_KEY_PKCS8 = { type = "reencoded_private_key", generate = { key = "TLS_KEY", format = "pkcs8" } }

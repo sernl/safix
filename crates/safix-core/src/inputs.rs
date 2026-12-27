@@ -121,6 +121,25 @@ impl Tree {
         self.staging.root().join(OUTPUT)
     }
 
+    /// A further directory under the root, for files safix writes beside the
+    /// three a generator is told of.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::StagingUnusable`] when it cannot be created.
+    pub(crate) fn directory(&self, name: &str) -> Result<PathBuf> {
+        self.staging.directory(Path::new(name))
+    }
+
+    /// Where a dependency is staged.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::NixSchemaMismatch`] for a name that is not one path component.
+    pub(crate) fn dependency_path(&self, under: &[String], name: &str) -> Result<PathBuf> {
+        staged_path(under, name).map(|path| self.staging.root().join(path))
+    }
+
     /// The root the three directories sit in, which the envelope makes the one
     /// writable path — see [`crate::sandbox`].
     #[must_use]

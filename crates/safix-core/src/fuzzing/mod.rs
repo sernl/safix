@@ -33,6 +33,7 @@ pub mod keychain_password;
 pub mod mountinfo;
 pub mod openssh_key;
 pub mod pass_body;
+pub mod pem_armour;
 pub mod provider_frame;
 pub mod provider_request;
 pub mod reason_text;
@@ -94,6 +95,12 @@ pub const INVENTORY: &[Target] = &[
         cases: 64,
         replayed: true,
         oracle: Some(ssh_tag::oracle),
+    },
+    Target {
+        name: "pem_armour",
+        cases: 64,
+        replayed: true,
+        oracle: Some(pem_armour::oracle),
     },
     Target {
         name: "mountinfo",

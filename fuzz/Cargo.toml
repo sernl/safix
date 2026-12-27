@@ -140,6 +140,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "pem_armour"
+path = "fuzz_targets/pem_armour.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "pass_body"
 path = "fuzz_targets/pass_body.rs"
 test = false

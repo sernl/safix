@@ -1,5 +1,5 @@
-//! PEM armour and the two DER structures safix reads: a PKCS#1 RSA private key
-//! and PKCS#3 Diffie-Hellman parameters.
+//! PEM armour and the DER structures safix reads: a PKCS#1 RSA private key,
+//! PKCS#3 Diffie-Hellman parameters, and the algorithm a public key names.
 //!
 //! `jwk_private_key` with `algorithm = "rsa"` takes its key from `ssh-keygen
 //! -m PEM`, which writes PKCS#1, because PKCS#1 carries the CRT parameters a
@@ -111,6 +111,16 @@ impl<'a> Der<'a> {
             _ => Some(content),
         }
     }
+}
+
+/// The content of the algorithm identifier's OID in a `SubjectPublicKeyInfo`.
+pub(crate) fn public_key_algorithm(der: &[u8]) -> Option<&[u8]> {
+    let mut outer = Der(der);
+    let mut info = Der(outer.element(0x30)?);
+    if !outer.0.is_empty() {
+        return None;
+    }
+    Der(info.element(0x30)?).element(0x06)
 }
 
 /// Read a PKCS#1 `RSAPrivateKey` from DER.

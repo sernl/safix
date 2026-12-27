@@ -391,6 +391,99 @@ DH_PARAMS = { type = "dhparams", generate = { group = "generated", bits = 4096 }
 A fresh prime of 4096 bits takes minutes; one of 2048 bits did not finish in thirteen minutes on a heavily loaded machine while this was written, and the `generated` path is exercised in the test suite through a stand-in for `openssl` rather than observed to finish against the real one.
 Either way the parameters are checked before anything is written: the PEM label, the prime's size, and the generator; a named group's prime is also checked against the RFC 7919 pattern.
 
+## Keystores and key formats
+
+Two types write a value you already hold in the form another program reads.
+`pkcs12_keystore` puts a private key, its certificate and the certificate's issuers into one password-protected PKCS#12 file, which is what Java programs such as NiFi and the PostgreSQL JDBC driver take.
+`reencoded_private_key` writes an RSA key as PKCS#1 or PKCS#8, or an EC key as SEC1 or PKCS#8.
+
+```toml
+[profiles.default]
+TLS_KEY = {}
+TLS_CERTIFICATE = {}
+TLS_CHAIN = {}
+KEYSTORE_PASSWORD = { type = "password", generate = true }
+NIFI_KEYSTORE = { format = "binary", type = "pkcs12_keystore", generate = { key = "TLS_KEY", certificate = "TLS_CERTIFICATE", chain = "TLS_CHAIN", password = "KEYSTORE_PASSWORD", friendly_name = "nifi" } }
+TLS_KEY_PKCS8 = { type = "reencoded_private_key", generate = { key = "TLS_KEY", format = "pkcs8" } }
+```
+
+The same declarations in nix:
+
+```nix
+{
+  flake.safix.users.alice.private = {
+    tls-key = { };
+    tls-certificate = { };
+    tls-chain = { };
+    keystore-password.generator.type = "password";
+
+    nifi-keystore = {
+      format = "binary";
+      generator = {
+        type = "pkcs12_keystore";
+        options = {
+          key = "tls-key";
+          certificate = "tls-certificate";
+          chain = "tls-chain";
+          password = "keystore-password";
+          friendly_name = "nifi";
+        };
+      };
+    };
+
+    tls-key-pkcs8.generator = {
+      type = "reencoded_private_key";
+      options = {
+        key = "tls-key";
+        format = "pkcs8";
+      };
+    };
+  };
+}
+```
+
+Store the three PEM values, then generate:
+
+```console
+$ safix set alice tls_key < key.pem
+$ safix set alice tls_certificate < certificate.pem
+$ safix set alice tls_chain < issuers.pem
+$ safix generate alice
+```
+
+Each option names an entry, and safix treats those entries as the generator's dependencies.
+`safix check` reports the keystore as stale when a source has been written since, `safix generate --regenerate alice nifi_keystore` renews it, and regenerating the password renews the keystore with it.
+In nix the certificate may also be another person's public output, as `"<owner>/<name>"`.
+
+An entry with `format = "binary"` holds the keystore file itself, which is the file a machine installs.
+Any other format holds it as one line of base64.
+
+The sources are judged before anything is written:
+
+- `key` is one unencrypted RSA, EC or Ed25519 key in PEM: PKCS#8, PKCS#1 or SEC1.
+- `certificate` is the one certificate of that key.
+- `chain` starts with that certificate's issuer and goes on issuer by issuer, without the certificate itself and without a key. Leave the option out where there is none.
+- `password` is one line. A trailing newline is refused, because a reader would stop before it and the keystore would open with another password than the entry holds: store it with `printf %s`, not `echo`.
+
+A keystore anyone who reads it can open is written only for `empty_password = true` in place of `password`.
+The keystore is encrypted with AES-256-CBC under PBKDF2 with HMAC-SHA-256 and 200,000 iterations, and nothing weaker is offered.
+Java opens it with a password of printable ASCII characters only, so choose one of those for a Java program; the `password` type writes one.
+
+The finished file is opened again with the password, and its key, certificate and chain are compared with the sources, before it is stored.
+The entry may be read only by people who can read every encrypted source, since it holds what they hold: to grant `nifi-keystore` to a machine, grant it the key, the password and any certificate you store encrypted as well.
+
+OpenSSL does this work inside [the sandbox](#the-sandbox), but the sandbox is built from the `openssl` and `bwrap` that `safix` itself carries, so neither type needs nix.
+A `safix` installed without nix needs OpenSSL 3 and, on Linux, bubblewrap on its `PATH`.
+
+A PKCS#12 file is never a source.
+Decoders of PKCS#12 files made elsewhere have a poor security record, so safix refuses one with `safix::pkcs12_not_imported` and leaves the opening to you:
+
+```console
+$ openssl pkcs12 -in store.p12 -nocerts -noenc | safix set alice tls_key
+$ openssl pkcs12 -in store.p12 -clcerts -nokeys | safix set alice tls_certificate
+$ openssl pkcs12 -in store.p12 -cacerts -nokeys | safix set alice tls_chain
+```
+
 ## A backup key on a generated secret
 
 agenix-rekey's `extraEncryptionPubkeys` adds a raw recipient to what it encrypts.
@@ -498,6 +591,8 @@ None of these files holds a secret, and a ciphertext document is never among the
 - `safix::randomness_unavailable` — the operating system's random source failed while a typed generator was minting; nothing was written.
 - `safix::generator_tool_failed` — a tool a typed generator drives could not be started or exited non-zero, named with the variable that overrides it.
 - `safix::typed_generator_mismatch` — a key type's public half did not belong to its private half; nothing was written.
+- `safix::generator_source_refused` — an entry `pkcs12_keystore` or `reencoded_private_key` reads is not what the option takes, named with what is wrong with it.
+- `safix::pkcs12_not_imported` — such an entry holds a PKCS#12 file; the message gives the commands that extract its PEM contents.
 - `safix::validation_rejected` — a validation fragment refused the candidate.
   Nothing was written.
 - `safix::cascade_declined` — the cascade set was shown and declined.

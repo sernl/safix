@@ -64,7 +64,39 @@ let
       "group"
       "bits"
     ];
+    pkcs12_keystore = [
+      "key"
+      "certificate"
+      "chain"
+      "password"
+      "empty_password"
+      "friendly_name"
+    ];
+    reencoded_private_key = [
+      "key"
+      "format"
+    ];
   };
+
+  # type -> the options that name entries its value is derived from, in the
+  # order `dependencies` is projected in.
+  sources = {
+    pkcs12_keystore = [
+      "key"
+      "certificate"
+      "chain"
+      "password"
+    ];
+    reencoded_private_key = [ "key" ];
+  };
+
+  # The entries a declaration's options name, which is what the projection
+  # carries as the generator's `dependencies`.
+  dependenciesOf =
+    type: options:
+    map (name: options.${name}) (
+      lib.filter (name: builtins.isString (options.${name} or null)) (sources.${type} or [ ])
+    );
 
   # type -> the roles a further output may name, beyond the primary value.
   roles = {
@@ -175,6 +207,21 @@ let
           fail "${type}.${name} may not be empty"
         else
           k value
+      );
+
+  # The name of an entry, or `<owner>/<name>` for another person's public
+  # output.
+  entry =
+    type: declared: name: required: k:
+    if !(declared ? ${name}) then
+      if required then fail "${type} requires ${name}" else k null
+    else
+      string type declared name null (
+        value:
+        if builtins.match "([a-z0-9][a-z0-9_-]*/)?[a-z0-9][a-z0-9_-]*" value != null then
+          k value
+        else
+          fail "${type}.${name} must name an entry; '${value}' is not a name"
       );
 
   rsaBits =
@@ -436,6 +483,83 @@ let
             )
         );
 
+    pkcs12_keystore =
+      d:
+      let
+        type = "pkcs12_keystore";
+      in
+      entry type d "key" true (
+        key:
+        entry type d "certificate" true (
+          certificate:
+          entry type d "chain" false (
+            chain:
+            entry type d "password" false (
+              password:
+              boolean type d "empty_password" false (
+                empty_password:
+                label type d "friendly_name" false (
+                  friendly_name:
+                  let
+                    named = lib.filter (o: o.value != null) [
+                      (lib.nameValuePair "key" key)
+                      (lib.nameValuePair "certificate" certificate)
+                      (lib.nameValuePair "chain" chain)
+                      (lib.nameValuePair "password" password)
+                    ];
+                    # The later option of each pair naming one entry, with the
+                    # option that named it first.
+                    repeated = lib.concatLists (
+                      lib.imap0 (
+                        index: o:
+                        map (first: {
+                          inherit (o) name value;
+                          first = first.name;
+                        }) (lib.filter (other: other.value == o.value) (lib.take index named))
+                      ) named
+                    );
+                    again = builtins.head repeated;
+                  in
+                  if password != null && empty_password then
+                    fail "${type} takes password or empty_password = true, not both"
+                  else if password == null && !empty_password then
+                    fail "${type} requires password, or empty_password = true for a keystore anyone who reads it can open"
+                  else if friendly_name != null && blank friendly_name then
+                    fail "${type}.friendly_name may not be empty"
+                  else if repeated != [ ] then
+                    fail "${type} names '${again.value}' as both ${again.first} and ${again.name}; each is an entry of its own"
+                  else
+                    ok (
+                      lib.filterAttrs (_: value: value != null) {
+                        inherit
+                          key
+                          certificate
+                          chain
+                          password
+                          empty_password
+                          friendly_name
+                          ;
+                      }
+                    )
+                )
+              )
+            )
+          )
+        )
+      );
+
+    reencoded_private_key =
+      d:
+      entry "reencoded_private_key" d "key" true (
+        key:
+        if !(d ? format) then
+          fail "reencoded_private_key requires format"
+        else
+          oneOf "reencoded_private_key" d "format" null [ "pkcs8" "pkcs1" "sec1" ] (
+            format: ok { inherit key format; }
+          )
+      );
+
     age_identity = d: boolean "age_identity" d "hybrid" false (hybrid: ok { inherit hybrid; });
 
     x509_identity =
@@ -496,6 +620,8 @@ in
   inherit
     accepted
     roles
+    sources
+    dependenciesOf
     privateRoles
     fragmentTypes
     runtimeInputsOf

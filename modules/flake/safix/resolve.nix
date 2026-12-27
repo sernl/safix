@@ -1148,6 +1148,12 @@ let
               // lib.optionalAttrs (entry.generator.type != null) {
                 options = (typed.effective entry.generator.type entry.generator.options).options;
               }
+              # A type that derives its value reads the entries its options
+              # name, and they are its dependencies in every sense: they order
+              # the plan, carry a rotation, and date the staleness check.
+              // lib.optionalAttrs (typed.sources ? ${toString entry.generator.type}) {
+                dependencies = typed.dependenciesOf entry.generator.type entry.generator.options;
+              }
               # The x509 fragment is the runtime's, and so are the tools it
               # needs from nixpkgs.
               // lib.optionalAttrs (entry.generator.type == "x509_identity") {
@@ -1435,7 +1441,12 @@ let
                 takes "prompts; a declaration that needs prompts is a script generator"
               )
               ++ lib.optional (g.dependencies != [ ]) (
-                takes "dependencies; a declaration that reads another value is a script generator"
+                takes (
+                  if typed.sources ? ${t} then
+                    "dependencies; the entries it reads are the ones its options name"
+                  else
+                    "dependencies; a declaration that reads another value is a script generator"
+                )
               )
               ++ lib.optional (!command && g.network) (
                 takes "network grant; only command runs a fragment of its own"
@@ -1533,6 +1544,25 @@ let
                 ) (ownersOf d)
               ) (lib.filter (d: !(lib.hasInfix "/" d) && !(p ? ${d})) (deps n))
             ) gens;
+
+            # A type that derives its value writes the content of its sources
+            # into it, so whoever reads the one reads the others. A script
+            # computes what it likes from a dependency and is not judged here.
+            widenedAudience = lib.concatMap (
+              n:
+              lib.concatMap (
+                d:
+                let
+                  recipientsOfAudience = audienceRecipients r;
+                  readers = recipientsOfAudience (audienceOf r p.${d}.owner d);
+                  beyond = lib.filter (e: lib.subtractLists readers (recipientsOfAudience [ e ]) != [ ]) (
+                    audienceOf r p.${n}.owner n
+                  );
+                in
+                lib.optional (beyond != [ ])
+                  "${at n} derives its value from '${d}' and is read by ${lib.concatStringsSep ", " beyond}, who cannot read '${d}'; a derived value reaches nobody its sources do not reach"
+              ) (lib.filter (d: p ? ${d} && p.${d}.public == null) (deps n))
+            ) (lib.filter (n: typed.sources ? ${typeOf n}) typedGens);
 
             unsafeTag = lib.concatMap (
               n:
@@ -1751,7 +1781,8 @@ let
               ++ scriptShape
               ++ persistShape
               ++ recoverablePublic
-              ++ typedShape;
+              ++ typedShape
+              ++ widenedAudience;
 
             cyclic =
               let

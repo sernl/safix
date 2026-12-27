@@ -471,7 +471,9 @@
             "jwk_private_key",
             "age_identity",
             "x509_identity",
-            "dhparams"
+            "dhparams",
+            "pkcs12_keystore",
+            "reencoded_private_key"
           ]
         },
         "generate": {

@@ -367,6 +367,26 @@ fn walk(
         Some(Envelope::probe(workspace.nix(), workspace.root())?)
     };
 
+    // The same question for the conversions, which run OpenSSL in the envelope
+    // without nix: asked once, and before anything is committed.
+    let mut converting = None;
+    for generator in order {
+        if workspace
+            .resolve(user, generator)?
+            .generator
+            .as_ref()
+            .and_then(|record| record.kind)
+            .is_some_and(TypedKind::converts)
+        {
+            converting = Some(typed::conversion_envelope(generator)?);
+            break;
+        }
+    }
+    let envelopes = Envelopes {
+        fragments: envelope,
+        converting: converting.as_ref(),
+    };
+
     let mut ran = 0_usize;
     let mut replaced: Vec<String> = Vec::new();
     for generator in order {
@@ -376,7 +396,7 @@ fn walk(
             interaction,
             user,
             generator,
-            envelope,
+            envelopes,
             options,
         )? {
             Outcome::Ran => {
@@ -672,7 +692,7 @@ fn run_one(
     interaction: &mut dyn Interaction,
     user: &str,
     generator: &str,
-    envelope: Option<Envelope>,
+    envelopes: Envelopes<'_>,
     options: Options,
 ) -> Result<Outcome> {
     let plan = workspace.generator_plan()?;
@@ -739,7 +759,7 @@ fn run_one(
         generator,
         record,
         &outputs,
-        envelope,
+        envelopes,
         options,
     )? {
         Step::Done(values) => values,
@@ -764,7 +784,7 @@ fn run_one(
                 generator,
                 output,
                 value,
-                confined(envelope)?,
+                confined(envelopes.fragments)?,
             )?
         {
             return Ok(Outcome::Refused(status));
@@ -881,18 +901,22 @@ fn mint(
     generator: &str,
     record: &Generator,
     outputs: &[String],
-    envelope: Option<Envelope>,
+    envelopes: Envelopes<'_>,
     options: Options,
 ) -> Result<Step<Vec<Secret>>> {
     // A typed generator that runs no fragment mints here and returns, and
     // everything after — the empty-value refusal, the validation, the write and
     // the commit — is the path a script's values take.
-    if let Some(kind) = record.kind.filter(|kind| !kind.needs_envelope()) {
+    if let Some(kind) = record
+        .kind
+        .filter(|kind| !kind.needs_envelope() && !kind.converts())
+    {
         return typed::mint(kind, record, generator, outputs, options.allow_disk_staging)
             .map(Step::Done);
     }
     let fragment = record
         .kind
+        .filter(|kind| !kind.converts())
         .map(|kind| typed::fragment(kind, record))
         .transpose()?;
 
@@ -934,12 +958,18 @@ fn mint(
         }
     }
 
+    if let Some(kind) = record.kind.filter(|kind| kind.converts()) {
+        return convert(
+            workspace, user, generator, kind, record, outputs, &tree, envelopes,
+        );
+    }
+
     // A script generator with no script: every output is a persisted prompt,
     // already under `$out`, and there is nothing to run.
     if fragment.is_none() && record.script.is_empty() {
         return Ok(Step::Done(tree.collect(generator, outputs)?));
     }
-    let envelope = confined(envelope)?;
+    let envelope = confined(envelopes.fragments)?;
 
     // Standard input is `/dev/null`, and that is part of the interface rather
     // than tidiness. A generator's inputs are files under its staging root; this
@@ -1064,6 +1094,73 @@ fn collected(
     }
 }
 
+/// The envelopes [`walk`] probed for what its order holds.
+#[derive(Clone, Copy)]
+struct Envelopes<'a> {
+    /// For fragments, through nix.
+    fragments: Option<Envelope>,
+    /// For the conversions, around the OpenSSL safix resolved.
+    converting: Option<&'a crate::sandbox::ToolEnvelope>,
+}
+
+/// Mint a value from the entries staged under `tree`.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one mint's whole context, as in mint() above"
+)]
+fn convert(
+    workspace: &Workspace,
+    user: &str,
+    generator: &str,
+    kind: TypedKind,
+    record: &Generator,
+    outputs: &[String],
+    tree: &Tree,
+    envelopes: Envelopes<'_>,
+) -> Result<Step<Vec<Secret>>> {
+    use crate::ciphertext::Format;
+
+    let mismatch = |cause: String| Error::NixSchemaMismatch {
+        attribute: "flake.safix.lib.generatorPlan",
+        cause,
+    };
+    let envelope = envelopes.converting.ok_or_else(|| {
+        mismatch(format!(
+            "'{generator}' converts and the run did not probe an envelope for it"
+        ))
+    })?;
+    let placements = workspace.placements()?;
+    let staged = |entry: &str| {
+        let resolved = placements
+            .dependency(user, entry)
+            .zip(placements.staged_under(user, entry));
+        let (found, under) = resolved.ok_or_else(|| {
+            mismatch(format!(
+                "'{generator}' reads '{entry}', which no placement resolves"
+            ))
+        })?;
+        let path = tree.dependency_path(&under, found.name)?;
+        if path.is_file() {
+            Ok(path)
+        } else {
+            Err(mismatch(format!(
+                "'{generator}' reads '{entry}', which its plan does not stage"
+            )))
+        }
+    };
+    let whole_file = matches!(
+        workspace.resolve(user, generator)?.format,
+        Format::Binary | Format::Age
+    );
+    let minted = typed::convert(
+        kind, record, generator, outputs, tree, envelope, whole_file, &staged,
+    );
+    match (minted, scratch::interrupted()) {
+        (_, Some(status)) => Ok(Step::Stopped(status)),
+        (minted, None) => minted.map(Step::Done),
+    }
+}
+
 /// The envelope a fragment runs in, which [`walk`] probed because the order
 /// holds a fragment.
 ///
@@ -1103,7 +1200,7 @@ fn confined(envelope: Option<Envelope>) -> Result<Envelope> {
 ///
 /// The flag is set from here as well, so the rest of the run and the sweep agree
 /// with what this concluded however the conclusion was reached.
-fn stopped(finished: std::process::ExitStatus) -> Option<i32> {
+pub(crate) fn stopped(finished: std::process::ExitStatus) -> Option<i32> {
     /// `SIGINT`, as the kernel numbers it.
     const INTERRUPT: i32 = 2;
     /// `SIGTERM`.

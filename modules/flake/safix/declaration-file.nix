@@ -16,6 +16,8 @@
 # evaluation sees no symlink to resolve.
 { lib }:
 let
+  typed = import ./typed.nix { inherit lib; };
+
   namePattern = "[a-z0-9][a-z0-9_-]*";
   isName = s: builtins.match namePattern s != null;
   isEnvironmentShaped = s: builtins.match "[A-Z][A-Z0-9_]*" s != null;
@@ -59,6 +61,8 @@ let
     "age_identity"
     "x509_identity"
     "dhparams"
+    "pkcs12_keystore"
+    "reencoded_private_key"
   ];
   conversionTypes = [
     "pkcs12"
@@ -1545,7 +1549,8 @@ let
           invalid file at
             "presence group '${builtins.head (builtins.attrNames bad)}' mixes modes or has one member";
 
-      # Every `generate.files` entry is a declaration of the same profile.
+      # Every `generate.files` entry, and every entry an option names as a
+      # source, is a declaration of the same profile.
       generatedFilesErrors =
         name: effective:
         builtins.deepSeq (lib.mapAttrsToList (
@@ -1561,6 +1566,22 @@ let
                 invalid file "[profiles.${name}.${e.key}]"
                   "`generate.files` names `${f.key}`, which profile '${name}' does not declare"
             ) e.generate.files
+            ++ map (
+              option:
+              let
+                key = e.generate.options.${option};
+                shaped = ofKey key;
+                refuse = invalid file "[profiles.${name}.${e.key}]";
+              in
+              if shaped == null then
+                refuse "`generate.${option}` names `${key}`, which is not a declaration key"
+              else if !(effective ? ${shaped.entry}) then
+                refuse "`generate.${option}` names `${key}`, which profile '${name}' does not declare"
+              else if effective.${shaped.entry}.storing == null then
+                refuse "`generate.${option}` names `${key}`, which is derived rather than stored, so a generator cannot read it"
+              else
+                true
+            ) (sourceOptions e)
         ) effective) true;
 
       profileOf =
@@ -1636,8 +1657,15 @@ let
       inherit generator;
     };
 
-  # A typed generator under one profile, its `files` named as the entries
-  # they place; the module's defaults fill what the declaration leaves out.
+  # The options of a declaration's generator that name another declaration.
+  sourceOptions =
+    e:
+    lib.filter (option: builtins.isString (e.generate.options.${option} or null)) (
+      typed.sources.${e.kind} or [ ]
+    );
+
+  # A typed generator under one profile, its `files` and the entries its
+  # options name as sources named as the entries they place; the module's defaults fill what the declaration leaves out.
   generatorOf =
     profile: e:
     if e.generate == null then
@@ -1645,7 +1673,11 @@ let
     else
       {
         type = e.kind;
-        inherit (e.generate) options;
+        options =
+          e.generate.options
+          // lib.genAttrs (sourceOptions e) (
+            option: placementName (ofKey e.generate.options.${option}).entry profile
+          );
         files = lib.mapAttrs' (
           entry: f:
           lib.nameValuePair (placementName entry profile) (

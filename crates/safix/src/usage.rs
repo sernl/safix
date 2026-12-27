@@ -1376,6 +1376,11 @@ remains yours to get right is what a granted connection carries.
 There is no --no-sandbox and nothing spelled otherwise. Where no backend runs,
 this refuses before the first fragment and names what it looked for.
 
+A pkcs12_keystore or reencoded_private_key generator reads the entries its
+options name and runs openssl over them in the same sandbox, started without
+nix: SAFIX_OPENSSL and, on linux, SAFIX_BWRAP name the programs. A PKCS#12 file
+is written and never read in.
+
 \u{2500}\u{2500} under --entry \u{2500}\u{2500}
 The sandbox above resolves its own tools through nix shell, a flake-only
 operation. Run under --entry with a script, a command or an x509_identity

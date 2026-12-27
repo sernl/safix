@@ -130,16 +130,20 @@
           postFixup = ''
             wrapProgram "$out/bin/safix" \
               --prefix PATH : ${
-                pkgs.lib.makeBinPath [
-                  pkgs.age
-                  pkgs.sops
-                  gnupg
-                  pkgs.openssh
-                  pkgs.openssl
-                  pkgs.ssh-to-age
-                  pkgs.gitMinimal
-                  pkgs.nix
-                ]
+                pkgs.lib.makeBinPath (
+                  [
+                    pkgs.age
+                    pkgs.sops
+                    gnupg
+                    pkgs.openssh
+                    pkgs.openssl
+                    pkgs.ssh-to-age
+                    pkgs.gitMinimal
+                    pkgs.nix
+                  ]
+                  # The sandbox a conversion runs OpenSSL in, without nix.
+                  ++ pkgs.lib.optional pkgs.stdenv.hostPlatform.isLinux pkgs.bubblewrap
+                )
               } \
               --set-default SAFIX_AGE ${pkgs.age}/bin/age \
               --set-default SAFIX_AGE_KEYGEN ${pkgs.age}/bin/age-keygen \
@@ -148,6 +152,7 @@
               --set-default SAFIX_GPGCONF ${gnupg}/bin/gpgconf \
               --set-default SAFIX_SSH_TO_AGE ${pkgs.ssh-to-age}/bin/ssh-to-age \
               --set-default SAFIX_OPENSSL ${pkgs.openssl.bin}/bin/openssl \
+              ${pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isLinux "--set-default SAFIX_BWRAP ${pkgs.bubblewrap}/bin/bwrap"} \
               ${pkgs.lib.optionalString (plugins != [ ]) "--suffix PATH : ${pkgs.lib.makeBinPath plugins}"}
           '';
 

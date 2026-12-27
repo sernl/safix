@@ -88,12 +88,21 @@ fn entry_of(storing: &Storing, shared: bool, generator: Option<Generator>) -> En
     }
 }
 
-/// A generator under one profile: its `files` named as the entries they place.
+/// A generator under one profile: its `files`, and the entries its options name
+/// as sources, named as the entries they place.
 fn generator_of(generating: &Generating, profile: &str) -> Generator {
     let written = &generating.written;
+    let mut options = written.options.clone();
+    for option in crate::typed::options::sources(generating.kind) {
+        if let Some(OptionValue::Str(key)) = options.get_mut(*option)
+            && let Some(entry) = names::entry_of(key)
+        {
+            *key = names::placement_name(&entry, profile);
+        }
+    }
     Generator {
         kind: generating.kind,
-        options: written.options.clone(),
+        options,
         files: written
             .files
             .iter()

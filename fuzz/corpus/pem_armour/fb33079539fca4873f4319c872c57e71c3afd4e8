@@ -1,0 +1,4 @@
+subject=CN=leaf
+-----BEGIN CERTIFICATE-----
+AA==
+-----END CERTIFICATE-----
