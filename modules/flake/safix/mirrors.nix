@@ -25,6 +25,7 @@
 { lib }:
 let
   resolve = import ./resolve.nix { inherit lib; };
+  unstored = import ./unstored.nix { };
 
   # Each target a mirror can name: the library holding its mapping type and
   # rules, and the attribute its far side is declared under. clan is not here:
@@ -122,7 +123,9 @@ let
           its name matches `names`. Scopes are the ones `safix run --scope`
           reads, from `flake.safix.delivery.scopes` or a declaration file's
           `[scopes]`. An entry a scope lists that no covered user holds a stored
-          placement of adds no mapping.
+          placement of adds no mapping, and neither does one declared
+          `stored = false`, which `names` may match with a pattern and is refused
+          for naming outright.
         '';
       };
     }
@@ -216,6 +219,10 @@ let
           s:
           "${at}.scopes names '${s}', which neither flake.safix.delivery.scopes nor a declaration file's [scopes] declares"
         ) (lib.filter (s: !(contract.scopes ? ${s})) (if m.scopes == null then [ ] else m.scopes))
+        ++ map (
+          n:
+          "${at}.names names '${n}', which is declared stored = false: safix run asks for it each run, and no store holds or receives it"
+        ) (lib.filter (unstored.isUnstored registry) m.names)
         ++ lib.optional (
           m.users == [ ] && m.group == null
         ) "${at} covers no user: declare users, a group, or both"

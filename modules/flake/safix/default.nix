@@ -96,6 +96,14 @@ let
     # being read anywhere else.
     inherit (cfg) rotation;
 
+    # The entries declared `stored = false`, for the rules that would otherwise
+    # say only that nobody holds one.
+    unstored =
+      if declared then
+        declarationFileLib.unstoredOf declarationFile.contract
+      else
+        declarationFileLib.unstoredOfDelivery cfg.delivery;
+
     # The declared age plugins, threaded the same way: the recipient rules
     # read them, and nothing else does.
     inherit (cfg) agePlugins;
@@ -626,6 +634,24 @@ in
           inherit (cfg) delivery;
           holders = lib.zipAttrsWith (_: sortNames) (
             lib.mapAttrsToList (user: lib.mapAttrs (_: _: user)) config.flake.safix.lib.placements
+          );
+          generated = lib.unique (
+            lib.concatMap (
+              placed:
+              lib.concatLists (
+                lib.mapAttrsToList (
+                  name: p:
+                  lib.optionals (p.generator != null) (
+                    lib.optional (
+                      p.generator.type != null
+                      || p.generator.script != ""
+                      || !(p.generator.prompts.${name}.persist or false)
+                    ) name
+                    ++ builtins.attrNames p.generator.files
+                  )
+                ) placed
+              )
+            ) (builtins.attrValues config.flake.safix.lib.placements)
           );
         };
 

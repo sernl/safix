@@ -72,6 +72,9 @@
         guide-stores = "guide-stores";
         stores = "stores";
         delivery = "delivery";
+        asked = "asked";
+        asked-extends = "asked-extends/child";
+        asked-delivery = "asked-delivery";
         age-plugins = "age-plugins";
       };
 
@@ -197,14 +200,21 @@
 
       withoutProject = contract: builtins.removeAttrs contract [ "project" ];
 
-      tomlContract = (vault (fixtures + "/delivery/safix.toml")).config.flake.safix.lib.contract;
-      nixContract = (moduleForm (fixtures + "/delivery/module.nix")).config.flake.safix.lib.contract;
+      tomlContract = form: (vault (fixtures + "/${form}/safix.toml")).config.flake.safix.lib.contract;
+      nixContract = form: (moduleForm (fixtures + "/${form}/module.nix")).config.flake.safix.lib.contract;
+
+      # The fixtures declared in both forms.
+      twoForms = [
+        "delivery"
+        "asked-delivery"
+      ];
 
       alice = {
         recipient = "age1fixturedeclaaa0000000000000000000000000000000000000000000000";
         private = {
           token = { };
           other = { };
+          minted.generator.type = "password";
         };
       };
 
@@ -270,6 +280,26 @@
         entry-key-shape.Bad-Key = { };
         defaults-entry.defaults.description = "not an entry";
         stored-without-placement.unheld.description = "no user holds this";
+        # `token` is held by alice, and `minted` is her password generator's.
+        stored-false-beside-a-placement.token.stored = false;
+        declaration_invalid-stored-with-prompt-off.code = {
+          stored = false;
+          prompt = false;
+        };
+        declaration_invalid-stored-composed.code = {
+          stored = false;
+          composed = "x\${TOKEN}";
+        };
+        declaration_invalid-prompt-optional.token = {
+          prompt = true;
+          required = false;
+        };
+        declaration_invalid-prompt-composed.code = {
+          prompt = true;
+          composed = "x\${TOKEN}";
+        };
+        prompt-table-on-a-stored-entry.token.prompt.type = "line";
+        prompt-on-a-generated-entry.minted.prompt = true;
       };
 
       nixFormScopeRefusals = {
@@ -387,17 +417,36 @@
             nativeBuildInputs = [ pkgs.diffutils ];
             acceptedByNixForm = lib.concatStringsSep " " acceptedByNixForm;
             controlRefused =
-              if refusedByNixForm { entries.token.description = "a valid declaration"; } then "1" else "";
+              if
+                refusedByNixForm {
+                  entries = {
+                    token.description = "a valid declaration";
+                    other.prompt = true;
+                    code.stored = false;
+                  };
+                }
+              then
+                "1"
+              else
+                "";
           }
           ''
             set -eu
             failed=0
-            if ! cmp -s ${contractJson "toml" (withoutProject tomlContract)} ${contractJson "nix" (withoutProject nixContract)}; then
-              echo "delivery: the nix form and the declaration file project different contracts:" >&2
-              diff <(tr ',' '\n' < ${contractJson "toml" (withoutProject tomlContract)}) \
-                <(tr ',' '\n' < ${contractJson "nix" (withoutProject nixContract)}) >&2 || true
-              failed=1
-            fi
+            ${lib.concatMapStrings (
+              form:
+              let
+                toml = contractJson "${form}-toml" (withoutProject (tomlContract form));
+                nix = contractJson "${form}-nix" (withoutProject (nixContract form));
+              in
+              ''
+                if ! cmp -s ${toml} ${nix}; then
+                  echo "${form}: the nix form and the declaration file project different contracts:" >&2
+                  diff <(tr ',' '\n' < ${toml}) <(tr ',' '\n' < ${nix}) >&2 || true
+                  failed=1
+                fi
+              ''
+            ) twoForms}
             if ! cmp -s ${contractJson "undeclared" undeclared} ${contractJson "empty" emptyContract}; then
               echo "a nix-form repository declaring no delivery projects $(cat ${contractJson "undeclared" undeclared})" >&2
               failed=1

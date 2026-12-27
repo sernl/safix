@@ -466,6 +466,33 @@
         "redact": {
           "type": "boolean"
         },
+        "prompt": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "type": {
+                  "enum": [
+                    "hidden",
+                    "line",
+                    "multiline",
+                    "multiline-hidden"
+                  ]
+                },
+                "description": {
+                  "type": "string"
+                }
+              }
+            }
+          ]
+        },
+        "stored": {
+          "type": "boolean"
+        },
         "extract": {
           "type": "object",
           "additionalProperties": false,
@@ -555,7 +582,6 @@
         "providers": false,
         "ref": false,
         "refs": false,
-        "prompt": false,
         "credentials": false,
         "path": false,
         "generator": false,

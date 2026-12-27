@@ -33,7 +33,7 @@ fn declaration(profile: &str, entry: &str, one: &Effective) -> Value {
             Value::Bool(true)
         }
     });
-    json!({
+    let mut contract = json!({
         "placement": placement,
         "holders": holders,
         "variable": one.variable,
@@ -48,7 +48,23 @@ fn declaration(profile: &str, entry: &str, one: &Effective) -> Value {
         "composed": one.composed,
         "encoding": one.encoding,
         "extract": extract,
-    })
+    });
+    // Written only where declared, so a file declaring neither projects what
+    // it did before the fields existed.
+    if let Some(contract) = contract.as_object_mut() {
+        if let Some(asking) = &one.asking {
+            let prompt = if asking.table {
+                json!({ "type": asking.kind, "description": asking.description })
+            } else {
+                Value::Bool(true)
+            };
+            contract.insert("prompt".to_owned(), prompt);
+        }
+        if one.unstored {
+            contract.insert("stored".to_owned(), Value::Bool(false));
+        }
+    }
+    contract
 }
 
 /// The contract of one set of declarations.

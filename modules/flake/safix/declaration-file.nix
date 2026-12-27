@@ -67,6 +67,12 @@ let
     "x509_certificate_chain"
     "x509_issuer_chain"
   ];
+  promptKinds = [
+    "hidden"
+    "line"
+    "multiline"
+    "multiline-hidden"
+  ];
   encodings = [
     "base64"
     "base64url"
@@ -80,7 +86,6 @@ let
     nixCustody = "custody is declared on each secret, with held_by, shared_with and carried_by";
     nixHosts = "a per-host or per-tag scope reaches hosts, which are declared in nix only";
     nixEscrow = "escrow and delegation reach organizations, which are declared in nix only";
-    noPrompt = "safix asks for no value from a declaration; set one with safix set";
     noConversion = "safix does not convert between key formats; store the format the consumer reads";
     noPath = "where a value lands is a host's choice, declared in nix";
     noScript = "a script generator is declared in nix only";
@@ -117,7 +122,6 @@ let
     providers = reasons.providers;
     ref = reasons.providers;
     refs = reasons.providers;
-    prompt = reasons.noPrompt;
     credentials = reasons.noConversion;
     path = reasons.noPath;
     generator = reasons.noScript;
@@ -519,6 +523,41 @@ let
     else
       invalid file at "`extract.format` is neither \"json\" nor \"ini\"";
 
+  # `prompt`: false for none, true for one hidden line, or a table saying how
+  # the value is asked for.
+  readPrompt =
+    file: at: value:
+    let
+      unknown = lib.filter (
+        k:
+        !(builtins.elem k [
+          "type"
+          "description"
+        ])
+      ) (builtins.attrNames value);
+      type = if value ? type then string file at "prompt.type" value.type else "hidden";
+      description = optional value "description" (string file at "prompt.description");
+    in
+    if builtins.isBool value then
+      {
+        asks = value;
+        table = false;
+        type = "hidden";
+        description = null;
+      }
+    else if !(builtins.isAttrs value) then
+      invalid file at "`prompt` is neither true, false nor a table"
+    else if unknown != [ ] then
+      invalid file at "`prompt.${builtins.head unknown}` is not a field safix reads here"
+    else if !(builtins.elem type promptKinds) then
+      invalid file at "`prompt.type` is not hidden, line, multiline or multiline-hidden"
+    else
+      builtins.seq description {
+        asks = true;
+        table = true;
+        inherit type description;
+      };
+
   # `generate`: false for none, true for the type's defaults, or a table of the
   # type's options beside the keys safix reads itself.
   readGenerate =
@@ -635,6 +674,8 @@ let
     "generate"
     "as_path"
     "redact"
+    "prompt"
+    "stored"
     "composed"
     "encoding"
     "extract"
@@ -737,6 +778,8 @@ let
         default = str "default";
         asPath = bool "as_path";
         redact = bool "redact";
+        prompt = optional d "prompt" (readPrompt file at);
+        stored = bool "stored";
         encoding = optional d "encoding" (
           v:
           let
@@ -1335,9 +1378,19 @@ let
         at: defaults: d:
         let
           derived = d.composed != null || (d.extract != null && d.extract.from != null);
+          unstored = d.stored == false;
+          # How the value is asked for, or null when only a flag has safix ask.
+          prompt =
+            if d.prompt == null || !d.prompt.asks then
+              null
+            else
+              {
+                inherit (d.prompt) table type;
+                description = if d.prompt.description != null then d.prompt.description else d.description;
+              };
           explicit = d.required;
           default =
-            if derived || explicit != null then
+            if derived || unstored || prompt != null || explicit != null then
               d.default
             else if d.default != null then
               d.default
@@ -1378,6 +1431,23 @@ let
           invalid file at "a declaration derived with `from` sets no default"
         else if explicit != null && (explicit.flag or false) && d.default != null then
           invalid file at "sets both `default` and `required = true`"
+        else if derived && (prompt != null || d.stored != null) then
+          invalid file at
+            "is derived from other declarations, so safix neither asks for it nor stores it; drop `prompt` and `stored`"
+        else if unstored && d.prompt != null && !d.prompt.asks then
+          invalid file at
+            "sets both `stored = false` and `prompt = false`; a value that is not stored is asked for each run"
+        else if unstored && (d.default != null || d.generate != null) then
+          invalid file at
+            "sets `stored = false` beside `default` or `generate`; the value is asked for each run, and nothing stands in for it"
+        else if unstored && lib.any (f: d.${f} != null) placementFields then
+          invalid file at
+            "sets `stored = false`, so it has no placement; drop its custody and storage fields, or declare it in a profile that does not inherit them"
+        else if prompt != null && !unstored && (d.default != null || d.generate != null) then
+          invalid file at "sets `prompt` beside `default` or `generate`; one value has one source"
+        else if prompt != null && !unstored && !required.value then
+          invalid file at
+            "sets `prompt` on a value that is not required; safix asks for a stored value only when its absence would refuse the run, so set `required = true` or drop `prompt`"
         else if derived && lib.any (f: d.${f} != null) placementFields then
           invalid file at
             "is derived rather than stored, so it has no placement; drop its custody and storage fields"
@@ -1400,10 +1470,10 @@ let
             variable = if d.variable != null then d.variable else d.derivedVariable;
             required = required.value;
             inherit (required) atLeastOne exactlyOne;
-            inherit default;
+            inherit default prompt unstored;
             asPath = if d.asPath == null then false else d.asPath;
             storing =
-              if derived then
+              if derived || unstored then
                 null
               else
                 {
@@ -1495,7 +1565,10 @@ let
           else
             lib.mapAttrsToList (
               entry: f:
-              if effective ? ${entry} then
+              if effective ? ${entry} && (effective.${entry}.unstored || effective.${entry}.prompt != null) then
+                invalid file "[profiles.${name}.${e.key}]"
+                  "`generate.files` names `${f.key}`, which is asked for rather than generated"
+              else if effective ? ${entry} then
                 true
               else
                 invalid file "[profiles.${name}.${e.key}]"
@@ -1577,9 +1650,20 @@ let
 
   # A typed generator under one profile, its `files` named as the entries
   # they place; the module's defaults fill what the declaration leaves out.
+  #
+  # `prompt = { … }` on a stored entry is the generator `prompts.<name>.persist`
+  # declares: no script, and one prompt of the entry's own name.
   generatorOf =
-    profile: e:
-    if e.generate == null then
+    profile: name: e:
+    if e.prompt != null && e.prompt.table then
+      {
+        prompts.${name} = {
+          inherit (e.prompt) type;
+          persist = true;
+        }
+        // lib.optionalAttrs (e.prompt.description != null) { inherit (e.prompt) description; };
+      }
+    else if e.generate == null then
       null
     else
       {
@@ -1606,7 +1690,7 @@ let
               lib.optional (e.storing != null) {
                 name = placementName entry profile;
                 inherit (e) storing;
-                generator = generatorOf profile e;
+                generator = generatorOf profile (placementName entry profile) e;
               }
             ) entries
           )
@@ -1672,6 +1756,15 @@ let
       lib.unique (if custody ? holder then [ custody.holder ] ++ custody.sharedWith else custody.carriers)
     );
 
+  # `prompt` and `stored`, written only where declared, so declarations using
+  # neither project what they did before the fields existed.
+  askedContract =
+    e:
+    lib.optionalAttrs (e.prompt != null) {
+      prompt = if e.prompt.table then { inherit (e.prompt) type description; } else true;
+    }
+    // lib.optionalAttrs e.unstored { stored = false; };
+
   contractOf = judged: {
     project = {
       inherit (judged.project) name revision;
@@ -1679,7 +1772,8 @@ let
     profiles = lib.mapAttrs (
       profile:
       lib.mapAttrs (
-        entry: e: {
+        entry: e:
+        {
           placement = if e.storing == null then null else placementName entry profile;
           holders = if e.storing == null then [ ] else holdersOf e.storing.custody;
           inherit (e)
@@ -1705,6 +1799,7 @@ let
             else
               true;
         }
+        // askedContract e
       )
     ) judged.profiles;
     inherit (judged) scopes redactedScopes;
@@ -1726,8 +1821,13 @@ in
   # forms mean one thing and refuse one thing. `holders` maps each placement
   # name to the users who hold it, in name order: in the nix form a stored
   # entry's placement is declared under `users` or `catalogue`, not here.
+  # `generated` names the placements a generator writes by anything but asking.
   moduleContract =
-    { delivery, holders }:
+    {
+      delivery,
+      holders,
+      generated ? [ ],
+    }:
     let
       label = "flake.safix.delivery, read as [profiles.default] and [scopes] of a declaration file";
       written = lib.filterAttrs (_: v: v != null);
@@ -1740,7 +1840,13 @@ in
             composed
             encoding
             redact
+            stored
             ;
+          prompt =
+            if d.prompt == null || builtins.isBool d.prompt then
+              d.prompt
+            else
+              written { inherit (d.prompt) type description; };
           required =
             if d.required == null || builtins.isBool d.required then
               d.required
@@ -1776,7 +1882,16 @@ in
         let
           stored = e.storing != null;
         in
-        if stored && !(holders ? ${entry}) then
+        if e.unstored && holders ? ${entry} then
+          invalid label "[profiles.${defaultProfile}.${e.key}]"
+            "sets `stored = false`, and ${lib.head holders.${entry}} holds a placement named '${entry}'; drop it from `users` and `catalogue`, or drop `stored`"
+        else if stored && e.prompt != null && e.prompt.table then
+          invalid label "[profiles.${defaultProfile}.${e.key}]"
+            "sets a `prompt` table on a stored entry; declare `generator.prompts.${entry}` with `persist = true` on the entry itself, and `prompt = true` here to have `safix run` ask"
+        else if stored && e.prompt != null && builtins.elem entry generated then
+          invalid label "[profiles.${defaultProfile}.${e.key}]"
+            "sets `prompt` on an entry a generator mints; `safix generate` writes it"
+        else if stored && !(holders ? ${entry}) then
           invalid label "[profiles.${defaultProfile}.${e.key}]"
             "is stored, and no user holds a placement named '${entry}'; declare it under `users` or `catalogue`"
         else
@@ -1799,7 +1914,8 @@ in
             };
             type = e.kind;
             generate = null;
-          };
+          }
+          // askedContract e;
     in
     if delivery.entries ? defaults then
       invalid label "[profiles.${defaultProfile}]" "`defaults` is not an entry name"
@@ -1811,6 +1927,28 @@ in
         profiles = lib.mapAttrs (_: lib.mapAttrs entryOf) judged.profiles;
         inherit (judged) scopes redactedScopes;
       };
+
+  # The placement name each entry declared `stored = false` would have, in the
+  # two forms. Read off the declarations alone, never off a placement.
+  unstoredOf =
+    contract:
+    lib.concatLists (
+      lib.mapAttrsToList (
+        profile: entries:
+        map (entry: placementName entry profile) (
+          builtins.attrNames (lib.filterAttrs (_: e: !(e.stored or true)) entries)
+        )
+      ) contract.profiles
+    );
+  unstoredOfDelivery =
+    delivery:
+    lib.concatMap (
+      key:
+      let
+        shaped = ofKey key;
+      in
+      lib.optional (delivery.entries.${key}.stored == false && shaped != null) shaped.entry
+    ) (builtins.attrNames delivery.entries);
 
   # The records one declaration file declares, judged. `root` bounds every
   # `extends` target.

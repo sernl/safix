@@ -102,6 +102,7 @@
 { lib }:
 let
   typed = import ./typed.nix { inherit lib; };
+  unstoredLib = import ./unstored.nix { };
 
   mergeSets = lib.foldl' (a: b: a // b) { };
 
@@ -139,6 +140,9 @@ let
       # The declared age plugins, defaulted the same way: a registry that
       # declares none may name the card plugin's recipients and no other's.
       agePlugins ? { },
+      # The entries declared `stored = false`, which only the wording of a
+      # refusal reads.
+      unstored ? [ ],
     }:
     {
       inherit
@@ -153,6 +157,7 @@ let
         storage
         rotation
         agePlugins
+        unstored
         ;
     };
 
@@ -2522,8 +2527,12 @@ let
 
       notHeld = lib.concatMap (
         g:
-        lib.optional (!(holds r.users.${g.owner} g.name))
-          "${grantPath g} names '${g.name}', which flake.safix.users.${g.owner} declares in neither carries nor private"
+        lib.optional (!(holds r.users.${g.owner} g.name)) (
+          if unstoredLib.isUnstored r g.name then
+            "${grantPath g} names '${g.name}', which is declared stored = false: safix run asks for it each run, so there is no copy to share"
+          else
+            "${grantPath g} names '${g.name}', which flake.safix.users.${g.owner} declares in neither carries nor private"
+        )
       ) resolvable;
 
       # A grant to a service that runs nowhere. Its own sentence rather than the
@@ -2914,6 +2923,8 @@ let
       # Accepted and forwarded for `rotation`'s reason: the registry `bound`
       # hands over carries the declared plugins the recipient rules read.
       agePlugins ? { },
+      # Carried only because the flake module hands over one whole registry.
+      unstored ? [ ],
       root,
       user ? null,
       machine ? null,
@@ -2933,6 +2944,7 @@ let
           storage
           rotation
           agePlugins
+          unstored
           ;
       };
 

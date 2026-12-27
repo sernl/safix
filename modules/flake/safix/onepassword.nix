@@ -36,6 +36,7 @@
 { lib }:
 let
   resolve = import ./resolve.nix { inherit lib; };
+  unstored = import ./unstored.nix { };
   bridge = import ./bridge.nix { inherit lib; };
   fields = import ./fields.nix { inherit lib; };
   reserved = import ./reserved.nix;
@@ -208,7 +209,7 @@ let
           ]
         else if !(resolves m) then
           [
-            "flake.safix.onepassword.mappings.${m.id} names the secret '${m.safix.name}', which flake.safix.users.${m.safix.user} does not hold"
+            (unstored.notHeld registry "flake.safix.onepassword.mappings.${m.id}" m.safix.user m.safix.name)
           ]
         else
           [ ]

@@ -1,0 +1,10 @@
+[project]
+name = "fixture"
+revision = "1.0"
+
+[users.alice]
+recipient = "age1fixturedeclaaa0000000000000000000000000000000000000000000000"
+
+[profiles.default]
+key = { held_by = "alice", type = "wireguard_private_key", generate = { files = { public = { output = "public" } } } }
+public = { held_by = "alice", prompt = true }

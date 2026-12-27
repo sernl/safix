@@ -1747,9 +1747,11 @@ impl Reader<'_> {
                     "{} names the user '{user}', which flake.safix.users does not declare",
                     at(&id)
                 )),
-                Some(held) if !held.contains_key(&name) => messages.push(format!(
-                    "{} names the secret '{name}', which flake.safix.users.{user} does not hold",
-                    at(&id)
+                Some(held) if !held.contains_key(&name) => messages.push(unheld(
+                    &at(&id),
+                    &user,
+                    &name,
+                    self.declarations.unstored().contains(&name),
                 )),
                 Some(held) => sound.push((m, held.get(&name))),
             }
@@ -2050,6 +2052,15 @@ fn expand(
                 ),
             ));
         }
+        let unstored = reader.declarations.unstored();
+        if let Some(name) = names.iter().find(|name| unstored.contains(*name)) {
+            return Err(reader.invalid(
+                &at,
+                format!(
+                    "{where_}.names names '{name}', which is declared stored = false: safix run asks for it each run, and no store holds or receives it"
+                ),
+            ));
+        }
         let scopes = match table.get("scopes") {
             None => None,
             Some(_) => Some(reader.strings(table, &at, "scopes")?),
@@ -2177,6 +2188,17 @@ fn judge_expansion(
         result.insert(target.table, mirrored);
     }
     Ok(result)
+}
+
+/// Why a mapping cannot name `name`, which `user` does not hold.
+fn unheld(at: &str, user: &str, name: &str, unstored: bool) -> String {
+    if unstored {
+        format!(
+            "{at} names '{name}', which is declared stored = false: safix run asks for it each run, and no store holds or receives it"
+        )
+    } else {
+        format!("{at} names the secret '{name}', which flake.safix.users.{user} does not hold")
+    }
 }
 
 #[cfg(test)]
