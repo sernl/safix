@@ -20,6 +20,7 @@ use super::names;
 use crate::bridge::RESERVED_MAPPING_WORDS;
 use crate::endpoint::{Capabilities, Channel};
 use crate::secret_service::STATE_ATTRIBUTE;
+use crate::secret_store::vercel;
 use crate::target_report::StoreTarget;
 use crate::{Error, Result};
 
@@ -116,6 +117,9 @@ struct Target {
     /// nothing where it would: from the target's settings, the mapping and the
     /// roots safix stores under.
     mapping_refuses: MappingRefuses,
+    /// Whether two far sides with different addresses still name something in
+    /// common, which the store holds once.
+    overlaps: fn(&Value, &Value) -> bool,
     /// What is wrong with the target's settings, each completing the option's
     /// name, given whether any mapping is declared.
     settings_refuse: fn(&Map<String, Value>, bool) -> Vec<String>,
@@ -151,6 +155,7 @@ const PLAIN: Target = Target {
     refuses: |_| None,
     refused_modes: &[],
     mapping_refuses: |_, _, _| None,
+    overlaps: |_, _| false,
     settings_refuse: |_, _| Vec::new(),
     channels: [Channel::Unsupported; 4],
 };
@@ -276,6 +281,8 @@ fn registered(target: StoreTarget) -> &'static Target {
         StoreTarget::Infisical => &INFISICAL,
         StoreTarget::Fly => &FLY,
         StoreTarget::Cloudflare => &CLOUDFLARE,
+        StoreTarget::CloudflareWorker => &CLOUDFLARE_WORKER,
+        StoreTarget::Vercel => &VERCEL,
     }
 }
 
@@ -1376,6 +1383,124 @@ static CLOUDFLARE: Target = Target {
     ..PLAIN
 };
 
+static CLOUDFLARE_WORKER: Target = Target {
+    table: "cloudflare-worker",
+    option: "flake.safix.cloudflareWorker",
+    word: "cloudflare-worker",
+    side: "cloudflare-worker",
+    address: &[
+        field("account", Holds::Required),
+        field("worker", Holds::Required),
+        field("name", Holds::Required),
+    ],
+    names: |_, side| {
+        format!(
+            "{}/{}/{}",
+            text(side, "account"),
+            text(side, "worker"),
+            text(side, "name")
+        )
+    },
+    refuses: |side| {
+        crate::secret_store::cloudflare_worker::refused(
+            text(side, "account"),
+            text(side, "worker"),
+            text(side, "name"),
+        )
+        .map(str::to_owned)
+    },
+    refused_modes: &[
+        (
+            "safix-to-cloudflare-worker",
+            "Cloudflare never returns a stored value, so safix cannot tell a value it should replace from one that already matches; declare backup, which stages a secret the Worker does not have and replaces none",
+        ),
+        (
+            "cloudflare-worker-to-safix",
+            "Cloudflare never returns a stored value, so there is nothing to pull; declare backup, which stages a secret the Worker does not have",
+        ),
+        (
+            "two-way",
+            "Cloudflare never returns a stored value, so safix cannot tell which side changed; declare backup, which stages a secret the Worker does not have and replaces none",
+        ),
+    ],
+    ..PLAIN
+};
+
+/// The environments a Vercel mapping's far side names.
+fn vercel_targets(side: &Value) -> Vec<&str> {
+    side.get("targets")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect()
+}
+
+static VERCEL: Target = Target {
+    table: "vercel",
+    option: "flake.safix.vercel",
+    word: "vercel",
+    side: "vercel",
+    address: &[
+        field("team", Holds::Optional),
+        field("project", Holds::Required),
+        field("name", Holds::Required),
+        field(
+            "targets",
+            Holds::SomeOf {
+                of: &vercel::ENVIRONMENTS,
+                unset: &[],
+            },
+        ),
+        field("branch", Holds::Optional),
+    ],
+    names: |_, side| {
+        let given = |field: &str| side.get(field).and_then(Value::as_str);
+        format!(
+            "{}{}/{}@{}{}",
+            given("team").map_or_else(String::new, |team| format!("{team}/")),
+            text(side, "project"),
+            text(side, "name"),
+            vercel::environments(vercel_targets(side).into_iter()),
+            given("branch").map_or_else(String::new, |branch| format!(":{branch}")),
+        )
+    },
+    refuses: |side| {
+        let given = |field: &str| side.get(field).and_then(Value::as_str);
+        vercel::refused(
+            given("team"),
+            text(side, "project"),
+            text(side, "name"),
+            &vercel_targets(side),
+            given("branch"),
+        )
+        .map(str::to_owned)
+    },
+    overlaps: |one, other| {
+        ["team", "project", "name", "branch"]
+            .iter()
+            .all(|field| one.get(field) == other.get(field))
+            && vercel_targets(one)
+                .iter()
+                .any(|target| vercel_targets(other).contains(target))
+    },
+    refused_modes: &[
+        (
+            "safix-to-vercel",
+            "Vercel never returns a sensitive value, so safix cannot tell a value it should replace from one that already matches; declare backup, which creates a variable the project does not have and replaces none",
+        ),
+        (
+            "vercel-to-safix",
+            "Vercel never returns a sensitive value, so there is nothing to pull; declare backup, which creates a variable the project does not have",
+        ),
+        (
+            "two-way",
+            "Vercel never returns a sensitive value, so safix cannot tell which side changed; declare backup, which creates a variable the project does not have and replaces none",
+        ),
+    ],
+    ..PLAIN
+};
+
 /// Every target a declaration file may name.
 fn targets() -> impl Iterator<Item = &'static Target> {
     FIRST
@@ -1707,6 +1832,23 @@ impl Reader<'_> {
                     target.option,
                     ids.join(" and ")
                 ));
+            }
+        }
+        for (at, m) in mappings.iter().enumerate() {
+            let far = |m: &Value| m.get(target.side).cloned().unwrap_or(Value::Null);
+            for other in mappings.iter().skip(at + 1) {
+                let (named, others) = (
+                    address(target, settings, m),
+                    address(target, settings, other),
+                );
+                if named != others && (target.overlaps)(&far(m), &far(other)) {
+                    messages.push(format!(
+                        "{}.mappings {} and {} overlap: {named} and {others} name one variable in an environment both cover",
+                        target.option,
+                        at_pointer(m, "/id"),
+                        at_pointer(other, "/id"),
+                    ));
+                }
             }
         }
         let storage = &self.declarations.storage;

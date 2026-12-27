@@ -104,7 +104,8 @@ pub(super) fn headers(headers: &[&str]) -> Zeroizing<Vec<u8>> {
     lines
 }
 
-/// The configuration lines of a request with a JSON body.
+/// The configuration lines of a request with a JSON body, whose content type
+/// is plain JSON unless `extra` names another.
 ///
 /// # Errors
 ///
@@ -141,7 +142,12 @@ pub(super) fn sending(
             .saturating_add(256),
     ));
     parameter(&mut lines, "request", method.as_bytes());
-    parameter(&mut lines, "header", b"Content-Type: application/json");
+    if !extra
+        .iter()
+        .any(|header| header.starts_with("Content-Type:"))
+    {
+        parameter(&mut lines, "header", b"Content-Type: application/json");
+    }
     lines.extend_from_slice(&head);
     parameter(&mut lines, "data-raw", &document);
     Ok(lines)

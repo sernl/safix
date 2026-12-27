@@ -70,6 +70,9 @@ pub(super) trait Service {
     const PACE: Duration;
     /// Why no mode but `backup` is served.
     const WITHHELD: &'static str;
+    /// Whether two listed names that take one place are a listing safix does
+    /// not understand, rather than two scopes of one name.
+    const ONE_PER_NAME: bool = true;
 
     /// Read a mapping's store half, or say what is wrong with it.
     fn place(&mut self, mapping: &StoreMapping) -> Result<std::result::Result<Place, String>>;
@@ -80,8 +83,8 @@ pub(super) trait Service {
     /// The command that replaces the value at a place, overwriting it.
     fn replacing(place: &Place) -> String;
 
-    /// Whether a status says the token was not accepted.
-    fn unauthorized(status: &str) -> bool;
+    /// Whether an answer says the token was not accepted.
+    fn unauthorized(reply: &Reply) -> bool;
 
     /// The path of one page of a holder's names, counting from one.
     fn listing(holder: &str, page: u64) -> String;
@@ -94,6 +97,12 @@ pub(super) trait Service {
 
     /// What an answer to that create says.
     fn created(place: &Place, value: &Secret, reply: &Reply) -> Created;
+
+    /// Whether a name the listing holds takes this place's: the same name,
+    /// except where the service files one name under several scopes.
+    fn occupies(listed: &str, place: &Place) -> bool {
+        listed == place.name
+    }
 
     /// Why the service could not hand this value over whole, if it could not.
     fn unfit(_address: &str, _value: &Secret) -> Option<Error> {
@@ -180,11 +189,11 @@ impl<S: Service> CreateOnly<S> {
         }
     }
 
-    /// Make one request, reading a status the service refuses a token with as
-    /// that refusal.
+    /// Make one request, reading an answer that refuses the token as that
+    /// refusal.
     fn request(&self, path: &str, lines: &[u8]) -> std::result::Result<Reply, Failure> {
         let reply = self.curl.request(path, lines)?;
-        if S::unauthorized(&reply.status) {
+        if S::unauthorized(&reply) {
             return Err(Failure::refused(&reply));
         }
         Ok(reply)
@@ -222,10 +231,10 @@ impl<S: Service> CreateOnly<S> {
             .ok_or_else(|| failed::<S>(address, String::from("no declared mapping names it")))
     }
 
-    /// How many names the listing holds that are this place's.
+    /// How many names the listing holds that take this place's.
     fn held(&self, place: &Place) -> Result<usize> {
         match self.listed.get(&place.holder) {
-            Some(Ok(names)) => Ok(names.iter().filter(|name| **name == place.name).count()),
+            Some(Ok(names)) => Ok(names.iter().filter(|name| S::occupies(name, place)).count()),
             Some(Err(output)) => Err(failed::<S>(&place.address(), output.clone())),
             None => Err(failed::<S>(
                 &place.address(),
@@ -266,12 +275,12 @@ impl<S: Service> Backend for CreateOnly<S> {
     fn read(&self, address: &str) -> Result<Option<Held>> {
         match self.held(self.place(address)?)? {
             0 => Ok(None),
-            1 => Ok(Some(Held { value: None })),
-            matched => Err(Error::SecretStoreAddressAmbiguous {
+            matched if matched > 1 && S::ONE_PER_NAME => Err(Error::SecretStoreAddressAmbiguous {
                 target: S::TARGET.word(),
                 address: address.to_owned(),
                 matched,
             }),
+            _ => Ok(Some(Held { value: None })),
         }
     }
 
@@ -305,7 +314,10 @@ impl<S: Service> Backend for CreateOnly<S> {
             std::thread::sleep(S::PACE.saturating_sub(last.elapsed()));
         }
         let created = self.create(&place, value);
-        self.sent.insert(place.holder, Instant::now());
+        self.sent.insert(place.holder.clone(), Instant::now());
+        if let (Ok(()), Some(Ok(names))) = (&created, self.listed.get_mut(&place.holder)) {
+            names.push(place.name);
+        }
         self.stopped = matches!(
             &created,
             Err(refusal) if !matches!(refusal, Error::SecretStoreNameExists { .. })
@@ -332,7 +344,18 @@ impl<S: Service> Backend for CreateOnly<S> {
     }
 
     fn claimed(&self, address: &str) -> Vec<String> {
-        vec![address.to_owned()]
+        let mut claimed = vec![address.to_owned()];
+        if let Some(place) = self.places.get(address)
+            && let Some(Ok(names)) = self.listed.get(&place.holder)
+        {
+            claimed.extend(
+                names
+                    .iter()
+                    .filter(|name| S::occupies(name, place))
+                    .map(|name| format!("{}/{name}", place.holder)),
+            );
+        }
+        claimed
     }
 
     fn withheld(&self, address: &str) -> Option<Error> {

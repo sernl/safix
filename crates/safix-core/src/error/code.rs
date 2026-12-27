@@ -365,6 +365,11 @@ refusal_codes! {
     SecretStoreWriteUnverified => "safix::secret_store_write_unverified",
     SecretStoreNameExists => "safix::secret_store_name_exists",
     SecretStoreClientTooOld => "safix::secret_store_client_too_old",
+    WorkerVersionUndeployed => "safix::worker_version_undeployed",
+    WorkerSecretStaged => "safix::worker_secret_staged",
+    WorkerBindingExists => "safix::worker_binding_exists",
+    WorkerStageConflict => "safix::worker_stage_conflict",
+    WorkerStageUnconfirmed => "safix::worker_stage_unconfirmed",
 }
 
 /// The namespace shared by every refusal code.

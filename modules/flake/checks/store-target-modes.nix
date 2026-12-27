@@ -134,6 +134,16 @@
           store = "023e105f4ecef8ad9ca31a8372d0c353";
           name = "DB_PASSWORD";
         };
+        cloudflareWorker = {
+          account = "985e105f4ecef8ad9ca31a8372d0c353";
+          worker = "web";
+          name = "DB_PASSWORD";
+        };
+        vercel = {
+          project = "web";
+          name = "DB_PASSWORD";
+          targets = [ "production" ];
+        };
       };
 
       modesOf =
@@ -252,6 +262,8 @@
             infisical = every;
             fly = backupOnly;
             cloudflare = backupOnly;
+            cloudflareWorker = backupOnly;
+            vercel = backupOnly;
           };
           tagless = [
             "gopass"

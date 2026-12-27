@@ -282,6 +282,20 @@ pub fn converge(
                 }
             });
         }
+        let unsettled = endpoints
+            .get_mut(index)
+            .map(|endpoint| endpoint.settle())
+            .unwrap_or_default();
+        for (address, reason) in unsettled {
+            let written = links.iter().zip(&mut outcomes).find(|(link, outcome)| {
+                link.endpoint == index
+                    && link.address == address
+                    && matches!(outcome, Some(Outcome::Updated))
+            });
+            if let Some((_, outcome)) = written {
+                *outcome = Some(Outcome::Refused(reason));
+            }
+        }
     }
 
     outcomes

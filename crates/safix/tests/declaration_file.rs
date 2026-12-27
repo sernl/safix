@@ -801,6 +801,11 @@ fn levels() -> Vec<Level> {
                 ("infisical", format!("{PROJECT}[infisical]\n")),
                 ("fly", format!("{PROJECT}[fly]\n")),
                 ("cloudflare", format!("{PROJECT}[cloudflare]\n")),
+                (
+                    "cloudflare-worker",
+                    format!("{PROJECT}[cloudflare-worker]\n"),
+                ),
+                ("vercel", format!("{PROJECT}[vercel]\n")),
                 ("bitwarden", format!("{PROJECT}[bitwarden]\n")),
                 ("onepassword", format!("{PROJECT}[onepassword]\n")),
                 ("mirrors", format!("{PROJECT}[mirrors]\n")),

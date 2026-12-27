@@ -143,6 +143,8 @@ pub const RESERVED_MAPPING_WORDS: [&str; 32] = [
     "infisical",
     "fly",
     "cloudflare",
+    "cloudflare-worker",
+    "vercel",
 ];
 
 /// What happened to one mapping.
@@ -1448,7 +1450,9 @@ mod tests {
                 "doppler",
                 "infisical",
                 "fly",
-                "cloudflare"
+                "cloudflare",
+                "cloudflare-worker",
+                "vercel"
             ]
         );
     }

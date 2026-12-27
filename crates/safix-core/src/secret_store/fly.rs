@@ -78,8 +78,8 @@ impl Service for Fly {
         )
     }
 
-    fn unauthorized(status: &str) -> bool {
-        status == "401"
+    fn unauthorized(reply: &Reply) -> bool {
+        reply.status == "401"
     }
 
     fn listing(app: &str, _page: u64) -> String {

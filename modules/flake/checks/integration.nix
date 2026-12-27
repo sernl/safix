@@ -219,9 +219,9 @@ let
     # account, so the stand-ins are the only ones any check runs.
     SAFIX_TEST_DOPPLER_STUB = "${suite}/libexec/safix-doppler-stub";
     SAFIX_TEST_INFISICAL_STUB = "${suite}/libexec/safix-infisical-stub";
-    # Fly.io's and Cloudflare's APIs behind a modelled curl.
+    # Fly.io's, Cloudflare's and Vercel's APIs behind a modelled curl.
     # `secret_store::create_only`'s own tests hold the configuration safix
-    # writes to the real curl; no check reaches either service.
+    # writes to the real curl; no check reaches any service.
     SAFIX_TEST_CURL_STUB = "${suite}/libexec/safix-curl-stub";
   };
 

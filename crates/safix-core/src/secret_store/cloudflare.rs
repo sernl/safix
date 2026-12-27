@@ -136,8 +136,8 @@ impl Service for Cloudflare {
         )
     }
 
-    fn unauthorized(status: &str) -> bool {
-        matches!(status, "401" | "403")
+    fn unauthorized(reply: &Reply) -> bool {
+        matches!(reply.status.as_str(), "401" | "403")
     }
 
     fn listing(holder: &str, page: u64) -> String {
