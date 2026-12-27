@@ -101,7 +101,7 @@ fn a_push_sets_one_var_in_one_release() {
     let value = "s3\"cr\\et $HOME {{HEROKU_API_KEY}} pässwörd\n";
     let fixture = declared(
         "safix-to-heroku",
-        "seed",
+        "earlier-s3cret",
         &json!({ "DB": "old", "UNRELATED": "kept-s3cret" }),
     );
     fixture
@@ -271,7 +271,7 @@ fn a_change_that_cannot_be_shown_is_reported() {
     .expect_refusal("a change without a release")
     .says("lists no release made by it");
 
-    let fixture = declared("safix-to-heroku", "seed", &json!({ "DB": "old" }));
+    let fixture = declared("safix-to-heroku", "earlier-s3cret", &json!({ "DB": "old" }));
     fixture
         .run_with(&["set", "alice", "db-password"], "ours-s3cret\n")
         .expect_success("setting safix's side");

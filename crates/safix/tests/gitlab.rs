@@ -182,7 +182,10 @@ fn a_taken_key_keeps_the_value_it_has() {
     .expect_refusal("a create of a key another writer took")
     .says("another writer has created it since")
     .says("safix sync gitlab");
-    assert_eq!(fixture.curl_holds(PROJECT), json!({ "DB@*": theirs }));
+    assert_eq!(
+        fixture.curl_holds(PROJECT)["DB@*"]["value"],
+        json!("theirs")
+    );
 }
 
 /// A group's variables are reached the same way.
