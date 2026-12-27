@@ -9,9 +9,9 @@
 
 ## 2. Tests
 
-- [ ] 2.1 Verify `cargo test -p safix --locked --test vercel --test cloudflare_worker` against the stub, and the suites of the neighbouring targets.
-- [ ] 2.2 Verify `cargo test -p safix-core --locked --lib` for the adapters, the declaration file and the engine.
-- [ ] 2.3 Verify the refusal, mode, declaration-file, schema and guide-snippet checks.
+- [x] 2.1 Verify `cargo test -p safix --locked --test vercel --test cloudflare_worker` against the stub, and the suites of the neighbouring targets.
+- [x] 2.2 Verify `cargo test -p safix-core --locked --lib` for the adapters, the declaration file and the engine.
+- [x] 2.3 Verify the refusal, mode, declaration-file, schema and guide-snippet checks.
 
 ## 3. Documentation
 
