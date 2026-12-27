@@ -42,6 +42,9 @@
           { "$ref": "#/$defs/valuelessOptional" },
           { "$ref": "#/$defs/presenceUnsatisfied" },
           { "$ref": "#/$defs/toolResolvedFromPath" },
+          { "$ref": "#/$defs/recoveryKeyUnused" },
+          { "$ref": "#/$defs/recoveryKeyPending" },
+          { "$ref": "#/$defs/recoveryAudienceChanged" },
           { "$ref": "#/$defs/unknownFinding" }
         ]
       }
@@ -50,9 +53,37 @@
       "type": "array",
       "description": "One element per held entry, in list order.",
       "items": { "$ref": "#/$defs/entry" }
+    },
+    "recoveryKeys": {
+      "type": "array",
+      "description": "Every declared recovery key and every entry it can open, narrowed to `user` when that is set. Absent when none is declared.",
+      "items": { "$ref": "#/$defs/recoveryKey" }
     }
   },
   "$defs": {
+    "recoveryKey": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "note", "opens"],
+      "properties": {
+        "name": { "type": "string" },
+        "note": { "type": "string", "description": "Where its declaration says the private half is kept." },
+        "opens": {
+          "type": "array",
+          "description": "One element per person who declares an entry it can open; empty for a key no entry names.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["user", "name", "file"],
+            "properties": {
+              "user": { "type": "string" },
+              "name": { "type": "string" },
+              "file": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
     "declaration": {
       "type": "object",
       "additionalProperties": false,
@@ -272,6 +303,51 @@
         "variable": { "type": "string" }
       }
     },
+    "recoveryKeyUnused": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "fails", "remedies", "key", "note"],
+      "properties": {
+        "code": { "const": "safix::check::recovery_key_unused" },
+        "fails": { "const": false },
+        "remedies": { "$ref": "#/$defs/remedies" },
+        "key": { "type": "string" },
+        "note": { "type": "string" }
+      }
+    },
+    "recoveryKeyPending": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "fails", "remedies", "file", "keys", "entries"],
+      "properties": {
+        "code": { "const": "safix::check::recovery_key_pending" },
+        "fails": { "const": false },
+        "remedies": { "$ref": "#/$defs/remedies" },
+        "file": { "type": "string" },
+        "keys": { "$ref": "#/$defs/names", "description": "The recovery keys in the file's audience that cannot open it yet." },
+        "entries": { "$ref": "#/$defs/names", "description": "What the file holds that they will be able to read." }
+      }
+    },
+    "recoveryAudienceChanged": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "fails", "remedies", "user", "name", "file", "oldFile", "oldKey", "added", "removed", "written", "oldFileInUse", "mint"],
+      "properties": {
+        "code": { "const": "safix::check::recovery_audience_changed" },
+        "fails": { "const": false },
+        "remedies": { "$ref": "#/$defs/remedies" },
+        "user": { "type": "string" },
+        "name": { "type": "string" },
+        "file": { "type": "string", "description": "The file the entry is placed in now." },
+        "oldFile": { "type": "string", "description": "The file still holding a value of it." },
+        "oldKey": { "type": "string", "description": "The key it sits under there; empty for a whole-document file." },
+        "added": { "$ref": "#/$defs/names", "description": "The recovery keys that open the new file and not the old one." },
+        "removed": { "$ref": "#/$defs/names", "description": "The recovery keys that open the old file and not the new one." },
+        "written": { "type": "boolean", "description": "Whether the new file holds a value already." },
+        "oldFileInUse": { "type": "boolean", "description": "Whether other entries are placed in the old file." },
+        "mint": { "$ref": "#/$defs/mint" }
+      }
+    },
     "valuelessPublic": {
       "type": "object",
       "additionalProperties": false,
@@ -477,7 +553,8 @@
         "required": { "type": "boolean" },
         "description": { "type": ["string", "null"] },
         "variable": { "type": "string" },
-        "scopes": { "$ref": "#/$defs/names" }
+        "scopes": { "$ref": "#/$defs/names" },
+        "recoverableBy": { "$ref": "#/$defs/names", "description": "The recovery keys that can open it besides those who hold it. Absent when it names none." }
       }
     }
   }

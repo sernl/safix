@@ -60,7 +60,8 @@
           "required": { "type": "boolean" },
           "description": { "type": ["string", "null"] },
           "variable": { "type": "string" },
-          "scopes": { "type": "array", "items": { "type": "string" } }
+          "scopes": { "type": "array", "items": { "type": "string" } },
+          "recoverableBy": { "type": "array", "items": { "type": "string" }, "description": "The recovery keys that can open it besides those who hold it. Absent when it names none." }
         }
       }
     }

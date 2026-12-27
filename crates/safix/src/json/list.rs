@@ -54,6 +54,9 @@ pub struct Entry {
     pub updated: Option<u64>,
     /// Its rotation deadline.
     pub rotation: Rotation,
+    /// The recovery keys that open it besides those who hold it.
+    #[serde(rename = "recoverableBy", skip_serializing_if = "Vec::is_empty")]
+    pub recoverable_by: Vec<String>,
     /// What the selected profile's contract declares for it.
     #[serde(flatten)]
     pub contract: Contract,
@@ -104,6 +107,7 @@ impl Document {
                     created: recorded.map(|stamps| stamps.created),
                     updated: recorded.map(|stamps| stamps.updated),
                     rotation: rotation(placement, recorded, now),
+                    recoverable_by: placement.recoverable_by.clone(),
                     contract: contract(name),
                 }
             })

@@ -423,14 +423,73 @@ pub enum Finding {
         /// The variable that would pin it.
         variable: &'static str,
     },
+
+    /// A declared recovery key no entry names, so it opens nothing.
+    ///
+    /// A note: declaring a key before naming it is an order somebody may
+    /// choose, and one left behind exposes nothing.
+    RecoveryKeyUnused {
+        /// The key's name.
+        key: String,
+        /// Where it says the private half is kept.
+        note: String,
+    },
+
+    /// A file whose audience names recovery keys its recipients do not hold
+    /// yet, so `fix` widens it to them.
+    ///
+    /// A note beside the [`Finding::RecipientDrift`] that fails the run and
+    /// names the recipients as strings.
+    RecoveryKeyPending {
+        /// The repository-relative path.
+        file: String,
+        /// The recovery keys that cannot open it yet.
+        keys: Vec<String>,
+        /// What the file holds that they will open.
+        entries: Vec<String>,
+    },
+
+    /// An entry whose recovery keys changed, with a value still in the file of
+    /// the audience it had before.
+    ///
+    /// Naming a key, or dropping one, moves the entry to another file, and
+    /// nothing moves the value. A note, because an entry with no value in its
+    /// new file and a value nothing claims in the old one each fail the run
+    /// already; this one says what the two are together and how to finish.
+    RecoveryAudienceChanged {
+        /// The user whose declaration holds the entry.
+        user: String,
+        /// The entry's name.
+        name: String,
+        /// The file its audience reads now.
+        file: String,
+        /// The file still holding a value of it.
+        old_file: String,
+        /// The key the value sits under in the old file; empty for a
+        /// whole-document file.
+        old_key: String,
+        /// The recovery keys that open the new file and not the old one.
+        added: Vec<String>,
+        /// The recovery keys that open the old file and not the new one.
+        removed: Vec<String>,
+        /// Whether the new file holds a value already, so only the old one is
+        /// left to remove.
+        written: bool,
+        /// Whether other entries are placed in the old file, so the value is
+        /// removed from it rather than the file with it.
+        old_file_in_use: bool,
+        /// What mints a new value.
+        mint: Mint,
+    },
 }
 
 impl Finding {
     /// Whether this finding fails the run.
     ///
-    /// Every finding does except three notes: [`Finding::RecipientRosterTagMatched`],
+    /// Every finding does except the notes: [`Finding::RecipientRosterTagMatched`],
     /// which qualifies a run that found no drift rather than reporting any,
-    /// [`Finding::ValuelessOptional`] and [`Finding::ToolResolvedFromPath`].
+    /// [`Finding::ValuelessOptional`], [`Finding::ToolResolvedFromPath`] and the
+    /// three about recovery keys.
     #[must_use]
     pub const fn fails(&self) -> bool {
         !matches!(
@@ -438,6 +497,9 @@ impl Finding {
             Self::RecipientRosterTagMatched { .. }
                 | Self::ValuelessOptional { .. }
                 | Self::ToolResolvedFromPath { .. }
+                | Self::RecoveryKeyUnused { .. }
+                | Self::RecoveryKeyPending { .. }
+                | Self::RecoveryAudienceChanged { .. }
         )
     }
 }
@@ -472,6 +534,7 @@ pub fn run(workspace: &Workspace, only: Option<&str>) -> Result<Vec<Finding>> {
     let strays = shared(workspace, &mut documents, &mut findings)?;
     values(workspace, &mut documents, &strays, only, &mut findings)?;
     stranded(workspace, &mut findings)?;
+    recovery(workspace, &mut documents, only, &mut findings)?;
     orphaned(workspace, &mut findings)?;
     entry_records(workspace, only, &mut findings)?;
     vault_gitignore(workspace, &mut findings)?;
@@ -712,6 +775,17 @@ fn recipients(
                 cause: Box::new(cause),
             })?;
         let drift = document::drift(&actual, declared);
+        let pending = recovery_keys_among(workspace, held_to, &drift.missing)?;
+        if !pending.is_empty() {
+            findings.push(Finding::RecoveryKeyPending {
+                file: file.clone(),
+                keys: pending,
+                entries: mints_in(placements, file)
+                    .into_iter()
+                    .map(|mint| mint.name)
+                    .collect(),
+            });
+        }
         if !drift.is_empty() {
             findings.push(Finding::RecipientDrift {
                 file: file.clone(),
@@ -723,6 +797,28 @@ fn recipients(
         }
     }
     Ok(())
+}
+
+/// The declared recovery keys of one audience whose recipient is among `missing`.
+fn recovery_keys_among(
+    workspace: &Workspace,
+    audience: Option<&crate::model::Audience>,
+    missing: &[String],
+) -> Result<Vec<String>> {
+    let declared = &workspace.governed_files()?.recovery_keys;
+    let holders = workspace.recipients()?;
+    Ok(audience
+        .into_iter()
+        .flat_map(|audience| &audience.audience)
+        .filter(|name| declared.contains_key(*name))
+        .filter(|name| {
+            holders
+                .0
+                .get(*name)
+                .is_some_and(|held| held.iter().any(|key| missing.contains(key)))
+        })
+        .cloned()
+        .collect())
 }
 
 /// One raw age file's header, and its audience record, against the audience
@@ -1242,6 +1338,134 @@ fn stranded(workspace: &Workspace, findings: &mut Vec<Finding>) -> Result<()> {
     );
     findings.extend(judge.findings(workspace, workspace.governed_files()?)?);
     Ok(())
+}
+
+/// Declared recovery keys nothing names, and entries whose recovery keys
+/// changed while a value stayed behind in the file they left.
+///
+/// An old file is recognised by its path, which names the audience it was
+/// written for: the same audience as the entry's now apart from recovery keys,
+/// under the same file name, holding a value no placement claims. With a vault
+/// declared a path names nothing, so only [`Finding::StrandedValue`] and
+/// [`Finding::ValuelessName`] speak there.
+fn recovery(
+    workspace: &Workspace,
+    documents: &mut Documents,
+    only: Option<&str>,
+    findings: &mut Vec<Finding>,
+) -> Result<()> {
+    let governed = workspace.governed_files()?;
+    let declared = &governed.recovery_keys;
+    if declared.is_empty() {
+        return Ok(());
+    }
+    let placements = workspace.placements()?;
+    let audiences = workspace.audiences()?;
+    let placed: Vec<Held<'_>> =
+        Strays::new(placements, audiences, workspace.recipients()?).placed().collect();
+    for (key, note) in declared {
+        if !placed
+            .iter()
+            .any(|held| held.placement.recoverable_by.contains(key))
+        {
+            findings.push(Finding::RecoveryKeyUnused {
+                key: key.clone(),
+                note: note.clone(),
+            });
+        }
+    }
+    if workspace.vault_root() != workspace.root() {
+        return Ok(());
+    }
+    let claimed: BTreeSet<(&str, &str)> = placed
+        .iter()
+        .map(|held| (held.placement.file.as_str(), held.placement.key.as_str()))
+        .collect();
+    let in_use: BTreeSet<&str> = claimed.iter().map(|(file, _)| *file).collect();
+    let files = ciphertext_files(workspace.vault_root(), &governed.encrypted_root)?;
+    let mut judged: BTreeSet<(&str, &str)> = BTreeSet::new();
+    for held in &placed {
+        let placement = held.placement;
+        let (file, key) = (placement.file.as_str(), placement.key.as_str());
+        if only.is_some_and(|wanted| wanted != held.user)
+            || placement.owner != held.user
+            || !judged.insert((file, key))
+        {
+            continue;
+        }
+        let Some(audience) = audiences.for_file(file) else {
+            continue;
+        };
+        for old_file in &files {
+            let Some(old) = audience_of_path(&governed.encrypted_root, old_file) else {
+                continue;
+            };
+            if old_file == file
+                || Path::new(old_file).file_name() != Path::new(file).file_name()
+                || claimed.contains(&(old_file.as_str(), key))
+            {
+                continue;
+            }
+            let (removed, before): (Vec<&str>, Vec<&str>) = old
+                .into_iter()
+                .partition(|name| declared.contains_key(*name));
+            let now: Vec<&str> = audience
+                .audience
+                .iter()
+                .map(String::as_str)
+                .filter(|name| !declared.contains_key(*name))
+                .collect();
+            if before != now || !documents.has_value(workspace, old_file, key)? {
+                continue;
+            }
+            let added = placement
+                .recoverable_by
+                .iter()
+                .filter(|name| !removed.contains(&name.as_str()))
+                .cloned()
+                .collect();
+            let removed = removed
+                .into_iter()
+                .filter(|name| !placement.recoverable_by.iter().any(|kept| kept == name))
+                .map(str::to_owned)
+                .collect();
+            findings.push(Finding::RecoveryAudienceChanged {
+                user: held.user.to_owned(),
+                name: held.name.to_owned(),
+                file: file.to_owned(),
+                old_file: old_file.clone(),
+                old_key: key.to_owned(),
+                added,
+                removed,
+                written: documents.has_value(workspace, file, key)?,
+                old_file_in_use: in_use.contains(old_file.as_str()),
+                mint: Mint {
+                    carrier: placements
+                        .minted_by(held.user, held.name)
+                        .unwrap_or(held.user)
+                        .to_owned(),
+                    name: held.name.to_owned(),
+                    generated: placement.generator.is_some(),
+                },
+            });
+        }
+    }
+    Ok(())
+}
+
+/// The audience a readable path names: `<root>/users/<one>/…` or
+/// `<root>/shared/<a>,<b>/…`, one directory deep.
+fn audience_of_path<'p>(root: &str, file: &'p str) -> Option<Vec<&'p str>> {
+    let (audience, _) = file
+        .strip_prefix(root)?
+        .strip_prefix('/')?
+        .rsplit_once('/')?;
+    if let Some(one) = audience.strip_prefix("users/") {
+        (!one.contains('/')).then(|| vec![one])
+    } else {
+        let names = audience.strip_prefix("shared/")?;
+        (!names.contains('/')).then(|| names.split(',').collect())
+    }
 }
 
 /// Every generated file no placement names, reported one finding each.

@@ -48,6 +48,42 @@ pub fn report(findings: &[Finding], declared: &Declared) -> String {
     out
 }
 
+/// What each recovery key can open, printed after a report; empty when none
+/// is declared.
+#[must_use]
+pub fn recovery_keys(opened: &[safix_core::recovery::Opened]) -> String {
+    let mut out = String::new();
+    if opened.is_empty() {
+        return out;
+    }
+    headline(
+        &mut out,
+        "Recovery keys. Whoever holds one can open every value listed under it.",
+    );
+    for key in opened {
+        let note = key
+            .note
+            .as_deref()
+            .map(|note| format!(" ({})", one_line(note)))
+            .unwrap_or_default();
+        let nothing = if key.entries.is_empty() {
+            " opens nothing"
+        } else {
+            ""
+        };
+        detail(&mut out, &format!("{}{note}:{nothing}", key.key));
+        for entry in &key.entries {
+            item(&mut out, &format!("{} {}", entry.user, entry.name));
+        }
+    }
+    out
+}
+
+/// A note of any number of lines, on one.
+fn one_line(note: &str) -> String {
+    note.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// The remedy lines the prose prints under one finding, trimmed, in order.
 ///
 /// Read off the paragraph [`report`] prints rather than kept beside it, so the
@@ -105,6 +141,12 @@ pub fn explanation(entries: &[crate::json::explain::Entry]) -> String {
         }
         if !entry.contract.required {
             states.push(String::from("optional"));
+        }
+        if !entry.recoverable_by.is_empty() {
+            states.push(format!(
+                "recoverable by {}",
+                entry.recoverable_by.join(", ")
+            ));
         }
         out.push_str("  ");
         out.push_str(&entry.user);
@@ -189,6 +231,9 @@ fn push_finding(out: &mut String, finding: &Finding, declared: &Declared) {
         Finding::ValuelessOptional { .. }
         | Finding::PresenceUnsatisfied { .. }
         | Finding::ToolResolvedFromPath { .. } => push_declaration_file(out, finding),
+        Finding::RecoveryKeyUnused { .. }
+        | Finding::RecoveryKeyPending { .. }
+        | Finding::RecoveryAudienceChanged { .. } => push_recovery(out, finding, declared),
         _ => {}
     }
 }
@@ -823,6 +868,164 @@ fn push_stranded(out: &mut String, finding: &Finding, declared: &Declared) {
     remedy(out, &format!("    git rm -- {file}"));
 }
 
+/// The three notes about recovery keys.
+fn push_recovery(out: &mut String, finding: &Finding, declared: &Declared) {
+    match finding {
+        Finding::RecoveryKeyUnused { key, note } => {
+            headline(
+                out,
+                &format!(
+                    "Recovery key {key} is declared and no entry names it, so it opens nothing."
+                ),
+            );
+            detail(out, &format!("Its note: {}", one_line(note)));
+            remedy(
+                out,
+                &format!(
+                    "name it in {} of an entry it is to open, or drop it",
+                    declared.recoverable_by()
+                ),
+            );
+        }
+        Finding::RecoveryKeyPending {
+            file,
+            keys,
+            entries,
+        } => {
+            headline(
+                out,
+                &format!(
+                    "{file} is to be opened by recovery key(s) that cannot open it yet: {}.",
+                    keys.join(", ")
+                ),
+            );
+            detail(out, "That widens who can read what it holds:");
+            for entry in entries {
+                item(out, entry);
+            }
+            remedy(out, &format!("{PROGRAM} fix"));
+        }
+        Finding::RecoveryAudienceChanged { .. } => push_recovery_change(out, finding),
+        _ => {}
+    }
+}
+
+/// An entry whose recovery keys changed, and how its value follows it.
+///
+/// A value may be carried over only while nobody who could read the old file
+/// has lost the entry; once a key was dropped the old value is one that key can
+/// still read, so a new one is asked for instead.
+fn push_recovery_change(out: &mut String, finding: &Finding) {
+    // One string index into a sops document, as one shell word.
+    let index = |key: &str| quoted(&format!("[{}]", serde_json::Value::from(key)));
+    let Finding::RecoveryAudienceChanged {
+        user,
+        name,
+        file,
+        old_file,
+        old_key,
+        added,
+        removed,
+        written,
+        old_file_in_use,
+        mint,
+    } = finding
+    else {
+        return;
+    };
+    headline(
+        out,
+        &format!(
+            "The recovery keys of {user}'s '{name}' changed, so its value now belongs in another file."
+        ),
+    );
+    detail(out, &format!("now:    {file}"));
+    detail(
+        out,
+        &format!("before: {old_file}, which still holds a value of it"),
+    );
+    if !added.is_empty() {
+        detail(
+            out,
+            &format!(
+                "This widens who can read it: {} can open every value written to the new file.",
+                added.join(", ")
+            ),
+        );
+    }
+    if !removed.is_empty() {
+        detail(
+            out,
+            &format!(
+                "{} can no longer open new values, and still opens the old file in every commit",
+                removed.join(", ")
+            ),
+        );
+        detail(
+            out,
+            "that holds it, so write a new value rather than carrying the old one over.",
+        );
+    }
+    if !written {
+        if mint.generated || !removed.is_empty() {
+            remedy(out, "write a new value:");
+            remedy(out, &mint_command(mint));
+        } else {
+            remedy(
+                out,
+                "carry the value over on a pipe, so that it is never on disk:",
+            );
+            let read = if std::path::Path::new(old_file)
+                .extension()
+                .is_some_and(|extension| extension == "age")
+            {
+                format!(
+                    "age --decrypt --identity <identity file> {}",
+                    quoted(old_file)
+                )
+            } else if old_key.is_empty() {
+                format!("sops decrypt {}", quoted(old_file))
+            } else {
+                format!(
+                    "sops decrypt --extract {} {}",
+                    index(old_key),
+                    quoted(old_file)
+                )
+            };
+            remedy(
+                out,
+                &format!("    {read} | {PROGRAM} set {} {name}", mint.carrier),
+            );
+        }
+    }
+    let then = if *written { "remove" } else { "then remove" };
+    if *old_file_in_use {
+        remedy(
+            out,
+            &format!("{then} it from the old file, which other entries are still placed in:"),
+        );
+        remedy(
+            out,
+            &format!("    sops unset {} {}", quoted(old_file), index(old_key)),
+        );
+    } else {
+        remedy(out, &format!("{then} the old file:"));
+        remedy(out, &format!("    git rm -- {}", quoted(old_file)));
+    }
+}
+
+/// A path as one shell word.
+fn quoted(path: &str) -> String {
+    if path
+        .bytes()
+        .all(|byte| byte.is_ascii_alphanumeric() || b"/._-,@%+=".contains(&byte))
+    {
+        path.to_owned()
+    } else {
+        format!("'{}'", path.replace('\'', "'\\''"))
+    }
+}
+
 /// A generated file no declaration names, and the verb that removes it.
 fn push_orphan(out: &mut String, finding: &Finding) {
     let Finding::GeneratedOrphan { file, in_vault } = finding else {
@@ -1182,6 +1385,23 @@ pub fn listing(
         held.iter()
             .map(|(name, placement)| listing_row(name, placement, stamps(name))),
     );
+    // The column appears with the first entry that names a recovery key, so a
+    // listing without one is the listing it always was.
+    if held
+        .values()
+        .any(|placement| !placement.recoverable_by.is_empty())
+    {
+        let cells =
+            std::iter::once("RECOVERABLE BY".to_owned()).chain(held.values().map(|placement| {
+                match placement.recoverable_by.as_slice() {
+                    [] => "-".to_owned(),
+                    keys => keys.join(","),
+                }
+            }));
+        for (row, cell) in rows.iter_mut().zip(cells) {
+            row.push(cell);
+        }
+    }
     rows
 }
 

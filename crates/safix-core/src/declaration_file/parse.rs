@@ -129,6 +129,8 @@ pub(crate) struct Declaration {
     pub(crate) held_by: Option<String>,
     pub(crate) shared_with: Option<Vec<String>>,
     pub(crate) carried_by: Option<Vec<String>>,
+    /// The recovery keys that open the value besides those who hold it.
+    pub(crate) recoverable_by: Option<Vec<String>>,
     pub(crate) shared: Option<bool>,
     pub(crate) format: Option<String>,
     pub(crate) sops_key: Option<String>,
@@ -141,6 +143,13 @@ pub(crate) struct Declaration {
     pub(crate) intermediary: Option<bool>,
     pub(crate) restart_units: Option<Vec<String>>,
     pub(crate) reload_units: Option<Vec<String>>,
+}
+
+/// One `[recovery_keys.<name>]` table.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RecoveryKey {
+    pub(crate) recipient: String,
+    pub(crate) note: String,
 }
 
 /// `[profiles.<name>.defaults]`.
@@ -171,6 +180,7 @@ pub struct DeclarationFile {
     pub(crate) storage: Storage,
     pub(crate) rotation: BTreeMap<String, String>,
     pub(crate) age_plugins: BTreeMap<String, crate::recipient::Plugin>,
+    pub(crate) recovery_keys: BTreeMap<String, RecoveryKey>,
     pub(crate) profiles: BTreeMap<String, Profile>,
     pub(crate) scopes: BTreeMap<String, Vec<String>>,
     /// The sync tables, as written; `stores` judges them against the
@@ -352,6 +362,7 @@ impl Reader<'_> {
         let mut storage = Storage::default();
         let mut rotation = BTreeMap::new();
         let mut age_plugins = BTreeMap::new();
+        let mut recovery_keys = BTreeMap::new();
         let mut profiles = BTreeMap::new();
         let mut scopes = BTreeMap::new();
         let mut stores = BTreeMap::new();
@@ -363,6 +374,7 @@ impl Reader<'_> {
                 "storage" => storage = self.storage(item)?,
                 "rotation" => rotation = self.rotation(item)?,
                 "age_plugins" => age_plugins = self.age_plugins(item)?,
+                "recovery_keys" => recovery_keys = self.recovery_keys(item)?,
                 "profiles" => profiles = self.profiles(item)?,
                 "scopes" => (scopes, redacted_scopes) = self.scopes(item)?,
                 table if super::stores::is_table(table) => {
@@ -389,6 +401,7 @@ impl Reader<'_> {
             storage,
             rotation,
             age_plugins,
+            recovery_keys,
             profiles,
             scopes,
             stores,
@@ -573,6 +586,33 @@ impl Reader<'_> {
             plugins.insert(name.to_owned(), plugin);
         }
         Ok(plugins)
+    }
+
+    /// `[recovery_keys]`: each key an entry's `recoverable_by` may name.
+    fn recovery_keys(&self, item: &Item) -> Result<BTreeMap<String, RecoveryKey>> {
+        const AT: &str = "[recovery_keys]";
+        let table = self.table(item, AT)?;
+        let mut keys = BTreeMap::new();
+        for (name, item) in table.iter() {
+            self.name(name, AT, "the recovery key name")?;
+            let at = format!("[recovery_keys.{name}]");
+            let mut recipient = None;
+            let mut note = None;
+            for (key, item) in self.table(item, &at)?.iter() {
+                match key {
+                    "recipient" => recipient = Some(self.string(item, &at, key)?),
+                    "note" => note = Some(self.string(item, &at, key)?),
+                    other => return Err(self.unknown(&at, other)),
+                }
+            }
+            let recipient =
+                recipient.ok_or_else(|| self.invalid(&at, "`recipient` is missing"))?;
+            let note = note.ok_or_else(|| {
+                self.invalid(&at, "`note` is missing; it says where the key is kept")
+            })?;
+            keys.insert(name.to_owned(), RecoveryKey { recipient, note });
+        }
+        Ok(keys)
     }
 
     fn storage(&self, item: &Item) -> Result<Storage> {
@@ -830,6 +870,7 @@ impl Reader<'_> {
             "held_by" => declaration.held_by = Some(self.string(item, at, key)?),
             "shared_with" => declaration.shared_with = Some(self.strings(item, at, key)?),
             "carried_by" => declaration.carried_by = Some(self.strings(item, at, key)?),
+            "recoverable_by" => declaration.recoverable_by = Some(self.strings(item, at, key)?),
             "shared" => declaration.shared = Some(self.flag(item, at, key)?),
             "sops_key" => declaration.sops_key = Some(self.string(item, at, key)?),
             "rotation" => declaration.rotation = Some(self.string(item, at, key)?),

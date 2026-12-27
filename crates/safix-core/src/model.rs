@@ -445,6 +445,10 @@ pub struct Placement {
     /// Units the profile reloads when the installed value changes.
     #[serde(rename = "reloadUnits", default)]
     pub reload_units: Vec<String>,
+    /// The recovery keys that open the value besides the people and subjects
+    /// who hold it, by name; empty for an entry naming none.
+    #[serde(rename = "recoverableBy", default)]
+    pub recoverable_by: Vec<String>,
     /// What mints the value, when anything does.
     pub generator: Option<Generator>,
     /// The repository-relative path of the plaintext value, when this entry is
@@ -1000,12 +1004,16 @@ pub struct GovernedFiles {
     /// vault's own `state` bucket with one.
     #[serde(rename = "recordsRoot")]
     pub records_root: String,
+    /// Every declared recovery key and its note; empty where none is declared,
+    /// and carried here because this is an attribute `check` reads already.
+    #[serde(rename = "recoveryKeys", default)]
+    pub recovery_keys: BTreeMap<String, String>,
 }
 
 /// `subject -> every age key that subject holds of its own`.
 ///
 /// A person's own recipient and their recovery keys, a machine's host identity, an
-/// organization's custody. [`Audiences`] answers the same question per file and
+/// organization's custody, a recovery key. [`Audiences`] answers the same question per file and
 /// loses which key is whose; a report that has found a stanza and wants to say who
 /// left it there needs the direction this way round.
 ///

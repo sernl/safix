@@ -33,6 +33,16 @@
         "$ref": "#/$defs/agePlugin"
       }
     },
+    "recovery_keys": {
+      "description": "Keys that open the entries naming them in `recoverable_by` and nothing else.",
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/name"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/recoveryKey"
+      }
+    },
     "rotation": {
       "type": "object",
       "additionalProperties": {
@@ -207,6 +217,24 @@
         "generate": {
           "description": "The arguments `age-plugin-<name>` prints a new identity for on standard output, run by `safix enroll --plugin <name>`.",
           "$ref": "#/$defs/strings"
+        }
+      }
+    },
+    "recoveryKey": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "recipient",
+        "note"
+      ],
+      "properties": {
+        "recipient": {
+          "description": "The public half of the key, which no user and no other recovery key may also have.",
+          "type": "string"
+        },
+        "note": {
+          "description": "Where the private half is kept.",
+          "type": "string"
         }
       }
     },
@@ -499,6 +527,10 @@
           "$ref": "#/$defs/strings"
         },
         "carried_by": {
+          "$ref": "#/$defs/strings"
+        },
+        "recoverable_by": {
+          "description": "The recovery keys, by name in [recovery_keys], that open the value besides those who hold it.",
           "$ref": "#/$defs/strings"
         },
         "shared": {

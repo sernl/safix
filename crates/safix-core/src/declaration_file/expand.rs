@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::merge::{Custody, Declarations, Generating, Storage, Storing};
 use super::names;
-use super::parse::Recovery;
+use super::parse::{Recovery, RecoveryKey};
 use crate::model::{OptionValue, TypedKind};
 
 /// One further output of a generator, under its placement name.
@@ -39,6 +39,7 @@ pub(crate) struct Entry {
     pub(crate) sops_key: Option<String>,
     pub(crate) rotation: Option<String>,
     pub(crate) shared: bool,
+    pub(crate) recoverable_by: Vec<String>,
     pub(crate) needed_for: String,
     pub(crate) delivery: String,
     pub(crate) intermediary: bool,
@@ -68,6 +69,7 @@ pub(crate) struct Registry {
     pub(crate) rotation: BTreeMap<String, String>,
     /// `[age_plugins]` and the card plugin.
     pub(crate) age_plugins: crate::recipient::Plugins,
+    pub(crate) recovery_keys: BTreeMap<String, RecoveryKey>,
 }
 
 fn entry_of(storing: &Storing, shared: bool, generator: Option<Generator>) -> Entry {
@@ -76,6 +78,7 @@ fn entry_of(storing: &Storing, shared: bool, generator: Option<Generator>) -> En
         sops_key: storing.sops_key.clone(),
         rotation: storing.rotation.clone(),
         shared,
+        recoverable_by: storing.recoverable_by.clone(),
         needed_for: storing.needed_for.clone(),
         delivery: storing.delivery.clone(),
         intermediary: storing.intermediary,
@@ -176,6 +179,7 @@ pub(crate) fn registry(declarations: &Declarations) -> Registry {
         storage: declarations.storage.clone(),
         rotation: declarations.rotation.clone(),
         age_plugins: crate::recipient::Plugins::with_declared(&declarations.age_plugins),
+        recovery_keys: declarations.recovery_keys.clone(),
     }
 }
 

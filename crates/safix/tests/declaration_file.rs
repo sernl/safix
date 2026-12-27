@@ -745,6 +745,8 @@ fn levels() -> Vec<Level> {
     let recovery = format!("{PROJECT}[users.alice.recovery_recipients.paper]\nkey = \"k\"\n");
     let storage = format!("{PROJECT}[storage]\n");
     let plugin = format!("{PROJECT}[age_plugins.tpm]\n");
+    let recovery_key =
+        format!("{PROJECT}[recovery_keys.offsite]\nrecipient = \"age1x\"\nnote = \"n\"\n");
     let rotation = format!("{PROJECT}[rotation.weekly]\nevery = \"1w\"\n");
     let scope = format!("{PROJECT}[scopes.db]\nsecrets = [\"TOKEN\"]\n");
     let defaults = format!("{PROJECT}[profiles.default.defaults]\n");
@@ -757,6 +759,7 @@ fn levels() -> Vec<Level> {
                 ("project", PROJECT.to_owned()),
                 ("users", users.clone()),
                 ("age_plugins", plugin.clone()),
+                ("recovery_keys", recovery_key.clone()),
                 ("storage", storage.clone()),
                 ("rotation", rotation.clone()),
                 ("profiles", format!("{PROJECT}[profiles.default]\n")),
@@ -913,6 +916,16 @@ fn levels() -> Vec<Level> {
             unknown: format!("{plugin}nonesuch = \"x\"\n"),
         },
         Level {
+            name: "recovery-key",
+            properties: "/$defs/recoveryKey/properties",
+            read: vec![
+                ("recipient", recovery_key.clone()),
+                ("note", recovery_key.clone()),
+            ],
+            refused: Vec::new(),
+            unknown: format!("{recovery_key}nonesuch = \"x\"\n"),
+        },
+        Level {
             name: "scope",
             properties: "/$defs/scope/properties",
             read: vec![
@@ -955,6 +968,7 @@ fn levels() -> Vec<Level> {
                 ("held_by", "held_by = \"alice\"".to_owned()),
                 ("shared_with", "shared_with = []".to_owned()),
                 ("carried_by", "carried_by = []".to_owned()),
+                ("recoverable_by", "recoverable_by = []".to_owned()),
                 ("shared", "shared = true".to_owned()),
                 ("format", "format = \"json\"".to_owned()),
                 ("sops_key", "sops_key = \"k\"".to_owned()),

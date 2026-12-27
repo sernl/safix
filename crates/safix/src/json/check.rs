@@ -31,6 +31,9 @@ pub struct Document {
     pub findings: Vec<Value>,
     /// What every held entry resolved to.
     pub entries: Vec<Entry>,
+    /// What each declared recovery key can open.
+    #[serde(rename = "recoveryKeys", skip_serializing_if = "Vec::is_empty")]
+    pub recovery_keys: Vec<super::recovery::RecoveryKey>,
 }
 
 impl Document {
@@ -51,7 +54,15 @@ impl Document {
             declaration,
             profile,
             entries,
+            recovery_keys: Vec::new(),
         }
+    }
+
+    /// The document naming what each recovery key can open.
+    #[must_use]
+    pub fn with_recovery_keys(mut self, opened: &[safix_core::recovery::Opened]) -> Self {
+        self.recovery_keys = super::recovery::keys(opened);
+        self
     }
 }
 
@@ -272,6 +283,35 @@ fn entry_fields(finding: &Finding) -> Option<Value> {
         Finding::ToolResolvedFromPath { tool, variable } => {
             json!({ "tool": tool, "variable": variable })
         }
+        Finding::RecoveryKeyUnused { key, note } => json!({ "key": key, "note": note }),
+        Finding::RecoveryKeyPending {
+            file,
+            keys,
+            entries,
+        } => json!({ "file": file, "keys": keys, "entries": entries }),
+        Finding::RecoveryAudienceChanged {
+            user,
+            name,
+            file,
+            old_file,
+            old_key,
+            added,
+            removed,
+            written,
+            old_file_in_use,
+            mint: minted,
+        } => json!({
+            "user": user,
+            "name": name,
+            "file": file,
+            "oldFile": old_file,
+            "oldKey": old_key,
+            "added": added,
+            "removed": removed,
+            "written": written,
+            "oldFileInUse": old_file_in_use,
+            "mint": mint(minted),
+        }),
         _ => return None,
     })
 }
@@ -430,6 +470,27 @@ mod tests {
             Finding::ToolResolvedFromPath {
                 tool: "sops",
                 variable: "SAFIX_SOPS",
+            },
+            Finding::RecoveryKeyUnused {
+                key: text("offsite"),
+                note: text("in the safe deposit box"),
+            },
+            Finding::RecoveryKeyPending {
+                file: text("secrets/safix/shared/alice,offsite/secrets.yaml"),
+                keys: vec![text("offsite")],
+                entries: vec![text("production-db")],
+            },
+            Finding::RecoveryAudienceChanged {
+                user: text("alice"),
+                name: text("production-db"),
+                file: text("secrets/safix/shared/alice,offsite/secrets.yaml"),
+                old_file: text("secrets/safix/users/alice/secrets.yaml"),
+                old_key: text("production-db"),
+                added: vec![text("offsite")],
+                removed: Vec::new(),
+                written: false,
+                old_file_in_use: true,
+                mint: minted(),
             },
         ]
     }

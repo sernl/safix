@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 
 use super::composed;
 use super::parse::{
-    self, Declaration, DeclarationFile, Defaults, Extract, Generate, Profile, Project, Required,
-    User,
+    self, Declaration, DeclarationFile, Defaults, Extract, Generate, Profile, Project, RecoveryKey,
+    Required, User,
 };
 use super::{DEFAULT_PROFILE, FILE_NAME};
 use crate::model::TypedKind;
@@ -57,6 +57,8 @@ impl Custody {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Storing {
     pub(crate) custody: Custody,
+    /// Sorted, and empty where no recovery key opens the value.
+    pub(crate) recoverable_by: Vec<String>,
     pub(crate) format: String,
     pub(crate) sops_key: Option<String>,
     pub(crate) rotation: Option<String>,
@@ -113,6 +115,7 @@ pub struct Declarations {
     pub(crate) storage: Storage,
     pub(crate) rotation: BTreeMap<String, String>,
     pub(crate) age_plugins: BTreeMap<String, crate::recipient::Plugin>,
+    pub(crate) recovery_keys: BTreeMap<String, RecoveryKey>,
     pub(crate) profiles: BTreeMap<String, BTreeMap<String, Effective>>,
     pub(crate) scopes: BTreeMap<String, Vec<String>>,
     pub(crate) stores: BTreeMap<String, serde_json::Value>,
@@ -249,6 +252,7 @@ fn merge(files: Vec<DeclarationFile>) -> Result<Declarations> {
     let mut storage = parse::Storage::default();
     let mut rotation = BTreeMap::new();
     let mut age_plugins = BTreeMap::new();
+    let mut recovery_keys = BTreeMap::new();
     let mut profiles: BTreeMap<String, Profile> = BTreeMap::new();
     let mut scopes = BTreeMap::new();
     let mut stores = BTreeMap::new();
@@ -261,6 +265,7 @@ fn merge(files: Vec<DeclarationFile>) -> Result<Declarations> {
         storage.generator_records = file.storage.generator_records.or(storage.generator_records);
         rotation.extend(file.rotation);
         age_plugins.extend(file.age_plugins);
+        recovery_keys.extend(file.recovery_keys);
         for (name, profile) in file.profiles {
             let merged = profiles.entry(name).or_default();
             merged.defaults = overlay_defaults(profile.defaults, &merged.defaults);
@@ -295,6 +300,7 @@ fn merge(files: Vec<DeclarationFile>) -> Result<Declarations> {
     let judge = Judge {
         file: &file,
         users: &users,
+        recovery_keys: &recovery_keys,
     };
     let mut effective = BTreeMap::new();
     for (name, profile) in &profiles {
@@ -323,6 +329,7 @@ fn merge(files: Vec<DeclarationFile>) -> Result<Declarations> {
         storage,
         rotation,
         age_plugins,
+        recovery_keys,
         profiles: effective,
         scopes,
         stores,
@@ -340,6 +347,8 @@ fn overlay_defaults(own: Defaults, base: &Defaults) -> Defaults {
 
 /// A declaration's own fields over the ones it inherits. The custody fields
 /// move as one group: a profile that says who holds its value says all of it.
+/// `recoverable_by` is not of that group, so a profile adds or clears recovery
+/// keys without restating who holds the value.
 fn overlay(own: &Declaration, base: &Declaration) -> Declaration {
     let custody_written = own.held_by.is_some()
         || own.shared_with.is_some()
@@ -364,6 +373,10 @@ fn overlay(own: &Declaration, base: &Declaration) -> Declaration {
         shared_with: custody.shared_with.clone(),
         carried_by: custody.carried_by.clone(),
         shared: custody.shared,
+        recoverable_by: own
+            .recoverable_by
+            .clone()
+            .or_else(|| base.recoverable_by.clone()),
         format: own.format.clone().or_else(|| base.format.clone()),
         sops_key: own.sops_key.clone().or_else(|| base.sops_key.clone()),
         rotation: own.rotation.clone().or_else(|| base.rotation.clone()),
@@ -387,6 +400,7 @@ fn overlay(own: &Declaration, base: &Declaration) -> Declaration {
 struct Judge<'a> {
     file: &'a str,
     users: &'a BTreeMap<String, User>,
+    recovery_keys: &'a BTreeMap<String, RecoveryKey>,
 }
 
 impl Judge<'_> {
@@ -547,6 +561,11 @@ impl Judge<'_> {
     fn user(&self, at: &str, field: &str, user: &str) -> Result<()> {
         if self.users.contains_key(user) {
             Ok(())
+        } else if self.recovery_keys.contains_key(user) {
+            Err(self.invalid(
+                at,
+                format!("`{field}` names '{user}', a recovery key, which holds nothing; name it in `recoverable_by`"),
+            ))
         } else {
             Err(self.invalid(
                 at,
@@ -632,9 +651,28 @@ impl Judge<'_> {
         })
     }
 
+    fn recoverable_by(&self, at: &str, written: &Declaration) -> Result<Vec<String>> {
+        let mut names = written.recoverable_by.clone().unwrap_or_default();
+        names.sort();
+        if names.windows(2).any(|pair| pair.first() == pair.last()) {
+            return Err(self.invalid(at, "`recoverable_by` names one recovery key twice"));
+        }
+        match names
+            .iter()
+            .find(|name| !self.recovery_keys.contains_key(*name))
+        {
+            Some(name) => Err(self.invalid(
+                at,
+                format!("`recoverable_by` names '{name}', which [recovery_keys] does not declare"),
+            )),
+            None => Ok(names),
+        }
+    }
+
     fn storing(&self, at: &str, written: &Declaration) -> Result<Storing> {
         Ok(Storing {
             custody: self.custody(at, written)?,
+            recoverable_by: self.recoverable_by(at, written)?,
             format: written.format.clone().unwrap_or_else(|| "yaml".to_owned()),
             sops_key: written.sops_key.clone(),
             rotation: written.rotation.clone(),
@@ -777,6 +815,7 @@ fn placement_written(written: &Declaration) -> bool {
         || written.shared_with.is_some()
         || written.carried_by.is_some()
         || written.shared.is_some()
+        || written.recoverable_by.is_some()
         || written.format.is_some()
         || written.sops_key.is_some()
         || written.rotation.is_some()

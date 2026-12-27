@@ -1018,6 +1018,26 @@ fn edit_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     Ok(abort::exit_code(status))
 }
 
+/// What each declared recovery key can open, narrowed to one person's entries
+/// when a report is; empty, with nothing more evaluated, where none is declared.
+fn recovery_keys(
+    workspace: &safix_core::Workspace,
+    only: Option<&str>,
+) -> Result<Vec<safix_core::recovery::Opened>, Refusal> {
+    let notes = &workspace.governed_files()?.recovery_keys;
+    if notes.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut opened = safix_core::recovery::opened(workspace.placements()?, notes);
+    if let Some(user) = only {
+        for key in &mut opened {
+            key.entries.retain(|entry| entry.user == user);
+        }
+        opened.retain(|key| !key.entries.is_empty());
+    }
+    Ok(opened)
+}
+
 /// The policy regenerated, every governed file re-wrapped to it, and — with
 /// a vault declared — readable-layout content relocated into or out of it.
 fn fix_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
@@ -1033,6 +1053,10 @@ fn fix_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     }
     let workspace = workspace()?;
     let status = fix::run(&workspace, &Terminal, assume_yes, rollback)?;
+    crate::output::err!(
+        "{}",
+        render::recovery_keys(&recovery_keys(&workspace, None)?)
+    );
     Ok(abort::exit_code(status))
 }
 
@@ -1090,6 +1114,7 @@ fn check_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     }
 
     let findings = check::run(&workspace, only.as_deref())?;
+    let opened = recovery_keys(&workspace, only.as_deref())?;
     if json::requested() || explain {
         let placements = workspace.placements()?;
         let declared = workspace.contract()?;
@@ -1097,19 +1122,24 @@ fn check_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
             json::context::contract(declared, workspace.profile(), name)
         });
         if json::requested() {
-            json::emit(&json::check::Document::new(
-                only,
-                json::context::declaration(&workspace),
-                json::context::profile(&workspace),
-                &findings,
-                entries,
-            ));
+            json::emit(
+                &json::check::Document::new(
+                    only,
+                    json::context::declaration(&workspace),
+                    json::context::profile(&workspace),
+                    &findings,
+                    entries,
+                )
+                .with_recovery_keys(&opened),
+            );
         } else {
             crate::output::err!("{}", render::report(&findings, &workspace.declared()));
             crate::output::err!("{}", render::explanation(&entries));
+            crate::output::err!("{}", render::recovery_keys(&opened));
         }
     } else {
         crate::output::err!("{}", render::report(&findings, &workspace.declared()));
+        crate::output::err!("{}", render::recovery_keys(&opened));
     }
     Ok(if findings.iter().any(check::Finding::fails) {
         ExitCode::from(1)
@@ -1320,10 +1350,15 @@ fn audit_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
         dispatch.direction,
         &dispatch.names,
     )?;
+    // Without the notes: they are in an attribute an audit does not otherwise
+    // evaluate, and the placements alone name every key an entry gives access.
+    let opened =
+        safix_core::recovery::opened(workspace.placements()?, &std::collections::BTreeMap::new());
     if json::requested() {
-        json::emit(&json::audit::Document::new(&report));
+        json::emit(&json::audit::Document::new(&report).with_recovery_keys(&opened));
     } else {
         crate::output::err!("{}", render::audit(&report));
+        crate::output::err!("{}", render::recovery_keys(&opened));
     }
 
     Ok(if report.is_clean() {

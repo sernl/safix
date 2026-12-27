@@ -51,6 +51,15 @@ impl Declared {
             Self::File(file) => format!("a [profiles.<profile>] table of {file}"),
         }
     }
+
+    /// The field of an entry that names its recovery keys.
+    #[must_use]
+    pub const fn recoverable_by(&self) -> &'static str {
+        match self {
+            Self::Flake => "recoverableBy",
+            Self::File(_) => "recoverable_by",
+        }
+    }
 }
 
 #[cfg(test)]

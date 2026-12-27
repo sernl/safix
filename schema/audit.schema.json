@@ -20,9 +20,35 @@
       "type": "array",
       "description": "Every safix entry more than one compared store mapping names, with what each store holds against safix. A view across the targets above; it never moves `ok`. Absent when no entry is mapped to more than one store.",
       "items": { "$ref": "#/$defs/linked" }
+    },
+    "recoveryKeys": {
+      "type": "array",
+      "description": "Every recovery key an entry names, and every entry it can open, whatever targets the run compared. It never moves `ok`. Absent when no entry names one.",
+      "items": { "$ref": "#/$defs/recoveryKey" }
     }
   },
   "$defs": {
+    "recoveryKey": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "opens"],
+      "properties": {
+        "name": { "type": "string" },
+        "opens": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["user", "name", "file"],
+            "properties": {
+              "user": { "type": "string" },
+              "name": { "type": "string" },
+              "file": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
     "linked": {
       "type": "object",
       "additionalProperties": false,

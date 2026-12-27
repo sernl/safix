@@ -36,6 +36,15 @@
 //!   `declaration_invalid-grantee-without-recipient`.
 //! - `storageViolations` (`:305-340`): `declaration_invalid-storage-malformed`,
 //!   `declaration_invalid-storage-overlap`.
+//! - `subjectNameCollision` and `unsafeSubjectName`, for a recovery key and a
+//!   person: `declaration_invalid-recovery-key-called-like-a-user`,
+//!   `declaration_invalid-recovery-key-name`.
+//! - `emptyRecoveryNote`: `declaration_invalid-recovery-key-empty-note`.
+//! - `sharedRecoveryRecipient`:
+//!   `declaration_invalid-recovery-key-is-a-persons-recipient`,
+//!   `declaration_invalid-recovery-key-is-a-persons-spare`,
+//!   `declaration_invalid-recovery-key-is-another-recovery-key`.
+//! - `recoverablePublic`: `declaration_invalid-recovery-key-on-a-public-output`.
 //!
 //! Reachable in the registry's shape, but refused earlier by the parser or the
 //! merge, so the reference rule never sees such a registry:
@@ -55,10 +64,14 @@
 //!   since a carried entry names at least its carriers.
 //! - `ownAndShared` (`:2357-2373`): `declaration_invalid-grant-to-holder`.
 //! - `sharedTwice` (`:2374-2392`): `declaration_invalid-duplicate-grantee`.
+//! - `unknownRecoveryKey`: `declaration_invalid-recovery-key-undeclared`,
+//!   `declaration_invalid-recovery-key-names-a-user`,
+//!   `declaration_invalid-recovery-key-named-twice`.
 //!
 //! Unreachable, because each needs a machine, service, group, organization or
 //! silo, none of which a declaration file declares:
-//! `unsafeSubjectName` (`:1933-1940`), `subjectNameCollision` (`:1970-1986`),
+//! `unsafeSubjectName` (`:1933-1940`) and `subjectNameCollision`
+//! (`:1970-1986`) for any subject but a recovery key,
 //! `machineOwner` (`:2159-2168`), `serviceOwner` (`:2169-2181`),
 //! `undeclaredEscrow` (`:2182-2189`), `escrowToEmptyCustody` (`:2193-2203`),
 //! `emptyCustodyReach` (`:2204-2213`), `undeclaredManager` (`:2214-2221`),
@@ -66,7 +79,8 @@
 //! `serviceMachine` (`:2245-2252`), `unknownGroupMember` (`:2253-2264`),
 //! `groupCycle` (`:2265-2275`), `unknownSiloGroup` (`:2276-2283`),
 //! `groupInTwoSilos` (`:2291-2301`), `emptyServiceGrant` (`:2320-2335`),
-//! `emptyReach` (`:2336-2350`) and `crossSiloAudience` (`:2393-2421`).
+//! `emptyReach` (`:2336-2350`), `crossSiloAudience` (`:2393-2421`) and
+//! `crossSiloRecoveryKey`.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -202,17 +216,21 @@ impl Registry {
 
     /// `audienceOf`.
     fn audience_of(&self, owner: &str, name: &str) -> Vec<String> {
-        if self.is_shared(owner, name) {
-            return self.carriers_of(name);
-        }
         let mut audience: BTreeSet<String> = BTreeSet::new();
-        audience.insert(owner.to_owned());
-        if let Some(person) = self.users.get(owner) {
-            for (grantee, granted) in &person.shared_with {
-                if granted.contains(name) {
-                    audience.insert(grantee.clone());
+        if self.is_shared(owner, name) {
+            audience.extend(self.carriers_of(name));
+        } else {
+            audience.insert(owner.to_owned());
+            if let Some(person) = self.users.get(owner) {
+                for (grantee, granted) in &person.shared_with {
+                    if granted.contains(name) {
+                        audience.insert(grantee.clone());
+                    }
                 }
             }
+        }
+        if let Some(entry) = self.own_entry(owner, name) {
+            audience.extend(entry.recoverable_by.iter().cloned());
         }
         audience.into_iter().collect()
     }
@@ -231,12 +249,13 @@ impl Registry {
 
     /// `audienceRecipients`.
     fn audience_recipients(&self, audience: &[String]) -> Vec<String> {
-        unique(
-            audience
-                .iter()
-                .filter_map(|member| self.users.get(member))
-                .flat_map(recipients_of),
-        )
+        unique(audience.iter().flat_map(|member| {
+            match (self.users.get(member), self.recovery_keys.get(member)) {
+                (Some(person), _) => recipients_of(person),
+                (None, Some(key)) => vec![key.recipient.clone()],
+                (None, None) => Vec::new(),
+            }
+        }))
     }
 
     /// `ownedNames`, over every owner, in owner then name order.
@@ -352,6 +371,17 @@ fn storage_violations(refuse: &Refuse<'_>, registry: &Registry) -> Result<()> {
 
 /// The rules of `violationsIn` a declaration file can reach, in its order.
 fn violations(refuse: &Refuse<'_>, registry: &Registry) -> Result<()> {
+    // subjectNameCollision
+    if let Some(name) = registry
+        .recovery_keys
+        .keys()
+        .find(|name| registry.users.contains_key(*name))
+    {
+        return Err(refuse.at(
+            format!("[recovery_keys.{name}]"),
+            format!("'{name}' is declared in [users] too; users and recovery keys share one name space"),
+        ));
+    }
     // anchorConflict
     let mut anchors: BTreeMap<String, BTreeSet<&str>> = BTreeMap::new();
     for (user, person) in &registry.users {
@@ -367,6 +397,12 @@ fn violations(refuse: &Refuse<'_>, registry: &Registry) -> Result<()> {
                 .or_default()
                 .insert(recipient);
         }
+    }
+    for (name, key) in &registry.recovery_keys {
+        anchors
+            .entry(recovery_anchor(name))
+            .or_default()
+            .insert(&key.recipient);
     }
     if let Some((anchor, _)) = anchors.iter().find(|(_, keys)| keys.len() > 1) {
         return Err(refuse.at(
@@ -410,7 +446,45 @@ fn violations(refuse: &Refuse<'_>, registry: &Registry) -> Result<()> {
             return Err(refuse.at(format!("[users.{owner}]"), message));
         }
     }
+    recovery_key_violations(refuse, registry)?;
     entry_violations(refuse, registry)
+}
+
+/// `recoveryAnchorOf`: the policy anchor one recovery key renders under.
+pub(crate) fn recovery_anchor(name: &str) -> String {
+    format!("{name}-recovery")
+}
+
+/// `emptyRecoveryNote` and `sharedRecoveryRecipient`.
+fn recovery_key_violations(refuse: &Refuse<'_>, registry: &Registry) -> Result<()> {
+    let mut declared: BTreeMap<String, String> = BTreeMap::new();
+    if !registry.recovery_keys.is_empty() {
+        for (user, person) in &registry.users {
+            for key in recipients_of(person) {
+                declared
+                    .entry(crate::recipient::identity(&key))
+                    .or_insert_with(|| format!("[users.{user}]"));
+            }
+        }
+    }
+    for (name, key) in &registry.recovery_keys {
+        let at = format!("[recovery_keys.{name}]");
+        if key.note.trim().is_empty() {
+            return Err(refuse.at(
+                at,
+                "`note` is empty; say where the key is kept, because the note is what finds it when it is needed",
+            ));
+        }
+        let identity = crate::recipient::identity(&key.recipient);
+        if let Some(elsewhere) = declared.get(&identity) {
+            return Err(refuse.at(
+                at,
+                format!("declares a recipient that {elsewhere} also declares; a recovery key opens only the entries that name it, so mint a key of its own"),
+            ));
+        }
+        declared.insert(identity, at);
+    }
+    Ok(())
 }
 
 /// The rules of `violationsIn` about entries and files, in its order.
@@ -447,30 +521,21 @@ fn entry_violations(refuse: &Refuse<'_>, registry: &Registry) -> Result<()> {
 /// `recipientErrors`.
 fn recipient_violations(refuse: &Refuse<'_>, registry: &Registry) -> Result<()> {
     // recipientErrors
-    for (user, person) in &registry.users {
-        if recipients_of(person)
-            .iter()
-            .any(|key| !valid_recipient(key))
-        {
+    for (table, recipients) in recipients_by_table(registry) {
+        if recipients.iter().any(|(key, _)| !valid_recipient(key)) {
             return Err(refuse.at(
-                format!("[users.{user}]"),
+                table,
                 "declares an unsafe recipient or a PGP fingerprint that is not uppercase full-length hexadecimal",
             ));
         }
     }
     // recipientKindErrors
-    for (user, person) in &registry.users {
-        let recipients = person.recipient.iter().map(|key| (key, true)).chain(
-            person
-                .recovery
-                .values()
-                .map(|recovery| (&recovery.key, false)),
-        );
+    for (table, recipients) in recipients_by_table(registry) {
         for (key, primary) in recipients {
             match crate::recipient::declaration_rule(key, &registry.age_plugins, primary) {
                 Some(crate::recipient::DeclarationRule::Undeclared(plugin)) => {
                     return Err(refuse.at(
-                        format!("[users.{user}]"),
+                        table,
                         format!(
                             "names a recipient of the age plugin '{plugin}', which [age_plugins] does not declare"
                         ),
@@ -478,7 +543,7 @@ fn recipient_violations(refuse: &Refuse<'_>, registry: &Registry) -> Result<()> 
                 }
                 Some(crate::recipient::DeclarationRule::InteractivePrimary) => {
                     return Err(refuse.at(
-                        format!("[users.{user}]"),
+                        table,
                         "declares as its own recipient one that needs a person present to decrypt; it belongs among its recovery recipients",
                     ));
                 }
@@ -487,6 +552,28 @@ fn recipient_violations(refuse: &Refuse<'_>, registry: &Registry) -> Result<()> 
         }
     }
     Ok(())
+}
+
+/// Every table declaring recipients, with each recipient and whether it is a
+/// person's own rather than a recovery one.
+fn recipients_by_table(registry: &Registry) -> impl Iterator<Item = (String, Vec<(&str, bool)>)> {
+    let people = registry.users.iter().map(|(user, person)| {
+        let recovery = person.recovery.values();
+        let recipients = person
+            .recipient
+            .iter()
+            .map(|key| (key.as_str(), true))
+            .chain(recovery.map(|recovery| (recovery.key.as_str(), false)))
+            .collect();
+        (format!("[users.{user}]"), recipients)
+    });
+    let keys = registry.recovery_keys.iter().map(|(name, key)| {
+        (
+            format!("[recovery_keys.{name}]"),
+            vec![(key.recipient.as_str(), false)],
+        )
+    });
+    people.chain(keys)
 }
 
 /// `formatAudienceErrors`, `fileCollisions` and `storageViolations`.
@@ -658,6 +745,25 @@ fn generator_violations(
                 return Err(refuse.at(&at, "writes outputs that disagree about sharing; a generator's outputs must agree on shared custody"));
             }
         }
+        // recoverablePublic
+        for (name, (_, owner)) in &placed {
+            let published = placed.keys().any(|other| {
+                generator_of(other)
+                    .and_then(|generator| generator.files.get(*name))
+                    .is_some_and(|file| !file.secret)
+            });
+            if published
+                && *owner == user
+                && registry
+                    .own_entry(owner, name)
+                    .is_some_and(|entry| !entry.recoverable_by.is_empty())
+            {
+                return Err(refuse.at(
+                    format!("'{name}'"),
+                    "names recovery keys in `recoverable_by`, but it is a public output of a generator, stored in the clear, so there is no encrypted file for them to open; drop `recoverable_by`",
+                ));
+            }
+        }
     }
     let mut effective = BTreeMap::new();
     for (name, generator) in registry.generators() {
@@ -814,7 +920,7 @@ impl Resolved<'_> {
             let every = registry.rotation.get(policy)?;
             Some(json!({ "policy": policy, "everySeconds": interval_seconds(every) }))
         });
-        json!({
+        let mut placement = json!({
             "origin": origin,
             "owner": owner,
             "file": entry_file(&registry.audience_file(&audience), entry, name),
@@ -838,7 +944,13 @@ impl Resolved<'_> {
             "logicalAudience": null,
             "rotation": rotation,
             "generator": entry.generator.as_ref().map(|generator| self.generator(name, generator, sources)),
-        })
+        });
+        if !entry.recoverable_by.is_empty()
+            && let Some(fields) = placement.as_object_mut()
+        {
+            fields.insert("recoverableBy".to_owned(), json!(entry.recoverable_by));
+        }
+        placement
     }
 
     /// `audiencesIn`.
@@ -867,7 +979,7 @@ impl Resolved<'_> {
     /// so there is no readable root a migration moves documents out of.
     pub(crate) fn governed_files(&self) -> Value {
         let files: Vec<&String> = self.audiences.keys().collect();
-        json!({
+        let mut governed = json!({
             "encryptedRoot": self.registry.storage.encrypted,
             "extra": [],
             "managed": files,
@@ -875,16 +987,33 @@ impl Resolved<'_> {
             "required": files,
             "publicRoot": self.registry.storage.plaintext_outputs,
             "recordsRoot": self.registry.storage.generator_records,
-        })
+        });
+        let keys = &self.registry.recovery_keys;
+        if !keys.is_empty()
+            && let Some(fields) = governed.as_object_mut()
+        {
+            let notes: Map<String, Value> = keys
+                .iter()
+                .map(|(name, key)| (name.clone(), json!(key.note)))
+                .collect();
+            fields.insert("recoveryKeys".to_owned(), Value::Object(notes));
+        }
+        governed
     }
 
-    /// `user -> every key that user's custody consists of`.
+    /// `subject -> every key that subject holds`: people and recovery keys.
     pub(crate) fn recipients(&self) -> Value {
         Value::Object(
             self.registry
                 .users
                 .iter()
                 .map(|(user, person)| (user.clone(), json!(recipients_of(person))))
+                .chain(
+                    self.registry
+                        .recovery_keys
+                        .iter()
+                        .map(|(name, key)| (name.clone(), json!([key.recipient]))),
+                )
                 .collect(),
         )
     }

@@ -96,6 +96,9 @@ pub struct Document {
     /// Every safix entry more than one compared store mapping names.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub linked: Vec<Linked>,
+    /// What each recovery key an entry names can open.
+    #[serde(rename = "recoveryKeys", skip_serializing_if = "Vec::is_empty")]
+    pub recovery_keys: Vec<super::recovery::RecoveryKey>,
 }
 
 /// One safix entry mapped to more than one store.
@@ -207,7 +210,15 @@ impl Document {
             envelope: Envelope::new(SCHEMA, report.is_clean()),
             targets,
             linked: linked(&report.linked),
+            recovery_keys: Vec::new(),
         }
+    }
+
+    /// The document naming what each recovery key can open.
+    #[must_use]
+    pub fn with_recovery_keys(mut self, opened: &[safix_core::recovery::Opened]) -> Self {
+        self.recovery_keys = super::recovery::keys(opened);
+        self
     }
 }
 

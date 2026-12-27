@@ -16,6 +16,7 @@ pub mod check;
 pub mod context;
 pub mod explain;
 pub mod list;
+pub mod recovery;
 pub mod rotate;
 pub mod schemas;
 pub mod sync;

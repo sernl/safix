@@ -267,6 +267,18 @@ pub fn undeclarable_plugin(name: &str) -> Option<&'static str> {
     }
 }
 
+/// The key a recipient names, for telling two spellings of one key apart from
+/// two keys: an SSH public key without its trailing comment, and any other
+/// recipient as written.
+pub(crate) fn identity(recipient: &str) -> String {
+    if recipient.starts_with("ssh-") {
+        let parts: Vec<&str> = recipient.split(' ').filter(|part| !part.is_empty()).take(2).collect();
+        parts.join(" ")
+    } else {
+        recipient.to_owned()
+    }
+}
+
 /// The type an `age1<type>1…` recipient names, by its shape alone.
 ///
 /// What the declaration rules judge, here and in the nix resolver, which can
