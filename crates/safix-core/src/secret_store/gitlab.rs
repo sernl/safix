@@ -74,10 +74,6 @@ const PAGES: usize = 100;
 /// The store half of a mapping.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "each is one of GitLab's own switches on a variable"
-)]
 struct Side {
     project: Option<String>,
     group: Option<String>,
@@ -800,7 +796,10 @@ mod tests {
             "key": "DB", "environment_scope": "review/*", "variable_type": "env_var",
             "protected": true, "masked": true, "hidden": true, "raw": true,
         });
-        assert!(shop(true).differences(&facts(sound.clone())).is_empty());
+        assert_eq!(
+            shop(true).differences(&facts(sound.clone())),
+            Vec::<String>::new()
+        );
         for (dropped, said) in [
             ("environment_scope", "scope '*'"),
             ("variable_type", "type ''"),
@@ -812,8 +811,10 @@ mod tests {
             let mut document = sound.clone();
             document.as_object_mut().unwrap().remove(dropped);
             let differences = shop(true).differences(&facts(document));
-            assert_eq!(differences.len(), 1, "{dropped}");
-            assert!(differences[0].contains(said), "{differences:?}");
+            assert!(
+                matches!(differences.as_slice(), [one] if one.contains(said)),
+                "{dropped}: {differences:?}"
+            );
         }
     }
 

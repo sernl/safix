@@ -233,8 +233,31 @@ pub fn converge(
         }
     }
 
-    // Then every mapping recording an agreement another mapping's pull made,
-    // and every push, grouped by store.
+    write_stores(
+        progress,
+        endpoints,
+        links,
+        &mut legs,
+        &pull_refused,
+        &mut outcomes,
+    );
+
+    outcomes
+        .into_iter()
+        .map(|outcome| outcome.unwrap_or(Outcome::NotJudged(Error::NoValueRead)))
+        .collect()
+}
+
+/// The second pass: every mapping recording an agreement another mapping's pull
+/// made, and every push, grouped by store.
+fn write_stores(
+    progress: &dyn Progress,
+    endpoints: &mut [&mut dyn Endpoint],
+    links: &[Link<'_>],
+    legs: &mut [Leg],
+    pull_refused: &BTreeMap<(String, String), String>,
+    outcomes: &mut [Option<Outcome>],
+) {
     for index in 0..endpoints.len() {
         let mut together: BTreeMap<&str, Vec<(usize, Prepared)>> = BTreeMap::new();
         for (at, link) in links.iter().enumerate() {
@@ -290,35 +313,12 @@ pub fn converge(
                 }
             });
         }
-        let Some(endpoint) = endpoints.get_mut(index) else {
-            continue;
-        };
-        for pushes in together.into_values() {
-            let writes: Vec<Write<'_>> = pushes
-                .iter()
-                .filter_map(|(at, prepared)| {
-                    Some(Write {
-                        address: &links.get(*at)?.address,
-                        record: &prepared.record,
-                        existing: prepared.existing,
-                        memory: prepared.memory.as_ref(),
-                    })
-                })
-                .collect();
-            let written = endpoint.write_together(&writes);
-            drop(writes);
-            for ((at, prepared), written) in pushes.into_iter().zip(written) {
-                if let Some(slot) = outcomes.get_mut(at) {
-                    *slot = Some(pushed(written, prepared.drifted));
-                }
+        if let Some(endpoint) = endpoints.get_mut(index) {
+            for pushes in together.into_values() {
+                push_together(&mut **endpoint, links, pushes, outcomes);
             }
         }
     }
-
-    outcomes
-        .into_iter()
-        .map(|outcome| outcome.unwrap_or(Outcome::NotJudged(Error::NoValueRead)))
-        .collect()
 }
 
 /// Compare every link and write nothing, for `audit`.
@@ -898,6 +898,34 @@ fn prepare(
         memory,
         drifted,
     })
+}
+
+/// Hand a store the pushes it takes in one write, each with the index of its
+/// link, and fill in what became of each.
+fn push_together(
+    endpoint: &mut dyn Endpoint,
+    links: &[Link<'_>],
+    pushes: Vec<(usize, Prepared)>,
+    outcomes: &mut [Option<Outcome>],
+) {
+    let writes: Vec<Write<'_>> = pushes
+        .iter()
+        .filter_map(|(at, prepared)| {
+            Some(Write {
+                address: &links.get(*at)?.address,
+                record: &prepared.record,
+                existing: prepared.existing,
+                memory: prepared.memory.as_ref(),
+            })
+        })
+        .collect();
+    let written = endpoint.write_together(&writes);
+    drop(writes);
+    for ((at, prepared), written) in pushes.into_iter().zip(written) {
+        if let Some(slot) = outcomes.get_mut(at) {
+            *slot = Some(pushed(written, prepared.drifted));
+        }
+    }
 }
 
 /// What a push is reported as.
