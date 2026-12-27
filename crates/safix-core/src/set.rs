@@ -226,6 +226,7 @@ pub fn run_committing(
         &written,
         Some(&identity),
     )?;
+    crate::pending::disclose(workspace, progress, std::slice::from_ref(&relative))?;
     if workspace.vault_root() != workspace.root() {
         progress.write(&workspace.disclose_lock_bump());
     }

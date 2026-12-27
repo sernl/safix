@@ -259,6 +259,7 @@ refusal_codes! {
     InstallRuntimeDirUnknown => "safix::install_runtime_dir_unknown",
     InstallSshKeyCommandFailed => "safix::install_ssh_key_command_failed",
     InstallCopyDestinationUnsafe => "safix::install_copy_destination_unsafe",
+    MachinePending => "safix::machine_pending",
     DeclarationFileUnparsable => "safix::declaration_file_unparsable",
     DeclarationFieldRefused => "safix::declaration_field_refused",
     DeclarationInvalid => "safix::declaration_invalid",

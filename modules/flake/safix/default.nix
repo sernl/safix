@@ -408,10 +408,14 @@ in
     delegation = resolve.delegationOf registry;
 
     # The subject records themselves, as the consumption modules read them: a
-    # machine's tags default a profile that names it, and nothing else here is
-    # read outside this namespace.
+    # machine's tags default a profile that names it, `pending` makes its
+    # installer refuse, and nothing else here is read outside this namespace.
+    # `pending` is present only where it is set, so a fleet declaring none
+    # projects the records it always has.
     subjects = {
-      machines = lib.mapAttrs (_: m: { inherit (m) owner tags; }) cfg.machines;
+      machines = lib.mapAttrs (
+        _: m: { inherit (m) owner tags; } // lib.optionalAttrs m.pending { inherit (m) pending; }
+      ) cfg.machines;
       services = lib.mapAttrs (_: s: {
         inherit (s)
           machines

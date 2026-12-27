@@ -266,17 +266,18 @@ pub fn run(
 /// names no recipient.
 fn resolve_machine(workspace: &Workspace, machine: &str) -> Result<String> {
     let subjects = workspace.subjects()?;
-    if !subjects.machines.contains_key(machine) {
+    let Some(subject) = subjects.machines.get(machine) else {
         return Err(Error::UnknownMachine {
             machine: machine.to_owned(),
             declared: subjects.machines.keys().cloned().collect(),
         });
-    }
+    };
     let recipients = workspace.recipients()?;
     match recipients.0.get(machine).and_then(|keys| keys.first()) {
         Some(recipient) => Ok(recipient.clone()),
         None => Err(Error::MachineHasNoRecipient {
             machine: machine.to_owned(),
+            pending: subject.pending,
         }),
     }
 }

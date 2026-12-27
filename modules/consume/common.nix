@@ -42,6 +42,14 @@ let
     "safix: '${toString file}', the ciphertext file of resolved entry '${name}', is not in the Nix store. Add it to the Nix store or set safix.installer.validate to false";
   wasSet = option: option.highestPrio < (lib.mkOptionDefault null).priority;
 
+  # Whether the machine this profile is bound to has yet to be enrolled. Read
+  # with a default because the projection carries the field only where it is set.
+  isPending =
+    cfg:
+    cfg.machine != null
+    && cfg.lib != null
+    && (cfg.lib.subjects.machines.${cfg.machine} or { }).pending or false;
+
   deploymentOptions = {
     mode = mkOption {
       type = types.str;
@@ -301,6 +309,21 @@ let
       e:
       "safix: '${e.name}' is delivered as a copy to ${e.path}, inside the current-generation link, which would write it into the generation. Leave path at its default, below copy under the mount point, or name a path outside the store."
     ) copiesIntoTheLink
+    ++
+      map
+        (
+          e:
+          "safix: '${e.name}' is installed in the ${e.neededFor} phase, and flake.safix.machines.${cfg.machine} is pending, so nothing would be there to read: a missing password or disk key can lock you out of the host. Give the host an identity first (`safix upload ${cfg.machine} --directory`), declare its recipient and remove pending; or withhold this entry until the host is enrolled."
+        )
+        (
+          lib.filter (
+            e:
+            builtins.elem e.neededFor [
+              "users"
+              "initrd"
+            ]
+          ) (lib.optionals (isPending cfg) entries)
+        )
     ++ (
       if scope == "system" then
         lib.map (
@@ -613,6 +636,8 @@ let
   '';
 
   # Presence/readability only: this deliberately does not decrypt during preflight.
+  # Absent for a pending machine, whose installer refuses in one voice whether or
+  # not its identity is there yet.
   identityPreflight =
     {
       cfg,
@@ -627,7 +652,7 @@ let
       command = identity.sshKeyCommand or null;
       q = lib.escapeShellArg;
     in
-    ''
+    lib.optionalString (!isPending cfg) ''
       safixIdentityFailed=0
       ${lib.optionalString (key != null && !generateKey) ''
         if [ ! -f ${q (toString key)} ] || [ ! -r ${q (toString key)} ]; then
@@ -831,6 +856,10 @@ let
     }:
     let
       errors = deploymentErrors cfg;
+      pending = isPending cfg;
+      # Nothing opens a pending machine's documents, which may not have been
+      # written yet, so its manifest names them as text and is held to its schema.
+      validate = cfg.installer.validate && !pending;
       files = lib.unique (map (e: e.sopsFile) entries);
       fileErrors = lib.concatMap (
         e:
@@ -846,7 +875,7 @@ let
               file = e.sopsFile;
             })
       ) entries;
-      failures = errors ++ lib.optionals cfg.installer.validate fileErrors;
+      failures = errors ++ lib.optionals validate fileErrors;
       suffix = phaseSuffix.${phase};
     in
     if failures != [ ] then
@@ -857,7 +886,9 @@ let
         text = builtins.toJSON (
           {
             version = 1;
-            secrets = map entryManifest entries;
+            secrets = map (
+              e: entryManifest e // lib.optionalAttrs pending { sopsFile = toString e.sopsFile; }
+            ) entries;
             inherit templates;
             secretsMountPoint = "${cfg.installer.secretsMountPoint}${suffix}";
             symlinkPath = "${cfg.installer.symlinkPath}${suffix}";
@@ -872,7 +903,7 @@ let
               secretChanges = builtins.elem "secretChanges" cfg.installer.log;
             };
             manifestInputHash =
-              if cfg.installer.validate then
+              if validate then
                 builtins.hashString "sha256" (lib.concatMapStrings (file: builtins.hashFile "sha256" file) files)
               else
                 null;
@@ -880,10 +911,11 @@ let
           // lib.optionalAttrs ((identity.gnupgHome or null) != null) {
             gnupgHome = toString identity.gnupgHome;
           }
+          // lib.optionalAttrs pending { pendingMachine = cfg.machine; }
         );
         checkPhase = ''
           ${cfg.installer.validationPackage}/bin/safix install --check-mode=${
-            if cfg.installer.validate then "document" else "manifest"
+            if validate then "document" else "manifest"
           } --ignore-passwd "$out"
         '';
       };

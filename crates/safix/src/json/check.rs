@@ -272,6 +272,9 @@ fn entry_fields(finding: &Finding) -> Option<Value> {
         Finding::ToolResolvedFromPath { tool, variable } => {
             json!({ "tool": tool, "variable": variable })
         }
+        Finding::MachinePending { machine, files } => {
+            json!({ "machine": machine, "files": files })
+        }
         _ => return None,
     })
 }
@@ -431,6 +434,10 @@ mod tests {
                 tool: "sops",
                 variable: "SAFIX_SOPS",
             },
+            Finding::MachinePending {
+                machine: text("web"),
+                files: vec![text("secrets/safix/shared/alice,web/secrets.yaml")],
+            },
         ]
     }
 
@@ -480,7 +487,10 @@ mod tests {
         let declared = Declared::File(text("safix.toml"));
         for one in every_variant() {
             let rendered = crate::render::report(std::slice::from_ref(&one), &declared);
-            if matches!(one, Finding::UngovernableExtra { .. }) {
+            if matches!(
+                one,
+                Finding::UngovernableExtra { .. } | Finding::MachinePending { .. }
+            ) {
                 continue;
             }
             assert!(

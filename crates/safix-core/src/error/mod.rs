@@ -1886,11 +1886,15 @@ pub enum Error {
     /// The named machine is declared and names no recipient.
     #[error(
         "'{machine}' is a declared machine with no recipient, so there is nothing to check \
-        supplied identity material against. Declare flake.safix.machines.{machine}.recipient."
+        supplied identity material against. Declare flake.safix.machines.{machine}.recipient{}.",
+        if *.pending { " and remove its pending" } else { "" }
     )]
     MachineHasNoRecipient {
         /// The machine whose recipient is null.
         machine: String,
+        /// Whether the machine is declared pending, which declaring its
+        /// recipient ends.
+        pending: bool,
     },
 
     /// A write was asked for and no `--identity` named material to write.
@@ -2269,6 +2273,16 @@ pub enum Error {
         path: String,
         /// What the path's filesystem is.
         filesystem: String,
+    },
+
+    /// An installation ran on a machine declared before its recipient is
+    /// known, so there is nothing it could install.
+    #[error("{}", prose::machine_pending(machine, *printed))]
+    MachinePending {
+        /// The machine.
+        machine: String,
+        /// Whether the host's recipient was printed ahead of this refusal.
+        printed: bool,
     },
 
     /// A declaration file is not a TOML document.

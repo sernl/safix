@@ -42,6 +42,7 @@
           { "$ref": "#/$defs/valuelessOptional" },
           { "$ref": "#/$defs/presenceUnsatisfied" },
           { "$ref": "#/$defs/toolResolvedFromPath" },
+          { "$ref": "#/$defs/machinePending" },
           { "$ref": "#/$defs/unknownFinding" }
         ]
       }
@@ -272,6 +273,18 @@
         "variable": { "type": "string" }
       }
     },
+    "machinePending": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "fails", "remedies", "machine", "files"],
+      "properties": {
+        "code": { "const": "safix::check::machine_pending" },
+        "fails": { "const": true },
+        "remedies": { "$ref": "#/$defs/remedies" },
+        "machine": { "type": "string" },
+        "files": { "type": "array", "items": { "type": "string" }, "description": "Every file whose audience names the machine, none of them encrypted to it yet." }
+      }
+    },
     "valuelessPublic": {
       "type": "object",
       "additionalProperties": false,
@@ -438,7 +451,8 @@
               "safix::check::vault_relocation_pending",
               "safix::check::valueless_optional",
               "safix::check::presence_unsatisfied",
-              "safix::check::tool_resolved_from_path"
+              "safix::check::tool_resolved_from_path",
+              "safix::check::machine_pending"
             ]
           }
         },

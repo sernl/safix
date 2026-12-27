@@ -937,6 +937,10 @@ pub struct Audience {
     /// The container whose recipient metadata is inspected.
     #[serde(default)]
     pub format: crate::ciphertext::Format,
+    /// Machines the file is for and is not encrypted to, because each is
+    /// declared pending, in name order; absent from the projection when empty.
+    #[serde(default)]
+    pub pending: Vec<String>,
 }
 
 /// `file -> audience`, over every file a declaration places a secret in.
@@ -1949,6 +1953,10 @@ pub struct MachineSubject {
     pub owner: Option<String>,
     /// The tags this machine carries.
     pub tags: Vec<String>,
+    /// Whether the machine is declared before its recipient is known; absent
+    /// from the projection when false.
+    #[serde(default)]
+    pub pending: bool,
 }
 
 /// One declared service, as `flake.safix.lib.subjects.services` projects it.

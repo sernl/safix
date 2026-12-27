@@ -189,8 +189,34 @@ fn push_finding(out: &mut String, finding: &Finding, declared: &Declared) {
         Finding::ValuelessOptional { .. }
         | Finding::PresenceUnsatisfied { .. }
         | Finding::ToolResolvedFromPath { .. } => push_declaration_file(out, finding),
+        Finding::MachinePending { machine, files } => push_pending(out, machine, files),
         _ => {}
     }
+}
+
+/// A machine granted secrets before its recipient is known.
+fn push_pending(out: &mut String, machine: &str, files: &[String]) {
+    headline(
+        out,
+        &format!(
+            "{machine} is pending: no recipient is declared for it, so nothing is encrypted to \
+             it and its installation refuses."
+        ),
+    );
+    if !files.is_empty() {
+        detail(out, "is not yet among those who can open:");
+        for file in files {
+            item(out, file);
+        }
+    }
+    remedy(
+        out,
+        &format!(
+            "set flake.safix.machines.{machine}.recipient to the recipient its refused \
+             installation prints, and remove pending:"
+        ),
+    );
+    remedy(out, &format!("{PROGRAM} fix"));
 }
 
 /// What a declaration file's own promises make of the tree: optional values,

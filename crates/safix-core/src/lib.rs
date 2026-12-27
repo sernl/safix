@@ -125,6 +125,7 @@ pub mod pass;
 pub mod pass_tree;
 pub mod passbolt;
 pub mod passphrase;
+mod pending;
 mod probe;
 pub mod progress;
 pub mod protonpass;
