@@ -281,6 +281,7 @@ refusal_codes! {
     PresenceViolated => "safix::presence_violated",
     EncodingInvalid => "safix::encoding_invalid",
     ExtractionFailed => "safix::extraction_failed",
+    KeyUnconvertible => "safix::key_unconvertible",
     CompositionUnresolved => "safix::composition_unresolved",
     ValueNotEnvironmentSafe => "safix::value_not_environment_safe",
     ValueNotRepresentable => "safix::value_not_representable",

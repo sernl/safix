@@ -449,6 +449,21 @@ in
                     default = null;
                     description = "The field of a structured value that is delivered instead of the whole value.";
                   };
+                  type = lib.mkOption {
+                    type = lib.types.nullOr lib.types.str;
+                    default = null;
+                    description = ''The certificate or key another entry's value is converted to: "x509_certificate", "x509_certificate_chain", "x509_issuer_chain" or "pkcs8_private_key", which makes this entry derived; it needs `from`.'';
+                  };
+                  from = lib.mkOption {
+                    type = lib.types.nullOr lib.types.str;
+                    default = null;
+                    description = "The entry a conversion `type` reads; an extraction names its source as `extract.from`.";
+                  };
+                  format = lib.mkOption {
+                    type = lib.types.nullOr lib.types.str;
+                    default = null;
+                    description = ''The encoding a conversion `type` is delivered in: "pem", as null is, or "der" for one certificate or key, which needs `asPath`.'';
+                  };
                 };
               }
             );
@@ -465,8 +480,9 @@ in
               How each entry of the default profile is delivered to a process,
               keyed by its entry name or its variable, as `[profiles.default]`
               of a `safix.toml` declares it. An entry stored here names a
-              placement some user holds; a `composed` entry or one that
-              extracts `from` another is derived and is stored nowhere.
+              placement some user holds; a `composed` entry, one that extracts
+              `from` another and one converted `from` another are derived and
+              are stored nowhere.
             '';
           };
           scopes = lib.mkOption {

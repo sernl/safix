@@ -11,6 +11,7 @@ use super::parse::{
     RecoveryKey, Required, User,
 };
 use super::{DEFAULT_PROFILE, FILE_NAME};
+use crate::key_format::{KeyEncoding, KeyType};
 use crate::model::{OptionValue, PromptKind, TypedKind};
 use crate::{Error, Result};
 
@@ -89,6 +90,15 @@ pub(crate) struct Asking {
     pub(crate) table: bool,
 }
 
+/// The certificate or key a derived declaration delivers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Conversion {
+    pub(crate) kind: KeyType,
+    pub(crate) format: KeyEncoding,
+    /// The entry name whose value is converted.
+    pub(crate) from: String,
+}
+
 /// One declaration as it stands in one profile.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Effective {
@@ -109,6 +119,7 @@ pub(crate) struct Effective {
     pub(crate) composed: Option<String>,
     pub(crate) encoding: Option<String>,
     pub(crate) extract: Option<Extract>,
+    pub(crate) conversion: Option<Conversion>,
     /// `None` for a value derived, or asked for each run, rather than stored.
     pub(crate) storing: Option<Storing>,
     /// `None` for a value nothing generates.
@@ -399,6 +410,10 @@ fn overlay(own: &Declaration, base: &Declaration) -> Declaration {
         composed: own.composed.clone().or_else(|| base.composed.clone()),
         encoding: own.encoding.clone().or_else(|| base.encoding.clone()),
         extract: own.extract.clone().or_else(|| base.extract.clone()),
+        convert_from: own
+            .convert_from
+            .clone()
+            .or_else(|| base.convert_from.clone()),
         held_by: custody.held_by.clone(),
         shared_with: custody.shared_with.clone(),
         carried_by: custody.carried_by.clone(),
@@ -439,6 +454,15 @@ impl Judge<'_> {
             file: self.file.to_owned(),
             table: table.to_owned(),
             rule: rule.into(),
+        }
+    }
+
+    fn refused(&self, table: &str, field: &str, reason: &str) -> Error {
+        Error::DeclarationFieldRefused {
+            file: self.file.to_owned(),
+            table: table.to_owned(),
+            field: field.to_owned(),
+            reason: reason.to_owned(),
         }
     }
 
@@ -490,13 +514,74 @@ impl Judge<'_> {
         Ok(effective)
     }
 
+    /// The conversion a declaration's `type` asks for, taking `format` and
+    /// `from` with it, so that what is left is judged as any derived
+    /// declaration is.
+    fn conversion(&self, at: &str, written: &mut Declaration) -> Result<Option<Conversion>> {
+        let Some(kind) = written.kind.as_deref().and_then(KeyType::from_name) else {
+            if written.convert_from.is_some() {
+                return Err(self.refused(at, "from", parse::NO_CONVERSION));
+            }
+            if written
+                .format
+                .as_deref()
+                .is_some_and(|format| KeyEncoding::from_name(format).is_some())
+            {
+                return Err(self.refused(at, "format", NO_KEY_ENCODING));
+            }
+            return Ok(None);
+        };
+        if written.composed.is_some() || written.extract.is_some() || written.encoding.is_some() {
+            return Err(self.invalid(
+                at,
+                "converts another declaration's value, so it sets no composed, extract or encoding; those belong on the declaration `from` names",
+            ));
+        }
+        let from = written.convert_from.take().ok_or_else(|| {
+            self.invalid(
+                at,
+                format!(
+                    "sets the conversion type {} without `from`, which names the declaration converted",
+                    kind.as_str()
+                ),
+            )
+        })?;
+        let format = match written.format.take() {
+            None => KeyEncoding::default(),
+            Some(format) => KeyEncoding::from_name(&format).ok_or_else(|| {
+                self.invalid(
+                    at,
+                    "beside a conversion `type`, `format` is pem or der; the ciphertext format belongs on the declaration `from` names",
+                )
+            })?,
+        };
+        if format == KeyEncoding::Der && !kind.has_der() {
+            return Err(self.invalid(
+                at,
+                format!(
+                    "asks for {} as der; a chain is several certificates, which only pem carries",
+                    kind.as_str()
+                ),
+            ));
+        }
+        if format == KeyEncoding::Der && written.as_path != Some(true) {
+            return Err(self.invalid(
+                at,
+                "asks for der, whose bytes no environment variable carries; set as_path = true to deliver a file",
+            ));
+        }
+        Ok(Some(Conversion { kind, format, from }))
+    }
+
     fn declaration(
         &self,
         at: &str,
-        written: Declaration,
+        mut written: Declaration,
         defaults: &Defaults,
     ) -> Result<Effective> {
-        let derived = written.composed.is_some()
+        let conversion = self.conversion(at, &mut written)?;
+        let derived = conversion.is_some()
+            || written.composed.is_some()
             || written
                 .extract
                 .as_ref()
@@ -593,6 +678,7 @@ impl Judge<'_> {
             composed: written.composed,
             encoding: written.encoding,
             extract: written.extract,
+            conversion,
             storing,
             generating,
         })
@@ -818,8 +904,9 @@ impl Judge<'_> {
                 .extract
                 .as_ref()
                 .and_then(|extract| extract.from.as_ref())
+                .or(one.conversion.as_ref().map(|conversion| &conversion.from))
             {
-                let (target, _) = effective.get_key_value(source).ok_or_else(|| {
+                let (target, read) = effective.get_key_value(source).ok_or_else(|| {
                     self.invalid(
                         at,
                         format!(
@@ -828,6 +915,7 @@ impl Judge<'_> {
                         ),
                     )
                 })?;
+                self.source(at, one, read)?;
                 targets.push(target.as_str());
             }
             edges.insert(entry, targets);
@@ -842,6 +930,36 @@ impl Judge<'_> {
                     format!("`composed` and `from` form a cycle through {cycle}"),
                 ));
             }
+        }
+        Ok(())
+    }
+
+    /// What `from` may name: not a converted declaration, whose own source is
+    /// the one to read, and for a conversion not a PKCS#12 archive.
+    fn source(&self, at: &str, one: &Effective, read: &Effective) -> Result<()> {
+        if read.conversion.is_some() {
+            return Err(self.invalid(
+                at,
+                format!(
+                    "`{}` reads from `{}`, which is converted itself; name the declaration that one reads from",
+                    one.key, read.key
+                ),
+            ));
+        }
+        let remedy = match read.kind.as_deref() {
+            Some("x509_identity") => {
+                "an x509_identity, which is a PKCS#12 archive and is not decoded; convert the certificate or private_key output of its generator"
+            }
+            Some("pkcs12_keystore") => {
+                "a pkcs12_keystore, which is a PKCS#12 archive and is not decoded; convert the declaration its key or certificate comes from"
+            }
+            _ => return Ok(()),
+        };
+        if one.conversion.is_some() {
+            return Err(self.invalid(
+                at,
+                format!("`{}` converts `{}`, {remedy}", one.key, read.key),
+            ));
         }
         Ok(())
     }
@@ -939,6 +1057,10 @@ impl Judge<'_> {
     }
 }
 
+/// Why `pem` and `der` are refused where nothing is converted.
+const NO_KEY_ENCODING: &str = "pem and der are the encodings of a conversion `type`; on a stored \
+    declaration `format` is the ciphertext format";
+
 fn placement_written(written: &Declaration) -> bool {
     written.held_by.is_some()
         || written.shared_with.is_some()
@@ -1006,6 +1128,122 @@ mod tests {
 
     fn declarations(body: &str) -> Result<Declarations> {
         Declarations::from_file(parse::parse_named(&format!("{HEAD}{body}"), "safix.toml")?)
+    }
+
+    #[test]
+    fn a_conversion_is_derived_and_takes_its_encoding_from_format() {
+        let declared = declarations(
+            "[profiles.default]\nTLS = { format = \"binary\" }\n\
+             CERT = { type = \"x509_certificate\", from = \"TLS\" }\n\
+             [profiles.production]\nCERT = { format = \"der\", as_path = true }\n",
+        )
+        .unwrap();
+        let cert = one(&declared, "default", "cert");
+        assert_eq!(
+            cert.conversion,
+            Some(Conversion {
+                kind: KeyType::Certificate,
+                format: KeyEncoding::Pem,
+                from: "tls".to_owned(),
+            })
+        );
+        assert_eq!(cert.storing, None);
+        let production = one(&declared, "production", "cert");
+        assert_eq!(
+            production.conversion.as_ref().map(|one| one.format),
+            Some(KeyEncoding::Der)
+        );
+        assert_eq!(
+            one(&declared, "default", "tls")
+                .storing
+                .as_ref()
+                .map(|storing| storing.format.as_str()),
+            Some("binary")
+        );
+    }
+
+    #[test]
+    fn key_encodings_and_sources_without_a_conversion_are_refused_by_name() {
+        for (body, field) in [
+            ("A = { format = \"pem\" }", "`format`"),
+            ("A = { type = \"password\", format = \"der\" }", "`format`"),
+            ("A = {}\nB = { from = \"A\" }", "`from`"),
+            (
+                "A = {}\nB = { type = \"x509_identity\", from = \"A\" }",
+                "`from`",
+            ),
+        ] {
+            let error = declarations(&format!("[profiles.default]\n{body}\n")).unwrap_err();
+            assert_eq!(
+                error.code().as_str(),
+                "safix::declaration_field_refused",
+                "{body}: {error}"
+            );
+            assert!(error.to_string().contains(field), "{body}: {error}");
+        }
+    }
+
+    #[test]
+    fn a_conversion_is_refused_each_misuse() {
+        for (fields, says) in [
+            ("type = \"x509_certificate\"", "without `from`"),
+            (
+                "type = \"x509_certificate\", from = \"TLS\", format = \"binary\"",
+                "is pem or der",
+            ),
+            (
+                "type = \"x509_certificate\", from = \"TLS\", format = \"der\"",
+                "as_path = true",
+            ),
+            (
+                "type = \"x509_certificate_chain\", from = \"TLS\", format = \"der\", as_path = true",
+                "only pem carries",
+            ),
+            (
+                "type = \"x509_certificate\", from = \"TLS\", encoding = \"base64\"",
+                "sets no composed, extract or encoding",
+            ),
+            (
+                "type = \"x509_certificate\", from = \"TLS\", mode = \"0444\"",
+                "has no placement",
+            ),
+            (
+                "type = \"x509_certificate\", from = \"TLS\", default = \"d\"",
+                "sets no default",
+            ),
+            (
+                "type = \"x509_certificate\", from = \"TLS\", generate = true",
+                "nothing is generated into it",
+            ),
+            (
+                "type = \"x509_certificate\", from = \"NONE\"",
+                "does not declare",
+            ),
+            (
+                "type = \"x509_certificate\", from = \"OTHER\"",
+                "is converted itself",
+            ),
+            (
+                "from = \"OTHER\", extract = { format = \"json\", pointer = \"/a\" }",
+                "is converted itself",
+            ),
+            (
+                "type = \"pkcs8_private_key\", from = \"P12\"",
+                "PKCS#12 archive",
+            ),
+        ] {
+            let error = declarations(&format!(
+                "[profiles.default]\nTLS = {{}}\nP12 = {{ type = \"x509_identity\" }}\n\
+                 OTHER = {{ type = \"x509_issuer_chain\", from = \"TLS\" }}\nX = {{ {fields} }}\n"
+            ))
+            .unwrap_err();
+            assert_eq!(
+                error.code().as_str(),
+                "safix::declaration_invalid",
+                "{fields}: {error}"
+            );
+            assert!(error.to_string().contains(says), "{fields}: {error}");
+        }
     }
 
     #[test]

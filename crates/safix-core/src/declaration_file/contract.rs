@@ -49,19 +49,29 @@ fn declaration(profile: &str, entry: &str, one: &Effective) -> Value {
         "encoding": one.encoding,
         "extract": extract,
     });
-    // Written only where declared, so a file declaring neither projects what
-    // it did before the fields existed.
-    if let Some(contract) = contract.as_object_mut() {
+    // Present only where declared, so that every other contract stays the one
+    // a reader without these fields accepts.
+    if let Some(fields) = contract.as_object_mut() {
         if let Some(asking) = &one.asking {
             let prompt = if asking.table {
                 json!({ "type": asking.kind, "description": asking.description })
             } else {
                 Value::Bool(true)
             };
-            contract.insert("prompt".to_owned(), prompt);
+            fields.insert("prompt".to_owned(), prompt);
         }
         if one.unstored {
-            contract.insert("stored".to_owned(), Value::Bool(false));
+            fields.insert("stored".to_owned(), Value::Bool(false));
+        }
+        if let Some(conversion) = &one.conversion {
+            fields.insert(
+                "conversion".to_owned(),
+                json!({
+                    "type": conversion.kind.as_str(),
+                    "format": conversion.format.as_str(),
+                    "from": conversion.from,
+                }),
+            );
         }
     }
     contract

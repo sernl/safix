@@ -399,6 +399,7 @@
           # evaluated entry, so a re-default is a failing diff even where no
           # fixture happens to exercise the field.
           defaults = lib.mapAttrs (name: _: entrySubOptions.${name}.default) {
+            conversion = null;
             delivery = null;
             format = null;
             gid = null;
@@ -432,6 +433,7 @@
 
         expected = {
           fields = [
+            "conversion"
             "delivery"
             "format"
             "gid"
@@ -451,6 +453,7 @@
           ];
 
           defaults = {
+            conversion = null;
             delivery = "link";
             format = "yaml";
             gid = 0;

@@ -101,6 +101,11 @@
           owner = "alice";
           restartUnits = [ "org.nixos.web" ];
         };
+        safix.convertedSecrets."tls.der" = {
+          from = "token";
+          type = "x509_certificate";
+          format = "der";
+        };
         safix.templates."app.env".content = "TOKEN=<safix:token>\n";
       };
 
@@ -287,15 +292,19 @@
               userMode
               ageSshKeyPaths
               ;
-            secrets = map (e: {
-              inherit (e)
-                name
-                owner
-                restartUnits
-                neededFor
-                delivery
-                ;
-            }) manifest.secrets;
+            secrets = map (
+              e:
+              {
+                inherit (e)
+                  name
+                  owner
+                  restartUnits
+                  neededFor
+                  delivery
+                  ;
+              }
+              // lib.optionalAttrs (e ? conversion) { inherit (e) conversion; }
+            ) manifest.secrets;
             templates = map (t: t.name) manifest.templates;
           };
 
@@ -398,6 +407,17 @@
             userMode = false;
             ageSshKeyPaths = [ "/etc/ssh/ssh_host_ed25519_key" ];
             secrets = [
+              {
+                name = "tls.der";
+                owner = null;
+                restartUnits = [ ];
+                neededFor = "services";
+                delivery = "link";
+                conversion = {
+                  type = "x509_certificate";
+                  format = "der";
+                };
+              }
               {
                 name = "token";
                 owner = "alice";

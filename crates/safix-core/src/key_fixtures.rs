@@ -1,5 +1,6 @@
 //! Throwaway keys `ssh-keygen` wrote for the readers' tests, each with an
-//! empty comment and, but for [`ENCRYPTED_ED25519`], no passphrase.
+//! empty comment and, but for [`ENCRYPTED_ED25519`], no passphrase, and
+//! throwaway certificates and keys `openssl` wrote.
 
 /// `rsa`, as `ssh-keygen` wrote it.
 pub(crate) const RSA_PKCS1: &str = "\
@@ -116,3 +117,119 @@ lYsxjQLeLn9pixMD9Qo1JKbATPZdO36MoQ5Av6z/jqAGwTkqrVDPD/9mNZfT4oe0CJsm99\n\
 PMQR0J+Lo7B5z7XLAAAAB2ZpeHR1cmUBAgM=\n\
 -----END OPENSSH PRIVATE KEY-----\n\
 ";
+
+/// A leaf certificate [`CERTIFICATE_INTERMEDIATE`] issued, over the public half of [`KEY_PKCS8`].
+pub(crate) const CERTIFICATE_LEAF: &str = "\
+-----BEGIN CERTIFICATE-----\n\
+MIIBgDCCASegAwIBAgIUH/L0YIy8qQSxkheScn8cN0SrM0QwCgYIKoZIzj0EAwIw\n\
+HzEdMBsGA1UEAwwURml4dHVyZSBJbnRlcm1lZGlhdGUwIBcNMjYxMjI3MjA0MjI2\n\
+WhgPMjEyNjEyMDMyMDQyMjZaMBwxGjAYBgNVBAMMEWxlYWYuZXhhbXBsZS50ZXN0\n\
+MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEmUy7pznD0c519w5NOhMd7ILae+bC\n\
+iDUJ+84BMzCSKfQyxdbOCVRLaw0rFfniOaBU3h54hhit0Ri4/dQ3PrQ6oKNCMEAw\n\
+HQYDVR0OBBYEFHnNhQPSavHw7a7GN9CKCdKWAjJtMB8GA1UdIwQYMBaAFMsAo13O\n\
+zBfKKlmQJ+4hRx9lOH2iMAoGCCqGSM49BAMCA0cAMEQCIEN0FTmyerbiNIzu9mdE\n\
+fCO7/D7TSWQKprNk3fUhgcNaAiAasDy4HscJ0hGjY77Nma7LiHtwiKb4lcolAZv/\n\
+SSl7CA==\n\
+-----END CERTIFICATE-----\n";
+
+/// The certificate of the issuer of [`CERTIFICATE_LEAF`], issued by [`CERTIFICATE_ROOT`].
+pub(crate) const CERTIFICATE_INTERMEDIATE: &str = "\
+-----BEGIN CERTIFICATE-----\n\
+MIIBjTCCATOgAwIBAgIUV3ocrcXugh8eejWlOg9y+TWgV+8wCgYIKoZIzj0EAwIw\n\
+FzEVMBMGA1UEAwwMRml4dHVyZSBSb290MCAXDTI2MTIyNzIwNDIyMloYDzIxMjYx\n\
+MjAzMjA0MjIyWjAfMR0wGwYDVQQDDBRGaXh0dXJlIEludGVybWVkaWF0ZTBZMBMG\n\
+ByqGSM49AgEGCCqGSM49AwEHA0IABCVZXkQSB2irhYETb7IhFmIcK8BLSA5Ddxhl\n\
+1otP8CjkbaFsj0yIrlSdC6/DTvELUnqKePOZk4touiRDDsios/2jUzBRMA8GA1Ud\n\
+EwEB/wQFMAMBAf8wHQYDVR0OBBYEFMsAo13OzBfKKlmQJ+4hRx9lOH2iMB8GA1Ud\n\
+IwQYMBaAFICkGP53EZkJglvXK8aNegPNvtjJMAoGCCqGSM49BAMCA0gAMEUCIAvi\n\
+UbijXi5LPhykzT7lLApoisKkn61hHXsp3TW8vQPlAiEAhs7MOxy4XNUO9Ct8imc3\n\
+OOKJdISZGwp8G4dvSmGhIlI=\n\
+-----END CERTIFICATE-----\n";
+
+/// A self-signed certificate.
+pub(crate) const CERTIFICATE_ROOT: &str = "\
+-----BEGIN CERTIFICATE-----\n\
+MIIBhTCCASugAwIBAgIUVzpoZe7NgWd1+m7bAkXMA2MeXg4wCgYIKoZIzj0EAwIw\n\
+FzEVMBMGA1UEAwwMRml4dHVyZSBSb290MCAXDTI2MTIyNzIwNDIxOVoYDzIxMjYx\n\
+MjAzMjA0MjE5WjAXMRUwEwYDVQQDDAxGaXh0dXJlIFJvb3QwWTATBgcqhkjOPQIB\n\
+BggqhkjOPQMBBwNCAARlU4Pi/FvKsTFCQt6ekuMHG45bwI2xmIZ7AvMb4XPrLOyX\n\
+Jave5HqY+IrPOCSCMMQQnOOjV6wgOyWpA27CJHW/o1MwUTAdBgNVHQ4EFgQUgKQY\n\
+/ncRmQmCW9crxo16A82+2MkwHwYDVR0jBBgwFoAUgKQY/ncRmQmCW9crxo16A82+\n\
+2MkwDwYDVR0TAQH/BAUwAwEB/zAKBggqhkjOPQQDAgNIADBFAiBjQdYwd+u0vjOC\n\
+O2SEY4wt9qIBEa9DpeRkDv2e1EyV/QIhAMUCuCwRChCEdUC1FW2h726e1TBu8qRX\n\
+0Fws9IwxX42k\n\
+-----END CERTIFICATE-----\n";
+
+/// The request [`CERTIFICATE_LEAF`] answers.
+pub(crate) const CERTIFICATE_REQUEST: &str = "\
+-----BEGIN CERTIFICATE REQUEST-----\n\
+MIHWMH4CAQAwHDEaMBgGA1UEAwwRbGVhZi5leGFtcGxlLnRlc3QwWTATBgcqhkjO\n\
+PQIBBggqhkjOPQMBBwNCAASZTLunOcPRznX3Dk06Ex3sgtp75sKINQn7zgEzMJIp\n\
+9DLF1s4JVEtrDSsV+eI5oFTeHniGGK3RGLj91Dc+tDqgoAAwCgYIKoZIzj0EAwID\n\
+SAAwRQIgdRiYT8+jEXcKPdaSsm4X44hVimtYAfo3e6cXFDC8/9YCIQDzxtuBDmPg\n\
++t10gEJk63f+I00S4E57usd06p7cPItDbw==\n\
+-----END CERTIFICATE REQUEST-----\n";
+
+/// An EC key as `openssl genpkey` writes it.
+pub(crate) const KEY_PKCS8: &str = "\
+-----BEGIN PRIVATE KEY-----\n\
+MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgW/28rYQTt6x2VK2Q\n\
+H15uMomeeOiIu/I2UUtmp4EM3sihRANCAASZTLunOcPRznX3Dk06Ex3sgtp75sKI\n\
+NQn7zgEzMJIp9DLF1s4JVEtrDSsV+eI5oFTeHniGGK3RGLj91Dc+tDqg\n\
+-----END PRIVATE KEY-----\n";
+
+/// [`KEY_PKCS8`] as `openssl ec` writes it.
+pub(crate) const KEY_SEC1: &str = "\
+-----BEGIN EC PRIVATE KEY-----\n\
+MHcCAQEEIFv9vK2EE7esdlStkB9ebjKJnnjoiLvyNlFLZqeBDN7IoAoGCCqGSM49\n\
+AwEHoUQDQgAEmUy7pznD0c519w5NOhMd7ILae+bCiDUJ+84BMzCSKfQyxdbOCVRL\n\
+aw0rFfniOaBU3h54hhit0Ri4/dQ3PrQ6oA==\n\
+-----END EC PRIVATE KEY-----\n";
+
+/// [`KEY_PKCS8`] under the password `fixture`, as `openssl pkcs8` writes it.
+pub(crate) const KEY_PKCS8_ENCRYPTED: &str = "\
+-----BEGIN ENCRYPTED PRIVATE KEY-----\n\
+MIH0MF8GCSqGSIb3DQEFDTBSMDEGCSqGSIb3DQEFDDAkBBAzMA/3cKMfKp6ZnPsd\n\
+pUNaAgIIADAMBggqhkiG9w0CCQUAMB0GCWCGSAFlAwQBKgQQeBdSTmNsgkr0kj52\n\
+YBRn9gSBkFjG41mgJ+RftQpObNPhmIlEvIhdIoodSmX//r6aY2Ucifu1ZgyoBwLc\n\
+PGTnncuxw3830W9F32zWgqFM5AhsYP03O2ydWMEAcQUC8TF7cuOWsdA3fqJDlbXJ\n\
+nozSmw+xltHIp9LPNoNdx2/bs1fq5uRqePK2Kqn6b/K3m+R7u3vB8n7KoSIhfgio\n\
+diAmasRENw==\n\
+-----END ENCRYPTED PRIVATE KEY-----\n";
+
+/// [`KEY_PKCS8`] under the password `fixture` with PEM headers, as `openssl ec -aes128` writes it.
+pub(crate) const KEY_SEC1_ENCRYPTED: &str = "\
+-----BEGIN EC PRIVATE KEY-----\n\
+Proc-Type: 4,ENCRYPTED\n\
+DEK-Info: AES-128-CBC,34F61927818F6616A4919237D5003CE0\n\
+\n\
+rt+M8I7f9N7OG4qQdb5h6UQ/H26OC1ifYE1q1W0OAW7VzuLAuwjlHdd3KGDVqehz\n\
+GgLz328ZZpxmsxhXu/46QnCDrBPNmUaBo9mLCpUDL+EgoIhIw7fefZIyGrs0owZK\n\
+wGAYtWdaE0NCu2Cs9B/GD5fxjNeSAS8YQ/g4unI/mrk=\n\
+-----END EC PRIVATE KEY-----\n";
+
+/// [`KEY_PKCS8`] and [`CERTIFICATE_LEAF`] in a PKCS#12 archive under the empty
+/// password, in base64.
+pub(crate) const PKCS12: &str = "\
+MIIEHAIBAzCCA9IGCSqGSIb3DQEHAaCCA8MEggO/MIIDuzCCAmoGCSqGSIb3DQEH\
+BqCCAlswggJXAgEAMIICUAYJKoZIhvcNAQcBMF8GCSqGSIb3DQEFDTBSMDEGCSqG\
+SIb3DQEFDDAkBBABq3X49ojD4sLstrpzPHHZAgIIADAMBggqhkiG9w0CCQUAMB0G\
+CWCGSAFlAwQBKgQQqiV5AlfMeWYdOUc/vSY8YICCAeB7j38nQ0jUEXFVzdqdIO/I\
+HpnLCGBiMcLvMlEIX//TCBdD95nWyolRt0PjXKEafrE9FBDDvE1YPPcE9JG+QsrX\
+4zf5nHVHMCvF3QC+MRFkRWmTnGCFzWUt/mNapP54BbCV9Sz/mvMpMT/Iczucdo2G\
+/pAzcnufwlvNqM0scPVnsi75akyUmv+8K2uT23+ZO/aPC3nHq8RNULR7cismeJ/h\
+YxsqtCcvcF2CG4k2P+IlVIUBQ69iBUOMpfyj77bsf7rkXc+RAETwSiDy5+xT0X4u\
+F0lBGzomsy3HOvctnzgDgcaXvI+SZ7JakQ3QOvnYa1CD5vqACJw26tFATlgk83NG\
+X1wmdSN2Q5IUUEURIiXf6gacJcT2Nfc08hmpF7e+b80TsfvXIa+Qf9ISEr5G5dIg\
+km6gCqSJ94YCvum76qUSNUT7hpSE9MBe2q/CmgsCpewTmC/Sflbiy91m8nKhrcC6\
+yTomooGggVqy0IlY1LJOYcJKVx/iP7ps/P06i//jdhiGyYnzna6E8FUg0JA3fb9C\
+D9cedr+nea6fOE+5ilUiDhPNEUeozdTVcHz7HATULBgIwr81TicXuzQx+e7FROKs\
+RMg+8dcJbZNzp+ZhNlPM8LttodwbXiKMRY1GbhVaPCQwggFJBgkqhkiG9w0BBwGg\
+ggE6BIIBNjCCATIwggEuBgsqhkiG9w0BDAoBAqCB9zCB9DBfBgkqhkiG9w0BBQ0w\
+UjAxBgkqhkiG9w0BBQwwJAQQrcx3owWHdNsejyv/k6HfBAICCAAwDAYIKoZIhvcN\
+AgkFADAdBglghkgBZQMEASoEECmZU18pq9SZ2CzbheiNUvkEgZB+BwGX98fk0+Vy\
+dDW5RMGx7Qa9kos+tw7PK7nyVzspgGkHshPGcL1VPhl2cDJQcb7/ICJYCY7gT2OA\
+KYgrAY2kQQBU0z0erDt0DLc4hRUpfRhvpoR8ee3MjGNMXB5Z0nLv4Xj3GN5qvHfa\
+ZWNMYPqV/i/VCO8Kf/rwjQtziTE3jGQkaK20HI51oQ21iA+KMAkxJTAjBgkqhkiG\
+9w0BCRUxFgQU7jfuiUTohllBs8k1mA2eXi1s5oAwQTAxMA0GCWCGSAFlAwQCAQUA\
+BCDOIPDJYtPDUOMqKNJVimwV4Gr+FLDNBHdxzbVj1aTlwwQI25VtLaoi4xQCAggA";

@@ -65,7 +65,7 @@ The tags used by registry per-tag selection.
 
 *Type:* attribute set of resolved entries. *Read-only.*
 
-The resolved registry entries merged once with `safix.importedSecrets`, with deployment defaults applied.
+The resolved registry entries merged once with `safix.importedSecrets` and `safix.convertedSecrets`, with deployment defaults applied.
 This is what a service reads: pass `config.safix.secrets.<name>.path` to the unit that needs the value.
 
 #### `safix.importedSecrets`
@@ -74,6 +74,40 @@ This is what a service reads: pass `config.safix.secrets.<name>.path` to the uni
 *Default:* `{ }`.
 
 Explicit encrypted sources, including migration-produced declarations, merged with the registry resolution; a colliding entry is refused, and nothing here declares recipient policy.
+
+#### `safix.convertedSecrets`
+
+*Type:* attribute set of conversions. *Default:* `{ }`.
+
+Certificates and keys installed as part of another resolved secret, in the encoding a program reads.
+Each joins `safix.secrets` under its own name, so its path is `config.safix.secrets.<name>.path`; a name a resolved secret already has is refused.
+The value is converted in memory after it is decrypted and before the generation is written, and the stored value is unchanged.
+A value that does not convert refuses the whole installation with `safix::key_unconvertible`, and the previous generation stays in place.
+See [Certificates and keys](../guides/certificates-and-keys.md#install-them-on-a-host).
+
+#### `safix.convertedSecrets.<name>.from`
+
+*Type:* string. *No default.*
+
+The secret whose value is converted, by its name in `safix.secrets`.
+One this configuration does not resolve, or one that is converted itself, is refused at evaluation.
+
+#### `safix.convertedSecrets.<name>.type`
+
+*Type:* one of `"x509_certificate"`, `"x509_certificate_chain"`, `"x509_issuer_chain"`, `"pkcs8_private_key"`. *No default.*
+
+What is installed; [Certificates and keys](declaration-file.md#certificates-and-keys) says what each type takes from the source and what it refuses.
+
+#### `safix.convertedSecrets.<name>.format`
+
+*Type:* one of `"pem"`, `"der"`. *Default:* `"pem"`.
+
+The encoding written; `"der"` is for one certificate or key, and a chain asking for it is refused at evaluation.
+The ciphertext format is the source's, and is not named here.
+A template may reference a converted secret in `pem`, and one in `der` is refused when the manifest is built.
+
+`path`, `mode`, `owner`, `group`, `uid`, `gid`, `restartUnits`, `reloadUnits`, `neededFor` and `delivery` mean what they do for any other entry, below.
+None is inherited from the source.
 
 ### The fields of one entry
 

@@ -958,8 +958,8 @@ can offer a choice of what to show; a script wants this one.
 
 Under a safix.toml, <name> is the entry name (`DATABASE_URL` is `database_url`)
 and is read in the profile --profile selects. `get` prints the value as stored:
-a declaration's `encoding`, `extract` and `as_path` take effect in `safix run`,
-not here.
+a declaration's `encoding`, `extract` and `as_path`, and a certificate or key
+converted to PEM or DER, take effect in `safix run`, not here.
 
 --reason <text> says why the value is read, and is recorded beside the access
 in the access log; SAFIX_REASON supplies one where the flag is absent. A coding
@@ -1087,7 +1087,8 @@ case with every other character an underscore. An entry declared as_path, and
 an age or binary entry, is written to a file readable by its owner alone in a
 memory-backed staging root, and its variable holds the file's path; the root is
 removed when the command exits. --allow-disk-staging accepts a disk-backed root
-where no memory-backed one exists.
+where no memory-backed one exists. A certificate, a chain or a PKCS#8 key read
+`from` another entry is converted in memory to the PEM or DER it declares.
 
 Refused before anything is decrypted: a variable the loader or the shell reads
 (PATH, LD_PRELOAD, BASH_ENV and the rest safix::variable_refused lists), two

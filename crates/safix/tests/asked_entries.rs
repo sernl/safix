@@ -311,6 +311,31 @@ fn an_interrupt_or_an_end_of_input_restores_the_terminal() {
     }
 }
 
+/// A converted entry is made of the one its `from` names, so that one is
+/// asked for, and an answer that does not convert starts nothing.
+#[test]
+fn the_source_of_a_converted_entry_is_asked_for() {
+    let fixture = declared(
+        "PASTED = { stored = false }\n\
+         LEAF = { type = \"x509_certificate\", from = \"PASTED\" }",
+    );
+    let picked = ask(
+        &fixture,
+        &["--only", "leaf"],
+        "echo started",
+        &["pasted (PASTED): "],
+        &[&["CANARY-no-certificate\r"]],
+    );
+    assert_eq!(picked.run.code, Some(1), "{}", picked.drawn);
+    assert!(
+        picked.drawn.contains("safix::key_unconvertible"),
+        "{}",
+        picked.drawn
+    );
+    assert!(!picked.drawn.contains("CANARY-no"), "{}", picked.drawn);
+    assert_eq!(stdout(&picked), "");
+}
+
 /// A scope asks in the order it lists its entries, an entry read by a
 /// composed one where that one stands, and each once.
 ///

@@ -179,9 +179,101 @@ let
             description = "When the value is installed. services: after users exist, before services start. users: before user creation, for a password file. activation: during activation, for another activation step that names safixInstallActivationSecrets among its deps. initrd: in a systemd initrd, removed before it hands over to the root filesystem. Every phase but services installs into a root-only store of its own, so its entries are root-owned with owner-only permission bits. Every phase but services is refused at home scope and on nix-darwin, and initrd on Finix.";
           };
           neededForUsers = retiredNeededForUsers;
+          conversion = mkOption {
+            type = types.nullOr (
+              types.submodule {
+                options = {
+                  type = mkOption {
+                    type = types.enum conversionTypes;
+                    description = "The certificate or key installed.";
+                  };
+                  format = mkOption {
+                    type = types.enum keyEncodings;
+                    description = "The encoding it is written in.";
+                  };
+                };
+              }
+            );
+            default = null;
+            internal = true;
+            description = "What the decrypted value is converted to before it is written, set through safix.convertedSecrets.";
+          };
         };
       }
     );
+  conversionTypes = [
+    "x509_certificate"
+    "x509_certificate_chain"
+    "x509_issuer_chain"
+    "pkcs8_private_key"
+  ];
+  keyEncodings = [
+    "pem"
+    "der"
+  ];
+  # An entry that names its value as part of another's. It has no ciphertext
+  # `format`, so `format` here is the encoding alone.
+  convertedSecretType = types.submodule {
+    options = deploymentOptions // {
+      from = mkOption {
+        type = types.str;
+        description = "The resolved secret whose value is converted, by its name in safix.secrets.";
+      };
+      type = mkOption {
+        type = types.enum conversionTypes;
+        description = "What is installed: x509_certificate, the first certificate stored; x509_issuer_chain, every certificate after it; x509_certificate_chain, all of them in the order stored; or pkcs8_private_key, the one private key, which must be stored as unencrypted PKCS#8.";
+      };
+      format = mkOption {
+        type = types.enum keyEncodings;
+        default = "pem";
+        description = "The encoding written: pem, or der for one certificate or key.";
+      };
+      path = mkOption {
+        type = types.nullOr types.str;
+        default = null;
+        description = "Installed path; null for the entry name below symlinkPath, as for any other secret.";
+      };
+      neededFor = mkOption {
+        type = types.enum (builtins.attrNames phaseSuffix);
+        default = "services";
+        description = "When it is installed, as for any other secret.";
+      };
+    };
+  };
+  # The converted entries as entries of the resolved set: each reads the
+  # document, key and ciphertext format of the entry `from` names, so what a
+  # host decrypts and with which identity is unchanged.
+  convertedEntries =
+    { cfg, sources }:
+    lib.mapAttrs (
+      name: one:
+      let
+        at = "safix: safix.convertedSecrets.\"${name}\"";
+        source = sources.${one.from};
+      in
+      if sources ? ${name} then
+        throw "${at} has the name of a resolved secret. Give the converted one a name of its own."
+      else if cfg.convertedSecrets ? ${one.from} then
+        throw "${at} converts '${one.from}', which is converted itself. Name the secret that one reads."
+      else if !(sources ? ${one.from}) then
+        throw "${at} converts '${one.from}', which this configuration does not resolve."
+      else if one.format == "der" && lib.hasSuffix "_chain" one.type then
+        throw "${at} asks for ${one.type} as der. A chain is several certificates, which only pem carries."
+      else
+        builtins.removeAttrs one [
+          "from"
+          "type"
+          "format"
+          "path"
+        ]
+        // {
+          inherit (source) sopsFile;
+          key = source.key or (source.name or one.from);
+          format = source.format or "yaml";
+          conversion = { inherit (one) type format; };
+        }
+        // lib.optionalAttrs (one.path != null) { inherit (one) path; }
+    ) cfg.convertedSecrets;
   templateType =
     { cfg }:
     types.submodule (
@@ -215,24 +307,27 @@ let
         };
       }
     );
-  entryManifest = entry: {
-    inherit (entry)
-      name
-      key
-      path
-      mode
-      owner
-      group
-      uid
-      gid
-      sopsFile
-      format
-      restartUnits
-      reloadUnits
-      neededFor
-      delivery
-      ;
-  };
+  entryManifest =
+    entry:
+    {
+      inherit (entry)
+        name
+        key
+        path
+        mode
+        owner
+        group
+        uid
+        gid
+        sopsFile
+        format
+        restartUnits
+        reloadUnits
+        neededFor
+        delivery
+        ;
+    }
+    // lib.optionalAttrs (entry.conversion != null) { inherit (entry) conversion; };
   templateManifests =
     cfg:
     map (t: {
@@ -400,10 +495,24 @@ let
         default = { };
         description = "Explicit encrypted sources, including migration-produced declarations. Merged with the registry resolution; colliding entries are refused. This does not declare recipient policy.";
       };
+      convertedSecrets = mkOption {
+        type = types.attrsOf convertedSecretType;
+        default = { };
+        example = lib.literalExpression ''
+          {
+            "tls.der" = {
+              from = "tls";
+              type = "x509_certificate";
+              format = "der";
+            };
+          }
+        '';
+        description = "Certificates and keys installed as part of another resolved secret, in the encoding a program reads. Each is converted in memory at installation, from a value that stays as it is stored, and joins safix.secrets under its own name.";
+      };
       secrets = mkOption {
         type = secretsType;
         readOnly = true;
-        description = "Resolved registry entries merged once with importedSecrets, with deployment defaults applied.";
+        description = "Resolved registry entries merged once with importedSecrets and convertedSecrets, with deployment defaults applied.";
       };
       templates = mkOption {
         type = types.attrsOf (templateType {
@@ -498,11 +607,12 @@ let
             inherit scope;
           } target;
       collisions = builtins.attrNames (builtins.intersectAttrs registry cfg.importedSecrets);
+      sources = registry // cfg.importedSecrets;
     in
     if collisions != [ ] then
       throw "safix: importedSecrets collide with registry entries: ${lib.concatStringsSep ", " collisions}"
     else
-      registry // cfg.importedSecrets;
+      sources // convertedEntries { inherit cfg sources; };
 
   assertionsFor = { cfg, configured }: [
     {

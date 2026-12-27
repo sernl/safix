@@ -10,6 +10,7 @@
         github-token = { };
         gitlab-token = { };
         own-field = { };
+        tls.format = "binary";
       };
       sharedWith.bob.gitlab-token = { };
       carries.signing-key = { };
@@ -54,6 +55,19 @@
         own-field.extract = {
           format = "ini";
           pointer = "/section/key";
+        };
+        tls.description = "Certificate, chain and key";
+        tls-certificate = {
+          type = "x509_certificate";
+          from = "tls";
+          format = "der";
+          asPath = true;
+          redact = true;
+        };
+        tls-chain = {
+          type = "x509_certificate_chain";
+          from = "TLS";
+          required = false;
         };
         api-key.variable = "SERVICE_API_KEY";
       };

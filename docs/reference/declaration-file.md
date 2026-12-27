@@ -86,7 +86,7 @@ Every key of the table is one declaration, written as an inline table or as its 
 | `description` | string | What the value is. Optional, unlike in secretspec. |
 | `required` | boolean or table | `true` by default, `false` when a `default` is given; the table form `{ at_least_one = …, exactly_one = … }` makes the declaration a member of presence groups. |
 | `default` | string | The value delivered when none is stored. It is committed plaintext. |
-| `type` | string | One of the seventeen secret types in [Typed generators](declarations.md#typed-generators). With `generate` it is what is minted; without it, nothing is minted. A conversion type is refused, and any other string is refused with `safix::declaration_invalid`. |
+| `type` | string | One of the seventeen secret types in [Typed generators](declarations.md#typed-generators). With `generate` it is what is minted; without it, nothing is minted. A conversion type instead delivers part of another declaration's value; see [Certificates and keys](#certificates-and-keys). Any other string is refused with `safix::declaration_invalid`. |
 | `generate` | boolean or table | `false`, the default, mints nothing. `true` mints the `type` with its default options. A table holds the type's options beside `files`, `runtime_inputs`, `network` and `tags`; see [In `safix.toml`](declarations.md#in-safixtoml). `generate` without `type` is refused, and a tag that is not a name is refused with `safix::declaration_invalid`. |
 | `prompt` | boolean or table | `true` has `safix run` ask for the value when it is selected and none is stored, and store the answer as `safix set` does. The table `{ type = …, description = … }` chooses between `hidden` (default), `line`, `multiline` and `multiline-hidden`, and has `safix generate` ask as well. `false` turns off a prompt the declaration inherits. |
 | `stored` | boolean | `true` by default. `false` stores nothing: `safix run` asks for the value each time it is delivered, hands it to the command alone and forgets it. |
@@ -95,14 +95,14 @@ Every key of the table is one declaration, written as an inline table or as its 
 | `composed` | string | A value built from others: `${NAME}` is the value of the declaration whose variable is `NAME`, and `$$` is a literal `$`. |
 | `encoding` | string | `base64`, `base64url` or `hex`: how the stored value is decoded before delivery. |
 | `extract` | table | `{ format = "json" \| "ini", pointer = … }`: one field of a structured value, read from this declaration's own stored value or, with `from`, from another declaration's. |
-| `from` | string | With `extract`, the declaration whose value is read. |
+| `from` | string | With `extract` or a conversion `type`, the declaration whose value is read. |
 | `variable` | string | The environment variable the value is delivered as, overriding the one the key yields. |
 | `held_by` | string | The one user who holds the value. |
 | `shared_with` | array | Users the holder grants a copy to. |
 | `carried_by` | array | Users who each carry the entry. |
 | `shared` | boolean | With `carried_by`, whether the carriers hold one value between them rather than one each. |
 | `recoverable_by` | array | Recovery keys, by name in `[recovery_keys]`, that open the value besides those who hold it. |
-| `format` | string | The ciphertext format: `yaml` (default), `json`, `dotenv`, `ini`, `binary` or `age`. |
+| `format` | string | On a stored declaration, the ciphertext format: `yaml` (default), `json`, `dotenv`, `ini`, `binary` or `age`. Beside a conversion `type`, the encoding delivered: `pem` (default) or `der`. |
 | `sops_key` | string | The key inside the encrypted file; empty selects the whole document. |
 | `rotation` | string | A policy of `[rotation]`. |
 | `mode`, `owner`, `group` | string | How the installed file lands on a host. |
@@ -118,6 +118,46 @@ A declaration with `stored = false` takes no `default`, no `generate`, no `promp
 Neither is given to a derived declaration, and `[<target>.mappings]` and a mirror's `names` refuse to name one that is not stored.
 A profile inherits both fields, so `prompt = false` or `stored = true` in it takes the setting back.
 See [Ask for a value when the command starts](../guides/process-delivery.md#ask-for-a-value-when-the-command-starts).
+
+## Certificates and keys
+
+A declaration whose `type` is a conversion type delivers a certificate or key out of the value of the declaration `from` names, in the encoding `format` names.
+It is derived, so it takes no custody or storage field, and no `default`, `generate`, `encoding`, `extract` or `composed`; the stored value is unchanged.
+
+| `type` | Delivers | `format` |
+| --- | --- | --- |
+| `x509_certificate` | The first certificate stored, which is the leaf of a chain in the usual order | `pem` or `der` |
+| `x509_certificate_chain` | Every certificate stored, in the order stored | `pem` |
+| `x509_issuer_chain` | Every certificate after the first, in the order stored | `pem` |
+| `pkcs8_private_key` | The one private key stored, which must be unencrypted PKCS#8 already | `pem` or `der` |
+
+`der` is binary, so it needs `as_path = true`; without it the declaration is refused with `safix::declaration_invalid`.
+`pem` is written in 64-column lines ended by LF, without any text that lay around the stored blocks.
+
+The source holds PEM blocks, with LF or CRLF line endings and any text between them, or one DER structure.
+A private key beside certificates is never delivered by a certificate type, and key parameters are passed over; any other block beside certificates is refused rather than left out of the chain.
+`from` may name a declaration that decodes, extracts or composes its value, but not one that converts, nor an `x509_identity`, which is a PKCS#12 archive; convert the `certificate` or `private_key` output of its generator instead.
+
+What is verified is structure: the label of each block, its base64, and that its bytes are one complete DER structure shaped as a certificate or as a PKCS#8 key.
+Signatures, names and validity are not read, and nothing checks that each certificate was issued by the next, so a chain stored root first is delivered root first.
+A value that does not convert is refused with `safix::key_unconvertible`, naming what was found and no byte of it.
+A key in another structure, such as PKCS#1 or SEC 1, is refused rather than rewritten at delivery; convert it with a generator, or deliver the stored value as it is.
+
+```toml
+[project]
+name = "web"
+revision = "1.0"
+
+[profiles.default]
+TLS = { description = "Certificate, issuer chain and private key, as PEM" }
+TLS_CHAIN = { type = "x509_certificate_chain", from = "TLS", as_path = true }
+TLS_CERTIFICATE_DER = { type = "x509_certificate", from = "TLS", format = "der", as_path = true }
+```
+
+`format` has two meanings and no file has to choose between them.
+The two sets of names do not overlap, `pem` and `der` were refused everywhere before 0.8.0, and so were the conversion types, so every file 0.7.0 accepts means what it did.
+A stored declaration's ciphertext format stays on the stored declaration, and `pem` or `der` on one is refused with `safix::declaration_field_refused`.
+A host installs a converted value through [`safix.convertedSecrets`](profile-options.md#safixconvertedsecrets); see [Certificates and keys](../guides/certificates-and-keys.md).
 
 ## Custody
 
@@ -250,7 +290,10 @@ Each of these is refused with `safix::declaration_field_refused`, naming the fie
 | a user's `per_host`, `per_tag` | reach hosts, declared in nix only |
 | `path` | where a value lands is a host's choice |
 | `generator`, and `script`, `prompts`, `dependencies` or `validation` inside `generate` | a script generator is declared in nix only |
-| `from` without `extract`, `credentials`, a conversion `type` (`pkcs12`, `pkcs8_private_key`, `x509_certificate`, `x509_certificate_chain`, `x509_issuer_chain`), `format = "pem"` or `"der"` | safix does not convert between key formats |
+| `type = "pkcs12"` | safix imports no PKCS#12 archive, because decoding containers other tools wrote has a poor security record; extract the certificate and the key as PEM and store those |
+| `credentials` | safix opens no password-protected key or archive, so a declaration binds no password to one |
+| `from` with neither `extract` nor a conversion `type` | nothing says what to read from the other declaration |
+| `format = "pem"` or `"der"` on a stored declaration | they are the encodings of a conversion `type`; there `format` is the ciphertext format |
 
 Any other unknown field is refused with `safix::declaration_invalid`.
 
@@ -264,6 +307,8 @@ Any other value is refused with `safix::declaration_invalid`. See [The access lo
 
 Provider vocabulary is refused rather than read, because the value lives in the repository, encrypted.
 `extract` without `from` reads the declaration's own stored value, where secretspec reads a provider document.
+A conversion type reads PEM or DER, where secretspec reads an `x509_identity`; `type`, `from` and `format` are spelled alike, and secretspec 0.22 refuses these declarations because their source has no such type.
+`der` without `as_path` is refused, where secretspec delivers it in base64.
 The custody, storage and placement fields above are safix's own, and secretspec does not read them.
 secretspec 0.21.1 accepts a file carrying them, and the `[users]`, `[storage]` and `[rotation]` tables, without a warning.
 secretspec 0.22 ignores those tables too, warns about each such field in a declaration, twice in one `secretspec get` or `secretspec check`, and refuses `format` unless `type` is `pkcs8_private_key` or `x509_certificate`.
@@ -295,7 +340,7 @@ API_TOKEN = { description = "The API token" }
 ```
 
 The schema describes shape only: the tables, the fields each takes, their types, the enumerated values of `type`, `format`, `encoding`, `extract.format` and `resolver`, the name patterns, the shape of a storage root and of `every`, and the fields refused by name above.
-A document it accepts can still be refused, because rules that relate one field to another are not expressible in it: custody naming declared users, and a declaration naming no holder when more than one user is declared; `from` only with `extract`, and a JSON or INI pointer that fits `extract.format`; `generate` only with `type`; `composed` references; `rotation` naming a declared policy; scope `secrets` naming declared keys; two keys reaching one entry name or variable; overlapping storage roots; and `extends` targets.
+A document it accepts can still be refused, because rules that relate one field to another are not expressible in it: custody naming declared users, and a declaration naming no holder when more than one user is declared; `from` only with `extract` or a conversion `type`, and `format` as that type takes it; a JSON or INI pointer that fits `extract.format`; `generate` only with `type`; `composed` references; `rotation` naming a declared policy; scope `secrets` naming declared keys; two keys reaching one entry name or variable; overlapping storage roots; and `extends` targets.
 Rules on a single value beyond its pattern are not expressible either: the form of a recipient, and which options a type takes and their bounds.
 `safix check` remains the authority on whether a file is accepted.
 

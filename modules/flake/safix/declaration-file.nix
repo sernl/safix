@@ -65,11 +65,21 @@ let
     "reencoded_private_key"
   ];
   conversionTypes = [
-    "pkcs12"
-    "pkcs8_private_key"
     "x509_certificate"
     "x509_certificate_chain"
     "x509_issuer_chain"
+    "pkcs8_private_key"
+  ];
+  # The conversion types that are one block, which DER can carry.
+  derTypes = [
+    "x509_certificate"
+    "pkcs8_private_key"
+  ];
+  # What `format` names beside a conversion type. No ciphertext format shares a
+  # name with either, so one field reads as one or the other and never as both.
+  keyEncodings = [
+    "pem"
+    "der"
   ];
   promptKinds = [
     "hidden"
@@ -90,7 +100,10 @@ let
     nixCustody = "custody is declared on each secret, with held_by, shared_with and carried_by";
     nixHosts = "a per-host or per-tag scope reaches hosts, which are declared in nix only";
     nixEscrow = "escrow and delegation reach organizations, which are declared in nix only";
-    noConversion = "safix does not convert between key formats; store the format the consumer reads";
+    noConversion = "without `extract` it is read only where `type` is x509_certificate, x509_certificate_chain, x509_issuer_chain or pkcs8_private_key and `from` names the entry converted";
+    noPkcs12 = "safix imports no PKCS#12 archive, because decoding containers other tools wrote has a poor security record; extract the certificate and the key as PEM and store those";
+    noCredentials = "safix opens no password-protected key or archive, so a declaration binds no password to one";
+    noKeyEncoding = "pem and der are the encodings of a conversion `type`; on a stored declaration `format` is the ciphertext format";
     noPath = "where a value lands is a host's choice, declared in nix";
     noScript = "a script generator is declared in nix only";
     nixBridge = "the clan bridge reads a clan flake, which only a nix evaluation can open";
@@ -126,7 +139,7 @@ let
     providers = reasons.providers;
     ref = reasons.providers;
     refs = reasons.providers;
-    credentials = reasons.noConversion;
+    credentials = reasons.noCredentials;
     path = reasons.noPath;
     generator = reasons.noScript;
     needed_for_users = reasons.neededForUsers;
@@ -749,9 +762,9 @@ let
         let
           t = string file at "type" v;
         in
-        if builtins.elem t conversionTypes then
-          refused file at "type" reasons.noConversion
-        else if builtins.elem t types then
+        if t == "pkcs12" then
+          refused file at "type" reasons.noPkcs12
+        else if builtins.elem t (types ++ conversionTypes) then
           t
         else
           invalid file at "`type` is not a secret type safix knows"
@@ -761,12 +774,11 @@ let
         let
           f = string file at "format" v;
         in
-        if f == "pem" || f == "der" then
-          refused file at "format" reasons.noConversion
-        else if builtins.elem f formats then
+        if builtins.elem f (formats ++ keyEncodings) then
           f
         else
-          invalid file at "`format` is not yaml, json, dotenv, ini, binary or age"
+          invalid file at
+            "`format` is not yaml, json, dotenv, ini, binary or age, nor pem or der beside a conversion `type`"
       );
       extract = optional d "extract" (readExtract file at);
       from = optional d "from" (
@@ -775,9 +787,7 @@ let
           source = string file at "from" v;
           shaped = ofKey source;
         in
-        if extract == null then
-          refused file at "from" reasons.noConversion
-        else if shaped == null then
+        if shaped == null then
           invalid file at "`from` names `${source}`, which is not a declaration key"
         else
           shaped.entry
@@ -825,6 +835,9 @@ let
             invalid file at "`encoding` is not base64, base64url or hex"
         );
         extract = if extract == null then null else extract // { inherit from; };
+        # What `from` names without `extract`, which only a conversion type
+        # accepts; the type may be inherited, so `judge` decides it.
+        convertFrom = if extract == null then from else null;
         heldBy = str "held_by";
         sharedWith = list "shared_with";
         carriedBy = list "carried_by";
@@ -1437,10 +1450,47 @@ let
         else
           lib.sort (a: b: a < b) (map declaredKey names);
 
-      effectiveOf =
-        at: defaults: d:
+      # The conversion a declaration's `type` asks for, or null.
+      conversionOf =
+        at: d:
         let
-          derived = d.composed != null || (d.extract != null && d.extract.from != null);
+          format = if d.format == null then "pem" else d.format;
+        in
+        if !(builtins.elem d.kind conversionTypes) then
+          if d.convertFrom != null then
+            refused file at "from" reasons.noConversion
+          else if builtins.elem d.format keyEncodings then
+            refused file at "format" reasons.noKeyEncoding
+          else
+            null
+        else if d.composed != null || d.extract != null || d.encoding != null then
+          invalid file at
+            "converts another declaration's value, so it sets no composed, extract or encoding; those belong on the declaration `from` names"
+        else if d.convertFrom == null then
+          invalid file at
+            "sets the conversion type ${d.kind} without `from`, which names the declaration converted"
+        else if !(builtins.elem format keyEncodings) then
+          invalid file at
+            "beside a conversion `type`, `format` is pem or der; the ciphertext format belongs on the declaration `from` names"
+        else if format == "der" && !(builtins.elem d.kind derTypes) then
+          invalid file at "asks for ${d.kind} as der; a chain is several certificates, which only pem carries"
+        else if format == "der" && d.asPath != true then
+          invalid file at
+            "asks for der, whose bytes no environment variable carries; set as_path = true to deliver a file"
+        else
+          {
+            type = d.kind;
+            inherit format;
+            from = d.convertFrom;
+          };
+
+      effectiveOf =
+        at: defaults: written:
+        let
+          conversion = conversionOf at written;
+          # A conversion's `format` is its own and places nothing.
+          d = if conversion == null then written else written // { format = null; };
+          derived = conversion != null || d.composed != null || (d.extract != null && d.extract.from != null);
           unstored = d.stored == false;
           # How the value is asked for, or null when only a flag has safix ask.
           prompt =
@@ -1530,6 +1580,7 @@ let
               generate
               redact
               ;
+            inherit conversion;
             variable = if d.variable != null then d.variable else d.derivedVariable;
             required = required.value;
             inherit (required) atLeastOne exactlyOne;
@@ -1577,12 +1628,31 @@ let
                 ) (composedReferences e.composed)
             )
             ++ (
-              if e.extract == null || e.extract.from == null then
+              let
+                source =
+                  if e.conversion != null then
+                    e.conversion.from
+                  else if e.extract != null then
+                    e.extract.from
+                  else
+                    null;
+                read = effective.${source};
+              in
+              if source == null then
                 [ ]
-              else if effective ? ${e.extract.from} then
-                [ e.extract.from ]
+              else if !(effective ? ${source}) then
+                invalid file at "`${e.key}` reads from '${source}', which this profile does not declare"
+              else if read.conversion != null then
+                invalid file at
+                  "`${e.key}` reads from `${read.key}`, which is converted itself; name the declaration that one reads from"
+              else if e.conversion != null && read.kind == "x509_identity" then
+                invalid file at
+                  "`${e.key}` converts `${read.key}`, an x509_identity, which is a PKCS#12 archive and is not decoded; convert the certificate or private_key output of its generator"
+              else if e.conversion != null && read.kind == "pkcs12_keystore" then
+                invalid file at
+                  "`${e.key}` converts `${read.key}`, a pkcs12_keystore, which is a PKCS#12 archive and is not decoded; convert the declaration its key or certificate comes from"
               else
-                invalid file at "`${e.key}` reads from '${e.extract.from}', which this profile does not declare"
+                [ source ]
             );
           edges = lib.mapAttrs edgesOf effective;
           sorted = lib.toposort (a: b: builtins.elem a edges.${b}) (builtins.attrNames edges);
@@ -1862,6 +1932,10 @@ let
     }
     // lib.optionalAttrs e.unstored { stored = false; };
 
+  # Present only where declared, so that every other contract stays the one a
+  # reader without this field accepts.
+  conversionField = e: lib.optionalAttrs (e.conversion != null) { inherit (e) conversion; };
+
   contractOf = judged: {
     project = {
       inherit (judged.project) name revision;
@@ -1870,7 +1944,8 @@ let
       profile:
       lib.mapAttrs (
         entry: e:
-        {
+        conversionField e
+        // {
           placement = if e.storing == null then null else placementName entry profile;
           holders = if e.storing == null then [ ] else holdersOf e.storing.custody;
           inherit (e)
@@ -1954,8 +2029,30 @@ in
               };
           as_path = d.asPath;
           extract = if d.extract == null then null else { inherit (d.extract) format pointer; };
-          from = if d.extract == null then null else d.extract.from;
+          from = if d.extract == null then d.from else d.extract.from;
+          inherit (d) type format;
         };
+      # What the nix form states elsewhere or in one place only, refused here
+      # rather than read and dropped.
+      misplaced = lib.concatLists (
+        lib.mapAttrsToList (
+          name: d:
+          let
+            at = "[profiles.${defaultProfile}.${name}]";
+          in
+          lib.optional (d.extract != null && d.from != null) (
+            invalid label at "sets `from` beside `extract`; an extraction names its source as `extract.from`"
+          )
+          ++ lib.optional (builtins.elem d.type types) (
+            invalid label at
+              "sets a `type` that converts nothing; what is generated is declared on the entry's generator"
+          )
+          ++ lib.optional (builtins.elem d.format formats) (
+            invalid label at
+              "sets a ciphertext `format`, which is declared on the entry under `users` or `catalogue`"
+          )
+        ) delivery.entries
+      );
       judged = judge {
         file = label;
         project = null;
@@ -1993,7 +2090,8 @@ in
           invalid label "[profiles.${defaultProfile}.${e.key}]"
             "is stored, and no user holds a placement named '${entry}'; declare it under `users` or `catalogue`"
         else
-          {
+          conversionField e
+          // {
             placement = if stored then entry else null;
             holders = if stored then holders.${entry} else [ ];
             inherit (e)
@@ -2015,7 +2113,9 @@ in
           }
           // askedContract e;
     in
-    if delivery.entries ? defaults then
+    if misplaced != [ ] then
+      builtins.head misplaced
+    else if delivery.entries ? defaults then
       invalid label "[profiles.${defaultProfile}]" "`defaults` is not an entry name"
     else if delivery.entries == { } && delivery.scopes == { } then
       emptyContract

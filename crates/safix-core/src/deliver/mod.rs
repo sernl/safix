@@ -35,8 +35,10 @@ use std::path::{Path, PathBuf};
 use crate::ciphertext::Format;
 use crate::declaration_file::composed::{self, Segment};
 use crate::error::{Error, Result};
+use crate::key_format;
 use crate::model::{
-    ContractEntry, ContractExtract, ContractPrompt, Generator, Placement, Presence, PromptKind,
+    ContractConversion, ContractEntry, ContractExtract, ContractPrompt, Generator, Placement,
+    Presence, PromptKind,
 };
 use crate::secret::Secret;
 use crate::staging::{self, Staging};
@@ -103,6 +105,7 @@ pub struct Deliverable {
     composed: Option<String>,
     encoding: Option<String>,
     extract: Option<ContractExtract>,
+    conversion: Option<ContractConversion>,
     presence: Presence,
     /// Whether its placement is an intermediary: readable by a `composed`
     /// value, never selected itself.
@@ -110,6 +113,17 @@ pub struct Deliverable {
 }
 
 impl Deliverable {
+    /// The entry whose value this one is read out of, when `from` names one.
+    fn source(&self) -> Option<&str> {
+        self.extract
+            .as_ref()
+            .and_then(|extract| extract.from.as_deref())
+            .or(self
+                .conversion
+                .as_ref()
+                .map(|conversion| conversion.from.as_str()))
+    }
+
     /// Whether it is an intermediary, which a `composed` value of the same
     /// profile reads and which no selection or provider serves itself.
     #[must_use]
@@ -207,6 +221,7 @@ pub fn deliverable_in(
                 composed: None,
                 encoding: None,
                 extract: None,
+                conversion: None,
                 presence: Presence::default(),
                 intermediary: placement.intermediary,
             },
@@ -244,6 +259,7 @@ fn declared(user: &str, entry: &ContractEntry, placed: Option<&Placement>) -> De
         composed: entry.composed.clone(),
         encoding: entry.encoding.clone(),
         extract: entry.extract.clone(),
+        conversion: entry.conversion.clone(),
         presence: entry.presence.clone(),
         intermediary: placed.is_some_and(|placement| placement.intermediary),
     }
@@ -373,6 +389,15 @@ impl Files {
     }
 }
 
+/// What one delivery has computed so far.
+#[derive(Default)]
+struct Values {
+    /// Each entry's logical value, or nothing where it holds none.
+    logical: BTreeMap<String, Option<Secret>>,
+    /// Further spellings of the converted values a run masks, by entry.
+    spellings: Vec<(String, Secret)>,
+}
+
 /// One delivered value.
 pub enum Value {
     /// The value itself.
@@ -407,7 +432,8 @@ pub struct Delivery {
     pub components: Vec<Secret>,
     /// The value of every entry [`Plan::mask`] chose, by entry: what a run
     /// masks in its command's output. A file-delivered entry's is the file's
-    /// contents.
+    /// contents, and a converted entry appears once more for each other
+    /// encoding of what it delivers.
     pub masked: Vec<(String, Secret)>,
 }
 
@@ -634,16 +660,12 @@ fn read_by<'s>(specs: &'s BTreeMap<String, Deliverable>, spec: &'s Deliverable) 
                 .filter_map(|reference| by_variable(specs, reference)),
         );
     }
-    read.extend(
-        spec.extract
-            .as_ref()
-            .and_then(|extract| extract.from.as_deref()),
-    );
+    read.extend(spec.source());
     read
 }
 
-/// Every entry in `from` and every entry its values are composed or extracted
-/// from, into `into`.
+/// Every entry in `from` and every entry its values are composed, extracted or
+/// converted from, into `into`.
 fn reach(
     specs: &BTreeMap<String, Deliverable>,
     mut from: Vec<String>,
@@ -786,12 +808,8 @@ impl Plan<'_> {
                 all = all.min(self.present(input, visiting)?);
             }
             all
-        } else if let Some(from) = spec
-            .extract
-            .as_ref()
-            .and_then(|extract| extract.from.clone())
-        {
-            self.present(&from, visiting)?
+        } else if let Some(from) = spec.source() {
+            self.present(from, visiting)?
         } else {
             match self.answers.get(name) {
                 Some(answer) => Present::held(answer.is_some()),
@@ -821,7 +839,7 @@ impl Plan<'_> {
     /// [`Error::PromptNeedsTerminal`] when an entry is still to be asked for.
     pub fn decrypt(self, mut files: Files) -> Result<Delivery> {
         self.refuse_unanswered()?;
-        let mut values: BTreeMap<String, Option<Secret>> = BTreeMap::new();
+        let mut values = Values::default();
         let mut delivered = Vec::new();
         let mut withheld: Vec<String> = Vec::new();
         for name in &self.selected {
@@ -860,15 +878,17 @@ impl Plan<'_> {
         withheld.retain(|variable| !delivered.iter().any(|one| one.variable == *variable));
         withheld.sort();
         withheld.dedup();
-        let masked = self
+        let mut masked: Vec<(String, Secret)> = self
             .masked
             .iter()
-            .filter_map(|name| match values.get(name) {
+            .filter_map(|name| match values.logical.get(name) {
                 Some(Some(value)) => Some((name.clone(), value.duplicate())),
                 _ => None,
             })
             .collect();
+        masked.append(&mut values.spellings);
         let components = values
+            .logical
             .into_iter()
             .filter(|(name, _)| !delivered.iter().any(|one| one.entry == *name))
             .filter_map(|(_, value)| value)
@@ -886,11 +906,11 @@ impl Plan<'_> {
     fn value(
         &self,
         name: &str,
-        memo: &mut BTreeMap<String, Option<Secret>>,
+        memo: &mut Values,
         files: &mut Files,
         visiting: &mut Vec<String>,
     ) -> Result<Option<Secret>> {
-        if let Some(known) = memo.get(name) {
+        if let Some(known) = memo.logical.get(name) {
             return Ok(known.as_ref().map(Secret::duplicate));
         }
         let Some(spec) = self.specs.get(name) else {
@@ -905,6 +925,23 @@ impl Plan<'_> {
         visiting.push(name.to_owned());
         let computed = if let Some(template) = &spec.composed {
             self.compose(name, template, memo, files, visiting)?
+        } else if let Some(conversion) = &spec.conversion {
+            match self.value(&conversion.from, memo, files, visiting)? {
+                Some(source) => {
+                    let converted =
+                        key_format::convert(name, conversion.kind, conversion.format, &source)?;
+                    if self.masked.contains(name) {
+                        memo.spellings.extend(
+                            converted
+                                .spellings()?
+                                .into_iter()
+                                .map(|spelling| (name.to_owned(), spelling)),
+                        );
+                    }
+                    Some(converted.value()?)
+                }
+                None => None,
+            }
         } else if let Some(extract) = &spec.extract
             && let Some(from) = &extract.from
         {
@@ -943,7 +980,7 @@ impl Plan<'_> {
         };
         visiting.pop();
         let returned = computed.as_ref().map(Secret::duplicate);
-        memo.insert(name.to_owned(), computed);
+        memo.logical.insert(name.to_owned(), computed);
         Ok(returned)
     }
 
@@ -953,7 +990,7 @@ impl Plan<'_> {
         &self,
         name: &str,
         template: &str,
-        memo: &mut BTreeMap<String, Option<Secret>>,
+        memo: &mut Values,
         files: &mut Files,
         visiting: &mut Vec<String>,
     ) -> Result<Option<Secret>> {

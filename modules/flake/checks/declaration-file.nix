@@ -74,6 +74,7 @@
         guide-stores = "guide-stores";
         guide-recovery-keys = "guide-recovery-keys";
         guide-asked = "guide-asked";
+        guide-key-formats = "guide-key-formats";
         stores = "stores";
         delivery = "delivery";
         asked = "asked";
@@ -212,6 +213,7 @@
       twoForms = [
         "delivery"
         "asked-delivery"
+        "guide-key-formats"
       ];
 
       alice = {
@@ -270,6 +272,47 @@
             format = "json";
             pointer = "/a";
             from = "token";
+          };
+        };
+        declaration_field_refused-conversion-type.token = {
+          type = "pkcs12";
+          from = "other";
+        };
+        declaration_field_refused-conversion-from.token.from = "other";
+        declaration_field_refused-conversion-format.token.format = "pem";
+        declaration_invalid-conversion-without-from.token.type = "x509_certificate";
+        declaration_invalid-conversion-from-unknown.token = {
+          type = "x509_certificate";
+          from = "missing";
+        };
+        declaration_invalid-conversion-ciphertext-format.token = {
+          type = "x509_certificate";
+          from = "other";
+          format = "binary";
+        };
+        declaration_invalid-conversion-der-variable.token = {
+          type = "x509_certificate";
+          from = "other";
+          format = "der";
+        };
+        declaration_invalid-conversion-der-chain.token = {
+          type = "x509_certificate_chain";
+          from = "other";
+          format = "der";
+          asPath = true;
+        };
+        declaration_invalid-conversion-encoding.token = {
+          type = "x509_certificate";
+          from = "other";
+          encoding = "base64";
+        };
+        conversion-generated-type.token.type = "password";
+        ciphertext-format.token.format = "json";
+        from-beside-extract.token = {
+          from = "other";
+          extract = {
+            format = "json";
+            pointer = "/a";
           };
         };
         declaration_invalid-presence-one-member.token.required.atLeastOne = [ "lonely" ];

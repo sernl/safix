@@ -17,6 +17,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Deserialize;
 
+use crate::key_format::{KeyEncoding, KeyType};
+
 /// Where a placement's declaration came from.
 ///
 /// The three sources a secret can be declared in, and the only three the
@@ -3231,6 +3233,10 @@ pub struct ContractEntry {
     /// which has no placement and no holder.
     #[serde(default = "stored_unless_said")]
     pub stored: bool,
+    /// The certificate or key another entry's value is converted to. Absent
+    /// from the projection, rather than null, for every other entry.
+    #[serde(default)]
+    pub conversion: Option<ContractConversion>,
 }
 
 const fn stored_unless_said() -> bool {
@@ -3277,6 +3283,20 @@ pub struct Presence {
     pub at_least_one: Vec<String>,
     /// Groups exactly one member of which must be present.
     pub exactly_one: Vec<String>,
+}
+
+/// A certificate or key read out of another entry's value and written in the
+/// encoding its consumer reads.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ContractConversion {
+    /// What is delivered.
+    #[serde(rename = "type")]
+    pub kind: KeyType,
+    /// How it is written.
+    pub format: KeyEncoding,
+    /// The entry whose value is read.
+    pub from: String,
 }
 
 /// One field selected out of a structured value.

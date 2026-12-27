@@ -29,6 +29,7 @@ pub mod der;
 pub mod dotenv_import;
 pub mod git_ident;
 pub mod gpg_listing;
+pub mod key_format;
 pub mod keychain_password;
 pub mod mountinfo;
 pub mod openssh_key;
@@ -197,6 +198,12 @@ pub const INVENTORY: &[Target] = &[
         cases: 64,
         replayed: true,
         oracle: Some(der::oracle),
+    },
+    Target {
+        name: "key_format",
+        cases: 64,
+        replayed: true,
+        oracle: Some(key_format::oracle),
     },
     Target {
         name: "bech32",

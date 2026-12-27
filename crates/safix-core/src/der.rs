@@ -64,13 +64,22 @@ pub(crate) struct RsaPrivateKey {
 }
 
 /// A cursor over DER bytes.
-struct Der<'a>(&'a [u8]);
+pub(crate) struct Der<'a>(pub(crate) &'a [u8]);
 
 impl<'a> Der<'a> {
-    /// One element with this tag, its content.
-    fn element(&mut self, tag: u8) -> Option<&'a [u8]> {
+    /// One element with this tag, its content. The cursor stays where it is
+    /// when the next element has another.
+    pub(crate) fn element(&mut self, tag: u8) -> Option<&'a [u8]> {
+        if self.0.first() != Some(&tag) {
+            return None;
+        }
+        self.any().map(|(_, content)| content)
+    }
+
+    /// One element of any single-byte tag, its tag and its content.
+    pub(crate) fn any(&mut self) -> Option<(u8, &'a [u8])> {
         let (&found, rest) = self.0.split_first()?;
-        if found != tag {
+        if found & 0x1f == 0x1f {
             return None;
         }
         let (&first, mut rest) = rest.split_first()?;
@@ -96,7 +105,7 @@ impl<'a> Der<'a> {
         };
         let (content, after) = rest.split_at_checked(length)?;
         self.0 = after;
-        Some(content)
+        Some((found, content))
     }
 
     /// One non-negative INTEGER, minimally encoded, without its sign byte.

@@ -473,7 +473,11 @@
             "x509_identity",
             "dhparams",
             "pkcs12_keystore",
-            "reencoded_private_key"
+            "reencoded_private_key",
+            "x509_certificate",
+            "x509_certificate_chain",
+            "x509_issuer_chain",
+            "pkcs8_private_key"
           ]
         },
         "generate": {
@@ -578,7 +582,9 @@
             "dotenv",
             "ini",
             "binary",
-            "age"
+            "age",
+            "pem",
+            "der"
           ]
         },
         "sops_key": {

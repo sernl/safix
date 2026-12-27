@@ -7,9 +7,11 @@
 # so a sample changed without its document, or the reverse, fails naming both.
 #
 # `fixtureGuides` are the guides whose titled blocks are regions of a `guide-*`
-# declaration-file fixture: those of the sync targets, of process delivery and
-# of recovery keys. ./declaration-file.nix resolves each fixture with both
-# resolvers and ./json.nix holds it to the published schema. Their nix blocks
+# declaration-file fixture: those of the sync targets, of process delivery, of
+# recovery keys and of certificates and keys, whose nix files
+# ./declaration-file.nix and ./key-formats.nix evaluate.
+# ./declaration-file.nix resolves each fixture with both resolvers and
+# ./json.nix holds it to the published schema. The other nix blocks
 # carry no title and are evaluated nowhere, so the fixture is what a
 # `safix.toml` sample rests on and the nix blocks are not.
 {
@@ -30,6 +32,7 @@
       fixtureGuides = [
         "age-dotenv"
         "bitwarden-secrets-manager"
+        "certificates-and-keys"
         "cloud-secret-stores"
         "cloudflare-secrets-store"
         "cloudflare-worker-secrets"
