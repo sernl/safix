@@ -374,6 +374,35 @@ let
       generate = if p ? generate then strings file at "generate" p.generate else null;
     };
 
+  # `[recovery_keys.<name>]`. The recipient is judged by the resolver's
+  # `recipientErrors`, as a flake's own declaration is.
+  readRecoveryKey =
+    file: name: value:
+    let
+      at = "[recovery_keys.${named file "[recovery_keys]" "the recovery key name" name}]";
+      k = readFields {
+        inherit file;
+        table = at;
+        attrs = table file at value;
+        known = [
+          "recipient"
+          "note"
+        ];
+      };
+    in
+    {
+      recipient =
+        if k ? recipient then
+          string file at "recipient" k.recipient
+        else
+          invalid file at "`recipient` is missing";
+      note =
+        if k ? note then
+          string file at "note" k.note
+        else
+          invalid file at "`note` is missing; it says where the key is kept";
+    };
+
   readRotation =
     file: policy: value:
     let
@@ -642,6 +671,7 @@ let
     "held_by"
     "shared_with"
     "carried_by"
+    "recoverable_by"
     "shared"
     "format"
     "sops_key"
@@ -751,6 +781,7 @@ let
         heldBy = str "held_by";
         sharedWith = list "shared_with";
         carriedBy = list "carried_by";
+        recoverableBy = list "recoverable_by";
         shared = bool "shared";
         sopsKey = str "sops_key";
         rotation = str "rotation";
@@ -1071,6 +1102,7 @@ let
           "storage"
           "rotation"
           "age_plugins"
+          "recovery_keys"
           "profiles"
           "scopes"
         ]
@@ -1094,6 +1126,9 @@ let
       );
       agePlugins = lib.mapAttrs (readAgePlugin label) (
         if top ? age_plugins then table label "[age_plugins]" top.age_plugins else { }
+      );
+      recoveryKeys = lib.mapAttrs (readRecoveryKey label) (
+        if top ? recovery_keys then table label "[recovery_keys]" top.recovery_keys else { }
       );
       profiles = lib.mapAttrs (readProfile label) (
         if top ? profiles then table label "[profiles]" top.profiles else { }
@@ -1166,7 +1201,10 @@ let
     "shared"
   ];
 
+  # `recoverableBy` moves apart from the custody group: who holds a value and
+  # which keys open it besides are written, inherited and cleared separately.
   placementFields = custodyFields ++ [
+    "recoverableBy"
     "format"
     "sopsKey"
     "rotation"
@@ -1215,6 +1253,7 @@ let
       storage = lib.foldl' (acc: f: acc // f.storage) { } files;
       rotation = lib.foldl' (acc: f: acc // f.rotation) { } files;
       agePlugins = lib.foldl' (acc: f: acc // f.agePlugins) { } files;
+      recoveryKeys = lib.foldl' (acc: f: acc // f.recoveryKeys) { } files;
       scopes = lib.foldl' (acc: f: acc // f.scopes) { } files;
       # A target's scalar and one mapping are replaced by name; a mirror is
       # replaced whole.
@@ -1259,6 +1298,7 @@ let
         storage
         rotation
         agePlugins
+        recoveryKeys
         scopes
         profiles
         stores
@@ -1285,6 +1325,9 @@ let
         at: field: user:
         if isUser user then
           user
+        else if merged.recoveryKeys ? ${user} then
+          invalid file at
+            "`${field}` names '${user}', a recovery key, which holds nothing; name it in `recoverable_by`"
         else
           invalid file at "`${field}` names '${user}', which is not a declared user of [users]";
 
@@ -1330,6 +1373,22 @@ let
                 sharedWith = lib.sort (a: b: a < b) grantees;
               }
           );
+
+      recoverableByOf =
+        at: d:
+        let
+          names = if d.recoverableBy == null then [ ] else d.recoverableBy;
+          declaredKey =
+            name:
+            if merged.recoveryKeys ? ${name} then
+              name
+            else
+              invalid file at "`recoverable_by` names '${name}', which [recovery_keys] does not declare";
+        in
+        if builtins.length (lib.unique names) != builtins.length names then
+          invalid file at "`recoverable_by` names one recovery key twice"
+        else
+          lib.sort (a: b: a < b) (map declaredKey names);
 
       effectiveOf =
         at: defaults: d:
@@ -1408,6 +1467,7 @@ let
               else
                 {
                   custody = custodyOf at d;
+                  recoverableBy = recoverableByOf at d;
                   format = if d.format == null then "yaml" else d.format;
                   inherit (d)
                     sopsKey
@@ -1564,6 +1624,7 @@ let
         ;
       inherit shared;
     }
+    // lib.optionalAttrs (storing.recoverableBy != [ ]) { inherit (storing) recoverableBy; }
     // lib.filterAttrs (_: v: v != null) {
       inherit (storing)
         sopsKey
@@ -1664,6 +1725,7 @@ let
       inherit (judged.project) requireReason;
       inherit (judged) stores;
       inherit (judged) agePlugins;
+      inherit (judged) recoveryKeys;
     };
 
   holdersOf =
@@ -1759,6 +1821,7 @@ in
         users = { };
         storage = { };
         rotation = { };
+        recoveryKeys = { };
         profiles = lib.optionalAttrs (delivery.entries != { }) {
           ${defaultProfile} = readProfile label defaultProfile (
             lib.mapAttrs (_: declarationOf) delivery.entries

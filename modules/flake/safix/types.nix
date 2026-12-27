@@ -684,6 +684,22 @@ let
           its host key and installing nothing does not take that away.
         '';
       };
+      recoverableBy = lib.mkOption {
+        type = lib.types.listOf lib.types.str;
+        default = [ ];
+        example = [ "offsite" ];
+        description = ''
+          The recovery keys, by name in `flake.safix.recoveryKeys`, that can
+          open this value besides the people and subjects who hold it.
+
+          Each named key joins the entry's audience, so the entry moves to a
+          file of its own that no unnamed entry shares. Naming one is a
+          widening: whoever holds the key can read this value, and
+          `safix check` names every entry each key opens. Removing the name
+          stops new values reaching the key and takes nothing back, so set a
+          new value as well. On a `shared` entry it applies to every carrier.
+        '';
+      };
       sopsFile = lib.mkOption {
         type = lib.types.nullOr lib.types.path;
         default = null;
@@ -765,6 +781,32 @@ let
         type = lib.types.nullOr lib.types.lines;
         default = null;
         description = "Prose emitted above this key in the generated policy's keys block.";
+      };
+    };
+  };
+
+  # A key of nobody's: it holds no entry, runs no generator, opens no session and
+  # is reached only through the entries that name it.
+  recoveryKey = lib.types.submodule {
+    options = {
+      recipient = lib.mkOption {
+        type = lib.types.str;
+        example = "age1exampleoffsite0000000000000000000000000000000000000000000";
+        description = ''
+          The public half of the key, in any form a person's recovery recipient
+          takes: an age recipient, an SSH public key, or a recipient of a
+          declared plugin or a card. It may be nobody else's recipient, because
+          that subject would then open every entry naming this key.
+        '';
+      };
+      note = lib.mkOption {
+        type = lib.types.lines;
+        example = "in the safe deposit box, on two USB sticks";
+        description = ''
+          Where the private half is kept and who can reach it. Required, and
+          emitted above the key in the generated policy, because the note is
+          what finds the key when it is needed.
+        '';
       };
     };
   };
@@ -1291,5 +1333,6 @@ in
     group
     silo
     organization
+    recoveryKey
     ;
 }

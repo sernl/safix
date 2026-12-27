@@ -1,0 +1,36 @@
+[project]
+name = "fixture"
+revision = "1.0"
+extends = ["../base"]
+
+[recovery_keys.offsite]
+recipient = "age1fixturedeclccc0000000000000000000000000000000000000000000000"
+note = "The safe deposit box."
+
+[recovery_keys.chip]
+recipient = "age1tpm1qfwezc79w9y7mjthlupt36mq9spa0f6rpg7ec46p2mjw4dj23v4wv2q9q83"
+note = "The chip in the build server."
+
+[recovery_keys.card]
+recipient = "age1yubikey1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq"
+note = "The card in the office safe."
+
+[recovery_keys.unused]
+recipient = "age1fixturedecleee0000000000000000000000000000000000000000000000"
+note = "Named by nothing yet."
+
+[profiles.default]
+PLAIN = { held_by = "alice" }
+RECOVERABLE = { held_by = "alice", recoverable_by = ["offsite"] }
+GRANTED = { held_by = "alice", shared_with = ["bob"], recoverable_by = ["offsite", "chip"] }
+SHARED = { carried_by = ["alice", "bob"], shared = true, recoverable_by = ["offsite"] }
+SHARED_PLAIN = { carried_by = ["alice", "bob"], shared = true }
+CARRIED = { carried_by = ["alice", "bob"], recoverable_by = ["card"] }
+RAW = { held_by = "alice", format = "age", recoverable_by = ["vault"] }
+DOCUMENT = { held_by = "alice", format = "binary", recoverable_by = ["offsite"] }
+MINTED = { held_by = "alice", type = "password", generate = true, recoverable_by = ["offsite"] }
+
+[profiles.production]
+PLAIN = { recoverable_by = ["offsite"] }
+GRANTED = { held_by = "bob" }
+CLEARED = { recoverable_by = [] }

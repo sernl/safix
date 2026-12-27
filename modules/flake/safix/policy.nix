@@ -136,9 +136,9 @@ let
   # is what makes declaring a machine nobody has granted anything to leave this
   # file byte-identical. An organization's custody is judged the same way and for
   # the same property: a declared organization no escrow, grant or ownership record
-  # reaches contributes nothing here.
+  # reaches contributes nothing here, and so does a recovery key no entry names.
   anchorsOf =
-    users: machines: organizations: keysInUse:
+    users: machines: organizations: recoveryKeys: keysInUse:
     let
       recovery = lib.concatMap (
         user:
@@ -189,7 +189,18 @@ let
     lib.sort (a: b: a.anchor < b.anchor) deduped
     ++ primary
     ++ hosts
-    ++ lib.sort (a: b: a.anchor < b.anchor) custody;
+    ++ lib.sort (a: b: a.anchor < b.anchor) custody
+    ++ map (name: {
+      anchor = resolve.recoveryAnchorOf name;
+      key = recoveryKeys.${name}.recipient;
+      inherit (recoveryKeys.${name}) note;
+    }) (
+      sortNames (
+        builtins.attrNames (
+          lib.filterAttrs (_n: declared: builtins.elem declared.recipient keysInUse) recoveryKeys
+        )
+      )
+    );
 
   audienceNote =
     audience:
@@ -202,14 +213,25 @@ let
       + "opens every value in this directory. That is why sharing lands here rather\n"
       + "than adding a recipient to one of their personal files.";
 
+  # What a rule's comment adds where a recovery key is in its audience.
+  recoveryNote =
+    names:
+    lib.optionalString (names != [ ]) (
+      if builtins.length names == 1 then
+        "\n${builtins.head names} is a recovery key, which opens only the files whose entries name it."
+      else
+        "\n${lib.concatStringsSep ", " names} are recovery keys, each of which opens only the files whose\nentries name it."
+    );
+
   plan =
     registry:
     let
       audiences = resolve.audiencesOf registry;
 
-      anchors = anchorsOf registry.users (registry.machines or { }) (registry.organizations or { }) (
-        lib.unique (lib.concatMap (a: a.recipients) (lib.attrValues audiences))
-      );
+      recoveryKeys = registry.recoveryKeys or { };
+      anchors =
+        anchorsOf registry.users (registry.machines or { }) (registry.organizations or { }) recoveryKeys
+          (lib.unique (lib.concatMap (a: a.recipients) (lib.attrValues audiences)));
       anchorOfKey = lib.listToAttrs (map (a: lib.nameValuePair a.key a.anchor) anchors);
       order = lib.imap0 (i: a: lib.nameValuePair a.anchor i) anchors;
       rankOf = lib.listToAttrs order;
@@ -217,14 +239,21 @@ let
     {
       inherit anchors;
       rules = lib.sort (a: b: a.pathRegex < b.pathRegex) (
-        lib.mapAttrsToList (file: a: {
-          inherit file;
-          format = a.format or "yaml";
-          pathRegex =
-            if a.legacy or true then "^${lib.escapeRegex a.dir}/[^/]*\\.yaml$" else "^${lib.escapeRegex file}$";
-          inherit (a) audience;
-          anchors = lib.sort (x: y: rankOf.${x} < rankOf.${y}) (map (k: anchorOfKey.${k}) a.recipients);
-        }) audiences
+        lib.mapAttrsToList (
+          file: a:
+          let
+            named = lib.filter (name: recoveryKeys ? ${name}) a.audience;
+          in
+          {
+            inherit file;
+            format = a.format or "yaml";
+            pathRegex =
+              if a.legacy or true then "^${lib.escapeRegex a.dir}/[^/]*\\.yaml$" else "^${lib.escapeRegex file}$";
+            inherit (a) audience;
+            anchors = lib.sort (x: y: rankOf.${x} < rankOf.${y}) (map (k: anchorOfKey.${k}) a.recipients);
+          }
+          // lib.optionalAttrs (named != [ ]) { recoveryKeys = named; }
+        ) audiences
       );
     };
 
@@ -265,6 +294,20 @@ let
     "A new person means a\nnew [users] table in safix.toml with a recipient, which is what produces\ntheir rule."
   ];
 
+  # The passages that name recovery keys, written only where a rule holds one.
+  # Identical to `RECOVERY_VARIANT` in crates/safix-core/src/declaration_file/policy.rs
+  # where the declaration file's header is concerned.
+  recoveryFrom = [
+    "flake.safix.groups and flake.safix.organizations where a declaration reaches\none."
+    "(`held_by`, `shared_with`, `carried_by`) — together with any flake.safix\ndeclarations a flake sets beside it."
+    "machines, a group, or an organization holding recovery custody. A group\nappears as"
+  ];
+  recoveryTo = [
+    "flake.safix.groups, flake.safix.organizations and flake.safix.recoveryKeys\nwhere a declaration reaches one."
+    "(`held_by`, `shared_with`, `carried_by`, `recoverable_by`) and the keys\nunder [recovery_keys] — together with any flake.safix declarations a flake\nsets beside it."
+    "machines, a group, an organization holding recovery custody, or a recovery\nkey, which opens only the files whose entries name it. A group\nappears as"
+  ];
+
   # A policy whose rules are all directory-wildcard keyed YAML and whose
   # recipients include no PGP key keeps the base header. Anything else gets
   # accurate format and driver guidance instead. The passages are identical to
@@ -272,11 +315,16 @@ let
   headerFor =
     storage: p:
     let
-      base =
+      declared =
         if p.declarationFile or false then
           lib.replaceStrings declarationFileFrom declarationFileTo (header storage)
         else
           header storage;
+      base =
+        if lib.any (r: r ? recoveryKeys) p.rules then
+          lib.replaceStrings recoveryFrom recoveryTo declared
+        else
+          declared;
     in
     if
       lib.all (
@@ -317,7 +365,7 @@ let
     + lib.concatStringsSep "\n" (
       map (
         r:
-        commentLines "  " (audienceNote r.audience)
+        commentLines "  " (audienceNote r.audience + recoveryNote (r.recoveryKeys or [ ]))
         + "  - path_regex: ${r.pathRegex}\n"
         + renderGroups p r true
       ) p.rules

@@ -99,6 +99,9 @@ let
     # The declared age plugins, threaded the same way: the recipient rules
     # read them, and nothing else does.
     inherit (cfg) agePlugins;
+
+    # The declared recovery keys: what an entry's `recoverableBy` names.
+    inherit (cfg) recoveryKeys;
   };
 
   # The registry the policy is rendered from, which also says whether a
@@ -140,6 +143,7 @@ in
         requireReason = lib.mkIf declared declarationFile.requireReason;
         mirrors = lib.mkIf declared (declarationFile.stores.mirrors or { });
         agePlugins = lib.mkIf declared declarationFile.agePlugins;
+        recoveryKeys = lib.mkIf declared declarationFile.recoveryKeys;
       }
       # Every store table a declaration file may name, per option rather than
       # per table: each is an option set, and a condition over a whole set
@@ -393,7 +397,8 @@ in
     recipients =
       lib.mapAttrs (_: resolve.recipientsOf) cfg.users
       // lib.mapAttrs (_: m: lib.optional (m.recipient != null) m.recipient) cfg.machines
-      // lib.mapAttrs (_: resolve.custodyOf) cfg.organizations;
+      // lib.mapAttrs (_: resolve.custodyOf) cfg.organizations
+      // lib.mapAttrs (_: key: [ key.recipient ]) cfg.recoveryKeys;
 
     # What the scaffolding verbs read to know whose act they are performing: the
     # managers each organization declares, the organization each consenting person
@@ -603,6 +608,12 @@ in
         # `secrets/` is.
         publicRoot = if cfg.vault == null then cfg.storage.plaintextOutputs else "public";
         recordsRoot = if cfg.vault == null then cfg.storage.generatorRecords else "state";
+      }
+      # name -> note, for the reports that name each key and what it opens.
+      # Carried here because `safix check` reads this attribute already, and
+      # absent where none is declared.
+      // lib.optionalAttrs (cfg.recoveryKeys != { }) {
+        recoveryKeys = lib.mapAttrs (_: key: key.note) cfg.recoveryKeys;
       };
 
     # The recipient policy these declarations imply, as text and as the

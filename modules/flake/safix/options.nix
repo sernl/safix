@@ -234,6 +234,36 @@ in
       '';
     };
 
+    recoveryKeys = lib.mkOption {
+      default = { };
+      type = lib.types.attrsOf types.recoveryKey;
+      example = lib.literalExpression ''
+        {
+          offsite = {
+            recipient = "age1...";
+            note = "in the safe deposit box, on two USB sticks";
+          };
+        }
+      '';
+      description = ''
+        Keys that open the entries naming them and nothing else, kept for the day
+        nobody else can open a value.
+
+        `recoverableBy` on an entry of the catalogue or of a person's `private`
+        names the keys it is also encrypted to. A key holds no entry of its own,
+        cannot be granted to or put in a group, installs nowhere, and is never an
+        entry's only recipient. A person's own spare key belongs in
+        `flake.safix.users.<u>.recoveryRecipients` instead, which opens
+        everything they hold.
+
+        Names share one name space with people, machines, services, groups and
+        organizations. Naming one key from entries on two sides of a silo set is
+        refused, because whoever holds it would read both.
+
+        Declaring a key is inert until an entry names it.
+      '';
+    };
+
     silos = lib.mkOption {
       default = { };
       type = lib.types.attrsOf types.silo;
