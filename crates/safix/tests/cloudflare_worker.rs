@@ -168,10 +168,9 @@ fn two_secrets_of_one_run_are_a_chain_whose_last_version_holds_both() {
         .run_with(&["set", "alice", "mail-password"], "another-value")
         .expect_success("seeding the second entry");
 
-    let ran = run(&fixture, &["sync", "cloudflare-worker"], &[]);
-    let ran = ran
-        .expect_success("staging two secrets")
-        .says(&format!("staged in version {}", id(8)))
+    let ran =
+        run(&fixture, &["sync", "cloudflare-worker"], &[]).expect_success("staging two secrets");
+    ran.says(&format!("staged in version {}", id(8)))
         .says(&format!("staged in version {}", id(9)))
         .silent_about(&format!("deploy {}@100", id(8)));
     assert_eq!(

@@ -865,7 +865,7 @@ fn caught_up(
     mut waiting: impl FnMut(),
 ) -> std::result::Result<(), Doubt> {
     let mut waits = waits.iter();
-    let mut failures = 0;
+    let mut failures = 0_usize;
     let mut behind = false;
     loop {
         let why = match read() {
@@ -879,7 +879,7 @@ fn caught_up(
                 String::from("the Worker's list of versions still does not show it")
             }
             Err(failure) => {
-                failures += 1;
+                failures = failures.saturating_add(1);
                 let why = format!(
                     "the Worker's list of versions could not be read: {}",
                     said(failure)
@@ -983,7 +983,7 @@ mod tests {
 
     fn numbered(id: usize, number: u64) -> Numbered {
         Numbered {
-            id: IDS[id].to_owned(),
+            id: (*IDS.get(id).unwrap()).to_owned(),
             number,
         }
     }

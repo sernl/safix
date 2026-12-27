@@ -68,10 +68,11 @@ struct Side {
 }
 
 /// A variable's environments in one order, each named once.
-pub(crate) fn environments<'t>(targets: impl Iterator<Item = &'t str> + Clone) -> String {
+pub(crate) fn environments<'t>(targets: impl Iterator<Item = &'t str>) -> String {
+    let targets: Vec<&str> = targets.collect();
     ENVIRONMENTS
         .into_iter()
-        .filter(|environment| targets.clone().any(|target| target == *environment))
+        .filter(|environment| targets.contains(environment))
         .collect::<Vec<_>>()
         .join(",")
 }

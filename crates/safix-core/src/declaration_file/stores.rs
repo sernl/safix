@@ -1836,7 +1836,7 @@ impl Reader<'_> {
         }
         for (at, m) in mappings.iter().enumerate() {
             let far = |m: &Value| m.get(target.side).cloned().unwrap_or(Value::Null);
-            for other in mappings.iter().skip(at + 1) {
+            for other in mappings.iter().skip(at).skip(1) {
                 let (named, others) = (
                     address(target, settings, m),
                     address(target, settings, other),

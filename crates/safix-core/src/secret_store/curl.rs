@@ -35,8 +35,10 @@ const REQUEST: [&str; 3] = ["--disable", "--config", "-"];
 pub(super) struct Reply {
     pub(super) status: String,
     /// The `ETag` header as it was sent, empty where there was none.
+    #[allow(dead_code)]
     pub(super) etag: String,
     /// The `X-Next-Page` header, empty where there was none.
+    #[allow(dead_code)]
     pub(super) next_page: String,
     pub(super) body: Zeroizing<Vec<u8>>,
 }
