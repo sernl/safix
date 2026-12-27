@@ -3513,6 +3513,70 @@ pub enum Error {
         /// What that version added.
         reason: &'static str,
     },
+
+    /// A Worker's latest version is not the only one deployed, so a version
+    /// built on it would carry what nobody has deployed.
+    #[error(
+        "{}",
+        prose::worker_version_undeployed(address, version, deployed, deploy)
+    )]
+    WorkerVersionUndeployed {
+        /// The address nothing was staged for.
+        address: String,
+        /// The latest version's id.
+        version: String,
+        /// Each deployed version, with its share of the traffic.
+        deployed: Vec<String>,
+        /// The command that deploys the latest version.
+        deploy: String,
+    },
+
+    /// A Worker's secret exists only in a version nobody has deployed.
+    #[error("{}", prose::worker_secret_staged(address, version, deploy))]
+    WorkerSecretStaged {
+        /// The address that is staged.
+        address: String,
+        /// The id of the version holding it.
+        version: String,
+        /// The command that deploys that version.
+        deploy: String,
+    },
+
+    /// A Worker has a binding of another kind with a mapped secret's name.
+    #[error("{}", prose::worker_binding_exists(address, kind, version))]
+    WorkerBindingExists {
+        /// The address that is taken.
+        address: String,
+        /// The binding's type, as Cloudflare spells it.
+        kind: String,
+        /// The id of the version holding it.
+        version: String,
+    },
+
+    /// A staged version is not the one safix asked for.
+    #[error("{}", prose::worker_stage_conflict(address, version, reason))]
+    WorkerStageConflict {
+        /// The address that was being staged.
+        address: String,
+        /// The id of the version not to deploy.
+        version: String,
+        /// What is wrong with it, as a clause.
+        reason: String,
+    },
+
+    /// Whether a secret was staged as asked could not be established.
+    #[error(
+        "{}",
+        prose::worker_stage_unconfirmed(address, version.as_deref(), reason)
+    )]
+    WorkerStageUnconfirmed {
+        /// The address that was being staged.
+        address: String,
+        /// The id of the version made, where Cloudflare named one.
+        version: Option<String>,
+        /// What could not be read, as a clause.
+        reason: String,
+    },
 }
 
 /// The result type this crate returns.

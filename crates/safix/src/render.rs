@@ -3448,8 +3448,31 @@ fn push_store_detail(out: &mut String, target: &str, entry: &safix_core::target_
             push_store_field_remedy(out, target, entry.mode, &entry.mapping);
         }
 
-        Outcome::Unchanged | Outcome::Updated | Outcome::Pulled => {}
+        Outcome::Unchanged | Outcome::Updated | Outcome::Pulled => {
+            if let Some(staged) = &entry.staged {
+                push_store_staged(out, staged);
+            }
+        }
     }
+}
+
+/// The paragraph under a value that is written and not deployed.
+fn push_store_staged(out: &mut String, staged: &safix_core::target_report::Staged) {
+    out.push('\n');
+    detail(out, &format!("staged in version {}", staged.version));
+    detail(
+        out,
+        &format!(
+            "(number {}), which is not deployed. The value was not read back, because",
+            staged.number
+        ),
+    );
+    detail(
+        out,
+        "the store never returns one. safix deploys nothing; to deploy that version",
+    );
+    detail(out, "with everything this run staged there:");
+    remedy(out, &staged.deploy);
 }
 
 /// What resolves a field divergence under one mode, for `sync` and `audit`

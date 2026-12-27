@@ -102,6 +102,12 @@ It does not say the value decrypts, or that anyone could decrypt it; nothing on 
 
 An entry's `strandedIn` lists the files no placement names that hold an earlier value of it, which `check --explain` prints as "an earlier value stranded in".
 
+## What `staged` means
+
+A mapping of a `sync/1` document carries `staged` where the value was written to a version the store has not deployed, which only the `cloudflare-worker` target does.
+`outcome` is `updated` for it, as for any written value.
+`version` is the version's id, `number` its number, and `deploy` the command that deploys it with everything else the run staged there.
+
 ## The refusal document
 
 A refused invocation carrying `--json` prints one `refusal/1` document on standard output.

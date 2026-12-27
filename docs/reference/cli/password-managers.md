@@ -67,6 +67,8 @@ No check reaches a company's or a cloud provider's own service.
 | `infisical` | `infisical` 0.44.2 | All four | Standard input, read by the client through a link to `/dev/stdin` | The secret `<NAME>_SAFIX_SYNC_STATE` | Stand-in; the real client was run by hand against a local one for the API |
 | `fly` | `curl` 8.3.0 or later, with the Machines API document 1.0 | `backup` | The request body, in the configuration `curl` reads on standard input | None | Stand-in for the service; what safix writes to `curl` is held to a real 8.22.0 over loopback |
 | `cloudflare` | `curl` 8.3.0 or later, with the API reference 4.0.0 | `backup` | The request body, in the configuration `curl` reads on standard input | None | Stand-in for the service; what safix writes to `curl` is held to a real 8.22.0 over loopback |
+| `cloudflare-worker` | `curl` 8.3.0 or later, with Cloudflare's published API schema | `backup` | The request body, in the configuration `curl` reads on standard input | None | Stand-in for the service |
+| `vercel` | `curl` 8.3.0 or later, with Vercel's OpenAPI document | `backup` | The request body, in the configuration `curl` reads on standard input | None | Stand-in for the service; what safix writes to `curl` is held to a real 8.22.0 over loopback |
 
 A read crosses on the command's standard output on every target that reads a value, except `macos-keychain`, where `security` prints it on standard error.
 Which fields each target carries is in [Declaration options](../declarations.md#the-other-store-targets), and the `safix.toml` table of each is in [Declaration file](../declaration-file.md#target-and-targetmappingsid).
@@ -467,3 +469,30 @@ Both run `curl` 8.3.0 or later, which reads the token from `FLY_API_TOKEN` or `C
 The value is in the request body `curl` reads on standard input.
 After a create that fails for any reason but an existing name, the run sends that service no further create.
 A created secret reaches an app or a Worker with its next deploy; see [Copying a value into Fly.io app secrets](../../guides/fly-secrets.md) and [Copying a value into Cloudflare Secrets Store](../../guides/cloudflare-secrets-store.md).
+
+## Vercel environment variables
+
+```text
+safix audit vercel [<mapping>...] [--json]
+safix sync vercel [<mapping>...] [--json]
+```
+
+Everything in the section above holds here too, with the token in `VERCEL_TOKEN`: `sync` creates a sensitive variable the project does not have, and refuses one it has.
+A variable is the same one where the name and the branch, or the lack of one, agree and one environment is shared.
+A listing that says variables are left out, or does not say whether it is whole, leaves every mapping of the project unjudged.
+A created variable reaches the project with its next deployment; see [Copying a value into Vercel environment variables](../../guides/vercel-environment-variables.md).
+
+## Cloudflare Workers
+
+```text
+safix audit cloudflare-worker [<mapping>...] [--json]
+safix sync cloudflare-worker [<mapping>...] [--json]
+```
+
+`backup` is the only mode: `sync` adds a secret the Worker does not have to a new version of it and deploys nothing.
+The report names the version and prints the `wrangler versions deploy` command that deploys everything the run staged there; under `--json` they are in the mapping's `staged`.
+The Worker's latest version has to be the only one deployed, or the mapping is refused with `safix::worker_version_undeployed`.
+A name in the deployed version is refused with `safix::secret_store_name_exists`, one in the latest version alone with `safix::worker_secret_staged`, and one another kind of binding has with `safix::worker_binding_exists`; `audit` reports each of the three as `unjudgeable`, and a name in neither as `diverged`.
+A version that another writer's change got into is refused with `safix::worker_stage_conflict`, and one safix cannot confirm with `safix::worker_stage_unconfirmed`; do not deploy the first, and look before you deploy the second.
+Until the version is deployed, `wrangler secret put` is refused for the Worker, and the Worker's next upload inherits the secret.
+See [Staging a Cloudflare Worker's secret](../../guides/cloudflare-worker-secrets.md).

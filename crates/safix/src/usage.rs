@@ -240,6 +240,11 @@ never their contents. The exit status is the same with or without it.
   fly              a Fly.io app secret, created where absent and never read
   cloudflare       a Cloudflare Secrets Store secret, created where absent and
                    never read
+  cloudflare-worker
+                   a secret of one Cloudflare Worker, added to a new version
+                   and left undeployed
+  vercel           a sensitive Vercel environment variable, created where
+                   absent and never read
 
 \u{2500}\u{2500} every target \u{2500}\u{2500}
 Both sides of each selected mapping are read and compared, through the store's
@@ -344,13 +349,21 @@ INFISICAL_TOKEN or INFISICAL_UNIVERSAL_AUTH_ACCESS_TOKEN; safix never logs in.
 Secrets under a declared prefix that no mapping declares are reported as
 lingering, leaving out the companions named <NAME>_SAFIX_SYNC_STATE.
 
-\u{2500}\u{2500} the fly and cloudflare targets \u{2500}\u{2500}
-Fly.io and Cloudflare Secrets Store never return a stored value, so only names
-are read, through curl and the service's API: a declared name that is absent
-is diverged, and one that exists is unjudgeable, because its value cannot be
-compared. curl reads the token from FLY_API_TOKEN or CLOUDFLARE_API_TOKEN;
-safix does not. Names no mapping declares, in an app or store some mapping
-names, are reported as lingering.
+\u{2500}\u{2500} the fly, cloudflare and vercel targets \u{2500}\u{2500}
+Fly.io, Cloudflare Secrets Store and Vercel never return a stored value, so
+only names are read, through curl and the service's API: a declared name that
+is absent is diverged, and one that exists is unjudgeable, because its value
+cannot be compared. curl reads the token from FLY_API_TOKEN,
+CLOUDFLARE_API_TOKEN or VERCEL_TOKEN; safix does not. Names no mapping
+declares, in an app, store or project some mapping names, are reported as
+lingering. On vercel a name exists where one of the declared environments has
+it for the same branch.
+
+\u{2500}\u{2500} the cloudflare-worker target \u{2500}\u{2500}
+The names of the Worker's deployed versions and of its latest one are read. A
+name in neither is diverged. One in the deployed version, one only in a
+version nobody has deployed and one another kind of binding has are each
+unjudgeable, with the reason and, for the second, the version.
 
 \u{2500}\u{2500} why this is a verb of its own and not four more rows in `check` \u{2500}\u{2500}
 `check` decrypts nothing, which is what lets one machine judge files
@@ -424,6 +437,11 @@ refusal alone, in both modes.
   fly              a Fly.io app secret, created where absent and never read
   cloudflare       a Cloudflare Secrets Store secret, created where absent and
                    never read
+  cloudflare-worker
+                   a secret of one Cloudflare Worker, added to a new version
+                   and left undeployed
+  vercel           a sensitive Vercel environment variable, created where
+                   absent and never read
 
 \u{2500}\u{2500} the clan target \u{2500}\u{2500}
 Moves values across the boundary to or from clan, one declared mapping at a
@@ -904,15 +922,27 @@ back after it. No mode deletes a secret; the values a write replaces stay in
 the service's version history. A run without a token the service accepts is
 refused before any mapping is read, naming what you run.
 
-\u{2500}\u{2500} the fly and cloudflare targets \u{2500}\u{2500}
-Fly.io and Cloudflare Secrets Store never return a stored value, so backup is
+\u{2500}\u{2500} the fly, cloudflare and vercel targets \u{2500}\u{2500}
+Fly.io, Cloudflare Secrets Store and Vercel never return a value, so backup is
 the only mode: it creates a name that is absent, with a request the service
 refuses where the name exists, and replaces none. A name that exists is
 refused with the command that replaces it. The request goes through curl 8.3.0
 or later, the value in the body curl reads on standard input, and curl reads
-the token from FLY_API_TOKEN or CLOUDFLARE_API_TOKEN itself. A create that
-fails for any other reason ends this run's creates there. A created secret
-reaches an app or a Worker with its next deploy.
+the token from FLY_API_TOKEN, CLOUDFLARE_API_TOKEN or VERCEL_TOKEN itself. A
+create that fails for any other reason ends this run's creates there. A
+created secret reaches an app, a Worker or a project with its next deploy.
+
+\u{2500}\u{2500} the cloudflare-worker target \u{2500}\u{2500}
+backup is the only mode: it adds a secret the Worker does not have to a new
+version and deploys nothing. The report names the version and prints the
+command that deploys it. The latest version has to be the only one deployed,
+so nothing but the secret waits in the new one; a name any binding has is
+refused. safix then checks that the new version directly follows the one it
+read, and refuses it as a conflict, naming the version not to deploy, where
+another change came in between. Cloudflare's list of versions can lag, and the
+run waits for it for up to five and a half minutes. Until the version is
+deployed, wrangler secret put is refused for that Worker, and its next upload
+inherits the secret.
 ";
 
 /// `safix get -h`.

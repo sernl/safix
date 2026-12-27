@@ -8,47 +8,19 @@
 //! is therefore the only mode, that create the only write, and presence the
 //! only thing an audit can claim. What differs per service is a [`Service`].
 //!
-//! # What travels where
-//!
-//! `curl --disable --config -` is every request's argument vector: the URL, the
-//! headers and the body are in the configuration curl reads from standard
-//! input, the value as a JSON string inside `data-raw`, which curl sends as
-//! given. `--disable` keeps a `curlrc` from adding an option such as
-//! `insecure` or `trace`. The token is curl's to read: `variable = "%NAME"`
-//! imports it from the environment curl inherits, and `expand-header` places
-//! it, so safix never looks at it. Both options arrived in curl 8.3.0
-//! (<https://curl.se/docs/manpage.html#--variable>), and an older curl is
-//! refused. The quoting is `src/tool_parsecfg.c`'s `unslashquote` at 8.22.0,
-//! and the tests below hold it to a real curl.
+//! How a request, its value and its token travel is [`super::curl`]'s.
 //!
 //! An answer to a create can carry the value, so a refused one is reported by
 //! its status and never quoted.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use zeroize::Zeroizing;
-
-use super::{Backend, Held, Store, process};
+use super::curl::{self, Curl, Failure, Piece, Reply};
+use super::{Backend, Held, Store};
 use crate::error::{Error, Result};
 use crate::secret::Secret;
 use crate::target_report::{StoreDeclared, StoreEndpoint, StoreMapping, StoreTarget};
-
-/// The environment variable naming the `curl` to run.
-pub const CURL_OVERRIDE: &str = "SAFIX_CURL";
-
-/// The first curl with `--variable` and `--expand-<option>`.
-const NEEDED: (u32, u32) = (8, 3);
-
-/// The one argument vector a request is made with.
-const REQUEST: [&str; 3] = ["--disable", "--config", "-"];
-
-/// One answer: the status and the body, which may hold a value.
-pub(super) struct Reply {
-    pub(super) status: String,
-    pub(super) body: Zeroizing<Vec<u8>>,
-}
 
 /// One page of a listing: its names, and whether another page follows.
 pub(super) struct Page {
@@ -98,6 +70,9 @@ pub(super) trait Service {
     const PACE: Duration;
     /// Why no mode but `backup` is served.
     const WITHHELD: &'static str;
+    /// Whether two listed names that take one place are a listing safix does
+    /// not understand, rather than two scopes of one name.
+    const ONE_PER_NAME: bool = true;
 
     /// Read a mapping's store half, or say what is wrong with it.
     fn place(&mut self, mapping: &StoreMapping) -> Result<std::result::Result<Place, String>>;
@@ -108,8 +83,8 @@ pub(super) trait Service {
     /// The command that replaces the value at a place, overwriting it.
     fn replacing(place: &Place) -> String;
 
-    /// Whether a status says the token was not accepted.
-    fn unauthorized(status: &str) -> bool;
+    /// Whether an answer says the token was not accepted.
+    fn unauthorized(reply: &Reply) -> bool;
 
     /// The path of one page of a holder's names, counting from one.
     fn listing(holder: &str, page: u64) -> String;
@@ -122,6 +97,12 @@ pub(super) trait Service {
 
     /// What an answer to that create says.
     fn created(place: &Place, value: &Secret, reply: &Reply) -> Created;
+
+    /// Whether a name the listing holds takes this place's: the same name,
+    /// except where the service files one name under several scopes.
+    fn occupies(listed: &str, place: &Place) -> bool {
+        listed == place.name
+    }
 
     /// Why the service could not hand this value over whole, if it could not.
     fn unfit(_address: &str, _value: &Secret) -> Option<Error> {
@@ -167,8 +148,8 @@ pub(super) fn open<'p, S: Service + 'static>(
         addresses.insert(mapping.id.clone(), place.address());
         places.insert(place.address(), place);
     }
-    let mut store = CreateOnly::at(service, super::program(CURL_OVERRIDE, "curl"));
-    store.check_version()?;
+    let mut store =
+        CreateOnly::through(service, Curl::open(S::TARGET, S::API.to_owned(), S::TOKEN)?);
     let holders: BTreeSet<String> = places.values().map(|place| place.holder.clone()).collect();
     for holder in holders {
         store.survey(holder)?;
@@ -181,21 +162,9 @@ pub(super) fn open<'p, S: Service + 'static>(
     }))
 }
 
-/// Why a request got no answer a service can read.
-enum Failure {
-    /// No token, or one that was not accepted, in the words that said so.
-    Token(String),
-    /// Curl's own refusal.
-    Curl(String),
-    /// The program could not be run or written to.
-    Run(Error),
-}
-
 struct CreateOnly<S> {
     service: S,
-    program: PathBuf,
-    base: &'static str,
-    token: &'static str,
+    curl: Curl,
     /// Each declared address's place.
     places: BTreeMap<String, Place>,
     /// What each declared holder's listing answered: its names, or why it was
@@ -209,12 +178,10 @@ struct CreateOnly<S> {
 }
 
 impl<S: Service> CreateOnly<S> {
-    fn at(service: S, program: PathBuf) -> Self {
+    fn through(service: S, curl: Curl) -> Self {
         Self {
             service,
-            program,
-            base: S::API,
-            token: S::TOKEN,
+            curl,
             places: BTreeMap::new(),
             listed: BTreeMap::new(),
             sent: BTreeMap::new(),
@@ -222,79 +189,14 @@ impl<S: Service> CreateOnly<S> {
         }
     }
 
-    fn run(&self, arguments: &[&str], body: Option<&[u8]>) -> Result<process::Answer> {
-        let arguments: Vec<String> = arguments.iter().map(|word| (*word).to_owned()).collect();
-        process::run(
-            S::TARGET.word(),
-            CURL_OVERRIDE,
-            &self.program,
-            &arguments,
-            &[],
-            body,
-        )
-    }
-
-    fn check_version(&self) -> Result<()> {
-        let answer = self.run(&["--disable", "--version"], None)?;
-        let said = String::from_utf8_lossy(&answer.stdout);
-        let found = said.lines().next().unwrap_or_default();
-        if version(found).is_some_and(|version| version >= NEEDED) {
-            return Ok(());
-        }
-        Err(Error::SecretStoreClientTooOld {
-            target: S::TARGET.word(),
-            program: self.program.display().to_string(),
-            variable: CURL_OVERRIDE,
-            found: found.to_owned(),
-            needed: "8.3.0",
-            reason: "it is the first that reads the token from the environment by itself \
-                     (--variable), so that the token is in no argument vector and safix never \
-                     reads it",
-        })
-    }
-
-    /// Make one request, with the lines every request has and `lines` added.
+    /// Make one request, reading an answer that refuses the token as that
+    /// refusal.
     fn request(&self, path: &str, lines: &[u8]) -> std::result::Result<Reply, Failure> {
-        let mut config = Zeroizing::new(Vec::with_capacity(lines.len().saturating_add(1024)));
-        config.extend_from_slice(
-            format!(
-                "silent\n\
-                 show-error\n\
-                 max-time = 60\n\
-                 variable = \"%{token}\"\n\
-                 expand-header = \"Authorization: Bearer {{{{{token}:trim}}}}\"\n\
-                 url = \"{base}{path}\"\n\
-                 write-out = \"\\n%{{http_code}}\"\n",
-                token = self.token,
-                base = self.base,
-            )
-            .as_bytes(),
-        );
-        config.extend_from_slice(lines);
-        let answer = self.run(&REQUEST, Some(&config)).map_err(Failure::Run)?;
-        if !answer.success {
-            return Err(if answer.stderr.contains("import fail, not set") {
-                Failure::Token(answer.stderr)
-            } else {
-                Failure::Curl(answer.stderr)
-            });
+        let reply = self.curl.request(path, lines)?;
+        if S::unauthorized(&reply) {
+            return Err(Failure::refused(&reply));
         }
-        let end = answer
-            .stdout
-            .iter()
-            .rposition(|byte| *byte == b'\n')
-            .unwrap_or_default();
-        let (body, status) = answer.stdout.split_at(end);
-        let status = String::from_utf8_lossy(status).trim().to_owned();
-        if S::unauthorized(&status) {
-            return Err(Failure::Token(format!(
-                "the service answered with status {status}"
-            )));
-        }
-        Ok(Reply {
-            status,
-            body: Zeroizing::new(body.to_vec()),
-        })
+        Ok(reply)
     }
 
     /// List one holder's names. A holder the service will not list leaves its
@@ -329,10 +231,10 @@ impl<S: Service> CreateOnly<S> {
             .ok_or_else(|| failed::<S>(address, String::from("no declared mapping names it")))
     }
 
-    /// How many names the listing holds that are this place's.
+    /// How many names the listing holds that take this place's.
     fn held(&self, place: &Place) -> Result<usize> {
         match self.listed.get(&place.holder) {
-            Some(Ok(names)) => Ok(names.iter().filter(|name| **name == place.name).count()),
+            Some(Ok(names)) => Ok(names.iter().filter(|name| S::occupies(name, place)).count()),
             Some(Err(output)) => Err(failed::<S>(&place.address(), output.clone())),
             None => Err(failed::<S>(
                 &place.address(),
@@ -344,38 +246,15 @@ impl<S: Service> CreateOnly<S> {
     /// Send the create and read its answer.
     fn create(&self, place: &Place, value: &Secret) -> Result<()> {
         let creation = self.service.creation(place);
-        let mut body = Zeroizing::new(Vec::with_capacity(
-            // JSON spells one byte as at most six, so nothing is reallocated
-            // and no copy of the value is left behind.
-            value
-                .len()
-                .saturating_mul(6)
-                .saturating_add(creation.before.len())
-                .saturating_add(creation.after.len())
-                .saturating_add(2),
-        ));
-        body.extend_from_slice(creation.before.as_bytes());
-        value
-            .write_json_to(&mut *body)
-            .map_err(|cause| Error::SecretRead { cause })?;
-        body.extend_from_slice(creation.after.as_bytes());
-
-        let mut lines = Zeroizing::new(Vec::with_capacity(
-            body.len().saturating_mul(2).saturating_add(256),
-        ));
-        lines.extend_from_slice(
-            b"request = \"POST\"\nheader = \"Content-Type: application/json\"\ndata-raw = \"",
-        );
-        // JSON leaves no control character bare, so a quote and a backslash
-        // are all that curl's quoting has to protect.
-        for byte in body.iter() {
-            if matches!(byte, b'"' | b'\\') {
-                lines.push(b'\\');
-            }
-            lines.push(*byte);
-        }
-        lines.extend_from_slice(b"\"\n");
-
+        let lines = curl::sending(
+            "POST",
+            &[],
+            &[
+                Piece::Text(&creation.before),
+                Piece::Value(value),
+                Piece::Text(creation.after),
+            ],
+        )?;
         let address = place.address();
         let reply = self
             .request(&creation.path, &lines)
@@ -390,18 +269,18 @@ impl<S: Service> CreateOnly<S> {
 
 impl<S: Service> Backend for CreateOnly<S> {
     fn location(&self) -> String {
-        self.base.to_owned()
+        self.curl.base().to_owned()
     }
 
     fn read(&self, address: &str) -> Result<Option<Held>> {
         match self.held(self.place(address)?)? {
             0 => Ok(None),
-            1 => Ok(Some(Held { value: None })),
-            matched => Err(Error::SecretStoreAddressAmbiguous {
+            matched if matched > 1 && S::ONE_PER_NAME => Err(Error::SecretStoreAddressAmbiguous {
                 target: S::TARGET.word(),
                 address: address.to_owned(),
                 matched,
             }),
+            _ => Ok(Some(Held { value: None })),
         }
     }
 
@@ -435,7 +314,10 @@ impl<S: Service> Backend for CreateOnly<S> {
             std::thread::sleep(S::PACE.saturating_sub(last.elapsed()));
         }
         let created = self.create(&place, value);
-        self.sent.insert(place.holder, Instant::now());
+        self.sent.insert(place.holder.clone(), Instant::now());
+        if let (Ok(()), Some(Ok(names))) = (&created, self.listed.get_mut(&place.holder)) {
+            names.push(place.name);
+        }
         self.stopped = matches!(
             &created,
             Err(refusal) if !matches!(refusal, Error::SecretStoreNameExists { .. })
@@ -462,7 +344,18 @@ impl<S: Service> Backend for CreateOnly<S> {
     }
 
     fn claimed(&self, address: &str) -> Vec<String> {
-        vec![address.to_owned()]
+        let mut claimed = vec![address.to_owned()];
+        if let Some(place) = self.places.get(address)
+            && let Some(Ok(names)) = self.listed.get(&place.holder)
+        {
+            claimed.extend(
+                names
+                    .iter()
+                    .filter(|name| S::occupies(name, place))
+                    .map(|name| format!("{}/{name}", place.holder)),
+            );
+        }
+        claimed
     }
 
     fn withheld(&self, address: &str) -> Option<Error> {
@@ -482,40 +375,23 @@ fn exists<S: Service>(place: &Place, raced: bool) -> Error {
     }
 }
 
-/// The client's refusal, or the service's, over one address.
+/// The service's refusal over one address.
 fn failed<S: Service>(address: &str, output: String) -> Error {
-    Error::SecretStoreCommandFailed {
-        target: S::TARGET.word(),
-        address: address.to_owned(),
-        arguments: REQUEST.join(" "),
-        output,
-    }
+    curl::failed(S::TARGET, address, output)
 }
 
 fn refusal<S: Service>(address: &str, holder: &str, failure: Failure) -> Error {
-    match failure {
-        Failure::Token(output) => Error::SecretStoreSignedOut {
-            target: S::TARGET.word(),
-            remedy: S::login(holder),
-            output,
-        },
-        Failure::Curl(output) => failed::<S>(address, output),
-        Failure::Run(error) => error,
-    }
-}
-
-/// The major and minor number in `curl --version`'s first line.
-fn version(line: &str) -> Option<(u32, u32)> {
-    let mut numbers = line.strip_prefix("curl ")?.split('.');
-    Some((numbers.next()?.parse().ok()?, numbers.next()?.parse().ok()?))
+    failure.over(S::TARGET, address, || S::login(holder))
 }
 
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
     use crate::secret_store::cloudflare::Cloudflare;
+    use crate::secret_store::curl::tests::{Served, answered, ready, real_curl};
     use crate::secret_store::fly::Fly;
-    use std::io::{BufRead as _, BufReader, Read as _, Write as _};
+    use crate::secret_store::vercel::Vercel;
+    use zeroize::Zeroizing;
 
     pub(in crate::secret_store) fn value(text: &str) -> Secret {
         Secret::read_from(&mut text.as_bytes()).unwrap()
@@ -524,116 +400,15 @@ pub(super) mod tests {
     pub(in crate::secret_store) fn reply(status: &str, body: &str) -> Reply {
         Reply {
             status: status.to_owned(),
+            etag: String::new(),
+            next_page: String::new(),
             body: Zeroizing::new(body.as_bytes().to_vec()),
         }
     }
 
-    #[test]
-    fn the_version_is_read_from_curls_first_line_and_compared_by_number() {
-        assert!(version("curl 8.22.0 (x86_64-pc-linux-gnu) libcurl/8.22.0") >= Some(NEEDED));
-        assert!(version("curl 10.0.0 (x86_64)") >= Some(NEEDED));
-        assert!(version("curl 8.2.1 (x86_64)") < Some(NEEDED));
-        assert_eq!(version("something else"), None);
-    }
-
-    /// A request's first line, its `Authorization` header and its body.
-    type Served = (String, String, Vec<u8>);
-
-    /// One answered request on loopback: its request line, its `Authorization`
-    /// header and its body.
-    fn answered(
-        status: &'static str,
-        answer: &'static str,
-    ) -> (&'static str, std::thread::JoinHandle<Served>) {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let base = format!("http://{}", listener.local_addr().unwrap());
-        let served = std::thread::spawn(move || {
-            let (stream, _) = listener.accept().unwrap();
-            let mut reader = BufReader::new(stream);
-            let mut request = String::new();
-            reader.read_line(&mut request).unwrap();
-            let (mut authorization, mut length) = (String::new(), 0);
-            loop {
-                let mut line = String::new();
-                reader.read_line(&mut line).unwrap();
-                let line = line.trim_end();
-                if line.is_empty() {
-                    break;
-                }
-                let (name, held) = line.split_once(": ").unwrap();
-                match name.to_ascii_lowercase().as_str() {
-                    "authorization" => held.clone_into(&mut authorization),
-                    "content-length" => length = held.parse().unwrap(),
-                    _ => {}
-                }
-            }
-            let mut body = vec![0; length];
-            reader.read_exact(&mut body).unwrap();
-            write!(
-                reader.get_mut(),
-                "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}",
-                answer.len()
-            )
-            .unwrap();
-            (request.trim_end().to_owned(), authorization, body)
-        });
-        (Box::leak(base.into_boxed_str()), served)
-    }
-
-    /// Whether the real curl is here and new enough, and this process holds no
-    /// variable of the operator's for it to inherit; a run that requires curl
-    /// fails without it. Asked before a test opens a socket.
-    ///
-    /// A test cannot clean its own environment, so outside a clean one this runs
-    /// `test` again with `PATH` alone and holds that run to having passed.
-    fn ready(test: &str) -> bool {
-        let present = std::process::Command::new("curl")
-            .args(["--disable", "--version"])
-            .env_clear()
-            .env("PATH", std::env::var_os("PATH").unwrap())
-            .output()
-            .is_ok_and(|ran| {
-                let said = String::from_utf8_lossy(&ran.stdout).into_owned();
-                version(said.lines().next().unwrap_or_default()) >= Some(NEEDED)
-            });
-        assert!(
-            present || std::env::var_os("SAFIX_TEST_REQUIRE_CURL").is_none(),
-            "this run requires curl 8.3.0 or later on the path"
-        );
-        if !present {
-            eprintln!("create_only: no curl 8.3.0 or later; nothing was asserted");
-            return false;
-        }
-        if std::env::var_os("SAFIX_TEST_CLEAN").is_some() {
-            return true;
-        }
-        let name = format!("{}::{test}", module_path!().split_once("::").unwrap().1);
-        let ran = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", &name])
-            .env_clear()
-            .env("PATH", std::env::var_os("PATH").unwrap())
-            .env("SAFIX_TEST_CLEAN", "1")
-            .output()
-            .unwrap();
-        let said = String::from_utf8_lossy(&ran.stdout);
-        assert!(
-            ran.status.success() && said.contains("1 passed"),
-            "{said}{}",
-            String::from_utf8_lossy(&ran.stderr)
-        );
-        false
-    }
-
     /// The real curl over a server of this test's own.
-    ///
-    /// `PATH` stands in for the token variable: it is set in every process, and
-    /// what is asserted is that curl, not safix, read it.
-    fn real<S: Service>(service: S, base: &'static str) -> CreateOnly<S> {
-        CreateOnly {
-            base,
-            token: "PATH",
-            ..CreateOnly::at(service, PathBuf::from("curl"))
-        }
+    fn real<S: Service>(service: S, base: String) -> CreateOnly<S> {
+        CreateOnly::through(service, real_curl(S::TARGET, base))
     }
 
     fn web_db() -> Place {
@@ -645,16 +420,24 @@ pub(super) mod tests {
 
     #[test]
     fn a_real_curl_carries_the_value_and_its_own_token_exactly() {
-        if !ready("a_real_curl_carries_the_value_and_its_own_token_exactly") {
+        if !ready(
+            module_path!(),
+            "a_real_curl_carries_the_value_and_its_own_token_exactly",
+        ) {
             return;
         }
-        let (base, served) = answered("201 Created", r#"{"name":"DB","version":3}"#);
+        let (base, served) = answered("201 Created", "", r#"{"name":"DB","version":3}"#);
         let fly = real(Fly, base);
         let awkward = "q\"b\\ {{PATH}} \\{{PATH}} %{http_code} @x #\t\r\n\u{1} \u{e9}\n";
 
         fly.create(&web_db(), &value(awkward)).unwrap();
 
-        let (request, authorization, body) = served.join().unwrap();
+        let Served {
+            request,
+            authorization,
+            body,
+            ..
+        } = served.join().unwrap();
         assert_eq!(request, "POST /v1/apps/web/secrets/DB/create HTTP/1.1");
         assert_eq!(
             authorization,
@@ -665,12 +448,57 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn a_real_curl_asks_vercel_for_a_sensitive_variable_and_never_a_replacement() {
+        if !ready(
+            module_path!(),
+            "a_real_curl_asks_vercel_for_a_sensitive_variable_and_never_a_replacement",
+        ) {
+            return;
+        }
+        let (base, served) = answered(
+            "403 Forbidden",
+            "",
+            r#"{"error":{"code":"ENV_ALREADY_EXISTS","message":"s3cret"}}"#,
+        );
+        let place = Place {
+            holder: String::from("team_a1/web"),
+            name: String::from("DB@preview:feature-1"),
+        };
+
+        let refusal = real(Vercel, base)
+            .create(&place, &value("s3cret\n"))
+            .unwrap_err();
+
+        let Served { request, body, .. } = served.join().unwrap();
+        assert_eq!(
+            request,
+            "POST /v10/projects/web/env?teamId=team_a1 HTTP/1.1"
+        );
+        let sent: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(
+            sent,
+            serde_json::json!({
+                "key": "DB", "type": "sensitive", "target": ["preview"],
+                "gitBranch": "feature-1", "value": "s3cret\n",
+            })
+        );
+        assert!(matches!(
+            refusal,
+            Error::SecretStoreNameExists { raced: true, .. }
+        ));
+    }
+
+    #[test]
     fn a_real_curl_carries_a_list_body_and_its_answer() {
-        if !ready("a_real_curl_carries_a_list_body_and_its_answer") {
+        if !ready(
+            module_path!(),
+            "a_real_curl_carries_a_list_body_and_its_answer",
+        ) {
             return;
         }
         let (base, served) = answered(
             "400 Bad Request",
+            "",
             r#"{"success":false,"errors":[{"code":1003,"message":"secret_name_already_exists: DB"}],"messages":[],"result":null}"#,
         );
         let place = Place {
@@ -683,7 +511,7 @@ pub(super) mod tests {
             .create(&place, &value("s3cret\n"))
             .unwrap_err();
 
-        let (request, _, body) = served.join().unwrap();
+        let Served { request, body, .. } = served.join().unwrap();
         assert_eq!(
             request,
             "POST /client/v4/accounts/acc/secrets_store/stores/store/secrets HTTP/1.1"

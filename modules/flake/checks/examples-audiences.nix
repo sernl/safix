@@ -240,6 +240,7 @@ let
         "safix-bridge-refusals"
         "safix-bws-refusals"
         "safix-cloudflare-refusals"
+        "safix-cloudflare-worker-refusals"
         "safix-custody-refusals"
         "safix-dashlane-refusals"
         "safix-doppler-refusals"
@@ -268,6 +269,7 @@ let
         "safix-secret-service-refusals"
         "safix-setec-refusals"
         "safix-sops-file-refusals"
+        "safix-vercel-refusals"
       ];
       checksEvaluate = true;
     };

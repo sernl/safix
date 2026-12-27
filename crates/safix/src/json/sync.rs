@@ -10,7 +10,7 @@ use safix_core::bridge::{self, bridge_sync};
 use safix_core::{bitwarden, onepassword, pass, sync};
 
 use super::Envelope;
-use super::audit::{Mapping, cause, word};
+use super::audit::{Mapping, Staged, cause, word};
 
 /// The schema a `sync` document names.
 pub const SCHEMA: &str = "sync/1";
@@ -235,8 +235,13 @@ impl Document {
                     report
                         .converged
                         .iter()
-                        .map(|entry| {
-                            line(
+                        .map(|entry| Mapping {
+                            staged: entry.staged.as_ref().map(|staged| Staged {
+                                version: staged.version.clone(),
+                                number: staged.number,
+                                deploy: staged.deploy.clone(),
+                            }),
+                            ..line(
                                 &entry.mapping,
                                 Some(entry.mode),
                                 None,
@@ -297,6 +302,7 @@ fn line(
         fields: fields.map(<[&'static str]>::to_vec),
         refusal: refusal.map(cause),
         contested_with: contested.map(<[String]>::to_vec),
+        staged: None,
     }
 }
 

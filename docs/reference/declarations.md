@@ -842,7 +842,7 @@ The people who scaffold for this organization, which places no key in any audien
 ## Naming a mapping
 
 A mapping's name is the identifier `safix sync` and `safix audit` narrow a run by, and belongs to neither side.
-It may not be a word those subcommands read as a target, so evaluation refuses these on every target: `clan`, `keepassxc`, `pass`, `bitwarden`, `1password`, `all`, `secret-service`, `lastpass`, `protonpass`, `dashlane`, `bws`, `passbolt`, `keeper`, `sops-file`, `age-dotenv`, `gopass`, `passage`, `ejson`, `kubernetes`, `macos-keychain`, `setec`, `openbao`, `hashicorp-vault`, `aws-secrets-manager`, `aws-parameter-store`, `google-secret-manager`, `azure-key-vault`, `scaleway-secret-manager`, `doppler`, `infisical`, `fly` and `cloudflare`.
+It may not be a word those subcommands read as a target, so evaluation refuses these on every target: `clan`, `keepassxc`, `pass`, `bitwarden`, `1password`, `all`, `secret-service`, `lastpass`, `protonpass`, `dashlane`, `bws`, `passbolt`, `keeper`, `sops-file`, `age-dotenv`, `gopass`, `passage`, `ejson`, `kubernetes`, `macos-keychain`, `setec`, `openbao`, `hashicorp-vault`, `aws-secrets-manager`, `aws-parameter-store`, `google-secret-manager`, `azure-key-vault`, `scaleway-secret-manager`, `doppler`, `infisical`, `fly`, `cloudflare`, `cloudflare-worker` and `vercel`.
 `all` names no target: it is reserved so that a mapping of that name is not mistaken for every mapping.
 
 ## The safix side of a mapping
@@ -1215,6 +1215,8 @@ A target whose one mode reads the store has its fields compared and never writte
 | `infisical` | `infisical` | all four | none | a `name` ending in `_SAFIX_SYNC_STATE` |
 | `fly` | `fly` | `backup` | none | nothing |
 | `cloudflare` | `cloudflare` | `backup` | none | nothing |
+| `cloudflareWorker` | `cloudflare-worker` | `backup` | none | nothing |
+| `vercel` | `vercel` | `backup` | none | nothing |
 
 What each command does with a mapping is in [Commands: password managers and the clan bridge](cli/password-managers.md), and a worked declaration of each target is in the guide its section names.
 
@@ -1787,6 +1789,63 @@ The secret's name in the store, which a binding names it by: letters, digits, hy
 *Type:* list of `"workers"`, `"ai_gateway"`, `"dex"`, `"access"`, `"containers"`, `"websearch"` or `"agents"`. *Default:* `[ "workers" ]`.
 
 The Cloudflare services that may use the secret, set when safix creates it and never changed or compared afterwards; an empty list lets none.
+
+## Cloudflare Workers
+
+The guide is [Staging a Cloudflare Worker's secret](../guides/cloudflare-worker-secrets.md).
+
+#### `flake.safix.cloudflareWorker.mappings.<name>.cloudflareWorker.account`
+
+*Type:* string. *No default.*
+
+The id of the Cloudflare account holding the Worker, 32 lowercase hexadecimal digits.
+
+#### `flake.safix.cloudflareWorker.mappings.<name>.cloudflareWorker.worker`
+
+*Type:* string. *No default.*
+
+The Worker's script name, with its Wrangler environment where it has one: lowercase letters, digits, `_` and `-`, not beginning with `-`.
+
+#### `flake.safix.cloudflareWorker.mappings.<name>.cloudflareWorker.name`
+
+*Type:* string. *No default.*
+
+The secret's name, which the Worker reads as `env.<name>`: letters, digits and underscores, not beginning with a digit.
+
+## Vercel environment variables
+
+The guide is [Copying a value into Vercel environment variables](../guides/vercel-environment-variables.md).
+Two mappings that name one variable, of one branch or of none, for an environment they share are refused.
+
+#### `flake.safix.vercel.mappings.<name>.vercel.team`
+
+*Type:* null or string. *Default:* `null`.
+
+The id of the team that owns the project, `team_` and letters and digits; `null` for a project of the token's own account.
+
+#### `flake.safix.vercel.mappings.<name>.vercel.project`
+
+*Type:* string. *No default.*
+
+The project's name or id: letters, digits and `._-`, not beginning with `.` or `-`.
+
+#### `flake.safix.vercel.mappings.<name>.vercel.name`
+
+*Type:* string. *No default.*
+
+The variable's name: letters, digits and underscores, not beginning with a digit.
+
+#### `flake.safix.vercel.mappings.<name>.vercel.targets`
+
+*Type:* list of `"production"`, `"preview"` or `"development"`. *No default.*
+
+The environments the variable is for, at least one.
+
+#### `flake.safix.vercel.mappings.<name>.vercel.branch`
+
+*Type:* null or string. *Default:* `null`.
+
+The Git branch the variable is for, allowed only where `preview` is the one environment; `null` for every branch.
 
 ## Mirrors
 

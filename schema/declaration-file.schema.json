@@ -157,6 +157,12 @@
     "cloudflare": {
       "$ref": "#/$defs/cloudflare"
     },
+    "cloudflare-worker": {
+      "$ref": "#/$defs/cloudflare-worker"
+    },
+    "vercel": {
+      "$ref": "#/$defs/vercel"
+    },
     "mirrors": {
       "type": "object",
       "additionalProperties": {
@@ -3119,6 +3125,168 @@
         }
       }
     },
+    "cloudflare-workerSide": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "account",
+        "worker",
+        "name"
+      ],
+      "properties": {
+        "account": {
+          "type": "string"
+        },
+        "worker": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "fields": {
+          "$ref": "#/$defs/storeFields"
+        }
+      }
+    },
+    "cloudflare-workerMapping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "safix",
+        "cloudflare-worker"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "backup"
+          ]
+        },
+        "safix": {
+          "$ref": "#/$defs/storeSafixSide"
+        },
+        "cloudflare-worker": {
+          "$ref": "#/$defs/cloudflare-workerSide"
+        }
+      }
+    },
+    "cloudflare-workerMirrorLeg": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "cloudflare-worker"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "backup"
+          ]
+        },
+        "cloudflare-worker": {
+          "$ref": "#/$defs/cloudflare-workerSide"
+        }
+      }
+    },
+    "cloudflare-worker": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mappings": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/cloudflare-workerMapping"
+          }
+        }
+      }
+    },
+    "vercelSide": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "project",
+        "name"
+      ],
+      "properties": {
+        "team": {
+          "type": "string"
+        },
+        "project": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "targets": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "production",
+              "preview",
+              "development"
+            ]
+          }
+        },
+        "branch": {
+          "type": "string"
+        },
+        "fields": {
+          "$ref": "#/$defs/storeFields"
+        }
+      }
+    },
+    "vercelMapping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "safix",
+        "vercel"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "backup"
+          ]
+        },
+        "safix": {
+          "$ref": "#/$defs/storeSafixSide"
+        },
+        "vercel": {
+          "$ref": "#/$defs/vercelSide"
+        }
+      }
+    },
+    "vercelMirrorLeg": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "vercel"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "backup"
+          ]
+        },
+        "vercel": {
+          "$ref": "#/$defs/vercelSide"
+        }
+      }
+    },
+    "vercel": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mappings": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/vercelMapping"
+          }
+        }
+      }
+    },
     "mirror": {
       "description": "Mappings expanded for every entry the named users hold whose name matches one of the globs and, with `scopes`, that one of those scopes lists; `{user}` and `{name}` are substituted in the far side's strings.",
       "type": "object",
@@ -3235,6 +3403,12 @@
         },
         "cloudflare": {
           "$ref": "#/$defs/cloudflareMirrorLeg"
+        },
+        "cloudflare-worker": {
+          "$ref": "#/$defs/cloudflare-workerMirrorLeg"
+        },
+        "vercel": {
+          "$ref": "#/$defs/vercelMirrorLeg"
         }
       }
     }

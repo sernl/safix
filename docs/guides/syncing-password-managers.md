@@ -438,6 +438,8 @@ Each has a page of its own, and [the table of every target](../reference/cli/pas
 | `doppler`, `infisical` | all four | [Syncing to Doppler and Infisical](doppler-and-infisical.md) |
 | `fly` | `backup` | [Copying a value into Fly.io app secrets](fly-secrets.md) |
 | `cloudflare` | `backup` | [Copying a value into Cloudflare Secrets Store](cloudflare-secrets-store.md) |
+| `cloudflare-worker` | `backup` | [Staging a Cloudflare Worker's secret](cloudflare-worker-secrets.md) |
+| `vercel` | `backup` | [Copying a value into Vercel environment variables](vercel-environment-variables.md) |
 
 ## `audit` against `check`
 

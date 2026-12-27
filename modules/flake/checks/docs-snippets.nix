@@ -32,6 +32,7 @@
         "bitwarden-secrets-manager"
         "cloud-secret-stores"
         "cloudflare-secrets-store"
+        "cloudflare-worker-secrets"
         "dashlane"
         "doppler-and-infisical"
         "ejson"
@@ -49,6 +50,7 @@
         "setec"
         "sops-files"
         "syncing-password-managers"
+        "vercel-environment-variables"
       ];
       fixtures = "modules/flake/checks/declaration-file/fixtures";
     in

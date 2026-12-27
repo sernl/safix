@@ -198,11 +198,13 @@
         ./modules/flake/checks/typed-generator-tools.nix
         ./modules/flake/checks/vault-projection.nix
         ./modules/flake/checks/vault.nix
+        ./modules/flake/checks/vercel.nix
         ./modules/flake/checks/migrate-plan.nix
         ./modules/flake/checks/secret-stores.nix
         ./modules/flake/checks/cloud-secret-stores.nix
         ./modules/flake/checks/fly.nix
         ./modules/flake/checks/cloudflare.nix
+        ./modules/flake/checks/cloudflare-worker.nix
         ./modules/flake/devshell.nix
         ./modules/flake/fuzz.nix
         ./modules/flake/lib.nix

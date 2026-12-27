@@ -65,6 +65,20 @@ pub struct Mapping {
     /// outcome of `conflict` the hub raised across stores.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub contested_with: Option<Vec<String>>,
+    /// Where a value a sync wrote waits to be deployed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub staged: Option<Staged>,
+}
+
+/// A value written to a version nobody has deployed.
+#[derive(Debug, Serialize)]
+pub struct Staged {
+    /// The version's id.
+    pub version: String,
+    /// Its number.
+    pub number: u64,
+    /// The command that deploys it with everything else the run staged there.
+    pub deploy: String,
 }
 
 /// One target's section of a report.
@@ -326,6 +340,7 @@ fn compared(
         fields: fields.map(<[&'static str]>::to_vec),
         refusal: refusal.map(cause),
         contested_with: None,
+        staged: None,
     }
 }
 
@@ -407,6 +422,7 @@ fn clan_target(report: &audit::ClanReport) -> Target {
                     fields: None,
                     refusal,
                     contested_with: None,
+                    staged: None,
                 }
             })
             .collect(),

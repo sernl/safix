@@ -37,9 +37,9 @@ Where a row says secretspec reads through safix, the route is secretspec's `safi
 | `infisical` | The `infisical` sync target, through `infisical` and a machine identity's token, in all four modes: [Syncing to Doppler and Infisical](doppler-and-infisical.md). The service itself is unobserved. |
 | `doppler` | The `doppler` sync target, through `doppler`, in all four modes: [Syncing to Doppler and Infisical](doppler-and-infisical.md). The service itself is unobserved. |
 | `fly` | The `fly` sync target, through `curl` and Fly's Machines API, in `backup` alone: it creates a secret an app does not have and replaces none, because Fly never returns a stored value: [Copying a value into Fly.io app secrets](fly-secrets.md). The service itself is unobserved. |
-| `cloudflare` | The `cloudflare` sync target, for the account's Secrets Store, through `curl` and Cloudflare's API, in `backup` alone and for the same reason: [Copying a value into Cloudflare Secrets Store](cloudflare-secrets-store.md). The service itself is unobserved. |
+| `cloudflare` | The `cloudflare` sync target, for the account's Secrets Store, through `curl` and Cloudflare's API, in `backup` alone and for the same reason: [Copying a value into Cloudflare Secrets Store](cloudflare-secrets-store.md). A Worker's own secrets, which secretspec does not reach, have the `cloudflare-worker` target: [Staging a Cloudflare Worker's secret](cloudflare-worker-secrets.md). The service itself is unobserved. |
 | `scaleway` | The `scaleway-secret-manager` sync target, through `scw`, in all four modes: [Syncing to Google, Azure and Scaleway secret stores](cloud-secret-stores.md). The service itself is unobserved. |
-| `kubernetes` | The `kubernetes` sync target, through `kubectl`, in all four modes: one key of a Secret, which is secretspec's `k8s+secret`, with the Secret's other keys left as they are: [Syncing with a Kubernetes Secret](kubernetes.md). No cluster was run. `k8s+configmap` is not a target: a ConfigMap is not a secret store, and a secret found in one belongs in a Secret, moved once with `kubectl get` and `safix set`. |
+| `kubernetes` | The `kubernetes` sync target, through `kubectl`, in all four modes: one key of a Secret, which is secretspec's `k8s+secret`, with the Secret's other keys left as they are: [Syncing with a Kubernetes Secret](kubernetes.md). No cluster was run. `k8s+configmap` is not a target: the built-in `view` role reads it, `kubectl describe` prints it and a node writes it to disk, none of which is so for a Secret, so a secret found in one belongs in a Secret, moved once with `kubectl get` and `safix set`. |
 | `awssm` | The `aws-secrets-manager` sync target, through `aws`, in all four modes: [Syncing to secret servers and cloud secret stores](secret-servers.md#aws-secrets-manager-and-parameter-store). It has been run against moto, an emulator, and not against AWS. |
 | `awsps` | The `aws-parameter-store` sync target, through `aws`, in all four modes, on the same page and observed the same way. |
 | `gcsm` | The `google-secret-manager` sync target, through `gcloud`, in all four modes: [Syncing to Google, Azure and Scaleway secret stores](cloud-secret-stores.md). The service itself is unobserved. |
@@ -50,3 +50,17 @@ Where a row says secretspec reads through safix, the route is secretspec's `safi
 | `file` | An entry declared `as_path` is delivered by `safix run` as a file only its owner can read, on a memory-backed filesystem, removed when the command exits; on a NixOS or nix-darwin host the installer places each entry at `config.safix.secrets.<name>.path`. |
 | `null` | Nothing is needed: safix is the store. A value nobody types is minted by `safix generate`. |
 | `systemd-credential` | The installer places each entry at `/run/safix/<name>` by default, and a unit takes it with `LoadCredential=<id>:${config.safix.secrets.<name>.path}`: [Templates and services](templates-and-services.md). |
+
+## Stores that have no target
+
+People coming from other tools ask for these as well.
+safix writes a store that never returns a value only where it can keep from overwriting one, and these offer no way to:
+
+- **GitHub Actions and Dependabot secrets.**
+  The one request that writes a secret creates or replaces it, whichever applies.
+  Its answer does tell the two apart, 201 for a created secret and 204 for a replaced one, but by then the old value is gone.
+  In a workflow, run `safix env --format gha` instead, which gives a job the entries it needs from the repository itself: [Using safix in CI](ci.md).
+- **Netlify environment variables.**
+  Netlify has a request that creates a variable and does not document what it answers, or does, when the name is taken.
+
+safix also creates secrets in Vercel, which secretspec does not reach: [Copying a value into Vercel environment variables](vercel-environment-variables.md).
