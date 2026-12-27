@@ -68,6 +68,9 @@ A document's file name, the key inside it, a public value's file name and a defi
 
 So a vault host learns none of the audience, key or secret names the declaring tree carries, while the declaring flake computes both forms and the mapping between them.
 
+Every commit safix makes in the vault carries the one message `chore(safix): update the vault`, because its host reads messages as it reads file names.
+What a commit wrote is in the output of the run that made it, and in `safix list` with its dates.
+
 Opacity is a property of names rather than of shape.
 A vault host still sees how many documents there are, how many keys each holds, each ciphertext's length, every document's recipient keys, and one commit per write.
 

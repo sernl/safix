@@ -1124,7 +1124,7 @@ impl Ceremony<'_> {
             self.workspace.vault_root(),
             self.workspace.root(),
             self.progress,
-            vault_message,
+            self.workspace.vault_message(vault_message),
             message,
             &written_vault,
             &written_declaration,

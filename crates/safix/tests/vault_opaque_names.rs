@@ -130,3 +130,23 @@ fn a_dropped_carrier_is_reported_as_a_revocation_in_a_vault_too() {
         report.stderr
     );
 }
+
+/// A vault's commit messages name no entry and no person: the vault's host
+/// reads them beside the opaque names.
+#[test]
+fn a_commit_in_a_vault_names_nothing_it_wrote() {
+    let mut fixture = Fixture::new();
+    let vault = fixture.declare_vault();
+    let environment = [("SAFIX_VAULT_ROOT", vault.to_str().unwrap())];
+    fixture
+        .run_env(
+            &["set", "alice", "api-token"],
+            Some("CANARY-committed"),
+            &environment,
+        )
+        .expect_success("setting a value in a vault");
+    assert_eq!(
+        fixture.vault_git(&["log", "--format=%B"]).trim(),
+        "chore(safix): update the vault"
+    );
+}

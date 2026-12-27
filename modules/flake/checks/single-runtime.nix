@@ -157,7 +157,8 @@
         # evaluate to, which `safix-vault-fixtures` holds from the other side;
         # a dropped carrier reported as a revocation in a vault, where the
         # entry's key differs from file to file, which looking the shared
-        # file's own key up everywhere turns red.
+        # file's own key up everywhere turns red; and a commit message in a
+        # vault that names nothing.
         safix-vault-opaque-names = claim "safix-vault-opaque-names" "vault_opaque_names";
 
         # The vault's disposable creation rules:
