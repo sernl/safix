@@ -512,6 +512,8 @@ let
       # rules the module does, and a declared plugin's recipient is one those
       # rules accept.
       agePlugins ? { },
+      # Read: a mapping naming one of these is refused in words of its own.
+      unstored ? [ ],
       # Read, unlike `namingKey`: `safix-no-catch-all`'s tree-shaped probes and
       # every generated `pathRegex` follow the configured roots, so a check
       # built here over a renamed root must probe the renamed tree.
@@ -558,6 +560,7 @@ let
           silos
           storage
           agePlugins
+          unstored
           ;
       };
     in
