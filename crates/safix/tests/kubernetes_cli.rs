@@ -48,7 +48,7 @@ struct Cluster {
 
 impl Cluster {
     fn next_version(&mut self) -> Value {
-        self.version += 1;
+        self.version = self.version.saturating_add(1);
         json!(self.version.to_string())
     }
 }
@@ -105,7 +105,7 @@ fn answer(stream: TcpStream, cluster: &Mutex<Cluster>) -> std::io::Result<()> {
         &method,
         &path,
         &content,
-        serde_json::from_slice(&body).unwrap_or(Value::Null),
+        &serde_json::from_slice(&body).unwrap_or(Value::Null),
     );
     let said = said.to_string();
     write!(
@@ -120,7 +120,7 @@ fn respond(
     method: &str,
     path: &str,
     content: &str,
-    body: Value,
+    body: &Value,
 ) -> (u16, Value) {
     const SECRETS: &str = "/api/v1/namespaces/app/secrets";
     match (method, path) {
@@ -212,6 +212,35 @@ fn respond(
     }
 }
 
+/// A fixture with a two-way mapping to the Secret `web` of the cluster at
+/// `port`, and the path of a client configuration naming it.
+fn mapped(port: u16) -> (Fixture, String) {
+    let mut fixture = Fixture::new();
+    let config = fixture.scratch_dir("kube").join("config");
+    std::fs::write(
+        &config,
+        json!({
+            "apiVersion": "v1", "kind": "Config",
+            "clusters": [{ "name": "c", "cluster": { "server": format!("http://127.0.0.1:{port}") } }],
+            "users": [{ "name": "u", "user": {} }],
+            "contexts": [{ "name": "fixture", "context": { "cluster": "c", "user": "u" } }],
+        })
+        .to_string(),
+    )
+    .unwrap();
+    fixture.seed_output("token", ALICE_FILE);
+    fixture.seed_store_mapping(
+        "kubernetes",
+        "web",
+        "two-way",
+        ("alice", "token"),
+        &json!({ "namespace": "app", "secret": "web", "key": "token" }),
+        &json!({}),
+    );
+    fixture.store_settings_are("kubernetes", json!({ "context": "fixture" }));
+    (fixture, config.to_string_lossy().into_owned())
+}
+
 #[test]
 fn kubectl_carries_a_value_both_ways_on_its_standard_streams() {
     let present = harness::confined("kubectl")
@@ -227,36 +256,11 @@ fn kubectl_carries_a_value_both_ways_on_its_standard_streams() {
     let cluster = Arc::new(Mutex::new(Cluster::default()));
     let port = serve(&cluster);
 
-    let mut fixture = Fixture::new();
-    let home = fixture.scratch_dir("kube");
-    let config = home.join("config");
-    std::fs::write(
-        &config,
-        json!({
-            "apiVersion": "v1", "kind": "Config",
-            "clusters": [{ "name": "c", "cluster": { "server": format!("http://127.0.0.1:{port}") } }],
-            "users": [{ "name": "u", "user": {} }],
-            "contexts": [{ "name": "fixture", "context": { "cluster": "c", "user": "u" } }],
-        })
-        .to_string(),
-    )
-    .unwrap();
-    let config = config.to_string_lossy().into_owned();
+    let (fixture, config) = mapped(port);
     let env = [
         ("SAFIX_KUBECTL", "kubectl"),
         ("KUBECONFIG", config.as_str()),
     ];
-
-    fixture.seed_output("token", ALICE_FILE);
-    fixture.seed_store_mapping(
-        "kubernetes",
-        "web",
-        "two-way",
-        ("alice", "token"),
-        &json!({ "namespace": "app", "secret": "web", "key": "token" }),
-        &json!({}),
-    );
-    fixture.store_settings_are("kubernetes", json!({ "context": "fixture" }));
     let secrets = "/api/v1/namespaces/app/secrets";
     let web = format!("{secrets}/web");
 
@@ -315,29 +319,40 @@ fn kubectl_carries_a_value_both_ways_on_its_standard_streams() {
         .says("pulled");
     assert_eq!(fixture.exact_value(ALICE_FILE, "token"), "theirs");
 
+    refuses_what_moved(&cluster, &fixture, &web, &env);
+}
+
+/// A Secret that another writer changed or created between safix's read and its
+/// write is refused through kubectl's own answer, and stays as they left it.
+fn refuses_what_moved(
+    cluster: &Mutex<Cluster>,
+    fixture: &Fixture,
+    web: &str,
+    env: &[(&str, &str)],
+) {
     fixture
         .run_with(&["set", "alice", "token"], "third")
         .expect_success("changing the safix side again");
     cluster.lock().unwrap().meanwhile = Some(json!({ "token": "dGhlaXJz", "other": "eA==" }));
     fixture
-        .run_sync(&["sync", "kubernetes"], "", &env)
+        .run_sync(&["sync", "kubernetes"], "", env)
         .expect_refusal("a patch against an older version")
         .says("another writer changed the Secret");
     {
         let mut cluster = cluster.lock().unwrap();
         assert_eq!(
-            cluster.secrets[&web]["data"],
+            cluster.secrets[web]["data"],
             json!({ "token": "dGhlaXJz", "other": "eA==" })
         );
         cluster.secrets.clear();
         cluster.created_meanwhile = true;
     }
     fixture
-        .run_sync(&["sync", "kubernetes"], "", &env)
+        .run_sync(&["sync", "kubernetes"], "", env)
         .expect_refusal("a create of a Secret that is there by now")
         .says("another writer has created it since");
     assert_eq!(
-        cluster.lock().unwrap().secrets[&web]["data"],
+        cluster.lock().unwrap().secrets[web]["data"],
         json!({ "token": "dGhlaXJz" })
     );
 }

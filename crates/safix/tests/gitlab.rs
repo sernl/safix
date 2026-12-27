@@ -443,7 +443,11 @@ fn what_cannot_be_served_is_refused_before_curl_runs() {
         run(&fixture, &["sync", "gitlab"], &[])
             .expect_refusal(mode)
             .says("without a condition");
-        assert!(fixture.curl_recorded("argv").is_empty(), "{mode}");
+        assert_eq!(
+            fixture.curl_recorded("argv"),
+            Vec::<String>::new(),
+            "{mode}"
+        );
     }
     let mut fixture = declared("gitlab-to-safix", None, &json!({ "hidden": true }));
     run(&fixture, &["sync", "gitlab"], &[])
@@ -456,5 +460,5 @@ fn what_cannot_be_served_is_refused_before_curl_runs() {
     run(&fixture, &["sync", "gitlab"], &[])
         .expect_refusal("an instance reached in the clear")
         .says("https://");
-    assert!(fixture.curl_recorded("argv").is_empty());
+    assert_eq!(fixture.curl_recorded("argv"), Vec::<String>::new());
 }

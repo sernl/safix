@@ -291,7 +291,7 @@ fn a_change_that_cannot_be_shown_is_reported() {
     )
     .expect_refusal("vars without an ETag")
     .says("gave no ETag");
-    assert!(fixture.curl_recorded("changes").is_empty());
+    assert_eq!(fixture.curl_recorded("changes"), Vec::<String>::new());
 }
 
 /// The pushes of one app are one change and one restart, a var that moved or a
@@ -376,7 +376,7 @@ fn a_read_that_fails_is_never_absence() {
         .expect_refusal("an app that is not there")
         .says("1 not judged")
         .says("status 404 (not_found)");
-    assert!(fixture.curl_recorded("changes").is_empty());
+    assert_eq!(fixture.curl_recorded("changes"), Vec::<String>::new());
 }
 
 /// A refused change is reported by its status and Heroku's word for it, without
@@ -411,5 +411,5 @@ fn a_name_heroku_reserves_is_refused_before_curl_runs() {
     run(&fixture, &["sync", "heroku"], &[])
         .expect_refusal("a reserved name")
         .says("which Heroku reserves");
-    assert!(fixture.curl_recorded("argv").is_empty());
+    assert_eq!(fixture.curl_recorded("argv"), Vec::<String>::new());
 }
