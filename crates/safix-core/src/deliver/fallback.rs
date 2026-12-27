@@ -92,10 +92,13 @@ impl Drop for Sessions<'_> {
 /// A store is opened when the first entry reaches it and once for the whole
 /// call, so its preflight runs only for a store about to be asked. Each
 /// store's answer is written to `progress`, naming the entry and the store.
+/// Before any is opened, every store named has to be one the operator chose.
 ///
 /// # Errors
 ///
-/// A store's own refusal to open or to read, [`Error::FallbackEmpty`] for an
+/// [`Error::FallbackServerUnconfirmed`] and
+/// [`Error::FallbackConfigInRepository`] before a client is started, a store's
+/// own refusal to open or to read, [`Error::FallbackEmpty`] for an
 /// item that is there without a value, and nothing after the first refusal is
 /// asked.
 pub fn ask(
@@ -104,6 +107,7 @@ pub fn ask(
     password: &mut dyn DatabasePassword,
     wanted: &[Wanted<'_>],
 ) -> Result<Vec<Answer>> {
+    super::destination::settle(workspace, wanted)?;
     scratch::set_floor(workspace.vault_root());
     let _guard = scratch::Guard;
     let mut sessions = Sessions(BTreeMap::new());

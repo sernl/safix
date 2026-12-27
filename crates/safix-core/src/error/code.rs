@@ -273,6 +273,8 @@ refusal_codes! {
     VariableCollision => "safix::variable_collision",
     ValueMissing => "safix::value_missing",
     FallbackEmpty => "safix::fallback_empty",
+    FallbackServerUnconfirmed => "safix::fallback_server_unconfirmed",
+    FallbackConfigInRepository => "safix::fallback_config_in_repository",
     FallbackNotServed => "safix::fallback_not_served",
     PresenceViolated => "safix::presence_violated",
     EncodingInvalid => "safix::encoding_invalid",

@@ -21,6 +21,7 @@
 mod child;
 mod compose;
 pub mod credential;
+mod destination;
 mod encoding;
 mod extract;
 pub mod fallback;

@@ -18,9 +18,11 @@ let
   attributeOf = lib.mapAttrs' (attribute: word: lib.nameValuePair word attribute) wordOf;
 
   # The stores that may not be named, each with why its "no such item" can also
-  # mean that the item is there and withheld.
+  # mean that the item is there and withheld, or how a file would decide who is
+  # sent the operator's session.
   withheld = {
     bitwarden = "bw lists only the collections this account was granted, and leaves the others out without saying so";
+    sops-file = "a SOPS file names the key services that open it, and sops would take your cloud session to the ones the file chose";
     secret-service = "a search of a locked or unreachable collection can answer with no item";
     lastpass = "lpass lists a restricted shared folder without the items this account may not see";
     protonpass = "pass-cli lists what it was granted and does not say what it left out";

@@ -31,7 +31,9 @@ const FIRST: [(&str, &str); 4] = [
 ///
 /// A store may be named when an answer that an item is not there cannot also
 /// mean that the item is there and withheld, because the next store is asked,
-/// or the entry's default delivered, on that answer alone.
+/// or the entry's default delivered, on that answer alone; and when nothing the
+/// repository holds decides who is sent the operator's session, beyond the
+/// declared host [`crate::deliver`] holds to the operator's own.
 fn withheld(word: &str) -> Option<&'static str> {
     if word == "bitwarden" {
         return Some(
@@ -71,8 +73,10 @@ fn withheld(word: &str) -> Option<&'static str> {
         ),
         StoreTarget::Fly => Some("Fly.io never returns a stored value"),
         StoreTarget::Cloudflare => Some("Cloudflare Secrets Store never returns a stored value"),
-        StoreTarget::SopsFile
-        | StoreTarget::AgeDotenv
+        StoreTarget::SopsFile => Some(
+            "a SOPS file names the key services that open it, and sops would take your cloud session to the ones the file chose",
+        ),
+        StoreTarget::AgeDotenv
         | StoreTarget::Passage
         | StoreTarget::Ejson
         | StoreTarget::Kubernetes

@@ -2457,6 +2457,45 @@ pub enum Error {
         address: String,
     },
 
+    /// The repository names the host a store is reached at, and the operator's
+    /// environment does not name the same one.
+    #[error(
+        "{}",
+        prose::fallback_server_unconfirmed(entry, store, mapping, server, variable, *set)
+    )]
+    FallbackServerUnconfirmed {
+        /// The entry.
+        entry: String,
+        /// The store's word.
+        store: &'static str,
+        /// The mapping the entry is read through.
+        mapping: String,
+        /// The declared host.
+        server: String,
+        /// The variable of the store's own client that would confirm it.
+        variable: &'static str,
+        /// Whether that variable names another host, rather than none.
+        set: bool,
+    },
+
+    /// A store's client would read its own configuration from the repository.
+    #[error(
+        "{}",
+        prose::fallback_config_in_repository(entry, store, mapping, origin, path)
+    )]
+    FallbackConfigInRepository {
+        /// The entry.
+        entry: String,
+        /// The store's word.
+        store: &'static str,
+        /// The mapping the entry is read through.
+        mapping: String,
+        /// The variable, or the place, that leads the client there.
+        origin: String,
+        /// The configuration.
+        path: String,
+    },
+
     /// The secretspec provider was asked for an entry only a store may hold.
     #[error("{}", prose::fallback_not_served(entry))]
     FallbackNotServed {

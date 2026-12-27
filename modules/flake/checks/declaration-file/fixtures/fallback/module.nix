@@ -24,7 +24,7 @@
     users.bob = {
       recipient = "age1fixturedeclbbb0000000000000000000000000000000000000000000000";
       private = {
-        db-url.fallback = [ "sops-file" ];
+        db-url.fallback = [ "ejson" ];
         db-url--production.fallback = [ "keepassxc" ];
         plain = { };
         plain--production = { };
@@ -62,16 +62,15 @@
       };
       pass.path = "deploy/key";
     };
-    sopsFile.mappings.db = {
-      mode = "sops-file-to-safix";
+    ejson.mappings.db = {
+      mode = "ejson-to-safix";
       safix = {
         user = "bob";
         name = "db-url";
       };
-      sopsFile = {
-        file = "/srv/db.yaml";
+      ejson = {
+        file = "/srv/db.ejson";
         key = "url";
-        format = "yaml";
       };
     };
     awsParameterStore.mappings.archive = {

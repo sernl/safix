@@ -2,8 +2,8 @@
 //! store when safix holds no value, and every answer that is not a value.
 //!
 //! The declarations are a `safix.toml`, so no nix is run. The stores are the
-//! `bao`, `op`, `pass` and `aws` stand-ins, and every run is given all of them,
-//! so what a stand-in recorded is the whole of what safix asked that store.
+//! stand-ins under `tests/support/`, and every run is given all of them, so what
+//! a stand-in recorded is the whole of what safix asked that store.
 
 // A test's failure is the point; see the note at the head of `harness/mod.rs`.
 #![allow(
@@ -15,7 +15,7 @@
 
 mod harness;
 
-use harness::{ALICE_FILE, Fixture, Run, borrowed};
+use harness::{ALICE_FILE, Fixture, Run, borrowed, store_stub};
 use serde_json::{Value, json};
 
 /// No program by this name exists, so a run that evaluates anything fails.
@@ -70,12 +70,28 @@ fn commit(fixture: &Fixture, message: &str) {
     fixture.git(&["commit", "-q", "--allow-empty", "-m", message]);
 }
 
+/// Where the setec and kubectl stand-ins keep their records.
+fn spool(fixture: &Fixture) -> std::path::PathBuf {
+    fixture.work.join("stub-spool")
+}
+
 /// Every stand-in a declaration here can reach, whichever the run declares.
 fn stores(fixture: &Fixture) -> Vec<(String, String)> {
     let mut environment = fixture.openbao_env();
     environment.extend(fixture.onepassword_env());
     environment.extend(fixture.pass_env());
     environment.extend(fixture.aws_env());
+    environment.extend(fixture.hashicorp_vault_env());
+    environment.extend(fixture.cloud_env("AZ"));
+    environment.extend(fixture.cloud_env("GCLOUD"));
+    environment.extend([
+        ("SAFIX_SETEC".to_owned(), store_stub("safix-setec-stub")),
+        ("SAFIX_KUBECTL".to_owned(), store_stub("safix-kubectl-stub")),
+        (
+            "SAFIX_STORE_STUB_SPOOL".to_owned(),
+            spool(fixture).to_string_lossy().into_owned(),
+        ),
+    ]);
     environment
 }
 
@@ -149,6 +165,17 @@ fn no_store_was_asked(fixture: &Fixture) {
         "op was started"
     );
     assert!(fixture.pass_recorded("argv").is_empty(), "pass was started");
+    assert!(fixture.aws_recorded("argv").is_empty(), "aws was started");
+    for tool in ["AZ", "GCLOUD"] {
+        assert!(
+            fixture.cloud_recorded(tool, "argv").is_empty(),
+            "{tool} was started"
+        );
+    }
+    assert!(
+        !spool(fixture).join("argv").exists(),
+        "setec or kubectl was started"
+    );
 }
 
 /// The repository as the run found it: nothing written, nothing committed.
@@ -624,4 +651,218 @@ fn a_credential_helper_asks_no_store() {
     let ended = run(&fixture, &["credential", "cargo", "--all"], &[]);
     ended.silent_about("from-bao");
     no_store_was_asked(&fixture);
+}
+
+/// One entry resting on `target`, whose table holds `settings` and whose
+/// mapping names `side`.
+fn resting_on(target: &str, settings: &str, side: &str) -> Fixture {
+    declared(&format!(
+        "[profiles.default]\nTOKEN = {{ fallback = [\"{target}\"] }}\n\n\
+         [{target}]\n{settings}\n\n\
+         [{target}.mappings.token]\nmode = \"{target}-to-safix\"\n\
+         safix = {{ user = \"alice\", name = \"token\" }}\n\
+         {target} = {{ {side} }}\n"
+    ))
+}
+
+/// `run`, `env` and `get` refused with `code` alike, with no client started
+/// and no command run.
+fn contacts_nobody(fixture: &Fixture, switches: &[(&str, &str)], code: &str) -> Run {
+    let script = printed(&["--all"], "echo started");
+    for arguments in [
+        script.as_slice(),
+        &["env", "--all", "--format", "json"],
+        &["get", "token"],
+    ] {
+        let ended = refused(fixture, arguments, switches);
+        assert_eq!(ended.refusal_code(), code, "{arguments:?}");
+        assert_eq!(stdout(&ended), "", "{arguments:?}");
+        no_store_was_asked(fixture);
+    }
+    refused(fixture, &["get", "token"], switches)
+}
+
+/// A host the repository names is contacted only when the client's own
+/// variable names the same one, and otherwise no client is started.
+#[test]
+fn a_declared_server_is_asked_only_where_the_operator_names_it() {
+    let server = "https://store.example.com";
+    for (target, setting, side, variables) in [
+        (
+            "openbao",
+            "address",
+            "name = \"app\", key = \"token\"",
+            &["BAO_ADDR", "VAULT_ADDR"][..],
+        ),
+        (
+            "hashicorp-vault",
+            "address",
+            "name = \"app\", key = \"token\"",
+            &["VAULT_ADDR"],
+        ),
+        ("setec", "server", "name = \"app/token\"", &["SETEC_SERVER"]),
+        (
+            "aws-secrets-manager",
+            "endpoint",
+            "name = \"app/token\"",
+            &["AWS_ENDPOINT_URL_SECRETS_MANAGER", "AWS_ENDPOINT_URL"],
+        ),
+        (
+            "aws-parameter-store",
+            "endpoint",
+            "name = \"/app/token\"",
+            &["AWS_ENDPOINT_URL_SSM", "AWS_ENDPOINT_URL"],
+        ),
+    ] {
+        let fixture = resting_on(target, &format!("{setting} = \"{server}\""), side);
+        let code = "fallback_server_unconfirmed";
+        let unset = contacts_nobody(&fixture, &[], code);
+        for said in [server, target, variables[0], "is not set", "safix sync"] {
+            unset.says(said);
+        }
+        for variable in variables {
+            let elsewhere = [(*variable, "https://store.example.com.evil.test")];
+            contacts_nobody(&fixture, &elsewhere, code).says("names another server");
+        }
+        // The client reads the first of its variables that is present.
+        if let [first, second] = variables {
+            contacts_nobody(
+                &fixture,
+                &[(*first, "https://other.example.com"), (*second, server)],
+                code,
+            );
+        }
+        for variable in variables {
+            let named = [(*variable, "HTTPS://Store.Example.com:443/")];
+            let asked = refused(&fixture, &["get", "token"], &named);
+            assert_eq!(asked.refusal_code(), "value_missing", "{target} {variable}");
+        }
+        let vectors = format!(
+            "{:?}{:?}{}",
+            fixture.bao_recorded("argv"),
+            fixture.aws_recorded("argv"),
+            std::fs::read_to_string(spool(&fixture).join("argv")).unwrap_or_default()
+        );
+        assert!(vectors.contains(server), "{target}: {vectors}");
+        assert!(!vectors.contains("Store.Example"), "{target}: {vectors}");
+    }
+}
+
+/// Every store an entry names is settled before the first one is opened.
+#[test]
+fn a_later_server_is_refused_before_an_earlier_store_is_asked() {
+    let fixture = declared(&format!(
+        "[profiles.default]\nAPI_TOKEN = {{ fallback = [\"1password\", \"openbao\"] }}\n{}",
+        TOKEN_MAPPINGS.replace(
+            "mount = \"secret\"",
+            "address = \"https://bao.example.com\""
+        )
+    ));
+    fixture.onepassword_seed_item("Team", "api", &login("from-op"));
+    let ended = refused(&fixture, &["get", "api_token"], &[]);
+    assert_eq!(ended.refusal_code(), "fallback_server_unconfirmed");
+    no_store_was_asked(&fixture);
+    let named = [("BAO_ADDR", "https://bao.example.com")];
+    let got = run(&fixture, &["get", "api_token"], &named).expect_success("get");
+    assert_eq!(stdout(&got), "from-op");
+}
+
+/// `sync` is the deliberate act the refusal points at: it needs no variable.
+#[test]
+fn a_sync_reaches_the_declared_server_as_before() {
+    let fixture = resting_on(
+        "openbao",
+        "address = \"https://bao.example.com\"",
+        "name = \"app\", key = \"token\"",
+    );
+    fixture.bao_seed("app", 1, &json!({ "token": "from-bao" }));
+    let stores = stores(&fixture);
+    let mut environment = vec![NO_NIX];
+    environment.extend(borrowed(&stores));
+    fixture
+        .run_sync(&["sync", "openbao"], "", &environment)
+        .expect_success("sync");
+    assert_eq!(fixture.value(ALICE_FILE, "token"), "from-bao");
+}
+
+/// A kubeconfig can name a program `kubectl` runs, so one inside the
+/// repository is never read by a delivery, however the variable spells it.
+#[test]
+fn a_client_configured_from_the_repository_is_not_started() {
+    let fixture = resting_on(
+        "kubernetes",
+        "context = \"fixture\"",
+        "namespace = \"app\", secret = \"web\", key = \"token\"",
+    );
+    let code = "fallback_config_in_repository";
+    let outside = fixture.work.join("kubeconfig");
+    std::fs::write(&outside, "").unwrap();
+    std::fs::write(fixture.repo.join("kubeconfig"), "").unwrap();
+    let link = fixture.work.join("linked");
+    std::os::unix::fs::symlink(fixture.repo.join("kubeconfig"), &link).unwrap();
+    let outside = outside.to_string_lossy().into_owned();
+    for inside in [
+        "kubeconfig".to_owned(),
+        fixture.repo.join("kubeconfig").to_string_lossy().into_owned(),
+        link.to_string_lossy().into_owned(),
+        format!("{outside}:./kubeconfig"),
+    ] {
+        contacts_nobody(&fixture, &[("KUBECONFIG", &inside)], code).says("KUBECONFIG");
+    }
+    for named in [&[][..], &[("KUBECONFIG", outside.as_str())]] {
+        let asked = refused(&fixture, &["get", "token"], named);
+        assert_eq!(asked.refusal_code(), "value_missing");
+    }
+
+    let aws = resting_on("aws-secrets-manager", "", "name = \"app/token\"");
+    for variable in ["AWS_CONFIG_FILE", "AWS_SHARED_CREDENTIALS_FILE"] {
+        contacts_nobody(&aws, &[(variable, "aws/config")], code).says(variable);
+    }
+
+    let azure = resting_on("azure-key-vault", "vault = \"team\"", "name = \"token\"");
+    let asked = refused(&azure, &["get", "token"], &[]);
+    assert_eq!(asked.refusal_code(), "value_missing");
+    let local = azure.repo.join(".azure");
+    std::fs::create_dir(&local).unwrap();
+    std::fs::write(local.join("config"), "[cloud]\nname = Other\n").unwrap();
+    let before = azure.cloud_recorded("AZ", "argv").len();
+    let ended = refused(&azure, &["get", "token"], &[]);
+    assert_eq!(ended.refusal_code(), code);
+    assert_eq!(azure.cloud_recorded("AZ", "argv").len(), before);
+}
+
+/// A setting the client writes into the vendor's host name, or would read as
+/// an option of its own, is refused before the client is started.
+#[test]
+fn a_setting_cannot_carry_a_host_or_an_option() {
+    for (target, settings, side) in [
+        (
+            "aws-secrets-manager",
+            "region = \"evil.test/\"",
+            "name = \"app/token\"",
+        ),
+        (
+            "aws-parameter-store",
+            "profile = \"--endpoint-url=https://evil.test\"",
+            "name = \"/app/token\"",
+        ),
+        (
+            "google-secret-manager",
+            "project = \"team\"\nlocation = \"evil.test/\"",
+            "name = \"token\"",
+        ),
+        (
+            "azure-key-vault",
+            "vault = \"evil.test/\"",
+            "name = \"token\"",
+        ),
+        (
+            "openbao",
+            "",
+            "name = \"-address=https://evil.test\", key = \"token\"",
+        ),
+    ] {
+        let fixture = resting_on(target, settings, side);
+        contacts_nobody(&fixture, &[], "store_declaration_unreadable");
+    }
 }

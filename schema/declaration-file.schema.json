@@ -387,7 +387,6 @@
           "keepassxc",
           "pass",
           "1password",
-          "sops-file",
           "age-dotenv",
           "passage",
           "ejson",

@@ -39,7 +39,7 @@ pub(crate) fn locate(workspace: &Workspace, declared: &str) -> PathBuf {
 }
 
 /// The path with links resolved as far as it exists.
-fn canonical(path: &Path) -> PathBuf {
+pub(crate) fn canonical(path: &Path) -> PathBuf {
     if let Ok(resolved) = std::fs::canonicalize(path) {
         return resolved;
     }

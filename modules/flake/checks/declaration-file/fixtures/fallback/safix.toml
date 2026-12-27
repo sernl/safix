@@ -15,7 +15,7 @@ api-token = { held_by = "alice", shared_with = ["bob"], fallback = ["openbao", "
 deploy-key = { carried_by = ["alice", "bob"], shared = true, fallback = ["pass"] }
 # A value per carrier, so a mapping per carrier.
 mail-password = { carried_by = ["alice", "bob"], fallback = ["aws-parameter-store"] }
-db-url = { held_by = "bob", default = "sqlite://", fallback = ["sops-file"] }
+db-url = { held_by = "bob", default = "sqlite://", fallback = ["ejson"] }
 plain = { held_by = "bob" }
 
 [profiles.production]
@@ -34,10 +34,10 @@ mode = "two-way"
 safix = { user = "bob", name = "deploy-key" }
 pass = { path = "deploy/key" }
 
-[sops-file.mappings.db]
-mode = "sops-file-to-safix"
+[ejson.mappings.db]
+mode = "ejson-to-safix"
 safix = { user = "bob", name = "db-url" }
-sops-file = { file = "/srv/db.yaml", key = "url", format = "yaml" }
+ejson = { file = "/srv/db.ejson", key = "url" }
 
 # A mapping that never reads the store beside one that does.
 [aws-parameter-store.mappings.archive]

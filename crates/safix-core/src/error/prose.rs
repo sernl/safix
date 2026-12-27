@@ -60,6 +60,44 @@ pub(super) fn fallback_empty(entry: &str, store: &str, address: &str) -> String 
     )
 }
 
+/// A host only the repository names, which would be sent the operator's session.
+pub(super) fn fallback_server_unconfirmed(
+    entry: &str,
+    store: &str,
+    mapping: &str,
+    server: &str,
+    variable: &str,
+    set: bool,
+) -> String {
+    let said = if set {
+        "names another server"
+    } else {
+        "is not set"
+    };
+    format!(
+        "{entry} holds no value in safix, and this repository says to read it from {store} at '{server}'. {variable} {said}.\n\
+        No store was contacted: your {store} session would go to a server the repository chose, and nothing outside it says that server is yours.\n\
+        \n\
+        If it is, export {variable} with that address and run this again. Otherwise store the value on purpose, with safix sync {store} {mapping}, which contacts that server too."
+    )
+}
+
+/// A client that would be configured by a file the repository holds.
+pub(super) fn fallback_config_in_repository(
+    entry: &str,
+    store: &str,
+    mapping: &str,
+    origin: &str,
+    path: &str,
+) -> String {
+    format!(
+        "{entry} holds no value in safix, and the {store} client would read its configuration from this repository: {origin} leads it to '{path}'.\n\
+        No store was contacted: such a file decides which server is sent your session, and can name a program the client runs.\n\
+        \n\
+        Keep the client's configuration outside the repository, or store the value on purpose, with safix sync {store} {mapping}."
+    )
+}
+
 /// The provider's refusal of an entry that rests on a store.
 pub(super) fn fallback_not_served(entry: &str) -> String {
     format!(
