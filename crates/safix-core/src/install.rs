@@ -64,6 +64,7 @@ use zeroize::Zeroizing;
 
 use crate::ciphertext::{self, Format, Identities, Source};
 use crate::error::{Error, Result};
+use crate::key_format::{self, KeyEncoding, KeyType};
 use crate::progress::{Progress, log};
 use crate::secret::Secret;
 
@@ -269,6 +270,22 @@ pub struct ManifestSecret {
     /// Whether the declared path is a link into the generation or a copy.
     #[serde(default)]
     pub delivery: Delivery,
+    /// The certificate or key the decrypted value is installed as, or absent
+    /// where the value itself is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversion: Option<ManifestConversion>,
+}
+
+/// The certificate or key an entry's value is converted to in memory, after
+/// it is decrypted and before the generation is written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ManifestConversion {
+    /// What is installed.
+    #[serde(rename = "type")]
+    pub kind: KeyType,
+    /// How it is written.
+    pub format: KeyEncoding,
 }
 
 /// Public template text and the deployment contract of its rendered output.
@@ -318,6 +335,7 @@ impl ManifestTemplate {
             format: Format::Binary,
             needed_for: Phase::Services,
             delivery: self.delivery,
+            conversion: None,
         };
         (output, self.content)
     }
@@ -604,7 +622,15 @@ fn decrypt_values<'a>(
         let document = documents
             .get(&(entry.sops_file.clone(), entry.format, entry.key.is_empty()))
             .ok_or_else(|| missing_key(entry))?;
-        values.insert(entry.name.as_str(), extract_key(document, entry)?);
+        let stored = extract_key(document, entry)?;
+        let value = match entry.conversion {
+            Some(conversion) => {
+                key_format::convert(&entry.name, conversion.kind, conversion.format, &stored)?
+                    .value()?
+            }
+            None => stored,
+        };
+        values.insert(entry.name.as_str(), value);
     }
     drop(documents);
     for (entry, content) in templates {
@@ -1051,6 +1077,14 @@ fn validate_entry_layout(
         return Err(layout_error("age and binary sources require an empty key"));
     }
     if entry
+        .conversion
+        .is_some_and(|one| one.format == KeyEncoding::Der && !one.kind.has_der())
+    {
+        return Err(layout_error(
+            "a certificate chain is several certificates, which only pem carries",
+        ));
+    }
+    if entry
         .restart_units
         .iter()
         .chain(&entry.reload_units)
@@ -1182,6 +1216,18 @@ fn validate_template_references(
             {
                 return Err(layout_error(
                     "template references an unknown secret or one installed before services",
+                ));
+            }
+            if reference
+                && manifest.secrets.iter().any(|entry| {
+                    entry.name == text
+                        && entry
+                            .conversion
+                            .is_some_and(|one| one.format == KeyEncoding::Der)
+                })
+            {
+                return Err(layout_error(
+                    "template references a secret converted to der, which is binary; reference its pem form",
                 ));
             }
             Ok(())

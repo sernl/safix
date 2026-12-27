@@ -33,7 +33,7 @@ fn declaration(profile: &str, entry: &str, one: &Effective) -> Value {
             Value::Bool(true)
         }
     });
-    json!({
+    let mut contract = json!({
         "placement": placement,
         "holders": holders,
         "variable": one.variable,
@@ -48,7 +48,20 @@ fn declaration(profile: &str, entry: &str, one: &Effective) -> Value {
         "composed": one.composed,
         "encoding": one.encoding,
         "extract": extract,
-    })
+    });
+    // Present only where declared, so that every other contract stays the one
+    // a reader without this field accepts.
+    if let (Some(conversion), Some(fields)) = (&one.conversion, contract.as_object_mut()) {
+        fields.insert(
+            "conversion".to_owned(),
+            json!({
+                "type": conversion.kind.as_str(),
+                "format": conversion.format.as_str(),
+                "from": conversion.from,
+            }),
+        );
+    }
+    contract
 }
 
 /// The contract of one set of declarations.

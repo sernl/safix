@@ -12,6 +12,7 @@ use toml_edit::{Document, Item, TableLike};
 
 use super::names;
 use crate::access::Level;
+use crate::key_format::{KeyEncoding, KeyType};
 use crate::model::{OptionValue, TypedKind};
 use crate::{Error, Result};
 
@@ -126,10 +127,15 @@ pub(crate) struct Declaration {
     pub(crate) composed: Option<String>,
     pub(crate) encoding: Option<String>,
     pub(crate) extract: Option<Extract>,
+    /// The entry name `from` reads without `extract`, which only a conversion
+    /// `type` accepts; the type may be inherited, so the merge judges it.
+    pub(crate) convert_from: Option<String>,
     pub(crate) held_by: Option<String>,
     pub(crate) shared_with: Option<Vec<String>>,
     pub(crate) carried_by: Option<Vec<String>>,
     pub(crate) shared: Option<bool>,
+    /// The ciphertext format, or beside a conversion `type` the encoding it
+    /// is delivered in.
     pub(crate) format: Option<String>,
     pub(crate) sops_key: Option<String>,
     pub(crate) rotation: Option<String>,
@@ -205,8 +211,13 @@ const NIX_HOSTS: &str = "a per-host or per-tag scope reaches hosts, which are de
 const NIX_ESCROW: &str = "escrow and delegation reach organizations, which are declared in nix \
     only";
 const NO_PROMPT: &str = "safix asks for no value from a declaration; set one with safix set";
-const NO_CONVERSION: &str = "safix does not convert between key formats; store the format the \
-    consumer reads";
+pub(crate) const NO_CONVERSION: &str = "without `extract` it is read only where `type` is \
+    x509_certificate, x509_certificate_chain, x509_issuer_chain or pkcs8_private_key and `from` \
+    names the entry converted";
+const NO_PKCS12: &str = "safix imports no PKCS#12 archive, because decoding containers other tools \
+    wrote has a poor security record; extract the certificate and the key as PEM and store those";
+const NO_CREDENTIALS: &str = "safix opens no password-protected key or archive, so a declaration \
+    binds no password to one";
 const NO_PATH: &str = "where a value lands is a host's choice, declared in nix";
 const NO_SCRIPT: &str = "a script generator is declared in nix only";
 const NIX_BRIDGE: &str = "the clan bridge reads a clan flake, which only a nix evaluation can open";
@@ -220,14 +231,6 @@ pub(crate) const PHASES: [&str; 4] = ["services", "users", "activation", "initrd
 
 /// The two ways an installed value reaches its path, as `delivery` names them.
 pub(crate) const DELIVERIES: [&str; 2] = ["link", "copy"];
-
-const CONVERSION_TYPES: [&str; 5] = [
-    "pkcs12",
-    "pkcs8_private_key",
-    "x509_certificate",
-    "x509_certificate_chain",
-    "x509_issuer_chain",
-];
 
 const ENCODINGS: [&str; 3] = ["base64", "base64url", "hex"];
 
@@ -799,16 +802,16 @@ impl Reader<'_> {
             }
         }
         if let Some(source) = from {
-            let extract = declaration
-                .extract
-                .as_mut()
-                .ok_or_else(|| self.refused(at, "from", NO_CONVERSION))?;
-            extract.from = Some(names::entry_of(&source).ok_or_else(|| {
+            let source = names::entry_of(&source).ok_or_else(|| {
                 self.invalid(
                     at,
                     format!("`from` names `{source}`, which is not a declaration key"),
                 )
-            })?);
+            })?;
+            match &mut declaration.extract {
+                Some(extract) => extract.from = Some(source),
+                None => declaration.convert_from = Some(source),
+            }
         }
         if let Some(text) = &declaration.composed {
             super::composed::parse(text)
@@ -883,10 +886,11 @@ impl Reader<'_> {
                 "default" => declaration.default = Some(self.string(item, at, key)?),
                 "type" => {
                     let kind = self.string(item, at, key)?;
-                    if CONVERSION_TYPES.contains(&kind.as_str()) {
-                        return Err(self.refused(at, key, NO_CONVERSION));
+                    if kind == "pkcs12" {
+                        return Err(self.refused(at, key, NO_PKCS12));
                     }
-                    if TypedKind::from_name(&kind).is_none() {
+                    if KeyType::from_name(&kind).is_none() && TypedKind::from_name(&kind).is_none()
+                    {
                         return Err(self.invalid(at, "`type` is not a secret type safix knows"));
                     }
                     declaration.kind = Some(kind);
@@ -905,20 +909,19 @@ impl Reader<'_> {
                 "extract" => declaration.extract = Some(self.extract(item, at)?),
                 "format" => {
                     let format = self.string(item, at, key)?;
-                    if format == "pem" || format == "der" {
-                        return Err(self.refused(at, key, NO_CONVERSION));
-                    }
-                    if !FORMATS.contains(&format.as_str()) {
+                    if !FORMATS.contains(&format.as_str())
+                        && KeyEncoding::from_name(&format).is_none()
+                    {
                         return Err(self.invalid(
                             at,
-                            "`format` is not yaml, json, dotenv, ini, binary or age",
+                            "`format` is not yaml, json, dotenv, ini, binary or age, nor pem or der beside a conversion `type`",
                         ));
                     }
                     declaration.format = Some(format);
                 }
                 "providers" | "ref" | "refs" => return Err(self.refused(at, key, PROVIDERS)),
                 "prompt" => return Err(self.refused(at, key, NO_PROMPT)),
-                "credentials" => return Err(self.refused(at, key, NO_CONVERSION)),
+                "credentials" => return Err(self.refused(at, key, NO_CREDENTIALS)),
                 "path" => return Err(self.refused(at, key, NO_PATH)),
                 "generator" => return Err(self.refused(at, key, NO_SCRIPT)),
                 "needed_for_users" => return Err(self.refused(at, key, NEEDED_FOR_USERS)),
@@ -1218,7 +1221,7 @@ mod tests {
     }
 
     /// Entry fields a `safix.toml` refuses.
-    fn entry_rows() -> [Row; 8] {
+    fn entry_rows() -> [Row; 7] {
         [
             (
                 "[profiles.default]\nA = { needed_for_users = true }\n".into(),
@@ -1233,7 +1236,7 @@ mod tests {
             (
                 "[profiles.default]\nA = { credentials = {} }\n".into(),
                 "credentials",
-                NO_CONVERSION,
+                NO_CREDENTIALS,
             ),
             (
                 "[profiles.default]\nA = { path = \"/run/a\" }\n".into(),
@@ -1252,14 +1255,9 @@ mod tests {
                 NO_SCRIPT,
             ),
             (
-                "[profiles.default]\nA = { format = \"pem\" }\n".into(),
-                "format",
-                NO_CONVERSION,
-            ),
-            (
-                "[profiles.default]\nA = {}\nB = { from = \"A\" }\n".into(),
-                "from",
-                NO_CONVERSION,
+                "[profiles.default]\nA = { type = \"pkcs12\" }\n".into(),
+                "type",
+                NO_PKCS12,
             ),
         ]
     }

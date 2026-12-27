@@ -109,6 +109,7 @@ pub mod install;
 pub mod keeper;
 #[cfg(test)]
 mod key_fixtures;
+pub mod key_format;
 pub mod keygen;
 pub mod kubernetes;
 pub mod lastpass;

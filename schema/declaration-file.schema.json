@@ -437,7 +437,11 @@
             "jwk_private_key",
             "age_identity",
             "x509_identity",
-            "dhparams"
+            "dhparams",
+            "x509_certificate",
+            "x509_certificate_chain",
+            "x509_issuer_chain",
+            "pkcs8_private_key"
           ]
         },
         "generate": {
@@ -511,7 +515,9 @@
             "dotenv",
             "ini",
             "binary",
-            "age"
+            "age",
+            "pem",
+            "der"
           ]
         },
         "sops_key": {

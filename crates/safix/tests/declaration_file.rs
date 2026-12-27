@@ -1249,6 +1249,10 @@ fn shapes_the_parser_reads_the_editor_schema_accepts() {
         ),
         ("generate-false", declaring("generate = false")),
         (
+            "conversion",
+            declaring("type = \"x509_certificate\", from = \"OTHER\", format = \"der\""),
+        ),
+        (
             "generate-options",
             declaring(
                 "type = \"password\", generate = { length = 32, charset = \"alnum\", symbols = false, words = [\"a\"] }",
@@ -1327,7 +1331,6 @@ fn shapes_the_parser_refuses_the_editor_schema_refuses() {
         ),
         ("type-conversion", declaring("type = \"pkcs12\"")),
         ("type-unknown", declaring("type = \"nonesuch\"")),
-        ("format-pem", declaring("format = \"pem\"")),
         ("format-unknown", declaring("format = \"xml\"")),
         ("encoding", declaring("encoding = \"base32\"")),
         (

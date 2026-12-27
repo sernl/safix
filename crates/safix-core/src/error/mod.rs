@@ -2471,6 +2471,18 @@ pub enum Error {
         pointer: String,
     },
 
+    /// A value cannot be delivered as the certificate or key it is declared
+    /// to be converted to.
+    #[error("{entry} cannot be delivered as {kind}: {problem}.\n\n{}", .problem.remedy())]
+    KeyUnconvertible {
+        /// The entry being delivered or installed.
+        entry: String,
+        /// The declared type.
+        kind: &'static str,
+        /// What the value holds instead, named from a fixed list.
+        problem: crate::key_format::KeyProblem,
+    },
+
     /// A composed value references a variable no entry of the profile carries
     /// or that holds no value, its references form a cycle, or its template
     /// does not parse.

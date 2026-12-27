@@ -1199,3 +1199,185 @@ fn a_copy_on_a_disk_filesystem_is_refused_before_decrypting() {
         "nothing was decrypted into a generation"
     );
 }
+
+/// What `openssl <arguments>` writes, given `input`, or nothing where it is
+/// not installed, which a check that requires tools refuses.
+fn openssl(arguments: &[&str], input: &[u8]) -> Option<Vec<u8>> {
+    use std::io::Write as _;
+
+    let spawned = harness::confined("openssl")
+        .args(arguments)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn();
+    let Ok(mut child) = spawned else {
+        assert!(
+            std::env::var_os("SAFIX_TEST_REQUIRE_TOOLS").is_none(),
+            "openssl is not on PATH, and this run requires it"
+        );
+        eprintln!("openssl is not on PATH; this test asserts nothing here");
+        return None;
+    };
+    child.stdin.take().unwrap().write_all(input).unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success(), "openssl {arguments:?}");
+    Some(output.stdout)
+}
+
+/// An entry installed as part of the document's `tls` key.
+fn converted(store: &Store, name: &str, kind: &str, format: &str) -> Value {
+    let mut entry = store.entry(name, "tls", &format!("%r/safix/{name}"), "0400");
+    entry["conversion"] = json!({ "type": kind, "format": format });
+    entry
+}
+
+/// A store whose document's `tls` key holds `value`.
+fn holding(store: &Store, value: &str) {
+    let recipient = recipient_of(&store.identity);
+    store.fixture.encrypt_to(
+        DOCUMENT,
+        &[&recipient],
+        &format!("tls: {}\n", serde_json::to_string(value).unwrap()),
+    );
+}
+
+// Drill: installing `stored` in place of the converted value turns the first
+// comparison red; converting after the generation is made leaves a second one.
+#[test]
+fn converted_entries_install_what_openssl_writes_and_a_refusal_keeps_the_generation() {
+    let store = Store::new("converted");
+    let Some(key) = openssl(
+        &[
+            "genpkey",
+            "-quiet",
+            "-algorithm",
+            "EC",
+            "-pkeyopt",
+            "ec_paramgen_curve:P-256",
+        ],
+        b"",
+    ) else {
+        return;
+    };
+    let key_file = store.fixture.tmpdir().join("tls.key");
+    std::fs::write(&key_file, &key).unwrap();
+    let certificate = openssl(
+        &[
+            "req",
+            "-new",
+            "-x509",
+            "-sha256",
+            "-key",
+            key_file.to_str().unwrap(),
+            "-subj",
+            "/CN=leaf.example.test",
+        ],
+        b"",
+    )
+    .unwrap();
+    let (key_text, leaf) = (
+        String::from_utf8(key.clone()).unwrap(),
+        String::from_utf8(certificate.clone()).unwrap(),
+    );
+    let bundle = format!("{key_text}{leaf}");
+    holding(&store, &bundle);
+
+    let mut manifest = store.manifest();
+    manifest["secrets"] = json!([
+        store.entry("tls", "tls", "%r/safix/tls", "0400"),
+        converted(&store, "tls.der", "x509_certificate", "der"),
+        converted(&store, "chain.pem", "x509_certificate_chain", "pem"),
+        converted(&store, "key.der", "pkcs8_private_key", "der"),
+    ]);
+    let path = store.write("converted", &manifest);
+    store
+        .install(&["install", "--check-mode=document", path.to_str().unwrap()])
+        .expect_success("a conversion passes the document check");
+    store
+        .install(&["install", path.to_str().unwrap()])
+        .expect_success("install converted entries");
+    let read = |name: &str| std::fs::read(store.store_root().join(name)).unwrap();
+    assert_eq!(
+        read("tls.der"),
+        openssl(&["x509", "-outform", "DER"], &certificate).unwrap()
+    );
+    assert_eq!(
+        read("key.der"),
+        openssl(&["pkcs8", "-topk8", "-nocrypt", "-outform", "DER"], &key).unwrap()
+    );
+    assert_eq!(read("chain.pem"), certificate);
+    assert_eq!(read("tls"), bundle.as_bytes());
+    assert_eq!(mode_of(&store.store_root().join("key.der")), 0o400);
+
+    let generation = std::fs::read_link(store.store_root()).unwrap();
+    let traditional = String::from_utf8(openssl(&["ec"], &key).unwrap()).unwrap();
+    holding(&store, &format!("{traditional}{leaf}"));
+    let refused = store
+        .install(&["install", path.to_str().unwrap()])
+        .expect_refusal("a key that is not PKCS#8");
+    refused
+        .says("key.der")
+        .says("an EC private key in SEC 1 form");
+    for line in traditional.lines().filter(|line| !line.starts_with('-')) {
+        refused.silent_about(line);
+    }
+    assert_eq!(std::fs::read_link(store.store_root()).unwrap(), generation);
+    assert_eq!(read("tls"), bundle.as_bytes());
+}
+
+#[test]
+fn a_manifest_refuses_a_conversion_it_cannot_carry_out() {
+    let store = Store::new("conversion-refusals");
+    let refused = |name: &str, secrets: Value, template: &str| {
+        let mut manifest = store.manifest();
+        manifest["secrets"] = secrets;
+        if !template.is_empty() {
+            manifest["templates"] = json!([{
+                "name": "app.conf",
+                "content": template,
+                "path": "%r/safix/app.conf",
+                "owner": null,
+                "group": null,
+                "uid": 0,
+                "gid": 0,
+                "mode": "0400",
+                "restartUnits": [],
+                "reloadUnits": []
+            }]);
+        }
+        let path = store.write(name, &manifest);
+        store.install(&["install", "--check-mode=manifest", path.to_str().unwrap()])
+    };
+    refused(
+        "chain-der",
+        json!([converted(
+            &store,
+            "tls.der",
+            "x509_certificate_chain",
+            "der"
+        )]),
+        "",
+    )
+    .expect_refusal("a chain as DER")
+    .says("only pem carries");
+    refused(
+        "template-der",
+        json!([converted(&store, "tls.der", "x509_certificate", "der")]),
+        "cert=<safix:tls.der>",
+    )
+    .expect_refusal("DER in a template")
+    .says("converted to der");
+    refused(
+        "archive",
+        json!([converted(&store, "tls.p12", "pkcs12", "der")]),
+        "",
+    )
+    .expect_refusal("a type no conversion has");
+    refused(
+        "template-pem",
+        json!([converted(&store, "tls.pem", "x509_certificate", "pem")]),
+        "cert=<safix:tls.pem>",
+    )
+    .expect_success("PEM in a template");
+}
