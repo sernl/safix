@@ -142,6 +142,7 @@ An entry that declares [`fallback`](../declaration-file.md#fallback) and holds n
 The next store is asked only when one says the item does not exist; any other answer ends the run with that store's refusal, and the command is not started.
 Standard error names the entry, each store asked and the address, and never the value.
 Each store is opened once, and only when an entry reaches it.
+Before the first is opened, every server the declarations name for the stores the selection may reach has to be one your environment names too, as [who is sent your session](../declaration-file.md#who-is-sent-your-session) says.
 The value is delivered and not stored.
 Presence groups are judged by what the stores answered, and with `--set-missing` the stores are asked first and only what none of them holds is prompted for.
 
@@ -193,6 +194,7 @@ The command's own status; `128 + n` for a command ended by signal `n`; 127 for a
 | `safix::variable_refused` | An entry would be delivered under a variable the loader, a shell, a runtime or safix reads, such as `PATH`, `LD_PRELOAD` or `BASH_ENV` |
 | `safix::variable_collision` | Two selected entries would be delivered under one variable |
 | `safix::value_missing`, `safix::presence_violated` | A required entry holds no value, or a presence group is unsatisfied |
+| `safix::fallback_server_unconfirmed`, `safix::fallback_config_in_repository` | A store an entry falls back on is at a server, or read with a client configuration, that only the repository chose; no store was contacted |
 | `safix::fallback_empty` | A store an entry falls back on holds the item without a value |
 | The refusals of a [store target](password-managers.md) | A store an entry falls back on is signed out, locked, unreachable, denies the read or finds several items |
 | `safix::composition_unresolved` | A `composed` reference names no deliverable entry or one holding no value, the references form a cycle, or the template does not parse |

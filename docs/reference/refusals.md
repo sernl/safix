@@ -144,6 +144,8 @@ No message quotes a `default`: a refusal names the file, the table and the key.
 | `safix::variable_collision` | Two selected entries would be delivered under one variable | It names both entries; rename one or select one |
 | `safix::value_missing` | A selected required entry holds no value | It lists the entries to `safix set` and those to `safix generate`, and what each store an entry falls back on was asked |
 | `safix::fallback_empty` | A store an entry falls back on holds the item without a value; the item exists, so no later store was asked | Give the item a value, or delete it where a later store is the one that holds it |
+| `safix::fallback_server_unconfirmed` | An entry would be read from a server only the repository names; no store was contacted | Check the address and export the variable it names with that address, or store the value with `safix sync` |
+| `safix::fallback_config_in_repository` | A store's client would read its own configuration from inside the repository; no store was contacted | Keep that configuration outside the repository, or store the value with `safix sync` |
 | `safix::fallback_not_served` | The secretspec provider was asked for an entry that holds no value and declares `fallback`; the provider reads no store | Store it with `safix sync` or `safix set`, or start the command with `safix run` |
 | `safix::presence_violated` | A presence group among the selected entries is not satisfied | It names the group's rule and its members |
 | `safix::encoding_invalid` | A decrypted value is not in its declared `encoding` | Store the value encoded; refused after decryption, naming the entry and no value |

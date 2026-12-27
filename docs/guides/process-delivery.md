@@ -136,6 +136,16 @@ The value is delivered and never stored: `safix sync openbao stripe` is what sto
 The access log records which store answered.
 `--no-fallback` reads no store for one run of `safix run`, `safix env` or `safix get`.
 
+Where a mapping's target declares a server, as `[openbao] address = "https://bao.example.com"` does, the run asks it only when your own environment names the same one:
+
+```console
+$ export BAO_ADDR=https://bao.example.com
+$ safix run --scope server -- ./server
+```
+
+Without that the run is refused before any store is contacted, because your token would go to an address the repository chose.
+[Who is sent your session](../reference/declaration-file.md#who-is-sent-your-session) names the variable of each store.
+
 Some stores cannot be named, because their answer for an item they withhold is their answer for one that does not exist; the [declaration reference](../reference/declaration-file.md#fallback) lists which.
 No host installs a value this way, because an activation has no signed-in session, and neither `safix credential` nor the secretspec provider reads a store.
 

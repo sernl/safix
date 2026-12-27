@@ -18,6 +18,47 @@ A store SHALL be opened only when an entry reaches it, and once per run.
 - **WHEN** two selected entries are read from openbao
 - **THEN** its session is checked once
 
+### Requirement: A server only the repository names is not contacted
+
+Before a store is opened, `run`, `env` and `get` SHALL compare each server address the declarations give a store they may ask with the one the store client's own environment variable names.
+They SHALL ignore the case of scheme and host, the scheme's default port and a closing slash.
+Where the variable is unset or differs, the run SHALL be refused with `safix::fallback_server_unconfirmed` before any client is started, and no flag SHALL waive it.
+
+#### Scenario: The operator names no server
+
+- **WHEN** `[openbao] address = "https://bao.example.com"` is declared, an entry resting on openbao is selected and neither `BAO_ADDR` nor `VAULT_ADDR` is set
+- **THEN** the run is refused with `safix::fallback_server_unconfirmed`, naming the address, `BAO_ADDR` and `safix sync`, and no process of any store is started
+
+#### Scenario: The operator names another server
+
+- **WHEN** `VAULT_ADDR` names a server other than the one declared for hashicorp-vault
+- **THEN** the run is refused alike, and neither server is contacted
+
+#### Scenario: The operator names the same server
+
+- **WHEN** `BAO_ADDR` is `HTTPS://Bao.Example.com:443/` and the declared address is `https://bao.example.com`
+- **THEN** the declared address is asked
+
+#### Scenario: A later store in the list
+
+- **WHEN** `fallback = ["1password", "openbao"]` and openbao's declared address is not confirmed
+- **THEN** the run is refused before 1Password is asked
+
+#### Scenario: A deliberate sync
+
+- **WHEN** `safix sync openbao` runs with no variable set
+- **THEN** the declared address is reached as before
+
+### Requirement: A client is not configured by the repository
+
+`run`, `env` and `get` SHALL refuse with `safix::fallback_config_in_repository`, before any client is started, a store whose client's configuration variable or local configuration leads into the repository or its vault.
+A declared setting that becomes part of a vendor's host name and is not letters, digits and hyphens, and a setting or address beginning with `-`, SHALL be refused alike with `safix::store_declaration_unreadable`.
+
+#### Scenario: A kubeconfig in the clone
+
+- **WHEN** `KUBECONFIG` names a file in the repository, by a relative path, an absolute one or a link, and an entry rests on kubernetes
+- **THEN** the run is refused and kubectl is not started
+
 ### Requirement: Only "no such item" moves a delivery to the next store
 
 The next store SHALL be asked only when the one before it answers that the item does not exist.

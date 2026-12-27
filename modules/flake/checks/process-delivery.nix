@@ -58,6 +58,10 @@
         # next store is not asked.
         # Drill: answering a refused read as an absent item turns it red.
         safix-fallback-stops = fallback "safix-fallback-stops" "a_store_that_cannot_answer_ends_the_run";
+
+        # A server only the repository names is refused with no client started.
+        # Drill: returning from the comparison without judging it turns it red.
+        safix-fallback-server = fallback "safix-fallback-server" "a_declared_server_is_asked_only_where_the_operator_names_it";
       }
       # Linux only, as the two tests are. The canary scan reads every argument
       # vector and two environments out of `/proc`, which darwin does not have

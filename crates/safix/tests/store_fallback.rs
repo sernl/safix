@@ -665,6 +665,16 @@ fn resting_on(target: &str, settings: &str, side: &str) -> Fixture {
     ))
 }
 
+/// A refusal as one line, without the report's wrapping.
+fn flat(run: &Run) -> String {
+    let words: Vec<&str> = run
+        .stderr
+        .split_whitespace()
+        .filter(|word| *word != "│")
+        .collect();
+    words.join(" ")
+}
+
 /// `run`, `env` and `get` refused with `code` alike, with no client started
 /// and no command run.
 fn contacts_nobody(fixture: &Fixture, switches: &[(&str, &str)], code: &str) -> Run {
@@ -718,11 +728,13 @@ fn a_declared_server_is_asked_only_where_the_operator_names_it() {
         let code = "fallback_server_unconfirmed";
         let unset = contacts_nobody(&fixture, &[], code);
         for said in [server, target, variables[0], "is not set", "safix sync"] {
-            unset.says(said);
+            assert!(flat(&unset).contains(said), "{said}: {}", unset.stderr);
         }
         for variable in variables {
             let elsewhere = [(*variable, "https://store.example.com.evil.test")];
-            contacts_nobody(&fixture, &elsewhere, code).says("names another server");
+            let refusal = flat(&contacts_nobody(&fixture, &elsewhere, code));
+            let said = format!("{variable} names another server");
+            assert!(refusal.contains(&said), "{refusal}");
         }
         // The client reads the first of its variables that is present.
         if let [first, second] = variables {
@@ -803,7 +815,11 @@ fn a_client_configured_from_the_repository_is_not_started() {
     let outside = outside.to_string_lossy().into_owned();
     for inside in [
         "kubeconfig".to_owned(),
-        fixture.repo.join("kubeconfig").to_string_lossy().into_owned(),
+        fixture
+            .repo
+            .join("kubeconfig")
+            .to_string_lossy()
+            .into_owned(),
         link.to_string_lossy().into_owned(),
         format!("{outside}:./kubeconfig"),
     ] {
@@ -859,7 +875,7 @@ fn a_setting_cannot_carry_a_host_or_an_option() {
         (
             "openbao",
             "",
-            "name = \"-address=https://evil.test\", key = \"token\"",
+            "name = \"-address=evil.test\", key = \"token\"",
         ),
     ] {
         let fixture = resting_on(target, settings, side);

@@ -324,6 +324,20 @@ What stays classic under safix's hybrid default is exactly what these values ref
 Where an `age` call fails with this variable set to a value that refuses it, the `safix::document_operation` refusal names the variable and the value that allows the call.
 sops encrypts and decrypts age recipients itself rather than through `age`, so SOPS formats do not read the variable, and a SOPS file keeps opening with classic recipients whatever it is set to.
 
+### Variables of store clients a fallback reads
+
+`run`, `env` and `get` compare these with a declared server before an entry's [`fallback`](declaration-file.md#who-is-sent-your-session) is read; safix sets none of them.
+
+| Variable | Compared with |
+| --- | --- |
+| `BAO_ADDR`, else `VAULT_ADDR` | `[openbao] address` |
+| `VAULT_ADDR` | `[hashicorp-vault] address` |
+| `SETEC_SERVER` | `[setec] server` |
+| `AWS_ENDPOINT_URL_SECRETS_MANAGER`, else `AWS_ENDPOINT_URL` | `[aws-secrets-manager] endpoint` |
+| `AWS_ENDPOINT_URL_SSM`, else `AWS_ENDPOINT_URL` | `[aws-parameter-store] endpoint` |
+
+A variable that is present and empty names no server, and the next one is not read.
+
 ## Coding-agent detection
 
 A run is a coding-agent session when one of these variables is set as shown, and the access log records the agent named.

@@ -28,7 +28,7 @@ The adapters were read one by one against that rule.
 | `keepassxc` | yes | The whole database is listed once it is open |
 | `pass`, `passage` | yes | The entry's own path is looked for when the listing does not name it |
 | `1password` | yes | `op item get` with the vault named; a vault out of reach is its own refusal |
-| `sops-file`, `age-dotenv`, `ejson` | yes | The file is read, and a missing or unreadable file is a refusal |
+| `age-dotenv`, `ejson` | yes | The file is read, and a missing or unreadable file is a refusal |
 | `kubernetes` | yes | `NotFound`, which the API server gives only after authorization |
 | `macos-keychain` | yes | `errSecItemNotFound`, once the keychain file is known to open |
 | `setec` | yes | "not found", which is answered after the access check |
@@ -36,6 +36,7 @@ The adapters were read one by one against that rule.
 | `aws-secrets-manager`, `aws-parameter-store` | yes | The service's not-found code; a denial is `AccessDeniedException` |
 | `google-secret-manager`, `azure-key-vault` | yes | `NOT_FOUND` and `SecretNotFound`; a denial is its own code |
 | `doppler` | yes | The config's names are listed whole |
+| `sops-file` | no | The file's own header names the key services sops contacts |
 | `bitwarden`, `bws`, `lastpass`, `protonpass`, `dashlane` | no | A listing leaves out what the account may not see |
 | `gopass` | no | A listing does not say that a mounted store is missing |
 | `secret-service` | no | A search of a locked KeePassXC collection returns no item |
@@ -46,6 +47,37 @@ The adapters were read one by one against that rule.
 Three adapters read something they could not look at as absent, or answered with one of several items, where `sync` reports a mapping's outcome to a person.
 `Endpoint::vouch` is asked after a delivery's read and refuses those cases: an unreadable directory of a pass or passage store, an unopenable keychain file, a KeePassXC path two entries share, and an AWS secret that exists with no current version, which the service gives the same code as a name it does not hold.
 `sync` does not call it, so its behaviour does not change.
+
+### Who picks the destination
+
+`get`, `env` and `run` contacted no server before this change, and an entry holding no value needs no identity to reach a fallback.
+A clone could otherwise name a server and be sent the operator's token by a `get`.
+So `deliver::destination` settles every store the pending entries name before the first is opened.
+
+| Target | Destination picked by | What is sent | Rule |
+|---|---|---|---|
+| `openbao`, `hashicorp-vault` | The declared `address`, else the client | The token | Equal to `BAO_ADDR` or `VAULT_ADDR`, by the client's own precedence |
+| `setec` | The declared `server` | No secret; the server sees the tailnet identity | Equal to `SETEC_SERVER` |
+| `aws-secrets-manager`, `aws-parameter-store` | The declared `endpoint`, else AWS | A signed request: key id, session token, signature | Equal to the service's `AWS_ENDPOINT_URL_*`, else `AWS_ENDPOINT_URL`; `region` is a host label |
+| `kubernetes` | The operator's kubeconfig, from which `context` picks | That context's credential | No `KUBECONFIG` file inside the repository |
+| `google-secret-manager` | Google | An access token | `location` is a host label |
+| `azure-key-vault` | Azure | An access token | `vault` is a host label; no `.azure/config` of the repository above the working directory |
+| `doppler`, `1password` | The operator's own client configuration or environment | The client's session | None |
+| `keepassxc`, `pass`, `passage`, `age-dotenv`, `ejson`, `macos-keychain` | A local file | Nothing | None: `pass show` and `passage show` run no git and no extension |
+| `sops-file` | The file's header | The operator's cloud session | Not named at all |
+
+A signed AWS request does not hand over the secret key, and its signature covers the host it was made for.
+It still discloses the access key id and any session token, and the endpoint answers with a value of its own choosing, so `endpoint` is held to the rule of a token.
+
+The comparison ignores the case of the scheme and host, the scheme's default port and a closing slash, and nothing else.
+All stores are settled first, although a later one might never be asked, so that a refused run has contacted nobody and the same declaration is refused whatever the first store happens to hold.
+The operator's address is never used in place of the declared one: a run that silently read another server would hide the disagreement.
+
+`sops-file` could have been admitted for files opened by `age` and `pgp` alone.
+That needs safix to read four formats' metadata exactly as sops does, as a security boundary, for a value `safix sync` stores in one command.
+
+A client's configuration inside the repository can name a server or a program to run, so the variables that lead one there are refused.
+A setting or an address beginning with `-` is refused for the same reason: a client could read it as an option naming another host.
 
 ### An empty item ends the run
 
@@ -82,8 +114,9 @@ A presence group with no stored member and one resting on a fallback is left to 
 
 ## Risks
 
-- A repository cloned from someone else can name a server, and a delivery from it sends that server what the operator's store client sends.
-  `sync` already did; the threat model now says it of `run`, `env` and `get`.
+- A repository cloned from someone else still picks which of the operator's items is read, at a store the operator is signed in to, and under which variable the typed command receives it.
+  Each is named on standard error, and the threat model says so.
+- An environment loaded from the clone by a tool such as direnv counts as the operator's once the operator allowed it.
 
 - A store's client is started by `safix run`, which started none before; it is opt-in per entry, and `--no-fallback` turns it off for a run.
 - An operator pointed at the wrong region or server reads "not there" for an item that is elsewhere; the address asked is printed for every store.
