@@ -76,6 +76,17 @@ impl Tree {
         self.fixture.run_env(arguments, None, &[NO_NIX])
     }
 
+    /// `audit` reaches for a password store, which the harness stubs.
+    fn audit(&self, arguments: &[&str]) -> Run {
+        let store = self.fixture.store_env();
+        let mut extra: Vec<(&str, &str)> = store
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.as_str()))
+            .collect();
+        extra.push(NO_NIX);
+        self.fixture.run_env(arguments, None, &extra)
+    }
+
     fn fix(&self) -> Run {
         self.run(&["fix", "--yes"])
             .expect_success("fix converges the tree")
@@ -216,12 +227,12 @@ fn the_reports_name_the_key_and_every_entry_it_opens() {
         String::from_utf8_lossy(&table.stdout)
     );
 
-    let audit = tree.run(&["audit", "--json"]).json();
+    let audit = tree.audit(&["audit", "--json"]).json();
     assert_eq!(
         audit["recoveryKeys"],
         json!([{ "name": "offsite", "opens": opens }])
     );
-    tree.run(&["audit"]).says("- alice production_db");
+    tree.audit(&["audit"]).says("- alice production_db");
 }
 
 /// A tree that declares no key prints and projects nothing about one.
@@ -237,7 +248,7 @@ fn a_tree_without_recovery_keys_says_nothing_about_them() {
     tree.run(&["check"]).silent_about("ecovery key");
     let report = tree.run(&["check", "--json"]).json();
     assert!(report.get("recoveryKeys").is_none());
-    let audit = tree.run(&["audit", "--json"]).json();
+    let audit = tree.audit(&["audit", "--json"]).json();
     assert!(audit.get("recoveryKeys").is_none());
     let table = tree.run(&["list", "alice"]);
     assert!(!String::from_utf8_lossy(&table.stdout).contains("RECOVERABLE"));
@@ -540,7 +551,10 @@ fn a_misused_recovery_key_is_refused() {
         let refused = tree
             .run(&["fix", "--yes"])
             .expect_refusal("a misused recovery key was accepted");
-        assert_eq!(refused.refusal_code(), "safix::declaration_invalid");
         refused.says(says);
+        let coded = tree
+            .fixture
+            .run_graphical_env(&["fix", "--yes"], &[NO_NIX]);
+        assert_eq!(coded.refusal_code(), "declaration_invalid");
     }
 }

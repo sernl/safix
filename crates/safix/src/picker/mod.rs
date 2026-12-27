@@ -1052,6 +1052,7 @@ mod tests {
             intermediary: false,
             restart_units: Vec::new(),
             reload_units: Vec::new(),
+            recoverable_by: Vec::new(),
         }
     }
 

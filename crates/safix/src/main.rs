@@ -2388,6 +2388,7 @@ mod tests {
             intermediary: false,
             restart_units: Vec::new(),
             reload_units: Vec::new(),
+            recoverable_by: Vec::new(),
         };
         let mut held = std::collections::BTreeMap::new();
         held.insert("alice".to_owned(), placement("secrets/alice.yaml"));
