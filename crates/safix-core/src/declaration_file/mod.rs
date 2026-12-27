@@ -18,6 +18,7 @@ pub mod composed;
 mod contract;
 pub mod edit;
 mod expand;
+mod fallback;
 mod merge;
 pub(crate) mod names;
 mod parse;
@@ -153,8 +154,9 @@ fn short_name(attribute: Attribute) -> &'static str {
 pub fn resolve(declarations: &Declarations) -> Result<Projection> {
     let registry = expand::registry(declarations);
     let resolved = resolve::resolve(&declarations.file, &registry)?;
-    let placements = resolved.placements();
+    let mut placements = resolved.placements();
     let mut stores = stores::project(declarations, &placements)?;
+    fallback::annotate(declarations, &mut placements, &stores)?;
     let mut values = Vec::new();
     for attribute in Attribute::ALL {
         let value = match attribute {

@@ -1093,6 +1093,11 @@ let
                 runtimeInputs = typed.runtimeInputsOf "x509_identity";
               };
         }
+        // lib.optionalAttrs ((entry.fallback or [ ]) != [ ]) {
+          # The words as declared; `default.nix` replaces each with the
+          # mapping it reads through, which no function here can see.
+          inherit (entry) fallback;
+        }
       ) sources
     ) r.users;
 

@@ -407,6 +407,16 @@ impl RotationPolicies {
     }
 }
 
+/// One store a delivery reads an entry from when safix holds no value for it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Fallback {
+    /// The target's word, as `safix sync` takes it.
+    pub target: String,
+    /// The mapping of that target whose address is read.
+    pub mapping: String,
+}
+
 /// Where one name lives for one user, and what serves it.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -439,6 +449,10 @@ pub struct Placement {
     /// delivered: no profile installs it and `run` sets no variable for it.
     #[serde(default)]
     pub intermediary: bool,
+    /// The stores a delivery reads the value from, in order, when safix holds
+    /// none. No profile installs a value from one.
+    #[serde(default)]
+    pub fallback: Vec<Fallback>,
     /// Units the profile restarts when the installed value changes.
     #[serde(rename = "restartUnits", default)]
     pub restart_units: Vec<String>,

@@ -139,6 +139,7 @@ pub(crate) struct Declaration {
     pub(crate) needed_for: Option<String>,
     pub(crate) delivery: Option<String>,
     pub(crate) intermediary: Option<bool>,
+    pub(crate) fallback: Option<Vec<String>>,
     pub(crate) restart_units: Option<Vec<String>>,
     pub(crate) reload_units: Option<Vec<String>>,
 }
@@ -195,7 +196,8 @@ impl DeclarationFile {
 }
 
 const PROVIDERS: &str = "safix is the store, so a declaration names no provider; the value is \
-    set with safix set and kept encrypted in the repository";
+    set with safix set and kept encrypted in the repository, and fallback names the mapped stores \
+    a value safix does not hold is read from";
 const NIX_SUBJECTS: &str = "machines, services, groups, organizations and silos are declared in \
     nix, beside the hosts that consume them";
 const NIX_ONLY: &str = "this is declared in nix only, under flake.safix";
@@ -854,6 +856,7 @@ impl Reader<'_> {
                 declaration.delivery = Some(delivery);
             }
             "intermediary" => declaration.intermediary = Some(self.flag(item, at, key)?),
+            "fallback" => declaration.fallback = Some(self.strings(item, at, key)?),
             "restart_units" => declaration.restart_units = Some(self.strings(item, at, key)?),
             "reload_units" => declaration.reload_units = Some(self.strings(item, at, key)?),
             _ => return Ok(false),

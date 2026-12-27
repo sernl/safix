@@ -72,6 +72,7 @@
         guide-stores = "guide-stores";
         stores = "stores";
         delivery = "delivery";
+        fallback = "fallback";
         age-plugins = "age-plugins";
       };
 
@@ -317,6 +318,95 @@
           ) nixFormScopeRefusals
         )
         ++ lib.optional (!besideDeclarationFile) "beside-declaration-file";
+
+      # ── the nix form's fallbacks ──
+      #
+      # `fixtures/fallback/module.nix` declares under `flake.safix` what
+      # `fixtures/fallback/safix.toml` declares; the agreement check holds the
+      # Rust resolver to the second.
+      fallbackLib = import ../safix/fallback.nix { inherit lib; };
+      placementsJson =
+        name: placements: pkgs.writeText "safix-fallback-${name}.json" (builtins.toJSON placements);
+      tomlFallback = (vault (fixtures + "/fallback/safix.toml")).config.flake.safix.lib;
+      nixFallback = (moduleForm (fixtures + "/fallback/module.nix")).config.flake.safix.lib;
+      schemaFallbacks =
+        (builtins.fromJSON (builtins.readFile ../../../schema/declaration-file.schema.json))
+        ."$defs".fallback.items.enum;
+
+      # `token` over a mapping that would answer for it, so each case is
+      # refused for what it adds and not for a mapping it lacks.
+      fallbackForm =
+        token: extra:
+        (moduleForm {
+          imports = [ extra ];
+          flake.safix = {
+            users.alice = {
+              inherit (alice) recipient;
+              private.token = token;
+            };
+            pass.mappings.token = {
+              mode = lib.mkDefault "two-way";
+              safix = {
+                user = "alice";
+                name = "token";
+              };
+              pass.path = "token";
+            };
+          };
+        }).config.flake.safix.lib;
+      fallbackRefused =
+        token: extra:
+        let
+          projection = fallbackForm token extra;
+          placed = builtins.tryEval (builtins.deepSeq projection.placements true);
+        in
+        !placed.success && builtins.any (lib.hasInfix "fallback") projection.violations;
+      withheldStores = lib.subtractLists fallbackLib.admitted (
+        [
+          "keepassxc"
+          "pass"
+          "bitwarden"
+          "1password"
+        ]
+        ++ map (target: target.word) (
+          builtins.attrValues (import ../safix/store-targets.nix { inherit lib; })
+        )
+      );
+      fallbackCases = {
+        unknown = fallbackRefused { fallback = [ "vault" ]; } { };
+        twice = fallbackRefused {
+          fallback = [
+            "pass"
+            "pass"
+          ];
+        } { };
+        unmapped = fallbackRefused { fallback = [ "openbao" ]; } { };
+        never-reads = fallbackRefused { fallback = [ "pass" ]; } {
+          flake.safix.pass.mappings.token.mode = "backup";
+        };
+        intermediary = fallbackRefused {
+          fallback = [ "pass" ];
+          intermediary = true;
+        } { };
+        generated = fallbackRefused {
+          fallback = [ "pass" ];
+          generator.script = "true";
+        } { flake.safix.pass.mappings.token.mode = "safix-to-pass"; };
+      }
+      // lib.genAttrs withheldStores (word: fallbackRefused { fallback = [ word ]; } { });
+      fallbackAccepted = lib.attrNames (lib.filterAttrs (_: refused: !refused) fallbackCases);
+      fallbackControl =
+        let
+          projection = fallbackForm { fallback = [ "pass" ]; } { };
+        in
+        projection.violations == [ ]
+        && projection.placements.alice.token.fallback == [
+          {
+            target = "pass";
+            mapping = "token";
+          }
+        ];
+      fallbackUndeclared = (fallbackForm { } { }).placements.alice.token ? fallback;
     in
     {
       checks.safix-declaration-file-agreement =
@@ -370,6 +460,57 @@
                 failed=1
               fi
             done
+            [ "$failed" = 0 ]
+            touch "$out"
+          '';
+
+      # The nix form's fallbacks project the placements the same declarations
+      # in a `safix.toml` project; both halves and the editor schema name one
+      # list of stores; each misuse is refused by the resolution and reported
+      # among the violations a flake check asserts empty; and an entry
+      # declaring no fallback projects no such field.
+      # Drill: dropping `readsStore` from `mappingFor` accepts `never-reads`,
+      # and moving `bws` out of `withheld` turns the list comparison red.
+      checks.safix-fallback-agreement =
+        pkgs.runCommand "safix-fallback-agreement"
+          {
+            nativeBuildInputs = [ pkgs.diffutils ];
+            accepted = lib.concatStringsSep " " fallbackAccepted;
+            control = if fallbackControl then "1" else "";
+            undeclared = if fallbackUndeclared then "1" else "";
+            admitted = lib.concatStringsSep " " (lib.sort (a: b: a < b) fallbackLib.admitted);
+            offered = lib.concatStringsSep " " (lib.sort (a: b: a < b) schemaFallbacks);
+            violations = lib.concatStringsSep "; " nixFallback.violations;
+          }
+          ''
+            set -eu
+            failed=0
+            if ! cmp -s ${placementsJson "toml" tomlFallback.placements} ${placementsJson "nix" nixFallback.placements}; then
+              echo "fallback: the nix form and the declaration file project different placements:" >&2
+              diff <(tr ',' '\n' < ${placementsJson "toml" tomlFallback.placements}) \
+                <(tr ',' '\n' < ${placementsJson "nix" nixFallback.placements}) >&2 || true
+              failed=1
+            fi
+            if [ -n "$violations" ]; then
+              echo "fallback: the nix form reports $violations" >&2
+              failed=1
+            fi
+            if [ "$admitted" != "$offered" ]; then
+              echo "the nix half admits $admitted and the editor schema offers $offered" >&2
+              failed=1
+            fi
+            for name in $accepted; do
+              echo "$name: the nix form accepts a fallback it should refuse" >&2
+              failed=1
+            done
+            if [ -z "$control" ]; then
+              echo "the nix form does not resolve a valid fallback" >&2
+              failed=1
+            fi
+            if [ -n "$undeclared" ]; then
+              echo "an entry declaring no fallback projects one" >&2
+              failed=1
+            fi
             [ "$failed" = 0 ]
             touch "$out"
           '';

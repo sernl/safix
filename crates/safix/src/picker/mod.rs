@@ -1050,6 +1050,7 @@ mod tests {
             needed_for: safix_core::install::Phase::Services,
             delivery: safix_core::install::Delivery::Link,
             intermediary: false,
+            fallback: Vec::new(),
             restart_units: Vec::new(),
             reload_units: Vec::new(),
         }

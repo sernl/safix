@@ -74,7 +74,7 @@ let
   ];
 
   reasons = {
-    providers = "safix is the store, so a declaration names no provider; the value is set with safix set and kept encrypted in the repository";
+    providers = "safix is the store, so a declaration names no provider; the value is set with safix set and kept encrypted in the repository, and fallback names the mapped stores a value safix does not hold is read from";
     nixSubjects = "machines, services, groups, organizations and silos are declared in nix, beside the hosts that consume them";
     nixOnly = "this is declared in nix only, under flake.safix";
     nixCustody = "custody is declared on each secret, with held_by, shared_with and carried_by";
@@ -652,6 +652,7 @@ let
     "needed_for"
     "delivery"
     "intermediary"
+    "fallback"
     "restart_units"
     "reload_units"
   ];
@@ -775,6 +776,7 @@ let
           if builtins.elem m deliveries then m else invalid file at "`delivery` is not link or copy"
         );
         intermediary = bool "intermediary";
+        fallback = list "fallback";
         restartUnits = list "restart_units";
         reloadUnits = list "reload_units";
       })
@@ -1176,6 +1178,7 @@ let
     "neededFor"
     "delivery"
     "intermediary"
+    "fallback"
     "restartUnits"
     "reloadUnits"
   ];
@@ -1419,6 +1422,7 @@ let
                   neededFor = if d.neededFor == null then "services" else d.neededFor;
                   delivery = if d.delivery == null then "link" else d.delivery;
                   intermediary = if d.intermediary == null then false else d.intermediary;
+                  fallback = if d.fallback == null then [ ] else d.fallback;
                   restartUnits = if d.restartUnits == null then [ ] else d.restartUnits;
                   reloadUnits = if d.reloadUnits == null then [ ] else d.reloadUnits;
                 };
@@ -1559,6 +1563,7 @@ let
         neededFor
         delivery
         intermediary
+        fallback
         restartUnits
         reloadUnits
         ;

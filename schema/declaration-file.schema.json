@@ -378,6 +378,32 @@
         "providers": false
       }
     },
+    "fallback": {
+      "type": "array",
+      "description": "The mapped stores a delivery reads the value from, in order, when safix holds none.",
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "keepassxc",
+          "pass",
+          "1password",
+          "sops-file",
+          "age-dotenv",
+          "passage",
+          "ejson",
+          "kubernetes",
+          "macos-keychain",
+          "setec",
+          "openbao",
+          "hashicorp-vault",
+          "aws-secrets-manager",
+          "aws-parameter-store",
+          "google-secret-manager",
+          "azure-key-vault",
+          "doppler"
+        ]
+      }
+    },
     "presenceGroups": {
       "anyOf": [
         {
@@ -545,6 +571,9 @@
         },
         "intermediary": {
           "type": "boolean"
+        },
+        "fallback": {
+          "$ref": "#/$defs/fallback"
         },
         "restart_units": {
           "$ref": "#/$defs/strings"
