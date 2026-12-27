@@ -57,10 +57,10 @@
 //! - `refuse-store`: `store` fails with the service's own complaint.
 //!
 //! Three more hold a count, and that many runs of the verb misbehave before
-//! the next answers as usual. The real tool and gnome-keyring do the first two
-//! now and then with nothing else using the keyring. The third was not
-//! observed; libsecret notices a secret it decrypted wrongly by the padding
-//! alone, so its source allows it.
+//! the next answers as usual. The real tool does the first two now and then
+//! where libsecret is older than 0.21.8 and built with GnuTLS. The third was
+//! not observed; libsecret notices a secret it decrypted wrongly by the
+//! padding alone, so its source allows it.
 //!
 //! - `failing-transfers`: `store` stores nothing and says the transfer failed.
 //! - `silent-lookups`: `lookup` of an item that exists exits 1 saying nothing.

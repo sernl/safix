@@ -97,8 +97,11 @@ const LOCKED_COLLECTION: &str = "Cannot create an item in a locked collection";
 
 /// What gnome-keyring says of a secret it could not decrypt in transit.
 ///
-/// A service in good order says it now and then and stores nothing. Each run
-/// opens a session with a key of its own, so another run is the remedy.
+/// libsecret before 0.21.8, built with GnuTLS, now and then derives a session
+/// key the service does not share
+/// (<https://gitlab.gnome.org/GNOME/libsecret/-/merge_requests/170>). Nothing
+/// is stored then. Each run opens a session with a key of its own, so another
+/// run is the remedy.
 const TRANSFER_FAILED: &str = "The secret was transferred or encrypted in an invalid way";
 
 /// How many times a value is stored before a refusal of the kind
@@ -283,9 +286,8 @@ impl SecretService {
     /// The value of the one item carrying the attributes, once two readings
     /// of it agree.
     ///
-    /// `lookup` prints nothing and exits 1 for an item that exists when
-    /// libsecret cannot decrypt what the service sent, which happens now and
-    /// then to a service in good order. libsecret notices only by the padding,
+    /// With the key [`TRANSFER_FAILED`] describes, `lookup` prints nothing and
+    /// exits 1 for an item that exists. libsecret notices only by the padding,
     /// so a secret decrypted wrongly can also pass for a value. Two runs share
     /// no session key, so a value both print is the item's.
     fn lookup(&self, address: &str, attributes: &BTreeMap<String, String>) -> Result<Secret> {

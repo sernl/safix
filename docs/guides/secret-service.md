@@ -114,8 +114,8 @@ KeePassXC's and oo7's Secret Service were not run: that `store` updates their it
 
 On a bus with no Secret Service, the real `secret-tool` was observed reporting it and exiting, and once, in an earlier probe, reporting it and not exiting within 5 seconds; the 10-second bound is driven through the stub only, and that a slow desktop starting its keyring on demand always answers within it is unobserved.
 
-The real pair also fails now and then with nothing else using the keyring.
-Of 1039 `secret-tool store` runs, 9 were refused with `The secret was transferred or encrypted in an invalid way`, and of as many lookups of an item that exists, 4 exited 1 and printed nothing.
+libsecret before 0.21.8, where it is built with GnuTLS as in nixpkgs, now and then derives a session key the keyring does not share; [its release notes](https://gitlab.gnome.org/GNOME/libsecret/-/blob/0.21.8/NEWS) list the correction.
+With `secret-tool` 0.21.7, 9 of 1039 `store` runs were refused with `The secret was transferred or encrypted in an invalid way`, and of as many lookups of an item that exists, 4 exited 1 and printed nothing.
 So safix stores again when it sees that refusal, up to four times, and takes an item's value only once two lookups print the same one.
 
 ## Environment
