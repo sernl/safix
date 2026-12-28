@@ -11,8 +11,8 @@
 # `safix-installer-bootloader-destinations` holds what an initrd destination and
 # a specialisation may be, and `safix-installer-bootloader-warnings` the
 # warnings, converted entries and containers.
-# The checks are this many because each host is a whole NixOS evaluation, and CI bounds
-# what evaluating one check may take.
+# The checks are this many because each host is a whole NixOS evaluation, and CI
+# bounds what evaluating one check may take.
 {
   config,
   inputs,
