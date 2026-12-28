@@ -40,6 +40,26 @@ With no vault declared, no projection SHALL differ from what it is without this 
 - **THEN** `safix check` reports `safix::check::shared_stray_revocation` naming the entry and that person
 - **AND** the copy is not also reported as `safix::check::unclaimed_value`
 
+### Requirement: A move drops no value
+
+`safix fix` and `safix fix --vault-rollback` SHALL refuse with `safix::vault_relocation_unclaimed`, before writing anything, when a document they would move holds a value under a key no declaration claims, naming every such document and key and no value.
+
+#### Scenario: A leftover value sits in a readable document
+
+- **WHEN** a readable-layout document holds a value no declaration claims and a vault is adopted
+- **THEN** `safix fix` refuses naming the document and the key
+- **AND** no document moves, and the policy is not rewritten
+
+### Requirement: A naming key is rotated by leaving the vault and entering it again
+
+With no commit in between, `safix fix --vault-rollback` under the old key followed by `safix fix` under a new one SHALL leave every value, public output and record in the vault under the new key's names, no document, public output or record under an old name, and none at the declaration root.
+
+#### Scenario: The key is rotated
+
+- **WHEN** the rollback runs under the old key, the declaration's key is replaced, `safix fix` runs, and both repositories are committed
+- **THEN** every entry reads as it did, `safix check` reports no drift, and no file in the vault keeps its name
+- **AND** no readable document name is in the declaring repository's new commit
+
 ### Requirement: A name with no value does not stop a move into or out of a vault
 
 `safix fix` and `safix fix --vault-rollback` SHALL move the values a document holds, and SHALL leave out a declared name for which the document has no key.

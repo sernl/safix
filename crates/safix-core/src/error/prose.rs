@@ -1682,6 +1682,22 @@ pub(super) fn vault_commit_half_landed(vault_commit: &str, pending: &[String]) -
     )
 }
 
+/// Values no declaration claims, in documents a move would remove.
+pub(super) fn vault_relocation_unclaimed(unclaimed: &[(String, String)]) -> String {
+    let held: Vec<String> = unclaimed
+        .iter()
+        .map(|(file, key)| format!("{file}, under '{key}'"))
+        .collect();
+    format!(
+        "no declaration claims these values, so moving the documents that hold them\n\
+        would leave them behind:{}\n\
+        \n\
+        Nothing was changed. Declare each one, or delete it with sops unset, commit,\n\
+        and run fix again.",
+        bulleted(&held)
+    )
+}
+
 /// A stamp record that exists and does not parse.
 ///
 /// The remedy names both moves and says what each costs, because a record

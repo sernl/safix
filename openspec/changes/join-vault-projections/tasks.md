@@ -9,6 +9,9 @@
 ## 2. The move
 
 - [x] 2.1 Leave a name with no key in the source document out of a move, in both directions.
+- [x] 2.2 Refuse a move that would drop a value nothing claims, before anything is written.
+- [x] 2.3 Commit a raw age file's audience record with it at an enrollment.
+- [x] 2.4 Document the rotation of the naming key as the two moves it takes, and walk it.
 
 ## 3. Evidence
 

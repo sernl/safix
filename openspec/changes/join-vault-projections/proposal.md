@@ -19,6 +19,9 @@ The integration tests did not see this, because the projections they hand the co
 - `check` finds a copy of a shared entry left in another vault document and reports the revocation or migration it reports without a vault.
 - A governed file with no audience of its own takes its directory's audience only where every file declared in that directory has that one audience.
 - `fix` moves a document with the values it holds and leaves out the declared names that hold none.
+- `fix` refuses to move a document holding a value no declaration claims, which it dropped from the working tree before.
+- `enroll` commits the audience records its re-wrap writes for raw age files, which it left uncommitted.
+- The guide gives the procedure that rotates the naming key, in place of the claim that `fix` alone does it.
 - The test harness projects a vault as the modules do, and one committed evaluation is compared with both.
 - A check runs the packaged command through the life of a vault over projections the modules evaluate.
 

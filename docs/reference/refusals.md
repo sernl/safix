@@ -446,6 +446,7 @@ The targets added since the Secret Service share these codes; each message names
 | `safix::vault_root_not_top_level` | The named path is not a repository's top level | It names the top level git reports instead; the vault root must be that top level itself |
 | `safix::vault_commit_half_landed` | The vault committed and the declaration-root commit that was to follow it failed | It lists what is still staged; re-running the same command completes the operation and does not repeat the vault commit |
 | `safix::vault_relocation_unreadable` | A file did not decrypt while it was being relocated | Nothing there was changed, and re-running `safix fix` completes it once the cause is fixed |
+| `safix::vault_relocation_unclaimed` | A document to move into or out of the vault holds a value no declaration claims, which the move would leave behind | Declare each value it names, or delete it with `sops unset`, commit, and run `safix fix` again; nothing was changed |
 
 ## Installing a manifest
 

@@ -697,3 +697,53 @@ fn the_opaque_name_break_is_visible_but_does_not_relocate_itself() {
     }
     after.silent_about("has not yet moved it into the vault");
 }
+
+/// A value no declaration claims stops a move in either direction before
+/// anything is written, because the move would remove the only file it is in
+/// and nothing says what it is to be called on the other side.
+#[test]
+fn a_move_refuses_a_document_holding_a_value_nothing_claims() {
+    let (fixture, vault) = populated_readable_fixture();
+    let extra = [("SAFIX_VAULT_ROOT", vault.to_str().expect("a utf-8 path"))];
+    let alice = fixture.alice.clone();
+    let left = format!("api-token: {PRIVATE_VALUE}\nleft-behind: CANARY-left\n");
+    fixture.encrypt_to(LOGICAL_PRIVATE_FILE, &[&alice], &left);
+    let (readable, policy) = (
+        fixture.read(LOGICAL_PRIVATE_FILE),
+        fixture.read(".sops.yaml"),
+    );
+
+    let refused = fixture.run_graphical_env(&["fix", "--yes"], &extra);
+    assert_eq!(refused.refusal_code(), "vault_relocation_unclaimed");
+    refused.says("under 'left-behind'");
+    refused.silent_about("CANARY-left");
+    assert_eq!(fixture.read(LOGICAL_PRIVATE_FILE), readable);
+    assert_eq!(fixture.read(".sops.yaml"), policy);
+    assert!(
+        fixture.exists(LOGICAL_SHARED_FILE),
+        "another document moved"
+    );
+    assert!(!fixture.vault_exists(OPAQUE_PRIVATE_FILE));
+
+    fixture.encrypt_to(
+        LOGICAL_PRIVATE_FILE,
+        &[&alice],
+        &format!("api-token: {PRIVATE_VALUE}\n"),
+    );
+    fixture
+        .run_env(&["fix", "--yes"], None, &extra)
+        .expect_success("moving once nothing is unclaimed");
+
+    fixture.encrypt_to_vault(
+        OPAQUE_PRIVATE_FILE,
+        &[&alice],
+        &format!("{OPAQUE_PRIVATE_KEY}: {PRIVATE_VALUE}\nleft-behind: CANARY-left\n"),
+    );
+    fixture.vault_git(&["add", "--all"]);
+    fixture.vault_git(&["commit", "-q", "-m", "fixture: a value nothing claims"]);
+    let refused = fixture.run_graphical_env(&["fix", "--vault-rollback"], &extra);
+    assert_eq!(refused.refusal_code(), "vault_relocation_unclaimed");
+    refused.says("under 'left-behind'");
+    assert!(fixture.vault_exists(OPAQUE_PRIVATE_FILE));
+    assert!(!fixture.exists(LOGICAL_PRIVATE_FILE));
+}

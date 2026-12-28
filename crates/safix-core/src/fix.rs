@@ -112,8 +112,10 @@ const RELOCATION_NOTE: &str = "\n\
 /// [`Error::NixEvalFailed`] when the policy cannot be evaluated,
 /// [`Error::FileUnwritable`] when it cannot be put in place,
 /// [`Error::NixSchemaMismatch`] when the governed set is not the shape this
-/// reads, and [`Error::VaultRelocationUnreadable`] when a relocated
-/// document's source key will not decrypt.
+/// reads, [`Error::VaultRelocationUnclaimed`] when a document to relocate
+/// holds a value no declaration claims, and
+/// [`Error::VaultRelocationUnreadable`] when a relocated document's source key
+/// will not decrypt.
 pub fn run(
     workspace: &Workspace,
     progress: &dyn Progress,
@@ -141,9 +143,11 @@ pub fn run(
         }
     }
 
+    let pending = pending_documents(workspace, rollback)?;
+
     write_policy(workspace, progress)?;
 
-    match relocate(workspace, progress, rollback)? {
+    match relocate(workspace, progress, rollback, &pending)? {
         RelocateOutcome::Interrupted(status) => return Ok(status),
         RelocateOutcome::Moved => progress.write(RELOCATION_NOTE),
         RelocateOutcome::Nothing => {}
@@ -362,6 +366,8 @@ enum RelocateOutcome {
 
 /// Move readable-layout content into a declared vault, or the reverse.
 ///
+/// `pending` is what [`pending_documents`] found before anything was written.
+///
 /// A no-op when no vault is declared: `vault_root` equals `root` then, and
 /// [`relocation::secret_documents`]/`public_leaves`/`record_leaves`/
 /// `stamp_leaves`/`audience_leaves` find nothing to group, since the
@@ -397,6 +403,7 @@ fn relocate(
     workspace: &Workspace,
     progress: &dyn Progress,
     rollback: bool,
+    pending: &[SecretDocument],
 ) -> Result<RelocateOutcome> {
     if workspace.vault_root() == workspace.root() {
         return Ok(RelocateOutcome::Nothing);
@@ -409,12 +416,6 @@ fn relocate(
     }
 
     let placements = workspace.placements()?;
-    let mut pending = Vec::new();
-    for document in relocation::secret_documents(placements) {
-        if let Some(held) = held_document(workspace, rollback, document)? {
-            pending.push(held);
-        }
-    }
 
     let config = if rollback || pending.is_empty() {
         None
@@ -423,7 +424,7 @@ fn relocate(
     };
 
     let mut moved = !pending.is_empty();
-    for document in &pending {
+    for document in pending {
         if let Some(status) = relocate_document(workspace, rollback, document, config.as_deref())? {
             return Ok(RelocateOutcome::Interrupted(status));
         }
@@ -477,34 +478,53 @@ fn document_move<'a>(
     )
 }
 
-/// The document as a move would carry it, without the names its source holds
-/// no value for, or `None` when nothing would move.
+/// Every document a move would carry, each without the names its source holds
+/// no value for.
 ///
-/// Read from the document's structure, so a name that was never set is told
+/// Read from the documents' structure, so a name that was never set is told
 /// apart from one that does not decrypt. Only a keyed YAML document holds more
 /// than one name; every other source file holds its one value by existing.
-fn held_document(
-    workspace: &Workspace,
-    rollback: bool,
-    mut document: SecretDocument,
-) -> Result<Option<SecretDocument>> {
-    let Some((source_root, source_relative, _, _)) = document_move(workspace, rollback, &document)
-    else {
-        return Ok(None);
-    };
-    let source = source_root.join(source_relative);
-    if crate::ciphertext::Format::from_path(&source)? == crate::ciphertext::Format::Yaml {
-        let text = std::fs::read_to_string(&source).map_err(|cause| Error::FileUnreadable {
-            path: source.display().to_string(),
-            cause,
-        })?;
-        let held = crate::sops::document::keys_of(&text)?;
-        document.keys.retain(|(opaque, logical)| {
-            let key = if rollback { opaque } else { logical };
-            key.is_empty() || held.contains_key(key)
-        });
+///
+/// # Errors
+///
+/// [`Error::VaultRelocationUnclaimed`] when a source holds a value under a key
+/// no declaration claims: its other name is unknown, and the move removes the
+/// file it is in.
+fn pending_documents(workspace: &Workspace, rollback: bool) -> Result<Vec<SecretDocument>> {
+    let mut pending = Vec::new();
+    if workspace.vault_root() == workspace.root() {
+        return Ok(pending);
     }
-    Ok((!document.keys.is_empty()).then_some(document))
+    let mut unclaimed = Vec::new();
+    for mut document in relocation::secret_documents(workspace.placements()?) {
+        let Some((source, source_relative)) = document_move(workspace, rollback, &document)
+            .map(|(root, relative, _, _)| (root.join(relative), relative.to_owned()))
+        else {
+            continue;
+        };
+        if crate::ciphertext::Format::from_path(&source)? == crate::ciphertext::Format::Yaml
+            && document.keys.iter().all(|(opaque, _)| !opaque.is_empty())
+        {
+            let text = std::fs::read_to_string(&source).map_err(|cause| Error::FileUnreadable {
+                path: source.display().to_string(),
+                cause,
+            })?;
+            let mut held = crate::sops::document::keys_of(&text)?;
+            document.keys.retain(|(opaque, logical)| {
+                held.remove(if rollback { opaque } else { logical })
+                    .is_some()
+            });
+            unclaimed.extend(held.into_keys().map(|key| (source_relative.clone(), key)));
+        }
+        if !document.keys.is_empty() {
+            pending.push(document);
+        }
+    }
+    if unclaimed.is_empty() {
+        Ok(pending)
+    } else {
+        Err(Error::VaultRelocationUnclaimed { unclaimed })
+    }
 }
 
 /// The same shape [`document_move`] returns, for one plaintext leaf.
