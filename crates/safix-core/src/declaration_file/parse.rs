@@ -340,6 +340,20 @@ impl Reader<'_> {
             .ok_or_else(|| self.invalid(table, format!("`{field}` is not a string")))
     }
 
+    /// A string written into the policy as a comment.
+    fn note(&self, item: &Item, table: &str, field: &str) -> Result<String> {
+        let note = self.string(item, table, field)?;
+        if super::policy::leaves_a_comment(&note) {
+            return Err(self.invalid(
+                table,
+                format!(
+                    "`{field}` holds a control character or a line break other than a line feed; it is written into .sops.yaml as a comment, which such a character would end"
+                ),
+            ));
+        }
+        Ok(note)
+    }
+
     fn flag(&self, item: &Item, table: &str, field: &str) -> Result<bool> {
         item.as_bool()
             .ok_or_else(|| self.invalid(table, format!("`{field}` is not true or false")))
@@ -542,7 +556,7 @@ impl Reader<'_> {
             for (key, item) in fields.iter() {
                 match key {
                     "recipient" => user.recipient = Some(self.string(item, &at, key)?),
-                    "recipient_note" => user.recipient_note = Some(self.string(item, &at, key)?),
+                    "recipient_note" => user.recipient_note = Some(self.note(item, &at, key)?),
                     "recovery_recipients" => user.recovery = self.recovery(item, &at)?,
                     "escrowed_to" | "managed_by" => return Err(self.refused(&at, key, NIX_ESCROW)),
                     "carries" | "private" | "shared_with" => {
@@ -570,7 +584,7 @@ impl Reader<'_> {
             for (field, item) in fields.iter() {
                 match field {
                     "key" => key = Some(self.string(item, &here, field)?),
-                    "note" => note = Some(self.string(item, &here, field)?),
+                    "note" => note = Some(self.note(item, &here, field)?),
                     other => return Err(self.unknown(&here, other)),
                 }
             }
@@ -621,7 +635,7 @@ impl Reader<'_> {
             for (key, item) in self.table(item, &at)?.iter() {
                 match key {
                     "recipient" => recipient = Some(self.string(item, &at, key)?),
-                    "note" => note = Some(self.string(item, &at, key)?),
+                    "note" => note = Some(self.note(item, &at, key)?),
                     other => return Err(self.unknown(&at, other)),
                 }
             }

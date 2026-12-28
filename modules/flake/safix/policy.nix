@@ -406,10 +406,16 @@ let
 
   render =
     registry:
-    renderPlan (storageOf registry) (
-      plan (builtins.removeAttrs registry [ "declarationFile" ])
-      // lib.optionalAttrs (registry.declarationFile or false) { declarationFile = true; }
-    );
+    let
+      faults = resolve.noteViolations registry ++ resolve.storageViolations (storageOf registry);
+    in
+    if faults != [ ] then
+      throw "safix policy: ${lib.concatStringsSep "; " faults}"
+    else
+      renderPlan (storageOf registry) (
+        plan (builtins.removeAttrs registry [ "declarationFile" ])
+        // lib.optionalAttrs (registry.declarationFile or false) { declarationFile = true; }
+      );
 
   # What a consumer's drift check says when the committed policy and the
   # generated one disagree. A named string rather than prose inlined in a
