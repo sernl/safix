@@ -1001,3 +1001,38 @@ fn sha256_hex(fixture: &Fixture, bytes: &[u8]) -> String {
         .expect("sha256sum printed nothing")
         .to_owned()
 }
+
+/// The modes that only read safix, and `audit`, read a public output from its
+/// plaintext file, and a missing one is refused by that file's name.
+#[test]
+fn a_public_output_is_mirrored_from_its_plaintext_file() {
+    let public = "public/safix/users/alice/host-key/value";
+    for mode in ["safix-to-keepassxc", "backup"] {
+        let mut fixture = Fixture::new();
+        fixture.seed_public_output("host-key", public);
+        fixture.seed_sync_mapping("host", mode, ("alice", "host-key"), "alice/host", json!({}));
+        let extra = store_env(&fixture);
+        let extra = borrowed(&extra);
+
+        let missing = fixture.run_sync(&["sync"], UNLOCK, &extra);
+        assert_eq!(missing.code, Some(1), "{mode}");
+        missing.says(&format!("{public} holds no value for it"));
+
+        fixture.write(public, "ssh-ed25519 AAAA");
+        let before = fixture.run_sync(&["audit"], UNLOCK, &extra);
+        assert_eq!(before.code, Some(1), "{mode}");
+        before.says("diverged");
+        fixture
+            .run_sync(&["sync"], UNLOCK, &extra)
+            .expect_success("mirroring a public output");
+        assert_eq!(
+            fixture.store_holds("safix/alice/host").as_deref(),
+            Some("ssh-ed25519 AAAA"),
+            "{mode}"
+        );
+        fixture
+            .run_sync(&["audit"], UNLOCK, &extra)
+            .expect_success("both sides hold the public output");
+        assert!(!fixture.exists(ALICE_FILE), "{mode} wrote a document");
+    }
+}

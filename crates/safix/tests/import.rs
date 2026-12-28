@@ -405,3 +405,23 @@ fn declare_preserves_the_file_and_precedes_the_values() {
     assert!(subjects[2].contains("import new_key"), "{subjects:?}");
     assert_eq!(value(&fixture, "new_key"), "canary-2");
 }
+
+/// A key a public output is delivered under is refused with the file and the
+/// command that mints it, and nothing beside it is imported.
+#[test]
+fn a_key_of_a_public_output_is_refused() {
+    let fixture = declared(
+        "API = {}\n\
+         SSH_KEY = { type = \"ssh_private_key\", generate = { files = { SSH_PUBLIC = { output = \"public\", secret = false } } } }\n\
+         SSH_PUBLIC = {}",
+    );
+    let before = commits(&fixture);
+    let path = source(&fixture, "API=one\nSSH_PUBLIC=two\n");
+    let refusal = refused(&fixture, &["import", path.to_str().unwrap()]);
+    assert_eq!(refusal.refusal_code(), "public_not_editable");
+    // The plain report, whose lines are not wrapped at the width of a terminal.
+    let refusal = run(&fixture, &["import", path.to_str().unwrap()], None);
+    refusal.says("public/safix/users/alice/ssh_public/value");
+    refusal.says("safix generate alice ssh_key");
+    assert_eq!(commits(&fixture), before);
+}

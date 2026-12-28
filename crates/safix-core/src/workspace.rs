@@ -807,7 +807,7 @@ impl Workspace {
     #[must_use]
     pub fn no_value_yet(user: &str, name: &str, placement: &Placement) -> Error {
         Error::NoValueYet {
-            file: placement.public.as_ref().unwrap_or(&placement.file).clone(),
+            file: placement.stored_file().to_owned(),
             name: name.to_owned(),
             user: user.to_owned(),
             verb: if placement.public.is_some() {
@@ -816,6 +816,39 @@ impl Workspace {
                 "set"
             },
         }
+    }
+
+    /// Refuse to write a value onto a public output, which only its generator
+    /// writes. Every verb that takes a value asks this before it asks for one.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::PublicNotEditable`], and whatever reading the placements
+    /// refuses.
+    pub fn refuse_public_output(
+        &self,
+        user: &str,
+        name: &str,
+        placement: &Placement,
+    ) -> Result<()> {
+        let Some(public) = &placement.public else {
+            return Ok(());
+        };
+        let placements = self.placements()?;
+        let minter = placements.minted_by(user, name).unwrap_or(user);
+        let entry = placements
+            .producer_of(minter, name)
+            .map_or(name, |(entry, _)| entry);
+        let again = if self.stored_at(placement)?.is_some() {
+            " --regenerate"
+        } else {
+            ""
+        };
+        Err(Error::PublicNotEditable {
+            name: name.to_owned(),
+            path: public.clone(),
+            generate: format!("safix generate{again} {minter} {entry}"),
+        })
     }
 
     /// Refuse a user the declarations do not name, without resolving a name.

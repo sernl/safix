@@ -109,6 +109,7 @@ Re-setting the value the file already holds writes nothing.
 | `safix::no_value_read`, `safix::no_confirmation_read` | Nothing was read at a prompt |
 | `safix::entries_differ` | The two values typed differ; nothing was written |
 | `safix::empty_value` | The value, typed or piped, is empty |
+| `safix::public_not_editable` | The entry is a public output, which only its generator writes; it names the file and the `safix generate` that mints it again |
 | `safix::missing_needs_terminal` | `--missing` ran with a standard input that is not a terminal |
 | `safix::not_a_yaml_path` | The entry is placed outside the `.yaml` paths every creation rule covers |
 | `safix::no_audience_for_file`, `safix::no_creation_rule` | The declarations or the committed `.sops.yaml` give the file no audience or no rule; run `safix fix` and commit it |
@@ -168,6 +169,7 @@ With `--delete-source`, it removes the source file.
 | --- | --- |
 | `safix::import_source_unparsable` | The source holds something the reader will not guess at |
 | `safix::import_source_not_regular` | The source is a link, a directory, a device or larger than 1 MiB |
+| `safix::public_not_editable` | A key is delivered by a public output, which only its generator writes |
 | `safix::import_key_unmappable`, `safix::import_undeclared`, `safix::import_entry_derived` | A key maps to no entry name, is delivered by no entry, or names a derived entry |
 | `safix::import_declare_needs_file` | `--declare` ran where the declarations are nix |
 | `safix::import_delete_from_stream` | `--delete-source` was given with `-` |

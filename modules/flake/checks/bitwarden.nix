@@ -124,6 +124,8 @@
           recipient = "age1fixtureaaa00000000000000000000000000000000000000000000000";
           private.tok = { };
           private.minted.generator.script = ''printf '%s' x > "$out/minted"'';
+          private.minted.generator.files.minted-pub.secret = false;
+          private.minted-pub = { };
         };
         bob = {
           recipient = "age1fixturebbb00000000000000000000000000000000000000000000000";
@@ -241,6 +243,17 @@
 
           pullOntoGeneratedMessages = violations fleet {
             mappings.a = mapping "bitwarden-to-safix" "alice" "minted" "minted";
+          };
+
+          # Dropping `publicPulled` empties this. The modes that only read safix's
+          # side are declared beside the two refused and are not named.
+          ontoPublicMessages = violations fleet {
+            mappings = {
+              a = mapping "bitwarden-to-safix" "alice" "minted-pub" "a";
+              b = mapping "two-way" "alice" "minted-pub" "b";
+              c = mapping "safix-to-bitwarden" "alice" "minted-pub" "c";
+              d = mapping "backup" "alice" "minted-pub" "d";
+            };
           };
 
           twoWayOntoGeneratedMessages = violations fleet {
@@ -387,6 +400,11 @@
 
           pullOntoGeneratedMessages = [
             "flake.safix.bitwarden.mappings.a is bitwarden-to-safix into flake.safix.users.alice.minted, which a generator also produces — two producers for one value, and the winner is whichever ran last"
+          ];
+
+          ontoPublicMessages = [
+            "flake.safix.bitwarden.mappings.a is bitwarden-to-safix into flake.safix.users.alice.minted-pub, which is a public output: only its generator writes it, and a value from another place would not belong to what it minted"
+            "flake.safix.bitwarden.mappings.b is two-way into flake.safix.users.alice.minted-pub, which is a public output: only its generator writes it, and a value from another place would not belong to what it minted"
           ];
 
           twoWayOntoGeneratedMessages = [

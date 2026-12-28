@@ -113,6 +113,8 @@
           recipient = "age1fixtureaaa00000000000000000000000000000000000000000000000";
           private.tok = { };
           private.minted.generator.script = ''printf '%s' x > "$out/minted"'';
+          private.minted.generator.files.minted-pub.secret = false;
+          private.minted-pub = { };
         };
         bob = {
           recipient = "age1fixturebbb00000000000000000000000000000000000000000000000";
@@ -415,6 +417,23 @@
             };
           };
 
+          # Dropping `publicPulled` empties this. The direction that only reads safix's
+          # side is asked too and is not named.
+          ontoPublicMessages =
+            lib.concatMap
+              (
+                direction:
+                violations fleet {
+                  clanFlake = ".";
+                  mappings.a = mapping direction "alice" "minted-pub" "ntfy";
+                }
+              )
+              [
+                "clan-to-safix"
+                "two-way"
+                "safix-to-clan"
+              ];
+
           # ── two-producers broadened to two-way ──
           twoWayTwoProducersMessages = violations fleet {
             clanFlake = ".";
@@ -516,6 +535,11 @@
           singleTwoWayMessages = [ ];
           sharedDuplicateTargetMessages = [
             "flake.safix.bridge.mappings a and b both write shared:ntfy/token"
+          ];
+
+          ontoPublicMessages = [
+            "flake.safix.bridge.mappings.a is clan-to-safix into flake.safix.users.alice.minted-pub, which is a public output: only its generator writes it, and a value from another place would not belong to what it minted"
+            "flake.safix.bridge.mappings.a is two-way into flake.safix.users.alice.minted-pub, which is a public output: only its generator writes it, and a value from another place would not belong to what it minted"
           ];
 
           twoWayTwoProducersMessages = [

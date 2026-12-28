@@ -50,6 +50,9 @@ clan takes the first three; the other targets take all four, except where a stor
 | `two-way` | converges toward whichever side changed since the last agreement |
 | `backup` | writes safix's value where the target holds none, and never overwrites one that differs |
 
+A public output of a generator can be mapped with `safix-to-<target>` or `backup`, which copy its plaintext file into the store.
+Evaluation refuses the other two modes for it, because only its generator writes it.
+
 So `clan-to-safix` moves a value out of clan and into a safix entry, and the same pair with the endpoints swapped moves it the other way.
 
 Every run reads both sides before it writes either, so a mapping whose sides agree is not written and not committed.

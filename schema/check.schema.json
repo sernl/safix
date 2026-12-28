@@ -422,7 +422,17 @@
         "fails": { "const": true },
         "remedies": { "$ref": "#/$defs/remedies" },
         "file": { "type": "string" },
-        "key": { "type": "string" }
+        "key": { "type": "string", "description": "Empty when the whole file is the value." },
+        "publicOutput": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "file"],
+          "description": "The public output the value is an encrypted copy of, which nothing reads, and the plaintext file its value is read from.",
+          "properties": {
+            "name": { "type": "string" },
+            "file": { "type": "string" }
+          }
+        }
       }
     },
     "strandedValue": {

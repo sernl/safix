@@ -99,6 +99,7 @@ Each value it serves crosses the pipe to secretspec in plaintext, and from there
 
 The endpoint serves only repositories whose root is on your provider-roots list, `$XDG_CONFIG_HOME/safix/provider-roots` or `~/.config/safix/provider-roots`, which is refused unless it is a regular file you own that nobody else can write.
 Every value served is recorded in your access log with the reason secretspec passes.
+A public output is served from its plaintext file.
 The methods it answers are described in `schema/secretspec-provider.openrpc.json`.
 
 `register` writes the claim through which secretspec finds the endpoint, `safix.secretspec.json` in your secretspec `providers.d` directory, naming this executable and the variables the endpoint reads; an identical claim is left as it is.

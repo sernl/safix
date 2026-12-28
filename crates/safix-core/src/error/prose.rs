@@ -590,7 +590,7 @@ pub(super) fn source_has_no_value(
     format!(
         "the mapping '{mapping}' exports {name} for {user}, which holds no value yet.\n\
         \n\
-        {file} does not carry the key. Evaluation could not have caught this: an\n\
+        {file} holds no value for it. Evaluation could not have caught this: an\n\
         entry declares where a value lives, not that one is there, and the two\n\
         are the same declaration until something reads the file.\n\
         \n\
@@ -1004,7 +1004,7 @@ pub(super) fn sync_source_empty(
         "the mapping '{mapping}' mirrors {name} for {user} into the other store, and it holds\n\
         no value yet. Nothing was written.\n\
         \n\
-        {file} does not carry the key. Evaluation could not have caught this: an\n\
+        {file} holds no value for it. Evaluation could not have caught this: an\n\
         entry declares where a value lives, not that one is there.\n\
         \n\
         Give it a value, then re-run:\n\

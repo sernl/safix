@@ -224,6 +224,11 @@ let
         inherit placements;
       } sound;
 
+      publicPulled = (import ./public-output.nix { inherit lib; }).pulledOnto {
+        option = "flake.safix.onepassword";
+        inherit placements;
+      } sound;
+
       # Two producers for one value, refused by the rule already given for two
       # generators naming one output and for an import onto a generated entry:
       # the winner is whichever ran last, and which that is depends on the order
@@ -259,7 +264,12 @@ let
     if resolve.violations registry != [ ] then
       [ ]
     else
-      unresolvableSafixSide ++ twoProducers ++ intermediaryOffered ++ twoMappingsOneItem ++ reservedId;
+      unresolvableSafixSide
+      ++ twoProducers
+      ++ publicPulled
+      ++ intermediaryOffered
+      ++ twoMappingsOneItem
+      ++ reservedId;
 in
 {
   inherit

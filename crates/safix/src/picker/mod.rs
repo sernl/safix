@@ -461,7 +461,7 @@ impl<'a> Session<'a> {
             Ok(None) => {
                 self.note = Some(format!(
                     "no value yet \u{2014} {} does not exist",
-                    placement.public.as_ref().unwrap_or(&placement.file)
+                    placement.stored_file()
                 ));
                 return;
             }

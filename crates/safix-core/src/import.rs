@@ -344,8 +344,8 @@ impl Plan {
 ///
 /// # Errors
 ///
-/// [`Error::ImportKeyUnmappable`] for a key `run` would refuse to deliver or
-/// that names a public output, [`Error::ImportEntryDerived`],
+/// [`Error::ImportKeyUnmappable`] for a key `run` would refuse to deliver,
+/// [`Error::PublicNotEditable`], [`Error::ImportEntryDerived`],
 /// [`Error::ImportUndeclared`] naming every undeclared key, and
 /// [`Error::UnknownName`] for a key declared for somebody else; every refusal
 /// of [`set::refuse_bad_repository_state`]; and a decryption failure while
@@ -392,13 +392,7 @@ pub fn plan(workspace: &Workspace, user: &str, source: Source, only: &[String]) 
             return Err(unplaced(entry, delivered, &assignment.key));
         };
         let resolved = workspace.resolve(user, placement)?;
-        if resolved.public.is_some() {
-            return Err(Error::ImportKeyUnmappable {
-                key: assignment.key.clone(),
-                line: assignment.line,
-                reason: "it is delivered as a public output, which its generator writes",
-            });
-        }
+        workspace.refuse_public_output(user, placement, resolved)?;
         items.push(Item {
             key: assignment.key.clone(),
             line: assignment.line,

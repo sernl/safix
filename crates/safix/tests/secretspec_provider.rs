@@ -1003,3 +1003,65 @@ fn a_claim_for_another_executable_is_kept() {
     assert_eq!(refused.refusal_code(), "provider_claim_conflict");
     assert_eq!(std::fs::read_to_string(&claim).unwrap(), other);
 }
+
+/// A public output is served from its plaintext file, alone and in a batch,
+/// and recorded as a secret's read is; before it is minted it is missing.
+#[test]
+fn a_public_output_is_served_from_its_plaintext_file() {
+    let fixture = declared();
+    let declarations = fixture.read("safix.toml").replace(
+        "UNSET_KEY = { held_by = \"alice\" }\n",
+        "UNSET_KEY = { held_by = \"alice\" }\n\
+         SSH_KEY = { held_by = \"alice\", type = \"ssh_private_key\", \
+         generate = { files = { SSH_PUBLIC = { output = \"public\", secret = false } } } }\n\
+         SSH_PUBLIC = { held_by = \"alice\" }\n",
+    );
+    std::fs::write(fixture.repo.join("safix.toml"), declarations).unwrap();
+    commit(&fixture, "a keypair");
+    allow(&fixture);
+
+    let mut session = ready(&fixture, &[]);
+    assert_eq!(
+        session.call("provider.get", &convention("SSH_PUBLIC"))["result"],
+        json!({ "status": "missing" })
+    );
+    session.finish();
+
+    fixture.write(
+        "public/safix/users/alice/ssh_public/value",
+        "ssh-ed25519 AAAA",
+    );
+    commit(&fixture, "the public half");
+    let mut session = ready(&fixture, &[]);
+    assert_eq!(
+        session.call("provider.exists", &convention("SSH_PUBLIC"))["result"],
+        json!({ "exists": true })
+    );
+    assert_eq!(
+        session.call("provider.get", &convention("SSH_PUBLIC"))["result"],
+        json!({ "status": "found", "value": "ssh-ed25519 AAAA", "expires_at_unix_ms": null })
+    );
+    let both = session.call(
+        "provider.get_many",
+        &json!({ "requests": [
+            { "name": "public", "address": convention("SSH_PUBLIC")["address"] },
+            { "name": "secret", "address": convention("API_TOKEN")["address"] },
+        ] }),
+    );
+    let values: Vec<&Value> = both["result"]["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|result| &result["value"])
+        .collect();
+    assert_eq!(values, ["ssh-ed25519 AAAA", "CANARY-token-1"]);
+    session.finish();
+    assert_eq!(
+        records(&fixture)
+            .iter()
+            .filter(|record| record.to_string().contains("ssh_public"))
+            .count(),
+        2,
+        "each read of the public output is one record"
+    );
+}

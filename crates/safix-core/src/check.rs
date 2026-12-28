@@ -55,6 +55,15 @@ pub struct Mint {
     pub generated: bool,
 }
 
+/// The public output an encrypted value is a copy of.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PublicCopy {
+    /// The output's name.
+    pub name: String,
+    /// The file its value is read from.
+    pub plaintext: String,
+}
+
 /// One disagreement between the declarations and the repository.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -237,8 +246,10 @@ pub enum Finding {
     UnclaimedValue {
         /// The repository-relative path.
         file: String,
-        /// The key the value sits under.
+        /// The key the value sits under, empty when the file is the value.
         key: String,
+        /// The public output it is an encrypted copy of, which nothing reads.
+        output: Option<PublicCopy>,
     },
 
     /// An encrypted file under a storage root that no placement names.
@@ -1367,15 +1378,48 @@ fn values(
         }
     }
 
-    let claimed: BTreeSet<(&str, &str)> = placements
-        .0
-        .values()
-        .flat_map(|held| held.values())
-        .map(|placement| (placement.file.as_str(), placement.key.as_str()))
-        .collect();
+    unclaimed(workspace, documents, strays, findings)
+}
+
+/// The unclaimed half of [`values`].
+///
+/// A public output's placement names a document and a key and claims neither,
+/// because its value is read from its plaintext file alone.
+fn unclaimed(
+    workspace: &Workspace,
+    documents: &mut Documents,
+    strays: &BTreeSet<(String, String)>,
+    findings: &mut Vec<Finding>,
+) -> Result<()> {
+    let mut claimed: BTreeSet<(&str, &str)> = BTreeSet::new();
+    let mut public: BTreeMap<(&str, &str), PublicCopy> = BTreeMap::new();
+    for (name, placement) in workspace.placements()?.0.values().flatten() {
+        let place = (placement.file.as_str(), placement.key.as_str());
+        if let Some(plaintext) = &placement.public {
+            public.insert(
+                place,
+                PublicCopy {
+                    name: name.clone(),
+                    plaintext: plaintext.clone(),
+                },
+            );
+        } else {
+            claimed.insert(place);
+        }
+    }
 
     for file in &workspace.governed_files()?.required {
         if claimed.contains(&(file.as_str(), "")) {
+            continue;
+        }
+        if let Some(copy) = public.get(&(file.as_str(), "")) {
+            if documents.has_value(workspace, file, "")? {
+                findings.push(Finding::UnclaimedValue {
+                    file: file.clone(),
+                    key: String::new(),
+                    output: Some(copy.clone()),
+                });
+            }
             continue;
         }
         for key in documents.keys(workspace, file)?.keys() {
@@ -1388,6 +1432,7 @@ fn values(
             findings.push(Finding::UnclaimedValue {
                 file: file.clone(),
                 key: key.clone(),
+                output: public.get(&(file.as_str(), key.as_str())).cloned(),
             });
         }
     }

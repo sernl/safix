@@ -166,6 +166,10 @@ let
             inherit option placements;
           } sound;
 
+          publicPulled = (import ./public-output.nix { inherit lib; }).pulledOnto {
+            inherit option placements;
+          } sound;
+
           twoProducers = lib.concatMap (
             m:
             lib.optional (pullCapable m.mode && placements.${m.safix.user}.${m.safix.name}.generator != null)
@@ -250,6 +254,7 @@ let
         else
           unresolvableSafixSide
           ++ twoProducers
+          ++ publicPulled
           ++ intermediaryOffered
           ++ twoMappingsOneAddress
           ++ reservedName

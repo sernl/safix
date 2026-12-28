@@ -1920,8 +1920,8 @@ autocommand that switches an option back on. Either has put plaintext where this
 command does not look. That is the limit of the containment, and it is stated
 here rather than left to be discovered.
 
-A public output is not editable here: it is already plaintext in the repository,
-and the generator declaring it is what mints it.
+A public output is refused: it is plaintext in the repository, and only the
+generator declaring it writes it.
 
 \u{2500}\u{2500} with no <name> \u{2500}\u{2500}
 Every entry <user> holds is offered for selection, the way `safix view` offers

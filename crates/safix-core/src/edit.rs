@@ -204,12 +204,7 @@ pub fn run(
     workspace.refuse_unwalkable_storage()?;
 
     let placement = workspace.resolve_in_profile(user, name)?;
-    if let Some(path) = &placement.public {
-        return Err(Error::PublicNotEditable {
-            name: name.to_owned(),
-            path: path.clone(),
-        });
-    }
+    workspace.refuse_public_output(user, name, placement)?;
     let relative = placement.file.clone();
     let key = placement.key.clone();
 
