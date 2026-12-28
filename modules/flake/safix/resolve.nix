@@ -3363,12 +3363,16 @@ let
           ;
       };
 
+      # Bound once, because every call of `placementsIn` judges the whole registry
+      # again and the filters below ask about each name.
+      placements = placementsIn r;
+
       # Both branches read the placements of whoever owns each name, so a public
       # output is dropped from a machine's selection for the same reason it is
       # dropped from a person's: there is no ciphertext, no key and no creation
       # rule for the provisioner to decrypt.
-      publicOwned = src: (placementsIn r).${src.owner}.${src.name}.public != null;
-      intermediaryOwned = src: (placementsIn r).${src.owner}.${src.name}.intermediary;
+      publicOwned = src: placements.${src.owner}.${src.name}.public != null;
+      intermediaryOwned = src: placements.${src.owner}.${src.name}.intermediary;
 
       forMachine =
         let
@@ -3450,14 +3454,14 @@ let
           # names it, which is where `safix generate`, `list` and `check` read it.
           # A module reads its bytes with `flake.safix.lib.publicValue` at
           # evaluation, or its path with `outputPath`.
-          publicOutputs = lib.filter (name: (placementsIn r).${user}.${name}.public != null) (
-            builtins.attrNames (placementsIn r).${user}
+          publicOutputs = lib.filter (name: placements.${user}.${name}.public != null) (
+            builtins.attrNames placements.${user}
           );
 
           # An intermediary is dropped here too, for its own reason: it exists
           # as an input to other generators and is never installed anywhere.
-          intermediaries = lib.filter (name: (placementsIn r).${user}.${name}.intermediary) (
-            builtins.attrNames (placementsIn r).${user}
+          intermediaries = lib.filter (name: placements.${user}.${name}.intermediary) (
+            builtins.attrNames placements.${user}
           );
         in
         lib.mapAttrs (

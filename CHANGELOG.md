@@ -18,6 +18,11 @@ A change to it is a breaking change whether or not any rust changed.
 
 ## [Unreleased]
 
+### Fixed
+
+- Evaluating a profile resolved every declaration again for each name its person holds, and since 0.8.0 twice for each, so a home-manager profile of a person with several hundred names took 46 seconds of processor time to evaluate where it now takes 13.
+  The declarations are resolved once for each profile, and what a profile installs is unchanged.
+
 ## [0.8.0] — 2026-12-28
 
 These changes repair writing into a vault, which no 0.7.0 command could do, and close a way for a note to add a recipient nobody reviewed.
