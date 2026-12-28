@@ -58,8 +58,10 @@
         # `safix-installer-bootloader-*` VM tests are.
         "safix-hibernation-vm"
         "safix-installer-bootloader"
+        "safix-installer-bootloader-destinations"
         "safix-installer-bootloader-grub-vm"
         "safix-installer-bootloader-vm"
+        "safix-installer-bootloader-warnings"
         "safix-installer-coexistence"
         "safix-installer-generate-key-kind"
         "safix-installer-hibernation"

@@ -5,9 +5,14 @@
 # can write an image in plaintext: each row of `hosts` is one configuration,
 # and a row expecting `false` is as much the claim as one expecting `true`.
 #
-# `safix-installer-bootloader` holds the refusals and the warning of the
-# bootloader phase, that an entry of it wraps whatever installs the boot
-# loader, and that a host with none gets NixOS's own program back.
+# `safix-installer-bootloader` holds the refusals of the bootloader phase, that
+# an entry of it wraps whatever installs the boot loader, and that a host with
+# none gets NixOS's own program back.
+# `safix-installer-bootloader-destinations` holds what an initrd destination and
+# a specialisation may be, and `safix-installer-bootloader-warnings` the
+# warnings, converted entries and containers.
+# They are three because each host is a whole NixOS evaluation, and CI bounds
+# what evaluating one check may take.
 {
   config,
   inputs,
@@ -262,13 +267,13 @@ in
           efi
           (bootEntry extra)
         ]);
-      carried =
-        needle: destination:
-        lib.any (lib.hasInfix needle) (failures [
+      carriedTo =
+        destination:
+        failures [
           efi
           (bootEntry { })
           { boot.initrd.secrets.${destination} = "/run/safix-for-bootloader/boot-token"; }
-        ]);
+        ];
       childFailures =
         configuration:
         failures [
@@ -378,21 +383,47 @@ in
                 reloadUnits = [ "sshd.service" ];
               };
             };
+            accepted = [ ];
+            acceptedAsACopy = [ ];
+            wraps = {
+              systemdBoot = true;
+              grub = true;
+              external = true;
+              otherPhases = false;
+              disabled = false;
+            };
+            unwrappedIsNixosOwn = true;
+            refusals = {
+              unaccepted = true;
+              acceptedElsewhere = true;
+              linkOutsideTheStore = true;
+              copyOutsideTheStore = true;
+              notRootOwned = true;
+              restartUnits = true;
+              reloadUnits = true;
+            };
+          };
+        };
+
+        safix-installer-bootloader-destinations = mkStructuralCheck {
+          name = "safix-installer-bootloader-destinations";
+          actual = {
             destinations =
-              lib.mapAttrs
-                (_: needle: {
-                  link = carried needle "/run/safix-for-bootloader/boot-token";
-                  mount = carried needle "/run/safix.d-for-bootloader/copy/boot-token";
-                  otherLink = carried needle "/run/safix/boot-token";
-                  elsewhereInRun = carried needle "/run/boot-token";
-                  ownPath = carried needle "/etc/boot-token";
-                  alikeName = carried needle "/etc/run/safix/boot-token";
-                })
-                {
-                  refusedAsAStore = "a path of safix's own stores";
-                  refusedAsCarriedOver = "Give it a destination outside /run";
-                  refusedAtAll = "stay there after the boot";
+              let
+                said = lib.mapAttrs (_: carriedTo) {
+                  link = "/run/safix-for-bootloader/boot-token";
+                  mount = "/run/safix.d-for-bootloader/copy/boot-token";
+                  otherLink = "/run/safix/boot-token";
+                  elsewhereInRun = "/run/boot-token";
+                  ownPath = "/etc/boot-token";
+                  alikeName = "/etc/run/safix/boot-token";
                 };
+              in
+              lib.mapAttrs (_: needle: lib.mapAttrs (_: lib.any (lib.hasInfix needle)) said) {
+                refusedAsAStore = "a path of safix's own stores";
+                refusedAsCarriedOver = "Give it a destination outside /run";
+                refusedAtAll = "stay there after the boot";
+              };
             specialisations = {
               inherited = childFailures { };
               otherValue = childRefused { safix.importedSecrets.boot-token.key = lib.mkForce "other"; };
@@ -405,6 +436,47 @@ in
               disabled = childRefused { safix.enable = lib.mkForce false; };
               otherServicesValue = childFailures { safix.importedSecrets.token = entry { }; };
             };
+          };
+          expected = {
+            destinations = {
+              refusedAsAStore = {
+                link = true;
+                mount = true;
+                otherLink = true;
+                elsewhereInRun = false;
+                ownPath = false;
+                alikeName = false;
+              };
+              refusedAsCarriedOver = {
+                link = false;
+                mount = false;
+                otherLink = false;
+                elsewhereInRun = true;
+                ownPath = false;
+                alikeName = false;
+              };
+              refusedAtAll = {
+                link = true;
+                mount = true;
+                otherLink = true;
+                elsewhereInRun = true;
+                ownPath = false;
+                alikeName = false;
+              };
+            };
+            specialisations = {
+              inherited = [ ];
+              otherValue = true;
+              added = true;
+              disabled = true;
+              otherServicesValue = [ ];
+            };
+          };
+        };
+
+        safix-installer-bootloader-warnings = mkStructuralCheck {
+          name = "safix-installer-bootloader-warnings";
+          actual = {
             converted =
               let
                 failuresWith =
@@ -426,6 +498,14 @@ in
                 accepted = failuresWith true;
                 unaccepted = lib.any (lib.hasInfix "Set acceptUnencryptedBoot = true") (failuresWith false);
               };
+          };
+          expected = {
+            example = {
+              failures = [ ];
+              warnings = [ ];
+              initrdSecrets."/etc/ssh/initrd_host_key" = "/run/safix-for-bootloader/initrd-host-key";
+              wrapped = true;
+            };
             container = lib.any (lib.hasInfix "has no boot loader to read it") (failures [
               { boot.isContainer = true; }
               (bootEntry { })
@@ -472,64 +552,6 @@ in
             };
           };
           expected = {
-            example = {
-              failures = [ ];
-              warnings = [ ];
-              initrdSecrets."/etc/ssh/initrd_host_key" = "/run/safix-for-bootloader/initrd-host-key";
-              wrapped = true;
-            };
-            accepted = [ ];
-            acceptedAsACopy = [ ];
-            wraps = {
-              systemdBoot = true;
-              grub = true;
-              external = true;
-              otherPhases = false;
-              disabled = false;
-            };
-            unwrappedIsNixosOwn = true;
-            refusals = {
-              unaccepted = true;
-              acceptedElsewhere = true;
-              linkOutsideTheStore = true;
-              copyOutsideTheStore = true;
-              notRootOwned = true;
-              restartUnits = true;
-              reloadUnits = true;
-            };
-            destinations = {
-              refusedAsAStore = {
-                link = true;
-                mount = true;
-                otherLink = true;
-                elsewhereInRun = false;
-                ownPath = false;
-                alikeName = false;
-              };
-              refusedAsCarriedOver = {
-                link = false;
-                mount = false;
-                otherLink = false;
-                elsewhereInRun = true;
-                ownPath = false;
-                alikeName = false;
-              };
-              refusedAtAll = {
-                link = true;
-                mount = true;
-                otherLink = true;
-                elsewhereInRun = true;
-                ownPath = false;
-                alikeName = false;
-              };
-            };
-            specialisations = {
-              inherited = [ ];
-              otherValue = true;
-              added = true;
-              disabled = true;
-              otherServicesValue = [ ];
-            };
             converted = {
               accepted = [ ];
               unaccepted = true;
