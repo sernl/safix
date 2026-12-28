@@ -1285,11 +1285,14 @@ mod tests {
         )
         .unwrap();
         assert_eq!(out, b"last words [REDACTED]\n");
-        assert_eq!(
-            rustix::io::write(&out_writer, b"x"),
-            Err(Errno::PIPE),
-            "the stream was left open"
-        );
+        // A child another test forks holds a copy of the reading end until it
+        // executes its program, so the end closed here is waited for.
+        let mut left = 500;
+        while rustix::io::write(&out_writer, b"x") != Err(Errno::PIPE) {
+            assert!(left > 0, "the stream was left open");
+            left -= 1;
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
     }
 
     /// A real child writes a value less its last byte and waits on a pipe

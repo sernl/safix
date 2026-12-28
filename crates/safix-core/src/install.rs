@@ -3414,17 +3414,20 @@ mod tests {
     fn three_ssh_keys_of_which_one_does_not_convert_leave_two_lines_and_one_complaint() {
         let directory = scratch("identity-ssh");
         let converter = directory.join("ssh-to-age");
-        std::fs::write(
-            &converter,
-            "#!/bin/sh\n\
+        // Written by a child, because a test on another thread can fork while
+        // a file is open here, and running a file open for writing is refused.
+        let script = "#!/bin/sh\n\
              case \"$3\" in\n\
              *bad*) echo 'not an ssh key' >&2; exit 1 ;;\n\
              *) echo \"AGE-SECRET-KEY-$(basename \"$3\")\" ;;\n\
-             esac\n",
-        )
-        .expect("the fixture writes");
-        std::fs::set_permissions(&converter, Permissions::from_mode(0o755))
-            .expect("the fixture chmods");
+             esac\n";
+        let written = Command::new("sh")
+            .args(["-c", "printf %s \"$1\" > \"$2\" && chmod 755 \"$2\"", "sh"])
+            .arg(script)
+            .arg(&converter)
+            .status()
+            .expect("a shell runs");
+        assert!(written.success(), "the fixture writes");
 
         let mut named = Vec::new();
         for name in ["good-one", "bad-one", "good-two"] {
