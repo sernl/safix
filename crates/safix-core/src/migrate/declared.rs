@@ -180,11 +180,7 @@ fn resolve<'w>(
             )));
         }
         let placement = workspace.resolve_in_profile(&destination.user, &name)?;
-        if placement.public.is_some() {
-            return Err(about(&name)(refused(
-                "it is a public output its generator writes, and nothing encrypted is placed for it",
-            )));
-        }
+        workspace.refuse_public_output(&destination.user, &name, placement)?;
         validate_recipients(&entry.recipients, placement.format).map_err(about(&name))?;
         refuse_audience_mismatch(workspace, placement, &entry.recipients).map_err(about(&name))?;
         let source =

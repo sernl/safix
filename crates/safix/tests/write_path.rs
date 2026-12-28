@@ -30,6 +30,7 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 use harness::{ALICE_FILE, Addressee, Fixture, SHARED_FILE};
+use serde_json::json;
 
 /// A file the declarations place a secret in, that nobody has run sops on yet,
 /// is created through sops so the creation rules choose its recipients.
@@ -736,4 +737,46 @@ fn seconds_now() -> u64 {
         .duration_since(std::time::UNIX_EPOCH)
         .expect("the clock is after the epoch")
         .as_secs()
+}
+
+/// A public output is refused by every verb that writes one value, before the
+/// value is read, and leaves the repository as it was.
+#[test]
+fn a_public_output_is_refused_before_a_value_is_asked_for() {
+    let public = "public/safix/users/alice/wg-public/value";
+    let mut fixture = Fixture::new();
+    fixture.seed_generator(
+        "wg-private",
+        ALICE_FILE,
+        &["wg-public"],
+        &json!({
+            "script": "", "network": false, "runtimeInputs": [],
+            "prompts": {}, "dependencies": [], "files": { "wg-public": { "secret": false } },
+            "share": false, "validation": null, "description": null,
+        }),
+    );
+    fixture.seed_public_output("wg-public", public);
+    let head = fixture.git(&["rev-parse", "HEAD"]);
+    let status = fixture.git(&["status", "--porcelain"]);
+
+    // An empty standard input would be `safix::empty_value` had it been read.
+    let unminted = fixture.run_env(&["set", "alice", "wg-public"], Some(""), &[]);
+    assert_eq!(unminted.code, Some(1));
+    unminted.says(&format!("its value is plaintext at {public}"));
+    unminted.says("safix generate alice wg-private");
+
+    fixture.write(public, "minted");
+    let editor = [("EDITOR", "false")];
+    for arguments in [
+        ["set", "alice", "wg-public"],
+        ["edit", "alice", "wg-public"],
+    ] {
+        let refused = fixture.run_env(&arguments, Some(""), &editor);
+        assert_eq!(refused.code, Some(1), "{arguments:?}");
+        refused.says("safix generate --regenerate alice wg-private");
+    }
+    std::fs::remove_file(fixture.repo.join(public)).unwrap();
+    assert_eq!(fixture.git(&["rev-parse", "HEAD"]), head);
+    assert_eq!(fixture.git(&["status", "--porcelain"]), status);
+    assert!(!fixture.exists(ALICE_FILE), "a document was written");
 }

@@ -410,3 +410,44 @@ fn a_public_output_is_read_from_its_plaintext_file() {
         }
     }
 }
+
+/// An encrypted copy of a public output, which releases before 0.8.0 wrote, is
+/// reported, and the command the report prints removes it.
+#[test]
+fn check_reports_an_encrypted_copy_of_a_public_output_and_how_to_remove_it() {
+    let public = "public/safix/users/alice/host-key/value";
+    let mut fixture = Fixture::new();
+    fixture.seed_declarations();
+    fixture.make_sops_file(
+        ALICE_FILE,
+        &["api-token", "mail-password", "custom-key", "host-key"],
+    );
+    fixture.seed_public_output("host-key", public);
+    fixture.write(public, "ssh-ed25519 AAAA");
+
+    let report = fixture.run(&["check"]);
+    assert_eq!(report.code, Some(1), "check did not report the copy");
+    report.says("holds an encrypted copy of 'host-key', a public output");
+    report.says(public);
+    let printed = report.combined();
+    let command = printed
+        .lines()
+        .find_map(|line| line.find("sops unset ").and_then(|at| line.get(at..)))
+        .expect("the report prints the command");
+    let removed = std::process::Command::new("sh")
+        .args(["-c", command])
+        .current_dir(&fixture.repo)
+        .env("SOPS_AGE_KEY_FILE", fixture.work.join("age-key.txt"))
+        .output()
+        .unwrap();
+    assert!(removed.status.success(), "{removed:?}");
+
+    fixture.run(&["check"]).silent_about("host-key");
+    assert_eq!(
+        fixture
+            .run(&["get", "alice", "host-key"])
+            .expect_success("the public output")
+            .stdout,
+        b"ssh-ed25519 AAAA"
+    );
+}

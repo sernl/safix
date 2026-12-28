@@ -25,3 +25,22 @@ The endpoint SHALL answer reads of a public output from its plaintext file, SHAL
 
 - **WHEN** a session asks for a minted public output
 - **THEN** the answer is `found` with the file's contents
+
+### Requirement: No verb that takes a value writes a public output
+
+`safix set`, `safix edit`, `safix import` and a `safix migrate` into declared entries SHALL refuse a public output with `safix::public_not_editable`, before a value is asked for and before anything is changed, naming its plaintext file and the `safix generate` command that mints it.
+`safix set --missing` SHALL ask for none.
+
+#### Scenario: A value is set onto a public key
+
+- **WHEN** `safix set` names a public output
+- **THEN** the run refuses without reading a value, and no file and no commit is made
+
+### Requirement: check reports an encrypted copy of a public output
+
+`safix check` SHALL report a value under the document and key a public output's placement names as the failing finding `safix::check::unclaimed_value`, naming the output, the plaintext file its value is read from, and the command that removes the copy.
+
+#### Scenario: An earlier release encrypted one
+
+- **WHEN** a governed document holds a value under a public output's key
+- **THEN** `check` exits non-zero naming it, and after the printed command is run and committed it no longer does

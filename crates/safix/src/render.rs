@@ -14,7 +14,7 @@
 //! what lets it be run with output redirected and still be read.
 
 use safix_core::audit::{self, Disagreement, Side};
-use safix_core::check::{Finding, Mint};
+use safix_core::check::{Finding, Mint, PublicCopy};
 use safix_core::declared::Declared;
 use safix_core::model::{Direction, Holders};
 
@@ -810,7 +810,17 @@ fn push_values(out: &mut String, finding: &Finding, declared: &Declared) {
             remedy(out, &format!("{PROGRAM} generate {user} {generator}"));
         }
 
-        Finding::UnclaimedValue { file, key } => {
+        Finding::UnclaimedValue {
+            file,
+            key,
+            output: Some(copy),
+        } => push_public_copy(out, file, key, copy),
+
+        Finding::UnclaimedValue {
+            file,
+            key,
+            output: None,
+        } => {
             headline(
                 out,
                 &format!("{file} holds a value under '{key}' and no declaration claims it."),
@@ -826,6 +836,28 @@ fn push_values(out: &mut String, finding: &Finding, declared: &Declared) {
 
         _ => {}
     }
+}
+
+/// An encrypted copy of a public output, and the command that removes it.
+fn push_public_copy(out: &mut String, file: &str, key: &str, copy: &PublicCopy) {
+    headline(
+        out,
+        &format!(
+            "{file} holds an encrypted copy of '{}', a public output, and nothing reads it.",
+            copy.name
+        ),
+    );
+    detail(
+        out,
+        &format!("The value in use is the plaintext in {}.", copy.plaintext),
+    );
+    remedy(out, "remove the copy, then commit the file:");
+    let command = if key.is_empty() {
+        format!("    git rm -- {}", quoted(file))
+    } else {
+        format!("    sops unset {} {}", quoted(file), index(key))
+    };
+    remedy(out, &command);
 }
 
 /// An encrypted file nothing names, and who can still open it.
@@ -980,8 +1012,6 @@ fn push_recovery(out: &mut String, finding: &Finding, declared: &Declared) {
 /// has lost the entry; once a key was dropped the old value is one that key can
 /// still read, so a new one is asked for instead.
 fn push_recovery_change(out: &mut String, finding: &Finding) {
-    // One string index into a sops document, as one shell word.
-    let index = |key: &str| quoted(&format!("[{}]", serde_json::Value::from(key)));
     let Finding::RecoveryAudienceChanged {
         user,
         name,
@@ -1076,6 +1106,11 @@ fn push_recovery_change(out: &mut String, finding: &Finding) {
         remedy(out, &format!("{then} the old file:"));
         remedy(out, &format!("    git rm -- {}", quoted(old_file)));
     }
+}
+
+/// One string index into a sops document, as one shell word.
+fn index(key: &str) -> String {
+    quoted(&format!("[{}]", serde_json::Value::from(key)))
 }
 
 /// A path as one shell word.

@@ -4,7 +4,8 @@
 //! the library rather than in the command. Each step is a refusal that has to
 //! happen before the step after it:
 //!
-//! 1. resolve the name, refusing one no declaration places;
+//! 1. resolve the name, refusing one no declaration places and a public output,
+//!    which only its generator writes;
 //! 2. refuse the repository states in which a commit would mean something other
 //!    than what its message says — before the operator is asked for anything,
 //!    so a refusal costs them nothing they have typed;
@@ -68,7 +69,8 @@ pub trait ValueSource {
 /// # Errors
 ///
 /// Every refusal on the path above: [`Error::UnknownUser`],
-/// [`Error::UnknownName`], [`Error::NotAYamlPath`], [`Error::MidOperation`],
+/// [`Error::UnknownName`], [`Error::PublicNotEditable`],
+/// [`Error::NotAYamlPath`], [`Error::MidOperation`],
 /// [`Error::ConflictEntries`], [`Error::UncommittedChanges`],
 /// [`Error::NoCreationRule`], [`Error::NoAudienceForFile`] and
 /// [`Error::RecipientDrift`] among them.
@@ -113,6 +115,7 @@ pub fn run_committing(
     let _guard = scratch::Guard;
 
     let placement = workspace.resolve_in_profile(user, name)?;
+    workspace.refuse_public_output(user, name, placement)?;
     let relative = placement.file.clone();
     let key = placement.key.clone();
 

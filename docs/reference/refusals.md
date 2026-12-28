@@ -173,7 +173,7 @@ No message quotes a `default`: a refusal names the file, the table and the key.
 | Code | What it means | Remedy |
 | --- | --- | --- |
 | `safix::no_editor` | Neither `$VISUAL` nor `$EDITOR` is set | Set one and re-run; safix opens no editor of its own choosing |
-| `safix::public_not_editable` | The entry is a public output, already plaintext in the repository | Re-run `safix generate` to replace it, or edit the file directly |
+| `safix::public_not_editable` | `set`, `edit`, `import` or `migrate` was given a public output, which only its generator writes | It names the plaintext file and the `safix generate` that mints it again; nothing was changed |
 | `safix::editor_failed` | The editor exited non-zero | Nothing was written or committed, and the staged buffer has been shredded |
 
 ## Choosing from a list

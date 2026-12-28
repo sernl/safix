@@ -818,6 +818,39 @@ impl Workspace {
         }
     }
 
+    /// Refuse to write a value onto a public output, which only its generator
+    /// writes. Every verb that takes a value asks this before it asks for one.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::PublicNotEditable`], and whatever reading the placements
+    /// refuses.
+    pub fn refuse_public_output(
+        &self,
+        user: &str,
+        name: &str,
+        placement: &Placement,
+    ) -> Result<()> {
+        let Some(public) = &placement.public else {
+            return Ok(());
+        };
+        let placements = self.placements()?;
+        let minter = placements.minted_by(user, name).unwrap_or(user);
+        let entry = placements
+            .producer_of(minter, name)
+            .map_or(name, |(entry, _)| entry);
+        let again = if self.stored_at(placement)?.is_some() {
+            " --regenerate"
+        } else {
+            ""
+        };
+        Err(Error::PublicNotEditable {
+            name: name.to_owned(),
+            path: public.clone(),
+            generate: format!("safix generate{again} {minter} {entry}"),
+        })
+    }
+
     /// Refuse a user the declarations do not name, without resolving a name.
     ///
     /// # Errors

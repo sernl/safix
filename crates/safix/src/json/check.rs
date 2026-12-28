@@ -205,7 +205,20 @@ fn entry_fields(finding: &Finding) -> Option<Value> {
             file,
             generator,
         } => json!({ "user": user, "name": name, "file": file, "generator": generator }),
-        Finding::UnclaimedValue { file, key } => json!({ "file": file, "key": key }),
+        Finding::UnclaimedValue {
+            file,
+            key,
+            output: None,
+        } => json!({ "file": file, "key": key }),
+        Finding::UnclaimedValue {
+            file,
+            key,
+            output: Some(copy),
+        } => json!({
+            "file": file,
+            "key": key,
+            "publicOutput": { "name": copy.name, "file": copy.plaintext },
+        }),
         Finding::StrandedValue {
             file,
             in_vault,
@@ -357,7 +370,7 @@ fn recovery_fields(finding: &Finding) -> Option<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use safix_core::check::FindingCode;
+    use safix_core::check::{FindingCode, PublicCopy};
 
     fn text(value: &str) -> String {
         value.to_owned()
@@ -449,7 +462,11 @@ mod tests {
             },
             Finding::UnclaimedValue {
                 file: text(file),
-                key: text("stray"),
+                key: text("wg-public"),
+                output: Some(PublicCopy {
+                    name: text("wg-public"),
+                    plaintext: text("public/safix/users/alice/wg-public/value"),
+                }),
             },
             Finding::StrandedValue {
                 file: text("secrets/safix/shared/alice,bob/secrets.yaml"),
@@ -602,7 +619,12 @@ mod tests {
     #[test]
     fn under_a_declaration_file_no_finding_names_the_flake() {
         let declared = Declared::File(text("safix.toml"));
-        for one in every_variant() {
+        let undeclared = Finding::UnclaimedValue {
+            file: text("secrets/safix/users/alice/secrets.yaml"),
+            key: text("stray"),
+            output: None,
+        };
+        for one in every_variant().into_iter().chain([undeclared]) {
             let rendered = crate::render::report(std::slice::from_ref(&one), &declared);
             if matches!(
                 one,

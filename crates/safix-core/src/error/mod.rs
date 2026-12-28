@@ -974,26 +974,26 @@ pub enum Error {
     )]
     NoEditor,
 
-    /// `edit` was asked for an output whose value is not encrypted.
+    /// A verb that takes a value was given a public output.
     ///
     /// A public output has no ciphertext, no key inside a document and no
-    /// creation rule, so there is nothing for the encrypting write path to do
-    /// with it. Refused by name rather than allowed to create a document
-    /// alongside the plaintext, which would leave one value in two places.
+    /// creation rule, so the encrypting write path would put the value in a
+    /// document nothing reads and leave the plaintext as it was.
     #[error(
-        "'{name}' is a public output, so its value is already plaintext at {path}; \
-        there is nothing to decrypt and nothing to encrypt.\n\
+        "'{name}' is a public output: its value is plaintext at {path}, and only its \
+        generator writes it. Nothing was changed.\n\
         \n\
-        A public output is minted by the generator that declares it. Re-run \
-        `safix generate` to replace it, or edit {path} directly — it is an \
-        ordinary file in the repository, which is what declaring it \
-        `secret = false` means."
+        To mint it again, with everything else that generator writes:\n\
+        \n\
+        \x20   {generate}"
     )]
     PublicNotEditable {
         /// The output that was asked for.
         name: String,
         /// Where its plaintext is.
         path: String,
+        /// The command that mints it.
+        generate: String,
     },
 
     /// The editor exited non-zero, so its buffer is not a value.

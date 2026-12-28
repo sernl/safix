@@ -543,6 +543,41 @@ fn a_declaration_wider_than_the_plan_is_refused_at_migrate_time() {
     );
 }
 
+/// A plan entry the declarations make a public output is refused with its file
+/// and the command that mints it, and nothing lands.
+#[test]
+fn a_plan_naming_a_public_output_is_refused() {
+    let fixture = Fixture::new();
+    let legacy = agenix(&fixture);
+    legacy
+        .generate(
+            &fixture,
+            &["--rename", "-leading-hyphen-filename.age=leading-hyphen"],
+        )
+        .expect_success("the rules file generates a plan");
+    let declarations = std::fs::read_to_string(legacy.out.join("declarations.toml")).unwrap();
+    let minted = declarations.replace(
+        "secret2 = { format = \"age\", held_by = \"user1\" }",
+        "secret2 = { held_by = \"user1\" }\n\
+         signing = { held_by = \"user1\", type = \"ssh_private_key\", generate = { files = { secret2 = { output = \"public\", secret = false } } } }",
+    );
+    assert_ne!(minted, declarations);
+    std::fs::write(fixture.repo.join("safix.toml"), minted).unwrap();
+    commit(&fixture, "declare secret2 as a public output");
+    declared(&fixture, &["fix", "--yes"]).expect_success("fix writes the policy");
+    commit(&fixture, "policy");
+    let head = fixture.git(&["rev-parse", "HEAD"]);
+
+    let refused = declared(
+        &fixture,
+        &["migrate", legacy.out.join("plan.json").to_str().unwrap()],
+    );
+    let refused = refused.expect_refusal("a public output takes no migrated value");
+    refused.says("public/safix/users/user1/secret2/value");
+    refused.says("safix generate user1 signing");
+    assert_eq!(fixture.git(&["rev-parse", "HEAD"]), head);
+}
+
 /// One agenix secret as `modules/age.nix` (agenix 60b6a60, lines 177-232)
 /// evaluates it with the defaults left: path under `secretsDir`, mode `0400`,
 /// owner `0`, the owner's group or `0`, a symlink.
