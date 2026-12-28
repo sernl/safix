@@ -47,6 +47,10 @@ const LAYOUTS: [Layout; 3] = [
     Layout::InsideGit,
 ];
 
+/// The layouts a vault can have: its documents sit straight under `secrets`,
+/// so that is its encrypted root.
+const VAULT_LAYOUTS: [Layout; 2] = [Layout::LinkedAncestor, Layout::InsideGit];
+
 /// One diverted repository: the fixture, the root the diversion is under, the
 /// entry whose file is beyond it, the file, and the directory a link or `.git`
 /// would carry a write into.
@@ -304,7 +308,7 @@ fn run_refuses_to_deliver_through_a_link_or_inside_git() {
 
 #[test]
 fn a_vault_write_refuses_storage_behind_a_link_or_inside_git() {
-    for layout in LAYOUTS {
+    for layout in VAULT_LAYOUTS {
         let diverted = Diverted::new(layout, true, false);
         diverted.refuses(
             &format!("set into a vault over {layout:?}"),
@@ -316,7 +320,7 @@ fn a_vault_write_refuses_storage_behind_a_link_or_inside_git() {
 
 #[test]
 fn a_vault_read_refuses_storage_behind_a_link_or_inside_git() {
-    for layout in LAYOUTS {
+    for layout in VAULT_LAYOUTS {
         let diverted = Diverted::new(layout, true, true);
         let run = diverted.refuses(
             &format!("get from a vault over {layout:?}"),

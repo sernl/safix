@@ -1068,7 +1068,9 @@ impl Ceremony<'_> {
         let managed = self.workspace.governed_files()?.managed.clone();
         let touches: Vec<(&Path, &str)> = managed
             .iter()
-            .map(|file| (self.workspace.vault_root(), file.as_str()))
+            .map(String::as_str)
+            .chain(crate::age_audience::records(self.workspace.placements()?))
+            .map(|file| (self.workspace.vault_root(), file))
             .collect();
         crate::set::refuse_bad_repository_state(&self.workspace, &touches)?;
 
@@ -1105,13 +1107,21 @@ impl Ceremony<'_> {
         }
         refuse_lost_recipients(&self.workspace, &self.before)?;
 
-        // The governed files that exist, because a governed file is a path a
-        // declaration implies rather than a file anybody has written yet, and
-        // staging one that is not there refuses the whole commit.
+        // The governed files that exist, and the audience record the re-wrap
+        // wrote for each raw age one, because each is a path a declaration
+        // implies rather than a file anybody has written yet, and staging one
+        // that is not there refuses the whole commit.
         let mut written_vault = Vec::new();
-        for governed in &self.workspace.governed_files()?.managed {
-            if self.workspace.vault_exists(governed)? {
-                written_vault.push(governed.clone());
+        for written in self
+            .workspace
+            .governed_files()?
+            .managed
+            .iter()
+            .map(String::as_str)
+            .chain(crate::age_audience::records(self.workspace.placements()?))
+        {
+            if self.workspace.vault_exists(written)? {
+                written_vault.push(written.to_owned());
             }
         }
         let written_declaration = vec![relative.to_owned(), String::from(".sops.yaml")];
@@ -1124,7 +1134,7 @@ impl Ceremony<'_> {
             self.workspace.vault_root(),
             self.workspace.root(),
             self.progress,
-            vault_message,
+            self.workspace.vault_message(vault_message),
             message,
             &written_vault,
             &written_declaration,

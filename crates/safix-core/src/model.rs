@@ -978,6 +978,12 @@ pub struct Audience {
     /// The container whose recipient metadata is inspected.
     #[serde(default)]
     pub format: crate::ciphertext::Format,
+    /// `readable key -> the key it has in this file`, over every shared entry.
+    ///
+    /// Empty unless a vault is declared: an opaque key depends on the file it
+    /// is in, so one entry has another key in each.
+    #[serde(default, rename = "sharedKeys")]
+    pub shared_keys: BTreeMap<String, String>,
     /// Machines the file is for and is not encrypted to, because each is
     /// declared pending, in name order; absent from the projection when empty.
     #[serde(default)]
@@ -996,14 +1002,20 @@ impl Audiences {
         self.0.get(file)
     }
 
-    /// The first audience whose directory covers this path, in file order.
+    /// The audience whose directory this is, when every file declared in it
+    /// has that one audience.
     ///
     /// What holds a file named through `extraGovernedFiles`: it has no audience
     /// of its own, so the rule covering its directory is both what encrypts
-    /// into it and what `fix` re-wraps it to.
+    /// into it and what `fix` re-wraps it to. A vault keeps every audience's
+    /// files in one directory, so that directory answers for nobody.
     #[must_use]
     pub fn covering_dir(&self, dir: &str) -> Option<&Audience> {
-        self.0.values().find(|entry| entry.dir == dir)
+        let mut within = self.0.values().filter(|entry| entry.dir == dir);
+        let first = within.next()?;
+        within
+            .all(|entry| entry.audience == first.audience)
+            .then_some(first)
     }
 }
 
@@ -3047,7 +3059,7 @@ pub const AUDIENCE_MARKERS: [&str; 4] = ["@", "@~", "%", "="];
 mod properties {
     use proptest::prelude::*;
 
-    use super::AUDIENCE_SEPARATOR;
+    use super::{AUDIENCE_SEPARATOR, Audiences};
 
     use super::AUDIENCE_MARKERS;
 
@@ -3105,6 +3117,28 @@ mod properties {
             prop_assert_eq!(collides, left_set == right_set);
         }
 
+    }
+
+    /// A directory every file of which has one audience answers for a file
+    /// beside them; one that several audiences' files share, as a vault's
+    /// bucket is, answers for nobody rather than for whichever comes first.
+    #[test]
+    fn a_directory_two_audiences_share_covers_no_file() {
+        let row = |dir: &str, audience: &[&str]| serde_json::json!({ "audience": audience, "dir": dir, "recipients": audience });
+        let audiences: Audiences = serde_json::from_value(serde_json::json!({
+            "own/secrets.yaml": row("own", &["alice"]),
+            "own/config.json": row("own", &["alice"]),
+            "secrets/1.yaml": row("secrets", &["alice"]),
+            "secrets/2.yaml": row("secrets", &["alice", "bob"]),
+        }))
+        .expect("the fixture is the shape the resolver emits");
+        let covering = |dir| {
+            audiences
+                .covering_dir(dir)
+                .map(|row| row.audience.as_slice())
+        };
+        assert_eq!(covering("own"), Some(["alice".to_owned()].as_slice()));
+        assert_eq!(covering("secrets"), None);
     }
 
     /// The separator is what makes the property above true, not the names.

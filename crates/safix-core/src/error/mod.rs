@@ -29,7 +29,7 @@ use prose::{
     cards_ambiguous, drifted, generator_cycle, hardware_recipient, keygen_for_someone_else,
     no_declaration_file, no_entry_declaration, no_file_to_prove_with, no_generator,
     no_group_declaration, recipients_lost, scaffold_out_of_scope, unknown_subject,
-    vault_commit_half_landed,
+    vault_commit_half_landed, vault_relocation_unclaimed,
 };
 
 /// A refusal from the safix runtime.
@@ -2112,6 +2112,18 @@ pub enum Error {
         file: String,
         /// The key that failed to decrypt.
         key: String,
+    },
+
+    /// A document `fix` would move into or out of the vault holds values no
+    /// declaration claims.
+    ///
+    /// A move writes each declared name under its other name, and nothing says
+    /// what the other name of an undeclared value is. Raised before anything is
+    /// written, for every such document at once.
+    #[error("{}", vault_relocation_unclaimed(unclaimed))]
+    VaultRelocationUnclaimed {
+        /// `(document, key)` for each value, in document then key order.
+        unclaimed: Vec<(String, String)>,
     },
 
     /// The installer manifest could not be read at all.

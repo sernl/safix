@@ -922,6 +922,54 @@ let
       )
     );
 
+  # `audiencesIn` keyed by the file each audience's document really has, which
+  # is what `placements.*.file` and `governedFiles` name and so what a consumer
+  # joins on. With no vault the two are one attrset. With one, `audiencesIn`
+  # stays readable, because the committed recipient policy is rendered from it,
+  # and this carries each row under its opaque name instead.
+  #
+  # `dir` is the vault's own bucket, shared by every audience, and `legacy` is
+  # false for all of them: the vault's creation rules each name one file, so no
+  # rule there covers a directory.
+  #
+  # `sharedKeys` is the key each shared entry would sit under in this document.
+  # An opaque key depends on the document it is in, so a copy of a shared entry
+  # left in another document is recognised only by the key that document gives
+  # it, and only the holder of the naming key can compute it.
+  documentAudiencesIn =
+    r:
+    if r.namingKey == null then
+      audiencesIn r
+    else
+      let
+        shared = lib.unique (
+          lib.filter (key: key != "") (
+            lib.concatMap (
+              owner:
+              map (name: entryKey (ownEntry r owner name) name) (
+                lib.filter (isShared r owner) (ownedNames r.users.${owner})
+              )
+            ) (builtins.attrNames r.users)
+          )
+        );
+      in
+      lib.mapAttrs' (
+        file: row:
+        let
+          document = vaultFile r.storage r.namingKey file row.format;
+        in
+        lib.nameValuePair document (
+          row
+          // {
+            dir = builtins.dirOf document;
+            legacy = false;
+            sharedKeys = lib.optionalAttrs row.legacy (
+              lib.genAttrs shared (opaqueKeyOf r.namingKey (relativeTo r.storage.encrypted file))
+            );
+          }
+        )
+      ) (audiencesIn r);
+
   # user -> name -> where one person's copy of a secret is written and read: the
   # file its audience picks, the key inside that file, and which of the three
   # sources put the name in their set. Derived from `sourcesOf`, which is the
@@ -3673,6 +3721,7 @@ in
   generatorViolations = entryPoint generatorViolationsIn;
   generatorPlanOf = entryPoint generatorPlanIn;
   audiencesOf = entryPoint audiencesIn;
+  documentAudiencesOf = entryPoint documentAudiencesIn;
   placementsOf = entryPoint placementsIn;
   publicPathsOf = entryPoint publicPathsIn;
   audienceOf = entryPoint audienceOf;

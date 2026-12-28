@@ -156,6 +156,7 @@ It commits nothing: re-wrapping every governed file is a diff to read first, wit
 | `safix::rewrap_unschedulable` | A re-wrap could not be run |
 | `safix::recipients_unreadable` | A governed file's recipients could not be read |
 | `safix::vault_relocation_unreadable` | A file did not decrypt during relocation; nothing there changed |
+| `safix::vault_relocation_unclaimed` | A document to relocate holds a value no declaration claims; nothing changed |
 | `safix::mid_operation`, `safix::conflict_entries`, `safix::uncommitted_changes` | The repository is mid-operation, or a file `fix` would rewrite has unmerged entries or changes of yours |
 
 ## prune

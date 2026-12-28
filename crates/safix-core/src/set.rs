@@ -222,7 +222,7 @@ pub fn run_committing(
         workspace.git(),
         workspace.vault_root(),
         progress,
-        subject,
+        workspace.vault_message(subject),
         &written,
         Some(&identity),
     )?;

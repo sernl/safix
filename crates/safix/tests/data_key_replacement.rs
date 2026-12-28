@@ -287,6 +287,7 @@ fn a_vault_rooted_file_gets_a_new_data_key_at_the_narrowing_and_at_the_write() {
     let (carol, identity) = fixture.new_identity("carol");
     let alice = fixture.alice.clone();
     let file = harness::ALICE_FILE;
+    let key = harness::vault_key(file, "mail-password");
 
     fixture.set_vault_rules(file, &[&alice, &carol]);
     fixture.set_audience(file, &["alice"], &[&alice, &carol]);
@@ -303,14 +304,7 @@ fn a_vault_rooted_file_gets_a_new_data_key_at_the_narrowing_and_at_the_write() {
         "the fixture file does not name carol"
     );
     assert_eq!(
-        forge_and_read(
-            &fixture,
-            &identity,
-            &while_present,
-            &while_present,
-            "mail-password"
-        )
-        .as_deref(),
+        forge_and_read(&fixture, &identity, &while_present, &while_present, &key).as_deref(),
         Some("read-while-carol-was-here"),
         "carol's identity does not open the file that names her, so no later refusal means anything"
     );
@@ -326,13 +320,7 @@ fn a_vault_rooted_file_gets_a_new_data_key_at_the_narrowing_and_at_the_write() {
         "fix left carol on the vault file"
     );
     assert_eq!(
-        forge_and_read(
-            &fixture,
-            &identity,
-            &narrowed,
-            &while_present,
-            "mail-password"
-        ),
+        forge_and_read(&fixture, &identity, &narrowed, &while_present, &key),
         None,
         "carol's old data key still opens the vault file fix narrowed"
     );
@@ -345,13 +333,7 @@ fn a_vault_rooted_file_gets_a_new_data_key_at_the_narrowing_and_at_the_write() {
     assert_eq!(fixture.vault_value(file, "mail-password"), AFTER);
     let written = fixture.vault_read(file);
     assert_eq!(
-        forge_and_read(
-            &fixture,
-            &identity,
-            &written,
-            &while_present,
-            "mail-password"
-        ),
+        forge_and_read(&fixture, &identity, &written, &while_present, &key),
         None,
         "carol read the value written after she left the vault file"
     );

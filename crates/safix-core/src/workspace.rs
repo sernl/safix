@@ -429,6 +429,18 @@ impl Workspace {
         &self.vault_root
     }
 
+    /// The message a commit at the vault root carries: `message` with no vault
+    /// declared, and one naming nothing with one, because a commit message is
+    /// as visible to the vault's host as a file name is.
+    #[must_use]
+    pub(crate) fn vault_message<'a>(&self, message: &'a str) -> &'a str {
+        if self.vault_root == self.root {
+            message
+        } else {
+            "chore(safix): update the vault"
+        }
+    }
+
     /// The absolute path of a vault-relative one, walked as
     /// [`Workspace::absolute`] walks a repository-relative one.
     ///

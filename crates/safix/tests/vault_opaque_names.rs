@@ -1,82 +1,152 @@
-//! `check.rs`'s shared/stray logic (`shared`, `check.rs:291-375`) reads
-//! `placement.file` and `placement.key` as opaque strings and never parses
-//! either — every comparison is string equality against other nix-provided
-//! strings — so it needs no change in either mode.
+//! What a vault's names are, and what the runtime makes of them.
 //!
-//! This drives the same revocation scenario `shared_entries.rs` drives with
-//! readable paths, over opaque-hex-shaped ones instead, via
-//! [`harness::Fixture::encrypt_to`] rather than [`harness::Fixture::make_sops_file`]
-//! so no committed creation rule — which names a readable directory — has to
-//! match an opaque path for the ciphertext to exist at all: the claim under
-//! test is about `check`'s own logic, not about the recipient policy.
+//! The runtime parses no name and computes none: every path and key it joins is
+//! a string a projection handed it, so what these tests hold is that the
+//! projections agree with one another. The harness stands in for the modules
+//! here, and the first test holds it to what they evaluate to.
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)]
 
 mod harness;
 
-use harness::Fixture;
+use harness::{ALICE_FILE, Fixture, SHARED_FILE, vault_file, vault_key};
+use serde_json::{Value, json};
 
-/// An audience file and a stray file both named by opaque hex, exactly as
-/// `secretsFileOf`/`opaqueOf` would name them in vault mode: `check` reports
-/// the dropped carrier as a revocation the same way it does over readable
-/// paths in `shared_entries.rs`'s
-/// `a_dropped_carrier_is_reported_as_a_revocation_naming_the_file_and_the_person`.
+/// The rules of a creation-rules text, in an order of their own: the modules
+/// sort them by the readable rule, which the text no longer holds.
+fn rules(text: &str) -> Vec<String> {
+    let mut rules: Vec<String> = text
+        .strip_prefix("creation_rules:\n")
+        .unwrap()
+        .split("\n\n")
+        .map(|rule| rule.trim_end().to_owned())
+        .collect();
+    rules.sort();
+    rules
+}
+
+/// The harness's placements, audiences, governed files and creation rules for
+/// a vault are the ones the modules evaluate to over the same fleet.
 ///
-/// The two names are the resolver's real output rather than hex-shaped
-/// stand-ins, recomputed here as `opaqueOf` computes them —
-/// `sha256("<namingKey>|secrets|<root-relative readable path>")` — over
-/// `modules/flake/checks/vault.nix`'s fixture naming key
-/// `fc84b416cd03fedc2c02116b068d75c543d327361f19e3d18d9e8aa3de0f4ad2` and
-/// the readable paths `harness::SHARED_FILE` and `harness::ALICE_FILE`
-/// carry relative to `flake.safix.storage.encrypted`:
-/// `shared/alice,bob/secrets.yaml` and `users/alice/secrets.yaml`. Root
-/// relativity is what makes each a function of the entry's identity rather
-/// than of the encrypted tree's spelling, so renaming that root leaves both
-/// of these bytes alone.
+/// `support/vault-projection.json` is that evaluation, and
+/// `checks.safix-vault-fixtures` holds it to the modules, so a fixture can no
+/// longer name a file or key in a way no evaluation would.
 #[test]
-fn a_dropped_carrier_is_reported_as_a_revocation_over_opaque_paths_too() {
-    let opaque_shared =
-        "secrets/873b6adfa41ee669e5896f0fe90bee8c5738b31b8491b39ade5c690a02741b26.yaml";
-    let opaque_alice =
-        "secrets/49de471561b63dceeb0edc0b29d324f49d1ec33bd7f21a2f312b47e8836248ea.yaml";
-
+fn the_harness_projects_a_vault_as_the_modules_do() {
     let mut fixture = Fixture::new();
-    fixture.seed_shared("fleet-token", opaque_shared);
-    let (alice_key, bob_key) = (fixture.alice.clone(), fixture.bob.clone());
-    fixture.set_audience(opaque_shared, &["alice", "bob"], &[&alice_key, &bob_key]);
-    fixture.encrypt_to(
-        opaque_shared,
-        &[&alice_key, &bob_key],
+    fixture.seed_shared("fleet-token", SHARED_FILE);
+    fixture.seed_public_output("host-key", "public/safix/users/alice/host-key/value");
+    let deploy = "secrets/safix/users/alice/deploy-key.age";
+    fixture.seed_vault_placement(
+        "alice",
+        "deploy-key",
+        json!({
+            "file": deploy, "format": "age", "key": "", "origin": "private",
+            "owner": "alice", "shared": false, "generator": null, "public": null,
+            "definitionRecord": "state/safix/definitions/alice/deploy-key",
+            "stampRecord": "state/safix/definitions/alice/deploy-key.stamps",
+            "audienceRecord": "state/safix/definitions/alice/deploy-key.audience",
+            "rotation": null,
+        }),
+    );
+    let (alice, bob) = (fixture.alice.clone(), fixture.bob.clone());
+    fixture.set_raw_age_audience(deploy, &["alice"], &[&alice]);
+    fixture.declare_vault();
+
+    let emitted = |file: &str| -> Value {
+        let text = std::fs::read_to_string(fixture.work.join(file)).unwrap();
+        serde_json::from_str(
+            &text
+                .replace(&alice, "age1fixturealice")
+                .replace(&bob, "age1fixturebob"),
+        )
+        .unwrap()
+    };
+    let evaluated: Value =
+        serde_json::from_str(include_str!("support/vault-projection.json")).unwrap();
+
+    assert_eq!(emitted("audiences.json"), evaluated["audiences"]);
+    assert_eq!(emitted("governed.json"), evaluated["governedFiles"]);
+    assert_eq!(
+        rules(emitted("vault-rules.json").as_str().unwrap()),
+        rules(evaluated["vaultCreationRulesText"].as_str().unwrap())
+    );
+    let placements = emitted("placements.json");
+    for (user, held) in evaluated["placements"].as_object().unwrap() {
+        for (name, fields) in held.as_object().unwrap() {
+            // The generator behind the public output holds nothing the harness
+            // would seed beside it.
+            if name == "host-secret" {
+                continue;
+            }
+            for (field, expected) in fields.as_object().unwrap() {
+                assert_eq!(
+                    &placements[user][name][field], expected,
+                    "{user}'s {name} has another {field} in the harness"
+                );
+            }
+        }
+    }
+}
+
+/// A carrier dropped from a shared entry is the same revocation it is without a
+/// vault, although the entry's key is another one in the file it left.
+#[test]
+fn a_dropped_carrier_is_reported_as_a_revocation_in_a_vault_too() {
+    let mut fixture = Fixture::new();
+    let vault = fixture.declare_vault();
+    let environment = [("SAFIX_VAULT_ROOT", vault.to_str().unwrap())];
+    let (alice, bob) = (fixture.alice.clone(), fixture.bob.clone());
+    fixture.seed_shared("fleet-token", SHARED_FILE);
+    fixture.encrypt_to_vault(
+        SHARED_FILE,
+        &[&alice, &bob],
         "wifi-psk: CANARY-shared\nfleet-token: CANARY-fleet\n",
     );
 
-    // alice is dropped from the shared entry and re-declared privately at her
-    // own opaque file — but the shared value's ciphertext is left behind at
-    // her old, now-private file, which is the stray `check` must catch.
-    fixture.unshare_from("fleet-token", "alice", opaque_alice);
-    fixture.set_audience(opaque_alice, &["alice"], &[&alice_key]);
-    fixture.encrypt_to(
-        opaque_alice,
-        &[&alice_key],
-        "api-token: CANARY-alice\nfleet-token: CANARY-fleet\n",
-    );
+    // alice alone is left, so her own file is where the entry now belongs.
+    fixture.unshare_from("fleet-token", "alice", ALICE_FILE);
+    fixture.encrypt_to_vault(ALICE_FILE, &[&alice], "api-token: CANARY-alice\n");
 
-    let report = fixture.run(&["check"]);
-    assert_eq!(
-        report.code,
-        Some(1),
-        "check did not report the revocation over opaque paths"
-    );
+    let report = fixture.run_env(&["check"], None, &environment);
+    assert_eq!(report.code, Some(1), "{}", report.combined());
     report.says("This is a revocation.");
     report.says(&format!(
-        "{opaque_shared} still holds a value under 'fleet-token'"
+        "{} still holds a value under '{}'",
+        vault_file(SHARED_FILE),
+        vault_key(SHARED_FILE, "fleet-token")
     ));
     assert!(
         report
             .stderr
             .lines()
             .any(|line| line.trim() == "- bob" || line.trim() == "  - bob"),
-        "check does not name bob as the reader outside the audience over opaque paths:\n{}",
+        "check does not name bob as the reader outside the audience:\n{}",
         report.stderr
+    );
+}
+
+/// A vault's commit messages name no entry and no person: the vault's host
+/// reads them beside the opaque names.
+#[test]
+fn a_commit_in_a_vault_names_nothing_it_wrote() {
+    let mut fixture = Fixture::new();
+    let vault = fixture.declare_vault();
+    let environment = [("SAFIX_VAULT_ROOT", vault.to_str().unwrap())];
+    fixture
+        .run_env(
+            &["set", "alice", "api-token"],
+            Some("CANARY-committed"),
+            &environment,
+        )
+        .expect_success("setting a value in a vault");
+    assert_eq!(
+        fixture.vault_git(&["log", "--format=%B"]).trim(),
+        "chore(safix): update the vault"
     );
 }

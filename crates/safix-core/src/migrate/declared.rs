@@ -571,13 +571,13 @@ pub(super) fn run(
             workspace.git(),
             workspace.vault_root(),
             progress,
-            &format!(
+            workspace.vault_message(&format!(
                 "chore(safix): migrate {migrated} entr{} from {}",
                 if migrated == 1 { "y" } else { "ies" },
                 read.canonical_plan
                     .file_name()
                     .map_or_else(String::new, |name| name.to_string_lossy().into_owned())
-            ),
+            )),
             &written,
             Some(&author),
         )?;

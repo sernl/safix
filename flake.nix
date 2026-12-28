@@ -199,6 +199,8 @@
         ./modules/flake/checks/subjects.nix
         ./modules/flake/checks/typed-generators.nix
         ./modules/flake/checks/typed-generator-tools.nix
+        ./modules/flake/checks/vault-fixtures.nix
+        ./modules/flake/checks/vault-lifecycle.nix
         ./modules/flake/checks/vault-projection.nix
         ./modules/flake/checks/vault.nix
         ./modules/flake/checks/vercel.nix

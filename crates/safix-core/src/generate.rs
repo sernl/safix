@@ -1524,7 +1524,7 @@ fn write(
         workspace.git(),
         workspace.vault_root(),
         progress,
-        message,
+        workspace.vault_message(message),
         &committed,
         Some(&identity),
     )?;

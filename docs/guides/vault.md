@@ -41,6 +41,8 @@ A vault is declared in nix; a `safix.toml` refuses `[vault]`.
 
    Each readable-layout document, public output and definition record is decrypted under your own identity, re-encrypted into its opaque destination, and then removed from the declaration root.
    A destination that is already present is left alone, so an interrupted run resumes where it stopped.
+   A declared name that holds no value yet moves nothing and stops nothing; `safix set` writes it into the vault later.
+   A value no declaration claims stops the run before anything is written, naming the document and the key: declare it, or delete it with `sops unset`.
 
 4. Commit in the order the run's closing note names, and update the pin afterwards:
 
@@ -67,6 +69,9 @@ A document's file name, the key inside it, a public value's file name and a defi
 
 So a vault host learns none of the audience, key or secret names the declaring tree carries, while the declaring flake computes both forms and the mapping between them.
 
+Every commit safix makes in the vault carries the one message `chore(safix): update the vault`, because its host reads messages as it reads file names.
+What a commit wrote is in the output of the run that made it, and in `safix list` with its dates.
+
 Opacity is a property of names rather than of shape.
 A vault host still sees how many documents there are, how many keys each holds, each ciphertext's length, every document's recipient keys, and one commit per write.
 
@@ -88,7 +93,7 @@ safix writes no `.gitignore` at the declaration root, and exactly one at a vault
 `safix check` reports a declared vault whose own `.gitignore` does not cover that file, and `safix fix` writes the entry when it is missing.
 The scratch registry already sweeps those files on every exit path; the ignore rule is the second, independent guarantee, for a scratch file that still exists at the moment `git add` runs.
 
-## Relocating, rolling back, rotating the key
+## Relocating and rolling back
 
 Adopting a vault and abandoning one are the same move in opposite directions, and both are `safix fix`.
 
@@ -104,7 +109,37 @@ Remove the declaration and unset `SAFIX_VAULT_ROOT` yourself once it finishes.
 Rolling back skips the re-wrap.
 It moves documents, outputs and records and nothing else.
 
-Rotating the naming key is the identical migration run again: change the key, then `safix fix`.
+## Rotating the naming key
+
+`fix` cannot move a document from one opaque name to another, so a new key means leaving the vault and entering it again.
+Start with both repositories committed and `safix check` reporting no drift.
+
+1. Move everything back to the declaration root, with the old key still declared:
+
+   ```console
+   $ safix fix --vault-rollback
+   ```
+
+   The documents now sit in your working tree under their readable names.
+   Commit nothing in either repository until step 3 is done: a commit here would record those names in the declaring flake's history.
+
+2. Put the new key in `flake.safix.vault.namingKey`.
+   Changing it before step 1 leaves the old documents in the vault under names nothing computes any more; put the old key back to reach them.
+
+3. Move everything into the vault under its new names, then commit the vault first and the declaring flake second:
+
+   ```console
+   $ safix fix
+   $ git -C "$SAFIX_VAULT_ROOT" add --all
+   $ git -C "$SAFIX_VAULT_ROOT" commit -m "chore(safix): update the vault"
+   $ git commit -m "rotate the vault's naming key" -- path/to/the/declaration.nix
+   $ nix flake update vault
+   ```
+
+The vault's host sees one commit that removes every old name and adds every new one.
+Each document is encrypted again under a new data key, but the host can still pair most old documents with new ones by their recipients, their number of keys and the length of each value.
+The old names stay in the vault's history, and the old key stays in the declaring flake's, so whoever gets both can still name what the old commits held.
+To leave that history behind as well, point `SAFIX_VAULT_ROOT` and `flake.safix.vault.root` at a new, empty repository between steps 1 and 3, and delete the old one.
 
 ## What can go wrong
 
@@ -113,6 +148,7 @@ Rotating the naming key is the identical migration run again: change the key, th
 - `safix::vault_not_a_repository` — the path it names is not a repository.
 - `safix::vault_root_not_top_level` — the path is inside a repository rather than at its top level.
 - `safix::vault_relocation_unreadable` — a file pending relocation could not be read or decrypted under your own identity.
+- `safix::vault_relocation_unclaimed` — a document to move holds a value no declaration claims; nothing was changed.
 - `safix::vault_commit_half_landed` — one of the two commits landed and the other did not.
   The message names which.
 
