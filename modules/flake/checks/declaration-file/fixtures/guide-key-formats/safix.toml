@@ -1,0 +1,18 @@
+# The `safix.toml` docs/guides/certificates-and-keys.md shows, by region.
+[project]
+name = "web"
+revision = "1.0"
+
+[users.alice]
+recipient = "age1fixturedeclaaa0000000000000000000000000000000000000000000000"
+
+[profiles.default]
+# --8<-- [start:convert]
+TLS = { description = "Certificate, issuer chain and private key, as PEM" }
+TLS_CHAIN = { type = "x509_certificate_chain", from = "TLS", as_path = true }
+TLS_KEY = { type = "pkcs8_private_key", from = "TLS", as_path = true }
+TLS_CERTIFICATE_DER = { type = "x509_certificate", from = "TLS", format = "der", as_path = true }
+# --8<-- [end:convert]
+
+[scopes.server]
+secrets = ["TLS_CHAIN", "TLS_KEY"]

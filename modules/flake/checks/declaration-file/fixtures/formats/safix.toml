@@ -18,3 +18,4 @@ as-ini = { format = "ini", held_by = "bob" }
 as-binary = { format = "binary", held_by = "alice" }
 as-age = { format = "age", held_by = "alice", shared_with = ["bob"] }
 units = { held_by = "alice", needed_for = "users", delivery = "copy", restart_units = ["web.service"], reload_units = ["proxy.service"], mode = "0440", owner = "web", group = "web" }
+initrd-host-key = { held_by = "alice", needed_for = "bootloader", accept_unencrypted_boot = true }

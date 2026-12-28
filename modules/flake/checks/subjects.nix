@@ -1044,6 +1044,24 @@
             };
           });
 
+          # A bootloader-phase entry says it accepts the boot partition, and
+          # nothing else may say so.
+          bootAcceptance = violationsOf (fleetOf {
+            catalogue.shared-login.neededFor = "bootloader";
+            users.alice = {
+              recipient = keyOf "alice";
+              private.login = {
+                neededFor = "activation";
+                acceptUnencryptedBoot = true;
+              };
+              private.accepted = {
+                neededFor = "bootloader";
+                acceptUnencryptedBoot = true;
+              };
+              carries.shared-login = { };
+            };
+          });
+
           # An emptied fixture would let every claim below pass by having nothing
           # to judge.
           fixtureRosters =
@@ -1539,6 +1557,10 @@
           retiredNeededForUsers = [
             "flake.safix.catalogue.shared-login.neededForUsers was replaced in safix 0.7.0: write neededFor = \"users\" for an entry installed before user creation, and remove neededForUsers = false, which is the default"
             "flake.safix.users.alice.private.login.neededForUsers was replaced in safix 0.7.0: write neededFor = \"users\" for an entry installed before user creation, and remove neededForUsers = false, which is the default"
+          ];
+          bootAcceptance = [
+            "flake.safix.catalogue.shared-login sets neededFor = \"bootloader\", so the boot loader writes its value to the boot partition, which on most machines is not encrypted; set acceptUnencryptedBoot = true to accept that"
+            "flake.safix.users.alice.private.login sets acceptUnencryptedBoot, which only neededFor = \"bootloader\" takes"
           ];
           fixtureRosters = {
             machineGrant = {

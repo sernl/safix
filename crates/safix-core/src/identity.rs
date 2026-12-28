@@ -791,6 +791,11 @@ pub fn generate_pgp(uid: &str, expires: &str, progress: &dyn Progress) -> Result
     Ok(())
 }
 
+/// The recipients of the native age identities a secret holds.
+pub(crate) fn age_recipients_of(identity: &Secret) -> Result<Vec<String>> {
+    age_recipients(&secret_bytes(identity)?)
+}
+
 fn age_recipients(bytes: &[u8]) -> Result<Vec<String>> {
     let text =
         std::str::from_utf8(bytes).map_err(|_| refused("Native age identity file is not UTF-8"))?;

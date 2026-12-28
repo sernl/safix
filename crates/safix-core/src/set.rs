@@ -226,6 +226,7 @@ pub fn run_committing(
         &written,
         Some(&identity),
     )?;
+    crate::pending::disclose(workspace, progress, std::slice::from_ref(&relative))?;
     if workspace.vault_root() != workspace.root() {
         progress.write(&workspace.disclose_lock_bump());
     }
@@ -315,7 +316,7 @@ pub fn run_missing(
 
 /// [`run_missing`] for the entries `among` names alone, or for every missing
 /// entry when it is `None`; an entry `among` names that holds a value or has
-/// a generator is not asked for.
+/// a generator is not asked for. They are asked for in the order given.
 ///
 /// # Errors
 ///
@@ -331,6 +332,7 @@ pub fn run_missing_among(
     let mut wanted = missing_entries(workspace, user)?;
     if let Some(among) = among {
         wanted.retain(|(entry, _)| among.contains(entry));
+        wanted.sort_by_key(|(entry, _)| among.iter().position(|name| name == entry));
     }
     let mut files = Vec::new();
     for (_, placement) in &wanted {

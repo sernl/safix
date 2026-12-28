@@ -20,6 +20,14 @@
 # regeneration and an overdue rotation carry the cascade, and an edited option
 # reads as definition drift.
 #
+# `checks.safix-key-conversions` holds the two types that derive a value from
+# others, `pkcs12_keystore` and `reencoded_private_key`, to `openssl` and to
+# Java's `keytool`, which is the reader a keystore is mostly written for. The
+# Java runtime is an input of this check alone. With the comparison of
+# neighbouring certificates dropped from `convert.rs`, its
+# `each_source_a_keystore_cannot_use_is_refused_by_name` fails, because
+# `openssl verify -partial_chain` accepts a certificate as its own issuer.
+#
 # Drills, observed with `nix build` of `safix-typed-generator-tools`: the
 # x25519 scalar left unclamped fails `the_private_key_is_clamped` while the
 # `wg pubkey` comparison still passes; the public half derived from a second
@@ -68,6 +76,13 @@
           integration.runOneWith tools config.checks.safix-integration "safix-typed-generator-tools"
             "typed_generators"
             ""
+        );
+
+        checks.safix-key-conversions = requiring (
+          integration.runOneWith [
+            pkgs.openssl
+            pkgs.jre_headless
+          ] config.checks.safix-integration "safix-key-conversions" "key_conversions" ""
         );
       })
     ];

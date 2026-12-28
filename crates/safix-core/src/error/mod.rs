@@ -889,6 +889,48 @@ pub enum Error {
         role: String,
     },
 
+    /// An entry a typed generator derives its value from is not what the
+    /// option naming it takes.
+    #[error(
+        "the generator for '{generator}' cannot use '{entry}' as its {option}: {reason}.\n\
+        Nothing was written."
+    )]
+    GeneratorSourceRefused {
+        /// The generator that was minting.
+        generator: String,
+        /// The option that names the entry.
+        option: &'static str,
+        /// The entry it names.
+        entry: String,
+        /// What is wrong with it and what to do, quoting nothing it holds.
+        reason: String,
+    },
+
+    /// A source of a typed generator is a PKCS#12 file.
+    #[error(
+        "the generator for '{generator}' cannot use '{entry}' as its {option}: it is a\n\
+        PKCS#12 file, which safix writes and never reads in. Decoders of PKCS#12 files\n\
+        made elsewhere have a poor security record, so opening one is left to you.\n\
+        \n\
+        OpenSSL extracts the PEM entries, over a pipe and asking for the password:\n\
+        \n\
+        \x20 openssl pkcs12 -in <file> -nocerts -noenc | safix set <user> <key entry>\n\
+        \x20 openssl pkcs12 -in <file> -clcerts -nokeys | safix set <user> <certificate entry>\n\
+        \x20 openssl pkcs12 -in <file> -cacerts -nokeys | safix set <user> <chain entry>\n\
+        \n\
+        Add -legacy for a file OpenSSL 3 refuses as using an old cipher. A keystore\n\
+        safix generated is not a source either: name the entries it was made from.\n\
+        Nothing was written."
+    )]
+    Pkcs12NotImported {
+        /// The generator that was minting.
+        generator: String,
+        /// The option that names the entry.
+        option: &'static str,
+        /// The entry that holds the file.
+        entry: String,
+    },
+
     /// The entry's own validation refused a candidate value.
     ///
     /// The values are still only in this process's memory when this is raised,
@@ -1886,11 +1928,15 @@ pub enum Error {
     /// The named machine is declared and names no recipient.
     #[error(
         "'{machine}' is a declared machine with no recipient, so there is nothing to check \
-        supplied identity material against. Declare flake.safix.machines.{machine}.recipient."
+        supplied identity material against. Declare flake.safix.machines.{machine}.recipient{}.",
+        if *.pending { " and remove its pending" } else { "" }
     )]
     MachineHasNoRecipient {
         /// The machine whose recipient is null.
         machine: String,
+        /// Whether the machine is declared pending, which declaring its
+        /// recipient ends.
+        pending: bool,
     },
 
     /// A write was asked for and no `--identity` named material to write.
@@ -2271,6 +2317,16 @@ pub enum Error {
         filesystem: String,
     },
 
+    /// An installation ran on a machine declared before its recipient is
+    /// known, so there is nothing it could install.
+    #[error("{}", prose::machine_pending(machine, *printed))]
+    MachinePending {
+        /// The machine.
+        machine: String,
+        /// Whether the host's recipient was printed ahead of this refusal.
+        printed: bool,
+    },
+
     /// A declaration file is not a TOML document.
     ///
     /// The message is the parser's own description and its position, never the
@@ -2442,6 +2498,40 @@ pub enum Error {
         to_generate: Vec<String>,
     },
 
+    /// A verb other than `run` reached an entry asked for each run.
+    #[error(
+        "{name} is declared stored = false, so it holds no value{}: safix run asks for it \
+        at the terminal each time, and nothing keeps it.\n\n\
+        Deliver it with safix run --only {name} -- <command>, or drop stored = false from \
+        its declaration to store one.",
+        prose::read_by(.read_by.as_deref())
+    )]
+    EntryNotStored {
+        /// The entry declared `stored = false`.
+        name: String,
+        /// The entry that was named, where it is one read from it.
+        read_by: Option<String>,
+    },
+
+    /// `run` has entries to ask for and no terminal to ask on.
+    #[error(
+        "safix run asks for these entries at the terminal, and there is none:{}\n\n\
+        Nothing was decrypted or started. Start it from a terminal; an entry that is \
+        stored can instead be given a value beforehand with safix set.",
+        bulleted(.entries)
+    )]
+    PromptNeedsTerminal {
+        /// The entries, in the order they would be asked for.
+        entries: Vec<String>,
+    },
+
+    /// A required entry asked for by `run` was answered with nothing.
+    #[error("{entry} is required and was answered with nothing; nothing was decrypted or started")]
+    AnswerEmpty {
+        /// The entry.
+        entry: String,
+    },
+
     /// A presence group is not satisfied by the selection.
     #[error("{rule} of these entries must hold a value:{}", bulleted(.entries))]
     PresenceViolated {
@@ -2469,6 +2559,18 @@ pub enum Error {
         format: String,
         /// The pointer naming the field.
         pointer: String,
+    },
+
+    /// A value cannot be delivered as the certificate or key it is declared
+    /// to be converted to.
+    #[error("{entry} cannot be delivered as {kind}: {problem}.\n\n{}", .problem.remedy())]
+    KeyUnconvertible {
+        /// The entry being delivered or installed.
+        entry: String,
+        /// The declared type.
+        kind: &'static str,
+        /// What the value holds instead, named from a fixed list.
+        problem: crate::key_format::KeyProblem,
     },
 
     /// A composed value references a variable no entry of the profile carries
@@ -3498,6 +3600,70 @@ pub enum Error {
         needed: &'static str,
         /// What that version added.
         reason: &'static str,
+    },
+
+    /// A Worker's latest version is not the only one deployed, so a version
+    /// built on it would carry what nobody has deployed.
+    #[error(
+        "{}",
+        prose::worker_version_undeployed(address, version, deployed, deploy)
+    )]
+    WorkerVersionUndeployed {
+        /// The address nothing was staged for.
+        address: String,
+        /// The latest version's id.
+        version: String,
+        /// Each deployed version, with its share of the traffic.
+        deployed: Vec<String>,
+        /// The command that deploys the latest version.
+        deploy: String,
+    },
+
+    /// A Worker's secret exists only in a version nobody has deployed.
+    #[error("{}", prose::worker_secret_staged(address, version, deploy))]
+    WorkerSecretStaged {
+        /// The address that is staged.
+        address: String,
+        /// The id of the version holding it.
+        version: String,
+        /// The command that deploys that version.
+        deploy: String,
+    },
+
+    /// A Worker has a binding of another kind with a mapped secret's name.
+    #[error("{}", prose::worker_binding_exists(address, kind, version))]
+    WorkerBindingExists {
+        /// The address that is taken.
+        address: String,
+        /// The binding's type, as Cloudflare spells it.
+        kind: String,
+        /// The id of the version holding it.
+        version: String,
+    },
+
+    /// A staged version is not the one safix asked for.
+    #[error("{}", prose::worker_stage_conflict(address, version, reason))]
+    WorkerStageConflict {
+        /// The address that was being staged.
+        address: String,
+        /// The id of the version not to deploy.
+        version: String,
+        /// What is wrong with it, as a clause.
+        reason: String,
+    },
+
+    /// Whether a secret was staged as asked could not be established.
+    #[error(
+        "{}",
+        prose::worker_stage_unconfirmed(address, version.as_deref(), reason)
+    )]
+    WorkerStageUnconfirmed {
+        /// The address that was being staged.
+        address: String,
+        /// The id of the version made, where Cloudflare named one.
+        version: Option<String>,
+        /// What could not be read, as a clause.
+        reason: String,
     },
 }
 

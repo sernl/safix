@@ -12,7 +12,8 @@ use toml_edit::{Document, Item, TableLike};
 
 use super::names;
 use crate::access::Level;
-use crate::model::{OptionValue, TypedKind};
+use crate::key_format::{KeyEncoding, KeyType};
+use crate::model::{OptionValue, PromptKind, TypedKind};
 use crate::{Error, Result};
 
 /// The vocabulary revision this reader accepts in `[project] revision`.
@@ -107,6 +108,20 @@ pub(crate) struct Generate {
     pub(crate) tags: Option<Vec<String>>,
 }
 
+/// A declaration's `prompt`, as written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Prompt {
+    /// `prompt = false`, which a profile writes over an inherited prompt.
+    Off,
+    /// `prompt = true`: `run` asks for the value when none is stored.
+    On,
+    /// A table saying how the value is asked for.
+    Table {
+        kind: Option<String>,
+        description: Option<String>,
+    },
+}
+
 /// One declaration as written, every field absent until written.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) struct Declaration {
@@ -123,13 +138,23 @@ pub(crate) struct Declaration {
     /// Whether `run` masks the value in its command's output: always, never,
     /// or as the run and its scope ask.
     pub(crate) redact: Option<bool>,
+    pub(crate) prompt: Option<Prompt>,
+    /// `false` for a value asked for each run and kept nowhere.
+    pub(crate) stored: Option<bool>,
     pub(crate) composed: Option<String>,
     pub(crate) encoding: Option<String>,
     pub(crate) extract: Option<Extract>,
+    /// The entry name `from` reads without `extract`, which only a conversion
+    /// `type` accepts; the type may be inherited, so the merge judges it.
+    pub(crate) convert_from: Option<String>,
     pub(crate) held_by: Option<String>,
     pub(crate) shared_with: Option<Vec<String>>,
     pub(crate) carried_by: Option<Vec<String>>,
+    /// The recovery keys that open the value besides those who hold it.
+    pub(crate) recoverable_by: Option<Vec<String>>,
     pub(crate) shared: Option<bool>,
+    /// The ciphertext format, or beside a conversion `type` the encoding it
+    /// is delivered in.
     pub(crate) format: Option<String>,
     pub(crate) sops_key: Option<String>,
     pub(crate) rotation: Option<String>,
@@ -137,10 +162,18 @@ pub(crate) struct Declaration {
     pub(crate) owner: Option<String>,
     pub(crate) group: Option<String>,
     pub(crate) needed_for: Option<String>,
+    pub(crate) accept_unencrypted_boot: Option<bool>,
     pub(crate) delivery: Option<String>,
     pub(crate) intermediary: Option<bool>,
     pub(crate) restart_units: Option<Vec<String>>,
     pub(crate) reload_units: Option<Vec<String>>,
+}
+
+/// One `[recovery_keys.<name>]` table.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RecoveryKey {
+    pub(crate) recipient: String,
+    pub(crate) note: String,
 }
 
 /// `[profiles.<name>.defaults]`.
@@ -171,6 +204,7 @@ pub struct DeclarationFile {
     pub(crate) storage: Storage,
     pub(crate) rotation: BTreeMap<String, String>,
     pub(crate) age_plugins: BTreeMap<String, crate::recipient::Plugin>,
+    pub(crate) recovery_keys: BTreeMap<String, RecoveryKey>,
     pub(crate) profiles: BTreeMap<String, Profile>,
     pub(crate) scopes: BTreeMap<String, Vec<String>>,
     /// The sync tables, as written; `stores` judges them against the
@@ -204,9 +238,13 @@ const NIX_CUSTODY: &str = "custody is declared on each secret, with held_by, sha
 const NIX_HOSTS: &str = "a per-host or per-tag scope reaches hosts, which are declared in nix only";
 const NIX_ESCROW: &str = "escrow and delegation reach organizations, which are declared in nix \
     only";
-const NO_PROMPT: &str = "safix asks for no value from a declaration; set one with safix set";
-const NO_CONVERSION: &str = "safix does not convert between key formats; store the format the \
-    consumer reads";
+pub(crate) const NO_CONVERSION: &str = "without `extract` it is read only where `type` is \
+    x509_certificate, x509_certificate_chain, x509_issuer_chain or pkcs8_private_key and `from` \
+    names the entry converted";
+const NO_PKCS12: &str = "safix imports no PKCS#12 archive, because decoding containers other tools \
+    wrote has a poor security record; extract the certificate and the key as PEM and store those";
+const NO_CREDENTIALS: &str = "safix opens no password-protected key or archive, so a declaration \
+    binds no password to one";
 const NO_PATH: &str = "where a value lands is a host's choice, declared in nix";
 const NO_SCRIPT: &str = "a script generator is declared in nix only";
 const NIX_BRIDGE: &str = "the clan bridge reads a clan flake, which only a nix evaluation can open";
@@ -216,18 +254,10 @@ const NEEDED_FOR_USERS: &str = "0.7.0 replaced it with needed_for = \"users\"; n
 pub(crate) const FORMATS: [&str; 6] = ["yaml", "json", "dotenv", "ini", "binary", "age"];
 
 /// The phases an entry may be installed in, as `needed_for` names them.
-pub(crate) const PHASES: [&str; 4] = ["services", "users", "activation", "initrd"];
+pub(crate) const PHASES: [&str; 5] = ["services", "users", "activation", "initrd", "bootloader"];
 
 /// The two ways an installed value reaches its path, as `delivery` names them.
 pub(crate) const DELIVERIES: [&str; 2] = ["link", "copy"];
-
-const CONVERSION_TYPES: [&str; 5] = [
-    "pkcs12",
-    "pkcs8_private_key",
-    "x509_certificate",
-    "x509_certificate_chain",
-    "x509_issuer_chain",
-];
 
 const ENCODINGS: [&str; 3] = ["base64", "base64url", "hex"];
 
@@ -352,6 +382,7 @@ impl Reader<'_> {
         let mut storage = Storage::default();
         let mut rotation = BTreeMap::new();
         let mut age_plugins = BTreeMap::new();
+        let mut recovery_keys = BTreeMap::new();
         let mut profiles = BTreeMap::new();
         let mut scopes = BTreeMap::new();
         let mut stores = BTreeMap::new();
@@ -363,6 +394,7 @@ impl Reader<'_> {
                 "storage" => storage = self.storage(item)?,
                 "rotation" => rotation = self.rotation(item)?,
                 "age_plugins" => age_plugins = self.age_plugins(item)?,
+                "recovery_keys" => recovery_keys = self.recovery_keys(item)?,
                 "profiles" => profiles = self.profiles(item)?,
                 "scopes" => (scopes, redacted_scopes) = self.scopes(item)?,
                 table if super::stores::is_table(table) => {
@@ -389,6 +421,7 @@ impl Reader<'_> {
             storage,
             rotation,
             age_plugins,
+            recovery_keys,
             profiles,
             scopes,
             stores,
@@ -573,6 +606,32 @@ impl Reader<'_> {
             plugins.insert(name.to_owned(), plugin);
         }
         Ok(plugins)
+    }
+
+    /// `[recovery_keys]`: each key an entry's `recoverable_by` may name.
+    fn recovery_keys(&self, item: &Item) -> Result<BTreeMap<String, RecoveryKey>> {
+        const AT: &str = "[recovery_keys]";
+        let table = self.table(item, AT)?;
+        let mut keys = BTreeMap::new();
+        for (name, item) in table.iter() {
+            self.name(name, AT, "the recovery key name")?;
+            let at = format!("[recovery_keys.{name}]");
+            let mut recipient = None;
+            let mut note = None;
+            for (key, item) in self.table(item, &at)?.iter() {
+                match key {
+                    "recipient" => recipient = Some(self.string(item, &at, key)?),
+                    "note" => note = Some(self.string(item, &at, key)?),
+                    other => return Err(self.unknown(&at, other)),
+                }
+            }
+            let recipient = recipient.ok_or_else(|| self.invalid(&at, "`recipient` is missing"))?;
+            let note = note.ok_or_else(|| {
+                self.invalid(&at, "`note` is missing; it says where the key is kept")
+            })?;
+            keys.insert(name.to_owned(), RecoveryKey { recipient, note });
+        }
+        Ok(keys)
     }
 
     fn storage(&self, item: &Item) -> Result<Storage> {
@@ -799,16 +858,16 @@ impl Reader<'_> {
             }
         }
         if let Some(source) = from {
-            let extract = declaration
-                .extract
-                .as_mut()
-                .ok_or_else(|| self.refused(at, "from", NO_CONVERSION))?;
-            extract.from = Some(names::entry_of(&source).ok_or_else(|| {
+            let source = names::entry_of(&source).ok_or_else(|| {
                 self.invalid(
                     at,
                     format!("`from` names `{source}`, which is not a declaration key"),
                 )
-            })?);
+            })?;
+            match &mut declaration.extract {
+                Some(extract) => extract.from = Some(source),
+                None => declaration.convert_from = Some(source),
+            }
         }
         if let Some(text) = &declaration.composed {
             super::composed::parse(text)
@@ -830,6 +889,7 @@ impl Reader<'_> {
             "held_by" => declaration.held_by = Some(self.string(item, at, key)?),
             "shared_with" => declaration.shared_with = Some(self.strings(item, at, key)?),
             "carried_by" => declaration.carried_by = Some(self.strings(item, at, key)?),
+            "recoverable_by" => declaration.recoverable_by = Some(self.strings(item, at, key)?),
             "shared" => declaration.shared = Some(self.flag(item, at, key)?),
             "sops_key" => declaration.sops_key = Some(self.string(item, at, key)?),
             "rotation" => declaration.rotation = Some(self.string(item, at, key)?),
@@ -841,10 +901,13 @@ impl Reader<'_> {
                 if !PHASES.contains(&phase.as_str()) {
                     return Err(self.invalid(
                         at,
-                        "`needed_for` is not services, users, activation or initrd",
+                        "`needed_for` is not services, users, activation, initrd or bootloader",
                     ));
                 }
                 declaration.needed_for = Some(phase);
+            }
+            "accept_unencrypted_boot" => {
+                declaration.accept_unencrypted_boot = Some(self.flag(item, at, key)?);
             }
             "delivery" => {
                 let delivery = self.string(item, at, key)?;
@@ -883,10 +946,11 @@ impl Reader<'_> {
                 "default" => declaration.default = Some(self.string(item, at, key)?),
                 "type" => {
                     let kind = self.string(item, at, key)?;
-                    if CONVERSION_TYPES.contains(&kind.as_str()) {
-                        return Err(self.refused(at, key, NO_CONVERSION));
+                    if kind == "pkcs12" {
+                        return Err(self.refused(at, key, NO_PKCS12));
                     }
-                    if TypedKind::from_name(&kind).is_none() {
+                    if KeyType::from_name(&kind).is_none() && TypedKind::from_name(&kind).is_none()
+                    {
                         return Err(self.invalid(at, "`type` is not a secret type safix knows"));
                     }
                     declaration.kind = Some(kind);
@@ -894,6 +958,8 @@ impl Reader<'_> {
                 "generate" => declaration.generate = self.generate(item, at)?,
                 "as_path" => declaration.as_path = Some(self.flag(item, at, key)?),
                 "redact" => declaration.redact = Some(self.flag(item, at, key)?),
+                "prompt" => declaration.prompt = Some(self.prompt(item, at)?),
+                "stored" => declaration.stored = Some(self.flag(item, at, key)?),
                 "composed" => declaration.composed = Some(self.string(item, at, key)?),
                 "encoding" => {
                     let encoding = self.string(item, at, key)?;
@@ -905,20 +971,18 @@ impl Reader<'_> {
                 "extract" => declaration.extract = Some(self.extract(item, at)?),
                 "format" => {
                     let format = self.string(item, at, key)?;
-                    if format == "pem" || format == "der" {
-                        return Err(self.refused(at, key, NO_CONVERSION));
-                    }
-                    if !FORMATS.contains(&format.as_str()) {
+                    if !FORMATS.contains(&format.as_str())
+                        && KeyEncoding::from_name(&format).is_none()
+                    {
                         return Err(self.invalid(
                             at,
-                            "`format` is not yaml, json, dotenv, ini, binary or age",
+                            "`format` is not yaml, json, dotenv, ini, binary or age, nor pem or der beside a conversion `type`",
                         ));
                     }
                     declaration.format = Some(format);
                 }
                 "providers" | "ref" | "refs" => return Err(self.refused(at, key, PROVIDERS)),
-                "prompt" => return Err(self.refused(at, key, NO_PROMPT)),
-                "credentials" => return Err(self.refused(at, key, NO_CONVERSION)),
+                "credentials" => return Err(self.refused(at, key, NO_CREDENTIALS)),
                 "path" => return Err(self.refused(at, key, NO_PATH)),
                 "generator" => return Err(self.refused(at, key, NO_SCRIPT)),
                 "needed_for_users" => return Err(self.refused(at, key, NEEDED_FOR_USERS)),
@@ -926,6 +990,42 @@ impl Reader<'_> {
             }
         }
         Ok(())
+    }
+
+    /// `prompt`: whether the value is asked for, or how.
+    fn prompt(&self, item: &Item, at: &str) -> Result<Prompt> {
+        match item.as_bool() {
+            Some(false) => return Ok(Prompt::Off),
+            Some(true) => return Ok(Prompt::On),
+            None => {}
+        }
+        let table = item
+            .as_table_like()
+            .ok_or_else(|| self.invalid(at, "`prompt` is neither true, false nor a table"))?;
+        let mut kind = None;
+        let mut description = None;
+        for (key, item) in table.iter() {
+            match key {
+                "type" => {
+                    let word = self.string(item, at, "prompt.type")?;
+                    if !PromptKind::TABLE
+                        .iter()
+                        .any(|(_, spelled)| *spelled == word)
+                    {
+                        return Err(self.invalid(
+                            at,
+                            "`prompt.type` is not hidden, line, multiline or multiline-hidden",
+                        ));
+                    }
+                    kind = Some(word);
+                }
+                "description" => {
+                    description = Some(self.string(item, at, "prompt.description")?);
+                }
+                other => return Err(self.unknown(at, &format!("prompt.{other}"))),
+            }
+        }
+        Ok(Prompt::Table { kind, description })
     }
 
     /// `generate`: `false` for none, `true` for the type's defaults, or a table
@@ -1218,7 +1318,7 @@ mod tests {
     }
 
     /// Entry fields a `safix.toml` refuses.
-    fn entry_rows() -> [Row; 8] {
+    fn entry_rows() -> [Row; 6] {
         [
             (
                 "[profiles.default]\nA = { needed_for_users = true }\n".into(),
@@ -1226,14 +1326,9 @@ mod tests {
                 NEEDED_FOR_USERS,
             ),
             (
-                "[profiles.default]\nA = { prompt = \"value?\" }\n".into(),
-                "prompt",
-                NO_PROMPT,
-            ),
-            (
                 "[profiles.default]\nA = { credentials = {} }\n".into(),
                 "credentials",
-                NO_CONVERSION,
+                NO_CREDENTIALS,
             ),
             (
                 "[profiles.default]\nA = { path = \"/run/a\" }\n".into(),
@@ -1252,14 +1347,9 @@ mod tests {
                 NO_SCRIPT,
             ),
             (
-                "[profiles.default]\nA = { format = \"pem\" }\n".into(),
-                "format",
-                NO_CONVERSION,
-            ),
-            (
-                "[profiles.default]\nA = {}\nB = { from = \"A\" }\n".into(),
-                "from",
-                NO_CONVERSION,
+                "[profiles.default]\nA = { type = \"pkcs12\" }\n".into(),
+                "type",
+                NO_PKCS12,
             ),
         ]
     }

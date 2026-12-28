@@ -109,7 +109,8 @@ This is what a NixOS activation script, a home-manager activation entry and a ni
 The manifest is the whole input, including whether the install is user-scoped.
 
 The installed files hold values in plaintext, each with the owner, group and mode its declaration sets, in the generation directory the profile options name; see [Profile options](../profile-options.md).
-On NixOS that directory is on a ramfs mount by default, whose pages are never swapped; with `safix.installer.useTmpfs` it is tmpfs, whose pages can be written to swap.
+On NixOS that directory is on a ramfs mount by default, or with `safix.installer.useTmpfs` on tmpfs mounted `noswap`; neither is paged out to swap, and hibernation writes both to the resume device.
+At home scope on Linux it is under the session's runtime directory, a tmpfs whose pages can be written to swap.
 
 `--check-mode=manifest` validates the schema, the version, every mode's octal parse and every owner and group, and opens no document.
 `--check-mode=document` also opens each distinct document and verifies that every declared key is in it, from the public ciphertext structure: SOPS keeps mapping keys in the clear, and a raw age document is read only as a whole, by its header.
@@ -151,3 +152,4 @@ An entry delivered as a copy is written as a regular file at its path instead of
 | `safix::install_runtime_dir_unknown`, `safix::install_mount_failed` | A user-scope install has no runtime directory, or the memory-backed mount failed |
 | `safix::install_ssh_key_command_failed` | The SSH key command failed, printed nothing, or printed a key that does not convert |
 | `safix::install_copy_destination_unsafe` | A copy is declared on a filesystem weaker than the store |
+| `safix::machine_pending` | The machine is declared `pending`; refused before the store is touched, in a dry run too, after printing the recipient to declare |

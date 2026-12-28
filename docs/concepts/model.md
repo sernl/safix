@@ -33,7 +33,7 @@ A single unmarked subject keeps its own directory: `secrets/safix/users/alice/se
 Anything wider is named for its elements, joined with `,`, as in `secrets/safix/shared/alice,web/secrets.yaml`.
 
 Markers tell the element kinds apart: `@` a group, `@~` the owner of a machine, `%` a service, `=` an organization.
-People and machines carry no marker.
+People, machines and [recovery keys](custody.md#recovery-keys) carry no marker.
 
 Because the mapping from audience to file is injective, one file never serves two audiences, and one recipient rule never covers two readerships.
 The marker alphabet and the separator are both outside the alphabet a declared name may use, which is what keeps that true.
@@ -58,6 +58,7 @@ Setting `shared = true` on the catalogue entry makes it one value instead, read 
 The audience is one key, and no other person's declaration can widen it.
 
 In `safix.toml` the same relationships are fields of each declaration: `held_by` names the one person whose private entry it is, `carried_by` names carriers, with `shared = true` for one value between them, and `shared_with` grants further people a read of the held value, which moves it to the file of the wider audience.
+`recoverable_by` there, and `recoverableBy` on an entry in nix, moves it the same way for a key that is nobody's.
 
 Carrying confers no read of anyone else's copy.
 Membership of a group confers a read of the files that group's audience names, and nothing else.

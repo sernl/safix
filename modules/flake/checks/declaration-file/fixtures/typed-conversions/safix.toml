@@ -1,0 +1,25 @@
+[project]
+name = "fixture"
+revision = "1.0"
+
+[users.alice]
+recipient = "age1fixturedeclaaa0000000000000000000000000000000000000000000000"
+
+[users.bob]
+recipient = "age1fixturedeclbbb0000000000000000000000000000000000000000000000"
+
+[profiles.default]
+RSA_KEY = { held_by = "alice", shared_with = ["bob"], type = "rsa_private_key", generate = true }
+RSA_PKCS8 = { held_by = "alice", type = "reencoded_private_key", generate = { key = "RSA_KEY", format = "pkcs8" } }
+A_FIRST_BY_NAME = { held_by = "alice", format = "binary", type = "pkcs12_keystore", generate = { key = "RSA_PKCS8", certificate = "CERTIFICATE", chain = "CHAIN", password = "STORE_PASSWORD", friendly_name = "nifi", tags = ["tls"] } }
+CERTIFICATE = { held_by = "alice" }
+CHAIN = { held_by = "alice" }
+STORE_PASSWORD = { held_by = "alice", type = "password", generate = true }
+BOBS_COPY = { held_by = "bob", type = "reencoded_private_key", generate = { key = "RSA_KEY", format = "pkcs1" } }
+TLS = { held_by = "alice", type = "x509_identity", generate = { san = ["dns:a.example.org"], files = { TLS_CERTIFICATE = { output = "certificate", secret = false }, TLS_KEY = { output = "private_key" } } } }
+TLS_CERTIFICATE = { held_by = "alice" }
+TLS_KEY = { held_by = "alice" }
+TLS_STORE = { held_by = "alice", type = "pkcs12_keystore", generate = { key = "TLS_KEY", certificate = "TLS_CERTIFICATE", empty_password = true } }
+
+[profiles.production]
+CERTIFICATE = { held_by = "alice", shared_with = ["bob"] }

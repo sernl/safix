@@ -50,6 +50,9 @@ pub struct Entry {
     pub stranded_in: Vec<String>,
     /// Its deadline, when that has passed.
     pub due: Option<Overdue>,
+    /// The recovery keys that open it besides those who hold it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub recoverable_by: Vec<String>,
     /// What the selected profile's contract declares for it.
     #[serde(flatten)]
     pub contract: Contract,
@@ -104,6 +107,7 @@ pub fn explain(
                     .cloned()
                     .unwrap_or_default(),
                 due: marks.due.get(placement.stamp_record.as_str()).cloned(),
+                recoverable_by: placement.recoverable_by.clone(),
                 contract: contract(name),
             });
         }
@@ -211,6 +215,7 @@ mod tests {
             description: None,
             variable: variable_of(name),
             scopes: Vec::new(),
+            prompt: None,
         }
     }
 

@@ -607,6 +607,8 @@ mod tests {
                 "infisical",
                 "fly",
                 "cloudflare",
+                "cloudflare-worker",
+                "vercel",
             ]
         );
     }

@@ -15,6 +15,33 @@
 use crate::declared::Declared;
 use crate::delegation::Refused;
 
+/// An installation on a machine whose recipient nobody has declared yet.
+pub(super) fn machine_pending(machine: &str, printed: bool) -> String {
+    let first = if printed {
+        format!(
+            "In the repository that declares it, set flake.safix.machines.{machine}.recipient\n\
+            to the recipient printed above, remove pending, run"
+        )
+    } else {
+        format!(
+            "No identity of this host could be read. Set safix.identity.generateKey, or place\n\
+            the identity its profile names, and activate again to print its recipient. Then,\n\
+            in the repository that declares it, set flake.safix.machines.{machine}.recipient\n\
+            to that recipient, remove pending, run"
+        )
+    };
+    format!(
+        "'{machine}' is pending: no recipient is declared for it, so nothing is encrypted\n\
+        to it and nothing was installed. The secret store is as it was.\n\
+        \n\
+        {first}\n\
+        \n\
+        \x20   safix fix\n\
+        \n\
+        and deploy this host again."
+    )
+}
+
 /// The one-per-line bulleted continuation the shell writes with `sed 's/^/  - /'`.
 ///
 /// Empty for an empty list, and leading rather than trailing with its newline,
@@ -1671,6 +1698,13 @@ pub(super) fn stamp_record_unparsable(path: &str) -> String {
     )
 }
 
+/// The clause naming the entry a refused one is read by.
+pub(super) fn read_by(entry: Option<&str>) -> String {
+    entry.map_or_else(String::new, |entry| {
+        format!(", and {entry} is read from it")
+    })
+}
+
 /// ` on line N`, or nothing for a source without lines.
 pub(super) fn on_line(line: Option<usize>) -> String {
     line.map(|line| format!(" on line {line}"))
@@ -2603,6 +2637,106 @@ pub(super) fn secret_store_name_exists(
         value yourself, overwriting whatever is there now:\n\
         \n\
         \x20   {remedy}"
+    )
+}
+
+/// A Worker whose latest version is not the only one deployed.
+pub(super) fn worker_version_undeployed(
+    address: &str,
+    version: &str,
+    deployed: &[String],
+    deploy: &str,
+) -> String {
+    let deployed = if deployed.is_empty() {
+        String::from("nothing")
+    } else {
+        deployed.join(", ")
+    };
+    format!(
+        "the Worker's latest version is not the only one deployed, so nothing was\n\
+        staged for '{address}'.\n\
+        \n\
+        Latest:    {version}\n\
+        Deployed:  {deployed}\n\
+        \n\
+        A staged version is built on the latest one. Deploying it would also deploy\n\
+        whatever the latest holds that is not in service now. Finish that rollout, or\n\
+        deploy the latest version if it is the one you want:\n\
+        \n\
+        \x20   {deploy}\n\
+        \n\
+        and run sync again."
+    )
+}
+
+/// A Worker's secret that only an undeployed version holds.
+pub(super) fn worker_secret_staged(address: &str, version: &str, deploy: &str) -> String {
+    format!(
+        "'{address}' is staged in version {version}\n\
+        and in no deployed version. Cloudflare never returns a stored value, so safix\n\
+        cannot compare it with its own and wrote nothing for it.\n\
+        \n\
+        If that version is one you want in service, with everything else it holds:\n\
+        \n\
+        \x20   {deploy}"
+    )
+}
+
+/// A binding of another kind under a mapped secret's name.
+pub(super) fn worker_binding_exists(address: &str, kind: &str, version: &str) -> String {
+    format!(
+        "version {version} of the Worker has a binding\n\
+        of type {kind} where '{address}' would be, so safix wrote nothing\n\
+        for it: a secret of that name would replace the binding.\n\
+        \n\
+        Give the mapping another name, or remove the binding from the Worker's\n\
+        configuration and deploy it, and run sync again."
+    )
+}
+
+/// A staged version that is not the one safix asked for.
+pub(super) fn worker_stage_conflict(address: &str, version: &str, reason: &str) -> String {
+    format!(
+        "do not deploy version {version}, which safix made\n\
+        for '{address}':\n\
+        {reason}.\n\
+        \n\
+        safix deployed nothing, and changed no version that was there before. It\n\
+        deletes nothing either, so the version stays until you remove it. Look at what\n\
+        the Worker's versions hold, for example with wrangler versions list, and run\n\
+        sync again once the one you want is deployed."
+    )
+}
+
+/// A stage whose result could not be established.
+pub(super) fn worker_stage_unconfirmed(
+    address: &str,
+    version: Option<&str>,
+    reason: &str,
+) -> String {
+    let made = version.map_or_else(
+        || {
+            String::from(
+                "A version holding the secret may have been made. Do not deploy a version of\n\
+                 this Worker you did not upload before you have looked at it.",
+            )
+        },
+        |version| {
+            format!(
+                "Cloudflare says it made version {version}.\n\
+                 Do not deploy it before you have looked at it."
+            )
+        },
+    );
+    format!(
+        "safix cannot say whether '{address}'\n\
+        was staged as asked: {reason}.\n\
+        \n\
+        {made}\n\
+        \n\
+        safix deployed nothing, and changed no version that was there before. Run\n\
+        safix audit cloudflare-worker in a few minutes: it says whether the name is in\n\
+        the deployed version, in a staged one or in neither."
     )
 }
 

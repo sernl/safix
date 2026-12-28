@@ -12,7 +12,7 @@
     "ok": { "type": "boolean", "description": "True exactly when no mapping has `fails` true." },
     "targets": {
       "type": "object",
-      "propertyNames": { "enum": ["clan", "keepassxc", "pass", "bitwarden", "1password", "secret-service", "lastpass", "protonpass", "dashlane", "bws", "passbolt", "keeper", "sops-file", "age-dotenv", "gopass", "passage", "ejson", "kubernetes", "macos-keychain", "setec", "openbao", "hashicorp-vault", "aws-secrets-manager", "aws-parameter-store", "google-secret-manager", "azure-key-vault", "scaleway-secret-manager", "doppler", "infisical", "fly", "cloudflare"] },
+      "propertyNames": { "enum": ["clan", "keepassxc", "pass", "bitwarden", "1password", "secret-service", "lastpass", "protonpass", "dashlane", "bws", "passbolt", "keeper", "sops-file", "age-dotenv", "gopass", "passage", "ejson", "kubernetes", "macos-keychain", "setec", "openbao", "hashicorp-vault", "aws-secrets-manager", "aws-parameter-store", "google-secret-manager", "azure-key-vault", "scaleway-secret-manager", "doppler", "infisical", "fly", "cloudflare", "cloudflare-worker", "vercel"] },
       "additionalProperties": { "$ref": "#/$defs/target" }
     }
   },
@@ -40,6 +40,17 @@
         "fails": { "type": "boolean" },
         "fields": { "type": "array", "items": { "type": "string" } },
         "refusal": { "$ref": "#/$defs/refusal" },
+        "staged": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["version", "number", "deploy"],
+          "description": "For a value written where it waits to be deployed, such as a new version of a Cloudflare Worker: that version's id and number, and the command that deploys it with everything else this run staged there. Absent otherwise.",
+          "properties": {
+            "version": { "type": "string" },
+            "number": { "type": "integer", "minimum": 1 },
+            "deploy": { "type": "string" }
+          }
+        },
         "contested_with": { "type": "array", "items": { "type": "string" }, "description": "For a sync conflict the hub raised across stores: every mapping of the same safix entry that moved since the last run. Absent otherwise." }
       }
     },

@@ -17,6 +17,8 @@
 //! string, which is what lets a caller compare decoded bytes rather than
 //! spellings.
 
+use zeroize::Zeroizing;
+
 /// The sixty-four characters, in value order.
 const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
@@ -26,7 +28,7 @@ const URL_ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrst
 /// The base64 of these bytes, padded with `=` to a multiple of four.
 #[must_use]
 pub(crate) fn encode(bytes: &[u8]) -> String {
-    let mut encoded = String::new();
+    let mut encoded = String::with_capacity(bytes.len().div_ceil(3).saturating_mul(4));
     for chunk in bytes.chunks(3) {
         let first = chunk.first().copied().unwrap_or(0);
         let second = chunk.get(1).copied().unwrap_or(0);
@@ -87,7 +89,11 @@ fn decode_in(bytes: &[u8], alphabet: &[u8; 64]) -> Option<Vec<u8>> {
             .unwrap_or(bytes),
         _ => bytes,
     };
-    let mut out = Vec::with_capacity(body.len().saturating_mul(3).checked_div(4)?);
+    // Zeroed where a later group is refused: what is decoded so far is a
+    // value's own bytes.
+    let mut out = Zeroizing::new(Vec::with_capacity(
+        body.len().saturating_mul(3).checked_div(4)?,
+    ));
     for group in body.chunks(4) {
         let mut sextets = [0_u32; 4];
         for (slot, &byte) in sextets.iter_mut().zip(group) {
@@ -103,7 +109,7 @@ fn decode_in(bytes: &[u8], alphabet: &[u8; 64]) -> Option<Vec<u8>> {
             _ => return None,
         }
     }
-    Some(out)
+    Some(std::mem::take(&mut *out))
 }
 
 /// The value of one alphabet character, or nothing for any other byte.

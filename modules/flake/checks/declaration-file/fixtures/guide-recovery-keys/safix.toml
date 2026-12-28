@@ -1,0 +1,16 @@
+[project]
+name = "fixture"
+revision = "1.0"
+
+[users.alice]
+recipient = "age1fixturedeclaaa0000000000000000000000000000000000000000000000"
+
+# --8<-- [start:recovery-key]
+[recovery_keys.offsite]
+recipient = "age1fixturedeclfff0000000000000000000000000000000000000000000000"
+note = "in the safe deposit box, on two USB sticks"
+
+[profiles.default]
+PRODUCTION_DB = { held_by = "alice", recoverable_by = ["offsite"] }
+API_TOKEN = { held_by = "alice" }
+# --8<-- [end:recovery-key]

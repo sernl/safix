@@ -1,0 +1,18 @@
+[project]
+name = "fixture"
+revision = "1.0"
+
+[users.alice]
+recipient = "age1fixturedeclaaa0000000000000000000000000000000000000000000000"
+
+[users.alice.recovery_recipients.alice-spare]
+key = "age1fixturedeclddd0000000000000000000000000000000000000000000000"
+
+[users.bob]
+recipient = "age1fixturedeclbbb0000000000000000000000000000000000000000000000"
+
+[recovery_keys.offsite]
+recipient = "age1fixturedeclfff0000000000000000000000000000000000000000000000"
+
+[profiles.default]
+X = { held_by = "alice", recoverable_by = ["offsite"] }

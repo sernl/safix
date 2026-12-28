@@ -65,7 +65,7 @@ The tags used by registry per-tag selection.
 
 *Type:* attribute set of resolved entries. *Read-only.*
 
-The resolved registry entries merged once with `safix.importedSecrets`, with deployment defaults applied.
+The resolved registry entries merged once with `safix.importedSecrets` and `safix.convertedSecrets`, with deployment defaults applied.
 This is what a service reads: pass `config.safix.secrets.<name>.path` to the unit that needs the value.
 
 #### `safix.importedSecrets`
@@ -74,6 +74,40 @@ This is what a service reads: pass `config.safix.secrets.<name>.path` to the uni
 *Default:* `{ }`.
 
 Explicit encrypted sources, including migration-produced declarations, merged with the registry resolution; a colliding entry is refused, and nothing here declares recipient policy.
+
+#### `safix.convertedSecrets`
+
+*Type:* attribute set of conversions. *Default:* `{ }`.
+
+Certificates and keys installed as part of another resolved secret, in the encoding a program reads.
+Each joins `safix.secrets` under its own name, so its path is `config.safix.secrets.<name>.path`; a name a resolved secret already has is refused.
+The value is converted in memory after it is decrypted and before the generation is written, and the stored value is unchanged.
+A value that does not convert refuses the whole installation with `safix::key_unconvertible`, and the previous generation stays in place.
+See [Certificates and keys](../guides/certificates-and-keys.md#install-them-on-a-host).
+
+#### `safix.convertedSecrets.<name>.from`
+
+*Type:* string. *No default.*
+
+The secret whose value is converted, by its name in `safix.secrets`.
+One this configuration does not resolve, or one that is converted itself, is refused at evaluation.
+
+#### `safix.convertedSecrets.<name>.type`
+
+*Type:* one of `"x509_certificate"`, `"x509_certificate_chain"`, `"x509_issuer_chain"`, `"pkcs8_private_key"`. *No default.*
+
+What is installed; [Certificates and keys](declaration-file.md#certificates-and-keys) says what each type takes from the source and what it refuses.
+
+#### `safix.convertedSecrets.<name>.format`
+
+*Type:* one of `"pem"`, `"der"`. *Default:* `"pem"`.
+
+The encoding written; `"der"` is for one certificate or key, and a chain asking for it is refused at evaluation.
+The ciphertext format is the source's, and is not named here.
+A template may reference a converted secret in `pem`, and one in `der` is refused when the manifest is built.
+
+`path`, `mode`, `owner`, `group`, `uid`, `gid`, `restartUnits`, `reloadUnits`, `neededFor` and `delivery` mean what they do for any other entry, below.
+None is inherited from the source.
 
 ### The fields of one entry
 
@@ -96,7 +130,7 @@ The slash-separated document key; an empty string selects the whole document.
 
 *Type:* string.
 *Default:* for a link, the entry name below `safix.installer.symlinkPath`; for a copy, the entry name below `<secretsMountPoint>/copy`.
-An entry of a phase other than `services` takes the phase's suffix on the root: `-for-users`, `-for-activation` or `-for-initrd`.
+An entry of a phase other than `services` takes the phase's suffix on the root: `-for-users`, `-for-activation`, `-for-initrd` or `-for-bootloader`.
 
 The installed path; an explicit path is preserved.
 A link may be placed anywhere outside the stores.
@@ -162,19 +196,30 @@ Refused at evaluation on darwin, where launchd has no reload verb.
 
 #### `safix.secrets.<name>.neededFor`
 
-*Type:* one of `"services"`, `"users"`, `"activation"`, `"initrd"`. *Default:* `"services"`.
+*Type:* one of `"services"`, `"users"`, `"activation"`, `"initrd"`, `"bootloader"`. *Default:* `"services"`.
 
 The phase the value is installed in.
 `services` installs after users exist and before services start.
 `users` installs before user creation, for a password file.
 `activation` installs during activation, before the steps that name `safixInstallActivationSecrets` among their dependencies, for an activation step that reads a secret.
 `initrd` installs in the systemd initrd, before `cryptsetup-pre.target` and `local-fs-pre.target`, and the store is removed before the switch to the real root; see [`safix.initrd`](#safixinitrdidentitykeyfile).
+`bootloader` installs immediately before the program that installs the boot loader, for a source of `boot.initrd.secrets` or a GRUB password file, and the store is removed when that program has ended.
+It needs [`acceptUnencryptedBoot`](#safixsecretsnameacceptunencryptedboot), a failure to install stops the boot loader from being touched, and evaluation refuses a path outside its store.
+Evaluation warns where `boot.initrd.secrets` or a GRUB user's password file names an entry of another phase, because every other phase is installed after the boot loader.
 An initrd entry's `sopsFile` must be in the Nix store, because the initrd holds nothing else from it; evaluation refuses one that is not.
 Each phase other than `services` has its own root-only store and link, named with the phase's suffix, and requires root ownership and an owner-only mode.
-A home scope accepts only `services`; nix-darwin refuses every other phase; Finix refuses `initrd`.
+A home scope accepts only `services`; nix-darwin refuses every other phase; Finix refuses `initrd` and `bootloader`.
 A template may reference only `services` entries.
 This option replaces `neededForUsers`: `neededForUsers = true` is now `neededFor = "users"`.
 A configuration that still sets `neededForUsers`, to either value, fails evaluation with a message naming `neededFor = "users"`, as does a declaration in nix and `needed_for_users` in `safix.toml`.
+
+#### `safix.secrets.<name>.acceptUnencryptedBoot`
+
+*Type:* boolean. *Default:* `false`.
+
+The explicit acceptance that the value lies on the boot partition, which on most machines is not encrypted: whoever can read that partition, or the disk while the machine is off, reads the value.
+An entry with `neededFor = "bootloader"` is refused without it, and an entry of any other phase is refused with it.
+An entry from the declarations carries the declaration's own; set it here only for `safix.importedSecrets`.
 
 #### `safix.secrets.<name>.delivery`
 
@@ -343,7 +388,7 @@ The derived host identity paths, shared by the manifest, the preflight and the m
 
 Generate the configured age `keyFile` at activation where it is absent, and publish its public recipient beside it as `<keyFile>.pub`, mode 0444; an existing private identity is never overwritten, and the recipient file is rewritten from it at every activation.
 The activation prints the recipient when it mints one.
-At system scope the step runs whether or not `safix.enable` is set, so a host with nothing to install yet mints the identity it will be enrolled with, and it runs before every installation step; see [Unattended hosts](../guides/unattended-hosts.md#enrolling-a-host-that-minted-its-own-identity).
+At system scope the step runs whether or not `safix.enable` is set, so a host with nothing to install yet mints the identity it will be enrolled with, and it runs before every installation step; see [Unattended hosts](../guides/unattended-hosts.md#bringing-up-a-new-host).
 Requires `keyFile`.
 The identity is the kind [`safix.identity.generateKeyKind`](#safixidentitygeneratekeykind) names, hybrid by default, asked of the `age-keygen` that `SAFIX_AGE_KEYGEN` names (by default the one this module was built with) as `-pq=true` or `-pq=false` wherever its help names `-pq`, because the unflagged default differs between age versions.
 Its recipient is read back before the file is installed, and an `age-keygen` that mints any other kind fails the step, naming itself and the kind it minted, and leaves no key file.
@@ -513,6 +558,30 @@ Anything else gets a store mounted over it.
 Turning this on for a running host keeps the existing ramfs until reboot.
 Turning it off mounts ramfs over the existing tmpfs, whose earlier generations stay in memory, unreachable, until reboot.
 A running tmpfs store without `noswap` gets a `noswap` store mounted over it in the same way.
+
+Neither filesystem keeps a value out of a hibernation image; see the next option.
+
+#### `safix.installer.acceptHibernation`
+
+*Type:* boolean. *Default:* `false`. **NixOS only.**
+
+The declaration that installed values may be written to this host's hibernation image, which silences the warning that they would be.
+Hibernation writes memory to the resume device, the secret stores included; [Threat model](../concepts/threat-model.md#hibernation-and-copies-of-memory) names the remedies.
+
+The warning appears where safix installs an entry of the `services`, `users` or `activation` phase, or a template, and the configuration can hibernate to a device it does not show to be encrypted:
+
+- `boot.resumeDevice`, or `resume=` in `boot.kernelParams`, names a device; or
+- the host boots with EFI and `swapDevices` names a device or a file, because systemd then hibernates to it and resumes from it with no further configuration.
+
+It does not appear where one of these holds:
+
+- `boot.kernelParams` has `nohibernate`, which `security.protectKernelImage` and ZFS add, or `hibernate=no` or `lockdown=`;
+- `systemd.sleep.settings.Sleep` disallows hibernation, or the targets `hibernate`, `hybrid-sleep` and `suspend-then-hibernate` are all disabled;
+- the device, or the filesystem a swap file is on, is `/dev/mapper/<name>` of a `boot.initrd.luks.devices.<name>` with no `keyFile`, or the swap has `randomEncryption`;
+- the configuration is a container's.
+
+Two things the configuration does not show make it wrong: swap encrypted some other way, such as a logical volume inside a LUKS one or a filesystem named by its UUID, warns although it is safe; and a swap partition systemd finds by its partition type, declared nowhere, does not warn although it is not.
+Set this option for the first.
 
 #### `safix.installer.useSystemdActivation`
 

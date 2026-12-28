@@ -765,3 +765,24 @@ fn the_wipe_then_extract_sequence_names_the_fixed_destination() {
     let argv = fixture.transport_recorded("ssh-argv");
     assert!(argv.contains("/mnt/etc/ssh"));
 }
+
+/// A pending machine has no recipient to check a key against either, and the
+/// refusal names both changes that end the state.
+#[test]
+fn a_pending_machine_is_refused_naming_both_changes_that_enrol_it() {
+    let mut fixture = Fixture::new();
+    fixture.declare_pending_machine("web", &[]);
+    let out = fixture.work.join("pending-out");
+    fixture
+        .run(&[
+            "upload",
+            "web",
+            "--directory",
+            &out.to_string_lossy(),
+            "--identity",
+            "/nonexistent",
+        ])
+        .expect_refusal("a pending machine")
+        .says("Declare flake.safix.machines.web.recipient and remove its pending");
+    assert!(!out.exists());
+}

@@ -97,6 +97,11 @@ pub enum StoreTarget {
     Fly,
     /// Cloudflare Secrets Store, through `curl` and Cloudflare's API.
     Cloudflare,
+    /// One Cloudflare Worker's own secrets, staged through `curl` and
+    /// Cloudflare's API.
+    CloudflareWorker,
+    /// Vercel sensitive environment variables, through `curl` and Vercel's API.
+    Vercel,
 }
 
 impl StoreTarget {
@@ -128,6 +133,8 @@ impl StoreTarget {
         Self::Infisical,
         Self::Fly,
         Self::Cloudflare,
+        Self::CloudflareWorker,
+        Self::Vercel,
     ];
 
     /// The word the command line, the modes and the reports name this target
@@ -161,6 +168,8 @@ impl StoreTarget {
             Self::Infisical => "infisical",
             Self::Fly => "fly",
             Self::Cloudflare => "cloudflare",
+            Self::CloudflareWorker => "cloudflare-worker",
+            Self::Vercel => "vercel",
         }
     }
 
@@ -195,6 +204,8 @@ impl StoreTarget {
             Self::Infisical => "flake.safix.infisical.mappings",
             Self::Fly => "flake.safix.fly.mappings",
             Self::Cloudflare => "flake.safix.cloudflare.mappings",
+            Self::CloudflareWorker => "flake.safix.cloudflareWorker.mappings",
+            Self::Vercel => "flake.safix.vercel.mappings",
         }
     }
 
@@ -228,6 +239,8 @@ impl StoreTarget {
             Self::Infisical => "the infisical target",
             Self::Fly => "the fly target",
             Self::Cloudflare => "the cloudflare target",
+            Self::CloudflareWorker => "the cloudflare-worker target",
+            Self::Vercel => "the vercel target",
         }
     }
 
@@ -275,6 +288,8 @@ impl StoreTarget {
             Self::Infisical => ["safix-to-infisical", "infisical-to-safix"],
             Self::Fly => ["safix-to-fly", "fly-to-safix"],
             Self::Cloudflare => ["safix-to-cloudflare", "cloudflare-to-safix"],
+            Self::CloudflareWorker => ["safix-to-cloudflare-worker", "cloudflare-worker-to-safix"],
+            Self::Vercel => ["safix-to-vercel", "vercel-to-safix"],
         }
     }
 
@@ -406,6 +421,12 @@ pub trait StoreEndpoint: Endpoint {
         false
     }
 
+    /// Where a value this run wrote waits to be deployed, for a store that
+    /// takes one without putting it in service.
+    fn staged(&self, _address: &str) -> Option<Staged> {
+        None
+    }
+
     /// Undo whatever opening the store did, on every path out of a run.
     fn close(&mut self) {}
 }
@@ -456,7 +477,9 @@ pub(crate) fn open<'p>(
         | StoreTarget::Doppler
         | StoreTarget::Infisical
         | StoreTarget::Fly
-        | StoreTarget::Cloudflare => crate::secret_store::open(target, declared),
+        | StoreTarget::Cloudflare
+        | StoreTarget::CloudflareWorker
+        | StoreTarget::Vercel => crate::secret_store::open(target, declared, progress),
     }
 }
 
@@ -586,6 +609,18 @@ pub struct Lingering {
     pub companion: bool,
 }
 
+/// A write that is in the store and in service nowhere yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Staged {
+    /// The id of the version holding the value.
+    pub version: String,
+    /// That version's number.
+    pub number: u64,
+    /// The command that puts it in service, with everything else this run
+    /// staged in the same place.
+    pub deploy: String,
+}
+
 /// One mapping's line in a `sync` run's report.
 pub struct Converged {
     /// The mapping's declared name.
@@ -598,6 +633,9 @@ pub struct Converged {
     pub address: String,
     /// What happened.
     pub outcome: Outcome,
+    /// Where the value written waits to be deployed, where the store has such
+    /// a place.
+    pub staged: Option<Staged>,
 }
 
 /// What one `sync` run did on one target.

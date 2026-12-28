@@ -1,0 +1,16 @@
+[project]
+name = "fixture"
+revision = "1.0"
+
+[users.alice]
+recipient = "age1fixturedeclaaa0000000000000000000000000000000000000000000000"
+
+# --8<-- [start:entries]
+[profiles.default]
+DEPLOY_TOKEN = { description = "the deploy token", prompt = true }
+RELEASE_KEY = { prompt = { type = "multiline-hidden", description = "the PEM key the CA issued" }, as_path = true }
+OTP = { description = "the six digits", stored = false }
+
+[scopes.release]
+secrets = ["DEPLOY_TOKEN", "RELEASE_KEY", "OTP"]
+# --8<-- [end:entries]

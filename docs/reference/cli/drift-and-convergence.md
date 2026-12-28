@@ -29,7 +29,8 @@ Each finding prints the command that resolves it, and carries one of these codes
 | `safix::check::valueless_name` | A required declared name has no value, saying whether a generator mints it |
 | `safix::check::valueless_optional` | A note: an optional declared name has no value |
 | `safix::check::valueless_public` | A public output's plaintext file holds nothing; the remedy names the generator that writes it |
-| `safix::check::presence_unsatisfied` | A presence group's members are not present the way its rule asks |
+| `safix::check::asked_each_run` | A note: an entry declared `stored = false`, which `safix run` asks for each time and nothing stores |
+| `safix::check::presence_unsatisfied` | A presence group's members are not present the way its rule asks; an entry declared `stored = false` counts as one that can be supplied |
 | `safix::check::unclaimed_value` | A value in a governed file that no declaration claims |
 | `safix::check::stranded_value` | An encrypted file under the storage roots that no placement names, with everyone its metadata names outside the current audience of what it holds |
 | `safix::check::storage_root_unwalkable` | A storage root that is, or sits under, a symbolic link or a `.git` directory, and was not searched |
@@ -40,12 +41,18 @@ Each finding prints the command that resolves it, and carries one of these codes
 | `safix::check::vault_gitignore_missing` | A vault is declared and its `.gitignore` does not cover `.sops-vault-rules.yaml` |
 | `safix::check::vault_relocation_pending` | A vault is declared and a document, public output or definition record still sits at the declaration root |
 | `safix::check::tool_resolved_from_path` | A note: under a declaration file, `sops` or `age` was found on `PATH` because `SAFIX_SOPS` or `SAFIX_AGE` does not name it |
+| `safix::check::recovery_key_unused` | A note: a declared recovery key no entry names |
+| `safix::check::recovery_key_pending` | A note: a file's audience names a recovery key that cannot open it yet; `fix` widens it |
+| `safix::check::recovery_audience_changed` | A note: an entry's recovery keys changed and a value of it is still in the file it left, with the commands that finish the move |
+| `safix::check::machine_pending` | A machine is declared pending, so nothing is encrypted to it and its installer refuses; lists the files whose audience names it |
 
-The three notes do not fail the run.
+The notes do not fail the run.
 A report holding notes alone closes with `safix: no drift; the note(s) above qualify that.`
 
 `fix` resolves the policy and the recipients.
 The others are decisions: a value is minted or typed, an unclaimed value is declared or deleted, a file no placement names is removed after a new value if its readers are to lose it, a value whose generator changed is regenerated or the edit reverted.
+
+Where recovery keys are declared, the report ends with each one, its note and every entry it opens.
 
 `check` decrypts nothing and needs no identity for any file it examines.
 Every question is answered from a document's structure, from a raw age file's header and from the per-value records, so one machine can judge files it cannot open.
@@ -103,6 +110,10 @@ A raw age file named only in `extraGovernedFiles` has no record and is re-wrappe
 `fix` is not revocation.
 A person removed from an audience has already been able to read every value in the file, and re-wrapping the data key does not take that back; revoking means a new value, with `generate --regenerate` or `set`.
 See [Custody](../../concepts/custody.md) and [After removing access](../../guides/after-removing-access.md).
+
+`fix` moves no value between files.
+An entry whose recovery keys, grants or carriers changed is placed in another file, and holds no value there until one is written; `check` names what was left behind.
+Where recovery keys are declared, the run ends by listing what each one opens.
 
 A SOPS file the re-wrap takes a recipient out of is then re-encrypted under a new data key with `sops rotate`, and the run says so for each such file.
 sops keeps the data key on a re-wrap, and whoever left can unwrap the old one from an earlier commit with their own identity; the new key keeps a value written into the file later, by safix or by `sops` directly, out of their reach.

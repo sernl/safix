@@ -65,6 +65,30 @@ The groups an audience may name, each a set of subjects whose membership lives i
 
 The organizations an audience may name, each holding its own recovery custody and naming the people who scaffold for it.
 
+#### `flake.safix.recoveryKeys`
+
+*Type:* attribute set of recovery key records. *Default:* `{ }`.
+
+Keys that open the entries naming them in [`recoverableBy`](#flakesafixcataloguenamerecoverableby) and nothing else.
+A key holds no entry, cannot be granted to or put in a group, and installs nowhere; one no entry names changes nothing.
+Naming one key from entries on two sides of a silo set is refused, because whoever holds it would read both.
+Written in `safix.toml` as [`[recovery_keys.<name>]`](declaration-file.md#recovery_keysname).
+See [Recovery keys](../guides/recovery-keys.md).
+
+#### `flake.safix.recoveryKeys.<name>.recipient`
+
+*Type:* string. *No default.*
+
+The public half of the key: an age recipient, an SSH public key, a PGP fingerprint written `pgp:<FINGERPRINT>`, or a recipient of a card or a declared plugin.
+A recipient that a person, a machine, an organization or another recovery key declares is refused.
+
+#### `flake.safix.recoveryKeys.<name>.note`
+
+*Type:* lines. *No default.*
+
+Where the private half is kept and who can reach it, written beside the key in the recipient policy.
+An empty note is refused.
+
 #### `flake.safix.silos`
 
 *Type:* attribute set of silo sets. *Default:* `{ }`.
@@ -144,7 +168,8 @@ An entry is keyed by its entry name or by its variable, as a declaration file's 
 
 Declaring none of them leaves the contract empty, as it was before these options existed: every entry is required, has no description and no scope, and takes the variable its name yields.
 They are refused beside `flake.safix.declarationFile`, whose file declares its delivery itself.
-A default value, and a type for an entry nothing generates, are declared only in a declaration file.
+A default value, and the type of an entry nothing generates, are declared only in a declaration file.
+A conversion type is the exception: `flake.safix.delivery.entries.<name>.type` declares it here.
 In nix an entry's generator, with its type, is `flake.safix.users.<name>.private.<entry>.generator`.
 
 #### `flake.safix.delivery.entries`
@@ -152,7 +177,7 @@ In nix an entry's generator, with its type, is `flake.safix.users.<name>.private
 *Type:* attribute set of delivery declarations. *Default:* `{ }`.
 
 An entry stored here names a placement some user holds under `users` or `catalogue`, and one no user holds is refused.
-A `composed` entry, or one that extracts `from` another, is derived and names no placement.
+A `composed` entry, or one extracted or converted `from` another, is derived and names no placement.
 
 #### `flake.safix.delivery.entries.<name>.variable`
 
@@ -186,6 +211,21 @@ Whether the value is delivered as the path of a file holding it rather than as i
 Whether `safix run` masks the value in its command's standard output and standard error: `true` masks it in every run that delivers it, `false` never masks it, even under `--redact` or a scope's `redact`, and `null` follows the scope and the flag.
 See [Mask values in what the command prints](../guides/process-delivery.md#mask-values-in-what-the-command-prints) for what masking covers and what it does not.
 
+#### `flake.safix.delivery.entries.<name>.prompt`
+
+*Type:* null, boolean, or `{ type; description; }`. *Default:* `null`.
+
+Whether `safix run` asks for the entry's value when it is selected and none is stored; the answer is stored and committed as `safix set` stores one.
+The entry has to be held by someone, required, without a `default`, and minted by no generator but one that persists a prompt of the entry's name.
+The table form is accepted only beside `stored = false`, where `type` is one of the types a generator's prompt takes and `description` defaults to the entry's; a stored entry declares its prompt's type on [its generator](#flakesafixcataloguenamegeneratorprompts).
+
+#### `flake.safix.delivery.entries.<name>.stored`
+
+*Type:* null or boolean. *Default:* `null`.
+
+`false` declares an entry nothing stores: `safix run` asks for its value each time it is selected or read by a `composed` entry, and hands it to the command alone.
+Such an entry takes no `default` and `prompt = false`, and is refused when a user holds an entry of the name or a mapping names it; `null` is `true`.
+
 #### `flake.safix.delivery.entries.<name>.composed`
 
 *Type:* null or string. *Default:* `null`.
@@ -206,6 +246,27 @@ How the stored value is decoded before delivery.
 The field of a structured value delivered instead of the whole value: `format` is `"json"` with a JSON pointer, or `"ini"` with `/section/key`.
 `from` names the entry whose value is read, which makes this entry derived; `null` reads the entry's own value.
 An entry `from` names that the profile does not declare, or a cycle through `from` and `composed`, is refused.
+
+#### `flake.safix.delivery.entries.<name>.type`
+
+*Type:* null or one of `"x509_certificate"`, `"x509_certificate_chain"`, `"x509_issuer_chain"`, `"pkcs8_private_key"`. *Default:* `null`.
+
+The certificate or key delivered out of the value of the entry `from` names, which makes this entry derived.
+[Certificates and keys](declaration-file.md#certificates-and-keys) says what each type delivers and what is refused.
+
+#### `flake.safix.delivery.entries.<name>.from`
+
+*Type:* null or string. *Default:* `null`.
+
+The entry a conversion `type` reads.
+An extraction names its source as `extract.from`, and an entry setting both is refused.
+
+#### `flake.safix.delivery.entries.<name>.format`
+
+*Type:* null or one of `"pem"`, `"der"`. *Default:* `null`, which is `"pem"`.
+
+The encoding a conversion `type` is delivered in; `"der"` is for one certificate or key and needs `asPath = true`.
+An entry's ciphertext format is [`format`](#flakesafixcataloguenameformat) on the entry itself, and naming one here is refused.
 
 #### `flake.safix.delivery.scopes`
 
@@ -316,11 +377,19 @@ A mirror passes over it, and a mapping that would write it to a store or to clan
 
 #### `flake.safix.catalogue.<name>.neededFor`
 
-*Type:* one of `"services"`, `"users"`, `"activation"`, `"initrd"`. *Default:* `"services"`.
+*Type:* one of `"services"`, `"users"`, `"activation"`, `"initrd"`, `"bootloader"`. *Default:* `"services"`.
 
 The phase a system scope installs this value in; a home scope refuses any but `services`.
 See [`safix.secrets.<name>.neededFor`](profile-options.md#safixsecretsnameneededfor).
 It replaces `neededForUsers`, whose `true` is `"users"`.
+
+#### `flake.safix.catalogue.<name>.acceptUnencryptedBoot`
+
+*Type:* boolean. *Default:* `false`.
+
+The acceptance that the boot loader writes this value to the boot partition, which on most machines is not encrypted.
+`neededFor = "bootloader"` is refused without it, and any other phase is refused with it.
+See [`safix.secrets.<name>.acceptUnencryptedBoot`](profile-options.md#safixsecretsnameacceptunencryptedboot).
 
 #### `flake.safix.catalogue.<name>.delivery`
 
@@ -359,6 +428,15 @@ How `safix generate` mints this secret's value, or `null` when the value comes f
 
 The [`flake.safix.rotation`](#flakesafixrotation) policy deciding how long this value may live, or `null` for a value with no deadline.
 The deadline is the entry's last recorded write plus the policy's interval, and an entry with a policy and no timestamp record is due at once.
+
+#### `flake.safix.catalogue.<name>.recoverableBy`
+
+*Type:* list of strings. *Default:* `[ ]`.
+
+The recovery keys, by name in [`flake.safix.recoveryKeys`](#flakesafixrecoverykeys), that open this value besides whoever holds it.
+Each joins the entry's audience, so the entry lives in a file no entry without the same keys shares.
+On a `shared` entry it applies to every carrier.
+A public output of a generator may not name one, because it is not encrypted.
 
 #### `flake.safix.catalogue.<name>.sopsFile`
 
@@ -417,7 +495,7 @@ Whether the answer is also stored, byte for byte, as this generator's output of 
 The prompt's name must name an output of the generator, which is the entry it is declared on or one of its `files`, or evaluation refuses it.
 A generator whose every output is a persisted prompt needs no `script`, and runs nothing in the sandbox.
 A `hidden` or `multiline-hidden` answer persisted into an output with `secret = false` is refused, because it would publish in the clear a value read without echo.
-Only a declaration in nix can persist a prompt, because a `safix.toml` declares no prompts; there, `safix set` stores a typed value.
+In a `safix.toml`, a declaration's `prompt` table is a generator of one persisted prompt; see [Declaration file](declaration-file.md#a-declaration).
 
 #### `flake.safix.catalogue.<name>.generator.dependencies`
 
@@ -468,7 +546,7 @@ Derived rather than authored: true exactly when every entry this generator write
 
 #### `flake.safix.catalogue.<name>.generator.type`
 
-*Type:* null or one of the fifteen types below. *Default:* `null`.
+*Type:* null or one of the seventeen types below. *Default:* `null`.
 
 The kind of value to mint, or null for a script generator.
 A typed generator mints from its type and `options` instead of a script.
@@ -514,8 +592,11 @@ The type names, option names, defaults and bounds are secretspec's, so a `safix.
 | `command` | the declared command inside the sandbox, its standard output captured | nix and a sandbox backend | no |
 | `x509_identity` | a reviewed `openssl` script safix ships, inside the sandbox | nix and a sandbox backend | no |
 | `dhparams` | an RFC 7919 group by `openssl genpkey -genparam`, or a fresh safe prime by `openssl dhparam` | `openssl` | yes |
+| `pkcs12_keystore` | `openssl pkcs12 -export` over other entries, inside the sandbox | `openssl` 3 or later and a sandbox backend | yes |
+| `reencoded_private_key` | `openssl pkey` over another entry, inside the sandbox | `openssl` 3 or later and a sandbox backend | yes |
 
 The tools are the ones `SAFIX_AGE_KEYGEN`, `SAFIX_SSH_KEYGEN`, `SAFIX_GPG` and `SAFIX_OPENSSL` name, defaulting to the name on `PATH`.
+The last two types run that `openssl` inside the bubblewrap `SAFIX_BWRAP` names, or `bwrap` on `PATH`; on macOS the backend is the system's `sandbox-exec`.
 A tool that cannot be started or exits non-zero is refused with `safix::generator_tool_failed`, naming the variable.
 A key type checks that its halves belong together before anything is written, and a disagreement is refused with `safix::typed_generator_mismatch`.
 The memory of a tool that mints a value is the tool's, outside the zeroing safix applies to its own buffers; files the tool writes stay inside the staging root and are shredded with it.
@@ -538,6 +619,8 @@ The memory of a tool that mints a value is the tool's, outside the zeroing safix
 | `age_identity` | `hybrid` (`false`), safix only | |
 | `x509_identity` | `san` (required), `usages` (`["server_auth"]`), `valid_for` (`30d`), `issuer` (`self_signed`), `algorithm` (`p256`) | `san` a non-empty list of `dns:<name>` or `ip:<address>`; `usages` a non-empty subset of `server_auth` and `client_auth`, none twice; `valid_for` whole days from `1d` to `200d`; `issuer` only `self_signed`; `algorithm` only `p256` |
 | `dhparams` | `group` (`ffdhe4096`), `bits` (4096, `generated` only) | `group` one of `ffdhe2048`, `ffdhe3072`, `ffdhe4096`, `ffdhe6144`, `ffdhe8192` or `generated`; `bits` 2048 to 8192 |
+| `pkcs12_keystore` | `key` (required), `certificate` (required), `chain` (none), `password` (required unless `empty_password`), `empty_password` (`false`), `friendly_name` (none) | the first four name entries, no two the same; `password` and `empty_password = true` exclude each other; `friendly_name` non-empty, no control characters |
+| `reencoded_private_key` | `key` (required), `format` (required) | `key` names an entry; `format` `pkcs8`, `pkcs1` for an RSA key or `sec1` for an EC key |
 
 Where secretspec leaves a bound open (`password.length`, `hex.bytes`, `base64.bytes`), safix sets the one in this table.
 A declaration outside a bound is refused, never truncated.
@@ -558,9 +641,34 @@ Every other role reaches an entry only when a file of the generator names it wit
 | `openpgp_private_key` | armored transferable secret key | `public`: armored certificate; `fingerprint`: upper-case hex |
 | `x509_identity` | base64 of an empty-password PKCS#12 | `certificate`: PEM; `private_key`: PKCS#8 PEM, always encrypted |
 | `dhparams` | PKCS#3 `DH PARAMETERS` PEM | none |
+| `pkcs12_keystore` | the PKCS#12 file itself in a `binary` or `age` entry, one line of base64 of it in any other | none |
+| `reencoded_private_key` | PEM: `PRIVATE KEY`, `RSA PRIVATE KEY` or `EC PRIVATE KEY` | none |
 
 A tool's trailing newline is kept (PEM, armor, OpenSSH, the `authorized_keys` line); the single-line values safix composes carry none.
 A public role is published only when its file says `secret = false`.
+
+### Types that read other entries
+
+`pkcs12_keystore` and `reencoded_private_key` derive their value from the entries their options name.
+Those entries are the generator's dependencies: they order the run, carry a regeneration, and date `safix::check::derived_value_stale`.
+`dependencies` itself stays refused on them.
+
+An option names one of the person's own entries, an entry granted to them, or, in nix, another person's public output as `<owner>/<name>`.
+In `safix.toml` it is the declaration key of a stored entry of the same profile.
+Evaluation refuses an entry whose audience includes anyone who cannot read each source that is stored encrypted.
+
+What a source holds is judged when the value is minted, and refused with `safix::generator_source_refused` naming the option and the entry:
+
+- `key`: one unencrypted PEM private key, RSA, EC or Ed25519. An encrypted key, an OpenSSH key, a DSA key and any other algorithm are refused. `reencoded_private_key` also refuses an Ed25519 key, which has one form.
+- `certificate`: one PEM certificate, of that key.
+- `chain`: one or more PEM certificates, each the issuer of the one before it and the first the issuer of `certificate`, with no private key among them. Dates and trust are not judged.
+- `password`: 1 to 1023 bytes of UTF-8 with no line break and no NUL.
+
+A PKCS#12 file as any of the first three is refused with `safix::pkcs12_not_imported`.
+
+A keystore is written with AES-256-CBC, PBKDF2 with HMAC-SHA-256 and 200,000 iterations, and an HMAC-SHA-256 integrity check of 200,000 iterations; .NET's default loader accepts up to 300,000 in one derivation.
+Java's PKCS#12 reader does not accept a password outside printable ASCII for this encryption.
+Before a value is stored it is read back: the keystore is opened with its password and its key, certificate and chain are compared with the sources, and a re-encoded key's public half is compared with the source's.
 
 ### In `safix.toml`
 
@@ -575,6 +683,7 @@ The `generate` table holds the type's options beside four keys safix reads itsel
 
 Under a profile other than `default`, the entry and every `files` name are placed as `<entry>--<profile>`, and a `files` entry that profile does not declare is refused with `safix::declaration_invalid`.
 `script`, `prompts`, `dependencies` and `validation` in `generate` are refused with `safix::declaration_field_refused`; a script generator is declared in nix.
+A value that is one typed answer needs none of them: it is the declaration's own [`prompt`](declaration-file.md#a-declaration).
 Under a `safix.toml` resolved without nix, a run whose order holds a `command` or `x509_identity` generator refuses with `safix::needs_nix` before anything mints, naming those entries; every other entry can still be minted alone with `safix generate <user> <name>`.
 
 ### Differences from secretspec
@@ -584,6 +693,7 @@ Under a `safix.toml` resolved without nix, a run whose order holds a `command` o
 - Output that is empty or only whitespace from `command` is refused.
 - `command` and `x509_identity` need nix.
 - `hybrid` on `age_identity`, and `runtime_inputs` and `network` on `command`, exist only in safix.
+- `pkcs12_keystore` and `reencoded_private_key` exist only in safix, and are generators: their value is stored. secretspec's `pkcs12` derives an archive at delivery instead.
 - Derived types (`pkcs12`, `pkcs8_private_key`, `x509_certificate`, `x509_certificate_chain`, `x509_issuer_chain`) and `credentials` are refused; roles cover the same need at mint time.
 - An X.509 issuer other than `self_signed` is refused.
 
@@ -725,6 +835,15 @@ Overrides the rotation policy in this scope; `null` leaves the entry's policy st
 The age public key this machine's system scope already decrypts with, the `ssh-to-age` form of the host's ed25519 key, so declaring a machine mints no second identity.
 A host with only an RSA host key declares its `ssh-rsa` line, of 2048 bits or more, and derives from it with `safix.identity.deriveHostKeyTypes`; see [RSA host keys](../guides/migrating-from-sops-nix-and-agenix.md#rsa-host-keys).
 
+#### `flake.safix.machines.<name>.pending`
+
+*Type:* boolean. *Default:* `false`.
+
+Whether the machine is declared before its recipient is known, for a host that mints its identity at its first boot; accepted only while `recipient` is null.
+A grant to it is then accepted: files are encrypted to the rest of their audience, its configuration evaluates and builds, its installer refuses with `safix::machine_pending`, and `safix check` fails until it is enrolled.
+An entry with `neededFor = "users"` or `"initrd"` is refused at evaluation on it.
+See [Bringing up a new host](../guides/unattended-hosts.md#bringing-up-a-new-host).
+
 #### `flake.safix.machines.<name>.recipientNote`
 
 *Type:* null or lines. *Default:* `null`.
@@ -800,7 +919,7 @@ The people who scaffold for this organization, which places no key in any audien
 ## Naming a mapping
 
 A mapping's name is the identifier `safix sync` and `safix audit` narrow a run by, and belongs to neither side.
-It may not be a word those subcommands read as a target, so evaluation refuses these on every target: `clan`, `keepassxc`, `pass`, `bitwarden`, `1password`, `all`, `secret-service`, `lastpass`, `protonpass`, `dashlane`, `bws`, `passbolt`, `keeper`, `sops-file`, `age-dotenv`, `gopass`, `passage`, `ejson`, `kubernetes`, `macos-keychain`, `setec`, `openbao`, `hashicorp-vault`, `aws-secrets-manager`, `aws-parameter-store`, `google-secret-manager`, `azure-key-vault`, `scaleway-secret-manager`, `doppler`, `infisical`, `fly` and `cloudflare`.
+It may not be a word those subcommands read as a target, so evaluation refuses these on every target: `clan`, `keepassxc`, `pass`, `bitwarden`, `1password`, `all`, `secret-service`, `lastpass`, `protonpass`, `dashlane`, `bws`, `passbolt`, `keeper`, `sops-file`, `age-dotenv`, `gopass`, `passage`, `ejson`, `kubernetes`, `macos-keychain`, `setec`, `openbao`, `hashicorp-vault`, `aws-secrets-manager`, `aws-parameter-store`, `google-secret-manager`, `azure-key-vault`, `scaleway-secret-manager`, `doppler`, `infisical`, `fly`, `cloudflare`, `cloudflare-worker` and `vercel`.
 `all` names no target: it is reserved so that a mapping of that name is not mistaken for every mapping.
 
 ## The safix side of a mapping
@@ -1173,6 +1292,8 @@ A target whose one mode reads the store has its fields compared and never writte
 | `infisical` | `infisical` | all four | none | a `name` ending in `_SAFIX_SYNC_STATE` |
 | `fly` | `fly` | `backup` | none | nothing |
 | `cloudflare` | `cloudflare` | `backup` | none | nothing |
+| `cloudflareWorker` | `cloudflare-worker` | `backup` | none | nothing |
+| `vercel` | `vercel` | `backup` | none | nothing |
 
 What each command does with a mapping is in [Commands: password managers and the clan bridge](cli/password-managers.md), and a worked declaration of each target is in the guide its section names.
 
@@ -1745,6 +1866,63 @@ The secret's name in the store, which a binding names it by: letters, digits, hy
 *Type:* list of `"workers"`, `"ai_gateway"`, `"dex"`, `"access"`, `"containers"`, `"websearch"` or `"agents"`. *Default:* `[ "workers" ]`.
 
 The Cloudflare services that may use the secret, set when safix creates it and never changed or compared afterwards; an empty list lets none.
+
+## Cloudflare Workers
+
+The guide is [Staging a Cloudflare Worker's secret](../guides/cloudflare-worker-secrets.md).
+
+#### `flake.safix.cloudflareWorker.mappings.<name>.cloudflareWorker.account`
+
+*Type:* string. *No default.*
+
+The id of the Cloudflare account holding the Worker, 32 lowercase hexadecimal digits.
+
+#### `flake.safix.cloudflareWorker.mappings.<name>.cloudflareWorker.worker`
+
+*Type:* string. *No default.*
+
+The Worker's script name, with its Wrangler environment where it has one: lowercase letters, digits, `_` and `-`, not beginning with `-`.
+
+#### `flake.safix.cloudflareWorker.mappings.<name>.cloudflareWorker.name`
+
+*Type:* string. *No default.*
+
+The secret's name, which the Worker reads as `env.<name>`: letters, digits and underscores, not beginning with a digit.
+
+## Vercel environment variables
+
+The guide is [Copying a value into Vercel environment variables](../guides/vercel-environment-variables.md).
+Two mappings that name one variable, of one branch or of none, for an environment they share are refused.
+
+#### `flake.safix.vercel.mappings.<name>.vercel.team`
+
+*Type:* null or string. *Default:* `null`.
+
+The id of the team that owns the project, `team_` and letters and digits; `null` for a project of the token's own account.
+
+#### `flake.safix.vercel.mappings.<name>.vercel.project`
+
+*Type:* string. *No default.*
+
+The project's name or id: letters, digits and `._-`, not beginning with `.` or `-`.
+
+#### `flake.safix.vercel.mappings.<name>.vercel.name`
+
+*Type:* string. *No default.*
+
+The variable's name: letters, digits and underscores, not beginning with a digit.
+
+#### `flake.safix.vercel.mappings.<name>.vercel.targets`
+
+*Type:* list of `"production"`, `"preview"` or `"development"`. *No default.*
+
+The environments the variable is for, at least one.
+
+#### `flake.safix.vercel.mappings.<name>.vercel.branch`
+
+*Type:* null or string. *Default:* `null`.
+
+The Git branch the variable is for, allowed only where `preview` is the one environment; `null` for every branch.
 
 ## Mirrors
 

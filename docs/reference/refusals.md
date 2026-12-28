@@ -118,8 +118,10 @@ No message quotes a `default`: a refusal names the file, the table and the key.
 | `safix::generator_failed` | The generator exited non-zero | Its own diagnostics are above, on standard error; nothing was written |
 | `safix::generator_produced_nothing` | A generator produced an empty value for an output, or a `command` generator printed only whitespace | An empty value is the state a truncated write leaves behind, so fix the script |
 | `safix::randomness_unavailable` | The operating system's random source failed while a typed generator was minting | Nothing was minted and no weaker source is consulted; it names what the source reported |
-| `safix::generator_tool_failed` | A tool a typed generator drives (`age-keygen`, `ssh-keygen`, `gpg`) could not be started or exited non-zero | It names the tool, its status, and the environment variable that names the tool to run instead; nothing was written |
-| `safix::typed_generator_mismatch` | A typed generator's public half did not belong to its private half | It names the generator and the role; nothing was written |
+| `safix::generator_tool_failed` | A tool a typed generator drives (`age-keygen`, `ssh-keygen`, `gpg`, `openssl`) could not be started or exited non-zero | It names the tool, its status, and the environment variable that names the tool to run instead; nothing was written |
+| `safix::typed_generator_mismatch` | A typed generator's public half did not belong to its private half, or a derived value did not read back as its sources | It names the generator and the role; nothing was written |
+| `safix::generator_source_refused` | An entry a `pkcs12_keystore` or `reencoded_private_key` generator reads is not what the option naming it takes, such as an encrypted key, a certificate of another key or a chain out of order | It names the option, the entry and what to store instead, and quotes nothing the entry holds; nothing was written |
+| `safix::pkcs12_not_imported` | Such an entry holds a PKCS#12 file | It gives the `openssl pkcs12` commands that extract the PEM key, certificate and chain into entries; nothing was written |
 | `safix::validation_rejected` | The generator's validation rejected the candidate value | Fix the script or the validation; nothing was written |
 | `safix::cascade_declined` | The regeneration cascade was declined | Pass `--yes` to answer that confirmation in advance |
 | `safix::prune_declined` | `safix prune`'s removal of generated files no declaration names was declined | Nothing was removed; pass `--yes` to answer that confirmation in advance |
@@ -143,9 +145,13 @@ No message quotes a `default`: a refusal names the file, the table and the key.
 | `safix::variable_refused` | An entry would be delivered under a variable the loader, the shell, the runtime or safix itself reads, such as `PATH`, `LD_PRELOAD` or `BASH_ENV` | Declare the entry under another name; under `--format gha`, a name beginning `GITHUB_` is refused too |
 | `safix::variable_collision` | Two selected entries would be delivered under one variable | It names both entries; rename one or select one |
 | `safix::value_missing` | A selected required entry holds no value | It lists the entries to `safix set` and those to `safix generate` |
+| `safix::entry_not_stored` | A verb other than `run` named an entry declared `stored = false`, or one read from it | Deliver it with `safix run`, or drop `stored = false` to store a value |
+| `safix::prompt_needs_terminal` | `run` has entries to ask for and no terminal to ask on; nothing was decrypted or started | It names the entries; start it from a terminal, or give a stored one its value beforehand with `safix set` |
+| `safix::answer_empty` | A required entry `run` asked for was answered with nothing; nothing was decrypted or started | Run it again and answer, or declare the entry `required = false` |
 | `safix::presence_violated` | A presence group among the selected entries is not satisfied | It names the group's rule and its members |
 | `safix::encoding_invalid` | A decrypted value is not in its declared `encoding` | Store the value encoded; refused after decryption, naming the entry and no value |
 | `safix::extraction_failed` | A declared `extract` pointer selects nothing, or what it selects is not text | It names the entry, the format and the pointer; refused after decryption |
+| `safix::key_unconvertible` | A stored value cannot be delivered or installed as the certificate or key it is declared to convert to: it is empty or malformed, holds a key that is not PKCS#8 or is encrypted, more than one private key, or no certificate | It names the entry, the type and what was found, and no byte of the value; store what the type reads, or convert a key's structure with a generator |
 | `safix::composition_unresolved` | A `composed` reference names no deliverable entry or one holding no value, the references form a cycle, or the template does not parse | It names the entry and which of these it is; declare the referenced entry, let this person hold it, or correct the template |
 | `safix::value_not_environment_safe` | A value holds a NUL byte, which no environment variable can carry | Declare the entry `as_path = true` so that it is delivered as a file |
 | `safix::value_not_representable` | `env` was asked for a format that cannot spell the value | It names the entry, the format and why; `shell` spells every byte but NUL |
@@ -362,7 +368,7 @@ The targets added since the Secret Service share these codes; each message names
 | `safix::store_unusable` | A store, file or item is in a state safix cannot use: absent, not opened by your identities, locked, or governed by safix itself | What the message says; safix never unlocks a store and never creates one |
 | `safix::store_address_ambiguous` | A mapping's address names more than one item | Tell the items apart as the message says |
 | `safix::store_item_absent` | A pulling mapping's address holds nothing, or an empty value | Store the value there first, or declare the mapping the other way round |
-| `safix::store_mode_refused` | A mapping declares a mode its target cannot honour, or an `age-dotenv` mapping writes a file whose `allRecipientsAfterWrite` is empty | Change the mode, or complete the declaration; `fly` and `cloudflare` serve `backup` alone |
+| `safix::store_mode_refused` | A mapping declares a mode its target cannot honour, or an `age-dotenv` mapping writes a file whose `allRecipientsAfterWrite` is empty | Change the mode, or complete the declaration; `fly`, `cloudflare`, `cloudflare-worker` and `vercel` serve `backup` alone |
 | `safix::store_write_refused` | safix will not make this write: the value would stay readable, the store cannot carry it, or the write would lock you out | What the message says; the store is as it was |
 | `safix::store_write_not_held` | The store did not give back the value just written | Look at the item with the store's own tool before running safix again |
 | `safix::store_tool_failed` | The target's own command refused over one address | The message shows the command line, which carries no value, and what it said |
@@ -383,8 +389,13 @@ The targets added since the Secret Service share these codes; each message names
 | `safix::secret_store_address_ambiguous` | One declared address names more than one secret | Give the mapping an address that names exactly one |
 | `safix::secret_store_value_too_large` | The value is longer than the store keeps in one secret | Keep the entry out of the store, or split it into entries that fit; nothing was sent |
 | `safix::secret_store_write_unverified` | A write was reported as done and the secret did not read back as the value that was sent | Look at the secret in the store: it was changed on the way or by another writer; the version it superseded is still there; run sync again once you know which value is right |
-| `safix::secret_store_name_exists` | The name exists in a store that never returns a value, such as Fly.io or Cloudflare Secrets Store, so safix can neither compare it nor replace it | Nothing, if the secret is the one you want; otherwise replace it yourself with the command the refusal prints, which overwrites |
+| `safix::secret_store_name_exists` | The name exists in a store that never returns a value, such as Fly.io, Cloudflare Secrets Store or Vercel, or in a Worker's deployed version, so safix can neither compare it nor replace it | Nothing, if the secret is the one you want; otherwise replace it yourself with the command the refusal prints, which overwrites |
 | `safix::secret_store_client_too_old` | The store's client predates an option safix needs to keep the token out of argument vectors | Install the version the refusal names, or point safix at one with the variable it names |
+| `safix::worker_version_undeployed` | The latest version of a Cloudflare Worker is not the only one deployed, so deploying what safix stages would put more into service than the secret | Deploy the latest version alone with the command the refusal prints, or finish the rollout, and run `sync` again |
+| `safix::worker_secret_staged` | A Worker has the secret in a version nobody has deployed, and not in the deployed one | Deploy that version with the command the refusal prints, if it is the one you want |
+| `safix::worker_binding_exists` | A Worker has a binding by the secret's name that is not a secret, such as a plain-text variable | Remove the binding from the Worker, or map the entry to another name |
+| `safix::worker_stage_conflict` | The version safix made is not the one it asked for: another version came in between, its other bindings differ, or the deployment changed | Do not deploy the version the refusal names; look at what else changed the Worker, then stage again |
+| `safix::worker_stage_unconfirmed` | Cloudflare did not say what became of a change safix sent, or its list did not show the version in time | Run `safix audit cloudflare-worker`, and deploy the version only once you know what it holds |
 
 ## One entry across stores
 
@@ -416,7 +427,7 @@ The targets added since the Secret Service share these codes; each message names
 
 | Code | What it means | Remedy |
 | --- | --- | --- |
-| `safix::machine_has_no_recipient` | The machine is declared with no recipient, so there is nothing to check supplied identity material against | Declare that machine's recipient |
+| `safix::machine_has_no_recipient` | The machine is declared with no recipient, so there is nothing to check supplied identity material against | Declare that machine's recipient, and remove its `pending` where it has one |
 | `safix::upload_needs_identity` | A host identity was to be written and none was supplied | Pass `--identity`; nothing was written |
 | `safix::supplied_identity_mismatch` | The supplied identity derives to something other than the machine's declared recipient | It names both; seeding it would not match what that machine's audience is already wrapped to |
 | `safix::presented_identity_mismatch` | The machine already presents a host key that is neither absent nor its declared recipient | Seed it anyway with `--force` and a matching `--identity`, or investigate first |
@@ -453,6 +464,7 @@ The targets added since the Secret Service share these codes; each message names
 | `safix::install_mount_failed` | A secret store's filesystem could not be mounted | It names the filesystem and the path |
 | `safix::install_runtime_dir_unknown` | The variable a user-mode manifest's `%r` expands from names no runtime directory | It names the variable |
 | `safix::install_ssh_key_command_failed` | The command `identity.sshKeyCommand` names could not be run, exited non-zero, printed nothing, or printed a key that does not convert | It names the program and how it failed; its own error output is above |
+| `safix::machine_pending` | The host is declared `pending`, so no recipient is declared for it and there is nothing to install; the store is as it was | The host's recipient is printed above it; set `flake.safix.machines.<name>.recipient` to it, remove `pending`, run `safix fix` and deploy again |
 | `safix::install_copy_destination_unsafe` | A copy is declared at a path whose filesystem keeps a value less well than the store does | It names the entry, the path and the filesystem; place the copy at its default path, or on ramfs or a `noswap` tmpfs |
 
 ## Migration

@@ -16,6 +16,8 @@
 # evaluation sees no symlink to resolve.
 { lib }:
 let
+  typed = import ./typed.nix { inherit lib; };
+
   namePattern = "[a-z0-9][a-z0-9_-]*";
   isName = s: builtins.match namePattern s != null;
   isEnvironmentShaped = s: builtins.match "[A-Z][A-Z0-9_]*" s != null;
@@ -38,6 +40,7 @@ let
     "users"
     "activation"
     "initrd"
+    "bootloader"
   ];
   deliveries = [
     "link"
@@ -59,13 +62,31 @@ let
     "age_identity"
     "x509_identity"
     "dhparams"
+    "pkcs12_keystore"
+    "reencoded_private_key"
   ];
   conversionTypes = [
-    "pkcs12"
-    "pkcs8_private_key"
     "x509_certificate"
     "x509_certificate_chain"
     "x509_issuer_chain"
+    "pkcs8_private_key"
+  ];
+  # The conversion types that are one block, which DER can carry.
+  derTypes = [
+    "x509_certificate"
+    "pkcs8_private_key"
+  ];
+  # What `format` names beside a conversion type. No ciphertext format shares a
+  # name with either, so one field reads as one or the other and never as both.
+  keyEncodings = [
+    "pem"
+    "der"
+  ];
+  promptKinds = [
+    "hidden"
+    "line"
+    "multiline"
+    "multiline-hidden"
   ];
   encodings = [
     "base64"
@@ -80,8 +101,10 @@ let
     nixCustody = "custody is declared on each secret, with held_by, shared_with and carried_by";
     nixHosts = "a per-host or per-tag scope reaches hosts, which are declared in nix only";
     nixEscrow = "escrow and delegation reach organizations, which are declared in nix only";
-    noPrompt = "safix asks for no value from a declaration; set one with safix set";
-    noConversion = "safix does not convert between key formats; store the format the consumer reads";
+    noConversion = "without `extract` it is read only where `type` is x509_certificate, x509_certificate_chain, x509_issuer_chain or pkcs8_private_key and `from` names the entry converted";
+    noPkcs12 = "safix imports no PKCS#12 archive, because decoding containers other tools wrote has a poor security record; extract the certificate and the key as PEM and store those";
+    noCredentials = "safix opens no password-protected key or archive, so a declaration binds no password to one";
+    noKeyEncoding = "pem and der are the encodings of a conversion `type`; on a stored declaration `format` is the ciphertext format";
     noPath = "where a value lands is a host's choice, declared in nix";
     noScript = "a script generator is declared in nix only";
     nixBridge = "the clan bridge reads a clan flake, which only a nix evaluation can open";
@@ -117,8 +140,7 @@ let
     providers = reasons.providers;
     ref = reasons.providers;
     refs = reasons.providers;
-    prompt = reasons.noPrompt;
-    credentials = reasons.noConversion;
+    credentials = reasons.noCredentials;
     path = reasons.noPath;
     generator = reasons.noScript;
     needed_for_users = reasons.neededForUsers;
@@ -374,6 +396,35 @@ let
       generate = if p ? generate then strings file at "generate" p.generate else null;
     };
 
+  # `[recovery_keys.<name>]`. The recipient is judged by the resolver's
+  # `recipientErrors`, as a flake's own declaration is.
+  readRecoveryKey =
+    file: name: value:
+    let
+      at = "[recovery_keys.${named file "[recovery_keys]" "the recovery key name" name}]";
+      k = readFields {
+        inherit file;
+        table = at;
+        attrs = table file at value;
+        known = [
+          "recipient"
+          "note"
+        ];
+      };
+    in
+    {
+      recipient =
+        if k ? recipient then
+          string file at "recipient" k.recipient
+        else
+          invalid file at "`recipient` is missing";
+      note =
+        if k ? note then
+          string file at "note" k.note
+        else
+          invalid file at "`note` is missing; it says where the key is kept";
+    };
+
   readRotation =
     file: policy: value:
     let
@@ -519,6 +570,41 @@ let
     else
       invalid file at "`extract.format` is neither \"json\" nor \"ini\"";
 
+  # `prompt`: false for none, true for one hidden line, or a table saying how
+  # the value is asked for.
+  readPrompt =
+    file: at: value:
+    let
+      unknown = lib.filter (
+        k:
+        !(builtins.elem k [
+          "type"
+          "description"
+        ])
+      ) (builtins.attrNames value);
+      type = if value ? type then string file at "prompt.type" value.type else "hidden";
+      description = optional value "description" (string file at "prompt.description");
+    in
+    if builtins.isBool value then
+      {
+        asks = value;
+        table = false;
+        type = "hidden";
+        description = null;
+      }
+    else if !(builtins.isAttrs value) then
+      invalid file at "`prompt` is neither true, false nor a table"
+    else if unknown != [ ] then
+      invalid file at "`prompt.${builtins.head unknown}` is not a field safix reads here"
+    else if !(builtins.elem type promptKinds) then
+      invalid file at "`prompt.type` is not hidden, line, multiline or multiline-hidden"
+    else
+      builtins.seq description {
+        asks = true;
+        table = true;
+        inherit type description;
+      };
+
   # `generate`: false for none, true for the type's defaults, or a table of the
   # type's options beside the keys safix reads itself.
   readGenerate =
@@ -635,6 +721,8 @@ let
     "generate"
     "as_path"
     "redact"
+    "prompt"
+    "stored"
     "composed"
     "encoding"
     "extract"
@@ -642,6 +730,7 @@ let
     "held_by"
     "shared_with"
     "carried_by"
+    "recoverable_by"
     "shared"
     "format"
     "sops_key"
@@ -650,6 +739,7 @@ let
     "owner"
     "group"
     "needed_for"
+    "accept_unencrypted_boot"
     "delivery"
     "intermediary"
     "restart_units"
@@ -674,9 +764,9 @@ let
         let
           t = string file at "type" v;
         in
-        if builtins.elem t conversionTypes then
-          refused file at "type" reasons.noConversion
-        else if builtins.elem t types then
+        if t == "pkcs12" then
+          refused file at "type" reasons.noPkcs12
+        else if builtins.elem t (types ++ conversionTypes) then
           t
         else
           invalid file at "`type` is not a secret type safix knows"
@@ -686,12 +776,11 @@ let
         let
           f = string file at "format" v;
         in
-        if f == "pem" || f == "der" then
-          refused file at "format" reasons.noConversion
-        else if builtins.elem f formats then
+        if builtins.elem f (formats ++ keyEncodings) then
           f
         else
-          invalid file at "`format` is not yaml, json, dotenv, ini, binary or age"
+          invalid file at
+            "`format` is not yaml, json, dotenv, ini, binary or age, nor pem or der beside a conversion `type`"
       );
       extract = optional d "extract" (readExtract file at);
       from = optional d "from" (
@@ -700,9 +789,7 @@ let
           source = string file at "from" v;
           shaped = ofKey source;
         in
-        if extract == null then
-          refused file at "from" reasons.noConversion
-        else if shaped == null then
+        if shaped == null then
           invalid file at "`from` names `${source}`, which is not a declaration key"
         else
           shaped.entry
@@ -737,6 +824,8 @@ let
         default = str "default";
         asPath = bool "as_path";
         redact = bool "redact";
+        prompt = optional d "prompt" (readPrompt file at);
+        stored = bool "stored";
         encoding = optional d "encoding" (
           v:
           let
@@ -748,9 +837,13 @@ let
             invalid file at "`encoding` is not base64, base64url or hex"
         );
         extract = if extract == null then null else extract // { inherit from; };
+        # What `from` names without `extract`, which only a conversion type
+        # accepts; the type may be inherited, so `judge` decides it.
+        convertFrom = if extract == null then from else null;
         heldBy = str "held_by";
         sharedWith = list "shared_with";
         carriedBy = list "carried_by";
+        recoverableBy = list "recoverable_by";
         shared = bool "shared";
         sopsKey = str "sops_key";
         rotation = str "rotation";
@@ -765,8 +858,9 @@ let
           if builtins.elem p phases then
             p
           else
-            invalid file at "`needed_for` is not services, users, activation or initrd"
+            invalid file at "`needed_for` is not services, users, activation, initrd or bootloader"
         );
+        acceptUnencryptedBoot = bool "accept_unencrypted_boot";
         delivery = optional d "delivery" (
           v:
           let
@@ -1071,6 +1165,7 @@ let
           "storage"
           "rotation"
           "age_plugins"
+          "recovery_keys"
           "profiles"
           "scopes"
         ]
@@ -1094,6 +1189,9 @@ let
       );
       agePlugins = lib.mapAttrs (readAgePlugin label) (
         if top ? age_plugins then table label "[age_plugins]" top.age_plugins else { }
+      );
+      recoveryKeys = lib.mapAttrs (readRecoveryKey label) (
+        if top ? recovery_keys then table label "[recovery_keys]" top.recovery_keys else { }
       );
       profiles = lib.mapAttrs (readProfile label) (
         if top ? profiles then table label "[profiles]" top.profiles else { }
@@ -1166,7 +1264,10 @@ let
     "shared"
   ];
 
+  # `recoverableBy` moves apart from the custody group: who holds a value and
+  # which keys open it besides are written, inherited and cleared separately.
   placementFields = custodyFields ++ [
+    "recoverableBy"
     "format"
     "sopsKey"
     "rotation"
@@ -1174,6 +1275,7 @@ let
     "owner"
     "group"
     "neededFor"
+    "acceptUnencryptedBoot"
     "delivery"
     "intermediary"
     "restartUnits"
@@ -1215,6 +1317,7 @@ let
       storage = lib.foldl' (acc: f: acc // f.storage) { } files;
       rotation = lib.foldl' (acc: f: acc // f.rotation) { } files;
       agePlugins = lib.foldl' (acc: f: acc // f.agePlugins) { } files;
+      recoveryKeys = lib.foldl' (acc: f: acc // f.recoveryKeys) { } files;
       scopes = lib.foldl' (acc: f: acc // f.scopes) { } files;
       # A target's scalar and one mapping are replaced by name; a mirror is
       # replaced whole.
@@ -1259,6 +1362,7 @@ let
         storage
         rotation
         agePlugins
+        recoveryKeys
         scopes
         profiles
         stores
@@ -1285,6 +1389,9 @@ let
         at: field: user:
         if isUser user then
           user
+        else if merged.recoveryKeys ? ${user} then
+          invalid file at
+            "`${field}` names '${user}', a recovery key, which holds nothing; name it in `recoverable_by`"
         else
           invalid file at "`${field}` names '${user}', which is not a declared user of [users]";
 
@@ -1331,13 +1438,76 @@ let
               }
           );
 
-      effectiveOf =
-        at: defaults: d:
+      recoverableByOf =
+        at: d:
         let
-          derived = d.composed != null || (d.extract != null && d.extract.from != null);
+          names = if d.recoverableBy == null then [ ] else d.recoverableBy;
+          declaredKey =
+            name:
+            if merged.recoveryKeys ? ${name} then
+              name
+            else
+              invalid file at "`recoverable_by` names '${name}', which [recovery_keys] does not declare";
+        in
+        if builtins.length (lib.unique names) != builtins.length names then
+          invalid file at "`recoverable_by` names one recovery key twice"
+        else
+          lib.sort (a: b: a < b) (map declaredKey names);
+
+      # The conversion a declaration's `type` asks for, or null.
+      conversionOf =
+        at: d:
+        let
+          format = if d.format == null then "pem" else d.format;
+        in
+        if !(builtins.elem d.kind conversionTypes) then
+          if d.convertFrom != null then
+            refused file at "from" reasons.noConversion
+          else if builtins.elem d.format keyEncodings then
+            refused file at "format" reasons.noKeyEncoding
+          else
+            null
+        else if d.composed != null || d.extract != null || d.encoding != null then
+          invalid file at
+            "converts another declaration's value, so it sets no composed, extract or encoding; those belong on the declaration `from` names"
+        else if d.convertFrom == null then
+          invalid file at
+            "sets the conversion type ${d.kind} without `from`, which names the declaration converted"
+        else if !(builtins.elem format keyEncodings) then
+          invalid file at
+            "beside a conversion `type`, `format` is pem or der; the ciphertext format belongs on the declaration `from` names"
+        else if format == "der" && !(builtins.elem d.kind derTypes) then
+          invalid file at "asks for ${d.kind} as der; a chain is several certificates, which only pem carries"
+        else if format == "der" && d.asPath != true then
+          invalid file at
+            "asks for der, whose bytes no environment variable carries; set as_path = true to deliver a file"
+        else
+          {
+            type = d.kind;
+            inherit format;
+            from = d.convertFrom;
+          };
+
+      effectiveOf =
+        at: defaults: written:
+        let
+          conversion = conversionOf at written;
+          # A conversion's `format` is its own and places nothing.
+          d = if conversion == null then written else written // { format = null; };
+          derived = conversion != null || d.composed != null || (d.extract != null && d.extract.from != null);
+          unstored = d.stored == false;
+          # How the value is asked for, or null when only a flag has safix ask.
+          prompt =
+            if d.prompt == null || !d.prompt.asks then
+              null
+            else
+              {
+                inherit (d.prompt) table type;
+                description = if d.prompt.description != null then d.prompt.description else d.description;
+              };
           explicit = d.required;
           default =
-            if derived || explicit != null then
+            if derived || unstored || prompt != null || explicit != null then
               d.default
             else if d.default != null then
               d.default
@@ -1378,6 +1548,23 @@ let
           invalid file at "a declaration derived with `from` sets no default"
         else if explicit != null && (explicit.flag or false) && d.default != null then
           invalid file at "sets both `default` and `required = true`"
+        else if derived && (prompt != null || d.stored != null) then
+          invalid file at
+            "is derived from other declarations, so safix neither asks for it nor stores it; drop `prompt` and `stored`"
+        else if unstored && d.prompt != null && !d.prompt.asks then
+          invalid file at
+            "sets both `stored = false` and `prompt = false`; a value that is not stored is asked for each run"
+        else if unstored && (d.default != null || d.generate != null) then
+          invalid file at
+            "sets `stored = false` beside `default` or `generate`; the value is asked for each run, and nothing stands in for it"
+        else if unstored && lib.any (f: d.${f} != null) placementFields then
+          invalid file at
+            "sets `stored = false`, so it has no placement; drop its custody and storage fields, or declare it in a profile that does not inherit them"
+        else if prompt != null && !unstored && (d.default != null || d.generate != null) then
+          invalid file at "sets `prompt` beside `default` or `generate`; one value has one source"
+        else if prompt != null && !unstored && !required.value then
+          invalid file at
+            "sets `prompt` on a value that is not required; safix asks for a stored value only when its absence would refuse the run, so set `required = true` or drop `prompt`"
         else if derived && lib.any (f: d.${f} != null) placementFields then
           invalid file at
             "is derived rather than stored, so it has no placement; drop its custody and storage fields"
@@ -1397,17 +1584,19 @@ let
               generate
               redact
               ;
+            inherit conversion;
             variable = if d.variable != null then d.variable else d.derivedVariable;
             required = required.value;
             inherit (required) atLeastOne exactlyOne;
-            inherit default;
+            inherit default prompt unstored;
             asPath = if d.asPath == null then false else d.asPath;
             storing =
-              if derived then
+              if derived || unstored then
                 null
               else
                 {
                   custody = custodyOf at d;
+                  recoverableBy = recoverableByOf at d;
                   format = if d.format == null then "yaml" else d.format;
                   inherit (d)
                     sopsKey
@@ -1416,7 +1605,20 @@ let
                     owner
                     group
                     ;
-                  neededFor = if d.neededFor == null then "services" else d.neededFor;
+                  neededFor =
+                    if d.neededFor == "bootloader" && d.acceptUnencryptedBoot != true then
+                      invalid file at
+                        "`${d.key}` has needed_for = \"bootloader\", so the boot loader writes its value to the boot partition, which on most machines is not encrypted; set accept_unencrypted_boot = true to accept that"
+                    else if d.neededFor == null then
+                      "services"
+                    else
+                      d.neededFor;
+                  acceptUnencryptedBoot =
+                    if d.acceptUnencryptedBoot == true && d.neededFor != "bootloader" then
+                      invalid file at
+                        "`${d.key}` sets accept_unencrypted_boot, which only needed_for = \"bootloader\" takes"
+                    else
+                      d.acceptUnencryptedBoot == true;
                   delivery = if d.delivery == null then "link" else d.delivery;
                   intermediary = if d.intermediary == null then false else d.intermediary;
                   restartUnits = if d.restartUnits == null then [ ] else d.restartUnits;
@@ -1443,12 +1645,31 @@ let
                 ) (composedReferences e.composed)
             )
             ++ (
-              if e.extract == null || e.extract.from == null then
+              let
+                source =
+                  if e.conversion != null then
+                    e.conversion.from
+                  else if e.extract != null then
+                    e.extract.from
+                  else
+                    null;
+                read = effective.${source};
+              in
+              if source == null then
                 [ ]
-              else if effective ? ${e.extract.from} then
-                [ e.extract.from ]
+              else if !(effective ? ${source}) then
+                invalid file at "`${e.key}` reads from '${source}', which this profile does not declare"
+              else if read.conversion != null then
+                invalid file at
+                  "`${e.key}` reads from `${read.key}`, which is converted itself; name the declaration that one reads from"
+              else if e.conversion != null && read.kind == "x509_identity" then
+                invalid file at
+                  "`${e.key}` converts `${read.key}`, an x509_identity, which is a PKCS#12 archive and is not decoded; convert the certificate or private_key output of its generator"
+              else if e.conversion != null && read.kind == "pkcs12_keystore" then
+                invalid file at
+                  "`${e.key}` converts `${read.key}`, a pkcs12_keystore, which is a PKCS#12 archive and is not decoded; convert the declaration its key or certificate comes from"
               else
-                invalid file at "`${e.key}` reads from '${e.extract.from}', which this profile does not declare"
+                [ source ]
             );
           edges = lib.mapAttrs edgesOf effective;
           sorted = lib.toposort (a: b: builtins.elem a edges.${b}) (builtins.attrNames edges);
@@ -1485,7 +1706,8 @@ let
           invalid file at
             "presence group '${builtins.head (builtins.attrNames bad)}' mixes modes or has one member";
 
-      # Every `generate.files` entry is a declaration of the same profile.
+      # Every `generate.files` entry, and every entry an option names as a
+      # source, is a declaration of the same profile.
       generatedFilesErrors =
         name: effective:
         builtins.deepSeq (lib.mapAttrsToList (
@@ -1495,12 +1717,33 @@ let
           else
             lib.mapAttrsToList (
               entry: f:
-              if effective ? ${entry} then
+              if effective ? ${entry} && (effective.${entry}.unstored || effective.${entry}.prompt != null) then
+                invalid file "[profiles.${name}.${e.key}]"
+                  "`generate.files` names `${f.key}`, which is asked for rather than generated"
+              else if effective ? ${entry} then
                 true
               else
                 invalid file "[profiles.${name}.${e.key}]"
                   "`generate.files` names `${f.key}`, which profile '${name}' does not declare"
             ) e.generate.files
+            ++ map (
+              option:
+              let
+                key = e.generate.options.${option};
+                shaped = ofKey key;
+                refuse = invalid file "[profiles.${name}.${e.key}]";
+              in
+              if shaped == null then
+                refuse "`generate.${option}` names `${key}`, which is not a declaration key"
+              else if !(effective ? ${shaped.entry}) then
+                refuse "`generate.${option}` names `${key}`, which profile '${name}' does not declare"
+              else if effective.${shaped.entry}.unstored then
+                refuse "`generate.${option}` names `${key}`, which is asked for each run rather than stored, so a generator cannot read it"
+              else if effective.${shaped.entry}.storing == null then
+                refuse "`generate.${option}` names `${key}`, which is derived rather than stored, so a generator cannot read it"
+              else
+                true
+            ) (sourceOptions e)
         ) effective) true;
 
       profileOf =
@@ -1564,6 +1807,8 @@ let
         ;
       inherit shared;
     }
+    // lib.optionalAttrs (storing.recoverableBy != [ ]) { inherit (storing) recoverableBy; }
+    // lib.optionalAttrs storing.acceptUnencryptedBoot { acceptUnencryptedBoot = true; }
     // lib.filterAttrs (_: v: v != null) {
       inherit (storing)
         sopsKey
@@ -1575,16 +1820,39 @@ let
       inherit generator;
     };
 
-  # A typed generator under one profile, its `files` named as the entries
-  # they place; the module's defaults fill what the declaration leaves out.
+  # The options of a declaration's generator that name another declaration.
+  sourceOptions =
+    e:
+    lib.filter (option: builtins.isString (e.generate.options.${option} or null)) (
+      typed.sources.${e.kind} or [ ]
+    );
+
+  # A typed generator under one profile, its `files` and the entries its
+  # options name as sources named as the entries they place; the module's
+  # defaults fill what the declaration leaves out.
+  #
+  # `prompt = { … }` on a stored entry is the generator `prompts.<name>.persist`
+  # declares: no script, and one prompt of the entry's own name.
   generatorOf =
-    profile: e:
-    if e.generate == null then
+    profile: name: e:
+    if e.prompt != null && e.prompt.table then
+      {
+        prompts.${name} = {
+          inherit (e.prompt) type;
+          persist = true;
+        }
+        // lib.optionalAttrs (e.prompt.description != null) { inherit (e.prompt) description; };
+      }
+    else if e.generate == null then
       null
     else
       {
         type = e.kind;
-        inherit (e.generate) options;
+        options =
+          e.generate.options
+          // lib.genAttrs (sourceOptions e) (
+            option: placementName (ofKey e.generate.options.${option}).entry profile
+          );
         files = lib.mapAttrs' (
           entry: f:
           lib.nameValuePair (placementName entry profile) (
@@ -1606,7 +1874,7 @@ let
               lib.optional (e.storing != null) {
                 name = placementName entry profile;
                 inherit (e) storing;
-                generator = generatorOf profile e;
+                generator = generatorOf profile (placementName entry profile) e;
               }
             ) entries
           )
@@ -1664,6 +1932,7 @@ let
       inherit (judged.project) requireReason;
       inherit (judged) stores;
       inherit (judged) agePlugins;
+      inherit (judged) recoveryKeys;
     };
 
   holdersOf =
@@ -1672,6 +1941,19 @@ let
       lib.unique (if custody ? holder then [ custody.holder ] ++ custody.sharedWith else custody.carriers)
     );
 
+  # `prompt` and `stored`, written only where declared, so declarations using
+  # neither project what they did before the fields existed.
+  askedContract =
+    e:
+    lib.optionalAttrs (e.prompt != null) {
+      prompt = if e.prompt.table then { inherit (e.prompt) type description; } else true;
+    }
+    // lib.optionalAttrs e.unstored { stored = false; };
+
+  # Present only where declared, so that every other contract stays the one a
+  # reader without this field accepts.
+  conversionField = e: lib.optionalAttrs (e.conversion != null) { inherit (e) conversion; };
+
   contractOf = judged: {
     project = {
       inherit (judged.project) name revision;
@@ -1679,7 +1961,9 @@ let
     profiles = lib.mapAttrs (
       profile:
       lib.mapAttrs (
-        entry: e: {
+        entry: e:
+        conversionField e
+        // {
           placement = if e.storing == null then null else placementName entry profile;
           holders = if e.storing == null then [ ] else holdersOf e.storing.custody;
           inherit (e)
@@ -1705,6 +1989,7 @@ let
             else
               true;
         }
+        // askedContract e
       )
     ) judged.profiles;
     inherit (judged) scopes redactedScopes;
@@ -1726,8 +2011,13 @@ in
   # forms mean one thing and refuse one thing. `holders` maps each placement
   # name to the users who hold it, in name order: in the nix form a stored
   # entry's placement is declared under `users` or `catalogue`, not here.
+  # `generated` names the placements a generator writes by anything but asking.
   moduleContract =
-    { delivery, holders }:
+    {
+      delivery,
+      holders,
+      generated ? [ ],
+    }:
     let
       label = "flake.safix.delivery, read as [profiles.default] and [scopes] of a declaration file";
       written = lib.filterAttrs (_: v: v != null);
@@ -1740,7 +2030,13 @@ in
             composed
             encoding
             redact
+            stored
             ;
+          prompt =
+            if d.prompt == null || builtins.isBool d.prompt then
+              d.prompt
+            else
+              written { inherit (d.prompt) type description; };
           required =
             if d.required == null || builtins.isBool d.required then
               d.required
@@ -1751,14 +2047,37 @@ in
               };
           as_path = d.asPath;
           extract = if d.extract == null then null else { inherit (d.extract) format pointer; };
-          from = if d.extract == null then null else d.extract.from;
+          from = if d.extract == null then d.from else d.extract.from;
+          inherit (d) type format;
         };
+      # What the nix form states elsewhere or in one place only, refused here
+      # rather than read and dropped.
+      misplaced = lib.concatLists (
+        lib.mapAttrsToList (
+          name: d:
+          let
+            at = "[profiles.${defaultProfile}.${name}]";
+          in
+          lib.optional (d.extract != null && d.from != null) (
+            invalid label at "sets `from` beside `extract`; an extraction names its source as `extract.from`"
+          )
+          ++ lib.optional (builtins.elem d.type types) (
+            invalid label at
+              "sets a `type` that converts nothing; what is generated is declared on the entry's generator"
+          )
+          ++ lib.optional (builtins.elem d.format formats) (
+            invalid label at
+              "sets a ciphertext `format`, which is declared on the entry under `users` or `catalogue`"
+          )
+        ) delivery.entries
+      );
       judged = judge {
         file = label;
         project = null;
         users = { };
         storage = { };
         rotation = { };
+        recoveryKeys = { };
         profiles = lib.optionalAttrs (delivery.entries != { }) {
           ${defaultProfile} = readProfile label defaultProfile (
             lib.mapAttrs (_: declarationOf) delivery.entries
@@ -1776,11 +2095,21 @@ in
         let
           stored = e.storing != null;
         in
-        if stored && !(holders ? ${entry}) then
+        if e.unstored && holders ? ${entry} then
+          invalid label "[profiles.${defaultProfile}.${e.key}]"
+            "sets `stored = false`, and ${lib.head holders.${entry}} holds a placement named '${entry}'; drop it from `users` and `catalogue`, or drop `stored`"
+        else if stored && e.prompt != null && e.prompt.table then
+          invalid label "[profiles.${defaultProfile}.${e.key}]"
+            "sets a `prompt` table on a stored entry; declare `generator.prompts.${entry}` with `persist = true` on the entry itself, and `prompt = true` here to have `safix run` ask"
+        else if stored && e.prompt != null && builtins.elem entry generated then
+          invalid label "[profiles.${defaultProfile}.${e.key}]"
+            "sets `prompt` on an entry a generator mints; `safix generate` writes it"
+        else if stored && !(holders ? ${entry}) then
           invalid label "[profiles.${defaultProfile}.${e.key}]"
             "is stored, and no user holds a placement named '${entry}'; declare it under `users` or `catalogue`"
         else
-          {
+          conversionField e
+          // {
             placement = if stored then entry else null;
             holders = if stored then holders.${entry} else [ ];
             inherit (e)
@@ -1799,9 +2128,12 @@ in
             };
             type = e.kind;
             generate = null;
-          };
+          }
+          // askedContract e;
     in
-    if delivery.entries ? defaults then
+    if misplaced != [ ] then
+      builtins.head misplaced
+    else if delivery.entries ? defaults then
       invalid label "[profiles.${defaultProfile}]" "`defaults` is not an entry name"
     else if delivery.entries == { } && delivery.scopes == { } then
       emptyContract
@@ -1811,6 +2143,28 @@ in
         profiles = lib.mapAttrs (_: lib.mapAttrs entryOf) judged.profiles;
         inherit (judged) scopes redactedScopes;
       };
+
+  # The placement name each entry declared `stored = false` would have, in the
+  # two forms. Read off the declarations alone, never off a placement.
+  unstoredOf =
+    contract:
+    lib.concatLists (
+      lib.mapAttrsToList (
+        profile: entries:
+        map (entry: placementName entry profile) (
+          builtins.attrNames (lib.filterAttrs (_: e: !(e.stored or true)) entries)
+        )
+      ) contract.profiles
+    );
+  unstoredOfDelivery =
+    delivery:
+    lib.concatMap (
+      key:
+      let
+        shaped = ofKey key;
+      in
+      lib.optional (delivery.entries.${key}.stored == false && shaped != null) shaped.entry
+    ) (builtins.attrNames delivery.entries);
 
   # The records one declaration file declares, judged. `root` bounds every
   # `extends` target.

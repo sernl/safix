@@ -1,8 +1,9 @@
 //! The registry resolved into the projection: placements, audiences, governed
 //! files, recipients, rotation and the generator plan, computed by the rules of
 //! `modules/flake/safix/resolve.nix` restricted to what a declaration file can
-//! declare — people, their entries and their grants, typed generators, and no
-//! machine, service, group, organization, vault or script generator.
+//! declare — people, their entries and their grants, typed generators and
+//! generators that ask for their value, and no machine, service, group,
+//! organization, vault or script.
 //!
 //! The reference stays the nix resolver. Every function here names the
 //! function of `resolve.nix` it follows, and the agreement check compares the
@@ -36,6 +37,15 @@
 //!   `declaration_invalid-grantee-without-recipient`.
 //! - `storageViolations` (`:305-340`): `declaration_invalid-storage-malformed`,
 //!   `declaration_invalid-storage-overlap`.
+//! - `subjectNameCollision` and `unsafeSubjectName`, for a recovery key and a
+//!   person: `declaration_invalid-recovery-key-called-like-a-user`,
+//!   `declaration_invalid-recovery-key-name`.
+//! - `emptyRecoveryNote`: `declaration_invalid-recovery-key-empty-note`.
+//! - `sharedRecoveryRecipient`:
+//!   `declaration_invalid-recovery-key-is-a-persons-recipient`,
+//!   `declaration_invalid-recovery-key-is-a-persons-spare`,
+//!   `declaration_invalid-recovery-key-is-another-recovery-key`.
+//! - `recoverablePublic`: `declaration_invalid-recovery-key-on-a-public-output`.
 //!
 //! Reachable in the registry's shape, but refused earlier by the parser or the
 //! merge, so the reference rule never sees such a registry:
@@ -55,10 +65,14 @@
 //!   since a carried entry names at least its carriers.
 //! - `ownAndShared` (`:2357-2373`): `declaration_invalid-grant-to-holder`.
 //! - `sharedTwice` (`:2374-2392`): `declaration_invalid-duplicate-grantee`.
+//! - `unknownRecoveryKey`: `declaration_invalid-recovery-key-undeclared`,
+//!   `declaration_invalid-recovery-key-names-a-user`,
+//!   `declaration_invalid-recovery-key-named-twice`.
 //!
 //! Unreachable, because each needs a machine, service, group, organization or
 //! silo, none of which a declaration file declares:
-//! `unsafeSubjectName` (`:1933-1940`), `subjectNameCollision` (`:1970-1986`),
+//! `unsafeSubjectName` (`:1933-1940`) and `subjectNameCollision`
+//! (`:1970-1986`) for any subject but a recovery key,
 //! `machineOwner` (`:2159-2168`), `serviceOwner` (`:2169-2181`),
 //! `undeclaredEscrow` (`:2182-2189`), `escrowToEmptyCustody` (`:2193-2203`),
 //! `emptyCustodyReach` (`:2204-2213`), `undeclaredManager` (`:2214-2221`),
@@ -66,7 +80,8 @@
 //! `serviceMachine` (`:2245-2252`), `unknownGroupMember` (`:2253-2264`),
 //! `groupCycle` (`:2265-2275`), `unknownSiloGroup` (`:2276-2283`),
 //! `groupInTwoSilos` (`:2291-2301`), `emptyServiceGrant` (`:2320-2335`),
-//! `emptyReach` (`:2336-2350`) and `crossSiloAudience` (`:2393-2421`).
+//! `emptyReach` (`:2336-2350`), `crossSiloAudience` (`:2393-2421`) and
+//! `crossSiloRecoveryKey`.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -202,17 +217,21 @@ impl Registry {
 
     /// `audienceOf`.
     fn audience_of(&self, owner: &str, name: &str) -> Vec<String> {
-        if self.is_shared(owner, name) {
-            return self.carriers_of(name);
-        }
         let mut audience: BTreeSet<String> = BTreeSet::new();
-        audience.insert(owner.to_owned());
-        if let Some(person) = self.users.get(owner) {
-            for (grantee, granted) in &person.shared_with {
-                if granted.contains(name) {
-                    audience.insert(grantee.clone());
+        if self.is_shared(owner, name) {
+            audience.extend(self.carriers_of(name));
+        } else {
+            audience.insert(owner.to_owned());
+            if let Some(person) = self.users.get(owner) {
+                for (grantee, granted) in &person.shared_with {
+                    if granted.contains(name) {
+                        audience.insert(grantee.clone());
+                    }
                 }
             }
+        }
+        if let Some(entry) = self.own_entry(owner, name) {
+            audience.extend(entry.recoverable_by.iter().cloned());
         }
         audience.into_iter().collect()
     }
@@ -231,12 +250,13 @@ impl Registry {
 
     /// `audienceRecipients`.
     fn audience_recipients(&self, audience: &[String]) -> Vec<String> {
-        unique(
-            audience
-                .iter()
-                .filter_map(|member| self.users.get(member))
-                .flat_map(recipients_of),
-        )
+        unique(audience.iter().flat_map(|member| {
+            match (self.users.get(member), self.recovery_keys.get(member)) {
+                (Some(person), _) => recipients_of(person),
+                (None, Some(key)) => vec![key.recipient.clone()],
+                (None, None) => Vec::new(),
+            }
+        }))
     }
 
     /// `ownedNames`, over every owner, in owner then name order.
@@ -268,6 +288,66 @@ impl Registry {
         }
         sources.retain(|name, (_, owner)| self.own_entry(owner, name).is_some());
         sources
+    }
+
+    /// `publiclyDeclared`: a generator among one user's placements names this
+    /// one as an output with `secret = false`.
+    fn published(&self, name: &str, sources: &BTreeMap<&String, (&'static str, &String)>) -> bool {
+        sources.iter().any(|(other, (_, holder))| {
+            self.own_entry(holder, other)
+                .and_then(|other| other.generator.as_ref())
+                .and_then(|generator| generator.files.get(name))
+                .is_some_and(|file| !file.secret)
+        })
+    }
+
+    /// The generators one user's plan holds: those on entries they own.
+    fn own_generators(&self, user: &str) -> Vec<(&String, &Generator)> {
+        self.sources(user)
+            .into_iter()
+            .filter(|(_, (_, owner))| *owner == user)
+            .filter_map(|(name, (_, owner))| {
+                self.own_entry(owner, name)
+                    .and_then(|entry| entry.generator.as_ref())
+                    .map(|generator| (name, generator))
+            })
+            .collect()
+    }
+
+    /// `topoSplit` over `generatorEdges`: the order one user's generators run
+    /// in, and those no order reaches because they are in or after a cycle.
+    fn generator_order(&self, user: &str) -> (Vec<&String>, Vec<&String>) {
+        let generating = self.own_generators(user);
+        let mut producers: BTreeMap<&str, &String> = BTreeMap::new();
+        for (name, generator) in &generating {
+            producers.insert(name.as_str(), *name);
+            for file in generator.files.keys() {
+                producers.insert(file.as_str(), *name);
+            }
+        }
+        let mut waiting: Vec<(&String, BTreeSet<&String>)> = generating
+            .iter()
+            .map(|(name, generator)| {
+                let after = generator
+                    .dependencies()
+                    .iter()
+                    .filter_map(|dependency| producers.get(dependency.as_str()).copied())
+                    .filter(|producer| producer != name)
+                    .collect();
+                (*name, after)
+            })
+            .collect();
+        let mut order: Vec<&String> = Vec::with_capacity(waiting.len());
+        loop {
+            let (ready, rest): (Vec<_>, Vec<_>) = waiting
+                .into_iter()
+                .partition(|(_, after)| after.iter().all(|name| order.contains(name)));
+            if ready.is_empty() {
+                return (order, rest.into_iter().map(|(name, _)| name).collect());
+            }
+            order.extend(ready.into_iter().map(|(name, _)| name));
+            waiting = rest;
+        }
     }
 
     /// Every generator declared, by the name of the entry it is declared on.
@@ -352,6 +432,19 @@ fn storage_violations(refuse: &Refuse<'_>, registry: &Registry) -> Result<()> {
 
 /// The rules of `violationsIn` a declaration file can reach, in its order.
 fn violations(refuse: &Refuse<'_>, registry: &Registry) -> Result<()> {
+    // subjectNameCollision
+    if let Some(name) = registry
+        .recovery_keys
+        .keys()
+        .find(|name| registry.users.contains_key(*name))
+    {
+        return Err(refuse.at(
+            format!("[recovery_keys.{name}]"),
+            format!(
+                "'{name}' is declared in [users] too; users and recovery keys share one name space"
+            ),
+        ));
+    }
     // anchorConflict
     let mut anchors: BTreeMap<String, BTreeSet<&str>> = BTreeMap::new();
     for (user, person) in &registry.users {
@@ -367,6 +460,12 @@ fn violations(refuse: &Refuse<'_>, registry: &Registry) -> Result<()> {
                 .or_default()
                 .insert(recipient);
         }
+    }
+    for (name, key) in &registry.recovery_keys {
+        anchors
+            .entry(recovery_anchor(name))
+            .or_default()
+            .insert(&key.recipient);
     }
     if let Some((anchor, _)) = anchors.iter().find(|(_, keys)| keys.len() > 1) {
         return Err(refuse.at(
@@ -410,7 +509,45 @@ fn violations(refuse: &Refuse<'_>, registry: &Registry) -> Result<()> {
             return Err(refuse.at(format!("[users.{owner}]"), message));
         }
     }
+    recovery_key_violations(refuse, registry)?;
     entry_violations(refuse, registry)
+}
+
+/// `recoveryAnchorOf`: the policy anchor one recovery key renders under.
+pub(crate) fn recovery_anchor(name: &str) -> String {
+    format!("{name}-recovery")
+}
+
+/// `emptyRecoveryNote` and `sharedRecoveryRecipient`.
+fn recovery_key_violations(refuse: &Refuse<'_>, registry: &Registry) -> Result<()> {
+    let mut declared: BTreeMap<String, String> = BTreeMap::new();
+    if !registry.recovery_keys.is_empty() {
+        for (user, person) in &registry.users {
+            for key in recipients_of(person) {
+                declared
+                    .entry(crate::recipient::identity(&key))
+                    .or_insert_with(|| format!("[users.{user}]"));
+            }
+        }
+    }
+    for (name, key) in &registry.recovery_keys {
+        let at = format!("[recovery_keys.{name}]");
+        if key.note.trim().is_empty() {
+            return Err(refuse.at(
+                at,
+                "`note` is empty; say where the key is kept, because the note is what finds it when it is needed",
+            ));
+        }
+        let identity = crate::recipient::identity(&key.recipient);
+        if let Some(elsewhere) = declared.get(&identity) {
+            return Err(refuse.at(
+                at,
+                format!("declares a recipient that {elsewhere} also declares; a recovery key opens only the entries that name it, so mint a key of its own"),
+            ));
+        }
+        declared.insert(identity, at);
+    }
+    Ok(())
 }
 
 /// The rules of `violationsIn` about entries and files, in its order.
@@ -447,30 +584,21 @@ fn entry_violations(refuse: &Refuse<'_>, registry: &Registry) -> Result<()> {
 /// `recipientErrors`.
 fn recipient_violations(refuse: &Refuse<'_>, registry: &Registry) -> Result<()> {
     // recipientErrors
-    for (user, person) in &registry.users {
-        if recipients_of(person)
-            .iter()
-            .any(|key| !valid_recipient(key))
-        {
+    for (table, recipients) in recipients_by_table(registry) {
+        if recipients.iter().any(|(key, _)| !valid_recipient(key)) {
             return Err(refuse.at(
-                format!("[users.{user}]"),
+                table,
                 "declares an unsafe recipient or a PGP fingerprint that is not uppercase full-length hexadecimal",
             ));
         }
     }
     // recipientKindErrors
-    for (user, person) in &registry.users {
-        let recipients = person.recipient.iter().map(|key| (key, true)).chain(
-            person
-                .recovery
-                .values()
-                .map(|recovery| (&recovery.key, false)),
-        );
+    for (table, recipients) in recipients_by_table(registry) {
         for (key, primary) in recipients {
             match crate::recipient::declaration_rule(key, &registry.age_plugins, primary) {
                 Some(crate::recipient::DeclarationRule::Undeclared(plugin)) => {
                     return Err(refuse.at(
-                        format!("[users.{user}]"),
+                        table,
                         format!(
                             "names a recipient of the age plugin '{plugin}', which [age_plugins] does not declare"
                         ),
@@ -478,7 +606,7 @@ fn recipient_violations(refuse: &Refuse<'_>, registry: &Registry) -> Result<()> 
                 }
                 Some(crate::recipient::DeclarationRule::InteractivePrimary) => {
                     return Err(refuse.at(
-                        format!("[users.{user}]"),
+                        table,
                         "declares as its own recipient one that needs a person present to decrypt; it belongs among its recovery recipients",
                     ));
                 }
@@ -487,6 +615,28 @@ fn recipient_violations(refuse: &Refuse<'_>, registry: &Registry) -> Result<()> 
         }
     }
     Ok(())
+}
+
+/// Every table declaring recipients, with each recipient and whether it is a
+/// person's own rather than a recovery one.
+fn recipients_by_table(registry: &Registry) -> impl Iterator<Item = (String, Vec<(&str, bool)>)> {
+    let people = registry.users.iter().map(|(user, person)| {
+        let recovery = person.recovery.values();
+        let recipients = person
+            .recipient
+            .iter()
+            .map(|key| (key.as_str(), true))
+            .chain(recovery.map(|recovery| (recovery.key.as_str(), false)))
+            .collect();
+        (format!("[users.{user}]"), recipients)
+    });
+    let keys = registry.recovery_keys.iter().map(|(name, key)| {
+        (
+            format!("[recovery_keys.{name}]"),
+            vec![(key.recipient.as_str(), false)],
+        )
+    });
+    people.chain(keys)
 }
 
 /// `formatAudienceErrors`, `fileCollisions` and `storageViolations`.
@@ -547,10 +697,13 @@ fn audience_rows(registry: &Registry) -> Vec<AudienceRow> {
 /// with every default written out.
 fn typed_shape(refuse: &Refuse<'_>, name: &str, generator: &Generator) -> Result<Options> {
     let at = format!("'{name}'");
-    let kind = generator.kind.as_str();
-    let effective = options::effective(generator.kind, &generator.options)
+    let Some(typed) = generator.kind else {
+        return Ok(Options::new());
+    };
+    let kind = typed.as_str();
+    let effective = options::effective(typed, &generator.options)
         .map_err(|rule| refuse.at(&at, format!("its generator: {rule}")))?;
-    let command = generator.kind == TypedKind::Command;
+    let command = typed == TypedKind::Command;
     if !command && generator.network {
         return Err(refuse.at(&at, format!("is a typed {kind} generator and takes no network grant; only command runs a fragment of its own")));
     }
@@ -564,7 +717,7 @@ fn typed_shape(refuse: &Refuse<'_>, name: &str, generator: &Generator) -> Result
     if !command && generator.runtime_inputs != ["coreutils"] {
         return Err(refuse.at(&at, format!("is a typed {kind} generator and takes no runtime_inputs; only command runs a fragment of its own")));
     }
-    let roles = options::roles(generator.kind);
+    let roles = options::roles(typed);
     let mut claimed: BTreeMap<&str, &String> = BTreeMap::new();
     for (file, record) in &generator.files {
         let Some(role) = record.output.as_deref() else {
@@ -658,12 +811,96 @@ fn generator_violations(
                 return Err(refuse.at(&at, "writes outputs that disagree about sharing; a generator's outputs must agree on shared custody"));
             }
         }
+        // recoverablePublic
+        for (name, (_, owner)) in &placed {
+            let published = placed.keys().any(|other| {
+                generator_of(other)
+                    .and_then(|generator| generator.files.get(*name))
+                    .is_some_and(|file| !file.secret)
+            });
+            if published
+                && *owner == user
+                && registry
+                    .own_entry(owner, name)
+                    .is_some_and(|entry| !entry.recoverable_by.is_empty())
+            {
+                return Err(refuse.at(
+                    format!("'{name}'"),
+                    "names recovery keys in `recoverable_by`, but it is a public output of a generator, stored in the clear, so there is no encrypted file for them to open; drop `recoverable_by`",
+                ));
+            }
+        }
     }
     let mut effective = BTreeMap::new();
     for (name, generator) in registry.generators() {
         effective.insert(name.clone(), typed_shape(refuse, name, generator)?);
     }
+    for user in registry.users.keys() {
+        source_violations(refuse, registry, user)?;
+    }
     Ok(effective)
+}
+
+/// The rules of `generatorViolations` about the entries a typed generator
+/// derives its value from: `unknownDependency`, `selfDependency`,
+/// `widenedAudience` and `cyclic`.
+fn source_violations(refuse: &Refuse<'_>, registry: &Registry, user: &String) -> Result<()> {
+    let placed = registry.sources(user);
+    for (name, generator) in registry.own_generators(user) {
+        let at = format!("'{name}'");
+        let recipients = |owner: &str, entry: &str| {
+            registry.audience_recipients(&registry.audience_of(owner, entry))
+        };
+        for source in generator.dependencies() {
+            if source == *name {
+                return Err(refuse.at(
+                    &at,
+                    "names itself as a source; a generator cannot read an output of its own run",
+                ));
+            }
+            let Some((_, (_, owner))) = placed.get_key_value(&source) else {
+                return Err(refuse.at(
+                    &at,
+                    format!("derives its value from '{source}', which {user} does not hold; name {user} in its `shared_with`"),
+                ));
+            };
+            if registry.published(&source, &placed) {
+                continue;
+            }
+            let readers = recipients(owner, &source);
+            let beyond: Vec<String> = registry
+                .audience_of(user, name)
+                .into_iter()
+                .filter(|member| {
+                    registry
+                        .audience_recipients(std::slice::from_ref(member))
+                        .iter()
+                        .any(|key| !readers.contains(key))
+                })
+                .collect();
+            if !beyond.is_empty() {
+                return Err(refuse.at(
+                    &at,
+                    format!(
+                        "derives its value from '{source}' and is read by {}, who cannot read '{source}'; a derived value reaches nobody its sources do not reach",
+                        beyond.join(", ")
+                    ),
+                ));
+            }
+        }
+    }
+    let (_, stuck) = registry.generator_order(user);
+    if stuck.is_empty() {
+        return Ok(());
+    }
+    let named: Vec<String> = stuck.iter().map(|name| format!("'{name}'")).collect();
+    Err(refuse.at(
+        format!("[users.{user}]"),
+        format!(
+            "holds a cycle of generators among {}; nothing can run first, so nothing runs",
+            named.join(", ")
+        ),
+    ))
 }
 
 /// Judge the registry and resolve it.
@@ -740,16 +977,19 @@ impl Resolved<'_> {
                 .is_some_and(|(held, (_, owner))| registry.is_shared(owner, held))
         };
         let share = shared(name) && generator.files.keys().all(|file| shared(file));
-        let runtime_inputs: Vec<&str> = options::runtime_inputs_of(generator.kind).map_or_else(
-            || {
-                generator
-                    .runtime_inputs
-                    .iter()
-                    .map(String::as_str)
-                    .collect()
-            },
-            <[&str]>::to_vec,
-        );
+        let runtime_inputs: Vec<&str> = generator
+            .kind
+            .and_then(options::runtime_inputs_of)
+            .map_or_else(
+                || {
+                    generator
+                        .runtime_inputs
+                        .iter()
+                        .map(String::as_str)
+                        .collect()
+                },
+                <[&str]>::to_vec,
+            );
         let files: Map<String, Value> = generator
             .files
             .iter()
@@ -760,18 +1000,32 @@ impl Resolved<'_> {
                 )
             })
             .collect();
+        let prompts: Map<String, Value> = generator
+            .prompt
+            .iter()
+            .map(|prompt| {
+                (
+                    name.to_owned(),
+                    json!({
+                        "type": prompt.kind,
+                        "description": prompt.description,
+                        "persist": true,
+                    }),
+                )
+            })
+            .collect();
         json!({
-            "dependencies": [],
+            "dependencies": generator.dependencies(),
             "description": null,
             "files": files,
             "network": generator.network,
             "tags": generator.tags,
             "options": self.options.get(name).map_or(Value::Null, options_json),
-            "prompts": {},
+            "prompts": prompts,
             "runtimeInputs": runtime_inputs,
             "script": "",
             "share": share,
-            "type": generator.kind.as_str(),
+            "type": generator.kind.map(TypedKind::as_str),
             "validation": null,
         })
     }
@@ -794,16 +1048,7 @@ impl Resolved<'_> {
             format!("{records}/{owner}/{name}")
         };
         let audience_record = (entry.format == "age").then(|| format!("{record}.audience"));
-        // `publiclyDeclared`: a generator among this user's placements names it
-        // as an output with `secret = false`.
-        let published = sources.iter().any(|(other, (_, holder))| {
-            registry
-                .own_entry(holder, other)
-                .and_then(|other| other.generator.as_ref())
-                .and_then(|generator| generator.files.get(name))
-                .is_some_and(|file| !file.secret)
-        });
-        let public = published.then(|| {
+        let public = registry.published(name, sources).then(|| {
             let root = &registry.storage.plaintext_outputs;
             match audience.as_slice() {
                 [one] => format!("{root}/users/{one}/{name}/value"),
@@ -814,7 +1059,7 @@ impl Resolved<'_> {
             let every = registry.rotation.get(policy)?;
             Some(json!({ "policy": policy, "everySeconds": interval_seconds(every) }))
         });
-        json!({
+        let mut placement = json!({
             "origin": origin,
             "owner": owner,
             "file": entry_file(&registry.audience_file(&audience), entry, name),
@@ -838,7 +1083,16 @@ impl Resolved<'_> {
             "logicalAudience": null,
             "rotation": rotation,
             "generator": entry.generator.as_ref().map(|generator| self.generator(name, generator, sources)),
-        })
+        });
+        if let Some(fields) = placement.as_object_mut() {
+            if !entry.recoverable_by.is_empty() {
+                fields.insert("recoverableBy".to_owned(), json!(entry.recoverable_by));
+            }
+            if entry.accept_unencrypted_boot {
+                fields.insert("acceptUnencryptedBoot".to_owned(), Value::Bool(true));
+            }
+        }
+        placement
     }
 
     /// `audiencesIn`.
@@ -867,7 +1121,7 @@ impl Resolved<'_> {
     /// so there is no readable root a migration moves documents out of.
     pub(crate) fn governed_files(&self) -> Value {
         let files: Vec<&String> = self.audiences.keys().collect();
-        json!({
+        let mut governed = json!({
             "encryptedRoot": self.registry.storage.encrypted,
             "extra": [],
             "managed": files,
@@ -875,16 +1129,33 @@ impl Resolved<'_> {
             "required": files,
             "publicRoot": self.registry.storage.plaintext_outputs,
             "recordsRoot": self.registry.storage.generator_records,
-        })
+        });
+        let keys = &self.registry.recovery_keys;
+        if !keys.is_empty()
+            && let Some(fields) = governed.as_object_mut()
+        {
+            let notes: Map<String, Value> = keys
+                .iter()
+                .map(|(name, key)| (name.clone(), json!(key.note)))
+                .collect();
+            fields.insert("recoveryKeys".to_owned(), Value::Object(notes));
+        }
+        governed
     }
 
-    /// `user -> every key that user's custody consists of`.
+    /// `subject -> every key that subject holds`: people and recovery keys.
     pub(crate) fn recipients(&self) -> Value {
         Value::Object(
             self.registry
                 .users
                 .iter()
                 .map(|(user, person)| (user.clone(), json!(recipients_of(person))))
+                .chain(
+                    self.registry
+                        .recovery_keys
+                        .iter()
+                        .map(|(name, key)| (name.clone(), json!([key.recipient]))),
+                )
                 .collect(),
         )
     }
@@ -895,10 +1166,10 @@ impl Resolved<'_> {
         json!({ "groups": {}, "managedBy": {}, "managers": {}, "subjects": users })
     }
 
-    /// `generatorPlanIn`: a typed generator reads nothing, so every round of
-    /// the order is one, in name order, and no generator has inputs. A
-    /// grantee reads a granted value and never runs its owner's generator,
-    /// so a person's plan holds the generators they own and no other.
+    /// `generatorPlanIn`: a typed generator reads the entries its options name,
+    /// and a generator that asks reads its own prompt. A grantee reads a
+    /// granted value and never runs its owner's generator, so a person's plan
+    /// holds the generators they own and no other.
     pub(crate) fn generator_plan(&self) -> Value {
         let registry = self.registry;
         Value::Object(
@@ -906,18 +1177,8 @@ impl Resolved<'_> {
                 .users
                 .keys()
                 .map(|user| {
-                    let sources = registry.sources(user);
-                    let generating: Vec<(&String, &Generator)> = sources
-                        .iter()
-                        .filter(|(_, (_, owner))| *owner == user)
-                        .filter_map(|(name, (_, owner))| {
-                            registry
-                                .own_entry(owner, name)
-                                .and_then(|entry| entry.generator.as_ref())
-                                .map(|generator| (*name, generator))
-                        })
-                        .collect();
-                    let order: Vec<&String> = generating.iter().map(|(name, _)| *name).collect();
+                    let generating = registry.own_generators(user);
+                    let (order, _) = registry.generator_order(user);
                     let outputs: Map<String, Value> = generating
                         .iter()
                         .map(|(name, generator)| {
@@ -929,7 +1190,20 @@ impl Resolved<'_> {
                         .collect();
                     let inputs: Map<String, Value> = generating
                         .iter()
-                        .map(|(name, _)| ((*name).clone(), json!({})))
+                        .map(|(name, generator)| {
+                            let read: Map<String, Value> = generator
+                                .dependencies()
+                                .into_iter()
+                                .map(|source| {
+                                    let input = json!({ "kind": "dependency", "name": source });
+                                    (source, input)
+                                })
+                                .chain(generator.prompt.iter().map(|_| {
+                                    ((*name).clone(), json!({ "kind": "prompt", "name": name }))
+                                }))
+                                .collect();
+                            ((*name).clone(), Value::Object(read))
+                        })
                         .collect();
                     (
                         user.clone(),
@@ -1020,6 +1294,8 @@ mod tests {
             TypedKind::Command => "{ command = \"date\" }",
             TypedKind::OpenpgpPrivateKey => "{ user_id = \"Alice <alice@example.org>\" }",
             TypedKind::X509Identity => "{ san = [\"dns:a.example.org\"] }",
+            TypedKind::Pkcs12Keystore => "{ key = \"A\", certificate = \"B\", password = \"C\" }",
+            TypedKind::ReencodedPrivateKey => "{ key = \"A\", format = \"pkcs8\" }",
             _ => "true",
         }
     }
@@ -1028,7 +1304,8 @@ mod tests {
     fn every_type_translates_into_a_placement_the_runtime_reads() {
         for kind in TypedKind::ALL {
             let projection = projection(&format!(
-                "[profiles.default]\nX = {{ held_by = \"alice\", type = \"{}\", generate = {} }}\n",
+                "[profiles.default]\nA = {{ held_by = \"alice\" }}\nB = {{ held_by = \"alice\" }}\nC = {{ held_by = \"alice\" }}\n\
+                 X = {{ held_by = \"alice\", type = \"{}\", generate = {} }}\n",
                 kind.as_str(),
                 required(kind)
             ))
@@ -1081,6 +1358,51 @@ mod tests {
         assert_eq!(plan.pointer("/alice/order"), Some(&json!(["token"])));
         assert_eq!(plan.pointer("/bob/order"), Some(&json!([])));
         assert_eq!(plan.pointer("/bob/outputs"), Some(&json!({})));
+    }
+
+    /// Sources are expanded under the profile, projected as dependencies and
+    /// planned after what generates them.
+    #[test]
+    fn a_conversion_runs_after_its_sources_under_its_own_profile() {
+        let projection = projection(
+            "[profiles.default]\n\
+             A_STORE = { held_by = \"alice\", type = \"pkcs12_keystore\", generate = { key = \"B_KEY\", certificate = \"CERT\", password = \"Z_PASSWORD\" } }\n\
+             B_KEY = { held_by = \"alice\", type = \"reencoded_private_key\", generate = { key = \"RSA\", format = \"pkcs8\" } }\n\
+             CERT = { held_by = \"alice\" }\n\
+             RSA = { held_by = \"alice\", type = \"rsa_private_key\", generate = true }\n\
+             Z_PASSWORD = { held_by = \"alice\", type = \"password\", generate = true }\n\
+             [profiles.production]\n",
+        )
+        .unwrap();
+        let generator = placement(&projection, "alice", "a_store--production")
+            .generator
+            .unwrap();
+        assert_eq!(
+            generator.dependencies,
+            [
+                "b_key--production",
+                "cert--production",
+                "z_password--production"
+            ]
+        );
+        let plan = projection.json(crate::nix::Attribute::GeneratorPlan);
+        assert_eq!(
+            plan.pointer("/alice/order"),
+            Some(&json!([
+                "rsa",
+                "rsa--production",
+                "z_password",
+                "z_password--production",
+                "b_key",
+                "b_key--production",
+                "a_store",
+                "a_store--production"
+            ]))
+        );
+        assert_eq!(
+            plan.pointer("/alice/inputs/b_key"),
+            Some(&json!({ "rsa": { "kind": "dependency", "name": "rsa" } }))
+        );
     }
 
     #[test]

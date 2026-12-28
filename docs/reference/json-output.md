@@ -46,7 +46,8 @@ A `refusal/1` document carries the first two and no `ok`, and an `access-log-rec
 The exit status does not change under `--json`: a run exits non-zero exactly when it would without the flag, and `ok` is false exactly then.
 
 Documents that depend on the declarations also carry `declaration`, naming the source kind (`flake`, `nix-entry` or `declaration-file`) and its repository-relative path, and `profile`, the selected profile's name.
-Each entry of a `list/1` or `check/1` document carries what the selected profile's contract declares for it: `required`, `description`, `variable` and `scopes`.
+Each entry of a `list/1` or `check/1` document carries what the selected profile's contract declares for it: `required`, `description`, `variable` and `scopes`, and `prompt`, how a run asks for a missing value, only where the declaration has it ask.
+The `askedEachRun` array of a `list/1` document names the entries declared `stored = false`, which nobody holds and `entries` therefore omits; it is absent when there are none.
 Under a declaration file these are read from `safix.toml`, and an entry of a profile other than `default` is matched through its placement `<entry>--<profile>`.
 Under a flake or a nix entry these are read from `flake.safix.delivery`, which declares the default profile and the scopes; an entry it does not declare, and every entry when it declares nothing, is required, has no description and no scope, and takes the variable its name yields.
 A declared `default` is a value, and no document carries it.
@@ -69,7 +70,7 @@ The finding codes live under their own `safix::check::` namespace and never coll
 
 A consumer applies the exit rule without knowing any code: the run fails exactly when some finding has `fails` true.
 A code a consumer does not recognise is a finding a later release of the same major added; read its `fails` and its `remedies` and carry on.
-Three findings have `fails` false: `safix::check::recipient_roster_tag_matched`, the note that a raw age file's roster matched by tag only; `safix::check::valueless_optional`, an optional entry holding no value; and `safix::check::tool_resolved_from_path`, a run under a declaration file that found `sops` or `age` on `PATH` because `SAFIX_SOPS` or `SAFIX_AGE` does not name it.
+Seven findings have `fails` false: `safix::check::recipient_roster_tag_matched`, the note that a raw age file's roster matched by tag only; `safix::check::valueless_optional`, an optional entry holding no value; `safix::check::asked_each_run`, an entry declared `stored = false`; `safix::check::tool_resolved_from_path`, a run under a declaration file that found `sops` or `age` on `PATH` because `SAFIX_SOPS` or `SAFIX_AGE` does not name it; and the three about [recovery keys](#recovery-keys).
 
 `safix::check::stranded_value` names an encrypted file under the storage roots that no placement names.
 `file` is relative to the vault root when `inVault` is true and to the declaration root otherwise.
@@ -81,6 +82,19 @@ Three findings have `fails` false: `safix::check::recipient_roster_tag_matched`,
 
 `safix::check::generated_orphan` names one generated file no placement names, as `file`, relative to the vault root when `inVault` is true.
 
+## Recovery keys
+
+A repository that declares no recovery key gets none of the fields and findings below.
+
+`recoveryKeys` in a `check/1` document lists every declared key with its `note` and, under `opens`, the `user`, `name` and `file` of each entry it can open.
+In an `audit/1` document it lists the keys some entry names, without their notes.
+`recoverableBy` on an entry of a `check/1` or `list/1` document lists the keys that entry names, and is absent when it names none.
+
+`safix::check::recovery_key_unused` names a declared key, as `key`, that opens nothing.
+`safix::check::recovery_key_pending` names a `file` whose audience holds the recovery `keys` that cannot open it yet, and the `entries` they will be able to read.
+`safix::check::recovery_audience_changed` names an entry whose keys changed: `file` is where it is placed now, `oldFile` and `oldKey` where a value of it still sits, and `added` and `removed` the keys that differ between the two.
+`written` says whether the new file holds a value already, and `oldFileInUse` whether other entries are still placed in the old one.
+
 ## What `present` means
 
 The `entries` of a `check/1` document, like the lines `check --explain` prints, say whether each entry's value is `present` or `valueless`.
@@ -88,6 +102,12 @@ The `entries` of a `check/1` document, like the lines `check --explain` prints, 
 It does not say the value decrypts, or that anyone could decrypt it; nothing on the path that builds the account decrypts anything, and it needs no identity.
 
 An entry's `strandedIn` lists the files no placement names that hold an earlier value of it, which `check --explain` prints as "an earlier value stranded in".
+
+## What `staged` means
+
+A mapping of a `sync/1` document carries `staged` where the value was written to a version the store has not deployed, which only the `cloudflare-worker` target does.
+`outcome` is `updated` for it, as for any written value.
+`version` is the version's id, `number` its number, and `deploy` the command that deploys it with everything else the run staged there.
 
 ## The refusal document
 

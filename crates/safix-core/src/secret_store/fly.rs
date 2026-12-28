@@ -21,7 +21,8 @@ use std::time::Duration;
 
 use serde::Deserialize;
 
-use super::create_only::{self, Created, Creation, Page, Place, Reply, Service};
+use super::create_only::{self, Created, Creation, Page, Place, Service};
+use super::curl::Reply;
 use super::json;
 use crate::error::{Error, Result};
 use crate::secret::Secret;
@@ -77,8 +78,8 @@ impl Service for Fly {
         )
     }
 
-    fn unauthorized(status: &str) -> bool {
-        status == "401"
+    fn unauthorized(reply: &Reply) -> bool {
+        reply.status == "401"
     }
 
     fn listing(app: &str, _page: u64) -> String {

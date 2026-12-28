@@ -2253,6 +2253,10 @@
 
         # gopass and passage against `crates/safix/tests/support/pass-tree-stub.rs`.
         checks.safix-pass-tree = mode "safix-pass-tree" "pass_tree" "";
+
+        # Recovery keys under a real `safix.toml`: what each one's identity
+        # opens alone, and the commands `check` prints, run as printed.
+        checks.safix-recovery-keys-decrypt = mode "safix-recovery-keys-decrypt" "recovery_keys" "";
       }
     ];
 }

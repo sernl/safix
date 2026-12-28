@@ -1199,3 +1199,308 @@ fn a_copy_on_a_disk_filesystem_is_refused_before_decrypting() {
         "nothing was decrypted into a generation"
     );
 }
+
+/// The manifest a module builds for a pending machine: the entries it will
+/// install once enrolled, none of whose documents need exist.
+fn pending_manifest(store: &Store) -> Value {
+    let mut manifest = store.manifest();
+    manifest["pendingMachine"] = json!("web");
+    let absent = store.fixture.repo.join("secrets/not-written-yet.yaml");
+    for entry in manifest["secrets"].as_array_mut().unwrap() {
+        entry["sopsFile"] = json!(absent);
+    }
+    manifest
+}
+
+/// A pending machine's installation refuses with its own code in a real run
+/// and a dry one, prints the recipient its own key decrypts with on a line of
+/// its own, and leaves the generation an earlier installation published.
+#[test]
+fn a_pending_machine_is_refused_before_the_store_is_touched() {
+    let store = Store::new("pending");
+    let enrolled = store.write("enrolled", &store.manifest());
+    store
+        .install(&["install", enrolled.to_str().unwrap()])
+        .expect_success("the generation that must survive");
+    let generation = std::fs::read_link(store.store_root()).unwrap();
+    let record = std::fs::read_dir(store.runtime.join("safix.d"))
+        .unwrap()
+        .count();
+
+    let pending = store.write("pending", &pending_manifest(&store));
+    let pending = pending.to_str().unwrap();
+    store
+        .install(&["install", "--check-mode=manifest", pending])
+        .expect_success("a pending machine's manifest builds");
+
+    let recipient = recipient_of(&store.identity);
+    for action in ["switch", "dry-activate"] {
+        let refused = store.fixture.run_graphical_env(
+            &["install", pending],
+            &[
+                store.runtime_environment().as_slice(),
+                &[("NIXOS_ACTION", action)],
+            ]
+            .concat(),
+        );
+        assert_eq!(refused.refusal_code(), "machine_pending");
+        let refused = refused.expect_refusal("an installation on a pending machine");
+        assert!(
+            refused.stderr.lines().any(|line| line == recipient),
+            "the recipient is not whole on a line of its own:\n{}",
+            refused.stderr
+        );
+        refused.says("flake.safix.machines.web.recipient");
+        refused.says("safix fix");
+    }
+
+    assert_eq!(std::fs::read_link(store.store_root()).unwrap(), generation);
+    assert_eq!(
+        std::fs::read_to_string(store.store_root().join("alice-alone")).unwrap(),
+        "a value"
+    );
+    assert_eq!(
+        std::fs::read_dir(store.runtime.join("safix.d"))
+            .unwrap()
+            .count(),
+        record
+    );
+}
+
+/// On a host that never installed, the refusal creates neither store nor link,
+/// and one with no identity yet says how to get one.
+#[test]
+fn a_pending_machine_without_an_identity_is_told_how_to_get_one() {
+    let store = Store::new("pending-bare");
+    let mut manifest = pending_manifest(&store);
+    manifest["ageKeyFile"] = json!(store.runtime.join("absent.txt"));
+    let path = store.write("pending-bare", &manifest);
+    let refused = store
+        .install(&["install", path.to_str().unwrap()])
+        .expect_refusal("a pending machine with no identity");
+    refused.says("absent.txt");
+    refused.says("safix.identity.generateKey");
+    refused.silent_about("printed above");
+    assert!(std::fs::symlink_metadata(store.store_root()).is_err());
+    assert!(!store.runtime.join("safix.d").exists());
+}
+
+/// A host whose identity is its ssh host keys is told the age form of an
+/// ed25519 key and the `ssh-rsa` line of an RSA one, and no private text.
+#[test]
+fn a_pending_machine_prints_the_recipients_of_its_ssh_host_keys() {
+    let store = Store::new("pending-ssh");
+    let mut paths = Vec::new();
+    for (kind, bits) in [("ed25519", "256"), ("rsa", "2048")] {
+        let private = store.fixture.tmpdir().join(format!("pending-{kind}"));
+        let generated = harness::confined("ssh-keygen")
+            .args(["-q", "-t", kind, "-b", bits, "-N", "", "-f"])
+            .arg(&private)
+            .output()
+            .unwrap();
+        assert!(generated.status.success());
+        paths.push(private);
+    }
+    let converted = harness::confined("ssh-to-age")
+        .arg("-i")
+        .arg(paths[0].with_extension("pub"))
+        .output()
+        .unwrap();
+    let ed25519 = String::from_utf8(converted.stdout).unwrap();
+    let rsa = std::fs::read_to_string(paths[1].with_extension("pub")).unwrap();
+    let rsa: Vec<&str> = rsa.split(' ').take(2).collect();
+
+    let mut manifest = pending_manifest(&store);
+    manifest["ageKeyFile"] = Value::Null;
+    manifest["ageSshKeyPaths"] = json!(paths);
+    let path = store.write("pending-ssh", &manifest);
+    let refused = store
+        .install(&["install", path.to_str().unwrap()])
+        .expect_refusal("a pending machine with ssh host keys");
+    refused.says(&format!("\n{}\n", ed25519.trim()));
+    refused.says(&format!("\n{}\n", rsa.join(" ")));
+    refused.silent_about("PRIVATE KEY");
+    refused.silent_about("AGE-SECRET-KEY");
+}
+
+/// What `openssl <arguments>` writes, given `input`, or nothing where it is
+/// not installed, which a check that requires tools refuses.
+fn openssl(arguments: &[&str], input: &[u8]) -> Option<Vec<u8>> {
+    use std::io::Write as _;
+
+    let spawned = harness::confined("openssl")
+        .args(arguments)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn();
+    let Ok(mut child) = spawned else {
+        assert!(
+            std::env::var_os("SAFIX_TEST_REQUIRE_TOOLS").is_none(),
+            "openssl is not on PATH, and this run requires it"
+        );
+        eprintln!("openssl is not on PATH; this test asserts nothing here");
+        return None;
+    };
+    child.stdin.take().unwrap().write_all(input).unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success(), "openssl {arguments:?}");
+    Some(output.stdout)
+}
+
+/// An entry installed as part of the document's `tls` key.
+fn converted(store: &Store, name: &str, kind: &str, format: &str) -> Value {
+    let mut entry = store.entry(name, "tls", &format!("%r/safix/{name}"), "0400");
+    entry["conversion"] = json!({ "type": kind, "format": format });
+    entry
+}
+
+/// A store whose document's `tls` key holds `value`.
+fn holding(store: &Store, value: &str) {
+    let recipient = recipient_of(&store.identity);
+    store.fixture.encrypt_to(
+        DOCUMENT,
+        &[&recipient],
+        &format!("tls: {}\n", serde_json::to_string(value).unwrap()),
+    );
+}
+
+// Drill: installing `stored` in place of the converted value turns the first
+// comparison red.
+#[test]
+fn converted_entries_install_what_openssl_writes_and_a_refusal_keeps_the_generation() {
+    let store = Store::new("converted");
+    let Some(key) = openssl(
+        &[
+            "genpkey",
+            "-quiet",
+            "-algorithm",
+            "EC",
+            "-pkeyopt",
+            "ec_paramgen_curve:P-256",
+        ],
+        b"",
+    ) else {
+        return;
+    };
+    let key_file = store.fixture.tmpdir().join("tls.key");
+    std::fs::write(&key_file, &key).unwrap();
+    let certificate = openssl(
+        &[
+            "req",
+            "-new",
+            "-x509",
+            "-sha256",
+            "-key",
+            key_file.to_str().unwrap(),
+            "-subj",
+            "/CN=leaf.example.test",
+        ],
+        b"",
+    )
+    .unwrap();
+    let (key_text, leaf) = (
+        String::from_utf8(key.clone()).unwrap(),
+        String::from_utf8(certificate.clone()).unwrap(),
+    );
+    let bundle = format!("{key_text}{leaf}");
+    holding(&store, &bundle);
+
+    let mut manifest = store.manifest();
+    manifest["secrets"] = json!([
+        store.entry("tls", "tls", "%r/safix/tls", "0400"),
+        converted(&store, "tls.der", "x509_certificate", "der"),
+        converted(&store, "chain.pem", "x509_certificate_chain", "pem"),
+        converted(&store, "key.der", "pkcs8_private_key", "der"),
+    ]);
+    let path = store.write("converted", &manifest);
+    store
+        .install(&["install", "--check-mode=document", path.to_str().unwrap()])
+        .expect_success("a conversion passes the document check");
+    store
+        .install(&["install", path.to_str().unwrap()])
+        .expect_success("install converted entries");
+    let read = |name: &str| std::fs::read(store.store_root().join(name)).unwrap();
+    assert_eq!(
+        read("tls.der"),
+        openssl(&["x509", "-outform", "DER"], &certificate).unwrap()
+    );
+    assert_eq!(
+        read("key.der"),
+        openssl(&["pkcs8", "-topk8", "-nocrypt", "-outform", "DER"], &key).unwrap()
+    );
+    assert_eq!(read("chain.pem"), certificate);
+    assert_eq!(read("tls"), bundle.as_bytes());
+    assert_eq!(mode_of(&store.store_root().join("key.der")), 0o400);
+
+    let generation = std::fs::read_link(store.store_root()).unwrap();
+    let traditional = String::from_utf8(openssl(&["ec"], &key).unwrap()).unwrap();
+    holding(&store, &format!("{traditional}{leaf}"));
+    let refused = store
+        .install(&["install", path.to_str().unwrap()])
+        .expect_refusal("a key that is not PKCS#8");
+    refused
+        .says("key.der")
+        .says("an EC private key in SEC 1 form");
+    for line in traditional.lines().filter(|line| !line.starts_with('-')) {
+        refused.silent_about(line);
+    }
+    assert_eq!(std::fs::read_link(store.store_root()).unwrap(), generation);
+    assert_eq!(read("tls"), bundle.as_bytes());
+}
+
+#[test]
+fn a_manifest_refuses_a_conversion_it_cannot_carry_out() {
+    let store = Store::new("conversion-refusals");
+    let refused = |name: &str, secrets: Value, template: &str| {
+        let mut manifest = store.manifest();
+        manifest["secrets"] = secrets;
+        if !template.is_empty() {
+            manifest["templates"] = json!([{
+                "name": "app.conf",
+                "content": template,
+                "path": "%r/safix/app.conf",
+                "owner": null,
+                "group": null,
+                "uid": 0,
+                "gid": 0,
+                "mode": "0400",
+                "restartUnits": [],
+                "reloadUnits": []
+            }]);
+        }
+        let path = store.write(name, &manifest);
+        store.install(&["install", "--check-mode=manifest", path.to_str().unwrap()])
+    };
+    refused(
+        "chain-der",
+        json!([converted(
+            &store,
+            "tls.der",
+            "x509_certificate_chain",
+            "der"
+        )]),
+        "",
+    )
+    .expect_refusal("a chain as DER")
+    .says("only pem carries");
+    refused(
+        "template-der",
+        json!([converted(&store, "tls.der", "x509_certificate", "der")]),
+        "cert=<safix:tls.der>",
+    )
+    .expect_refusal("DER in a template")
+    .says("converted to der");
+    refused(
+        "archive",
+        json!([converted(&store, "tls.p12", "pkcs12", "der")]),
+        "",
+    )
+    .expect_refusal("a type no conversion has");
+    refused(
+        "template-pem",
+        json!([converted(&store, "tls.pem", "x509_certificate", "pem")]),
+        "cert=<safix:tls.pem>",
+    )
+    .expect_success("PEM in a template");
+}

@@ -64,6 +64,7 @@ use zeroize::Zeroizing;
 
 use crate::ciphertext::{self, Format, Identities, Source};
 use crate::error::{Error, Result};
+use crate::key_format::{self, KeyEncoding, KeyType};
 use crate::progress::{Progress, log};
 use crate::secret::Secret;
 
@@ -178,6 +179,9 @@ pub enum Phase {
     /// In the initrd, before the root filesystem is mounted, and removed
     /// before the initrd hands over to it.
     Initrd,
+    /// Immediately before the boot loader is installed, for what the boot
+    /// loader's installation reads, and removed once it has run.
+    Bootloader,
 }
 
 impl Phase {
@@ -269,6 +273,22 @@ pub struct ManifestSecret {
     /// Whether the declared path is a link into the generation or a copy.
     #[serde(default)]
     pub delivery: Delivery,
+    /// The certificate or key the decrypted value is installed as, or absent
+    /// where the value itself is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversion: Option<ManifestConversion>,
+}
+
+/// The certificate or key an entry's value is converted to in memory, after
+/// it is decrypted and before the generation is written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ManifestConversion {
+    /// What is installed.
+    #[serde(rename = "type")]
+    pub kind: KeyType,
+    /// How it is written.
+    pub format: KeyEncoding,
 }
 
 /// Public template text and the deployment contract of its rendered output.
@@ -318,6 +338,7 @@ impl ManifestTemplate {
             format: Format::Binary,
             needed_for: Phase::Services,
             delivery: self.delivery,
+            conversion: None,
         };
         (output, self.content)
     }
@@ -378,6 +399,13 @@ pub struct Manifest {
     /// `deny_unknown_fields` from refusing the field that carries that
     /// property.
     pub manifest_input_hash: Option<String>,
+    /// The machine this manifest is for, where its declaration is still
+    /// pending; its presence is what makes an installation refuse.
+    ///
+    /// Absent from every other manifest, so an installer that predates it
+    /// refuses the field by name instead of installing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_machine: Option<String>,
 }
 
 impl Manifest {
@@ -485,13 +513,29 @@ struct Resolved {
 ///
 /// # Errors
 ///
-/// Every refusal this module raises: a manifest that does not read or parse, a
-/// version it does not know, a mode, owner, group or key it cannot resolve, an
-/// identity file it cannot read, a document that does not decrypt, a mount it
-/// cannot make, and any filesystem step that fails.
+/// [`Error::MachinePending`] for a machine declared before its recipient is
+/// known, before anything is changed, and every other refusal this module
+/// raises: a manifest that does not read or parse, a version it does not know,
+/// a mode, owner, group or key it cannot resolve, an identity file it cannot
+/// read, a document that does not decrypt, a mount it cannot make, and any
+/// filesystem step that fails.
 pub fn run(manifest_path: &Path, options: &Options, progress: &dyn Progress) -> Result<()> {
-    let mut manifest = load(manifest_path)?;
+    let manifest = load(manifest_path)?;
     manifest.validate_version()?;
+    match &manifest.pending_machine {
+        Some(machine) if options.check_mode == CheckMode::Off => Err(crate::pending::refuse(
+            &manifest,
+            machine,
+            &ssh_to_age_binary(),
+            progress,
+        )),
+        _ => install(manifest, *options, progress),
+    }
+}
+
+/// [`run`], over a manifest of a known version for an enrolled machine, or for
+/// any machine in a check mode.
+fn install(mut manifest: Manifest, options: Options, progress: &dyn Progress) -> Result<()> {
     if manifest.user_mode && options.check_mode == CheckMode::Off {
         expand_user_paths(&mut manifest, &runtime_directory()?);
     }
@@ -604,7 +648,15 @@ fn decrypt_values<'a>(
         let document = documents
             .get(&(entry.sops_file.clone(), entry.format, entry.key.is_empty()))
             .ok_or_else(|| missing_key(entry))?;
-        values.insert(entry.name.as_str(), extract_key(document, entry)?);
+        let stored = extract_key(document, entry)?;
+        let value = match entry.conversion {
+            Some(conversion) => {
+                key_format::convert(&entry.name, conversion.kind, conversion.format, &stored)?
+                    .value()?
+            }
+            None => stored,
+        };
+        values.insert(entry.name.as_str(), value);
     }
     drop(documents);
     for (entry, content) in templates {
@@ -827,10 +879,11 @@ fn refuse_copy_destinations<'a>(
 /// copy, or `None` where nothing is.
 ///
 /// At system scope a copy is held to the store's own bar: ramfs, or tmpfs
-/// with `noswap`, so that no value is written to a disk or to swap whether or
-/// not `useTmpfs` is on. At user scope the store is the session's runtime
-/// directory, a tmpfs without that guarantee, so a copy may be on any tmpfs or
-/// ramfs.
+/// with `noswap`, so that no value is written to a disk filesystem or paged
+/// out to swap whether or not `useTmpfs` is on. Neither filesystem keeps a
+/// page out of a hibernation image, which holds all of memory. At user scope
+/// the store is the session's runtime directory, a tmpfs without the swap
+/// guarantee, so a copy may be on any tmpfs or ramfs.
 #[cfg(target_os = "linux")]
 fn copy_filesystem_refusal(
     user_mode: bool,
@@ -1041,7 +1094,7 @@ fn validate_entry_layout(
             || u32::from_str_radix(&entry.mode, 8).is_ok_and(|mode| mode & 0o7077 != 0))
     {
         return Err(layout_error(
-            "secrets installed before services (the users, activation and initrd phases) must be root-owned with owner-only permission bits",
+            "secrets installed before services (the users, activation, initrd and bootloader phases) must be root-owned with owner-only permission bits",
         ));
     }
     if !entry.sops_file.as_os_str().is_empty()
@@ -1049,6 +1102,14 @@ fn validate_entry_layout(
         && !entry.key.is_empty()
     {
         return Err(layout_error("age and binary sources require an empty key"));
+    }
+    if entry
+        .conversion
+        .is_some_and(|one| one.format == KeyEncoding::Der && !one.kind.has_der())
+    {
+        return Err(layout_error(
+            "a certificate chain is several certificates, which only pem carries",
+        ));
     }
     if entry
         .restart_units
@@ -1182,6 +1243,18 @@ fn validate_template_references(
             {
                 return Err(layout_error(
                     "template references an unknown secret or one installed before services",
+                ));
+            }
+            if reference
+                && manifest.secrets.iter().any(|entry| {
+                    entry.name == text
+                        && entry
+                            .conversion
+                            .is_some_and(|one| one.format == KeyEncoding::Der)
+                })
+            {
+                return Err(layout_error(
+                    "template references a secret converted to der, which is binary; reference its pem form",
                 ));
             }
             Ok(())
@@ -1500,7 +1573,7 @@ fn ssh_to_age_binary() -> PathBuf {
 ///
 /// [`Error::InstallSshKeyCommandFailed`] when the command cannot be run, exits
 /// non-zero or prints nothing, and when its output does not convert.
-fn convert_commanded_ssh_key(converter: &Path, command: &[String]) -> Result<Secret> {
+pub(crate) fn convert_commanded_ssh_key(converter: &Path, command: &[String]) -> Result<Secret> {
     let (program, arguments) = command
         .split_first()
         .ok_or_else(|| layout_error("an ssh key command must name a program"))?;
@@ -1581,7 +1654,7 @@ fn convert_commanded_ssh_key(converter: &Path, command: &[String]) -> Result<Sec
 /// conversion against a script without setting a variable in its own process
 /// — `std::env::set_var` is `unsafe` under the 2024 edition and this
 /// workspace forbids unsafe code.
-fn convert_ssh_key(program: &Path, key: &Path) -> Result<Secret> {
+pub(crate) fn convert_ssh_key(program: &Path, key: &Path) -> Result<Secret> {
     let mut child = Command::new(program)
         .arg("-private-key")
         .arg("-i")
@@ -4063,7 +4136,7 @@ mod tests {
             ("/secrets/0/owner", serde_json::json!("alice")),
             ("/secrets/0/mode", serde_json::json!("0440")),
         ] {
-            for phase in ["users", "activation", "initrd"] {
+            for phase in ["users", "activation", "initrd", "bootloader"] {
                 let refusal = layout_refusal(|json| {
                     set(json, "/secrets/0/neededFor", serde_json::json!(phase));
                     set(json, field, value.clone());

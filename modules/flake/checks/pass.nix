@@ -459,6 +459,8 @@
             "infisical"
             "fly"
             "cloudflare"
+            "cloudflare-worker"
+            "vercel"
           ];
 
           bothFaultsMessages = [

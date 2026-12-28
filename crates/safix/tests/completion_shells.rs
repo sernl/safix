@@ -142,6 +142,10 @@ fn bash_completes_entry_names() {
         ),
         ["document"]
     );
+    assert_eq!(
+        bash(&project, "safix run --ask", "safix run --ask", 2),
+        ["--ask-missing"]
+    );
 }
 
 #[test]
@@ -152,6 +156,7 @@ fn zsh_completes_entry_names() {
     let project = Project::new("zsh").expect("the project cannot be made");
     assert_eq!(zsh(&project, r#"safix get alice """#, 4), ALICE);
     assert_eq!(zsh(&project, r#"safix install """#, 3), [":files"]);
+    assert_eq!(zsh(&project, "safix run --ask", 3), ["--ask-missing"]);
 }
 
 #[test]
@@ -161,6 +166,7 @@ fn fish_completes_entry_names() {
     }
     let project = Project::new("fish").expect("the project cannot be made");
     assert_eq!(fish(&project, "safix get alice "), ALICE);
+    assert_eq!(fish(&project, "safix run --ask"), ["--ask-missing"]);
 }
 
 #[test]
@@ -170,6 +176,7 @@ fn nushell_completes_entry_names() {
     }
     let project = Project::new("nushell").expect("the project cannot be made");
     assert_eq!(nushell(&project, r#"[safix get alice ""]"#), ALICE);
+    assert_eq!(nushell(&project, "[safix run --ask]"), ["--ask-missing"]);
 }
 
 /// Through the real completion system: compinit, a Tab on a terminal, and

@@ -29,6 +29,7 @@ Each is a complete tree under [`examples/`](../examples/README.md) that this rep
 
 - [Onboarding an existing project](guides/onboarding-an-existing-project.md): from a plaintext `.env` to encrypted values and `safix run`, and what the dotenv reader refuses.
 - [Handing secrets to a process](guides/process-delivery.md): scopes, `safix run`, `safix env` in each format, and what each way of delivering exposes.
+- [Certificates and keys](guides/certificates-and-keys.md): a leaf, a chain or a private key out of one stored bundle, as PEM or DER, for a process and on a host.
 - [Using safix in CI](guides/ci.md): a runner identity, a GitHub Actions job reading one scope, and a drift report with no identity.
 - [Reading safix entries from secretspec](guides/secretspec.md): safix as secretspec's `safix://` provider.
 - [Unattended hosts](guides/unattended-hosts.md): machine identities against human ones, derived host keys, and the GnuPG caveats.
@@ -44,6 +45,7 @@ Each is a complete tree under [`examples/`](../examples/README.md) that this rep
 - [Runbooks](guides/runbooks/index.md): procedures for exercising the nix-darwin module and hardware enrollment on real hardware, with what to observe and when to stop.
 - [Verifying a release download](guides/verifying-a-release.md): the release archives, checking a checksum and a provenance attestation, and what the archives are not.
 - [Identity backup](guides/identity-backup.md): minting, backing up and restoring an identity, and the independence rule.
+- [Recovery keys](guides/recovery-keys.md): one more key that opens the secrets you name and nothing else, proved with that key alone.
 - [Vaults](guides/vault.md): opaque names, the two roots and the commit order.
 - [Syncing to password managers](guides/syncing-password-managers.md): mappings, modes, conflicts, one entry in several stores and mirrors, with a section each for clan, KeePassXC, pass, Bitwarden and 1Password and a table of the other targets.
 - [Syncing with the desktop keyring](guides/secret-service.md): the Secret Service through `secret-tool`, and what it refuses.
@@ -61,7 +63,9 @@ Each is a complete tree under [`examples/`](../examples/README.md) that this rep
 - [Syncing to Google, Azure and Scaleway secret stores](guides/cloud-secret-stores.md): one secret in Google Secret Manager, an Azure key vault or Scaleway Secret Manager.
 - [Syncing to Doppler and Infisical](guides/doppler-and-infisical.md): one config or folder per target, with the value on standard input.
 - [Copying a value into Fly.io app secrets](guides/fly-secrets.md): creating a secret an app does not have, and replacing one yourself.
-- [Copying a value into Cloudflare Secrets Store](guides/cloudflare-secrets-store.md): creating a secret the store does not have, replacing one yourself, and why a Worker's own secrets have no target.
+- [Copying a value into Cloudflare Secrets Store](guides/cloudflare-secrets-store.md): creating a secret the store does not have, and replacing one yourself.
+- [Staging a Cloudflare Worker's secret](guides/cloudflare-worker-secrets.md): adding a secret to a new version of one Worker, checking the version, and deploying it yourself.
+- [Copying a value into Vercel environment variables](guides/vercel-environment-variables.md): creating a sensitive variable a project does not have, and which variables count as the same one.
 - [Coming from secretspec providers](guides/coming-from-secretspec-providers.md): what safix offers in place of each store secretspec reaches.
 - [flake-parts](guides/flake-parts.md): the flake module in a dendritic flake, built file by file from the worked example.
 

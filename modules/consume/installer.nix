@@ -21,6 +21,8 @@ let
   hasEarly = earlyEntries != [ ];
   hasActivation = activationEntries != [ ];
   hasInitrd = initrdEntries != [ ];
+  bootloaderEntries = inPhase "bootloader";
+  hasBootloader = cfg.enable && bootloaderEntries != [ ];
   generateKey = cfg.identity.generateKey;
   identitySshKeyPaths =
     if cfg.identity.sshKeyPaths != [ ] then cfg.identity.sshKeyPaths else cfg.identity.derivedHostKeys;
@@ -42,6 +44,7 @@ let
     };
   usersManifest = phaseManifest "users" earlyEntries;
   activationManifest = phaseManifest "activation" activationEntries;
+  bootloaderManifest = phaseManifest "bootloader" bootloaderEntries;
   environment = common.toolEnvironment { inherit cfg pkgs; };
   makeScript =
     phase:
@@ -52,6 +55,7 @@ let
           services = manifest;
           users = usersManifest;
           activation = activationManifest;
+          bootloader = bootloaderManifest;
         }
         .${phase};
     in
@@ -59,10 +63,13 @@ let
       set -euo pipefail
       ${common.exportEnvironment environment}
       ${lib.optionalString (phaseEntries != [ ]) (
-        common.identityPreflight {
-          inherit cfg;
-          sshKeyPaths = identitySshKeyPaths;
-        }
+        common.identityPreflight (
+          {
+            inherit cfg;
+            sshKeyPaths = identitySshKeyPaths;
+          }
+          // lib.optionalAttrs (phase == "bootloader") { remedy = bootloaderOrderingRemedy; }
+        )
       )}
       ${common.boundedInstall { inherit cfg pkgs; }
         "${cfg.installer.package}/bin/safix install ${
@@ -73,6 +80,13 @@ let
   installerScript = makeScript "services";
   usersInstallerScript = makeScript "users";
   activationInstallerScript = makeScript "activation";
+  bootloaderInstallerScript = makeScript "bootloader";
+  bootloaderOrderingRemedy = ''
+
+    The boot loader is installed before the new configuration is activated, so an
+    identity that activation places is not there on the first switch. Place it
+    first, or run nixos-rebuild test once before nixos-rebuild switch.
+  '';
 
   # A script of its own, so that a refusal inside it ends it and not the
   # activation that calls it.
@@ -98,8 +112,9 @@ let
     sshKeyCommand = null;
     gnupgHome = null;
   };
-  initrdMount = "${cfg.installer.secretsMountPoint}${common.phaseSuffix.initrd}";
-  initrdLink = "${cfg.installer.symlinkPath}${common.phaseSuffix.initrd}";
+  mountOf = phase: "${cfg.installer.secretsMountPoint}${common.phaseSuffix.${phase}}";
+  linkOf = phase: "${cfg.installer.symlinkPath}${common.phaseSuffix.${phase}}";
+  initrdMount = mountOf "initrd";
   initrdManifest = common.makeManifest {
     inherit cfg pkgs;
     phase = "initrd";
@@ -143,18 +158,86 @@ let
     bootloader installation embedded it through safix.initrd.identity.embedFrom,
     or a unit placed it before this one, named in safix.initrd.afterUnits.
   '';
-  # Run when the unit stops, which the switch to the root filesystem does:
-  # every value is deleted, then the store unmounted, so nothing of it is
-  # carried into the system's /run.
-  initrdRemoval = pkgs.writeShellScript "safix-remove-initrd-secrets" ''
-    ${pkgs.coreutils}/bin/rm -f ${lib.escapeShellArg initrdLink}
-    if [ -d ${lib.escapeShellArg initrdMount} ]; then
-      ${pkgs.findutils}/bin/find ${lib.escapeShellArg initrdMount} -mindepth 1 -delete
-      ${pkgs.util-linux}/bin/umount ${lib.escapeShellArg initrdMount} \
-        || ${pkgs.util-linux}/bin/umount -l ${lib.escapeShellArg initrdMount}
-      ${pkgs.coreutils}/bin/rmdir ${lib.escapeShellArg initrdMount}
-    fi
-  '';
+  # Every value is deleted, then the store unmounted.
+  removalOf =
+    phase:
+    let
+      mount = lib.escapeShellArg (mountOf phase);
+    in
+    pkgs.writeShellScript "safix-remove-${phase}-secrets" ''
+      ${pkgs.coreutils}/bin/rm -f ${lib.escapeShellArg (linkOf phase)}
+      if [ -d ${mount} ]; then
+        ${pkgs.findutils}/bin/find ${mount} -mindepth 1 -delete
+        ${pkgs.util-linux}/bin/umount ${mount} \
+          || ${pkgs.util-linux}/bin/umount -l ${mount}
+        ${pkgs.coreutils}/bin/rmdir ${mount}
+      fi
+    '';
+  # Run when the unit stops, which the switch to the root filesystem does, so
+  # nothing of the store is carried into the system's /run.
+  initrdRemoval = removalOf "initrd";
+
+  # ── the boot loader ──
+  # switch-to-configuration splits the command on whitespace, so the loader
+  # may be a program and arguments and is left unquoted.
+  withBootloaderSecrets =
+    loader:
+    pkgs.writeShellScript "safix-install-boot-loader" ''
+      set -euo pipefail
+      remove() {
+        ${removalOf "bootloader"} \
+          || echo 'safix: the bootloader-phase store could not be removed' >&2
+      }
+      trap remove EXIT
+      if ! ${bootloaderInstallerScript}; then
+        echo 'safix: the secrets the boot loader installation reads were not installed, so the boot loader was not touched' >&2
+        exit 1
+      fi
+      ${loader} "$@"
+    '';
+  # boot.initrd.secrets copies with `cp -a`, which copies a link as a link, so
+  # a link outside the store would put a dangling one in the initrd.
+  bootloaderPathRefused =
+    e:
+    if e.delivery == "copy" then
+      !(lib.hasPrefix "${mountOf "bootloader"}/" e.path)
+    else
+      e.path != "${linkOf "bootloader"}/${e.name}";
+
+  # What the boot loader's installation reads, by the option that names it.
+  bootloaderReads =
+    lib.mapAttrsToList (destination: source: {
+      option = "boot.initrd.secrets";
+      path = toString (if source == null then destination else source);
+    }) (config.boot.initrd.secrets or { })
+    ++ lib.optionals (config.boot.loader.grub.enable or false) (
+      lib.concatMap (
+        user:
+        map
+          (path: {
+            option = "boot.loader.grub.users";
+            inherit path;
+          })
+          (
+            lib.filter (path: path != null) [
+              user.passwordFile
+              user.hashedPasswordFile
+            ]
+          )
+      ) (builtins.attrValues config.boot.loader.grub.users)
+    );
+  readTooEarly = lib.concatMap (
+    read:
+    map (e: {
+      inherit (read) option path;
+      inherit (e) name neededFor;
+    }) (lib.filter (e: e.path == read.path && e.neededFor != "bootloader") entries)
+  ) bootloaderReads;
+
+  hibernation = import ./hibernation.nix { inherit config lib; };
+  # The initrd and bootloader stores are gone before a host could hibernate.
+  installsForTheSession =
+    normalEntries != [ ] || earlyEntries != [ ] || activationEntries != [ ] || cfg.templates != { };
   # nixpkgs 26.11 removed the scripted initrd, and with it the option that
   # chose between the two, which now throws when read; an older nixpkgs still
   # has the choice.
@@ -223,7 +306,12 @@ in
     useTmpfs = lib.mkOption {
       type = lib.types.bool;
       default = false;
-      description = "Use tmpfs instead of ramfs for both secret stores. The installer mounts tmpfs with noswap; a kernel that refuses noswap gets ramfs instead, never a swappable tmpfs. An existing store is reused only when the mount point is itself a mount: a ramfs, or with this option on a tmpfs with noswap; anything else gets a store mounted over it. Turning this on for a running host keeps the existing ramfs until reboot; turning it off mounts ramfs over the existing tmpfs, and a running tmpfs store without noswap gets a noswap store over it, the earlier generations staying in memory until reboot in both cases.";
+      description = "Use tmpfs instead of ramfs for both secret stores. The installer mounts tmpfs with noswap; a kernel that refuses noswap gets ramfs instead, never a swappable tmpfs. Neither keeps a value out of a hibernation image; see acceptHibernation. An existing store is reused only when the mount point is itself a mount: a ramfs, or with this option on a tmpfs with noswap; anything else gets a store mounted over it. Turning this on for a running host keeps the existing ramfs until reboot; turning it off mounts ramfs over the existing tmpfs, and a running tmpfs store without noswap gets a noswap store over it, the earlier generations staying in memory until reboot in both cases.";
+    };
+    acceptHibernation = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = "Declare that installed values may be written to this host's hibernation image, and silence the warning that says they would be. Hibernation writes memory to the resume device, the secret stores included, whatever filesystem they are on. Set it where the device is encrypted with a key that is not on the disk and safix could not see that, where the host is never hibernated, or where you accept the exposure.";
     };
     useSystemdActivation = lib.mkOption {
       type = lib.types.bool;
@@ -243,6 +331,13 @@ in
       default = [ ];
       description = "Additional units the normal installer waits for. These are not added to the pre-user unit, to avoid a user-creation ordering cycle. The installer runs before sysinit.target, so each named unit must itself run before sysinit.target, which for a service means default dependencies off. Evaluation refuses a named service defined through systemd.services with default dependencies on; units defined elsewhere are not checked.";
     };
+  };
+
+  # Declared by NixOS without `apply`, which is what lets this one reach every
+  # boot loader's definition; a host with no bootloader-phase entry gets the
+  # definition back untouched.
+  options.system.build.installBootLoader = lib.mkOption {
+    apply = loader: if hasBootloader then withBootloaderSecrets loader else loader;
   };
 
   options.safix.initrd = {
@@ -386,15 +481,28 @@ in
                 e: !(builtins.isPath e.sopsFile || lib.hasPrefix "${builtins.storeDir}/" e.sopsFile)
               ) initrdEntries
             )
+        ++ map (e: {
+          assertion = false;
+          message = "safix: '${e.name}' is installed in the bootloader phase at ${e.path}, outside the bootloader store. The store is removed once the boot loader is installed, and boot.initrd.secrets copies a link as a link, so the value would not be read from there. Leave its path at the default.";
+        }) (lib.filter bootloaderPathRefused bootloaderEntries)
         ++ map (unit: {
           assertion = false;
           message = "safix: safix.installer.afterUnits names ${unit}, which has default dependencies and so runs after sysinit.target; safix-install-secrets runs before sysinit.target, so the ordering is a cycle. Set DefaultDependencies=no on ${unit} or remove it from afterUnits.";
         }) lateAfterUnits;
 
+      warnings =
+        lib.optional (installsForTheSession && !cfg.installer.acceptHibernation && hibernation != null)
+          "safix: this host can hibernate, because ${toString hibernation}, and hibernation writes every installed value to that device in plaintext. Set security.protectKernelImage = true, or add \"nohibernate\" to boot.kernelParams, or put the device on a volume encrypted with a key that is not on the disk. If it is on one already, or you accept the exposure, set safix.installer.acceptHibernation = true."
+        ++ map (
+          read:
+          "safix: ${read.option} reads ${read.path}, but '${read.name}' is installed in the ${read.neededFor} phase, and nixos-rebuild switch installs the boot loader before that: the value is missing on the first switch, and a rotated one is one switch late. Set neededFor = \"bootloader\" and acceptUnencryptedBoot = true on the entry."
+        ) readTooEarly;
+
       system.build.safix-manifest = manifest;
       system.build.safix-users-manifest = usersManifest;
       system.build.safix-activation-manifest = activationManifest;
       system.build.safix-initrd-manifest = initrdManifest;
+      system.build.safix-bootloader-manifest = bootloaderManifest;
       system.build.safix-installer = installerScript;
 
       # Installed by an activation step under either mechanism, because only an

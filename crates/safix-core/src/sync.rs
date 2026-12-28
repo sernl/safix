@@ -855,11 +855,13 @@ fn registered(
                 target: store.word(),
                 location: location.clone(),
                 converged: lines(slot.is_some(), chosen, next, |mapping, outcome| {
+                    let address = address(mapping);
                     target_report::Converged {
                         mapping: mapping.id.clone(),
                         mode: store.mode(&mapping.mode),
                         safix: mapping.safix_endpoint(),
-                        address: address(mapping),
+                        staged: slot.as_deref().and_then(|opened| opened.staged(&address)),
+                        address,
                         outcome,
                     }
                 }),

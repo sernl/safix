@@ -168,9 +168,12 @@
         ./modules/flake/checks/generators.nix
         ./modules/flake/checks/installer-vm.nix
         ./modules/flake/checks/installer.nix
+        ./modules/flake/checks/installer-bootloader-vm.nix
+        ./modules/flake/checks/installer-host-disks.nix
         ./modules/flake/checks/installer-phases-vm.nix
         ./modules/flake/checks/json.nix
         ./modules/flake/checks/keepassxc.nix
+        ./modules/flake/checks/key-formats.nix
         ./modules/flake/checks/lastpass.nix
         ./modules/flake/checks/materialization.nix
         ./modules/flake/checks/mirrors.nix
@@ -180,12 +183,14 @@
         ./modules/flake/checks/passbolt.nix
         ./modules/flake/checks/policy.nix
         ./modules/flake/checks/portability.nix
+        ./modules/flake/checks/pending-machine.nix
         ./modules/flake/checks/process-delivery.nix
         ./modules/flake/checks/secretspec-provider.nix
         ./modules/flake/checks/secretspec-walk.nix
         ./modules/flake/checks/guide-ci-blocks.nix
         ./modules/flake/checks/import.nix
         ./modules/flake/checks/readme-snippets.nix
+        ./modules/flake/checks/recovery-keys.nix
         ./modules/flake/checks/reserved-words.nix
         ./modules/flake/checks/single-runtime.nix
         ./modules/flake/checks/storage.nix
@@ -198,11 +203,13 @@
         ./modules/flake/checks/vault-lifecycle.nix
         ./modules/flake/checks/vault-projection.nix
         ./modules/flake/checks/vault.nix
+        ./modules/flake/checks/vercel.nix
         ./modules/flake/checks/migrate-plan.nix
         ./modules/flake/checks/secret-stores.nix
         ./modules/flake/checks/cloud-secret-stores.nix
         ./modules/flake/checks/fly.nix
         ./modules/flake/checks/cloudflare.nix
+        ./modules/flake/checks/cloudflare-worker.nix
         ./modules/flake/devshell.nix
         ./modules/flake/fuzz.nix
         ./modules/flake/lib.nix
