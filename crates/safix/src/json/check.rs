@@ -93,6 +93,7 @@ fn holders(holders: &Holders) -> Value {
 pub fn finding(finding: &Finding, declared: &Declared) -> Value {
     let fields = audience_fields(finding)
         .or_else(|| entry_fields(finding))
+        .or_else(|| contract_fields(finding))
         .unwrap_or_else(|| json!({}));
     let mut object = Map::new();
     object.insert(String::from("code"), Value::from(finding.code().as_str()));
@@ -185,8 +186,8 @@ fn audience_fields(finding: &Finding) -> Option<Value> {
     })
 }
 
-/// The fields of a finding about one entry's value, its generator, its
-/// deadline or the selected profile's contract.
+/// The fields of a finding about one entry's value, its generator or its
+/// deadline.
 ///
 /// A variant this release does not know reaches no arm and is written
 /// with the three common fields alone.
@@ -254,6 +255,14 @@ fn entry_fields(finding: &Finding) -> Option<Value> {
             "overdueSeconds": overdue_seconds,
             "generator": generator,
         }),
+        _ => return None,
+    })
+}
+
+/// The fields of a finding about the selected profile's contract, or about the
+/// tools a run under a declaration file found.
+fn contract_fields(finding: &Finding) -> Option<Value> {
+    Some(match finding {
         Finding::ValuelessOptional {
             user,
             name,
@@ -266,19 +275,6 @@ fn entry_fields(finding: &Finding) -> Option<Value> {
             "file": file,
             "profile": profile,
             "defaulted": defaulted,
-        }),
-        Finding::PresenceUnsatisfied {
-            profile,
-            group,
-            mode,
-            members,
-            present,
-        } => json!({
-            "profile": profile,
-            "group": group,
-            "mode": mode,
-            "members": members,
-            "present": present,
         }),
         Finding::ToolResolvedFromPath { tool, variable } => {
             json!({ "tool": tool, "variable": variable })
@@ -411,12 +407,11 @@ mod tests {
 
     /// The variants about one entry's value, generator, deadline or contract.
     fn entry_variants(file: &str) -> Vec<Finding> {
-        let file = file.to_owned();
-        vec![
+        let mut variants = vec![
             Finding::ValuelessName {
                 user: text("alice"),
                 name: text("api-token"),
-                file: file.clone(),
+                file: text(file),
                 generated: false,
             },
             Finding::ValuelessPublic {
@@ -426,7 +421,7 @@ mod tests {
                 generator: text("wg-private"),
             },
             Finding::UnclaimedValue {
-                file: file.clone(),
+                file: text(file),
                 key: text("stray"),
             },
             Finding::StrandedValue {
@@ -468,10 +463,18 @@ mod tests {
             Finding::VaultRelocationPending {
                 file: text("secrets/safix/users/alice/secrets.yaml"),
             },
+        ];
+        variants.extend(delivery_variants(file));
+        variants
+    }
+
+    /// Every finding a delivery, a recovery key or a pending machine adds.
+    fn delivery_variants(file: &str) -> Vec<Finding> {
+        vec![
             Finding::ValuelessOptional {
                 user: text("alice"),
                 name: text("log_level--production"),
-                file: file.clone(),
+                file: text(file),
                 profile: text("production"),
                 defaulted: true,
             },
