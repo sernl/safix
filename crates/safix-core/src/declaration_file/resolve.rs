@@ -404,12 +404,14 @@ fn storage_violations(refuse: &Refuse<'_>, registry: &Registry) -> Result<()> {
         let well_formed = !root.is_empty()
             && !root.starts_with('/')
             && !root.ends_with('/')
-            && !root.split('/').any(|part| part == "..");
+            && !root.split('/').any(|part| part == "..")
+            && !root.contains(['\n', '\t'])
+            && !super::policy::leaves_a_comment(root);
         if !well_formed {
             return Err(refuse.at(
                 "[storage]",
                 format!(
-                    "`{name}` is not a repository-relative directory path; a storage root is non-empty, does not begin with '/', does not end with '/', and carries no '..' component"
+                    "`{name}` is not a repository-relative directory path; a storage root is non-empty, does not begin with '/', does not end with '/', and carries no '..' component and no control character or line break"
                 ),
             ));
         }

@@ -339,7 +339,7 @@ Prints every name the person holds, one row each, with nine columns: `NAME`, `OR
 `CREATED` and `UPDATED` come from the per-value record, in local time, and show `-` for a value written before that record existed.
 `ROTATES` reads `12d 04:12:09` for a value with time left, days alone beyond a year, `due` past the deadline, and `-` for an entry naming no policy.
 
-Entries declared `stored = false` are named under the table, since nobody holds them.
+Entries declared `stored = false` are named under the table, since nobody holds them; under a flake, `list` names them with `--json` or a selected profile, because reading them otherwise costs an evaluation of its own, and `safix check` always does.
 `--json` prints the same rows as one `list/1` document.
 Its `created` and `updated` are whole seconds since the epoch, or `null` where the table shows `-`.
 Its `rotation.state` is `none`, `remaining` or `due`, with `seconds` left where it is `remaining`.

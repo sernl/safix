@@ -22,6 +22,8 @@
 - [x] 3.1 Refuse an unstored entry in `get`, `view`, `set`, `edit`, `generate`, `import`, `env --only`, a credential helper and the provider endpoint, and pass over it in `env --all`.
 - [x] 3.2 Name it in `list` and `check`, in prose and JSON, and count it in a presence group.
 
+- [x] 3.3 Show declared text inert, and refuse a note or a storage root that could add a line to the policy.
+
 ## 4. Documentation and verification
 
 - [x] 4.1 Describe both in the guide, with a sample a check holds, and in the reference pages.

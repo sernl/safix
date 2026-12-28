@@ -744,6 +744,7 @@ The age public key, as it appears in the generated recipient policy.
 *Type:* null or lines. *Default:* `null`.
 
 Prose emitted above this key in the generated policy's keys block.
+It may span lines; this note, `recipientNote`, an organization's custody note and a recovery key's `note` are each refused where they hold a carriage return, another Unicode line break or a control character, because sops would read what follows it as policy.
 
 #### `flake.safix.users.<name>.escrowedTo`
 

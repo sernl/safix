@@ -175,6 +175,39 @@
             revoked = revokedAudiences ? ${sharedFile};
           };
 
+          # Every note the policy writes as a comment is refused where it holds a
+          # character the YAML reader sops uses ends a comment at, and one that
+          # is only long, or spans lines, is not.
+          noteEndersRefused = lib.genAttrs [ "\\r" "\\u0085" "\\u2028" "\\u2029" "\\u001b" ] (
+            ender:
+            let
+              note = builtins.fromJSON ''"kept offline${ender}  - &alice-safix ${fixtureB}"'';
+              key = {
+                key = fixtureA;
+                inherit note;
+              };
+              registry = {
+                users.alice = {
+                  recipientNote = note;
+                  recoveryRecipients.spare = key;
+                };
+                machines.web.recipientNote = note;
+                organizations.acme.custody.escrow = key;
+                recoveryKeys.offsite = {
+                  recipient = fixtureA;
+                  inherit note;
+                };
+              };
+            in
+            {
+              refused = builtins.length (resolve.noteViolations registry);
+              rendered = (builtins.tryEval (policy.render registry)).success;
+            }
+          );
+          noteLinesAccepted = resolve.noteViolations {
+            users.alice.recipientNote = "kept offline,\n\tin the safe — 2nd drawer\n";
+          };
+
           # Every rule is start-anchored, extension-terminated and one directory
           # level, and no rule is a catch-all.
           # The anchor is compared against the configured encrypted root, not
@@ -229,6 +262,12 @@
           hybridAnchorBare = lib.hasInfix "  - &alice-safix ${hybridRecipient}\n" hybridRendered;
         };
         expected = {
+          noteEndersRefused = lib.genAttrs [ "\\r" "\\u0085" "\\u2028" "\\u2029" "\\u001b" ] (_: {
+            refused = 5;
+            rendered = false;
+          });
+          noteLinesAccepted = [ ];
+
           fixtureRoster = [
             "alice"
             "bob"

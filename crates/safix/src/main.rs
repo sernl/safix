@@ -585,12 +585,9 @@ fn list(arguments: &[String]) -> Result<ExitCode, Refusal> {
     }
     let stamps = |name: &str| recorded.get(name).copied().flatten();
 
-    let declared = workspace.contract()?;
-    let asked = json::context::asked(
-        declared,
-        workspace.profile_selected().then(|| workspace.profile()),
-    );
+    let selected = workspace.profile_selected().then(|| workspace.profile());
     if json::requested() {
+        let declared = workspace.contract()?;
         json::emit(
             &json::list::Document::new(
                 user,
@@ -601,7 +598,7 @@ fn list(arguments: &[String]) -> Result<ExitCode, Refusal> {
                 |name| json::context::contract(declared, workspace.profile(), name),
                 safix_core::stamps::now(),
             )
-            .asking(asked),
+            .asking(json::context::asked(declared, selected)),
         );
         return Ok(ExitCode::SUCCESS);
     }
@@ -610,8 +607,13 @@ fn list(arguments: &[String]) -> Result<ExitCode, Refusal> {
     } else {
         crate::output::out!("{}", table::aligned(&render::listing(held, stamps)));
     }
-    if !asked.is_empty() {
-        crate::output::out!("{}", render::asked_each_run(&asked));
+    // A flake's contract is an evaluation of its own, which a listing that needs
+    // nothing else from it does not make.
+    if let Some(declared) = workspace.contract_at_hand()? {
+        let asked = json::context::asked(declared, selected);
+        if !asked.is_empty() {
+            crate::output::out!("{}", render::asked_each_run(&asked));
+        }
     }
     Ok(ExitCode::SUCCESS)
 }

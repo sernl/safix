@@ -21,6 +21,7 @@
 //! The signal stays ignored, as the Rust runtime leaves it, and the write's
 //! `EPIPE` is handled here.
 
+use std::borrow::Cow;
 use std::io::{self, Write};
 
 /// The status a run whose reader closed its pipe ends with: the one a shell
@@ -99,9 +100,47 @@ pub fn to_stdout(text: std::fmt::Arguments<'_>) {
     let _ = Stdout.flush();
 }
 
-/// Write formatted text to standard error.
+/// Write formatted text to standard error, with every character a terminal
+/// would act on spelled out.
+///
+/// Commentary and refusals quote what declarations and repositories say, so an
+/// escape sequence in one would otherwise reach the terminal as a command.
 pub fn to_stderr(text: std::fmt::Arguments<'_>) {
-    let _ = Stderr.write_fmt(text);
+    let _ = Stderr.write_all(inert(&text.to_string()).as_bytes());
+}
+
+/// `text` with each character a terminal acts on written as `\u{…}`: every
+/// control character but a line feed and a tab, the line and paragraph
+/// separators, and the marks that reorder the text around them.
+pub fn inert(text: &str) -> Cow<'_, str> {
+    if !text.chars().any(acted_on) {
+        return Cow::Borrowed(text);
+    }
+    let mut shown = String::with_capacity(text.len());
+    for character in text.chars() {
+        if acted_on(character) {
+            shown.extend(character.escape_unicode());
+        } else {
+            shown.push(character);
+        }
+    }
+    Cow::Owned(shown)
+}
+
+/// `text` as [`inert`] shows it and on one line: declared prose shown beside
+/// something else on its line, which a line break in it could forge.
+pub fn inline(text: &str) -> String {
+    inert(&text.split_whitespace().collect::<Vec<_>>().join(" ")).into_owned()
+}
+
+const fn acted_on(character: char) -> bool {
+    match character {
+        '\n' | '\t' => false,
+        '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}' => {
+            true
+        }
+        _ => character.is_control(),
+    }
 }
 
 /// `print!` through [`Stdout`].
@@ -127,3 +166,18 @@ macro_rules! errln {
 }
 
 pub(crate) use {err, errln, out, outln};
+
+#[cfg(test)]
+mod tests {
+    use super::{inert, inline};
+
+    #[test]
+    fn what_a_terminal_acts_on_is_spelled_out() {
+        assert_eq!(
+            inert("a\u{1b}[2K\rb\n\tc\u{9b}\u{202e}"),
+            "a\\u{1b}[2K\\u{d}b\n\tc\\u{9b}\\u{202e}"
+        );
+        assert_eq!(inert("clé 鍵 🔑"), "clé 鍵 🔑");
+        assert_eq!(inline("one\n  two\u{1b}c\n"), "one two\\u{1b}c");
+    }
+}

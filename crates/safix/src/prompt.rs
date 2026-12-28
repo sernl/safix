@@ -94,6 +94,7 @@ impl ValueSource for Prompted {
 
 impl Interaction for Prompted {
     fn prompt(&mut self, kind: PromptKind, name: &str, description: &str) -> Result<Secret> {
+        let description = &crate::output::inline(description);
         let mut source = open_source(&format!(
             "safix: no terminal; reading '{name}' from stdin (it will not be echoed anyway)."
         ));

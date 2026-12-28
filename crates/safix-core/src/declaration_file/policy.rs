@@ -130,6 +130,17 @@ fn recipient_scalar(key: &str) -> String {
     }
 }
 
+/// Whether `text` holds a character that ends a YAML comment without ending the
+/// line [`comment_lines`] marks, or one no YAML document may hold.
+///
+/// The YAML reader sops uses breaks a line at CR, NEL, LS and PS as well as at
+/// LF, so what followed one would be read as policy rather than as a comment.
+pub(super) fn leaves_a_comment(text: &str) -> bool {
+    text.chars().any(|c| {
+        (c.is_control() && !matches!(c, '\n' | '\t')) || matches!(c, '\u{2028}' | '\u{2029}')
+    })
+}
+
 /// `commentLines`.
 fn comment_lines(indent: &str, text: &str) -> String {
     let text = text.strip_suffix('\n').unwrap_or(text);
@@ -366,6 +377,18 @@ pub(crate) fn render(resolved: &Resolved<'_>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_ends_a_yaml_comment_leaves_it() {
+        for ender in [
+            '\r', '\u{85}', '\u{2028}', '\u{2029}', '\u{1b}', '\0', '\u{7f}',
+        ] {
+            assert!(leaves_a_comment(&format!("a{ender}b")), "{ender:?}");
+        }
+        assert!(!leaves_a_comment(
+            "kept offline,\n\tin the safe — 2nd drawer\n"
+        ));
+    }
 
     #[test]
     fn regex_metacharacters_are_escaped_as_nixpkgs_escapes_them() {

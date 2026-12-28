@@ -296,6 +296,59 @@ let
         everySeconds = rotationSeconds declared.every;
       };
 
+  # Characters that end a YAML comment without ending the line policy.nix
+  # marks, or that no YAML document may hold: the reader sops uses breaks a line
+  # at CR, NEL, LS and PS as well as at LF, so what followed one would be read as
+  # policy. LF and TAB are absent, and NUL is a character no nix string holds.
+  # Identical to `leaves_a_comment` in
+  # crates/safix-core/src/declaration_file/policy.rs.
+  commentEnders =
+    let
+      character = code: builtins.fromJSON ''"\u${lib.fixedWidthString 4 "0" (lib.toHexString code)}"'';
+    in
+    map character (
+      lib.range 1 8
+      ++ lib.range 11 31
+      ++ lib.range 127 159
+      ++ [
+        8232
+        8233
+      ]
+    );
+  leavesAComment = text: lib.any (c: lib.hasInfix c text) commentEnders;
+
+  # Every note written into the policy, refused where it could add a line of
+  # policy to it.
+  noteViolations =
+    r:
+    let
+      refuse =
+        at: note:
+        lib.optional (note != null && leavesAComment note)
+          "${at} holds a control character or a line break other than a line feed; it is written into .sops.yaml as a comment, which such a character would end";
+      each = f: attrs: lib.concatLists (lib.mapAttrsToList f attrs);
+    in
+    each (
+      user: u:
+      refuse "flake.safix.users.${user}.recipientNote" (u.recipientNote or null)
+      ++ each (
+        anchor: key: refuse "flake.safix.users.${user}.recoveryRecipients.${anchor}.note" (key.note or null)
+      ) (u.recoveryRecipients or { })
+    ) (r.users or { })
+    ++ each (
+      machine: m: refuse "flake.safix.machines.${machine}.recipientNote" (m.recipientNote or null)
+    ) (r.machines or { })
+    ++ each (
+      organization: o:
+      each (
+        anchor: key:
+        refuse "flake.safix.organizations.${organization}.custody.${anchor}.note" (key.note or null)
+      ) (o.custody or { })
+    ) (r.organizations or { })
+    ++ each (key: k: refuse "flake.safix.recoveryKeys.${key}.note" (k.note or null)) (
+      r.recoveryKeys or { }
+    );
+
   # A root is a repository-relative directory path, following the shape
   # `wellFormedNamingKey` establishes: one predicate, and the messages naming
   # which clause failed live in `storageViolations` below.
@@ -307,6 +360,11 @@ let
   wellFormedStorageRoot =
     root:
     root != ""
+    && !(lib.any (c: lib.hasInfix c root) [
+      "\n"
+      "\t"
+    ])
+    && !(leavesAComment root)
     && !(lib.hasPrefix "/" root)
     && !(lib.hasSuffix "/" root)
     && !(builtins.elem ".." (lib.splitString "/" root));
@@ -357,7 +415,7 @@ let
     lib.concatMap (
       name:
       lib.optional (!(wellFormedStorageRoot storage.${name}))
-        "flake.safix.storage.${name} is '${storage.${name}}', which is not a repository-relative directory path; a storage root is non-empty, does not begin with '/', does not end with '/', and carries no '..' component"
+        "flake.safix.storage.${name} is '${storage.${name}}', which is not a repository-relative directory path; a storage root is non-empty, does not begin with '/', does not end with '/', and carries no '..' component and no control character or line break"
     ) roots
     ++ lib.concatMap (
       p:
@@ -2981,6 +3039,7 @@ let
         ++ sharedPrivateEntry
         ++ unknownRecoveryKey
         ++ emptyRecoveryNote
+        ++ noteViolations r
         ++ sharedRecoveryRecipient
         ++ crossSiloAudience
         ++ crossSiloRecoveryKey
@@ -3603,6 +3662,8 @@ in
     relativeTo
     wellFormedStorageRoot
     storageOverlap
+    leavesAComment
+    noteViolations
     storageViolations
     expandGroups
     ;

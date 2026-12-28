@@ -17,6 +17,7 @@
 { lib }:
 let
   typed = import ./typed.nix { inherit lib; };
+  resolve = import ./resolve.nix { inherit lib; };
 
   namePattern = "[a-z0-9][a-z0-9_-]*";
   isName = s: builtins.match namePattern s != null;
@@ -232,6 +233,17 @@ let
   string =
     file: table: field: value:
     if builtins.isString value then value else invalid file table "`${field}` is not a string";
+  # A string written into the policy as a comment.
+  noteString =
+    file: table: field: value:
+    let
+      note = string file table field value;
+    in
+    if resolve.leavesAComment note then
+      invalid file table
+        "`${field}` holds a control character or a line break other than a line feed; it is written into .sops.yaml as a comment, which such a character would end"
+    else
+      note;
   flag =
     file: table: field: value:
     if builtins.isBool value then value else invalid file table "`${field}` is not true or false";
@@ -347,12 +359,12 @@ let
         in
         {
           key = if r ? key then string file here "key" r.key else invalid file here "`key` is missing";
-          note = optional r "note" (string file here "note");
+          note = optional r "note" (noteString file here "note");
         };
     in
     {
       recipient = optional u "recipient" (string file at "recipient");
-      recipientNote = optional u "recipient_note" (string file at "recipient_note");
+      recipientNote = optional u "recipient_note" (noteString file at "recipient_note");
       recovery = lib.mapAttrs readRecovery (
         if u ? recovery_recipients then table file recoveryAt u.recovery_recipients else { }
       );
@@ -420,7 +432,7 @@ let
           invalid file at "`recipient` is missing";
       note =
         if k ? note then
-          string file at "note" k.note
+          noteString file at "note" k.note
         else
           invalid file at "`note` is missing; it says where the key is kept";
     };

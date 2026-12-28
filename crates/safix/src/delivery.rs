@@ -366,7 +366,7 @@ impl Settling<'_> {
             .chunk_by(|one, next| !minted(one) && !minted(next))
         {
             let status = match group {
-                [entry] if minted(entry) => generate::run(
+                [entry] if minted(entry) => match generate::run(
                     self.workspace,
                     &crate::Terminal,
                     &mut crate::prompt::Prompted,
@@ -376,7 +376,12 @@ impl Settling<'_> {
                         allow_disk_staging: self.allow_disk_staging,
                         ..generate::Options::default()
                     },
-                )?,
+                ) {
+                    // Left without a value, as an empty answer to `set` leaves
+                    // one.
+                    Err(Error::PromptUnanswered { .. }) => break,
+                    ran => ran?,
+                },
                 entries => set::run_missing_among(
                     self.workspace,
                     &crate::Terminal,

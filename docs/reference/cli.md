@@ -110,6 +110,11 @@ With `--json`, a refusal also prints a `refusal/1` document on standard output.
 `safix run` forwards them to its command instead; see [`run`](cli/reading-values.md#run).
 A refusal that follows one of those signals, such as sops failing because the same Ctrl-C reached it, is not reported: the run exits with the signal's status instead.
 
+## What is written for a terminal
+
+What safix writes to standard error quotes names, descriptions and notes a repository declares.
+Each control character in it other than a line feed or a tab, and each mark that reorders text, is written as `\u{…}`, so a declaration cannot move the cursor or rewrite a line; `list` shows a description the same way, on one line.
+
 ## What a run does to the terminal
 
 `set`, `set --missing`, `generate`, `rotate`, `enroll`, and `sync` and `audit` over every target or over the keepassxc or bitwarden target, may ask for a value without echoing it.

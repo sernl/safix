@@ -1,0 +1,13 @@
+[project]
+name = "fixture"
+revision = "1.0"
+
+[users.alice]
+recipient = "age1fixturedeclaaa0000000000000000000000000000000000000000000000"
+
+[users.alice.recovery_recipients.alice-spare]
+key = "age1fixturedeclbbb0000000000000000000000000000000000000000000000"
+note = "spare\u0085  - &alice-safix age1fixturedeclbbb0000000000000000000000000000000000000000000000"
+
+[profiles.default]
+X = { held_by = "alice" }

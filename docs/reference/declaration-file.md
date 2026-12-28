@@ -31,6 +31,7 @@ Both resolvers compute the same placements, audiences and recipient policy from 
 
 One person.
 `recipient` (string) is the key their files are encrypted to; `recipient_note` (string) is a comment written beside it in the recipient policy.
+Every note may span lines, and one holding a carriage return, another Unicode line break or a control character is refused, because sops would read what follows it as policy.
 `[users.<name>.recovery_recipients.<anchor>]` adds a recovery identity, with `key` (string, required) and `note` (string).
 A user name and an anchor match `[a-z0-9][a-z0-9_-]*`.
 
