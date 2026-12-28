@@ -6,6 +6,7 @@
 //! renamed to `<log>.1`, replacing any earlier one, so the newest records are
 //! never the ones dropped.
 
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs::{File, OpenOptions};
 use std::io::Write;
@@ -61,6 +62,10 @@ pub struct Record {
     /// The entries, for a verb that delivers several.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub entries: Option<Vec<String>>,
+    /// The store each value came from that safix did not hold, by entry;
+    /// absent when safix held every one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fallback: Option<BTreeMap<String, String>>,
     /// The entries `run` asked its operator for and kept nowhere.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asked: Option<Vec<String>>,
@@ -337,6 +342,7 @@ mod tests {
             holder: "alice".to_owned(),
             entry: Some("api-token".to_owned()),
             entries: None,
+            fallback: None,
             asked: None,
             command: None,
             outcome: "allowed".to_owned(),

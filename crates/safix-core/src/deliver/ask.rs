@@ -94,20 +94,13 @@ impl Plan<'_> {
     /// The refusal for the entries of [`Plan::to_store`] nobody answered.
     #[must_use]
     pub fn still_missing(&self) -> Error {
-        let (to_generate, to_set) = self
-            .to_store
-            .iter()
-            .cloned()
-            .partition(|name| self.specs.get(name).is_some_and(|spec| spec.generated));
-        Error::ValueMissing {
-            to_set,
-            to_generate,
-        }
+        self.value_missing(self.to_store.iter().cloned())
     }
 
     /// The entries still to be asked for and kept nowhere, in the order they
     /// are asked for. Asking stops short of the end when an answer settles an
-    /// exactly-one group its later members belong to.
+    /// exactly-one group its later members belong to, and a member of one a
+    /// store may still settle is not named before the stores are asked.
     ///
     /// # Errors
     ///
@@ -123,9 +116,9 @@ impl Plan<'_> {
             let settled = groups.iter().any(|((rule, _), members)| {
                 *rule == EXACTLY_ONE
                     && members.contains(&name.as_str())
-                    && members
-                        .iter()
-                        .any(|member| member != name && states.get(member) == Some(&Present::Yes))
+                    && members.iter().any(|member| {
+                        member != name && states.get(member) >= Some(&Present::Undecided)
+                    })
             });
             if settled {
                 continue;
@@ -183,8 +176,13 @@ impl Plan<'_> {
         Ok(asked)
     }
 
-    /// Refuse a decryption with a question outstanding.
+    /// Refuse a decryption with a question outstanding, or a store nobody
+    /// asked, whose entry would otherwise be left out as if it held nothing.
     pub(super) fn refuse_unanswered(&self) -> Result<()> {
+        let pending = self.pending()?;
+        if !pending.is_empty() {
+            return Err(self.value_missing(pending));
+        }
         let asks = self.asks()?;
         if asks.is_empty() {
             return Ok(());
@@ -276,8 +274,18 @@ impl Plan<'_> {
     }
 
     /// Refuse missing required values and unsatisfied presence groups, from
-    /// structure alone, and find what is to be asked for.
-    pub(super) fn judge(&mut self, missing: Option<Missing>) -> Result<()> {
+    /// structure and from what the stores answered, and find what is to be
+    /// asked for.
+    ///
+    /// An entry whose stores nobody has asked is neither missing nor to be
+    /// asked for, and counts in a presence group as one that can hold a value.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::ValueMissing`], [`Error::PresenceViolated`], or whatever
+    /// reading the ciphertext files refuses.
+    pub fn judge(&mut self) -> Result<()> {
+        let missing = self.missing;
         let mut absent: BTreeSet<&str> = BTreeSet::new();
         let mut store: Vec<String> = Vec::new();
         let mut ask: Vec<String> = Vec::new();
@@ -310,14 +318,7 @@ impl Plan<'_> {
             stuck |= !supplied;
         }
         if stuck {
-            let (to_generate, to_set) = absent
-                .into_iter()
-                .map(str::to_owned)
-                .partition(|name| self.specs.get(name).is_some_and(|spec| spec.generated));
-            return Err(Error::ValueMissing {
-                to_set,
-                to_generate,
-            });
+            return Err(self.value_missing(absent.into_iter().map(str::to_owned)));
         }
         if missing == Some(Missing::Set) {
             store.sort();
@@ -328,7 +329,8 @@ impl Plan<'_> {
     }
 
     /// Judge the presence groups and record which selected entries hold a
-    /// value, counting one still to be asked for as one that can.
+    /// value, counting one a store or the operator
+    /// is still to be asked for as one that can.
     fn settle(&mut self) -> Result<()> {
         let states = self.states()?;
         for ((rule, _), members) in self.groups() {
@@ -338,11 +340,12 @@ impl Plan<'_> {
                     .filter(|name| states.get(**name) == Some(&wanted))
                     .count()
             };
-            let (held, asked) = (count(Present::Yes), count(Present::Asked));
+            let held = count(Present::Yes);
+            let open = count(Present::Asked).saturating_add(count(Present::Undecided));
             let satisfied = if rule == EXACTLY_ONE {
-                held == 1 || (held == 0 && asked > 0)
+                held == 1 || (held == 0 && open > 0)
             } else {
-                held > 0 || asked > 0
+                held > 0 || open > 0
             };
             if !satisfied {
                 return Err(Error::PresenceViolated {

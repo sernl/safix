@@ -61,7 +61,7 @@ The refused set SHALL include secretspec's provider vocabulary and the surfaces 
 
 - **WHEN** a declaration sets `providers = ["keyring"]`, or the file has a `[providers]` or `[defaults]` table, or a declaration sets `ref` or `refs`
 - **THEN** the file is refused with `safix::declaration_field_refused`
-- **AND** the message states that safix is the store and names the declaration
+- **AND** the message states that safix is the store, names the declaration, and names `fallback` as what reads a mapped store
 
 #### Scenario: A nix-only surface is refused
 
@@ -70,7 +70,7 @@ The refused set SHALL include secretspec's provider vocabulary and the surfaces 
 
 #### Scenario: A field not built yet is refused
 
-- **WHEN** a declaration sets `prompt`, `credentials`, `type = "pkcs12"`, `from` with neither `extract` nor a conversion `type`, or `format = "pem"` or `"der"` without a conversion `type`
+- **WHEN** a declaration sets `credentials`, `type = "pkcs12"`, `from` with neither `extract` nor a conversion `type`, or `format = "pem"` or `"der"` without a conversion `type`
 - **THEN** the file is refused naming the field, rather than accepting it and doing nothing
 
 #### Scenario: An unknown field is refused

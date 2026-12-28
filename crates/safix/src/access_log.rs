@@ -159,6 +159,19 @@ fn row(record: &Record) -> Vec<String> {
         .clone()
         .or_else(|| record.entries.as_ref().map(|entries| entries.join(",")))
         .unwrap_or_else(|| "-".to_owned());
+    // Beside the entries rather than in a column of its own, so a log without
+    // one prints as it always has.
+    let entry = match &record.fallback {
+        Some(stores) => format!(
+            "{entry} ({})",
+            stores
+                .iter()
+                .map(|(entry, store)| format!("{entry} from {store}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        None => entry,
+    };
     let outcome = record.code.as_ref().map_or_else(
         || record.outcome.clone(),
         |code| format!("{} ({code})", record.outcome),

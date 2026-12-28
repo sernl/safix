@@ -155,6 +155,7 @@ impl<'a> Marks<'a> {
         for finding in findings {
             match finding {
                 Finding::ValuelessName { user, name, .. }
+                | Finding::RestsOnFallback { user, name, .. }
                 | Finding::ValuelessPublic { user, name, .. } => {
                     marks.valueless.push((user.as_str(), name.as_str()));
                 }

@@ -110,6 +110,7 @@ Every key of the table is one declaration, written as an inline table or as its 
 | `accept_unencrypted_boot` | boolean | Accepts that the boot loader writes the value to the boot partition, which on most machines is not encrypted. `needed_for = "bootloader"` is refused without it, and any other phase with it, with `safix::declaration_invalid`. |
 | `delivery` | string | `link` (default) for a link into the current generation, or `copy` for a regular file. |
 | `intermediary` | boolean | Generated for other generators and `composed` values, and delivered to nothing; see [`intermediary`](declarations.md#flakesafixcataloguenameintermediary). |
+| `fallback` | array | The mapped store targets a delivery reads the value from, in order, while safix holds none; see [`fallback`](#fallback). |
 | `restart_units`, `reload_units` | array | Units to restart or reload when the value changes. |
 
 A declaration that is `composed`, or that reads `from` another, is derived: nothing is stored for it, and it takes no custody or storage field.
@@ -119,6 +120,74 @@ A declaration with `stored = false` takes no `default`, no `generate`, no `promp
 Neither is given to a derived declaration, and `[<target>.mappings]` and a mirror's `names` refuse to name one that is not stored.
 A profile inherits both fields, so `prompt = false` or `stored = true` in it takes the setting back.
 See [Ask for a value when the command starts](../guides/process-delivery.md#ask-for-a-value-when-the-command-starts).
+
+### `fallback`
+
+`fallback` names the stores `safix run`, `safix env` and `safix get` read a value from, in order, while safix holds none.
+Each word is a store target, and the target has to have exactly one mapping of this entry, written by hand or expanded from a mirror, whose mode reads the store: `<target>-to-safix` or `two-way`.
+The mapping is the address; there is no other way to give one.
+For an entry granted with `shared_with` the holder's mapping answers for everyone, for one carried with `shared = true` any carrier's does, and for one each carrier holds a value of, each carrier needs a mapping.
+
+A profile that inherits an entry inherits its `fallback`, and its own placement needs its own mapping; `fallback = []` drops the inherited one.
+`default` is delivered only once every store named has said that it holds no such item.
+A generated entry, an `intermediary`, a declaration with `stored = false` and a derived declaration take no `fallback`.
+`prompt = true` may stand beside it, and a run then asks for the value only when no store holds it; a `prompt` table may not, because `safix generate` fills that entry.
+
+A store may be named only when its answer that an item is not there cannot also mean that the item is there and withheld from you, and when nothing in the repository alone decides who is sent your session.
+
+| Target | May be named | Why |
+| --- | --- | --- |
+| `keepassxc` | yes | The whole database is listed once it opens; two entries at one path are refused |
+| `pass`, `passage` | yes | The entry's own file is looked for, and a directory you cannot read is refused |
+| `1password` | yes | `op` names the vault it cannot reach apart from the item it cannot find |
+| `age-dotenv`, `ejson` | yes | The file is read whole; a missing or unreadable file is refused |
+| `kubernetes` | yes | The cluster answers `Forbidden` before it answers `NotFound` |
+| `macos-keychain` | yes | "Not found" is one status of its own, and a keychain file that cannot be opened is refused |
+| `setec` | yes | Access is judged before the name is looked for |
+| `openbao`, `hashicorp-vault` | yes | A policy denial is a 403 and an absent path a 404; a path or key deleted in its newest version counts as an item without a value where the client still shows it |
+| `aws-secrets-manager`, `aws-parameter-store` | yes | A denial has its own code; a secret that exists with no current version is refused |
+| `google-secret-manager`, `azure-key-vault` | yes | A denial has its own code |
+| `doppler` | yes | The names of the whole config are listed |
+| `sops-file` | no | The file names the key services that open it, and sops would take your cloud session to the ones the file chose |
+| `bitwarden` | no | `bw` leaves out the collections you were not granted without saying so |
+| `bws` | no | `bws` leaves out the secrets its token was not granted without saying so |
+| `lastpass` | no | A restricted shared folder is listed without the items you may not see |
+| `protonpass`, `dashlane` | no | The client does not say what it left out |
+| `gopass` | no | A mounted store that is missing is not reported |
+| `secret-service` | no | A locked KeePassXC database answers a search with no item |
+| `passbolt`, `keeper`, `infisical` | no | An item not shared with you is answered as one that does not exist |
+| `scaleway-secret-manager` | no | The read is a listing filtered by name |
+| `fly`, `cloudflare`, `cloudflare-worker`, `vercel` | no | The service never returns a stored value |
+
+`clan` is not a store target and cannot be named.
+
+#### Who is sent your session
+
+A mapping is a file of the repository, so `run`, `env` and `get` hold every store an entry may be read from to what you chose outside it, before any client is started.
+
+| Target | Who picks the destination | What it is sent | What a fallback needs |
+| --- | --- | --- | --- |
+| `openbao` | `address`; undeclared, the client's own setting | Your token | A declared `address` equal to `BAO_ADDR`, or to `VAULT_ADDR` where `BAO_ADDR` is absent, as `bao` reads them |
+| `hashicorp-vault` | `address`; undeclared, the client's own setting | Your token | A declared `address` equal to `VAULT_ADDR` |
+| `setec` | `server` | A request from your tailnet identity, no secret | `server` equal to `SETEC_SERVER` |
+| `aws-secrets-manager` | `endpoint`; undeclared, AWS | A signed request: the access key id, a session token where you have one, and a signature, never the secret key | A declared `endpoint` equal to `AWS_ENDPOINT_URL_SECRETS_MANAGER`, or to `AWS_ENDPOINT_URL` where that is absent |
+| `aws-parameter-store` | `endpoint`; undeclared, AWS | The same | The same with `AWS_ENDPOINT_URL_SSM` |
+| `kubernetes` | Your kubeconfig; `context` picks one of its entries | That context's credential, to that context's server | `KUBECONFIG` naming no file inside the repository |
+| `google-secret-manager` | Google; `location` picks a regional host | An access token | A `location` of letters, digits and hyphens |
+| `azure-key-vault` | Azure; `vault` picks a host under Key Vault's domain | An access token for Key Vault | A `vault` of letters, digits and hyphens, and no `.azure/config` in the repository above the working directory |
+| `doppler` | Your Doppler configuration | Your Doppler token | Nothing more |
+| `1password` | `op`; `account` picks one you signed in to | Your session, to 1Password or to the Connect server your environment names | Nothing more |
+| `keepassxc`, `pass`, `passage`, `age-dotenv`, `ejson`, `macos-keychain` | Nobody: a file on this machine is opened | Nothing | Nothing more |
+
+Two addresses are equal when they differ in nothing but the case of the scheme and host, the scheme's own port and a closing slash.
+One that is not equal, or not set, is refused with `safix::fallback_server_unconfirmed`, and no store is contacted, not even one named earlier in `fallback`.
+The declared address is never replaced by yours, and no flag waives the comparison: export the variable once you have checked the address, or store the value with `safix sync`, which reaches the declared server without it.
+
+A client whose configuration variable leads into the repository is refused with `safix::fallback_config_in_repository`: `KUBECONFIG`, `BAO_CONFIG_PATH`, `VAULT_CONFIG_PATH`, `AWS_CONFIG_FILE`, `AWS_SHARED_CREDENTIALS_FILE`, `CLOUDSDK_CONFIG`, `AZURE_CONFIG_DIR` and `DOPPLER_CONFIG_DIR`, for the targets whose client reads them.
+Such a file can name a server, and a kubeconfig, an AWS configuration or a Vault configuration can name a program the client runs.
+
+An item that exists and holds no value, or an empty one, ends the run with `safix::fallback_empty`, as `safix sync` refuses to pull an item without a value.
+What a run says and records is in [Handing secrets to a process](../guides/process-delivery.md#run-with-a-value-your-team-keeps-elsewhere).
 
 ## Certificates and keys
 
@@ -284,7 +353,7 @@ Each of these is refused with `safix::declaration_field_refused`, naming the fie
 
 | Field | Why |
 | --- | --- |
-| `providers`, `ref`, `refs`, `[providers]`, `[defaults]`, a profile's `defaults.providers` | safix is the store, so a declaration names no provider |
+| `providers`, `ref`, `refs`, `[providers]`, `[defaults]`, a profile's `defaults.providers` | safix is the store, so a declaration names no provider; [`fallback`](#fallback) names the mapped stores a value safix does not hold is read from |
 | `[machines]`, `[services]`, `[groups]`, `[organizations]`, `[silos]` | declared in nix, beside the hosts that consume them |
 | `[vault]`, `onboarding_hook`, `enroll_hook`, `extra_governed_files` | declared in nix only |
 | `[bridge]` | the clan bridge reads a clan flake, which only a nix evaluation can open |

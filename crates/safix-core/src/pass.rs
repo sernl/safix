@@ -632,6 +632,13 @@ impl Endpoint for Store {
         }))
     }
 
+    fn vouch(&self, address: &str, found: bool) -> Result<()> {
+        if found {
+            return Ok(());
+        }
+        nothing_at("pass", &self.root, address, ".gpg")
+    }
+
     /// The agreement the companion entry remembers, as the bytes it holds.
     fn recall(&self, id: &str) -> Option<Secret> {
         self.read_record(&companion_of(id))
@@ -778,6 +785,33 @@ pub(crate) fn collect_names(root: &Path, here: &Path, suffix: &str, names: &mut 
         id.push_str(stem);
         names.insert(id);
     }
+}
+
+/// Hold an entry the listing did not name to be one that is not there: a
+/// directory that could not be listed is left out of the listing in silence.
+///
+/// # Errors
+///
+/// [`Error::StoreUnusable`] when the entry's file is there, or when the
+/// directories above it do not let this account find out.
+pub(crate) fn nothing_at(
+    target: &'static str,
+    root: &Path,
+    entry: &str,
+    suffix: &str,
+) -> Result<()> {
+    let path = root.join(format!("{entry}{suffix}"));
+    let reason = match path.try_exists() {
+        Ok(false) => return Ok(()),
+        Ok(true) => String::from("the entry is there, in a directory safix could not list"),
+        Err(cause) => format!("safix could not look for the entry: {cause}"),
+    };
+    Err(Error::StoreUnusable {
+        target,
+        place: path.display().to_string(),
+        reason,
+        remedy: String::from("Let the account safix runs as read every directory above the entry."),
+    })
 }
 
 /// Whether a non-zero `pass show` is the operator's own agent declining rather

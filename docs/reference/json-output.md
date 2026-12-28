@@ -70,7 +70,7 @@ The finding codes live under their own `safix::check::` namespace and never coll
 
 A consumer applies the exit rule without knowing any code: the run fails exactly when some finding has `fails` true.
 A code a consumer does not recognise is a finding a later release of the same major added; read its `fails` and its `remedies` and carry on.
-Seven findings have `fails` false: `safix::check::recipient_roster_tag_matched`, the note that a raw age file's roster matched by tag only; `safix::check::valueless_optional`, an optional entry holding no value; `safix::check::asked_each_run`, an entry declared `stored = false`; `safix::check::tool_resolved_from_path`, a run under a declaration file that found `sops` or `age` on `PATH` because `SAFIX_SOPS` or `SAFIX_AGE` does not name it; and the three about [recovery keys](#recovery-keys).
+Eight findings have `fails` false: `safix::check::recipient_roster_tag_matched`, the note that a raw age file's roster matched by tag only; `safix::check::valueless_optional`, an optional entry holding no value; `safix::check::rests_on_fallback`, an entry holding no value that a delivery reads from a mapped store; `safix::check::asked_each_run`, an entry declared `stored = false`; `safix::check::tool_resolved_from_path`, a run under a declaration file that found `sops` or `age` on `PATH` because `SAFIX_SOPS` or `SAFIX_AGE` does not name it; and the three about [recovery keys](#recovery-keys).
 
 `safix::check::stranded_value` names an encrypted file under the storage roots that no placement names.
 `file` is relative to the vault root when `inVault` is true and to the declaration root otherwise.

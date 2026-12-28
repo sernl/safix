@@ -14,6 +14,10 @@
 
       run = name: test: integration.runOne config.checks.safix-integration name "process_delivery" test;
       env = name: test: integration.runOne config.checks.safix-integration name "env_formats" test;
+      fallback =
+        name: test: integration.runOne config.checks.safix-integration name "store_fallback" test;
+      supplied =
+        name: test: integration.runOne config.checks.safix-integration name "supplied_values" test;
       asked = name: test: integration.runOne config.checks.safix-integration name "asked_entries" test;
     in
     {
@@ -48,6 +52,24 @@
         # nothing reaches the terminal or the runner's file.
         # Drill: disabling the terminal test turns it red.
         safix-env-terminal = env "safix-env-terminal" "a_terminal_is_refused";
+
+        # An entry safix holds a value for is delivered without starting a
+        # store it falls back on.
+        safix-fallback-stored = fallback "safix-fallback-stored" "a_stored_value_wins_and_starts_no_store";
+
+        # A store that is signed out, sealed or refuses ends the run, and the
+        # next store is not asked.
+        # Drill: answering a refused read as an absent item turns it red.
+        safix-fallback-stops = fallback "safix-fallback-stops" "a_store_that_cannot_answer_ends_the_run";
+
+        # A server only the repository names is refused with no client started.
+        # Drill: returning from the comparison without judging it turns it red.
+        safix-fallback-server = fallback "safix-fallback-server" "a_declared_server_is_asked_only_where_the_operator_names_it";
+
+        # The reason, the stores, the stored questions, the unstored ones and
+        # then the record, which names both sources.
+        # Drill: asking before the stores turns it red at the first prompt.
+        safix-run-supply-order = supplied "safix-run-supply-order" "a_run_asks_the_stores_and_then_the_operator_and_records_both";
 
         # A value asked for each run reaches the command, and neither the
         # repository, its history nor the access log.

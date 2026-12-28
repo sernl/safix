@@ -64,6 +64,77 @@ pub(super) fn bulleted_remedy(items: &[String], remedy: &str) -> String {
     format!("\n\nSupplied by {remedy}:{}", bulleted(items))
 }
 
+/// What the stores of the missing entries were asked, or nothing where no
+/// store was.
+pub(super) fn asked(answers: &[String]) -> String {
+    if answers.is_empty() {
+        return String::new();
+    }
+    format!(
+        "\n\nThe stores their declarations fall back on hold no such item:{}",
+        bulleted(answers)
+    )
+}
+
+/// An item that is there and empty: not the absence that moves a delivery on
+/// to the next store.
+pub(super) fn fallback_empty(entry: &str, store: &str, address: &str) -> String {
+    format!(
+        "{entry} holds no value in safix, and the {store} item at '{address}' is there without a value.\n\
+        Nothing was delivered, and no later store was asked: the item exists, so it is not one safix may pass over.\n\
+        \n\
+        Give the item a value, or delete it if a later store is the one that holds it."
+    )
+}
+
+/// A host only the repository names, which would be sent the operator's session.
+pub(super) fn fallback_server_unconfirmed(
+    entry: &str,
+    store: &str,
+    mapping: &str,
+    server: &str,
+    variable: &str,
+    set: bool,
+) -> String {
+    let said = if set {
+        "names another server"
+    } else {
+        "is not set"
+    };
+    format!(
+        "{entry} holds no value in safix, and this repository says to read it from {store} at '{server}'. {variable} {said}.\n\
+        No store was contacted: your {store} session would go to a server the repository chose, and nothing outside it says that server is yours.\n\
+        \n\
+        If it is, export {variable} with that address and run this again. Otherwise store the value on purpose, with safix sync {store} {mapping}, which contacts that server too."
+    )
+}
+
+/// A client that would be configured by a file the repository holds.
+pub(super) fn fallback_config_in_repository(
+    entry: &str,
+    store: &str,
+    mapping: &str,
+    origin: &str,
+    path: &str,
+) -> String {
+    format!(
+        "{entry} holds no value in safix, and the {store} client would read its configuration from this repository: {origin} leads it to '{path}'.\n\
+        No store was contacted: such a file decides which server is sent your session, and can name a program the client runs.\n\
+        \n\
+        Keep the client's configuration outside the repository, or store the value on purpose, with safix sync {store} {mapping}."
+    )
+}
+
+/// The provider's refusal of an entry that rests on a store.
+pub(super) fn fallback_not_served(entry: &str) -> String {
+    format!(
+        "{entry} holds no value in safix, and the secretspec provider reads no other store.\n\
+        \n\
+        Store it with safix sync or safix set, or run the command under safix run, which reads it \
+        from the stores its declaration names."
+    )
+}
+
 /// The declarations evaluated to a shape this runtime does not read, which is
 /// what a command and a flake module of two releases look like to each other.
 pub(super) fn nix_schema_mismatch(attribute: &str, cause: &str) -> String {

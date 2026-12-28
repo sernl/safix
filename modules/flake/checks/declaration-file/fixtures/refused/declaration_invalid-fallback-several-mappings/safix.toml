@@ -1,0 +1,22 @@
+[project]
+name = "fixture"
+revision = "1.0"
+
+[users.alice]
+recipient = "age1fixturedeclaaa0000000000000000000000000000000000000000000000"
+
+[users.bob]
+recipient = "age1fixturedeclbbb0000000000000000000000000000000000000000000000"
+
+[profiles.default]
+api-token = { carried_by = ["alice", "bob"], shared = true, fallback = ["pass"] }
+
+[pass.mappings.token]
+mode = "two-way"
+safix = { user = "alice", name = "api-token" }
+pass = { path = "api/token" }
+
+[pass.mappings.other]
+mode = "two-way"
+safix = { user = "bob", name = "api-token" }
+pass = { path = "bob/token" }

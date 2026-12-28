@@ -56,6 +56,7 @@ mod tests {
                 holder: "alice".to_owned(),
                 entry: None,
                 entries,
+                fallback: None,
                 asked,
                 command: None,
                 outcome: "ok".to_owned(),

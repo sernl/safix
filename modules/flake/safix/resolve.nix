@@ -1165,6 +1165,11 @@ let
                 runtimeInputs = typed.runtimeInputsOf "x509_identity";
               };
         }
+        // lib.optionalAttrs ((entry.fallback or [ ]) != [ ]) {
+          # The words as declared; `default.nix` replaces each with the
+          # mapping it reads through, which no function here can see.
+          inherit (entry) fallback;
+        }
         # Present only where an entry names one, so a tree that names none
         # projects the placements it always did.
         // lib.optionalAttrs (recoverableByOf r src.owner src.name != [ ]) {

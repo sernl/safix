@@ -398,6 +398,24 @@ pub enum Finding {
         defaulted: bool,
     },
 
+    /// An entry safix holds no value for that a delivery reads from a mapped
+    /// store.
+    ///
+    /// Reported in place of the missing value, whether or not the entry is
+    /// required, because `run`, `env` and `get` may still deliver it. No store
+    /// is asked here, so it does not say that one holds it.
+    RestsOnFallback {
+        /// The user whose copy has no value.
+        user: String,
+        /// The placement name.
+        name: String,
+        /// The file that would hold the value.
+        file: String,
+        /// The stores asked, in order, each with the mapping it is read
+        /// through.
+        fallback: Vec<crate::model::Fallback>,
+    },
+
     /// A presence group of a profile whose members are not present the way
     /// its mode asks.
     PresenceUnsatisfied {
@@ -509,14 +527,16 @@ impl Finding {
     ///
     /// Every finding does except the notes: [`Finding::RecipientRosterTagMatched`],
     /// which qualifies a run that found no drift rather than reporting any,
-    /// [`Finding::ValuelessOptional`], [`Finding::ToolResolvedFromPath`],
-    /// [`Finding::AskedEachRun`] and the three about recovery keys.
+    /// [`Finding::ValuelessOptional`], [`Finding::RestsOnFallback`],
+    /// [`Finding::ToolResolvedFromPath`], [`Finding::AskedEachRun`] and the
+    /// three about recovery keys.
     #[must_use]
     pub const fn fails(&self) -> bool {
         !matches!(
             self,
             Self::RecipientRosterTagMatched { .. }
                 | Self::ValuelessOptional { .. }
+                | Self::RestsOnFallback { .. }
                 | Self::ToolResolvedFromPath { .. }
                 | Self::RecoveryKeyUnused { .. }
                 | Self::RecoveryKeyPending { .. }
@@ -654,8 +674,9 @@ fn in_scope(workspace: &Workspace, profile: &str) -> bool {
 /// Every presence group, judged per profile.
 ///
 /// A member is present when any of its holders' copies holds a value, or when
-/// a default covers it. One that a run asks for each time can satisfy a group
-/// that nothing else does.
+/// a default covers it. One a run asks for each time, and one a delivery reads
+/// from a mapped store, can satisfy a group that nothing else does: the
+/// delivery that asks is what can judge it.
 fn presence(
     workspace: &Workspace,
     documents: &mut Documents,
@@ -684,20 +705,24 @@ fn presence(
         }
         for ((group, mode), members) in groups {
             let mut present = Vec::new();
-            let mut askable = false;
+            let mut open = false;
             for member in &members {
                 let Some(promise) = entries.get(*member) else {
                     continue;
                 };
-                askable |= !promise.stored;
+                open |= !promise.stored;
                 let mut has = promise.default.is_some();
                 if let Some(name) = &promise.placement {
                     for holder in &promise.holders {
-                        if let Some(placement) =
+                        let Some(placement) =
                             placements.held_by(holder).and_then(|held| held.get(name))
-                            && documents.has_value(workspace, &placement.file, &placement.key)?
-                        {
+                        else {
+                            continue;
+                        };
+                        if documents.has_value(workspace, &placement.file, &placement.key)? {
                             has = true;
+                        } else {
+                            open |= !placement.fallback.is_empty();
                         }
                     }
                 }
@@ -706,9 +731,9 @@ fn presence(
                 }
             }
             let satisfied = if mode == "exactly_one" {
-                present.len() == 1 || (present.is_empty() && askable)
+                present.len() == 1 || (present.is_empty() && open)
             } else {
-                !present.is_empty() || askable
+                !present.is_empty() || open
             };
             if !satisfied {
                 findings.push(Finding::PresenceUnsatisfied {
@@ -1305,6 +1330,15 @@ fn values(
                 continue;
             }
             if documents.has_value(workspace, &placement.file, &placement.key)? {
+                continue;
+            }
+            if !placement.fallback.is_empty() {
+                findings.push(Finding::RestsOnFallback {
+                    user: user.to_owned(),
+                    name: name.clone(),
+                    file: placement.file.clone(),
+                    fallback: placement.fallback.clone(),
+                });
                 continue;
             }
             if let Some((profile, entry)) = promise

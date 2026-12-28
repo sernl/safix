@@ -375,6 +375,15 @@ An intermediary is not installed by any machine or user profile, is left out of 
 A grant that puts a machine in its audience is refused at evaluation, because the machine's host key could still decrypt the value nobody installs.
 A mirror passes over it, and a mapping that would write it to a store or to clan is refused at evaluation; a mapping that only pulls may fill it.
 
+#### `flake.safix.catalogue.<name>.fallback`
+
+*Type:* list of string. *Default:* `[ ]`.
+
+The store targets `safix run`, `safix env` and `safix get` read this value from, in order, while safix holds none.
+Each target has to have exactly one mapping of this entry, or an expanded mirror, whose mode reads the store.
+Which targets may be named, and what each answer means, is under [`fallback`](declaration-file.md#fallback); a target that may not be, one with no such mapping, and a `fallback` on a generated or `intermediary` entry are refused at evaluation.
+No machine or user profile installs a value this way.
+
 #### `flake.safix.catalogue.<name>.neededFor`
 
 *Type:* one of `"services"`, `"users"`, `"activation"`, `"initrd"`, `"bootloader"`. *Default:* `"services"`.

@@ -75,6 +75,7 @@ finding_codes! {
     VaultGitignoreMissing => "safix::check::vault_gitignore_missing",
     VaultRelocationPending => "safix::check::vault_relocation_pending",
     ValuelessOptional => "safix::check::valueless_optional",
+    RestsOnFallback => "safix::check::rests_on_fallback",
     PresenceUnsatisfied => "safix::check::presence_unsatisfied",
     ToolResolvedFromPath => "safix::check::tool_resolved_from_path",
     RecoveryKeyUnused => "safix::check::recovery_key_unused",

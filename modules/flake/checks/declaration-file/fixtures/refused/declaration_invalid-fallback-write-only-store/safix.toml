@@ -1,0 +1,14 @@
+[project]
+name = "fixture"
+revision = "1.0"
+
+[users.alice]
+recipient = "age1fixturedeclaaa0000000000000000000000000000000000000000000000"
+
+[profiles.default]
+api-token = { fallback = ["fly"] }
+
+[fly.mappings.token]
+mode = "backup"
+safix = { user = "alice", name = "api-token" }
+fly = { app = "web-1", name = "API_TOKEN" }
