@@ -256,7 +256,7 @@ fn a_pipe_into_the_command_is_not_the_answer() {
         ],
         keystrokes: &[&["typed\r"]],
         drawn_before: &[Some("otp (OTP): ")],
-        extra: &[NO_NIX, ("INNER", env!("CARGO_BIN_EXE_safix"))],
+        extra: &[NO_NIX, ("INNER", harness::safix())],
         prompts_on_terminal: true,
         deadline: Some(DEADLINE),
         ..Pick::default()
