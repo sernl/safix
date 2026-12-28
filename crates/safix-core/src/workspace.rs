@@ -760,6 +760,64 @@ impl Workspace {
         }
     }
 
+    /// The file holding an entry's value, or `None` where there is none yet: its
+    /// document, or for a public output its plaintext file.
+    ///
+    /// A document that exists without the entry's key is not told apart here;
+    /// [`Workspace::stored_value`] refuses it.
+    ///
+    /// # Errors
+    ///
+    /// Whatever [`Workspace::vault_absolute`] refuses.
+    pub fn stored_at(&self, placement: &Placement) -> Result<Option<PathBuf>> {
+        if let Some(public) = &placement.public {
+            let path = self.vault_absolute(public)?;
+            return Ok(crate::public::holds_a_value(&path).then_some(path));
+        }
+        let path = self.vault_absolute(&placement.file)?;
+        Ok(path.exists().then_some(path))
+    }
+
+    /// The value [`Workspace::stored_at`] found at `path`: a document's,
+    /// decrypted, and a public output's as it is.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::FileUnreadable`] for a public output that cannot be opened, and
+    /// whatever [`Sops::decrypt_key`] refuses.
+    pub fn stored_value(
+        &self,
+        placement: &Placement,
+        path: &Path,
+    ) -> Result<crate::sops::Decrypted> {
+        if placement.public.is_none() {
+            return self.sops().decrypt_key(path, &placement.key);
+        }
+        let mut file = std::fs::File::open(path).map_err(|cause| Error::FileUnreadable {
+            path: path.display().to_string(),
+            cause,
+        })?;
+        Ok(crate::sops::Decrypted {
+            value: crate::secret::Secret::read_from(&mut file)?,
+            status: 0,
+        })
+    }
+
+    /// The refusal for an entry [`Workspace::stored_at`] found nothing for.
+    #[must_use]
+    pub fn no_value_yet(user: &str, name: &str, placement: &Placement) -> Error {
+        Error::NoValueYet {
+            file: placement.public.as_ref().unwrap_or(&placement.file).clone(),
+            name: name.to_owned(),
+            user: user.to_owned(),
+            verb: if placement.public.is_some() {
+                "generate"
+            } else {
+                "set"
+            },
+        }
+    }
+
     /// Refuse a user the declarations do not name, without resolving a name.
     ///
     /// # Errors

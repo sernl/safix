@@ -1183,16 +1183,10 @@ impl Plan<'_> {
             return Ok(None);
         }
         let placement = self.workspace.resolve(&self.user, placement_name)?;
-        if let Some(public) = &placement.public {
-            let path = self.workspace.vault_absolute(public)?;
-            let mut file = std::fs::File::open(&path).map_err(|cause| Error::FileUnreadable {
-                path: path.display().to_string(),
-                cause,
-            })?;
-            return Secret::read_from(&mut file).map(Some);
-        }
-        let path = self.workspace.vault_absolute(&placement.file)?;
-        let decrypted = self.workspace.sops().decrypt_key(&path, &placement.key)?;
+        let Some(path) = self.workspace.stored_at(placement)? else {
+            return Ok(None);
+        };
+        let decrypted = self.workspace.stored_value(placement, &path)?;
         if decrypted.status != 0 {
             return Err(Error::DocumentOperation {
                 operation: "decrypt",

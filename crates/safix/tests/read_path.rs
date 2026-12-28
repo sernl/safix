@@ -356,3 +356,57 @@ fn row<'a>(table: &'a str, name: &str) -> Vec<&'a str> {
         .split_whitespace()
         .collect()
 }
+
+/// `get` and `view` print a public output from its plaintext file, as `run`
+/// and `env` deliver it, with a vault and without one; before it is minted
+/// they name that file and the command that mints it.
+#[test]
+fn a_public_output_is_read_from_its_plaintext_file() {
+    let readable = "public/safix/users/alice/host-key/value";
+    for in_vault in [false, true] {
+        let mut fixture = Fixture::new();
+        fixture.seed_public_output("host-key", readable);
+        let vault = in_vault.then(|| fixture.declare_vault());
+        let extra: Vec<(&str, &str)> = vault
+            .iter()
+            .map(|vault| ("SAFIX_VAULT_ROOT", vault.to_str().unwrap()))
+            .collect();
+
+        // The document its generator's secrets are in exists and does not hold it.
+        let (alice, held) = (fixture.alice.clone(), "mail-password: CANARY-beside\n");
+        if in_vault {
+            fixture.encrypt_to_vault(harness::ALICE_FILE, &[&alice], held);
+        } else {
+            fixture.encrypt_to(harness::ALICE_FILE, &[&alice], held);
+        }
+
+        let missing = ["get", "alice", "host-key"];
+        assert_eq!(
+            fixture.run_graphical_env(&missing, &extra).refusal_code(),
+            "no_value_yet"
+        );
+        fixture
+            .run_env(&missing, None, &extra)
+            .says("safix generate alice host-key");
+
+        let placements: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(fixture.work.join("placements.json")).unwrap(),
+        )
+        .unwrap();
+        let path = vault
+            .as_ref()
+            .unwrap_or(&fixture.repo)
+            .join(placements["alice"]["host-key"]["public"].as_str().unwrap());
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "ssh-ed25519 AAAA\n").unwrap();
+        for verb in ["get", "view"] {
+            let read = fixture
+                .run_env(&[verb, "alice", "host-key"], None, &extra)
+                .expect_success("reading a public output");
+            assert_eq!(
+                read.stdout, b"ssh-ed25519 AAAA\n",
+                "{verb}, vault {in_vault}"
+            );
+        }
+    }
+}

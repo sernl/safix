@@ -648,7 +648,8 @@ fn reason_value(tail: &[String]) -> Result<(Supplied, &[String]), Refusal> {
     Ok((Supplied::flag(text.clone()), rest))
 }
 
-/// One key, decrypted to standard output.
+/// One entry's value on standard output: decrypted, or a public output's as it
+/// is stored.
 ///
 /// The output is plaintext by design: it is what makes `get` pipeable, and it
 /// is why the value travels as a [`safix_core::Secret`] right up to the write —
@@ -695,15 +696,9 @@ fn get(arguments: &[String]) -> Result<ExitCode, Refusal> {
     {
         return get_elsewhere(&workspace, &access, placement, &user, name);
     }
-    let path = workspace.vault_absolute(&placement.file)?;
-    if !path.exists() {
-        return Err(Error::NoValueYet {
-            file: placement.file.clone(),
-            name,
-            user,
-        }
-        .into());
-    }
+    let Some(path) = workspace.stored_at(placement)? else {
+        return Err(Workspace::no_value_yet(&user, &name, placement).into());
+    };
 
     access.record(
         &Terminal,
@@ -712,7 +707,7 @@ fn get(arguments: &[String]) -> Result<ExitCode, Refusal> {
         &[name.as_str()],
         None,
     )?;
-    let decrypted = workspace.sops().decrypt_key(&path, &placement.key)?;
+    let decrypted = workspace.stored_value(placement, &path)?;
     let mut stdout = output::Stdout;
     decrypted
         .value
@@ -896,18 +891,12 @@ fn view_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     drop(held);
 
     let placement = workspace.resolve_in_profile(&user, &name)?;
-    let path = workspace.vault_absolute(&placement.file)?;
-    if !path.exists() {
-        return Err(Error::NoValueYet {
-            file: placement.file.clone(),
-            name,
-            user,
-        }
-        .into());
-    }
+    let Some(path) = workspace.stored_at(placement)? else {
+        return Err(Workspace::no_value_yet(&user, &name, placement).into());
+    };
 
     access.record(&Terminal, mode, &user, &[name.as_str()], None)?;
-    let decrypted = workspace.sops().decrypt_key(&path, &placement.key)?;
+    let decrypted = workspace.stored_value(placement, &path)?;
     reveal(&decrypted.value).map_err(|cause| Error::SecretRead { cause })?;
 
     Ok(abort::exit_code(decrypted.status))

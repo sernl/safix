@@ -178,7 +178,7 @@ pub enum Error {
 
     /// The file the name resolves to does not exist, so the name has no value.
     #[error(
-        "{file} does not exist yet, so '{name}' has no value. Set one with: safix set {user} {name}"
+        "{file} does not exist yet, so '{name}' has no value. Set one with: safix {verb} {user} {name}"
     )]
     NoValueYet {
         /// The file the declarations place the name in.
@@ -187,6 +187,9 @@ pub enum Error {
         name: String,
         /// The user whose custody it is in.
         user: String,
+        /// The command that writes one: `set`, or `generate` for a public
+        /// output, which only its generator writes.
+        verb: &'static str,
     },
 
     /// A governed file's recipients could not be read.

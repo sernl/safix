@@ -597,11 +597,11 @@ fn resolve_one(
             let held = bridge::held_by_safix(workspace, target, user, entry)?;
             match held {
                 Some(value) => Ok(Field::Resolved(value)),
-                None => Err(Error::NoValueYet {
-                    file: workspace.resolve(user, entry)?.file.clone(),
-                    name: entry.clone(),
-                    user: user.to_owned(),
-                }),
+                None => Err(Workspace::no_value_yet(
+                    user,
+                    entry,
+                    workspace.resolve(user, entry)?,
+                )),
             }
         }
     }

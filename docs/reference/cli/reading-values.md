@@ -22,6 +22,7 @@ safix get [--no-fallback] [--reason <text>] [<user>] <name>
 ```
 
 Decrypts one value to standard output.
+A public output is printed from its plaintext file.
 The output is plaintext and is meant for a pipe; where standard output is a terminal, the value is on the screen and in its scrollback.
 It needs an identity that opens the file: the owner's, or a recovery identity the owner's record names.
 
@@ -48,7 +49,7 @@ One access-log record.
 
 | Code | When |
 | --- | --- |
-| `safix::no_value_yet` | The file the name resolves to does not exist |
+| `safix::no_value_yet` | The file the name resolves to does not exist, or for a public output holds nothing |
 | `safix::document_operation` | sops or age could not decrypt the value; where no identity here opens the file, the message names where safix looked for one and what to set |
 
 ## view

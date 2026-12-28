@@ -159,8 +159,7 @@ pub(crate) fn choose(
         candidates.push(Candidate {
             name: name.clone(),
             cells: render::listing_row(name, placement, stamps),
-            file: placement.file.clone(),
-            key: placement.key.clone(),
+            placement: placement.clone(),
             created: stamps.map(|stamps| stamps.created),
             stamps,
             rotation: placement.rotation.clone(),
@@ -228,10 +227,8 @@ struct Candidate {
     name: String,
     /// The cells `list` would print for it, built by `list`'s own row builder.
     cells: Vec<String>,
-    /// The document holding the value, repository-relative.
-    file: String,
-    /// The key the value is read under inside that document.
-    key: String,
+    /// Where the value is read from.
+    placement: Placement,
     /// When the value was first written, when anything recorded that.
     created: Option<u64>,
     /// Its timestamps, kept so the countdown can be recomputed every frame.
@@ -458,20 +455,21 @@ impl<'a> Session<'a> {
         let Some(candidate) = self.current() else {
             return;
         };
-        let path = match self.reads.workspace.vault_absolute(&candidate.file) {
-            Ok(path) => path,
+        let placement = &candidate.placement;
+        let path = match self.reads.workspace.stored_at(placement) {
+            Ok(Some(path)) => path,
+            Ok(None) => {
+                self.note = Some(format!(
+                    "no value yet \u{2014} {} does not exist",
+                    placement.public.as_ref().unwrap_or(&placement.file)
+                ));
+                return;
+            }
             Err(refusal) => {
                 self.note = Some(refusal.to_string());
                 return;
             }
         };
-        if !path.exists() {
-            self.note = Some(format!(
-                "no value yet \u{2014} {} does not exist",
-                candidate.file
-            ));
-            return;
-        }
         if let Err(refusal) = self.reads.access.record(
             self.reads.notices,
             Mode::Preview,
@@ -482,12 +480,7 @@ impl<'a> Session<'a> {
             self.note = Some(format!("this access could not be recorded: {refusal}"));
             return;
         }
-        match self
-            .reads
-            .workspace
-            .sops()
-            .decrypt_key(&path, &candidate.key)
-        {
+        match self.reads.workspace.stored_value(placement, &path) {
             Ok(decrypted) if decrypted.status == 0 => self.held = Some(decrypted.value),
             Ok(decrypted) => {
                 self.note = Some(format!(
@@ -1129,8 +1122,7 @@ mod tests {
         let candidate = Candidate {
             name: "api-token".to_owned(),
             cells: crate::render::listing_row("api-token", &governed, stamps),
-            file: governed.file.clone(),
-            key: governed.key.clone(),
+            placement: governed.clone(),
             created: Some(1_000),
             stamps,
             rotation: governed.rotation.clone(),
@@ -1217,9 +1209,13 @@ mod tests {
     fn the_previews_decrypt_is_the_modules_only_one() {
         let module = include_str!("mod.rs");
         assert_eq!(
-            module.matches(concat!("decrypt", "_key")).count(),
+            module.matches(concat!("stored", "_value")).count(),
             1,
             "the preview's decrypt is no longer the module's only one"
+        );
+        assert!(
+            !module.contains(concat!("decrypt", "_key")),
+            "the module decrypts past the workspace's one reader"
         );
         assert_eq!(
             module
