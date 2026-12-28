@@ -2,7 +2,7 @@
 # The whole life of a vault, run with the packaged `safix` over two git
 # repositories: a vault that starts empty, then a fleet that moves into one,
 # drifts, is repaired, enrolls a key, rotates, takes in another tool's file,
-# hands values to a process and to an installer, and moves out again.
+# admits a new machine and a recovery key, changes its naming key, hands values to a process and to an installer, and moves out again.
 #
 # Every projection the command reads is evaluated from the real modules, so a
 # name one projection spells differently from another fails here. Run it in an
@@ -73,7 +73,7 @@ committed() {
 # Every pattern is long enough, or holds a hyphen, that ciphertext in base64
 # does not spell it by chance.
 names_nothing() {
-  local names='alice|carol|api_token|db-password|legacy-token|set-later|service-config|team-token|fleet-token|minted-later|session-key|session-id|carol-note|deploy-key'
+  local names='alice|kiosk|door_pin|tls-key|tls-cert|app-keystore|carol|api_token|db-password|legacy-token|set-later|service-config|team-token|fleet-token|minted-later|session-key|session-id|carol-note|deploy-key'
   local commit status
   if git -C "$SAFIX_VAULT_ROOT" log --all --format=%B --name-only | grep -E "$names"; then
     fail "a path or message in the vault names what it holds"
@@ -102,7 +102,7 @@ safix_placements() {
 
 (umask 077 && mkdir -p "$HOME/.config/sops/age" "$HOME/.ssh" keys)
 export SOPS_AGE_KEY_FILE="$HOME/.config/sops/age/keys.txt"
-for person in alice bob carol erin spare; do
+for person in alice bob carol erin spare paper kiosk; do
   age-keygen -pq=false -o "keys/$person" 2>/dev/null
 done
 recipient() {
@@ -125,13 +125,19 @@ printf 'API_TOKEN=unread\n' >"$work/dotenv"
 safix init --from "$work/dotenv" --user alice --recipient "$(recipient alice)" --project shop --yes
 cp "$here/declared-entry.nix" entry.nix
 cp "$here/vault.nix" .
+sed -i 's|^\[profiles.default\]$|&\nDOOR_PIN = { prompt = true }|' safix.toml
+grep -q '^DOOR_PIN' safix.toml || fail 'safix.toml has no default profile to declare in'
 export SAFIX_ENTRY="$PWD/entry.nix" SAFIX_VAULT_ROOT="$work/vault"
 safix fix --yes
 commit_both 'shop: a vault'
 store alice api_token 'kept in an empty vault'
 holds alice api_token 'kept in an empty vault'
 committed 'set'
-clean 'after the first value of an empty vault'
+expect "$here/door-pin.exp" | tr -d '\r' ||
+  fail 'a run did not ask for the prompted entry and deliver the answer'
+holds alice door_pin 4711
+committed 'a run that stored an answer'
+clean 'after the first values of an empty vault'
 names_nothing
 cd "$work"
 unset SAFIX_ENTRY SAFIX_VAULT_ROOT
@@ -146,6 +152,7 @@ cp "$here/entry.nix" .
 for person in alice bob carol; do
   sed -i "s|@$person@|$(recipient "$person")|" "safix/users/$person.nix"
 done
+sed -i "s|@paper@|$(recipient paper)|" safix/users/alice.nix
 sed -i "s|@dana@|$(ssh_recipient "$HOME/.ssh/id_ed25519.pub")|" safix/users/dana.nix
 git init -q .
 export SAFIX_ENTRY="$PWD/entry.nix"
@@ -172,6 +179,13 @@ if safix check --json >"$work/pending"; then
 fi
 jq -e '[.findings[].code] | index("safix::check::vault_relocation_pending")' "$work/pending" >/dev/null ||
   fail 'check does not report the documents still to move'
+readable=secrets/safix/users/alice/secrets.yaml
+sops set "$readable" '["left-behind"]' '"nobody declares this"'
+git commit -qam 'a value nothing claims'
+refuses safix::vault_relocation_unclaimed safix fix --yes
+committed 'a refused move'
+sops unset "$readable" '["left-behind"]'
+git commit -qam 'and its removal'
 safix fix --yes
 commit_both 'moved into the vault'
 test -z "$(git ls-files secrets public state)" || fail 'a moved file is still in the fleet'
@@ -192,8 +206,19 @@ printf '#!/bin/sh\nprintf "a longer note" >"$1"\n' >"$work/editor"
 chmod +x "$work/editor"
 VISUAL="$work/editor" safix edit carol carol-note
 holds carol carol-note 'a longer note'
+openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj /CN=walk \
+  -keyout "$work/tls.key" -out "$work/tls.pem" 2>/dev/null
+safix set alice tls-key <"$work/tls.key"
+safix set alice tls-certificate <"$work/tls.pem"
 safix generate --yes alice
 test -n "$(safix get alice minted-later)" || fail 'the generator minted nothing'
+opens_keystore() {
+  safix get alice app-keystore >"$work/app.p12"
+  PASSWORD="$(safix get alice minted-later)" \
+    openssl pkcs12 -in "$work/app.p12" -passin env:PASSWORD -nokeys |
+    openssl x509 -noout -subject | grep -q walk || fail "the keystore does not open $1"
+}
+opens_keystore 'after it was built'
 printf 'from another tool' | age -r "$(recipient carol)" -o "$work/legacy.age"
 jq -n --arg recipient "$(recipient alice)" --arg work "$work" '{
   version: 1, deploymentTarget: "declared", receipt: "receipt.json",
@@ -214,10 +239,53 @@ safix list alice | tee "$work/list"
 grep -q 'db-password' "$work/list" || fail 'list does not name an entry'
 clean 'over a converged vault'
 
+# Whether one key alone opens the document an entry of alice's is in.
+opened_by() {
+  SOPS_AGE_KEY_FILE="$work/keys/$1" HOME="$work/nobody" \
+    sops decrypt "$SAFIX_VAULT_ROOT/$(document alice "$2")" >/dev/null 2>&1
+}
+
+# ── a machine granted to before it has a key ──
+cp "$here/kiosk.nix" safix/users/
+chmod u+w safix/users/kiosk.nix
+git add safix/users/kiosk.nix
+git commit -qm 'a machine to come'
+safix fix --yes
+commit_both 'its rule'
+printf 'for the kiosk' | safix set alice kiosk-code 2>&1 | tee "$work/set"
+grep -q 'kiosk is pending, so it cannot read this yet' "$work/set" ||
+  fail 'set does not say the pending machine cannot read the value'
+committed 'set for a pending machine'
+reports safix::check::machine_pending
+waiting="$(safix check --json | jq -r '.findings[] | select(.code == "safix::check::machine_pending") | .files[]' || true)"
+test "$waiting" = "$(document alice kiosk-code)" || fail 'check does not name the document that waits for the machine'
+sed -i "s|pending = true|recipient = \"$(recipient kiosk)\"|" safix/users/kiosk.nix
+git commit -qam 'the machine has a key'
+reports safix::check::policy_differs safix::check::recipient_drift
+safix fix --yes
+commit_both 'admit the machine'
+clean 'after a machine was admitted'
+opened_by kiosk kiosk-code || fail 'the admitted machine cannot open its document'
+
+# ── a recovery key named ──
+sed -i 's|set-later = { };|set-later.recoverableBy = [ "paper" ];|' safix/users/alice.nix
+git commit -qam 'the paper key recovers it'
+reports safix::check::policy_differs safix::check::unclaimed_value safix::check::valueless_name
+left="$(safix check --json | jq -c '.findings[] | select(.code == "safix::check::unclaimed_value")' || true)"
+safix fix --yes
+commit_both 'its rule'
+store alice set-later 'set after the move'
+sops unset "$SAFIX_VAULT_ROOT/$(jq -r .file <<<"$left")" "[\"$(jq -r .key <<<"$left")\"]"
+commit_both 'the copy it left goes'
+clean 'after a recovery key was named'
+opened_by paper set-later || fail 'the recovery key does not open its document'
+if opened_by paper db-password; then
+  fail 'the recovery key opens a document that does not name it'
+fi
+
 # ── a recipient added and taken away ──
 opens() {
-  SOPS_AGE_KEY_FILE="$work/keys/spare" HOME="$work/nobody" \
-    sops decrypt "$SAFIX_VAULT_ROOT/$(document alice db-password)" >/dev/null 2>&1
+  opened_by spare db-password
 }
 spare="spare.key = \"$(recipient spare)\";"
 spare_ssh="spare-ssh.key = \"$(ssh_recipient "$work/keys/spare-ssh.pub")\";"
@@ -265,9 +333,40 @@ committed 'rotate'
 clean 'after a rotation'
 names_nothing
 
+# ── the naming key rotated ──
+git -C "$SAFIX_VAULT_ROOT" ls-files secrets public state | sort >"$work/old-names"
+session_key="$(safix get alice session-key)"
+public_value() {
+  cat "$SAFIX_VAULT_ROOT/$(safix_placements | jq -r '.alice["session-id"].public')"
+}
+session_id="$(public_value)"
+safix fix --vault-rollback
+sed -i "s|namingKey = .*|namingKey = \"$(printf 'another key' | sha256sum | cut -d' ' -f1)\";|" vault.nix
+safix fix --yes
+commit_both 'rotate the naming key'
+test "$(git show --format= --name-only HEAD)" = vault.nix ||
+  fail 'the rotation committed more than the key to the fleet'
+git -C "$SAFIX_VAULT_ROOT" ls-files secrets public state | sort >"$work/new-names"
+test "$(wc -l <"$work/new-names")" = "$(wc -l <"$work/old-names")" || fail 'the rotation lost a file'
+test -z "$(comm -12 "$work/old-names" "$work/new-names")" || fail 'a file kept its old name'
+clean 'after the naming key was rotated'
+holds alice db-password 'written in the vault'
+holds alice set-later 'set after the move'
+holds alice session-key "$session_key"
+test "$(public_value)" = "$session_id" || fail 'the public output changed with its name'
+holds bob team-token 'shared with bob'
+holds carol carol-note 'a longer note'
+holds dana deploy-key 'a raw age file'
+opens_keystore 'after the naming key was rotated'
+opened_by kiosk kiosk-code || fail 'the machine cannot open its renamed document'
+store alice db-password 'written under the new names'
+committed 'set after the rotation'
+clean 'after a write under the new names'
+names_nothing
+
 # ── values handed on ──
 delivered="$(safix run --only db-password alice -- sh -c 'printf %s "$DB_PASSWORD"')"
-test "$delivered" = 'written in the vault' || fail 'run delivered another value'
+test "$delivered" = 'written under the new names' || fail 'run delivered another value'
 safix env --only team-token --format json alice | jq -e '.TEAM_TOKEN == "shared with bob"' >/dev/null ||
   fail 'env printed another value'
 # The nested nix keeps its store under HOME in a build sandbox, so the store
@@ -292,7 +391,7 @@ git rm -q vault.nix
 git add --all
 git commit -qm 'leave the vault'
 unset SAFIX_VAULT_ROOT
-holds alice db-password 'written in the vault'
+holds alice db-password 'written under the new names'
 holds alice session-key "$session_key"
 holds carol carol-note 'a longer note'
 holds dana deploy-key 'a raw age file'

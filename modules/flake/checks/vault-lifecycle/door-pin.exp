@@ -1,0 +1,10 @@
+# A run that asks for the prompted entry on its terminal and delivers the
+# answer; its status is the command's.
+set timeout 120
+spawn -noecho safix run --only door_pin alice -- sh -c {test "$DOOR_PIN" = 4711}
+expect {
+  -re {: $} { send "4711\r"; exp_continue }
+  timeout { exit 90 }
+  eof
+}
+exit [lindex [wait] 3]

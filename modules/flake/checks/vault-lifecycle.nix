@@ -24,10 +24,12 @@
                 pkgs.age
                 pkgs.age-plugin-tpm
                 pkgs.bubblewrap
+                pkgs.expect
                 pkgs.git
                 pkgs.jq
                 pkgs.nix
                 pkgs.openssh
+                pkgs.openssl
                 pkgs.sops
               ];
               walk = ./vault-lifecycle;
@@ -41,7 +43,7 @@
                 ];
                 SAFIX_NIXPKGS = "nixpkgs";
               };
-              meta.description = "a vault adopted, written, repaired, enrolled into, rotated, installed from and left, over the real projections";
+              meta.description = "a vault adopted, written, repaired, enrolled into, rotated, renamed, installed from and left, over the real projections";
             }
             ''
               work="$(cd "$TMPDIR" && pwd -P)"

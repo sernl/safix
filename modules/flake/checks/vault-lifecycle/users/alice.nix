@@ -1,5 +1,9 @@
 {
   flake.safix.catalogue.fleet-token.shared = true;
+  flake.safix.recoveryKeys.paper = {
+    recipient = "@paper@";
+    note = "printed, in the safe";
+  };
 
   flake.safix.users.alice = {
     recipient = "@alice@";
@@ -12,6 +16,19 @@
       service-config.format = "json";
       team-token = { };
       minted-later.generator.type = "password";
+      tls-key = { };
+      tls-certificate = { };
+      app-keystore = {
+        format = "binary";
+        generator = {
+          type = "pkcs12_keystore";
+          options = {
+            key = "tls-key";
+            certificate = "tls-certificate";
+            password = "minted-later";
+          };
+        };
+      };
       session-key.generator = {
         runtimeInputs = [ "coreutils" ];
         script = ''
