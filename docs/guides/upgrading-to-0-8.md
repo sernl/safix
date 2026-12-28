@@ -94,7 +94,7 @@ $ safix fix
 ```
 
 `check` may now report a recipient that changed while it could not see it, and `fix` repairs it.
-`fix` refuses to move a document that holds a value nothing declares, and names it; declare the value or delete it, then run it again.
+`fix` refuses to move a document that holds a value nothing declares, or a value that differs from the one the vault holds, and names it; settle each and run it again.
 Code that reads `flake.safix.lib.audiences` finds it keyed by the vault's file names, as `placements` is.
 
 ## Step 6: update code that uses safix-core

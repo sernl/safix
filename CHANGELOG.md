@@ -36,7 +36,8 @@ Rename the mapping.
 Read it by the file name `placements` gives.
 **Breaking** (command): `safix fix` refuses with `safix::vault_relocation_unclaimed` to move a document into or out of a vault while it holds a value no declaration claims, where it left that value out of the moved document.
 Declare the value or delete it, as the refusal names each.
-**Breaking** (`safix-core`): `Code` gains 18 variants, `install::Phase` gains `Bootloader` and `model::TypedKind` gains `Pkcs12Keystore` and `ReencodedPrivateKey`.
+It refuses with `safix::vault_relocation_conflict` where a name holds one value in the repository and another in the vault, where it left the readable copy behind and said nothing; delete the one that is wrong.
+**Breaking** (`safix-core`): `Code` gains 20 variants, `install::Phase` gains `Bootloader` and `model::TypedKind` gains `Pkcs12Keystore` and `ReencodedPrivateKey`.
 Public fields are added to `Placement`, `Audience`, `GovernedFiles`, `ContractEntry`, `install`'s manifest types, `access::log::Record` and `Error::ValueMissing`, so code that builds one names them.
 
 ### Security
@@ -69,7 +70,7 @@ Public fields are added to `Placement`, `Audience`, `GovernedFiles`, `ContractEn
 - `fallback` on an entry names mapped stores that `safix run`, `env` and `get` read a value from while safix holds none.
   A stored value always wins, the next store is asked only when one says the item does not exist, and nothing read this way is stored.
   A server the repository names is contacted only when your own environment names the same one, in `BAO_ADDR`, `VAULT_ADDR`, `SETEC_SERVER` or `AWS_ENDPOINT_URL`, so that a repository you cloned cannot have your token sent to a server of its choosing.
-  `--no-fallback` turns it off for one run.
+  `--no-fallback` turns it off for one run, and [the reference](docs/reference/declaration-file.md#fallback) says which stores can be named and why the others cannot.
   The stores were stand-ins in every test of it.
 - The access log names the store a value came from and the entries that were asked for, and never an answer.
 
@@ -115,6 +116,8 @@ Public fields are added to `Placement`, `Audience`, `GovernedFiles`, `ContractEn
 - With a vault declared, `safix set`, `generate`, `rotate`, `fix`, `enroll` and `migrate` into declared entries refused with `safix::no_audience_for_file`, and `safix check` missed a changed recipient.
   The tests used names written by hand on both sides; a check now walks a vault's whole life over the names the module gives.
   An existing vault needs no migration.
+- `safix get` and `safix view` print a public output, where they refused with "document key does not exist".
+- `safix fix` finishes a move into a vault document that already exists.
 - `safix check` reports the revoked copy of a shared entry in a vault as a revocation.
 - `safix fix` moves a document into or out of a vault when some names declared in it have no value yet.
 - `safix enroll` commits the audience records of raw age files with the rest.
