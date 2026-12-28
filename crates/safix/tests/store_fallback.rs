@@ -879,8 +879,8 @@ fn a_setting_cannot_carry_a_host_or_an_option() {
 }
 
 /// Heroku's one answer lists every var of the app, so a var it leaves out is
-/// absent and the next store is asked; an app the token may not read, and a var
-/// listed without a value, end the run instead.
+/// absent and the next store is asked; an app the token may not read, and one that
+/// is not there, end the run instead.
 #[test]
 fn a_heroku_var_is_absent_only_where_the_app_was_read() {
     let fixture = declared(
@@ -916,9 +916,10 @@ fn a_heroku_var_is_absent_only_where_the_app_was_read() {
         .says("status 403 (forbidden)")
         .silent_about("from-1password");
 
-    fixture.curl_seed("web", &json!({ "releases": [{ "API_TOKEN": null }] }));
-    let null = refused(&fixture, &script, &environment);
-    assert_eq!(null.refusal_code(), "store_unusable");
+    std::fs::remove_file(fixture.curl_spool().join("held/web")).unwrap();
+    refused(&fixture, &script, &environment)
+        .says("status 404 (not_found)")
+        .silent_about("from-1password");
     assert!(
         fixture
             .curl_recorded("requests")
