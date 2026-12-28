@@ -383,6 +383,14 @@ in
                 reloadUnits = [ "sshd.service" ];
               };
             };
+          };
+          expected = {
+            example = {
+              failures = [ ];
+              warnings = [ ];
+              initrdSecrets."/etc/ssh/initrd_host_key" = "/run/safix-for-bootloader/initrd-host-key";
+              wrapped = true;
+            };
             accepted = [ ];
             acceptedAsACopy = [ ];
             wraps = {
@@ -498,14 +506,6 @@ in
                 accepted = failuresWith true;
                 unaccepted = lib.any (lib.hasInfix "Set acceptUnencryptedBoot = true") (failuresWith false);
               };
-          };
-          expected = {
-            example = {
-              failures = [ ];
-              warnings = [ ];
-              initrdSecrets."/etc/ssh/initrd_host_key" = "/run/safix-for-bootloader/initrd-host-key";
-              wrapped = true;
-            };
             container = lib.any (lib.hasInfix "has no boot loader to read it") (failures [
               { boot.isContainer = true; }
               (bootEntry { })
