@@ -107,38 +107,43 @@ fn main() {
             "--patch-file=/dev/stdin",
             "--output=name",
         ] => {
-            let Some(mut secret) = held(namespace, name) else {
-                fail(
-                    1,
-                    &format!("Error from server (NotFound): secrets \"{name}\" not found"),
-                );
-            };
-            let sent = sent();
-            let Some(version) = sent.pointer("/metadata/resourceVersion") else {
-                fail(
-                    2,
-                    "a patch without a resourceVersion overwrites whatever is there",
-                );
-            };
-            if secret.pointer("/metadata/resourceVersion") != Some(version) {
-                fail(
-                    1,
-                    &format!(
-                        "Error from server (Conflict): Operation cannot be fulfilled on secrets \"{name}\": the object has been modified; please apply your changes to the latest version and try again"
-                    ),
-                );
-            }
-            for (part, contents) in sent.as_object().into_iter().flatten() {
-                let held = secret.get_mut(part).and_then(Value::as_object_mut);
-                let sent = contents.as_object().cloned();
-                if let (Some(held), Some(sent)) = (held, sent) {
-                    held.extend(sent);
-                }
-            }
-            store(namespace, name, secret);
+            patch(namespace, name);
         }
         _ => fail(2, "safix ran an invocation it never runs"),
     }
+}
+
+/// Lay the patch on standard input over the Secret, where both name one version.
+fn patch(namespace: &str, name: &str) {
+    let Some(mut secret) = held(namespace, name) else {
+        fail(
+            1,
+            &format!("Error from server (NotFound): secrets \"{name}\" not found"),
+        );
+    };
+    let sent = sent();
+    let Some(version) = sent.pointer("/metadata/resourceVersion") else {
+        fail(
+            2,
+            "a patch without a resourceVersion overwrites whatever is there",
+        );
+    };
+    if secret.pointer("/metadata/resourceVersion") != Some(version) {
+        fail(
+            1,
+            &format!(
+                "Error from server (Conflict): Operation cannot be fulfilled on secrets \"{name}\": the object has been modified; please apply your changes to the latest version and try again"
+            ),
+        );
+    }
+    for (part, contents) in sent.as_object().into_iter().flatten() {
+        let held = secret.get_mut(part).and_then(Value::as_object_mut);
+        let sent = contents.as_object().cloned();
+        if let (Some(held), Some(sent)) = (held, sent) {
+            held.extend(sent);
+        }
+    }
+    store(namespace, name, secret);
 }
 
 fn sent() -> Value {
