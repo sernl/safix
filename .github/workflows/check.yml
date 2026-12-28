@@ -419,6 +419,10 @@ jobs:
       # check to name. At 4 GiB `safix-installer-ordering`, which evaluates
       # several NixOS systems, does not fit and is reported as failed unbuilt.
       #
+      # Where the runner has a hypervisor, the checks that boot virtual machines
+      # are a second invocation, two at a time, for the same shared memory. They
+      # are told by name; one the pattern misses is built with the others.
+      #
       # nix-fast-build writes its own job summary when it finds itself on
       # Actions: successful logs folded, every failure unfolded with its last
       # hundred lines. That is the report a reader wants, and the junit file
@@ -447,9 +451,11 @@ jobs:
           # linux runner lacks. A name in two sets is removed once. With none,
           # the whole surface is built.
           excluded="${SUITE_EXCLUDE:-}${SKIP_EXCLUDE:-}${KVM_EXCLUDE:-}"
-          scope=()
-          if [ -n "$excluded" ]; then
-            scope=(--select "checks: builtins.removeAttrs checks [ $excluded]")
+          vm='name: builtins.match ".*-vm|.*vaultwarden.*" name != null'
+          named='builtins.attrNames checks'
+          first="builtins.removeAttrs checks [ $excluded]"
+          if [ -e /dev/kvm ]; then
+            first="builtins.removeAttrs checks ([ $excluded] ++ builtins.filter ($vm) ($named))"
           fi
 
           # Push exactly when the token exists, which is also when the cachix
@@ -459,15 +465,25 @@ jobs:
             cache=(--cachix-cache sernl-safix)
           fi
 
-          nix run --inputs-from . --option flake-registry '' nixpkgs#nix-fast-build -- \
-            --flake '.#checks.${{ matrix.system }}' \
-            --skip-cached \
-            --no-nom \
-            --eval-workers 2 \
-            --eval-max-memory-size 4096 \
-            --result-format junit \
-            --result-file check-results.xml \
-            "${scope[@]}" "${cache[@]}"
+          build() {
+            nix run --inputs-from . --option flake-registry '' nixpkgs#nix-fast-build -- \
+              --flake '.#checks.${{ matrix.system }}' \
+              --skip-cached \
+              --no-nom \
+              --eval-workers 2 \
+              --eval-max-memory-size 4096 \
+              --result-format junit \
+              "${cache[@]}" "$@"
+          }
+
+          failed=0
+          build --select "checks: $first" --result-file check-results.xml || failed=1
+          if [ -e /dev/kvm ]; then
+            build --max-jobs 2 --result-file check-results-vm.xml \
+              --select "checks: builtins.removeAttrs checks ([ $excluded] ++ builtins.filter (name: !(($vm) name)) ($named))" \
+              || failed=1
+          fi
+          exit "$failed"
 
       - name: the integration suite failed on this runner
         if: ${{ !cancelled() && steps.suite.outputs.suite_failed == 'true' }}
@@ -480,7 +496,7 @@ jobs:
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: check-results-${{ matrix.system }}
-          path: check-results.xml
+          path: check-results*.xml
           if-no-files-found: warn
 
       - name: what the surface cost in disk
