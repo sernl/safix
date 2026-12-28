@@ -43,7 +43,7 @@ An entry declaring none, or an empty list, SHALL project the placement it projec
 
 ### Requirement: A fallback that could not be read as declared is refused
 
-Both resolvers SHALL refuse with `safix::declaration_invalid` a word that is no store target, a store that cannot tell a missing item from a withheld one, `sops-file`, whose header names the key services sops contacts, a store named twice, a store with no mapping of the entry that reads it or with several, and a `fallback` on an entry that is generated, an intermediary, derived or not stored.
+Both resolvers SHALL refuse with `safix::declaration_invalid` a word that is no store target, a store that cannot tell a missing item from a withheld one, a store where the repository alone decides who is sent the operator's session, a store named twice, a store with no mapping of the entry that reads it or with several, and a `fallback` on an entry that is generated, an intermediary, derived or not stored.
 
 #### Scenario: A mapping that never reads the store
 
@@ -59,6 +59,11 @@ Both resolvers SHALL refuse with `safix::declaration_invalid` a word that is no 
 
 - **WHEN** `fallback = ["bitwarden"]`
 - **THEN** the declarations are refused, saying why bitwarden's answer cannot be relied on
+
+#### Scenario: A store whose destination nothing confirms
+
+- **WHEN** `fallback` names `sops-file`, whose header names the key services sops contacts, or `gitlab`, whose declared address receives the operator's token
+- **THEN** the declarations are refused, saying so
 
 #### Scenario: A profile's entry
 

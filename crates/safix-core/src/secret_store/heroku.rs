@@ -158,7 +158,15 @@ impl Vars {
     }
 
     fn value(&self, name: &str) -> std::result::Result<Option<Secret>, String> {
-        json::text(&self.document, &[name])
+        match json::leaf(&self.document, &[name])? {
+            json::Leaf::Text(value) => Ok(Some(value)),
+            json::Leaf::Missing => Ok(None),
+            // Listed, so not absent: a pull or a delivery that took it for a
+            // var that is not there would go on to another source.
+            json::Leaf::Null | json::Leaf::Number(_) | json::Leaf::Flag | json::Leaf::Other => {
+                Err(format!("Heroku lists {name} and gives no text for it"))
+            }
+        }
     }
 }
 
@@ -783,6 +791,17 @@ mod tests {
         for other in ["", "[]", "null", "\"x\"", "{", "<html>"] {
             assert!(Vars::of(reply("200", other)).is_err(), "{other}");
         }
+    }
+
+    #[test]
+    fn only_a_var_that_is_not_listed_is_absent() {
+        let vars = Vars::of(reply("200", r#"{"A":"b","N":null,"E":""}"#))
+            .ok()
+            .unwrap();
+        assert_eq!(vars.value("A").unwrap().unwrap().expose(), b"b");
+        assert!(vars.value("E").unwrap().unwrap().is_empty());
+        assert!(vars.value("X").unwrap().is_none());
+        assert!(vars.value("N").is_err());
     }
 
     #[test]

@@ -148,7 +148,9 @@ A store may be named only when its answer that an item is not there cannot also 
 | `aws-secrets-manager`, `aws-parameter-store` | yes | A denial has its own code; a secret that exists with no current version is refused |
 | `google-secret-manager`, `azure-key-vault` | yes | A denial has its own code |
 | `doppler` | yes | The names of the whole config are listed |
+| `heroku` | yes | One answer holds every config var of the app, and an app you may not read is refused |
 | `sops-file` | no | The file names the key services that open it, and sops would take your cloud session to the ones the file chose |
+| `gitlab` | no | The declared `address` picks who is sent your token, and `curl` reads no setting of yours to compare it with |
 | `bitwarden` | no | `bw` leaves out the collections you were not granted without saying so |
 | `bws` | no | `bws` leaves out the secrets its token was not granted without saying so |
 | `lastpass` | no | A restricted shared folder is listed without the items you may not see |
@@ -176,6 +178,7 @@ A mapping is a file of the repository, so `run`, `env` and `get` hold every stor
 | `google-secret-manager` | Google; `location` picks a regional host | An access token | A `location` of letters, digits and hyphens |
 | `azure-key-vault` | Azure; `vault` picks a host under Key Vault's domain | An access token for Key Vault | A `vault` of letters, digits and hyphens, and no `.azure/config` in the repository above the working directory |
 | `doppler` | Your Doppler configuration | Your Doppler token | Nothing more |
+| `heroku` | Heroku; the host is always `api.heroku.com` | The token in `HEROKU_API_KEY` | Nothing more |
 | `1password` | `op`; `account` picks one you signed in to | Your session, to 1Password or to the Connect server your environment names | Nothing more |
 | `keepassxc`, `pass`, `passage`, `age-dotenv`, `ejson`, `macos-keychain` | Nobody: a file on this machine is opened | Nothing | Nothing more |
 

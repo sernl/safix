@@ -37,6 +37,7 @@ let
     cloudflare = "Cloudflare Secrets Store never returns a stored value";
     cloudflare-worker = "Cloudflare never returns a Worker's secret";
     vercel = "Vercel never returns a sensitive variable";
+    gitlab = "the repository names the GitLab instance your token is sent to, and curl reads no setting of yours that names it";
   };
   admitted = lib.filter (word: !(withheld ? ${word})) (builtins.attrNames attributeOf);
 
