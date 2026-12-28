@@ -13,9 +13,11 @@
 //!   standard input, where the Secret is absent. The schema check it skips is
 //!   the client's; the server checks what it is sent;
 //! - `kubectl patch secret <name> --type=merge --patch-file=/dev/stdin`, a merge
-//!   patch naming the one key on standard input, where the Secret is there. A
-//!   merge patch leaves every key it does not name, so the Secret's other keys,
-//!   labels and type stay.
+//!   patch naming the one key and the `metadata.resourceVersion` this run read
+//!   on standard input, where the Secret is there. A merge patch leaves every
+//!   key it does not name, so the Secret's other keys, labels and type stay, and
+//!   the server answers `Conflict` rather than apply one whose version is no
+//!   longer the Secret's.
 //!
 //! A value never travels an argument vector: `--from-literal` and `--patch` are
 //! never used, and `delete`, `replace` and `apply` are never run.
@@ -46,7 +48,7 @@ use crate::enroll::custody::named;
 use crate::error::{Error, Result};
 use crate::secret::Secret;
 use crate::target_report::{
-    StoreDeclared, StoreEndpoint, StoreMapping, StoreTarget, bytes_of, said,
+    StoreDeclared, StoreEndpoint, StoreMapping, StoreTarget, bytes_of, said, same,
 };
 
 /// The variable naming the `kubectl` to run.
@@ -95,6 +97,8 @@ pub struct Kubernetes {
     context: String,
     sides: BTreeMap<String, Side>,
     addresses: BTreeMap<String, Side>,
+    /// What this run's own read found under each declared key, by address.
+    judged: RefCell<BTreeMap<String, Option<Secret>>>,
     /// Each Secret's data as JSON, by namespace and name, or none for an absent
     /// one, so one run asks for a Secret once however many mappings name it.
     held: RefCell<BTreeMap<(String, String), Option<Secret>>>,
@@ -130,6 +134,7 @@ impl Kubernetes {
             context,
             sides,
             addresses,
+            judged: RefCell::new(BTreeMap::new()),
             held: RefCell::new(BTreeMap::new()),
         };
         let finished = cluster.run(None, &["get", "--raw=/version"], None)?;
@@ -252,7 +257,29 @@ impl Kubernetes {
         })
     }
 
-    /// Write one key and read it back.
+    /// The version of the Secret this run last read, or none where it is
+    /// absent.
+    fn version(&self, side: &Side) -> Result<Option<Secret>> {
+        self.with_secret(side, |document| {
+            let path = [String::from("metadata"), String::from("resourceVersion")];
+            match ciphertext::select(document, &path) {
+                Selected::Value(version) if !version.is_empty() => Ok(Some(version)),
+                _ => Err(Error::StoreUnusable {
+                    target: TARGET,
+                    place: side.address(),
+                    reason: String::from(
+                        "the Secret came without a resourceVersion, so a change cannot be made \
+                         conditional on it",
+                    ),
+                    remedy: String::from(
+                        "Check which kubectl safix runs; SAFIX_KUBECTL names one.",
+                    ),
+                }),
+            }
+        })
+    }
+
+    /// Write one key on top of what this run read, and read it back.
     fn put(&self, side: &Side, value: &Secret) -> Result<()> {
         let address = side.address();
         let immutable = self.with_secret(side, |document| {
@@ -272,7 +299,22 @@ impl Kubernetes {
                 ),
             });
         }
-        let body = manifest(side, value, immutable.is_none())?;
+        let moved = |reason: &str| Error::StoreMoved {
+            target: TARGET,
+            address: side.address(),
+            reason: reason.to_owned(),
+        };
+        let now = self.value(side)?;
+        if self
+            .judged
+            .borrow()
+            .get(&address)
+            .is_some_and(|judged| !same(judged.as_ref(), now.as_ref()))
+        {
+            return Err(moved("the key changed after this run read it"));
+        }
+        let version = self.version(side)?;
+        let body = manifest(side, value, version.as_ref())?;
         let arguments: Vec<&str> = if immutable.is_none() {
             vec![
                 "create",
@@ -295,7 +337,23 @@ impl Kubernetes {
             .borrow_mut()
             .remove(&(side.namespace.clone(), side.secret.clone()));
         if !finished.status.success() {
-            return Err(self.failure(&address, &arguments, &finished));
+            let said = String::from_utf8_lossy(&finished.stderr);
+            let refused = |reason: &str| said.contains(&format!("Error from server ({reason})"));
+            return Err(if version.is_none() && refused("AlreadyExists") {
+                moved(
+                    "the Secret was not there when this run read it, and another writer has \
+                     created it since",
+                )
+            } else if version.is_some() && refused("Conflict") {
+                moved(
+                    "another writer changed the Secret after this run read it, and the server \
+                     refused safix's change",
+                )
+            } else if version.is_some() && refused("NotFound") {
+                moved("the Secret was removed after this run read it")
+            } else {
+                self.failure(&address, &arguments, &finished)
+            });
         }
         if self.value(side)?.is_some_and(|held| held.equals(value)) {
             Ok(())
@@ -308,9 +366,10 @@ impl Kubernetes {
     }
 }
 
-/// The JSON one write sends: a merge patch naming one key, or the whole of a new
-/// Secret holding it.
-fn manifest(side: &Side, value: &Secret, whole: bool) -> Result<Zeroizing<Vec<u8>>> {
+/// The JSON one write sends: a merge patch naming one key and the version of the
+/// Secret it is made on top of, or, without one, the whole of a new Secret
+/// holding the key.
+fn manifest(side: &Side, value: &Secret, version: Option<&Secret>) -> Result<Zeroizing<Vec<u8>>> {
     let encoded = Zeroizing::new(crate::base64::encode(&bytes_of(value)?));
     let quoted = |text: &str| serde_json::Value::from(text).to_string();
     let mut body = Zeroizing::new(Vec::with_capacity(
@@ -320,7 +379,13 @@ fn manifest(side: &Side, value: &Secret, whole: bool) -> Result<Zeroizing<Vec<u8
             .saturating_add(512),
     ));
     body.push(b'{');
-    if whole {
+    if let Some(version) = version {
+        body.extend_from_slice(br#""metadata":{"resourceVersion":"#);
+        version
+            .write_json_to(&mut *body)
+            .map_err(|cause| Error::SecretRead { cause })?;
+        body.extend_from_slice(b"},");
+    } else {
         body.extend_from_slice(
             format!(
                 r#""apiVersion":"v1","kind":"Secret","type":"Opaque","metadata":{{"name":{},"namespace":{}}},"#,
@@ -354,6 +419,9 @@ impl Endpoint for Kubernetes {
 
     fn read(&self, address: &str, _declared: &ResolvedFields) -> Result<Option<Reading>> {
         let value = self.value(self.declared(address)?)?;
+        self.judged
+            .borrow_mut()
+            .insert(address.to_owned(), value.as_ref().map(Secret::duplicate));
         Ok(value.map(|value| Reading {
             record: Record {
                 value: if value.is_empty() { None } else { Some(value) },

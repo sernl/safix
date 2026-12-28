@@ -51,7 +51,9 @@ mod create_only;
 mod curl;
 pub mod doppler;
 mod fly;
+pub(crate) mod gitlab;
 pub mod google;
+pub(crate) mod heroku;
 pub mod infisical;
 mod json;
 mod process;
@@ -90,6 +92,8 @@ pub(crate) fn open<'p>(
         StoreTarget::Cloudflare => return cloudflare::open(declared),
         StoreTarget::Vercel => return vercel::open(declared),
         StoreTarget::CloudflareWorker => return cloudflare_worker::open(declared, progress),
+        StoreTarget::Gitlab => return gitlab::open(declared),
+        StoreTarget::Heroku => return heroku::open(declared),
         _ => {}
     }
     let location: Location = declared.settings(target)?;
@@ -427,7 +431,9 @@ impl Endpoint for Store<'_> {
     fn refuses(&self, error: &Error) -> bool {
         matches!(
             error,
-            Error::SecretStoreAnswerUnreadable { .. } | Error::SecretStoreAddressAmbiguous { .. }
+            Error::SecretStoreAnswerUnreadable { .. }
+                | Error::SecretStoreAddressAmbiguous { .. }
+                | Error::StoreUnusable { .. }
         )
     }
 

@@ -14,6 +14,7 @@ use std::collections::BTreeMap;
 use super::{Held, StoreTarget};
 use crate::error::{Error, Result};
 use crate::secret::Secret;
+use crate::target_report::same;
 
 /// What this run saw at each name.
 pub(super) struct Seen {
@@ -68,14 +69,6 @@ impl Seen {
         super::confirm(self.kind, name, value, after.as_ref())?;
         self.note(name, Some(value));
         Ok(())
-    }
-}
-
-fn same(one: Option<&Secret>, other: Option<&Secret>) -> bool {
-    match (one, other) {
-        (Some(one), Some(other)) => one.equals(other),
-        (None, None) => true,
-        _ => false,
     }
 }
 

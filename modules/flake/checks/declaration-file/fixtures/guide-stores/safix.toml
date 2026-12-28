@@ -329,3 +329,26 @@ project = "web"
 name = "DATABASE_PASSWORD"
 targets = ["production", "preview"]
 # --8<-- [end:vercel]
+
+# --8<-- [start:gitlab]
+[gitlab]
+address = "https://gitlab.example.com"
+prefix = "DATABASE_"
+
+[gitlab.mappings.database]
+mode = "backup"
+safix = { user = "alice", name = "db-password" }
+gitlab = { project = "acme/shop", key = "DATABASE_PASSWORD", environment = "production", protected = true, masked = true }
+
+[gitlab.mappings.deploy]
+mode = "gitlab-to-safix"
+safix = { user = "alice", name = "deploy-key" }
+gitlab = { group = "acme", key = "DEPLOY_KEY" }
+# --8<-- [end:gitlab]
+
+# --8<-- [start:heroku]
+[heroku.mappings.database]
+mode = "safix-to-heroku"
+safix = { user = "alice", name = "db-password" }
+heroku = { app = "web-production", name = "DATABASE_PASSWORD" }
+# --8<-- [end:heroku]

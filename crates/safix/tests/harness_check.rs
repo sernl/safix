@@ -187,7 +187,7 @@ fn a_run_on_a_terminal_hands_its_programs_no_master() {
 }
 
 /// The operator's own places, each of which some tool the suite starts reads.
-const OPERATORS: [&str; 58] = [
+const OPERATORS: [&str; 60] = [
     "HOME",
     "XDG_CONFIG_HOME",
     "XDG_DATA_HOME",
@@ -217,6 +217,8 @@ const OPERATORS: [&str; 58] = [
     "LPASS_HOME",
     "FLY_API_TOKEN",
     "CLOUDFLARE_API_TOKEN",
+    "GITLAB_TOKEN",
+    "HEROKU_API_KEY",
     "DOPPLER_TOKEN",
     "INFISICAL_TOKEN",
     "AWS_CONFIG_FILE",

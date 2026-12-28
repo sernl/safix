@@ -3463,6 +3463,32 @@ pub enum Error {
         remedy: String,
     },
 
+    /// What a store holds changed between this run's read and its write, and
+    /// nothing was written.
+    #[error("{}", prose::store_moved(target, address, reason))]
+    StoreMoved {
+        /// The target's word.
+        target: &'static str,
+        /// The address.
+        address: String,
+        /// What changed, as a clause.
+        reason: String,
+    },
+
+    /// A write a store took that cannot be reported as the declared one: it
+    /// replaced another writer's, or left something else than was asked.
+    #[error("{}", prose::store_write_contested(target, address, reason, remedy))]
+    StoreWriteContested {
+        /// The target's word.
+        target: &'static str,
+        /// The address.
+        address: String,
+        /// What was found, as a clause.
+        reason: String,
+        /// What the operator does about it, as sentences.
+        remedy: String,
+    },
+
     /// A store did not give back the value just written to it.
     #[error("{}", prose::store_write_not_held(target, address))]
     StoreWriteNotHeld {

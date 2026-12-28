@@ -66,6 +66,8 @@ Each is a complete tree under [`examples/`](../examples/README.md) that this rep
 - [Copying a value into Cloudflare Secrets Store](guides/cloudflare-secrets-store.md): creating a secret the store does not have, and replacing one yourself.
 - [Staging a Cloudflare Worker's secret](guides/cloudflare-worker-secrets.md): adding a secret to a new version of one Worker, checking the version, and deploying it yourself.
 - [Copying a value into Vercel environment variables](guides/vercel-environment-variables.md): creating a sensitive variable a project does not have, and which variables count as the same one.
+- [Syncing with GitLab CI/CD variables](guides/gitlab-variables.md): creating a variable a project or group does not have, taking one into safix, and why none is replaced.
+- [Syncing with Heroku config vars](guides/heroku-config-vars.md): both directions, and how a change is kept from replacing somebody else's.
 - [Coming from secretspec providers](guides/coming-from-secretspec-providers.md): what safix offers in place of each store secretspec reaches.
 - [flake-parts](guides/flake-parts.md): the flake module in a dendritic flake, built file by file from the worked example.
 

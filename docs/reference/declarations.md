@@ -928,7 +928,7 @@ The people who scaffold for this organization, which places no key in any audien
 ## Naming a mapping
 
 A mapping's name is the identifier `safix sync` and `safix audit` narrow a run by, and belongs to neither side.
-It may not be a word those subcommands read as a target, so evaluation refuses these on every target: `clan`, `keepassxc`, `pass`, `bitwarden`, `1password`, `all`, `secret-service`, `lastpass`, `protonpass`, `dashlane`, `bws`, `passbolt`, `keeper`, `sops-file`, `age-dotenv`, `gopass`, `passage`, `ejson`, `kubernetes`, `macos-keychain`, `setec`, `openbao`, `hashicorp-vault`, `aws-secrets-manager`, `aws-parameter-store`, `google-secret-manager`, `azure-key-vault`, `scaleway-secret-manager`, `doppler`, `infisical`, `fly`, `cloudflare`, `cloudflare-worker` and `vercel`.
+It may not be a word those subcommands read as a target, so evaluation refuses these on every target: `clan`, `keepassxc`, `pass`, `bitwarden`, `1password`, `all`, `secret-service`, `lastpass`, `protonpass`, `dashlane`, `bws`, `passbolt`, `keeper`, `sops-file`, `age-dotenv`, `gopass`, `passage`, `ejson`, `kubernetes`, `macos-keychain`, `setec`, `openbao`, `hashicorp-vault`, `aws-secrets-manager`, `aws-parameter-store`, `google-secret-manager`, `azure-key-vault`, `scaleway-secret-manager`, `doppler`, `infisical`, `fly`, `cloudflare`, `cloudflare-worker`, `vercel`, `gitlab` and `heroku`.
 `all` names no target: it is reserved so that a mapping of that name is not mistaken for every mapping.
 
 ## The safix side of a mapping
@@ -1303,6 +1303,8 @@ A target whose one mode reads the store has its fields compared and never writte
 | `cloudflare` | `cloudflare` | `backup` | none | nothing |
 | `cloudflareWorker` | `cloudflare-worker` | `backup` | none | nothing |
 | `vercel` | `vercel` | `backup` | none | nothing |
+| `gitlab` | `gitlab` | `backup`, `gitlab-to-safix` | none | nothing |
+| `heroku` | `heroku` | all four | none | a `name` ending in `_SAFIX_SYNC_STATE` |
 
 What each command does with a mapping is in [Commands: password managers and the clan bridge](cli/password-managers.md), and a worked declaration of each target is in the guide its section names.
 
@@ -1932,6 +1934,83 @@ The environments the variable is for, at least one.
 *Type:* null or string. *Default:* `null`.
 
 The Git branch the variable is for, allowed only where `preview` is the one environment; `null` for every branch.
+
+## GitLab CI/CD variables
+
+The guide is [Syncing with GitLab CI/CD variables](../guides/gitlab-variables.md).
+
+#### `flake.safix.gitlab.address`
+
+*Type:* string. *Default:* `"https://gitlab.com"`.
+
+The GitLab instance, refused unless it is `https://` and a host, with no `/` at its end; an instance under a path, such as `https://example.com/gitlab`, is named with it.
+
+#### `flake.safix.gitlab.prefix`
+
+*Type:* null or string. *Default:* `null`.
+
+The key prefix under which a report lists variables no mapping declares, in each project and group a mapping names, the empty string for every one, or `null` to list nothing.
+
+#### `flake.safix.gitlab.mappings.<name>.gitlab.project`
+
+*Type:* null or string. *Default:* `null`.
+
+The project the variable belongs to: its full path, such as `acme/shop`, or its numeric id.
+A mapping names either a project or a group.
+
+#### `flake.safix.gitlab.mappings.<name>.gitlab.group`
+
+*Type:* null or string. *Default:* `null`.
+
+The group the variable belongs to: its full path or its numeric id.
+
+#### `flake.safix.gitlab.mappings.<name>.gitlab.key`
+
+*Type:* string. *No default.*
+
+The variable's key, which is the name a job reads it by: 1 to 255 letters, digits and underscores.
+
+#### `flake.safix.gitlab.mappings.<name>.gitlab.environment`
+
+*Type:* string. *Default:* `"*"`.
+
+The environment scope, part of the address: a key can hold another value in each scope.
+A group's variable has a scope of its own only in GitLab's paid tiers.
+
+#### `flake.safix.gitlab.mappings.<name>.gitlab.protected`
+
+*Type:* boolean. *Default:* `false`.
+
+Whether only jobs on protected branches and tags get the variable; set when safix creates it and never changed or compared afterwards, as `masked` and `hidden` are.
+
+#### `flake.safix.gitlab.mappings.<name>.gitlab.masked`
+
+*Type:* boolean. *Default:* `false`.
+
+Whether GitLab masks the value in job logs, which it does only for a value of at least 8 characters without white space; any other value is refused before it is sent.
+
+#### `flake.safix.gitlab.mappings.<name>.gitlab.hidden`
+
+*Type:* boolean. *Default:* `false`.
+
+Whether GitLab masks the value and never shows it again, safix included; refused with `gitlab-to-safix`.
+
+## Heroku config vars
+
+The guide is [Syncing with Heroku config vars](../guides/heroku-config-vars.md).
+
+#### `flake.safix.heroku.mappings.<name>.heroku.app`
+
+*Type:* string. *No default.*
+
+The Heroku app, by name or id: lowercase letters, digits and hyphens.
+Every change to one of its config vars restarts it.
+
+#### `flake.safix.heroku.mappings.<name>.heroku.name`
+
+*Type:* string. *No default.*
+
+The config var's name, which is the environment variable the app reads: letters, digits and underscores, beginning with no digit, and neither with `HEROKU_` nor with `__`, which Heroku reserves.
 
 ## Mirrors
 

@@ -208,6 +208,8 @@
         ./modules/flake/checks/fly.nix
         ./modules/flake/checks/cloudflare.nix
         ./modules/flake/checks/cloudflare-worker.nix
+        ./modules/flake/checks/gitlab.nix
+        ./modules/flake/checks/heroku.nix
         ./modules/flake/devshell.nix
         ./modules/flake/fuzz.nix
         ./modules/flake/lib.nix

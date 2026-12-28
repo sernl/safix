@@ -258,6 +258,10 @@ Doppler and Infisical offer no condition on a write either: safix reads the secr
 On both, the companion secret of a two-way mapping is handed to every program the service injects its secrets into.
 Fly.io, Cloudflare Secrets Store and Vercel's sensitive variables never return a stored value, so safix only creates a secret there that does not exist, by a request the service refuses where the name is taken, and can never confirm afterwards what the service holds; a rotated value does not reach any of them until you replace it yourself.
 A Cloudflare Worker's secrets are not returned either, and adding one is not a request Cloudflare refuses where the name is taken: safix adds the secret to a version that is not deployed, checks that the version was built on the one it read and holds nothing else new, and leaves the deployment to you, so a change another writer makes at the same moment is found before it is in service.
+GitLab replaces a variable without a condition and keeps no earlier value, so safix only creates one there that does not exist, which GitLab refuses where the key and scope are taken, and reads the rest; what it created is compared with the declaration and read back, except a hidden variable, whose value GitLab never returns.
+On Heroku every change carries the `ETag` of a read made just before it, and nothing rests on Heroku enforcing that: the app's releases are read before and after, so a change of another writer's that was replaced all the same is reported with the release that still holds it.
+A read of one Heroku config var returns every var of the app, which safix holds in memory and names to nobody, and the companion of a two-way mapping is in the app's environment.
+On Kubernetes a patch carries the `resourceVersion` this run read, and a create fails where the Secret exists, so the server refuses safix's write over a change made in between and that change stays.
 
 ## Shell completion
 
