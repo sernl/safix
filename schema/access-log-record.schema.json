@@ -37,6 +37,12 @@
       "description": "The entries, for run, env and credential, which deliver several in one record.",
       "items": { "type": "string" }
     },
+    "fallback": {
+      "type": "object",
+      "description": "The mapped store each value came from that safix did not hold, by entry; absent when safix held every one. An entry a delivered value is composed or extracted from may appear here and not among the entries.",
+      "minProperties": 1,
+      "additionalProperties": { "type": "string" }
+    },
     "asked": {
       "type": "array",
       "description": "The entries `safix run` asked its operator for and kept nowhere, in the order asked; absent when it asked for none. Nothing about the answers is recorded.",
@@ -102,6 +108,10 @@
       "if": { "properties": { "verb": { "enum": ["run", "env", "credential"] } } },
       "then": { "not": { "required": ["entry"] } },
       "else": { "not": { "required": ["entries"] } }
+    },
+    {
+      "if": { "properties": { "verb": { "not": { "enum": ["get", "run", "env"] } } } },
+      "then": { "not": { "required": ["fallback"] } }
     },
     {
       "if": { "properties": { "verb": { "not": { "const": "run" } } } },

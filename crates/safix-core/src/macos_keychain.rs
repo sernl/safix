@@ -358,6 +358,21 @@ impl Endpoint for MacosKeychain {
         }))
     }
 
+    /// `security` answers "not found" for a keychain file it could not open.
+    fn vouch(&self, _address: &str, found: bool) -> Result<()> {
+        if found {
+            return Ok(());
+        }
+        std::fs::File::open(&self.keychain)
+            .map(drop)
+            .map_err(|cause| Error::StoreUnusable {
+                target: TARGET,
+                place: self.keychain.display().to_string(),
+                reason: format!("the keychain file could not be opened: {cause}"),
+                remedy: String::from("Let the account safix runs as read the keychain file."),
+            })
+    }
+
     fn recall(&self, address: &str) -> Option<Secret> {
         self.value(&self.declared(address).ok()?.companion()).ok()?
     }

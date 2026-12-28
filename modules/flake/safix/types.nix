@@ -677,6 +677,32 @@ let
           to an old value extend that value's life by a whole interval.
         '';
       };
+      fallback = lib.mkOption {
+        type = lib.types.listOf lib.types.str;
+        default = [ ];
+        example = [
+          "openbao"
+          "1password"
+        ];
+        description = ''
+          The store targets `safix run`, `safix env` and `safix get` read this
+          value from, in order, while safix holds none of its own.
+
+          Each word names a target as `safix sync` does, and the address is the
+          one a mapping of that target already declares for this entry, written
+          by hand or expanded from a mirror, in a mode that reads the store:
+          `<target>-to-safix` or `two-way`. A stored value always wins, the next
+          store is asked only when the one before it says the item does not
+          exist, and any other answer ends the run with that store's refusal.
+          What a store answers is delivered and never stored: `safix sync` is
+          what stores it.
+
+          No machine and no user profile installs a value this way, because an
+          activation has no signed-in session. A generated entry and an
+          intermediary declare none, and neither may a store that cannot tell a
+          missing item from one it withholds be named.
+        '';
+      };
       intermediary = lib.mkOption {
         type = lib.types.bool;
         default = false;

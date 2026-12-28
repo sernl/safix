@@ -37,4 +37,6 @@
   cloudflare = import ./cloudflare.nix { inherit lib; };
   cloudflareWorker = import ./cloudflare-worker.nix { inherit lib; };
   vercel = import ./vercel.nix { inherit lib; };
+  gitlab = import ./gitlab.nix { inherit lib; };
+  heroku = import ./heroku.nix { inherit lib; };
 }

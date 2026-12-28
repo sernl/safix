@@ -2487,15 +2487,76 @@ pub enum Error {
 
     /// Selected entries that must be delivered hold no value and no default.
     #[error(
-        "these entries hold no value yet:{}{}",
+        "these entries hold no value yet:{}{}{}",
         bulleted_remedy(.to_set, "safix set <user> <name>"),
-        bulleted_remedy(.to_generate, "safix generate <user>")
+        bulleted_remedy(.to_generate, "safix generate <user>"),
+        prose::asked(.asked)
     )]
     ValueMissing {
         /// Entries a person stores a value for.
         to_set: Vec<String>,
         /// Entries a generator mints.
         to_generate: Vec<String>,
+        /// What the stores a missing entry names were asked, each as
+        /// `<entry>: <store> at <address>, …`; empty when none was.
+        asked: Vec<String>,
+    },
+
+    /// A store an entry falls back on holds the item with no value in it.
+    #[error("{}", prose::fallback_empty(entry, store, address))]
+    FallbackEmpty {
+        /// The entry.
+        entry: String,
+        /// The store's word.
+        store: &'static str,
+        /// The address that was read.
+        address: String,
+    },
+
+    /// The repository names the host a store is reached at, and the operator's
+    /// environment does not name the same one.
+    #[error(
+        "{}",
+        prose::fallback_server_unconfirmed(entry, store, mapping, server, variable, *set)
+    )]
+    FallbackServerUnconfirmed {
+        /// The entry.
+        entry: String,
+        /// The store's word.
+        store: &'static str,
+        /// The mapping the entry is read through.
+        mapping: String,
+        /// The declared host.
+        server: String,
+        /// The variable of the store's own client that would confirm it.
+        variable: &'static str,
+        /// Whether that variable names another host, rather than none.
+        set: bool,
+    },
+
+    /// A store's client would read its own configuration from the repository.
+    #[error(
+        "{}",
+        prose::fallback_config_in_repository(entry, store, mapping, origin, path)
+    )]
+    FallbackConfigInRepository {
+        /// The entry.
+        entry: String,
+        /// The store's word.
+        store: &'static str,
+        /// The mapping the entry is read through.
+        mapping: String,
+        /// The variable, or the place, that leads the client there.
+        origin: String,
+        /// The configuration.
+        path: String,
+    },
+
+    /// The secretspec provider was asked for an entry only a store may hold.
+    #[error("{}", prose::fallback_not_served(entry))]
+    FallbackNotServed {
+        /// The entry.
+        entry: String,
     },
 
     /// A verb other than `run` reached an entry asked for each run.
@@ -3397,6 +3458,32 @@ pub enum Error {
         /// The address.
         address: String,
         /// Why not, as a clause.
+        reason: String,
+        /// What the operator does about it, as sentences.
+        remedy: String,
+    },
+
+    /// What a store holds changed between this run's read and its write, and
+    /// nothing was written.
+    #[error("{}", prose::store_moved(target, address, reason))]
+    StoreMoved {
+        /// The target's word.
+        target: &'static str,
+        /// The address.
+        address: String,
+        /// What changed, as a clause.
+        reason: String,
+    },
+
+    /// A write a store took that cannot be reported as the declared one: it
+    /// replaced another writer's, or left something else than was asked.
+    #[error("{}", prose::store_write_contested(target, address, reason, remedy))]
+    StoreWriteContested {
+        /// The target's word.
+        target: &'static str,
+        /// The address.
+        address: String,
+        /// What was found, as a clause.
         reason: String,
         /// What the operator does about it, as sentences.
         remedy: String,

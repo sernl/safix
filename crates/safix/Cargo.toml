@@ -262,9 +262,10 @@ path = "tests/support/doppler-stub.rs"
 name = "safix-infisical-stub"
 path = "tests/support/infisical-stub.rs"
 
-# The `curl` the Fly.io, Cloudflare and Vercel suites delegate to. It refuses any argument vector but
-# the two safix runs, any configuration option but the ones safix writes, a
-# value anywhere but in the request body, and every host but the three services'.
+# The `curl` the Fly.io, Cloudflare, Vercel, GitLab and Heroku suites delegate to. It
+# refuses any argument vector but the two safix runs, any configuration option
+# but the ones safix writes, a value anywhere but in the request body, and every
+# host but the five services'.
 [[bin]]
 name = "safix-curl-stub"
 path = "tests/support/curl-stub.rs"

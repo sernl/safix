@@ -51,7 +51,9 @@ mod create_only;
 mod curl;
 pub mod doppler;
 mod fly;
+pub(crate) mod gitlab;
 pub mod google;
+pub(crate) mod heroku;
 pub mod infisical;
 mod json;
 mod process;
@@ -90,6 +92,8 @@ pub(crate) fn open<'p>(
         StoreTarget::Cloudflare => return cloudflare::open(declared),
         StoreTarget::Vercel => return vercel::open(declared),
         StoreTarget::CloudflareWorker => return cloudflare_worker::open(declared, progress),
+        StoreTarget::Gitlab => return gitlab::open(declared),
+        StoreTarget::Heroku => return heroku::open(declared),
         _ => {}
     }
     let location: Location = declared.settings(target)?;
@@ -226,6 +230,12 @@ pub(crate) trait Backend {
 
     /// The listed names one address accounts for.
     fn claimed(&self, address: &str) -> Vec<String>;
+
+    /// [`Endpoint::vouch`], for a store whose client reports as missing a
+    /// secret that is there.
+    fn vouch(&self, _address: &str, _found: bool) -> Result<()> {
+        Ok(())
+    }
 
     /// [`Endpoint::settle`], for a store whose writes are confirmed together.
     fn unconfirmed(&mut self) -> Vec<(String, Error)> {
@@ -406,6 +416,10 @@ impl Endpoint for Store<'_> {
         }
     }
 
+    fn vouch(&self, address: &str, found: bool) -> Result<()> {
+        self.backend.vouch(address, found)
+    }
+
     fn withheld(&self, address: &str) -> Option<Error> {
         self.backend.withheld(address)
     }
@@ -417,7 +431,9 @@ impl Endpoint for Store<'_> {
     fn refuses(&self, error: &Error) -> bool {
         matches!(
             error,
-            Error::SecretStoreAnswerUnreadable { .. } | Error::SecretStoreAddressAmbiguous { .. }
+            Error::SecretStoreAnswerUnreadable { .. }
+                | Error::SecretStoreAddressAmbiguous { .. }
+                | Error::StoreUnusable { .. }
         )
     }
 

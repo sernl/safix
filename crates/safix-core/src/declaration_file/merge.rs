@@ -70,6 +70,8 @@ pub(crate) struct Storing {
     pub(crate) accept_unencrypted_boot: bool,
     pub(crate) delivery: String,
     pub(crate) intermediary: bool,
+    /// The store targets read, in order, when safix holds no value.
+    pub(crate) fallback: Vec<String>,
     pub(crate) restart_units: Vec<String>,
     pub(crate) reload_units: Vec<String>,
 }
@@ -433,6 +435,7 @@ fn overlay(own: &Declaration, base: &Declaration) -> Declaration {
         accept_unencrypted_boot: own.accept_unencrypted_boot.or(base.accept_unencrypted_boot),
         delivery: own.delivery.clone().or_else(|| base.delivery.clone()),
         intermediary: own.intermediary.or(base.intermediary),
+        fallback: own.fallback.clone().or_else(|| base.fallback.clone()),
         restart_units: own
             .restart_units
             .clone()
@@ -901,6 +904,7 @@ impl Judge<'_> {
                 .clone()
                 .unwrap_or_else(|| "link".to_owned()),
             intermediary: written.intermediary.unwrap_or(false),
+            fallback: written.fallback.clone().unwrap_or_default(),
             restart_units: written.restart_units.clone().unwrap_or_default(),
             reload_units: written.reload_units.clone().unwrap_or_default(),
         })
@@ -1111,6 +1115,7 @@ fn placement_written(written: &Declaration) -> bool {
         || written.accept_unencrypted_boot.is_some()
         || written.delivery.is_some()
         || written.intermediary.is_some()
+        || written.fallback.is_some()
         || written.restart_units.is_some()
         || written.reload_units.is_some()
 }

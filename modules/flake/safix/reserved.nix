@@ -61,5 +61,7 @@
     "cloudflare"
     "cloudflare-worker"
     "vercel"
+    "gitlab"
+    "heroku"
   ];
 }

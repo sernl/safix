@@ -245,6 +245,8 @@ never their contents. The exit status is the same with or without it.
                    and left undeployed
   vercel           a sensitive Vercel environment variable, created where
                    absent and never read
+  gitlab           a GitLab CI/CD variable, created where absent and read
+  heroku           a config var of a Heroku app, restarted by every change
 
 \u{2500}\u{2500} every target \u{2500}\u{2500}
 Both sides of each selected mapping are read and compared, through the store's
@@ -365,6 +367,19 @@ name in neither is diverged. One in the deployed version, one only in a
 version nobody has deployed and one another kind of binding has are each
 unjudgeable, with the reason and, for the second, the version.
 
+\u{2500}\u{2500} the gitlab target \u{2500}\u{2500}
+Each mapped variable is read by its key and environment scope through curl and
+GitLab's API, and compared as stored text. A hidden variable is unjudgeable,
+because GitLab never returns its value. curl reads the token from
+GITLAB_TOKEN; safix does not. Variables under a declared prefix that no
+mapping declares are reported as lingering, and none is where the list breaks
+off.
+
+\u{2500}\u{2500} the heroku target \u{2500}\u{2500}
+Heroku gives every config var of an app at once; only the mapped ones are
+compared, and no other is named. curl reads the token from HEROKU_API_KEY;
+safix does not.
+
 \u{2500}\u{2500} why this is a verb of its own and not four more rows in `check` \u{2500}\u{2500}
 `check` decrypts nothing, which is what lets one machine judge files
 belonging to people whose keys it does not have, and it needs no other store.
@@ -442,6 +457,8 @@ refusal alone, in both modes.
                    and left undeployed
   vercel           a sensitive Vercel environment variable, created where
                    absent and never read
+  gitlab           a GitLab CI/CD variable, created where absent and read
+  heroku           a config var of a Heroku app, restarted by every change
 
 \u{2500}\u{2500} the clan target \u{2500}\u{2500}
 Moves values across the boundary to or from clan, one declared mapping at a
@@ -943,11 +960,30 @@ another change came in between. Cloudflare's list of versions can lag, and the
 run waits for it for up to five and a half minutes. Until the version is
 deployed, wrangler secret put is refused for that Worker, and its next upload
 inherits the secret.
+
+\u{2500}\u{2500} the gitlab target \u{2500}\u{2500}
+backup creates a variable, by a request GitLab refuses where the key and
+environment scope are taken, and gitlab-to-safix reads one. safix-to-gitlab
+and two-way are refused: GitLab replaces a value without a condition and keeps
+no earlier one. The new variable is raw and has the declared protected, masked
+and hidden; what GitLab made is compared with that and read back, except a
+hidden value, which GitLab never returns. A value GitLab would not mask is
+refused before it is sent. curl reads the token from GITLAB_TOKEN itself.
+
+\u{2500}\u{2500} the heroku target \u{2500}\u{2500}
+A sync that writes restarts the app: Heroku makes a release for every change.
+The mappings of one app are set in one change, and so in one restart; a two-way
+mapping that takes Heroku's value restarts it once more to record that. A change
+carries the ETag of a read made just before it, and a var that changed since the
+run compared it is refused. The app's releases are read before and after, and a
+change of another writer's that was replaced is reported with the release that
+still holds it. Every var is read back, and none is removed. curl reads the
+token from HEROKU_API_KEY itself.
 ";
 
 /// `safix get -h`.
 pub const GET: &str = "\
-safix get [--reason <text>] [<user>] <name>
+safix get [--no-fallback] [--reason <text>] [<user>] <name>
 
 Decrypt that one key to stdout. The output is plaintext by design and is meant
 for piping. It needs an identity that opens the file, which is the owner's or a
@@ -960,6 +996,9 @@ Under a safix.toml, <name> is the entry name (`DATABASE_URL` is `database_url`)
 and is read in the profile --profile selects. `get` prints the value as stored:
 a declaration's `encoding`, `extract` and `as_path`, and a certificate or key
 converted to PEM or DER, take effect in `safix run`, not here.
+
+An entry declaring `fallback` that holds no value in safix is read from the
+stores it names, as run reads it; --no-fallback refuses it as missing instead.
 
 --reason <text> says why the value is read, and is recorded beside the access
 in the access log; SAFIX_REASON supplies one where the flag is absent. A coding
@@ -1075,7 +1114,7 @@ safix run --scope <scope> [<user>] -- <command> [<argument>...]
 safix run --only <name>... [<user>] -- <command> [<argument>...]
 safix run --all [<user>] -- <command> [<argument>...]
   [--inherit-identity] [--allow-disk-staging] [--redact | --no-redact]
-  [--set-missing | --ask-missing] [--reason <text>]
+  [--set-missing | --ask-missing] [--no-fallback] [--reason <text>]
 
 Start <command> with the selected entries in its environment and exit with its
 status. Exactly one of --scope, --only or --all is given: a scope the
@@ -1109,6 +1148,14 @@ says nothing of the answers. Both ways of asking read the terminal, not
 standard input, so a pipe into the command still reaches it, and without a
 terminal the run is refused before anything is decrypted.
 
+An entry declaring `fallback` that holds no value in safix is read from the
+mapped stores it names, in order. The next store is asked only when one says
+the item does not exist; any other answer ends the run with that store's
+refusal. Standard error names the store that answered and the access log records
+it. The value is delivered and never stored: safix sync stores it. --no-fallback
+reads no store, and refuses such an entry as missing. With --set-missing the
+stores are asked first, and only what none of them holds is prompted for.
+
 The command inherits the environment safix was started with, less the
 variables of held entries the selection leaves out and, unless
 --inherit-identity, the variables naming the identity safix decrypted with
@@ -1118,7 +1165,9 @@ found exits 127, one that cannot be executed 126, and one ended by signal n
 exits 128 + n.
 
 --reason states why the values are being revealed; the access is recorded with
-it, before anything is decrypted, wherever the access log is enabled.
+it, before anything is decrypted, wherever the access log is enabled. A value
+read from a store is recorded once the store has answered and before anything is
+delivered.
 
 --redact replaces every delivered value, and every value one is built from, with
 [REDACTED] where the command writes it to standard output or standard error;
@@ -1139,7 +1188,7 @@ pub const ENV: &str = "\
 safix env --scope <scope> --format <format> [<user>]
 safix env --only <name>... --format <format> [<user>]
 safix env --all --format <format> [<user>]
-  [--allow-terminal] [--reason <text>]
+  [--allow-terminal] [--no-fallback] [--reason <text>]
 
 Print the selected entries on standard output in one format, for another
 program to read: shell (export NAME='value' lines, for eval), dotenv
@@ -1151,8 +1200,8 @@ The values are printed. A standard output that is a terminal is refused unless
 --allow-terminal is given, and an entry delivered as a file is refused, because
 nothing would remove the file. A value a format cannot spell is refused naming
 the entry and before anything is printed: dotenv takes no quote, line break or
-byte that is not UTF-8, json and gha no byte that is not UTF-8. --reason is
-run's.
+byte that is not UTF-8, json and gha no byte that is not UTF-8. --reason and
+--no-fallback are run's.
 ";
 
 /// `safix credential -h`.
@@ -1244,11 +1293,13 @@ it, and the run exits non-zero when at least one finding fails:
 Some findings are notes, which do not fail the run: a raw age file whose
 stanzas are all SSH and match its declared SSH recipients, because a four-byte
 tag can be collided with, so the match does not establish the keys; an optional
-entry that holds no value; under a declaration file, a sops or age program found
-on PATH because SAFIX_SOPS or SAFIX_AGE does not name one; and a recovery key
-that no entry names, that a file does not hold yet, or whose entry left a value
-in the file it moved from, with the commands that finish the move. A report of
-notes alone closes with \"no drift\" and exits zero.
+entry that holds no value; an entry declaring `fallback` that holds none, which
+run, env and get read from the mapped stores it names and no profile installs;
+under a declaration file, a sops or age program found on PATH because SAFIX_SOPS
+or SAFIX_AGE does not name one; and a recovery key that no entry names, that a
+file does not hold yet, or whose entry left a value in the file it moved from,
+with the commands that finish the move. A report of notes alone closes with
+\"no drift\" and exits zero.
 
 `fix` handles the policy and the recipients. The rest are decisions rather than
 convergences — a value is minted or typed, an unclaimed one is declared or

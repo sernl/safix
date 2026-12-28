@@ -144,7 +144,11 @@ No message quotes a `default`: a refusal names the file, the table and the key.
 | `safix::intermediary_not_delivered` | `--only` or a scope named an entry declared `intermediary`, which is generated for other generators and composed values and delivered to nothing | Read it with `safix get`, or drop `intermediary` if a process is meant to receive it |
 | `safix::variable_refused` | An entry would be delivered under a variable the loader, the shell, the runtime or safix itself reads, such as `PATH`, `LD_PRELOAD` or `BASH_ENV` | Declare the entry under another name; under `--format gha`, a name beginning `GITHUB_` is refused too |
 | `safix::variable_collision` | Two selected entries would be delivered under one variable | It names both entries; rename one or select one |
-| `safix::value_missing` | A selected required entry holds no value | It lists the entries to `safix set` and those to `safix generate` |
+| `safix::value_missing` | A selected required entry holds no value | It lists the entries to `safix set` and those to `safix generate`, and what each store an entry falls back on was asked |
+| `safix::fallback_empty` | A store an entry falls back on holds the item without a value; the item exists, so no later store was asked | Give the item a value, or delete it where a later store is the one that holds it |
+| `safix::fallback_server_unconfirmed` | An entry would be read from a server only the repository names; no store was contacted | Check the address and export the variable it names with that address, or store the value with `safix sync` |
+| `safix::fallback_config_in_repository` | A store's client would read its own configuration from inside the repository; no store was contacted | Keep that configuration outside the repository, or store the value with `safix sync` |
+| `safix::fallback_not_served` | The secretspec provider was asked for an entry that holds no value and declares `fallback`; the provider reads no store | Store it with `safix sync` or `safix set`, or start the command with `safix run` |
 | `safix::entry_not_stored` | A verb other than `run` named an entry declared `stored = false`, or one read from it | Deliver it with `safix run`, or drop `stored = false` to store a value |
 | `safix::prompt_needs_terminal` | `run` has entries to ask for and no terminal to ask on; nothing was decrypted or started | It names the entries; start it from a terminal, or give a stored one its value beforehand with `safix set` |
 | `safix::answer_empty` | A required entry `run` asked for was answered with nothing; nothing was decrypted or started | Run it again and answer, or declare the entry `required = false` |
@@ -370,6 +374,8 @@ The targets added since the Secret Service share these codes; each message names
 | `safix::store_item_absent` | A pulling mapping's address holds nothing, or an empty value | Store the value there first, or declare the mapping the other way round |
 | `safix::store_mode_refused` | A mapping declares a mode its target cannot honour, or an `age-dotenv` mapping writes a file whose `allRecipientsAfterWrite` is empty | Change the mode, or complete the declaration; `fly`, `cloudflare`, `cloudflare-worker` and `vercel` serve `backup` alone |
 | `safix::store_write_refused` | safix will not make this write: the value would stay readable, the store cannot carry it, or the write would lock you out | What the message says; the store is as it was |
+| `safix::store_moved` | What the store holds changed after this run read it, and nothing was written: a Kubernetes Secret or a Heroku config var another writer changed, or a GitLab variable another writer created | Run sync again; it compares against what is there now |
+| `safix::store_write_contested` | The store took the write, and it cannot be reported as the declared one: a change to a Heroku app replaced another writer's or could not be shown not to have, or GitLab created a variable otherwise than declared | What the message says; safix writes no more there and takes nothing back |
 | `safix::store_write_not_held` | The store did not give back the value just written | Look at the item with the store's own tool before running safix again |
 | `safix::store_tool_failed` | The target's own command refused over one address | The message shows the command line, which carries no value, and what it said |
 

@@ -329,7 +329,7 @@ fn the_source_of_a_converted_entry_is_asked_for() {
     assert_eq!(picked.run.code, Some(1), "{}", picked.drawn);
     let said = format!("{}{}", picked.drawn, picked.run.stderr);
     assert!(
-        said.contains("leaf cannot be delivered as x509_certificate"),
+        said.contains("cannot be delivered as x509_certificate"),
         "{said}"
     );
     assert!(!said.contains("CANARY-no"), "{said}");

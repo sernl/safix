@@ -23,6 +23,7 @@ let
   onepasswordLib = import ./onepassword.nix { inherit lib; };
   mirrorsLib = import ./mirrors.nix { inherit lib; };
   storeTargets = import ./store-targets.nix { inherit lib; };
+  fallbackLib = import ./fallback.nix { inherit lib; };
 
   cfg = config.flake.safix;
 
@@ -62,6 +63,22 @@ let
       throw "safix::declaration_invalid: ${declarationFileLib.fileName}: ${builtins.head refused}"
     else
       mirrorsLib.mappingsOf registry config.flake.safix.lib.contract cfg;
+
+  # Each entry's `fallback` with the mapping every store it names is read
+  # through. Forced one entry at a time, so a repository declaring none reads
+  # no mapping here.
+  fallbacks = fallbackLib.make {
+    placements = resolve.placementsOf registry;
+    mappings = storeMappings;
+    refuse =
+      message:
+      throw (
+        if declared then
+          "safix::declaration_invalid: ${declarationFileLib.fileName}: ${message}"
+        else
+          "safix: ${message}"
+      );
+  };
 
   # The records the resolver reads, as one value. Named once so that a record
   # added to the namespace reaches every projection below rather than whichever
@@ -335,6 +352,7 @@ in
     # against until custody resolves.
     violations =
       resolve.violations registry
+      ++ lib.optionals (resolve.violations registry == [ ]) fallbacks.violations
       ++ resolve.generatorViolations registry
       ++ resolve.vaultViolations cfg.vault
       ++ resolve.storageViolations cfg.storage;
@@ -381,7 +399,7 @@ in
     # could disagree with this one.
     placements =
       let
-        base = resolve.placementsOf registry;
+        base = fallbacks.placements;
         companions = bridgeLib.companionsOf registry cfg.bridge;
       in
       lib.mapAttrs (user: named: named // (companions.${user} or { })) base;

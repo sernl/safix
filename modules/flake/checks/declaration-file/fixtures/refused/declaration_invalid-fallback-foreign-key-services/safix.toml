@@ -1,0 +1,14 @@
+[project]
+name = "fixture"
+revision = "1.0"
+
+[users.alice]
+recipient = "age1fixturedeclaaa0000000000000000000000000000000000000000000000"
+
+[profiles.default]
+api-token = { fallback = ["sops-file"] }
+
+[sops-file.mappings.token]
+mode = "sops-file-to-safix"
+safix = { user = "alice", name = "api-token" }
+sops-file = { file = "/srv/billing/secrets.yaml", key = "token" }

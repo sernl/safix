@@ -440,6 +440,8 @@ Each has a page of its own, and [the table of every target](../reference/cli/pas
 | `cloudflare` | `backup` | [Copying a value into Cloudflare Secrets Store](cloudflare-secrets-store.md) |
 | `cloudflare-worker` | `backup` | [Staging a Cloudflare Worker's secret](cloudflare-worker-secrets.md) |
 | `vercel` | `backup` | [Copying a value into Vercel environment variables](vercel-environment-variables.md) |
+| `gitlab` | `backup`, `gitlab-to-safix` | [Syncing with GitLab CI/CD variables](gitlab-variables.md) |
+| `heroku` | all four; a sync that writes restarts the app | [Syncing with Heroku config vars](heroku-config-vars.md) |
 
 ## `audit` against `check`
 

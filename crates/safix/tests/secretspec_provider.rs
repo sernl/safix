@@ -545,6 +545,47 @@ fn spy_environment(spool: &Path) -> Vec<(String, String)> {
     ]
 }
 
+/// An entry a mapped store may hold is an error rather than `missing`, which
+/// would tell secretspec that nothing holds it; the rest of the profile is
+/// served, and no store is asked.
+#[test]
+fn an_entry_resting_on_a_fallback_is_refused() {
+    let fixture = declared();
+    let path = fixture.repo.join("safix.toml");
+    let text = std::fs::read_to_string(&path).unwrap().replace(
+        "UNSET_KEY = { held_by = \"alice\" }",
+        "UNSET_KEY = { held_by = \"alice\", fallback = [\"openbao\"] }",
+    );
+    std::fs::write(
+        &path,
+        format!(
+            "{text}\n[openbao.mappings.unset]\nmode = \"openbao-to-safix\"\n\
+             safix = {{ user = \"alice\", name = \"unset_key\" }}\n\
+             openbao = {{ name = \"apps/unset\" }}\n\
+             [openbao.mappings.staging]\nmode = \"openbao-to-safix\"\n\
+             safix = {{ user = \"alice\", name = \"unset_key--staging\" }}\n\
+             openbao = {{ name = \"staging/unset\" }}\n"
+        ),
+    )
+    .unwrap();
+    commit(&fixture, "a fallback");
+    allow(&fixture);
+    let stores = fixture.openbao_env();
+    let mut session = ready(&fixture, &harness::borrowed(&stores));
+    for method in ["provider.get", "provider.exists"] {
+        let refused = session.call(method, &convention("UNSET_KEY"));
+        assert_eq!(
+            refused["error"]["message"], "safix::fallback_not_served",
+            "{method}: {refused}"
+        );
+        assert_eq!(refused["error"]["data"]["kind"], "operation_failed");
+    }
+    let held = session.call("provider.get", &convention("API_TOKEN"));
+    assert_eq!(held["result"]["value"], "CANARY-token-1");
+    session.finish();
+    assert_eq!(fixture.bao_recorded("argv"), Vec::<String>::new());
+}
+
 #[test]
 fn presence_decrypts_nothing() {
     let fixture = declared();

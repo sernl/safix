@@ -809,6 +809,8 @@ fn levels() -> Vec<Level> {
                     format!("{PROJECT}[cloudflare-worker]\n"),
                 ),
                 ("vercel", format!("{PROJECT}[vercel]\n")),
+                ("gitlab", format!("{PROJECT}[gitlab]\n")),
+                ("heroku", format!("{PROJECT}[heroku]\n")),
                 ("bitwarden", format!("{PROJECT}[bitwarden]\n")),
                 ("onepassword", format!("{PROJECT}[onepassword]\n")),
                 ("mirrors", format!("{PROJECT}[mirrors]\n")),
@@ -990,6 +992,7 @@ fn levels() -> Vec<Level> {
                 ),
                 ("delivery", "delivery = \"copy\"".to_owned()),
                 ("intermediary", "intermediary = true".to_owned()),
+                ("fallback", "fallback = []".to_owned()),
                 ("restart_units", "restart_units = []".to_owned()),
                 ("reload_units", "reload_units = []".to_owned()),
             ]

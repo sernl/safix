@@ -181,6 +181,14 @@ fn get_secret_value(flags: &Flags) -> ! {
         absent_secret(&name, "GetSecretValue");
     };
     let asked = flags.value("--version-id");
+    // The service's words for a secret with no version under a stage:
+    // <https://github.com/boto/boto3/issues/2794>.
+    if asked.is_none() && secret.versions.is_empty() {
+        fail(
+            254,
+            "\nAn error occurred (ResourceNotFoundException) when calling the GetSecretValue operation: Secrets Manager can't find the specified secret value for staging label: AWSCURRENT",
+        );
+    }
     let Some((version, value)) = secret
         .versions
         .iter()

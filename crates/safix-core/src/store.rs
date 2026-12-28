@@ -120,6 +120,9 @@ pub struct Database {
     /// Every entry the database holds, as `ls -R -f` listed them, updated by
     /// every write this run makes.
     entries: BTreeSet<String>,
+    /// The paths the listing named more than once, which are two entries of
+    /// one title in one group.
+    repeated: BTreeSet<String>,
     /// Every group it holds, without the trailing slash the listing carries.
     groups: BTreeSet<String>,
 }
@@ -155,16 +158,18 @@ impl Database {
             group: mirror.group.clone(),
             entries: BTreeSet::new(),
             groups: BTreeSet::new(),
+            repeated: BTreeSet::new(),
         };
         let listing = database.listing()?;
         for line in listing.lines() {
             if line.is_empty() || line == EMPTY_LISTING {
                 continue;
             }
-            match line.strip_suffix('/') {
-                Some(group) => database.groups.insert(group.to_owned()),
-                None => database.entries.insert(line.to_owned()),
-            };
+            if let Some(group) = line.strip_suffix('/') {
+                database.groups.insert(group.to_owned());
+            } else if !database.entries.insert(line.to_owned()) {
+                database.repeated.insert(line.to_owned());
+            }
         }
         Ok(database)
     }
@@ -571,6 +576,20 @@ impl Endpoint for Database {
             },
             memory: None,
         }))
+    }
+
+    /// `keepassxc-cli show` answers with the first of several entries sharing
+    /// one path.
+    fn vouch(&self, address: &str, _found: bool) -> Result<()> {
+        if self.repeated.contains(address) {
+            return Err(Error::StoreAddressAmbiguous {
+                target: "keepassxc",
+                address: address.to_owned(),
+                matches: String::from("the database holds several entries at that path"),
+                remedy: String::from("Rename all but one of them."),
+            });
+        }
+        Ok(())
     }
 
     /// The agreement the companion entry remembers.
@@ -1102,6 +1121,7 @@ mod tests {
             group: String::from("safix"),
             entries: BTreeSet::from(["safix/alice/grafana".to_owned()]),
             groups: BTreeSet::new(),
+            repeated: BTreeSet::new(),
         };
         let held = database
             .read_fields("safix/alice/grafana", &ResolvedFields::default())
@@ -1171,6 +1191,7 @@ mod tests {
             group: String::from("safix"),
             entries: BTreeSet::new(),
             groups: BTreeSet::new(),
+            repeated: BTreeSet::new(),
         };
         // No process is spawned, which is what makes this assertion about the
         // listing rather than about the command: the program named does not exist.
@@ -1180,6 +1201,27 @@ mod tests {
                 .expect("absence")
                 .is_none()
         );
+    }
+
+    #[test]
+    fn two_entries_at_one_path_are_not_vouched_for() {
+        let shared = String::from("safix/alice/grafana");
+        let database = Database {
+            program: PathBuf::from("safix-no-such-store-command"),
+            path: PathBuf::from("/keys/master.kdbx"),
+            key: Secret::empty(),
+            yubikey: None,
+            key_file: None,
+            group: String::from("safix"),
+            entries: BTreeSet::from([shared.clone()]),
+            groups: BTreeSet::new(),
+            repeated: BTreeSet::from([shared.clone()]),
+        };
+        assert!(matches!(
+            database.vouch(&shared, true),
+            Err(Error::StoreAddressAmbiguous { .. })
+        ));
+        assert!(database.vouch("safix/alice/other", false).is_ok());
     }
 
     #[test]
@@ -1193,6 +1235,7 @@ mod tests {
             group: String::from("safix"),
             entries: BTreeSet::new(),
             groups: BTreeSet::new(),
+            repeated: BTreeSet::new(),
         };
         let value = Secret::read_from(&mut b"two\nlines".as_slice()).expect("a fixture value");
         let refusal = database.write("safix/alice/grafana", &value, &ResolvedFields::default());
@@ -1214,6 +1257,7 @@ mod tests {
                 "elsewhere/router".to_owned(),
             ]),
             groups: BTreeSet::new(),
+            repeated: BTreeSet::new(),
         };
         assert_eq!(
             database.under("safix").collect::<Vec<_>>(),
@@ -1235,6 +1279,7 @@ mod tests {
             group: String::from("safix"),
             entries: BTreeSet::from(["safix/alice/grafana".to_owned()]),
             groups: BTreeSet::new(),
+            repeated: BTreeSet::new(),
         };
         let refusal = database.read("safix/alice/grafana");
         assert!(matches!(refusal, Err(Error::StoreUnavailable { .. })));

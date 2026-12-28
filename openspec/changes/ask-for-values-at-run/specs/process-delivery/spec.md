@@ -73,6 +73,27 @@ Questions SHALL follow the order of the scope's list, or of `--only`, or the nam
 - **WHEN** a scope lists `mid`, composed from `${ZETA}` and `${ALPHA}`, and then `alpha`, and both components are unstored
 - **THEN** the run asks for `zeta`, then `alpha`, once each
 
+### Requirement: run settles the reason and the stores before it asks
+
+`run` SHALL settle the reason for the access, and then ask the mapped stores of the entries that declare `fallback`, before it puts any question to the operator.
+It SHALL ask only for what no store holds, and SHALL judge a presence group by what the stores answered.
+Every stored answer SHALL be committed before an unstored value is asked for.
+
+#### Scenario: No reason is given
+
+- **WHEN** a reason is required, none is given, and the run selects `token`, declared `prompt = true`, holding no value
+- **THEN** the run is refused with `safix::reason_required`, nothing is asked for and nothing is committed
+
+#### Scenario: A store and the operator in one run
+
+- **WHEN** a run selects `held`, which openbao holds, `kept`, declared `prompt = true` with a `fallback` holding no such item, and `code`, declared `stored = false`
+- **THEN** openbao is asked for both, `kept` is asked for and committed, `code` is asked for, and one access record names `held` under `fallback` and `code` under `asked`
+
+#### Scenario: A group a store satisfies
+
+- **WHEN** `code`, unstored, shares an `exactly_one` group with `token`, which a store answers for
+- **THEN** `code` is not asked for
+
 ### Requirement: --ask-missing asks without storing
 
 Under `--ask-missing`, `run` SHALL ask for each entry `--set-missing` would ask for, an entry declared `prompt` included, and SHALL store nothing.
@@ -91,13 +112,18 @@ Under `--ask-missing`, `run` SHALL ask for each entry `--set-missing` would ask 
 ### Requirement: The questions are put to the terminal
 
 An entry a declaration or `--ask-missing` has `run` ask for SHALL be read from the controlling terminal and never from standard input.
-With no controlling terminal the run SHALL be refused with `safix::prompt_needs_terminal`, naming every such entry, before anything is asked for, decrypted or started.
+With no controlling terminal the run SHALL be refused with `safix::prompt_needs_terminal`, naming each, before anything is asked for or decrypted, and before a store is opened where the question is certain.
 What was typed before a question appeared SHALL be discarded, and the terminal's attributes SHALL be restored however the run ends.
 
 #### Scenario: No terminal
 
 - **WHEN** a run selecting `otp` and `token`, both to be asked for, has no controlling terminal
 - **THEN** it is refused naming both, and the command is not started
+
+#### Scenario: No terminal, and a store decides
+
+- **WHEN** a run with no terminal selects an entry declared `prompt = true` and `fallback`, and its store says the item does not exist
+- **THEN** it is refused with `safix::prompt_needs_terminal` once the store has answered
 
 #### Scenario: Typed ahead
 

@@ -117,6 +117,7 @@ secretspec reads such a profile through safix only when the manifest gives it it
 ### What you get back
 
 - A key nothing declares, or an entry with no value yet, is not found, and secretspec falls back or reports it missing.
+- An entry with no value yet that declares [`fallback`](../reference/declaration-file.md#fallback) is an error, `safix::fallback_not_served`, because a mapped store may hold it and the endpoint asks none; it fails the batch it is read in, so store the value with `safix sync` first or start the command with `safix run`.
 - An entry declared for someone else is a permission error, not a missing value, and secretspec reads a profile's keys as one batch, so that one key fails the whole `secretspec check` or `secretspec run`.
 - Values must be UTF-8 text, because the protocol carries text; store a binary value base64-encoded and declare `encoding = "base64"` in secretspec.
 - Multi-line values and values full of shell syntax come back byte for byte, a trailing newline included.

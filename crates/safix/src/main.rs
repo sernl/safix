@@ -66,6 +66,7 @@ use std::process::ExitCode;
 use std::sync::OnceLock;
 
 use safix_core::access::{self, Access, Supplied};
+use safix_core::deliver::fallback;
 use safix_core::{
     Error, Progress, Workspace, adduser, audit, bridge, check, edit, enroll, fix, generate, group,
     install, keygen, model::Direction, nix::Nix, rotate, set, sync, upload,
@@ -653,13 +654,21 @@ fn reason_value(tail: &[String]) -> Result<(Supplied, &[String]), Refusal> {
 /// is why the value travels as a [`safix_core::Secret`] right up to the write —
 /// it is zeroed when this returns whether the write succeeded or not.
 fn get(arguments: &[String]) -> Result<ExitCode, Refusal> {
-    let (supplied, arguments) = match arguments {
-        [flag, tail @ ..] if *flag == grammar::REASON.spelling => {
-            let (supplied, rest) = reason_value(tail)?;
-            (Some(supplied), rest)
+    let mut supplied = None;
+    let mut fallback = true;
+    let mut arguments = arguments;
+    while let Some((flag, tail)) = arguments.split_first() {
+        if *flag == grammar::REASON.spelling && supplied.is_none() {
+            let (reason, rest) = reason_value(tail)?;
+            supplied = Some(reason);
+            arguments = rest;
+        } else if *flag == grammar::NO_FALLBACK.spelling {
+            fallback = false;
+            arguments = tail;
+        } else {
+            break;
         }
-        _ => (None, arguments),
-    };
+    }
     let workspace = workspace()?;
     let (user, name) = match arguments {
         [name] => (workspace.default_user()?, name.clone()),
@@ -680,6 +689,12 @@ fn get(arguments: &[String]) -> Result<ExitCode, Refusal> {
         &Terminal,
     )?;
     let placement = workspace.resolve_in_profile(&user, &name)?;
+    if fallback
+        && !placement.fallback.is_empty()
+        && !safix_core::deliver::holds_value(&workspace, placement)?
+    {
+        return get_elsewhere(&workspace, &access, placement, &user, name);
+    }
     let path = workspace.vault_absolute(&placement.file)?;
     if !path.exists() {
         return Err(Error::NoValueYet {
@@ -706,6 +721,57 @@ fn get(arguments: &[String]) -> Result<ExitCode, Refusal> {
         .map_err(|cause| Error::SecretRead { cause })?;
 
     Ok(abort::exit_code(decrypted.status))
+}
+
+/// [`get`] of an entry safix holds no value for, from the stores it falls back
+/// on.
+fn get_elsewhere(
+    workspace: &safix_core::Workspace,
+    access: &Access,
+    placement: &safix_core::model::Placement,
+    user: &str,
+    name: String,
+) -> Result<ExitCode, Refusal> {
+    let answers = fallback::ask(
+        workspace,
+        &Terminal,
+        &mut prompt::Prompted,
+        &[fallback::Wanted {
+            name: &name,
+            fallback: &placement.fallback,
+        }],
+    )?;
+    let (value, store) = match answers.into_iter().next() {
+        Some(fallback::Answer::Held { value, store }) => (value, store),
+        answer => {
+            let asked = match answer {
+                Some(fallback::Answer::Absent(stores)) => {
+                    vec![format!("{name}: {}", stores.join(", "))]
+                }
+                _ => Vec::new(),
+            };
+            return Err(Error::ValueMissing {
+                to_set: vec![name],
+                to_generate: Vec::new(),
+                asked,
+            }
+            .into());
+        }
+    };
+    access.record_supplied(
+        &Terminal,
+        user,
+        &[name.as_str()],
+        None,
+        std::iter::once((name.clone(), store)).collect(),
+        Vec::new(),
+    )?;
+    let mut stdout = output::Stdout;
+    value
+        .write_to(&mut stdout)
+        .and_then(|()| stdout.flush())
+        .map_err(|cause| Error::SecretRead { cause })?;
+    Ok(ExitCode::SUCCESS)
 }
 
 /// Which arm a `[<user>] [<name>]` argument list takes.
@@ -2401,6 +2467,7 @@ mod tests {
             accept_unencrypted_boot: false,
             delivery: safix_core::install::Delivery::Link,
             intermediary: false,
+            fallback: Vec::new(),
             restart_units: Vec::new(),
             reload_units: Vec::new(),
             recoverable_by: Vec::new(),

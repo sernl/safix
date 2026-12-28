@@ -44,7 +44,7 @@ use zeroize::Zeroizing;
 
 use crate::agreement::{self, Agreement};
 use crate::bridge;
-use crate::endpoint::{self, Endpoint, Existing, Record, ResolvedFields, Verdict};
+use crate::endpoint::{self, Endpoint, Existing, Record, ResolvedFields, Verdict, Write};
 use crate::error::{Error, Result};
 use crate::model::{Fields, SafixSide};
 use crate::progress::{Progress, log};
@@ -252,9 +252,33 @@ pub fn converge(
         }
     }
 
-    // Then every mapping recording an agreement another mapping's pull made,
-    // and every push, grouped by store.
+    write_stores(
+        progress,
+        endpoints,
+        links,
+        &mut legs,
+        &pull_refused,
+        &mut outcomes,
+    );
+
+    outcomes
+        .into_iter()
+        .map(|outcome| outcome.unwrap_or(Outcome::NotJudged(Error::NoValueRead)))
+        .collect()
+}
+
+/// The second pass: every mapping recording an agreement another mapping's pull
+/// made, and every push, grouped by store.
+fn write_stores(
+    progress: &dyn Progress,
+    endpoints: &mut [&mut dyn Endpoint],
+    links: &[Link<'_>],
+    legs: &mut [Leg],
+    pull_refused: &BTreeMap<(String, String), String>,
+    outcomes: &mut [Option<Outcome>],
+) {
     for index in 0..endpoints.len() {
+        let mut together: BTreeMap<&str, Vec<(usize, Prepared)>> = BTreeMap::new();
         for (at, link) in links.iter().enumerate() {
             if link.endpoint != index {
                 continue;
@@ -286,32 +310,39 @@ pub fn converge(
                         drifted,
                     },
                     None,
-                ) => push(
-                    progress,
-                    &mut **endpoint,
-                    link,
-                    leg,
-                    value,
-                    remember,
-                    drifted,
-                ),
+                ) => match prepare(progress, link, leg, value, remember, drifted) {
+                    Err(reason) => Outcome::Refused(reason),
+                    Ok(prepared) => {
+                        if let Some(shared) = endpoint.together(&link.address) {
+                            together.entry(shared).or_default().push((at, prepared));
+                            continue;
+                        }
+                        let written = endpoint.write(
+                            &link.address,
+                            &prepared.record,
+                            prepared.existing,
+                            prepared.memory.as_ref(),
+                        );
+                        pushed(written, prepared.drifted)
+                    }
+                },
                 (Decision::Recorded, None) => record_only(&mut **endpoint, link, leg),
                 (Decision::Pull { .. }, _) => {
                     unreachable!("every pull was acted on in the first pass")
                 }
             });
         }
+        if let Some(endpoint) = endpoints.get_mut(index) {
+            for pushes in together.into_values() {
+                push_together(&mut **endpoint, links, pushes, outcomes);
+            }
+        }
         let doubted = endpoints
             .get_mut(index)
             .map(|endpoint| endpoint.unconfirmed())
             .unwrap_or_default();
-        take_back(doubted, index, links, &mut outcomes);
+        take_back(doubted, index, links, outcomes);
     }
-
-    outcomes
-        .into_iter()
-        .map(|outcome| outcome.unwrap_or(Outcome::NotJudged(Error::NoValueRead)))
-        .collect()
 }
 
 /// Compare every link and write nothing, for `audit`.
@@ -856,17 +887,24 @@ fn empty_source(workspace: &Workspace, link: &Link<'_>) -> Error {
     }
 }
 
-/// Write the store's side: the value, the declared fields and, when the mode
-/// records one, the agreement.
-fn push(
+/// One push, with everything its store's side is written with.
+struct Prepared {
+    record: Record,
+    existing: Existing,
+    memory: Option<Secret>,
+    drifted: Vec<&'static str>,
+}
+
+/// What the store's side is written with: the value, the declared fields and,
+/// when the mode records one, the agreement.
+fn prepare(
     progress: &dyn Progress,
-    endpoint: &mut dyn Endpoint,
     link: &Link<'_>,
     leg: &mut Leg,
     value: Secret,
     remember: bool,
     drifted: Vec<&'static str>,
-) -> Outcome {
+) -> Result<Prepared> {
     log(
         progress,
         &format!(
@@ -874,25 +912,52 @@ fn push(
             link.safix.user, link.safix.name, link.address,
         ),
     );
-    let memory = if remember {
-        match agreement::record(&value) {
-            Ok(memory) => Some(memory),
-            Err(reason) => return Outcome::Refused(reason),
+    let memory = remember.then(|| agreement::record(&value)).transpose()?;
+    Ok(Prepared {
+        record: Record {
+            value: Some(value),
+            fields: leg.resolved.take().unwrap_or_default(),
+        },
+        existing: leg.existing,
+        memory,
+        drifted,
+    })
+}
+
+/// Hand a store the pushes it takes in one write, each with the index of its
+/// link, and fill in what became of each.
+fn push_together(
+    endpoint: &mut dyn Endpoint,
+    links: &[Link<'_>],
+    pushes: Vec<(usize, Prepared)>,
+    outcomes: &mut [Option<Outcome>],
+) {
+    let writes: Vec<Write<'_>> = pushes
+        .iter()
+        .filter_map(|(at, prepared)| {
+            Some(Write {
+                address: &links.get(*at)?.address,
+                record: &prepared.record,
+                existing: prepared.existing,
+                memory: prepared.memory.as_ref(),
+            })
+        })
+        .collect();
+    let written = endpoint.write_together(&writes);
+    drop(writes);
+    for ((at, prepared), written) in pushes.into_iter().zip(written) {
+        if let Some(slot) = outcomes.get_mut(at) {
+            *slot = Some(pushed(written, prepared.drifted));
         }
-    } else {
-        None
-    };
-    let record = Record {
-        value: Some(value),
-        fields: leg.resolved.take().unwrap_or_default(),
-    };
-    if let Err(reason) = endpoint.write(&link.address, &record, leg.existing, memory.as_ref()) {
-        return Outcome::Refused(reason);
     }
-    if drifted.is_empty() {
-        Outcome::Updated
-    } else {
-        Outcome::FieldsUpdated(drifted)
+}
+
+/// What a push is reported as.
+fn pushed(written: Result<()>, drifted: Vec<&'static str>) -> Outcome {
+    match written {
+        Err(reason) => Outcome::Refused(reason),
+        Ok(()) if drifted.is_empty() => Outcome::Updated,
+        Ok(()) => Outcome::FieldsUpdated(drifted),
     }
 }
 

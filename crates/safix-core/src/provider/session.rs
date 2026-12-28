@@ -751,8 +751,21 @@ impl Loaded {
             .workspace
             .vault_absolute(&found.file)
             .map_err(|error| refusal(&error))?;
+        // An entry with stores to fall back on is not one that is missing, and
+        // the provider asks none: it has no terminal to name the store on, its
+        // claim passes no store client's session variables, and a request's
+        // deadline is not the operator's.
+        let unheld = || {
+            if found.fallback.is_empty() {
+                Ok(None)
+            } else {
+                Err(refusal(&crate::Error::FallbackNotServed {
+                    entry: name.to_owned(),
+                }))
+            }
+        };
         if !path.is_file() {
-            return Ok(None);
+            return unheld();
         }
         if !found.key.is_empty() && keyed_json(found.format) {
             let text = std::fs::read_to_string(&path).map_err(|_| {
@@ -761,7 +774,7 @@ impl Loaded {
             if !crate::sops::document::holds_key(&text, &found.key)
                 .map_err(|error| refusal(&error))?
             {
-                return Ok(None);
+                return unheld();
             }
         }
         Ok(Some(Stored {

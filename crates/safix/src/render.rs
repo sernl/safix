@@ -232,6 +232,7 @@ fn push_finding(out: &mut String, finding: &Finding, declared: &Declared) {
         Finding::DerivedValueStale { .. } => push_stale(out, finding, declared),
         Finding::RotationDue { .. } => push_rotation(out, finding, declared),
         Finding::ValuelessOptional { .. }
+        | Finding::RestsOnFallback { .. }
         | Finding::PresenceUnsatisfied { .. }
         | Finding::ToolResolvedFromPath { .. }
         | Finding::AskedEachRun { .. } => push_declaration_file(out, finding),
@@ -269,9 +270,30 @@ fn push_pending(out: &mut String, machine: &str, files: &[String]) {
 }
 
 /// What a declaration file's own promises make of the tree: optional values,
-/// presence groups, and tools nothing pinned.
+/// values a store may hold, presence groups, and tools nothing pinned.
 fn push_declaration_file(out: &mut String, finding: &Finding) {
     match finding {
+        Finding::RestsOnFallback {
+            user,
+            name,
+            file,
+            fallback,
+        } => {
+            let stores: Vec<&str> = fallback.iter().map(|store| store.target.as_str()).collect();
+            headline(
+                out,
+                &format!(
+                    "'{name}' of {user} rests on a fallback: {file} holds no value for it, so run, env and get read it from {}. No machine or user profile installs it.",
+                    stores.join(", then ")
+                ),
+            );
+            for store in fallback {
+                remedy(
+                    out,
+                    &format!("{PROGRAM} sync {} {}", store.target, store.mapping),
+                );
+            }
+        }
         Finding::ValuelessOptional {
             user,
             name,

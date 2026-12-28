@@ -211,7 +211,7 @@ Each variable below names the executable to run instead of the one `PATH` finds.
 | `SAFIX_SCW` | `scw`, the Scaleway CLI, for Secret Manager |
 | `SAFIX_DOPPLER` | `doppler`, the Doppler client |
 | `SAFIX_INFISICAL` | `infisical`, the Infisical client |
-| `SAFIX_CURL` | `curl`, 8.3.0 or later, for Fly.io app secrets, Cloudflare Secrets Store and Workers, and Vercel environment variables |
+| `SAFIX_CURL` | `curl`, 8.3.0 or later, for Fly.io app secrets, Cloudflare Secrets Store and Workers, Vercel environment variables, GitLab CI/CD variables and Heroku config vars |
 | `SAFIX_YKMAN` | `ykman` |
 | `SAFIX_SSH` | `ssh` |
 | `SAFIX_SSH_KEYGEN` | `ssh-keygen` |
@@ -276,6 +276,15 @@ The Cloudflare token `safix sync` and `safix audit` need for `cloudflare` and `c
 
 The Vercel token `safix sync vercel` and `safix audit vercel` need, read by `curl` and not by safix in the same way.
 
+#### `GITLAB_TOKEN`
+
+The GitLab access token `safix sync gitlab` and `safix audit gitlab` need, read by `curl` and not by safix in the same way.
+The instance is the declared `address`; `GITLAB_HOST` is not read.
+
+#### `HEROKU_API_KEY`
+
+The Heroku token `safix sync heroku` and `safix audit heroku` need, read by `curl` and not by safix in the same way.
+
 #### `GITHUB_ENV`
 
 The file `safix env --format gha` appends the selected variables to, as a GitHub Actions runner sets it.
@@ -328,6 +337,20 @@ age 1.4's documentation names `ALLOW_ONLY_DECRYPT` as a future default.
 What stays classic under safix's hybrid default is exactly what these values refuse: a machine's recipient, derived from its SSH host key, an SSH recipient, and a hardware key's recipient, so with either value a raw age file can be written only to an audience of hybrid identities.
 Where an `age` call fails with this variable set to a value that refuses it, the `safix::document_operation` refusal names the variable and the value that allows the call.
 sops encrypts and decrypts age recipients itself rather than through `age`, so SOPS formats do not read the variable, and a SOPS file keeps opening with classic recipients whatever it is set to.
+
+### Variables of store clients a fallback reads
+
+`run`, `env` and `get` compare these with a declared server before an entry's [`fallback`](declaration-file.md#who-is-sent-your-session) is read; safix sets none of them.
+
+| Variable | Compared with |
+| --- | --- |
+| `BAO_ADDR`, else `VAULT_ADDR` | `[openbao] address` |
+| `VAULT_ADDR` | `[hashicorp-vault] address` |
+| `SETEC_SERVER` | `[setec] server` |
+| `AWS_ENDPOINT_URL_SECRETS_MANAGER`, else `AWS_ENDPOINT_URL` | `[aws-secrets-manager] endpoint` |
+| `AWS_ENDPOINT_URL_SSM`, else `AWS_ENDPOINT_URL` | `[aws-parameter-store] endpoint` |
+
+A variable that is present and empty names no server, and the next one is not read.
 
 ## Coding-agent detection
 
