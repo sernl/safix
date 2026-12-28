@@ -10,6 +10,7 @@ let
   common = import ./common.nix {
     inherit lib;
     scope = "system";
+    bootLoader = true;
   };
   cfg = config.safix;
   entries = builtins.attrValues cfg.secrets;
@@ -184,15 +185,29 @@ let
     loader:
     pkgs.writeShellScript "safix-install-boot-loader" ''
       set -euo pipefail
-      remove() {
-        ${removalOf "bootloader"} \
-          || echo 'safix: the bootloader-phase store could not be removed' >&2
+      # With a handler set, bash waits for the program it is running before it
+      # acts on a signal, so the store is not removed under a boot loader that
+      # is still reading it.
+      interrupted=0
+      trap 'interrupted=129' HUP
+      trap 'interrupted=130' INT
+      trap 'interrupted=143' TERM
+      finish() {
+        status=$?
+        [ "$interrupted" = 0 ] || status=$interrupted
+        ${removalOf "bootloader"} || true
+        if [ -e ${lib.escapeShellArg (linkOf "bootloader")} ] || [ -e ${lib.escapeShellArg (mountOf "bootloader")} ]; then
+          [ "$status" != 0 ] || status=1
+          printf '%s\n' ${lib.escapeShellArg "safix: the store the boot loader installation read could not be removed, so its values may still be at ${mountOf "bootloader"} or ${linkOf "bootloader"}. Delete both by hand."} >&2
+        fi
+        exit "$status"
       }
-      trap remove EXIT
+      trap finish EXIT
       if ! ${bootloaderInstallerScript}; then
         echo 'safix: the secrets the boot loader installation reads were not installed, so the boot loader was not touched' >&2
         exit 1
       fi
+      [ "$interrupted" = 0 ] || exit "$interrupted"
       ${loader} "$@"
     '';
   # boot.initrd.secrets copies with `cp -a`, which copies a link as a link, so
@@ -203,6 +218,46 @@ let
       !(lib.hasPrefix "${mountOf "bootloader"}/" e.path)
     else
       e.path != "${linkOf "bootloader"}/${e.name}";
+
+  # The initrd's /run becomes the booted system's, so what the initrd copies
+  # there outlives it. Under a store's link it is a directory where the
+  # installer expects its own link, which every later installation refuses.
+  under = directory: path: path == directory || lib.hasPrefix "${directory}/" path;
+  carriedOver = lib.concatLists (
+    lib.mapAttrsToList (
+      destination: source:
+      let
+        read = toString (if source == null then destination else source);
+        ofBootloader = lib.any (e: e.path == read) bootloaderEntries;
+        inAStore =
+          lib.any (phase: under (linkOf phase) destination) (builtins.attrNames common.phaseSuffix)
+          || under (mountOf "bootloader") destination;
+      in
+      lib.optional inAStore "safix: boot.initrd.secrets copies to ${destination} in the initrd, which is a path of safix's own stores. The initrd's /run becomes the booted system's, so the value would stay there after the boot and the next installation would refuse to replace it. Give it a destination of its own outside /run, such as /etc/<name>; for boot.initrd.network.ssh.hostKeys, name that destination there and set boot.initrd.secrets.<destination> to the entry's path with lib.mkForce."
+      ++
+        lib.optional (!inAStore && ofBootloader && under "/run" destination)
+          "safix: boot.initrd.secrets copies ${read}, installed in the bootloader phase, to ${destination} in the initrd. The initrd's /run becomes the booted system's, so the value would stay there after the boot. Give it a destination outside /run, such as /etc/<name>."
+    ) (config.boot.initrd.secrets or { })
+  );
+
+  # One store serves the boot entries of this configuration and of its
+  # specialisations, which each name a value by the same path.
+  bootloaderValues =
+    system:
+    let
+      safix = system.safix or { };
+    in
+    if safix.enable or false then
+      map (e: common.entryManifest e // { sopsFile = toString e.sopsFile; }) (
+        lib.filter (e: e.neededFor == "bootloader") (builtins.attrValues safix.secrets)
+      )
+    else
+      [ ];
+  differingSpecialisations = builtins.attrNames (
+    lib.filterAttrs (_: child: bootloaderValues child.configuration != bootloaderValues config) (
+      config.specialisation or { }
+    )
+  );
 
   # What the boot loader's installation reads, by the option that names it.
   bootloaderReads =
@@ -416,6 +471,14 @@ in
   };
 
   config = lib.mkMerge [
+    # Outside the enable gate: a specialisation may enable what this
+    # configuration does not.
+    {
+      assertions = map (name: {
+        assertion = false;
+        message = "safix: specialisation '${name}' does not have the same bootloader-phase entries as the configuration it belongs to. Installing the boot loader for either writes the boot entries of both from one store, so one of them would get no value, or the other's. Declare the same entries in both, and give a value that differs a name of its own in both.";
+      }) differingSpecialisations;
+    }
     # Outside the enable gate: a host brought up with no secrets mints the
     # identity it will be enrolled with.
     (lib.mkIf generateKey {
@@ -485,6 +548,20 @@ in
           assertion = false;
           message = "safix: '${e.name}' is installed in the bootloader phase at ${e.path}, outside the bootloader store. The store is removed once the boot loader is installed, and boot.initrd.secrets copies a link as a link, so the value would not be read from there. Leave its path at the default.";
         }) (lib.filter bootloaderPathRefused bootloaderEntries)
+        ++ map (message: {
+          assertion = false;
+          inherit message;
+        }) carriedOver
+        ++ map (e: {
+          assertion = false;
+          message = "safix: '${e.name}' names restartUnits or reloadUnits, which never act on an entry of the bootloader phase: its store is removed once the boot loader is installed, so no installation has a previous value to compare with. Remove them.";
+        }) (lib.filter (e: e.restartUnits != [ ] || e.reloadUnits != [ ]) bootloaderEntries)
+        ++ lib.optional (config.boot.isContainer && bootloaderEntries != [ ]) {
+          assertion = false;
+          message = "safix: ${
+            lib.concatMapStringsSep ", " (e: "'${e.name}'") bootloaderEntries
+          } is installed in the bootloader phase, but this configuration is a container, which has no boot loader to read it. Remove neededFor and acceptUnencryptedBoot.";
+        }
         ++ map (unit: {
           assertion = false;
           message = "safix: safix.installer.afterUnits names ${unit}, which has default dependencies and so runs after sysinit.target; safix-install-secrets runs before sysinit.target, so the ordering is a cycle. Set DefaultDependencies=no on ${unit} or remove it from afterUnits.";
@@ -496,7 +573,14 @@ in
         ++ map (
           read:
           "safix: ${read.option} reads ${read.path}, but '${read.name}' is installed in the ${read.neededFor} phase, and nixos-rebuild switch installs the boot loader before that: the value is missing on the first switch, and a rotated one is one switch late. Set neededFor = \"bootloader\" and acceptUnencryptedBoot = true on the entry."
-        ) readTooEarly;
+        ) readTooEarly
+        ++ map (
+          e:
+          "safix: '${e.name}' names restartUnits or reloadUnits, which never act on an entry of the initrd phase: its store is removed before the root filesystem's system starts. Remove them."
+        ) (lib.filter (e: e.restartUnits != [ ] || e.reloadUnits != [ ]) initrdEntries)
+        ++ lib.optional (initrdEmbedded && under "/run" (toString cfg.initrd.identity.keyFile)) (
+          "safix: the initrd identity is embedded at ${toString cfg.initrd.identity.keyFile}, and the initrd's /run becomes the booted system's, so the identity stays there after the boot. Set safix.initrd.identity.keyFile to a path outside /run, such as /etc/safix/initrd-identity."
+        );
 
       system.build.safix-manifest = manifest;
       system.build.safix-users-manifest = usersManifest;

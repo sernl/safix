@@ -106,7 +106,7 @@ The encoding written; `"der"` is for one certificate or key, and a chain asking 
 The ciphertext format is the source's, and is not named here.
 A template may reference a converted secret in `pem`, and one in `der` is refused when the manifest is built.
 
-`path`, `mode`, `owner`, `group`, `uid`, `gid`, `restartUnits`, `reloadUnits`, `neededFor` and `delivery` mean what they do for any other entry, below.
+`path`, `mode`, `owner`, `group`, `uid`, `gid`, `restartUnits`, `reloadUnits`, `neededFor`, `acceptUnencryptedBoot` and `delivery` mean what they do for any other entry, below.
 None is inherited from the source.
 
 ### The fields of one entry
@@ -205,7 +205,11 @@ The phase the value is installed in.
 `initrd` installs in the systemd initrd, before `cryptsetup-pre.target` and `local-fs-pre.target`, and the store is removed before the switch to the real root; see [`safix.initrd`](#safixinitrdidentitykeyfile).
 `bootloader` installs immediately before the program that installs the boot loader, for a source of `boot.initrd.secrets` or a GRUB password file, and the store is removed when that program has ended.
 It needs [`acceptUnencryptedBoot`](#safixsecretsnameacceptunencryptedboot), a failure to install stops the boot loader from being touched, and evaluation refuses a path outside its store.
+If the store cannot be removed, the switch fails and names it.
+Evaluation also refuses `restartUnits` and `reloadUnits` on such an entry, which could never act; a container, which has no boot loader; a `boot.initrd.secrets` destination under `/run` for its value, because an initrd's `/run` becomes the booted system's; and a specialisation whose bootloader-phase entries are not its parent's.
+A `boot.initrd.secrets` destination under the link of any phase's store is refused for every source, because the next installation would refuse to replace what the initrd left there.
 Evaluation warns where `boot.initrd.secrets` or a GRUB user's password file names an entry of another phase, because every other phase is installed after the boot loader.
+Evaluation warns where an initrd entry names `restartUnits` or `reloadUnits`, which never act there.
 An initrd entry's `sopsFile` must be in the Nix store, because the initrd holds nothing else from it; evaluation refuses one that is not.
 Each phase other than `services` has its own root-only store and link, named with the phase's suffix, and requires root ownership and an owner-only mode.
 A home scope accepts only `services`; nix-darwin refuses every other phase; Finix refuses `initrd` and `bootloader`.
@@ -218,8 +222,9 @@ A configuration that still sets `neededForUsers`, to either value, fails evaluat
 *Type:* boolean. *Default:* `false`.
 
 The explicit acceptance that the value lies on the boot partition, which on most machines is not encrypted: whoever can read that partition, or the disk while the machine is off, reads the value.
+Every local user can as well where the partition is mounted readable to them, as a FAT one is unless a `umask` says otherwise.
 An entry with `neededFor = "bootloader"` is refused without it, and an entry of any other phase is refused with it.
-An entry from the declarations carries the declaration's own; set it here only for `safix.importedSecrets`.
+An entry from the declarations carries the declaration's own; set it here only for `safix.importedSecrets`, and on `safix.convertedSecrets` for a converted value, which does not take its source's.
 
 #### `safix.secrets.<name>.delivery`
 
@@ -575,7 +580,7 @@ The warning appears where safix installs an entry of the `services`, `users` or 
 
 It does not appear where one of these holds:
 
-- `boot.kernelParams` has `nohibernate`, which `security.protectKernelImage` and ZFS add, or `hibernate=no` or `lockdown=`;
+- `boot.kernelParams` has `nohibernate`, which `security.protectKernelImage` and ZFS add, `hibernate=no`, `lockdown=integrity` or `lockdown=confidentiality`;
 - `systemd.sleep.settings.Sleep` disallows hibernation, or the targets `hibernate`, `hybrid-sleep` and `suspend-then-hibernate` are all disabled;
 - the device, or the filesystem a swap file is on, is `/dev/mapper/<name>` of a `boot.initrd.luks.devices.<name>` with no `keyFile`, or the swap has `randomEncryption`;
 - the configuration is a container's.
@@ -613,6 +618,7 @@ Evaluation refuses a named service defined through `systemd.services` with defau
 
 The age identity the initrd phase decrypts with, as a path inside the initrd.
 Required when an entry sets `neededFor = "initrd"`.
+Name a path outside `/run`: an initrd's `/run` becomes the booted system's, and evaluation warns where an embedded identity would stay there.
 The initrd installer reads only this identity: the host's other identities are on filesystems the initrd has not mounted.
 
 #### `safix.initrd.identity.embedFrom`

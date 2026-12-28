@@ -1,5 +1,11 @@
 # Shared consumer types and deployment helpers. Recipient policy stays in the registry.
-{ lib, scope }:
+{
+  lib,
+  scope,
+  # Whether this platform installs the bootloader phase. Where it does not, the
+  # platform's own refusal of the phase says all there is to do.
+  bootLoader ? false,
+}:
 let
   inherit (lib) mkOption types;
   scopeNoun = if scope == "system" then "system configuration" else "home-manager profile";
@@ -183,7 +189,7 @@ let
           acceptUnencryptedBoot = mkOption {
             type = types.bool;
             default = false;
-            description = "Declare that this value may lie on the boot partition, which on most machines is not encrypted: the boot loader's installation copies what it reads there, and whoever can read that partition, or the disk while the machine is off, reads the value. An entry with neededFor = \"bootloader\" is refused without it, and any other entry with it.";
+            description = "Declare that this value may lie on the boot partition, which on most machines is not encrypted: the boot loader's installation copies what it reads there, and whoever can read that partition, or the disk while the machine is off, reads the value, as does every local user where the partition is mounted readable to them. An entry with neededFor = \"bootloader\" is refused without it, and any other entry with it.";
           };
           neededForUsers = retiredNeededForUsers;
           conversion = mkOption {
@@ -244,6 +250,11 @@ let
         type = types.enum (builtins.attrNames phaseSuffix);
         default = "services";
         description = "When it is installed, as for any other secret.";
+      };
+      acceptUnencryptedBoot = mkOption {
+        type = types.bool;
+        default = false;
+        description = "Declare that the converted value may lie on the boot partition, as for any other secret; the source's own acceptance does not carry over.";
       };
     };
   };
@@ -376,10 +387,12 @@ let
     map (
       e:
       "safix: '${e.name}' is installed in the bootloader phase, so the boot loader writes its value to the boot partition, which on most machines is not encrypted: whoever can read that partition, or the disk while the machine is off, reads the value. Set acceptUnencryptedBoot = true on the entry to declare that you accept the exposure."
-    ) (lib.filter (e: e.neededFor == "bootloader" && !e.acceptUnencryptedBoot) entries)
+    ) (lib.filter (e: bootLoader && e.neededFor == "bootloader" && !e.acceptUnencryptedBoot) entries)
     ++ map (
       e:
-      "safix: '${e.name}' sets acceptUnencryptedBoot, which only an entry with neededFor = \"bootloader\" takes; its phase is ${e.neededFor}. Set neededFor = \"bootloader\", or remove acceptUnencryptedBoot."
+      "safix: '${e.name}' sets acceptUnencryptedBoot, which only an entry with neededFor = \"bootloader\" takes; its phase is ${e.neededFor}. ${lib.optionalString bootLoader "Set neededFor = \"bootloader\", or remove acceptUnencryptedBoot."}${
+        lib.optionalString (!bootLoader) "Remove acceptUnencryptedBoot."
+      }"
     ) (lib.filter (e: e.acceptUnencryptedBoot && e.neededFor != "bootloader") entries);
 
   # Validate public deployment metadata without rendering any template.
@@ -427,7 +440,7 @@ let
       map
         (
           e:
-          "safix: '${e.name}' is installed in the ${e.neededFor} phase, and flake.safix.machines.${cfg.machine} is pending, so nothing would be there to read: a missing password or disk key can lock you out of the host, and without a bootloader entry's value no boot loader is installed. Give the host an identity first (`safix upload ${cfg.machine} --directory`), declare its recipient and remove pending; or withhold this entry until the host is enrolled."
+          "safix: '${e.name}' is installed in the ${e.neededFor} phase, and flake.safix.machines.${cfg.machine} is pending, so nothing would be there to read: a missing password or disk key can lock you out of the host, and without a bootloader entry's value no boot loader is installed. Withhold this entry until the host is enrolled; or make the host's key yourself, declare its recipient, remove pending, and place the key with `safix upload ${cfg.machine} --directory` before the first boot."
         )
         (
           lib.filter (

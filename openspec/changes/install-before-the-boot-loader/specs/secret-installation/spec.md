@@ -89,7 +89,8 @@ A host with no such secret SHALL run NixOS's own program unchanged.
 ### Requirement: The bootloader phase fails closed and leaves nothing behind
 
 Where the installation of a bootloader-phase secret fails, the boot loader's program SHALL NOT run and the switch SHALL fail.
-The store and its link SHALL be removed when the boot loader's program has ended, however it ended, and the stores of the other phases SHALL NOT be changed.
+The store and its link SHALL be removed when the boot loader's program has ended, however it ended and not before, and the stores of the other phases SHALL NOT be changed.
+A store that cannot be removed SHALL fail the switch, naming where it is.
 
 #### Scenario: The next boot's configuration does not disturb the running one
 
@@ -102,9 +103,58 @@ The store and its link SHALL be removed when the boot loader's program has ended
 - **WHEN** the identity cannot be read at the switch
 - **THEN** the switch fails saying the boot loader was not touched, and no file on the boot partition has changed
 
+#### Scenario: A signal
+
+- **WHEN** the program that installs the boot loader is sent SIGTERM while the boot loader is being installed
+- **THEN** the boot loader still reads the value, and afterwards the store is removed and the program ends in failure
+
+#### Scenario: A store that stays
+
+- **WHEN** the store cannot be removed
+- **THEN** the switch fails naming the directory
+
+### Requirement: An initrd's copy does not outlive the initrd
+
+Evaluation SHALL refuse a `boot.initrd.secrets` destination under `/run` whose source is a bootloader-phase secret, and one under the link of any phase's store or the mount of the bootloader store whatever its source, because an initrd's `/run` becomes the booted system's.
+It SHALL warn where the initrd identity is embedded at a path under `/run`.
+
+#### Scenario: The value is read in the initrd and gone after it
+
+- **WHEN** a machine boots an initrd the boot loader wrote a bootloader-phase secret into, at a destination outside `/run`
+- **THEN** a unit in the initrd reads the value
+- **AND** the booted system holds it nowhere but on the boot partition, and the next switch succeeds
+
+#### Scenario: An SSH host key named by its path on the host
+
+- **WHEN** `boot.initrd.network.ssh.hostKeys` names a bootloader-phase secret's path as a string
+- **THEN** evaluation fails, naming the destination and saying to give it one of its own
+
+### Requirement: Specialisations share the bootloader-phase secrets
+
+A configuration and each of its specialisations SHALL have the same bootloader-phase secrets, and evaluation SHALL refuse a difference naming the specialisation, because the boot entries of all of them are written from one store.
+
+#### Scenario: A specialisation with another value
+
+- **WHEN** a specialisation gives a bootloader-phase secret another source, or adds or drops one
+- **THEN** evaluation fails naming the specialisation
+
+#### Scenario: A specialisation that inherits them
+
+- **WHEN** a specialisation changes nothing about them
+- **THEN** evaluation does not refuse it
+
+### Requirement: What a bootloader-phase entry cannot do is refused
+
+Evaluation SHALL refuse `restartUnits` and `reloadUnits` on a bootloader-phase entry, and the phase in a container, and SHALL warn about those hooks on an initrd-phase entry.
+
+#### Scenario: A hook that never runs
+
+- **WHEN** a bootloader-phase entry names `restartUnits`
+- **THEN** evaluation fails naming the entry
+
 ### Requirement: A value the boot loader copies is accepted as such
 
-An entry marked `neededFor = "bootloader"` without `acceptUnencryptedBoot`, and any other entry with it, SHALL be refused, in the nix declarations, in `safix.toml` by both resolvers, and in a configuration's explicit imports.
+An entry marked `neededFor = "bootloader"` without `acceptUnencryptedBoot`, and any other entry with it, SHALL be refused, in the nix declarations, in `safix.toml` by both resolvers, and in a configuration's explicit imports and converted secrets.
 A bootloader-phase entry whose path is outside its store SHALL be refused at evaluation.
 `acceptUnencryptedBoot` SHALL be projected only where it is set.
 

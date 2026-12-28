@@ -140,6 +140,7 @@ in
           { boot.kernelParams = [ "nohibernate" ]; }
         ];
         hibernateNo.modules = able ++ [ { boot.kernelParams = [ "hibernate=no" ]; } ];
+        lockdownTheKernelIgnores.modules = able ++ [ { boot.kernelParams = [ "lockdown=none" ]; } ];
         lockdown.modules = able ++ [ { boot.kernelParams = [ "lockdown=integrity" ]; } ];
         zfs.modules = able ++ [
           {
@@ -206,6 +207,7 @@ in
         "noresumeStillWritesAnImage"
         "encryptedSwapWithAKeyFile"
         "onlyHibernateMasked"
+        "lockdownTheKernelIgnores"
         "templatesAlone"
       ];
 
@@ -260,6 +262,34 @@ in
           efi
           (bootEntry extra)
         ]);
+      carried =
+        needle: destination:
+        lib.any (lib.hasInfix needle) (failures [
+          efi
+          (bootEntry { })
+          { boot.initrd.secrets.${destination} = "/run/safix-for-bootloader/boot-token"; }
+        ]);
+      childFailures =
+        configuration:
+        failures [
+          efi
+          (bootEntry { })
+          { specialisation.child = { inherit configuration; }; }
+        ];
+      childRefused =
+        configuration:
+        lib.any (lib.hasInfix "specialisation 'child' does not have the same") (
+          childFailures configuration
+        );
+      embeddedAt = keyFile: {
+        safix.initrd = {
+          identity = {
+            inherit keyFile;
+            embedFrom = "/var/lib/safix/initrd-identity";
+          };
+          acceptUnencryptedIdentity = true;
+        };
+      };
       loaderOf = modules: baseNameOf (toString (host modules).system.build.installBootLoader);
       wrapped = modules: lib.hasSuffix "-safix-install-boot-loader" (loaderOf modules);
       warned = needle: modules: lib.any (lib.hasInfix needle) (host modules).warnings;
@@ -288,7 +318,7 @@ in
             example = {
               failures = map (a: a.message) (lib.filter (a: !a.assertion) example.assertions);
               warnings = lib.filter (lib.hasPrefix "safix:") example.warnings;
-              initrdSecrets = lib.attrValues example.boot.initrd.secrets;
+              initrdSecrets = example.boot.initrd.secrets;
               wrapped = lib.hasSuffix "-safix-install-boot-loader" "${example.system.build.installBootLoader}";
             };
             accepted = failures [
@@ -341,7 +371,65 @@ in
                 path = "/run/keys/boot-token";
               };
               notRootOwned = refused "must be root-owned" { owner = "nobody"; };
+              restartUnits = refused "never act on an entry of the bootloader phase" {
+                restartUnits = [ "sshd.service" ];
+              };
+              reloadUnits = refused "never act on an entry of the bootloader phase" {
+                reloadUnits = [ "sshd.service" ];
+              };
             };
+            destinations =
+              lib.mapAttrs
+                (_: needle: {
+                  link = carried needle "/run/safix-for-bootloader/boot-token";
+                  mount = carried needle "/run/safix.d-for-bootloader/copy/boot-token";
+                  otherLink = carried needle "/run/safix/boot-token";
+                  elsewhereInRun = carried needle "/run/boot-token";
+                  ownPath = carried needle "/etc/boot-token";
+                  alikeName = carried needle "/etc/run/safix/boot-token";
+                })
+                {
+                  refusedAsAStore = "a path of safix's own stores";
+                  refusedAsCarriedOver = "Give it a destination outside /run";
+                  refusedAtAll = "stay there after the boot";
+                };
+            specialisations = {
+              inherited = childFailures { };
+              otherValue = childRefused { safix.importedSecrets.boot-token.key = lib.mkForce "other"; };
+              added = childRefused {
+                safix.importedSecrets.second = entry {
+                  neededFor = "bootloader";
+                  acceptUnencryptedBoot = true;
+                };
+              };
+              disabled = childRefused { safix.enable = lib.mkForce false; };
+              otherServicesValue = childFailures { safix.importedSecrets.token = entry { }; };
+            };
+            converted =
+              let
+                failuresWith =
+                  acceptUnencryptedBoot:
+                  failures [
+                    efi
+                    installs
+                    {
+                      safix.convertedSecrets."boot-key.pem" = {
+                        from = "token";
+                        type = "pkcs8_private_key";
+                        neededFor = "bootloader";
+                        inherit acceptUnencryptedBoot;
+                      };
+                    }
+                  ];
+              in
+              {
+                accepted = failuresWith true;
+                unaccepted = lib.any (lib.hasInfix "Set acceptUnencryptedBoot = true") (failuresWith false);
+              };
+            container = lib.any (lib.hasInfix "has no boot loader to read it") (failures [
+              { boot.isContainer = true; }
+              (bootEntry { })
+            ]);
             warnings = {
               initrdSecretFromActivation = warned tooEarly [
                 efi
@@ -358,6 +446,25 @@ in
                 (tokenIn "bootloader")
                 (grubReading "bootloader")
               ];
+              initrdHooks = warned "never act on an entry of the initrd phase" [
+                efi
+                {
+                  safix.importedSecrets.disk = entry {
+                    neededFor = "initrd";
+                    restartUnits = [ "sshd.service" ];
+                  };
+                }
+              ];
+              initrdIdentityInRun = warned "the identity stays there after the boot" [
+                efi
+                installs
+                (embeddedAt "/run/initrd-identity")
+              ];
+              initrdIdentityOutsideRun = warned "the identity stays there after the boot" [
+                efi
+                installs
+                (embeddedAt "/etc/safix/initrd-identity")
+              ];
               activationAlone = warned "installs the boot loader before that" [
                 efi
                 (tokenIn "activation")
@@ -368,7 +475,7 @@ in
             example = {
               failures = [ ];
               warnings = [ ];
-              initrdSecrets = [ "/run/safix-for-bootloader/initrd-host-key" ];
+              initrdSecrets."/etc/ssh/initrd_host_key" = "/run/safix-for-bootloader/initrd-host-key";
               wrapped = true;
             };
             accepted = [ ];
@@ -387,11 +494,54 @@ in
               linkOutsideTheStore = true;
               copyOutsideTheStore = true;
               notRootOwned = true;
+              restartUnits = true;
+              reloadUnits = true;
             };
+            destinations = {
+              refusedAsAStore = {
+                link = true;
+                mount = true;
+                otherLink = true;
+                elsewhereInRun = false;
+                ownPath = false;
+                alikeName = false;
+              };
+              refusedAsCarriedOver = {
+                link = false;
+                mount = false;
+                otherLink = false;
+                elsewhereInRun = true;
+                ownPath = false;
+                alikeName = false;
+              };
+              refusedAtAll = {
+                link = true;
+                mount = true;
+                otherLink = true;
+                elsewhereInRun = true;
+                ownPath = false;
+                alikeName = false;
+              };
+            };
+            specialisations = {
+              inherited = [ ];
+              otherValue = true;
+              added = true;
+              disabled = true;
+              otherServicesValue = [ ];
+            };
+            converted = {
+              accepted = [ ];
+              unaccepted = true;
+            };
+            container = true;
             warnings = {
               initrdSecretFromActivation = true;
               grubPasswordFromActivation = true;
               grubPasswordFromBootloader = false;
+              initrdHooks = true;
+              initrdIdentityInRun = true;
+              initrdIdentityOutsideRun = false;
               activationAlone = false;
             };
           };

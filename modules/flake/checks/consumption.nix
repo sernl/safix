@@ -759,6 +759,7 @@ in
               # silently agreed with somebody else's default cannot go
               # unnoticed here.
               entry = {
+                conversion = null;
                 delivery = "link";
                 format = "yaml";
                 gid = 0;

@@ -31,6 +31,26 @@ A link at an explicit path would put a dangling link into the initrd with no err
 A rollback runs the older generation's own program, which installs the values that generation was built with.
 The boot loader appends each listed generation's secrets again on every installation, from the paths that generation names, so an older entry whose value still exists under the same name gets the installed value; that is NixOS's behaviour and is documented rather than changed.
 
+## The initrd's copy
+
+An initrd's `/run` is moved into the booted system, while the rest of its files are deleted.
+`boot.initrd.network.ssh.hostKeys` with a string path uses that path as the destination in the initrd as well, so an entry's own path would come back after the boot as a directory at the store's link, holding the value, and `safix install` refuses to replace what is not its link.
+That was observed: the first switch after such a boot failed.
+Every phase's link is refused as a destination for that reason, whatever the source.
+Elsewhere under `/run` only the value of a bootloader-phase entry is refused, because the phase promises that nothing of it stays; NixOS supports such destinations for other sources on purpose.
+
+## Specialisations
+
+Installing the boot loader for a configuration writes its specialisations' boot entries too, and each reads the same path.
+Installing each one's own values first cannot serve one name with two values, short of a path per specialisation that every `boot.initrd.secrets` would have to know.
+A difference is refused instead, in both directions, because switching to a specialisation writes its parent's boot entry from the specialisation's store.
+
+## Signals and removal
+
+bash runs an exit trap at once when a signal without a handler arrives, while the program it started goes on; with a handler it waits for that program.
+The wrapper sets handlers for HUP, INT and TERM, so the store is there until the boot loader has ended.
+A store that stays is a failure even though the boot loader was installed, because the phase promises its removal.
+
 ## Acceptance on the entry
 
 The value ends up on the boot partition, which most machines do not encrypt, and NixOS's own program that builds the appended initrd also copies it through `$TMPDIR` or `/tmp`.
@@ -43,7 +63,7 @@ The field is projected only where it is set, so no existing projection changes.
 Read from the kernel at `a79543c1` and systemd at `7a26ac1a`:
 
 - `saveable_page` in `kernel/power/snapshot.c` leaves out free, forbidden, offline, guard and some reserved pages, with no exception for a filesystem's pages, and `Documentation/power/swsusp.rst` says data kept out of swap is written by suspend to disk.
-- `hibernation_available` refuses under `nohibernate`, which `hibernate=no` also sets, and under lockdown.
+- `hibernation_available` refuses under `nohibernate`, which `hibernate=no` also sets, and under lockdown, which `lockdown=` turns on for `integrity` and `confidentiality` alone.
 - `sleep.conf` can disallow each operation, and the combined operations follow the plain ones unless set.
 - systemd ignores zram swap, uses the device of `resume=` alone where one is set, and otherwise refuses unless the machine booted with EFI, where it records the device in a variable the initrd resumes from.
 

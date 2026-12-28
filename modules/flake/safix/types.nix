@@ -898,9 +898,10 @@ let
           others. Its configuration evaluates and builds with every installed
           path known, and its installer refuses with `safix::machine_pending`,
           before it touches the secret store, printing the recipient to declare
-          here. An entry with `neededFor = "users"` or `"initrd"` is refused at
-          evaluation on it, because a missing password or disk key can lock its
-          owner out.
+          here. An entry with `neededFor = "users"`, `"initrd"` or
+          `"bootloader"` is refused at evaluation on it, because a missing
+          password or disk key can lock its owner out, and no boot loader is
+          installed without the value it reads.
 
           `safix check` reports a pending machine and exits non-zero. Declare
           `recipient`, remove `pending`, run `safix fix` and deploy again to

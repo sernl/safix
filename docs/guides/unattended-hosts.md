@@ -179,7 +179,8 @@ $ safix set alice api-token
 
 It evaluates and builds with every path known, before any value has been set.
 Entries with `neededFor` set to `"users"`, `"initrd"` or `"bootloader"` are refused at evaluation on a pending machine.
-A missing password or disk key can lock you out of the host, and no boot loader is installed while a value it reads is missing, so withhold those grants until it is enrolled, or use `safix upload --directory` for that host.
+A missing password or disk key can lock you out of the host, and no boot loader is installed while a value it reads is missing, so withhold those grants until it is enrolled.
+Where the value cannot wait, do not declare the host pending: make its key first and place it with `safix upload --directory`, which refuses a machine that is still pending.
 
 `requires` and `after` are what keep the service from starting without its secret.
 They need the installer to be a unit, which `useSystemdActivation` makes it; without that option NixOS installs from an activation script unless `systemd.sysusers` or `userborn` manages its users, and there is no unit to require.
