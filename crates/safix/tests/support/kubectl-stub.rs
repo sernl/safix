@@ -153,14 +153,30 @@ fn sent() -> Value {
 fn held(namespace: &str, name: &str) -> Option<Value> {
     let text = std::fs::read_to_string(spool::path(&format!("{namespace}.{name}.json"))).ok()?;
     let mut secret: Value = serde_json::from_str(&text).ok()?;
-    let metadata = secret
-        .as_object_mut()?
-        .entry("metadata")
-        .or_insert_with(|| json!({}));
-    if metadata.get("resourceVersion").is_none() {
-        metadata["resourceVersion"] = json!("1");
-    }
+    lay(&mut secret, "metadata", |metadata| {
+        metadata
+            .entry("resourceVersion")
+            .or_insert_with(|| json!("1"));
+    });
     Some(secret)
+}
+
+/// Change one part of a Secret, an object that is made where there is none.
+fn lay(secret: &mut Value, part: &str, change: impl FnOnce(&mut serde_json::Map<String, Value>)) {
+    if let Some(part) = secret.as_object_mut().and_then(|secret| {
+        secret
+            .entry(part)
+            .or_insert_with(|| json!({}))
+            .as_object_mut()
+    }) {
+        change(part);
+    }
+}
+
+fn versioned(secret: &mut Value, version: u64) {
+    lay(secret, "metadata", |metadata| {
+        metadata.insert("resourceVersion".to_owned(), json!(version.to_string()));
+    });
 }
 
 /// Let another writer act on the Secret just read, once.
@@ -201,7 +217,7 @@ fn store(namespace: &str, name: &str, mut secret: Value) {
                 .ok()
         })
         .unwrap_or(0);
-    secret["metadata"]["resourceVersion"] = json!(version.saturating_add(1).to_string());
+    versioned(&mut secret, version.saturating_add(1));
     let _ = std::fs::write(
         spool::path(&format!("{namespace}.{name}.json")),
         secret.to_string(),
@@ -216,10 +232,8 @@ fn store(namespace: &str, name: &str, mut secret: Value) {
         && let Ok(Value::Object(theirs)) = serde_json::from_str(theirs)
     {
         let _ = std::fs::remove_file(after);
-        for (key, value) in theirs {
-            secret["data"][key] = value;
-        }
-        secret["metadata"]["resourceVersion"] = json!(version.saturating_add(2).to_string());
+        lay(&mut secret, "data", |data| data.extend(theirs));
+        versioned(&mut secret, version.saturating_add(2));
         let _ = std::fs::write(
             spool::path(&format!("{namespace}.{name}.json")),
             secret.to_string(),
