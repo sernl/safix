@@ -877,3 +877,53 @@ fn a_setting_cannot_carry_a_host_or_an_option() {
         contacts_nobody(&fixture, &[], "store_declaration_unreadable");
     }
 }
+
+/// Heroku's one answer lists every var of the app, so a var it leaves out is
+/// absent and the next store is asked; an app the token may not read, and one that
+/// is not there, end the run instead.
+#[test]
+fn a_heroku_var_is_absent_only_where_the_app_was_read() {
+    let fixture = declared(
+        "[profiles.default]\nAPI_TOKEN = { fallback = [\"heroku\", \"1password\"] }\n\n\
+         [heroku.mappings.token]\nmode = \"heroku-to-safix\"\n\
+         safix = { user = \"alice\", name = \"api_token\" }\n\
+         heroku = { app = \"web\", name = \"API_TOKEN\" }\n\n\
+         [onepassword.mappings.token]\nmode = \"1password-to-safix\"\n\
+         safix = { user = \"alice\", name = \"api_token\" }\n\
+         onepassword = { vault = \"Team\", item = \"api\" }\n",
+    );
+    fixture.onepassword_seed_item("Team", "api", &login("from-1password"));
+    let heroku = fixture.curl_env("HEROKU_API_KEY");
+    let environment = borrowed(&heroku);
+    let script = printed(&["--all"], "printf %s \"$API_TOKEN\"");
+
+    fixture.curl_seed(
+        "web",
+        &json!({ "releases": [{ "API_TOKEN": "from-heroku", "B": "c" }] }),
+    );
+    let held = run(&fixture, &script, &environment).expect_success("a var Heroku holds");
+    assert_eq!(stdout(&held), "from-heroku");
+    held.says("read from heroku at web/API_TOKEN.");
+
+    fixture.curl_seed("web", &json!({ "releases": [{ "B": "c" }] }));
+    let absent = run(&fixture, &script, &environment).expect_success("a var Heroku lacks");
+    assert_eq!(stdout(&absent), "from-1password");
+    absent.says("heroku holds no item at web/API_TOKEN");
+
+    let mut forbidden = environment.clone();
+    forbidden.push(("SAFIX_CURL_STUB_FORBIDS", "1"));
+    refused(&fixture, &script, &forbidden)
+        .says("status 403 (forbidden)")
+        .silent_about("from-1password");
+
+    std::fs::remove_file(fixture.curl_spool().join("held/web")).unwrap();
+    refused(&fixture, &script, &environment)
+        .says("status 404 (not_found)")
+        .silent_about("from-1password");
+    assert!(
+        fixture
+            .curl_recorded("requests")
+            .iter()
+            .all(|request| request == "GET /apps/web/config-vars")
+    );
+}

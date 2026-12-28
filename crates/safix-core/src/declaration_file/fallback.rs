@@ -78,6 +78,11 @@ fn withheld(word: &str) -> Option<&'static str> {
         StoreTarget::SopsFile => Some(
             "a SOPS file names the key services that open it, and sops would take your cloud session to the ones the file chose",
         ),
+        // Its "not found" would do: GitLab judges access first and has words of
+        // its own for a variable that is not there.
+        StoreTarget::Gitlab => Some(
+            "the repository names the GitLab instance your token is sent to, and curl reads no setting of yours that names it",
+        ),
         StoreTarget::AgeDotenv
         | StoreTarget::Passage
         | StoreTarget::Ejson
@@ -90,7 +95,8 @@ fn withheld(word: &str) -> Option<&'static str> {
         | StoreTarget::AwsParameterStore
         | StoreTarget::GoogleSecretManager
         | StoreTarget::AzureKeyVault
-        | StoreTarget::Doppler => None,
+        | StoreTarget::Doppler
+        | StoreTarget::Heroku => None,
     }
 }
 

@@ -36,13 +36,15 @@ The adapters were read one by one against that rule.
 | `aws-secrets-manager`, `aws-parameter-store` | yes | The service's not-found code; a denial is `AccessDeniedException` |
 | `google-secret-manager`, `azure-key-vault` | yes | `NOT_FOUND` and `SecretNotFound`; a denial is its own code |
 | `doppler` | yes | The config's names are listed whole |
+| `heroku` | yes | One answer holds every var of the app; an app the token may not read is a 403, and a var listed without text is a refusal |
+| `gitlab` | no | Not for its answer, but for its destination, below |
 | `sops-file` | no | The file's own header names the key services sops contacts |
 | `bitwarden`, `bws`, `lastpass`, `protonpass`, `dashlane` | no | A listing leaves out what the account may not see |
 | `gopass` | no | A listing does not say that a mounted store is missing |
 | `secret-service` | no | A search of a locked KeePassXC collection returns no item |
 | `passbolt`, `keeper`, `infisical` | no | One answer for "does not exist" and "not shared with you" |
 | `scaleway-secret-manager` | no | A listing filtered by name |
-| `fly`, `cloudflare` | no | The value is never returned |
+| `fly`, `cloudflare`, `cloudflare-worker`, `vercel` | no | The value is never returned |
 
 Three adapters read something they could not look at as absent, or answered with one of several items, where `sync` reports a mapping's outcome to a person.
 `Endpoint::vouch` is asked after a delivery's read and refuses those cases: an unreadable directory of a pass or passage store, an unopenable keychain file, a KeePassXC path two entries share, and an AWS secret that exists with no current version, which the service gives the same code as a name it does not hold.
@@ -62,6 +64,8 @@ So `deliver::destination` settles every store the pending entries name before th
 | `kubernetes` | The operator's kubeconfig, from which `context` picks | That context's credential | No `KUBECONFIG` file inside the repository |
 | `google-secret-manager` | Google | An access token | `location` is a host label |
 | `azure-key-vault` | Azure | An access token | `vault` is a host label; no `.azure/config` of the repository above the working directory |
+| `heroku` | Heroku: the host is fixed | The token | None |
+| `gitlab` | The declared `address`, else gitlab.com | The token | Not named at all |
 | `doppler`, `1password` | The operator's own client configuration or environment | The client's session | None |
 | `keepassxc`, `pass`, `passage`, `age-dotenv`, `ejson`, `macos-keychain` | A local file | Nothing | None: `pass show` and `passage show` run no git and no extension |
 | `sops-file` | The file's header | The operator's cloud session | Not named at all |
@@ -75,6 +79,12 @@ The operator's address is never used in place of the declared one: a run that si
 
 `sops-file` could have been admitted for files opened by `age` and `pgp` alone.
 That needs safix to read four formats' metadata exactly as sops does, as a security boundary, for a value `safix sync` stores in one command.
+
+`gitlab` answers well enough: `authorize!` runs before the lookup in `lib/api/ci/variables.rb`, so a token without the right is answered 403, a project out of its sight `404 Project Not Found`, and only the adapter's `404 Variable Not Found` is absence.
+What it lacks is something to hold the address to.
+`GITLAB_TOKEN` does not say which instance it is for, `curl` reads no variable that does, and safix documents that it does not read `GITLAB_HOST`.
+Leaving `address` out is no safer, because a token for another instance would then go to gitlab.com by the repository's choice.
+Admitting it needs a variable of the operator's that `safix sync` honours as well, which can be added later without breaking a declaration.
 
 A client's configuration inside the repository can name a server or a program to run, so the variables that lead one there are refused.
 A setting beginning with `-` is refused for the same reason: a client could read it as an option naming another host.

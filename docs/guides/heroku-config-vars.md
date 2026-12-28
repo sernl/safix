@@ -150,6 +150,7 @@ What only Heroku can show, and what happens if it is otherwise:
 | --- | --- |
 | `safix::secret_store_signed_out` | `HEROKU_API_KEY` is not set, or Heroku refuses it |
 | `safix::secret_store_command_failed` | Heroku refused a read or a change; the status and Heroku's word for it are named |
+| `safix::store_unusable` | Heroku lists the var and gives no text for it, which is not read as a var that is not there |
 | `safix::store_moved` | A config var of the app changed after this run read it, and nothing was set |
 | `safix::store_write_refused` | Heroku gave no `ETag` to make the change conditional on, or an earlier change of the run was contested |
 | `safix::store_write_contested` | The change was made, and replaced another writer's or could not be shown not to have |
