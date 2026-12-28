@@ -167,6 +167,8 @@ store carol carol-note 'a note'
 store dana deploy-key 'a raw age file'
 safix generate --yes alice session-key
 session_key="$(safix get alice session-key)"
+test "$(safix get alice session-id)" = "$(cat public/safix/users/alice/session-id/value)" ||
+  fail 'get does not print a public output'
 
 # ── moving into a vault ──
 empty_vault "$work/vault"
@@ -179,6 +181,11 @@ if safix check --json >"$work/pending"; then
 fi
 jq -e '[.findings[].code] | index("safix::check::vault_relocation_pending")' "$work/pending" >/dev/null ||
   fail 'check does not report the documents still to move'
+store alice set-later 'set before the move'
+store alice db-password 'another value'
+refuses safix::vault_relocation_conflict safix fix --yes
+committed 'a move refused over two values'
+store alice db-password 'readable'
 readable=secrets/safix/users/alice/secrets.yaml
 sops set "$readable" '["left-behind"]' '"nobody declares this"'
 git commit -qam 'a value nothing claims'
@@ -190,6 +197,7 @@ safix fix --yes
 commit_both 'moved into the vault'
 test -z "$(git ls-files secrets public state)" || fail 'a moved file is still in the fleet'
 holds alice db-password 'readable'
+holds alice set-later 'set before the move'
 holds alice team-token 'shared with bob'
 holds alice service-config 'a json document'
 holds bob fleet-token 'carried by both'
@@ -336,10 +344,7 @@ names_nothing
 # ── the naming key rotated ──
 git -C "$SAFIX_VAULT_ROOT" ls-files secrets public state | sort >"$work/old-names"
 session_key="$(safix get alice session-key)"
-public_value() {
-  cat "$SAFIX_VAULT_ROOT/$(safix_placements | jq -r '.alice["session-id"].public')"
-}
-session_id="$(public_value)"
+session_id="$(safix get alice session-id)"
 safix fix --vault-rollback
 sed -i "s|namingKey = .*|namingKey = \"$(printf 'another key' | sha256sum | cut -d' ' -f1)\";|" vault.nix
 safix fix --yes
@@ -353,7 +358,7 @@ clean 'after the naming key was rotated'
 holds alice db-password 'written in the vault'
 holds alice set-later 'set after the move'
 holds alice session-key "$session_key"
-test "$(public_value)" = "$session_id" || fail 'the public output changed with its name'
+holds alice session-id "$session_id"
 holds bob team-token 'shared with bob'
 holds carol carol-note 'a longer note'
 holds dana deploy-key 'a raw age file'

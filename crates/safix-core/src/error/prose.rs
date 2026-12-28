@@ -1753,6 +1753,17 @@ pub(super) fn vault_commit_half_landed(vault_commit: &str, pending: &[String]) -
     )
 }
 
+/// Names holding one value at the declaration root and another in the vault.
+pub(super) fn vault_relocation_conflict(differing: &[String]) -> String {
+    format!(
+        "these hold one value at the declaration root and another in the vault:{}\n\
+        \n\
+        Nothing was changed. Keep one of each pair: delete the other, a key with\n\
+        sops unset and a file with git rm, commit, and run fix again.",
+        bulleted(differing)
+    )
+}
+
 /// Values no declaration claims, in documents a move would remove.
 pub(super) fn vault_relocation_unclaimed(unclaimed: &[(String, String)]) -> String {
     let held: Vec<String> = unclaimed

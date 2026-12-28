@@ -40,7 +40,7 @@
 
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
 
@@ -53,6 +53,7 @@ use crate::offer::{Attempt, Offered};
 use crate::progress::{Progress, log, note};
 use crate::relocation::{self, PlainLeaf, SecretDocument};
 use crate::scratch;
+use crate::secret::Secret;
 use crate::set;
 use crate::workspace::Workspace;
 
@@ -143,27 +144,51 @@ pub fn run(
         }
     }
 
-    let pending = pending_documents(workspace, rollback)?;
+    let moves = planned_moves(workspace, rollback)?;
+    if let Some(status) = scratch::interrupted() {
+        return Ok(status);
+    }
 
     write_policy(workspace, progress)?;
 
-    match relocate(workspace, progress, rollback, &pending)? {
+    let noted = match relocate(workspace, progress, rollback, &moves.fresh)? {
         RelocateOutcome::Interrupted(status) => return Ok(status),
-        RelocateOutcome::Moved => progress.write(RELOCATION_NOTE),
-        RelocateOutcome::Nothing => {}
+        RelocateOutcome::Moved => true,
+        RelocateOutcome::Nothing => false,
+    };
+    if noted {
+        progress.write(RELOCATION_NOTE);
     }
-    if rollback {
-        // The rollback direction only moves content back to the readable
-        // layout; it converges no policy and re-wraps nothing, because the
-        // files a re-wrap would touch have just left the vault it would
-        // touch them in.
-        return Ok(0);
+    if !rollback {
+        let status = rewrap(workspace, progress, &managed, assume_yes)?;
+        if status != 0 {
+            return Ok(status);
+        }
     }
 
+    // After the re-wrap, because a value is written into a document only while
+    // that is wrapped to its declared audience.
+    if let Some(status) = carry(workspace, progress, rollback, &moves.merging, None)? {
+        return Ok(status);
+    }
+    if !noted && !moves.merging.is_empty() {
+        progress.write(RELOCATION_NOTE);
+    }
+    Ok(0)
+}
+
+/// Re-wrap every governed file to the policy just written, returning the status
+/// `sops` exited with when it refused one.
+fn rewrap(
+    workspace: &Workspace,
+    progress: &dyn Progress,
+    managed: &[String],
+    assume_yes: bool,
+) -> Result<i32> {
     progress.write(NOT_REVOCATION);
 
     let mut sops_files = Vec::new();
-    for relative in &managed {
+    for relative in managed {
         if crate::ciphertext::Format::from_path(Path::new(relative))?
             == crate::ciphertext::Format::Age
         {
@@ -172,17 +197,22 @@ pub fn run(
             sops_files.push(relative.clone());
         }
     }
-    let managed = sops_files;
-    for relative in &managed {
+    for relative in &sops_files {
         refuse_unsupported_tags(workspace, relative)?;
     }
     let permits = concurrency();
     let config = workspace.stage_vault_rules()?;
 
     if assume_yes && permits.get() > 1 {
-        rewrap_together(workspace, progress, &managed, permits, config.as_deref())
+        rewrap_together(workspace, progress, &sops_files, permits, config.as_deref())
     } else {
-        rewrap_one_at_a_time(workspace, progress, &managed, assume_yes, config.as_deref())
+        rewrap_one_at_a_time(
+            workspace,
+            progress,
+            &sops_files,
+            assume_yes,
+            config.as_deref(),
+        )
     }
 }
 
@@ -366,7 +396,8 @@ enum RelocateOutcome {
 
 /// Move readable-layout content into a declared vault, or the reverse.
 ///
-/// `pending` is what [`pending_documents`] found before anything was written.
+/// `pending` is the fresh half of what [`planned_moves`] found before anything
+/// was written.
 ///
 /// A no-op when no vault is declared: `vault_root` equals `root` then, and
 /// [`relocation::secret_documents`]/`public_leaves`/`record_leaves`/
@@ -382,8 +413,8 @@ enum RelocateOutcome {
 /// it into the readable layout at the declaration root under the committed
 /// policy [`write_policy`] just regenerated.
 ///
-/// A destination already present is left alone rather than re-created,
-/// which is what lets an interrupted run resume: the candidate that would
+/// A destination already present is merged into afterwards rather than
+/// re-created, which is what lets an interrupted run resume: the candidate that would
 /// have replaced it is registered with [`scratch`] before it exists, so a
 /// signal mid-call leaves the destination absent and the source untouched,
 /// and a re-run starts the same document over rather than half-finishing it
@@ -423,22 +454,10 @@ fn relocate(
         workspace.stage_vault_rules()?
     };
 
-    let mut moved = !pending.is_empty();
-    for document in pending {
-        if let Some(status) = relocate_document(workspace, rollback, document, config.as_deref())? {
-            return Ok(RelocateOutcome::Interrupted(status));
-        }
-        note(
-            progress,
-            &format!(
-                "relocated {} <-> {} ({} key{})",
-                document.logical_file,
-                document.opaque_file,
-                document.keys.len(),
-                if document.keys.len() == 1 { "" } else { "s" }
-            ),
-        );
+    if let Some(status) = carry(workspace, progress, rollback, pending, config.as_deref())? {
+        return Ok(RelocateOutcome::Interrupted(status));
     }
+    let mut moved = !pending.is_empty();
 
     for leaf in relocation::public_leaves(placements) {
         moved |= relocate_leaf(workspace, rollback, &leaf)?;
@@ -447,6 +466,7 @@ fn relocate(
         moved |= relocate_leaf(workspace, rollback, &leaf)?;
     }
     for leaf in relocation::stamp_leaves(placements) {
+        join_stamps(workspace, rollback, &leaf)?;
         moved |= relocate_leaf(workspace, rollback, &leaf)?;
     }
     for leaf in relocation::audience_leaves(placements) {
@@ -464,7 +484,7 @@ fn relocate(
 
 /// The `(source root, source relative, destination root, destination
 /// relative)` a document's relocation would touch, or `None` when there is
-/// nothing to do: the source is absent, or the destination already exists.
+/// nothing to do: the source is absent.
 fn document_move<'a>(
     workspace: &'a Workspace,
     rollback: bool,
@@ -478,53 +498,219 @@ fn document_move<'a>(
     )
 }
 
-/// Every document a move would carry, each without the names its source holds
-/// no value for.
+/// The documents a move would carry, by whether the destination exists.
 ///
-/// Read from the documents' structure, so a name that was never set is told
-/// apart from one that does not decrypt. Only a keyed YAML document holds more
-/// than one name; every other source file holds its one value by existing.
+/// Each names only the keys to write there. One left with none has nothing its
+/// destination lacks, and its source is removed.
+#[derive(Default)]
+struct Moves {
+    fresh: Vec<SecretDocument>,
+    merging: Vec<SecretDocument>,
+}
+
+/// What a move would carry, read before anything is written.
+///
+/// A name whose source holds no value is left out, read from the document's
+/// structure so that it is told apart from one that does not decrypt. Only a
+/// keyed YAML document holds more than one name; every other file holds its one
+/// value by existing. Where the destination exists, a name it holds the same
+/// value for is left out too.
 ///
 /// # Errors
 ///
 /// [`Error::VaultRelocationUnclaimed`] when a source holds a value under a key
 /// no declaration claims: its other name is unknown, and the move removes the
-/// file it is in.
-fn pending_documents(workspace: &Workspace, rollback: bool) -> Result<Vec<SecretDocument>> {
-    let mut pending = Vec::new();
+/// file it is in. [`Error::VaultRelocationConflict`] when both sides hold a
+/// value for one name and the two differ, and
+/// [`Error::VaultRelocationUnreadable`] when one of the two does not decrypt.
+fn planned_moves(workspace: &Workspace, rollback: bool) -> Result<Moves> {
+    let mut moves = Moves::default();
     if workspace.vault_root() == workspace.root() {
-        return Ok(pending);
+        return Ok(moves);
     }
+    let placements = workspace.placements()?;
     let mut unclaimed = Vec::new();
-    for mut document in relocation::secret_documents(workspace.placements()?) {
-        let Some((source, source_relative)) = document_move(workspace, rollback, &document)
-            .map(|(root, relative, _, _)| (root.join(relative), relative.to_owned()))
-        else {
+    let mut existing = Vec::new();
+    for mut document in relocation::secret_documents(placements) {
+        let Some((source, dest)) = document_move(workspace, rollback, &document).map(owned) else {
             continue;
         };
-        if crate::ciphertext::Format::from_path(&source)? == crate::ciphertext::Format::Yaml
-            && document.keys.iter().all(|(opaque, _)| !opaque.is_empty())
-        {
-            let text = std::fs::read_to_string(&source).map_err(|cause| Error::FileUnreadable {
-                path: source.display().to_string(),
-                cause,
-            })?;
-            let mut held = crate::sops::document::keys_of(&text)?;
+        let into_existing = dest.path.exists();
+        if keyed(&source.path, &document)? {
+            let mut held = keys_at(&source.path)?;
             document.keys.retain(|(opaque, logical)| {
                 held.remove(if rollback { opaque } else { logical })
-                    .is_some()
+                    .is_some_and(|state| !(into_existing && state.empty))
             });
-            unclaimed.extend(held.into_keys().map(|key| (source_relative.clone(), key)));
+            unclaimed.extend(held.into_keys().map(|key| (source.relative.clone(), key)));
         }
-        if !document.keys.is_empty() {
-            pending.push(document);
+        if into_existing {
+            existing.push((document, source, dest));
+        } else {
+            moves.fresh.push(document);
         }
     }
-    if unclaimed.is_empty() {
-        Ok(pending)
+    if !unclaimed.is_empty() {
+        return Err(Error::VaultRelocationUnclaimed { unclaimed });
+    }
+
+    let mut differing = differing_leaves(workspace, rollback)?;
+    for (mut document, source, dest) in existing {
+        let there = if keyed(&dest.path, &document)? {
+            Some(keys_at(&dest.path)?)
+        } else {
+            None
+        };
+        let mut lacking = Vec::new();
+        for (opaque, logical) in document.keys {
+            let (from, to) = if rollback {
+                (&opaque, &logical)
+            } else {
+                (&logical, &opaque)
+            };
+            if there
+                .as_ref()
+                .is_some_and(|keys| keys.get(to).is_none_or(|state| state.empty))
+            {
+                lacking.push((opaque, logical));
+            } else if !value_at(workspace, &source, from)?.equals(&value_at(workspace, &dest, to)?)
+            {
+                differing.push(format!("{} and {}", source.named(from), dest.named(to)));
+            }
+        }
+        document.keys = lacking;
+        moves.merging.push(document);
+    }
+    if differing.is_empty() {
+        Ok(moves)
     } else {
-        Err(Error::VaultRelocationUnclaimed { unclaimed })
+        Err(Error::VaultRelocationConflict { differing })
     }
+}
+
+/// One end of a move.
+struct End {
+    relative: String,
+    path: PathBuf,
+}
+
+impl End {
+    fn named(&self, key: &str) -> String {
+        if key.is_empty() {
+            self.relative.clone()
+        } else {
+            format!("{} under '{key}'", self.relative)
+        }
+    }
+}
+
+/// Both ends of a move, source first.
+fn owned(ends: (&Path, &str, &Path, &str)) -> (End, End) {
+    let (source_root, source, dest_root, dest) = ends;
+    let end = |root: &Path, relative: &str| End {
+        relative: relative.to_owned(),
+        path: root.join(relative),
+    };
+    (end(source_root, source), end(dest_root, dest))
+}
+
+/// Whether this document holds its values under keys readable without
+/// decrypting it.
+fn keyed(path: &Path, document: &SecretDocument) -> Result<bool> {
+    Ok(
+        crate::ciphertext::Format::from_path(path)? == crate::ciphertext::Format::Yaml
+            && document.keys.iter().all(|(opaque, _)| !opaque.is_empty()),
+    )
+}
+
+fn keys_at(
+    path: &Path,
+) -> Result<std::collections::BTreeMap<String, crate::sops::document::KeyState>> {
+    let text = std::fs::read_to_string(path).map_err(|cause| Error::FileUnreadable {
+        path: path.display().to_string(),
+        cause,
+    })?;
+    crate::sops::document::keys_of(&text)
+}
+
+/// One value at one end of a move.
+fn value_at(workspace: &Workspace, end: &End, key: &str) -> Result<Secret> {
+    let unreadable = || Error::VaultRelocationUnreadable {
+        file: end.relative.clone(),
+        key: key.to_owned(),
+    };
+    let read = {
+        let _quiet = scratch::quiet();
+        workspace.sops().decrypt_key(&end.path, key)
+    };
+    match read {
+        Err(error) if crate::offer::is_unopened(&error) => Err(unreadable()),
+        Ok(decrypted) if decrypted.status != 0 => Err(unreadable()),
+        read => Ok(read?.value),
+    }
+}
+
+/// The public outputs and definition records present at both ends with other
+/// bytes at each.
+///
+/// An audience record is not among them: it describes the ciphertext beside
+/// it, so the destination's stands. Nor is a stamp record, whose two dates
+/// [`join_stamps`] joins.
+fn differing_leaves(workspace: &Workspace, rollback: bool) -> Result<Vec<String>> {
+    let placements = workspace.placements()?;
+    let mut differing = Vec::new();
+    for leaf in relocation::public_leaves(placements)
+        .into_iter()
+        .chain(relocation::record_leaves(placements))
+    {
+        let Some((source, dest)) = leaf_move(workspace, rollback, &leaf).map(owned) else {
+            continue;
+        };
+        if dest.path.exists() && bytes_at(&source.path)? != bytes_at(&dest.path)? {
+            differing.push(format!("{} and {}", source.relative, dest.relative));
+        }
+    }
+    Ok(differing)
+}
+
+fn bytes_at(path: &Path) -> Result<Vec<u8>> {
+    std::fs::read(path).map_err(|cause| Error::FileUnreadable {
+        path: path.display().to_string(),
+        cause,
+    })
+}
+
+/// Where both ends hold a stamp record, write the earlier creation and the
+/// later update of the two at the destination.
+fn join_stamps(workspace: &Workspace, rollback: bool, leaf: &PlainLeaf) -> Result<()> {
+    let Some((source, dest)) = leaf_move(workspace, rollback, leaf).map(owned) else {
+        return Ok(());
+    };
+    if !dest.path.exists() {
+        return Ok(());
+    }
+    let read = |end: &End| {
+        let bytes = bytes_at(&end.path)?;
+        std::str::from_utf8(&bytes)
+            .ok()
+            .and_then(crate::stamps::parse)
+            .ok_or_else(|| Error::StampRecordUnparsable {
+                path: end.relative.clone(),
+            })
+    };
+    let (here, there) = (read(&source)?, read(&dest)?);
+    let joined = crate::stamps::line(crate::stamps::Stamps {
+        created: here.created.min(there.created),
+        updated: here.updated.max(there.updated),
+    });
+    let candidate = set::candidate_path(&dest.path);
+    scratch::register_file(&candidate);
+    std::fs::write(&candidate, joined)
+        .and_then(|()| std::fs::rename(&candidate, &dest.path))
+        .map_err(|cause| Error::FileUnwritable {
+            path: dest.path.display().to_string(),
+            cause,
+        })
 }
 
 /// The same shape [`document_move`] returns, for one plaintext leaf.
@@ -537,8 +723,7 @@ fn leaf_move<'a>(
 }
 
 /// Resolve one opaque/readable pair to the roots and relative paths a move
-/// between them would touch, or `None` when the source is absent or the
-/// destination already exists.
+/// between them would touch, or `None` when the source is absent.
 fn named_move<'a>(
     workspace: &'a Workspace,
     rollback: bool,
@@ -550,116 +735,127 @@ fn named_move<'a>(
     } else {
         (workspace.root(), logical, workspace.vault_root(), opaque)
     };
-    if !source_root.join(source_relative).exists() || dest_root.join(dest_relative).exists() {
+    if !source_root.join(source_relative).exists() {
         return None;
     }
     Some((source_root, source_relative, dest_root, dest_relative))
 }
 
-/// Relocate one ciphertext document: decrypt every key from the source under
-/// the operator's own identity, re-encrypt each into a candidate beside the
-/// destination, rename it into place, then remove the source.
+/// Relocate each of these documents in turn, returning the status to exit with
+/// when a signal arrived.
+fn carry(
+    workspace: &Workspace,
+    progress: &dyn Progress,
+    rollback: bool,
+    documents: &[SecretDocument],
+    config: Option<&Path>,
+) -> Result<Option<i32>> {
+    for document in documents {
+        if let Some(status) = relocate_document(workspace, rollback, document, config)? {
+            return Ok(Some(status));
+        }
+        note(
+            progress,
+            &format!(
+                "relocated {} <-> {} ({} key{})",
+                document.logical_file,
+                document.opaque_file,
+                document.keys.len(),
+                if document.keys.len() == 1 { "" } else { "s" }
+            ),
+        );
+    }
+    Ok(None)
+}
+
+/// Relocate one ciphertext document: write each of its keys into a candidate
+/// beside the destination, a copy of it where there is one, rename the
+/// candidate into place, then remove the source.
 ///
-/// Returns the sops exit status when a re-encrypt refused, and `None`
-/// otherwise — including when there was nothing pending, so a caller can
-/// call this unconditionally over every grouped document.
+/// A document with no key to carry only has its source removed. Returns the
+/// status to exit with when a signal arrived, and `None` otherwise.
 fn relocate_document(
     workspace: &Workspace,
     rollback: bool,
     document: &SecretDocument,
     config: Option<&Path>,
 ) -> Result<Option<i32>> {
-    let Some((source_root, source_relative, dest_root, dest_relative)) =
-        document_move(workspace, rollback, document)
-    else {
+    let Some((source, dest)) = document_move(workspace, rollback, document).map(owned) else {
         return Ok(None);
     };
-    let Some((first_opaque_key, first_logical_key)) = document.keys.first() else {
-        return Ok(None);
-    };
-    let source_absolute = source_root.join(source_relative);
-    let dest_absolute = dest_root.join(dest_relative);
-
-    ensure_parent(&dest_absolute)?;
-    let candidate = set::candidate_path(&dest_absolute);
-    scratch::register_file(&candidate);
-
-    let first_dest_key = if rollback {
-        first_logical_key
-    } else {
-        first_opaque_key
-    };
-    let format = crate::ciphertext::Format::from_path(&dest_absolute)?;
-    if format == crate::ciphertext::Format::Yaml && !first_dest_key.is_empty() {
-        let _quiet = scratch::quiet();
-        workspace.sops().create_empty_document(
-            dest_root,
-            dest_relative,
-            first_dest_key,
-            &candidate,
-            config,
-        )?;
-    }
-    if let Some(status) = scratch::interrupted() {
-        return Ok(Some(status));
-    }
-
-    for (opaque_key, logical_key) in &document.keys {
-        let (source_key, dest_key) = if rollback {
-            (opaque_key, logical_key)
-        } else {
-            (logical_key, opaque_key)
-        };
-        let unreadable = || Error::VaultRelocationUnreadable {
-            file: source_relative.to_owned(),
-            key: source_key.clone(),
-        };
-        let read = {
+    if let Some((opaque, logical)) = document.keys.first() {
+        ensure_parent(&dest.path)?;
+        let candidate = set::candidate_path(&dest.path);
+        scratch::register_file(&candidate);
+        let first = if rollback { logical } else { opaque };
+        // A candidate created here is under a data key drawn here; a copy is
+        // under one everybody the destination ever named may hold.
+        let mut data_key = set::DataKey::of(&dest.path);
+        if dest.path.exists() {
+            std::fs::copy(&dest.path, &candidate).map_err(|cause| Error::FileUnwritable {
+                path: candidate.display().to_string(),
+                cause,
+            })?;
+        } else if keyed(&dest.path, document)? {
             let _quiet = scratch::quiet();
-            workspace.sops().decrypt_key(&source_absolute, source_key)
-        };
-        let decrypted = match read {
-            Err(error) if crate::offer::is_unopened(&error) => return Err(unreadable()),
-            read => read?,
-        };
-        if decrypted.status != 0 {
-            return Err(unreadable());
-        }
-        if let Some(status) = scratch::interrupted() {
-            return Ok(Some(status));
-        }
-        {
-            let _quiet = scratch::quiet();
-            // The destination was created by this move, so its data key is
-            // the one drawn here and nobody's earlier.
-            set::write_candidate(
-                workspace,
-                &document.opaque_file,
+            workspace.sops().create_empty_document(
+                if rollback {
+                    workspace.root()
+                } else {
+                    workspace.vault_root()
+                },
+                &dest.relative,
+                first,
                 &candidate,
-                dest_key,
-                &decrypted.value,
-                set::DataKey::Drawn,
+                config,
             )?;
         }
         if let Some(status) = scratch::interrupted() {
             return Ok(Some(status));
         }
-    }
 
-    std::fs::rename(&candidate, &dest_absolute).map_err(|cause| Error::FileUnwritable {
-        path: dest_absolute.display().to_string(),
-        cause,
-    })?;
-    scratch::keep_dirs();
-    std::fs::remove_file(&source_absolute).map_err(|cause| Error::FileUnwritable {
-        path: source_absolute.display().to_string(),
+        for (opaque, logical) in &document.keys {
+            let (from, to) = if rollback {
+                (opaque, logical)
+            } else {
+                (logical, opaque)
+            };
+            let value = value_at(workspace, &source, from)?;
+            if let Some(status) = scratch::interrupted() {
+                return Ok(Some(status));
+            }
+            {
+                let _quiet = scratch::quiet();
+                data_key = set::write_candidate(
+                    workspace,
+                    &document.opaque_file,
+                    &candidate,
+                    to,
+                    &value,
+                    data_key,
+                )?;
+            }
+            if let Some(status) = scratch::interrupted() {
+                return Ok(Some(status));
+            }
+        }
+
+        std::fs::rename(&candidate, &dest.path).map_err(|cause| Error::FileUnwritable {
+            path: dest.path.display().to_string(),
+            cause,
+        })?;
+        scratch::keep_dirs();
+    }
+    std::fs::remove_file(&source.path).map_err(|cause| Error::FileUnwritable {
+        path: source.path.display().to_string(),
         cause,
     })?;
     Ok(None)
 }
 
 /// Relocate one plaintext leaf — a public output or a definition record — by
-/// a staged copy, a rename, and removal of the source; no sops is involved,
+/// a staged copy, a rename, and removal of the source, or by the removal alone
+/// where the destination exists; no sops is involved,
 /// since both are already plaintext.
 ///
 /// Returns whether anything moved, so [`relocate`] can tell whether to print
@@ -673,6 +869,15 @@ fn relocate_leaf(workspace: &Workspace, rollback: bool, leaf: &PlainLeaf) -> Res
     let source_absolute = source_root.join(source_relative);
     let dest_absolute = dest_root.join(dest_relative);
 
+    // The plan refused a pair that differs, and what else is at both ends says
+    // the same or describes the destination.
+    if dest_absolute.exists() {
+        std::fs::remove_file(&source_absolute).map_err(|cause| Error::FileUnwritable {
+            path: source_absolute.display().to_string(),
+            cause,
+        })?;
+        return Ok(true);
+    }
     ensure_parent(&dest_absolute)?;
     let candidate = set::candidate_path(&dest_absolute);
     scratch::register_file(&candidate);

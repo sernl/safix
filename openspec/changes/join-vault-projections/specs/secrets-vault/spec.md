@@ -50,6 +50,27 @@ With no vault declared, no projection SHALL differ from what it is without this 
 - **THEN** `safix fix` refuses naming the document and the key
 - **AND** no document moves, and the policy is not rewritten
 
+### Requirement: A move into a document that exists finishes or names what differs
+
+Where a move's destination already exists, `safix fix`, in either direction, SHALL write into it the values it lacks and SHALL remove the source once every value in it is at the destination.
+When a name's two values, or the two copies of a public output or definition record, differ, the run SHALL refuse with `safix::vault_relocation_conflict` before writing anything, naming both places of every such pair and no value.
+
+#### Scenario: Both sides hold a stamp record
+
+- **WHEN** the two values agree and each side has a stamp record
+- **THEN** the destination's keeps the earlier creation and the later update
+
+#### Scenario: A value was set in the vault before the move
+
+- **WHEN** a vault is declared, `safix set` writes one entry into it, and `safix fix` runs while the person's readable document still holds others
+- **THEN** the vault's document holds all of them and the readable one is gone
+- **AND** `safix check` reports no pending move
+
+#### Scenario: The two sides disagree
+
+- **WHEN** one entry holds one value in the readable document and another in the vault's
+- **THEN** `safix fix` refuses naming both, and neither document nor the policy changes
+
 ### Requirement: A naming key is rotated by leaving the vault and entering it again
 
 With no commit in between, `safix fix --vault-rollback` under the old key followed by `safix fix` under a new one SHALL leave every value, public output and record in the vault under the new key's names, no document, public output or record under an old name, and none at the declaration root.

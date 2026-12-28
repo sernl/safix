@@ -747,3 +747,80 @@ fn a_move_refuses_a_document_holding_a_value_nothing_claims() {
     assert!(fixture.vault_exists(OPAQUE_PRIVATE_FILE));
     assert!(!fixture.exists(LOGICAL_PRIVATE_FILE));
 }
+
+/// The vault document and the readable one of a person who wrote into the vault
+/// before the move: one name in both with `both`, one in each alone.
+fn half_adopted(both: &str) -> (Fixture, std::path::PathBuf) {
+    let (fixture, vault) = populated_readable_fixture();
+    let (alice, departed) = (fixture.alice.clone(), fixture.new_recipient());
+    fixture.encrypt_to(
+        LOGICAL_PRIVATE_FILE,
+        &[&alice],
+        &format!("api-token: {PRIVATE_VALUE}\nmail-password: CANARY-mail\n"),
+    );
+    // Wrapped to one reader too many, which `fix` narrows before it writes.
+    fixture.encrypt_to_vault(
+        LOGICAL_PRIVATE_FILE,
+        &[&alice, &departed],
+        &format!("mail-password: {both}\ncustom-key: CANARY-vault\n"),
+    );
+    std::fs::create_dir_all(vault.join("state")).unwrap();
+    std::fs::write(
+        vault.join(OPAQUE_PRIVATE_STAMP),
+        "v1 created=1800000000 updated=4000000000\n",
+    )
+    .unwrap();
+    fixture.vault_git(&["add", "--all"]);
+    fixture.vault_git(&["commit", "-q", "-m", "fixture: written before the move"]);
+    (fixture, vault)
+}
+
+/// A document already in the vault takes what it lacks from the readable one,
+/// which is removed because nothing in it is left.
+#[test]
+fn a_move_into_an_existing_vault_document_finishes() {
+    let (fixture, vault) = half_adopted("CANARY-mail");
+    let extra = [("SAFIX_VAULT_ROOT", vault.to_str().expect("a utf-8 path"))];
+
+    fixture
+        .run_env(&["fix", "--yes"], None, &extra)
+        .expect_success("moving into a document the vault already holds");
+
+    for (key, value) in [
+        ("api-token", PRIVATE_VALUE),
+        ("mail-password", "CANARY-mail"),
+        ("custom-key", "CANARY-vault"),
+    ] {
+        assert_eq!(fixture.vault_value(LOGICAL_PRIVATE_FILE, key), value);
+    }
+    assert!(!fixture.exists(LOGICAL_PRIVATE_FILE));
+    assert!(!fixture.exists(LOGICAL_PRIVATE_STAMP));
+    let stamp = fixture.vault_read(OPAQUE_PRIVATE_STAMP);
+    assert_eq!(stamp, "v1 created=1700000001 updated=4000000000\n");
+
+    let after = fixture.run_env(&["check"], None, &extra);
+    after.silent_about("has not yet moved it into the vault");
+    after.silent_about("does not match");
+}
+
+/// Two values for one name stop the move before anything is written, naming
+/// both places and neither value.
+#[test]
+fn a_move_refuses_a_name_that_differs_on_the_two_sides() {
+    let (fixture, vault) = half_adopted("CANARY-other");
+    let extra = [("SAFIX_VAULT_ROOT", vault.to_str().expect("a utf-8 path"))];
+    let readable = fixture.read(LOGICAL_PRIVATE_FILE);
+    let held = fixture.vault_read(LOGICAL_PRIVATE_FILE);
+
+    let refused = fixture.run_graphical_env(&["fix", "--yes"], &extra);
+    assert_eq!(refused.refusal_code(), "vault_relocation_conflict");
+    refused.says("under 'mail-password'");
+    refused.silent_about("api-token");
+    refused.silent_about("CANARY");
+    assert_eq!(fixture.read(LOGICAL_PRIVATE_FILE), readable);
+    assert_eq!(fixture.vault_read(LOGICAL_PRIVATE_FILE), held);
+    assert!(
+        fixture.exists(LOGICAL_SHARED_FILE),
+        "another document moved"
+    );
+}

@@ -40,7 +40,8 @@ A vault is declared in nix; a `safix.toml` refuses `[vault]`.
    ```
 
    Each readable-layout document, public output and definition record is decrypted under your own identity, re-encrypted into its opaque destination, and then removed from the declaration root.
-   A destination that is already present is left alone, so an interrupted run resumes where it stopped.
+   Where the vault already holds the document, as after a `safix set` or an interrupted run, it is given the values it lacks, and the readable one is removed once nothing in it is left.
+   A name that holds one value on each side stops the run before anything is written, naming both places: delete the one you do not want, a key with `sops unset` and a file with `git rm`, commit, and run it again.
    A declared name that holds no value yet moves nothing and stops nothing; `safix set` writes it into the vault later.
    A value no declaration claims stops the run before anything is written, naming the document and the key: declare it, or delete it with `sops unset`.
 
@@ -149,6 +150,7 @@ To leave that history behind as well, point `SAFIX_VAULT_ROOT` and `flake.safix.
 - `safix::vault_root_not_top_level` — the path is inside a repository rather than at its top level.
 - `safix::vault_relocation_unreadable` — a file pending relocation could not be read or decrypted under your own identity.
 - `safix::vault_relocation_unclaimed` — a document to move holds a value no declaration claims; nothing was changed.
+- `safix::vault_relocation_conflict` — a name holds one value at the declaration root and another in the vault; nothing was changed.
 - `safix::vault_commit_half_landed` — one of the two commits landed and the other did not.
   The message names which.
 

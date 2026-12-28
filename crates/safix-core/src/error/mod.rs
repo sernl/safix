@@ -29,7 +29,7 @@ use prose::{
     cards_ambiguous, drifted, generator_cycle, hardware_recipient, keygen_for_someone_else,
     no_declaration_file, no_entry_declaration, no_file_to_prove_with, no_generator,
     no_group_declaration, recipients_lost, scaffold_out_of_scope, unknown_subject,
-    vault_commit_half_landed, vault_relocation_unclaimed,
+    vault_commit_half_landed, vault_relocation_conflict, vault_relocation_unclaimed,
 };
 
 /// A refusal from the safix runtime.
@@ -2127,6 +2127,16 @@ pub enum Error {
     VaultRelocationUnclaimed {
         /// `(document, key)` for each value, in document then key order.
         unclaimed: Vec<(String, String)>,
+    },
+
+    /// A name `fix` would move holds one value on each side of the vault.
+    ///
+    /// Which of the two is current is the operator's to say. Raised before
+    /// anything is written, for every such name at once.
+    #[error("{}", vault_relocation_conflict(differing))]
+    VaultRelocationConflict {
+        /// One line for each name: both places it is held at.
+        differing: Vec<String>,
     },
 
     /// The installer manifest could not be read at all.

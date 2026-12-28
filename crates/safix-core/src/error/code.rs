@@ -247,6 +247,7 @@ refusal_codes! {
     VaultCommitHalfLanded => "safix::vault_commit_half_landed",
     VaultRelocationUnreadable => "safix::vault_relocation_unreadable",
     VaultRelocationUnclaimed => "safix::vault_relocation_unclaimed",
+    VaultRelocationConflict => "safix::vault_relocation_conflict",
     ManifestUnreadable => "safix::manifest_unreadable",
     ManifestUnparsable => "safix::manifest_unparsable",
     ManifestVersionUnknown => "safix::manifest_version_unknown",

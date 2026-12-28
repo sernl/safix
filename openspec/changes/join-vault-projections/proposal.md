@@ -20,6 +20,7 @@ The integration tests did not see this, because the projections they hand the co
 - A governed file with no audience of its own takes its directory's audience only where every file declared in that directory has that one audience.
 - `fix` moves a document with the values it holds and leaves out the declared names that hold none.
 - `fix` refuses to move a document holding a value no declaration claims, which it dropped from the working tree before.
+- `fix` moves into a vault document that already exists what it lacks, where it left the readable one behind for good, and refuses a name that holds another value there.
 - `enroll` commits the audience records its re-wrap writes for raw age files, which it left uncommitted.
 - The guide gives the procedure that rotates the naming key, in place of the claim that `fix` alone does it.
 - The test harness projects a vault as the modules do, and one committed evaluation is compared with both.
