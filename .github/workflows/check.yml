@@ -451,7 +451,7 @@ jobs:
           # linux runner lacks. A name in two sets is removed once. With none,
           # the whole surface is built.
           excluded="${SUITE_EXCLUDE:-}${SKIP_EXCLUDE:-}${KVM_EXCLUDE:-}"
-          vm='name: builtins.match ".*-vm|.*vaultwarden.*" name != null'
+          vm='name: builtins.match ".*-vm|.*vaultwarden.*|safix-secretspec-walk" name != null'
           named='builtins.attrNames checks'
           first="builtins.removeAttrs checks [ $excluded]"
           if [ -e /dev/kvm ]; then
