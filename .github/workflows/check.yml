@@ -376,7 +376,7 @@ jobs:
             exit 0
           fi
           nix run --inputs-from . --option flake-registry '' nixpkgs#nix-eval-jobs -- \
-            --flake '.#checks.${{ matrix.system }}' --workers 4 \
+            --flake '.#checks.${{ matrix.system }}' --workers 2 --max-memory-size 4096 \
             | jq -r 'select(.drvPath != null) | "\(.attr)\t\(.drvPath)"' > attrs.tsv
           excluded=$(while IFS=$'\t' read -r attr drv; do
             if nix derivation show "$drv" \
