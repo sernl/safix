@@ -18,7 +18,7 @@ let
       value:
       lib.hasPrefix "no" value && !(lib.hasPrefix "noresume" value) && !(lib.hasPrefix "nocompress" value)
     ) (parameter "hibernate")
-    || parameter "lockdown" != [ ];
+    || lib.any (value: value == "integrity" || value == "confidentiality") (parameter "lockdown");
 
   sleep = config.systemd.sleep.settings.Sleep or { };
   denied =

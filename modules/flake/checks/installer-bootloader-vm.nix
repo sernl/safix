@@ -8,7 +8,10 @@
 # system's activation store alone, that switching back writes the older
 # generation's value, that a failed installation leaves the boot partition
 # unchanged, and that a new root entered the way `nixos-install` enters it gets
-# the value too. Each initrd on the partition is decompressed and searched.
+# the value too. Each initrd on the partition is decompressed and searched. It
+# then boots that initrd, whose own unit reads the value, finds nothing of it in
+# the booted system, and switches once more. A signal to the boot loader's
+# program waits for the boot loader, and a store that cannot be removed fails.
 #
 # `safix-installer-bootloader-grub-vm` holds the same for a GRUB password file.
 #
@@ -16,7 +19,9 @@
 # finds the value in the swap disk from the host's side.
 #
 # Drilled red: returning the boot loader's definition unwrapped fails the first
-# switch to a bootloader-phase entry, as the activation-phase one fails.
+# switch to a bootloader-phase entry, as the activation-phase one fails, and a
+# destination equal to the entry's path leaves the value in the booted system's
+# /run and refuses the switch after that boot.
 { config, lib, ... }:
 let
   flakeConfig = config;
@@ -91,24 +96,59 @@ in
         mountHostNixStore = true;
         memorySize = 1536;
       };
-      switchTo = node: "${node.system.build.toplevel}/specialisation/";
     in
     {
       checks = lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
         safix-installer-bootloader-vm = pkgs.testers.runNixOSTest {
           name = "safix-installer-bootloader-vm";
           nodes.machine =
-            { lib, ... }:
+            { extendModules, lib, ... }:
             let
               withToken =
                 document: token: extra:
                 { config, ... }:
+                let
+                  source = config.safix.secrets.${token}.path;
+                  destination = "/etc/${token}";
+                  # The digest, so that the record is not itself the value.
+                  probe = pkgs.writeShellScript "safix-boot-token-probe" ''
+                    ${pkgs.coreutils}/bin/sha256sum < ${destination} > /run/boot-token-digest
+                  '';
+                in
                 {
                   safix.lib = lib.mkForce (
                     projection (entry document token extra // entry document "activation-token" activation)
                   );
-                  boot.initrd.secrets."/etc/${token}" = config.safix.secrets.${token}.path;
+                  boot.initrd.secrets.${destination} = source;
+                  boot.initrd.systemd.storePaths = [
+                    probe
+                    pkgs.coreutils
+                  ];
+                  boot.initrd.systemd.services.safix-boot-token-probe = {
+                    wantedBy = [ "sysinit.target" ];
+                    after = [ "initrd-nixos-copy-secrets.service" ];
+                    before = [ "sysinit.target" ];
+                    unitConfig.DefaultDependencies = false;
+                    serviceConfig = {
+                      Type = "oneshot";
+                      ExecStart = "${probe}";
+                    };
+                  };
                 };
+              # A boot loader that takes its time, so that a signal finds it at
+              # work.
+              slow = {
+                boot.loader.systemd-boot.enable = lib.mkForce false;
+                boot.loader.external = {
+                  enable = true;
+                  installHook = pkgs.writeShellScript "slow-boot-loader" ''
+                    ${pkgs.coreutils}/bin/touch /run/loader-started
+                    ${pkgs.coreutils}/bin/sleep 5
+                    ${pkgs.coreutils}/bin/cat /run/safix-for-bootloader/boot-token > /run/loader-read
+                  '';
+                };
+              };
+              systemOf = modules: (extendModules { inherit modules; }).config.system.build;
             in
             {
               imports = [ (base (entry "first" "activation-token" activation)) ];
@@ -123,21 +163,50 @@ in
                 pkgs.dosfstools
                 pkgs.zstd
               ];
-              specialisation = {
-                late.configuration = withToken "first" "late-token" activation;
-                lateRotated.configuration = withToken "rotated" "late-token" activation;
-                first.configuration = withToken "first" "boot-token" bootloader;
-                rotated.configuration = withToken "rotated" "boot-token" bootloader;
+              # Systems of their own rather than specialisations, which must
+              # agree on what the boot loader reads.
+              system.build.successors = {
+                late = (systemOf [ (withToken "first" "late-token" activation) ]).toplevel;
+                lateRotated = (systemOf [ (withToken "rotated" "late-token" activation) ]).toplevel;
+                first = (systemOf [ (withToken "first" "boot-token" bootloader) ]).toplevel;
+                rotated = (systemOf [ (withToken "rotated" "boot-token" bootloader) ]).toplevel;
+                slowLoader =
+                  (systemOf [
+                    (withToken "first" "boot-token" bootloader)
+                    slow
+                  ]).installBootLoader;
               };
             };
           testScript =
             { nodes, ... }:
+            let
+              inherit (nodes.machine.system.build) successors;
+            in
             ''
-              SPECIALISATIONS = "${switchTo nodes.machine}"
+              import hashlib
+
+              SYSTEMS = {
+                  "late": "${successors.late}",
+                  "lateRotated": "${successors.lateRotated}",
+                  "first": "${successors.first}",
+                  "rotated": "${successors.rotated}",
+              }
+              generation = 1
 
 
+              # As nixos-rebuild does it: the profile first for an action that
+              # installs the boot loader, then the new system's own program.
               def switch(name, action):
-                  return f"{SPECIALISATIONS}{name}/bin/switch-to-configuration {action} 2>&1"
+                  global generation
+                  profile = ""
+                  if action != "test":
+                      generation += 1
+                      link = f"system-{generation}-link"
+                      profile = (
+                          f"ln -s {SYSTEMS[name]} /nix/var/nix/profiles/{link}"
+                          f" && ln -sfn {link} /nix/var/nix/profiles/system && "
+                      )
+                  return f"{profile}{SYSTEMS[name]}/bin/switch-to-configuration {action} 2>&1"
 
 
               # The guest's shell stops at a failing pipeline, so an initrd without
@@ -147,6 +216,12 @@ in
                       f"for initrd in {where}/EFI/nixos/*initrd*; do zstd -dcqf \"$initrd\" | grep -aoF -- {value} || true; done | sort -u"
                   )
                   return found.strip() == value
+
+
+              def store_is_gone():
+                  machine.fail("test -e /run/safix-for-bootloader || test -L /run/safix-for-bootloader")
+                  machine.fail("test -e /run/safix.d-for-bootloader")
+                  machine.fail("findmnt /run/safix.d-for-bootloader")
 
 
               machine.start()
@@ -170,9 +245,7 @@ in
                   assert written("boot-first-value")
 
               with subtest("nothing of its store is left on the running system"):
-                  machine.fail("test -e /run/safix-for-bootloader || test -L /run/safix-for-bootloader")
-                  machine.fail("test -e /run/safix.d-for-bootloader")
-                  machine.fail("findmnt /run/safix.d-for-bootloader")
+                  store_is_gone()
 
               with subtest("boot writes the rotated value and leaves the running system's store alone"):
                   before = machine.succeed("readlink /run/safix-for-activation")
@@ -196,7 +269,7 @@ in
                   assert "nixos-rebuild test" in output, output
                   assert machine.succeed(tree) == before
                   assert machine.succeed("cat /run/safix-for-activation/activation-token") == "activation-first-value"
-                  machine.fail("test -e /run/safix.d-for-bootloader")
+                  store_is_gone()
                   machine.succeed("mv /etc/safix-identity.away /etc/safix-identity.txt")
 
               with subtest("a new root entered as nixos-install enters it gets the value"):
@@ -207,7 +280,7 @@ in
                       "mount /dev/vdb /mnt/boot",
                       "mount --bind /nix/store /mnt/nix/store",
                       "touch /mnt/etc/NIXOS",
-                      f"ln -s {SPECIALISATIONS}first /mnt/nix/var/nix/profiles/system-1-link",
+                      f"ln -s {SYSTEMS['first']} /mnt/nix/var/nix/profiles/system-1-link",
                       "ln -s system-1-link /mnt/nix/var/nix/profiles/system",
                   )
                   machine.succeed(
@@ -215,13 +288,47 @@ in
                       " -c '/run/current-system/bin/switch-to-configuration boot' >&2"
                   )
                   assert written("boot-first-value", "/mnt/boot")
+
+              with subtest("a signal waits for the boot loader and stops the switch after it"):
+                  status = machine.succeed(
+                      "${successors.slowLoader} /nix/var/nix/profiles/system >&2 & loader=$!;"
+                      " while [ ! -e /run/loader-started ]; do sleep 0.1; done;"
+                      " kill -TERM $loader; status=0; wait $loader || status=$?; echo $status"
+                  )
+                  assert status.strip() == "143", status
+                  assert machine.succeed("cat /run/loader-read") == "boot-first-value"
+                  store_is_gone()
+
+              with subtest("a store that cannot be removed fails the switch and says where it is"):
+                  machine.succeed("mkdir -p /run/safix.d-for-bootloader/foreign")
+                  output = machine.fail(switch("first", "switch"))
+                  assert "/run/safix.d-for-bootloader" in output and "by hand" in output, output
+                  machine.fail("grep -raF -D skip -- boot-first-value /run/safix.d-for-bootloader")
+                  machine.succeed("rm -r /run/safix.d-for-bootloader")
+                  machine.succeed(switch("first", "switch"))
+
+              with subtest("the initrd it was written for reads it, and the booted system holds none of it"):
+                  machine.succeed("sync")
+                  machine.shutdown()
+                  machine.start()
+                  machine.wait_for_unit("multi-user.target")
+                  digest = machine.succeed("cut -d' ' -f1 /run/boot-token-digest").strip()
+                  assert digest == hashlib.sha256(b"boot-first-value").hexdigest(), digest
+                  machine.fail("grep -rlaF -D skip -- boot-first-value /run /etc /tmp /dev/shm /root /var/lib")
+                  machine.fail("test -e /etc/boot-token")
+                  store_is_gone()
+
+              with subtest("the next switch after that boot succeeds"):
+                  machine.succeed(switch("rotated", "switch"))
+                  assert written("boot-rotated-value")
+                  store_is_gone()
             '';
         };
 
         safix-installer-bootloader-grub-vm = pkgs.testers.runNixOSTest {
           name = "safix-installer-bootloader-grub-vm";
           nodes.machine =
-            { lib, ... }:
+            { extendModules, lib, ... }:
             let
               withHash =
                 document: extra:
@@ -234,32 +341,36 @@ in
             {
               imports = [ (base (entry "first" "activation-token" activation)) ];
               virtualisation = bootMachine;
-              specialisation = {
-                late.configuration = withHash "first" activation;
-                first.configuration = withHash "first" bootloader;
-                rotated.configuration = withHash "rotated" bootloader;
-              };
+              system.build.successors =
+                lib.mapAttrs (_: module: (extendModules { modules = [ module ]; }).config.system.build.toplevel)
+                  {
+                    late = withHash "first" activation;
+                    first = withHash "first" bootloader;
+                    rotated = withHash "rotated" bootloader;
+                  };
             };
           testScript =
             { nodes, ... }:
+            let
+              inherit (nodes.machine.system.build) successors;
+            in
             ''
-              SPECIALISATIONS = "${switchTo nodes.machine}"
               GRUB = "/boot/grub/grub.cfg"
 
               machine.start()
               machine.wait_for_unit("multi-user.target")
 
               with subtest("a password file from the activation phase is missing on the first switch"):
-                  output = machine.fail(f"{SPECIALISATIONS}late/bin/switch-to-configuration switch 2>&1")
+                  output = machine.fail("${successors.late}/bin/switch-to-configuration switch 2>&1")
                   assert "/run/safix-for-activation/grub-hash" in output, output
 
               with subtest("a bootloader-phase password file is read by the first switch"):
-                  machine.succeed(f"{SPECIALISATIONS}first/bin/switch-to-configuration switch")
+                  machine.succeed("${successors.first}/bin/switch-to-configuration switch")
                   machine.succeed(f"grep -qF ${grubHash "A"} {GRUB}")
                   machine.fail("test -e /run/safix.d-for-bootloader")
 
               with subtest("a rotated one is read by the switch that brings it"):
-                  machine.succeed(f"{SPECIALISATIONS}rotated/bin/switch-to-configuration switch")
+                  machine.succeed("${successors.rotated}/bin/switch-to-configuration switch")
                   machine.succeed(f"grep -qF ${grubHash "B"} {GRUB}")
                   machine.fail(f"grep -qF ${grubHash "A"} {GRUB}")
             '';

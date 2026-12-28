@@ -19,6 +19,11 @@
   Recorded, not observed: `nixos-install` itself, an initrd SSH server reading the key, and boot loaders other than systemd-boot and GRUB.
 - [x] 2.7 Document the phase in the guide, with a sample a snippet check compares, and in the reference.
 
+- [ ] 2.8 Refuse a destination in the initrd that its `/run` would carry into the booted system, and boot the written initrd in `safix-installer-bootloader-vm`.
+- [ ] 2.9 Refuse a specialisation whose bootloader-phase entries differ, hooks that never act, and a container.
+- [ ] 2.10 Take `acceptUnencryptedBoot` on `safix.convertedSecrets`.
+- [ ] 2.11 Keep the store until the boot loader has ended whatever signal arrives, and fail where it cannot be removed.
+
 ## 3. Verification
 
 - [x] 3.1 Verify `cargo clippy --workspace --all-targets --locked -- --deny warnings` and the declaration-file and installer tests.

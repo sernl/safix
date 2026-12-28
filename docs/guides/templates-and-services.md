@@ -185,16 +185,29 @@ The host names the entry's path as it would any other, here for an SSH server in
   boot.initrd.network.enable = true;
   boot.initrd.network.ssh = {
     enable = true;
-    hostKeys = [ config.safix.secrets.initrd-host-key.path ];
+    hostKeys = [ "/etc/ssh/initrd_host_key" ];
     authorizedKeys = config.users.users.root.openssh.authorizedKeys.keys;
   };
+  # The path inside the initrd, and the file copied there. hostKeys alone would
+  # copy from that same path, and nothing is there on the host.
+  boot.initrd.secrets."/etc/ssh/initrd_host_key" =
+    lib.mkForce config.safix.secrets.initrd-host-key.path;
 ```
+
+Give the file a path of its own inside the initrd, outside `/run`.
+An initrd's `/run` becomes the booted system's `/run`, so a value copied there stays readable to root until the next reboot, and one copied to a path of safix's stores would block the next installation.
+`hostKeys = [ config.safix.secrets.<name>.path ]` alone would do that, because NixOS takes the path on the host as the path in the initrd too; evaluation refuses it.
 
 A GRUB password hash is the same, with `boot.loader.grub.users.<name>.hashedPasswordFile`.
 
 safix installs the entry at `/run/safix-for-bootloader/<name>`, in a memory store of its own, as the first step of installing the boot loader, and removes that store when the boot loader is installed.
 `nixos-rebuild switch`, `nixos-rebuild boot`, a rollback and `nixos-install` all do this, for every boot loader NixOS has, and none of them touches the running system's other stores by it.
-Nothing else can read the value from that path afterwards; an entry a service also reads is declared twice.
+Nothing can read the value from that path afterwards; an entry a service also reads is declared twice.
+The boot partition still holds it while the system runs, and a FAT partition has no owners of its own: mount it with `fileSystems."/boot".options = [ "umask=0077" ];`, or every local user may be able to read the initrd.
+If the store cannot be removed, the switch fails and names the directory.
+
+A specialisation must have the same bootloader-phase entries as its parent, with the same values, because the boot loader writes the boot entries of both from the one store; evaluation refuses a difference.
+Give a value that differs a name of its own, declare both names in both, and let each configuration's `boot.initrd.secrets` name the one it uses.
 If the value cannot be decrypted, the switch fails before the boot loader is touched, and the machine still boots what it did.
 
 The identity must be on the host before the switch.
@@ -230,6 +243,7 @@ The NixOS phases are checked on virtual machines booted by the repository's own 
 After the switch to the root filesystem it finds neither the initrd store nor the initrd identity.
 `safix-installer-bootloader-vm` switches a systemd-boot machine and finds an activation-phase source missing from the first switch and stale after a rotation, and a bootloader-phase value in the initrd of the switch that brought it, of a later `boot`, of the switch back, and of a new root entered with `nixos-enter` as `nixos-install` enters it.
 With the identity gone it finds the switch failed and the boot partition unchanged.
+It then boots an initrd so written, whose own unit reads the value, finds the value nowhere in the booted system's `/run`, `/etc` and other places outside the boot partition, and switches once more.
 `safix-installer-bootloader-grub-vm` finds the same first switch and rotation for a GRUB password hash.
 `safix-hibernation-vm` hibernates a machine and finds an installed value by reading its swap disk from outside.
 `safix-finix-vm` boots a Finix machine and finds a users-phase, an activation-phase and an ordinary entry installed by activation steps.
@@ -263,6 +277,7 @@ An initrd identity placed by a unit of your own, `nixos-install` itself, an init
 - `safix::install_decrypt_failed` — the identity is readable and is not a recipient of the document.
 - An entry with `neededFor = "bootloader"` and no `acceptUnencryptedBoot`, or `acceptUnencryptedBoot` on an entry of another phase, is refused, in nix and in `safix.toml` alike.
 - "the boot loader was not touched" — a bootloader-phase value could not be installed; the lines above it say why, and the previous boot entries are as they were.
+- "a path of safix's own stores" — `boot.initrd.secrets` copies to `/run/safix…` inside the initrd; give the file a destination such as `/etc/<name>` there.
 - An installation still running after [`safix.installer.timeout`](../reference/profile-options.md#safixinstallertimeout) seconds is stopped, and the store keeps its previous generation.
 
 Every code is listed in [Refusals](../reference/refusals.md).

@@ -115,6 +115,9 @@ On most machines that partition is not encrypted: whoever reads it, or the disk 
 NixOS's own program that adds secrets to the initrd also copies them through a directory under `$TMPDIR` or `/tmp`, which it deletes and does not overwrite; the same holds for an identity embedded with `safix.initrd.identity.embedFrom`.
 Evaluation refuses such an entry unless its declaration sets `acceptUnencryptedBoot`.
 safix's own copy is in a root-only memory store that exists only while the boot loader is being installed.
+The copy on the boot partition stays readable while the system runs, to whoever the mount lets read it: a FAT partition stores no owner or mode, so unless it is mounted with `umask=0077` or the like every local user can read the initrd and the value in it.
+In the initrd the value is wherever `boot.initrd.secrets` puts it, and the initrd's own files are deleted at the switch to the root filesystem, except under `/run`, which becomes the booted system's.
+Evaluation refuses a destination under `/run` for a bootloader-phase value, and one under a store's link for any value; an initrd identity whose `keyFile` is under `/run` stays readable to root after the boot, which evaluation warns about.
 
 ### Hibernation and copies of memory
 

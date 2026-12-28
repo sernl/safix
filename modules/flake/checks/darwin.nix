@@ -174,7 +174,6 @@
         safix.importedSecrets.loader = {
           sopsFile = document;
           neededFor = "bootloader";
-          acceptUnencryptedBoot = true;
         };
         safix.templates."app.env" = {
           content = lib.mkForce "OTHER=<safix:other>\n";
