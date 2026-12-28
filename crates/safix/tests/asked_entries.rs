@@ -328,7 +328,10 @@ fn the_source_of_a_converted_entry_is_asked_for() {
     );
     assert_eq!(picked.run.code, Some(1), "{}", picked.drawn);
     let said = format!("{}{}", picked.drawn, picked.run.stderr);
-    assert!(said.contains("safix::key_unconvertible"), "{said}");
+    assert!(
+        said.contains("cannot be delivered as x509_certificate"),
+        "{said}"
+    );
     assert!(!said.contains("CANARY-no"), "{said}");
     assert_eq!(stdout(&picked), "");
 }
