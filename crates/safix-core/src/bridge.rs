@@ -145,6 +145,8 @@ pub const RESERVED_MAPPING_WORDS: [&str; 34] = [
     "cloudflare",
     "cloudflare-worker",
     "vercel",
+    "gitlab",
+    "heroku",
 ];
 
 /// What happened to one mapping.
@@ -1452,7 +1454,9 @@ mod tests {
                 "fly",
                 "cloudflare",
                 "cloudflare-worker",
-                "vercel"
+                "vercel",
+                "gitlab",
+                "heroku"
             ]
         );
     }

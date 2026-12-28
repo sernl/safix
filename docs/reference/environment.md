@@ -211,7 +211,7 @@ Each variable below names the executable to run instead of the one `PATH` finds.
 | `SAFIX_SCW` | `scw`, the Scaleway CLI, for Secret Manager |
 | `SAFIX_DOPPLER` | `doppler`, the Doppler client |
 | `SAFIX_INFISICAL` | `infisical`, the Infisical client |
-| `SAFIX_CURL` | `curl`, 8.3.0 or later, for Fly.io app secrets, Cloudflare Secrets Store and Workers, and Vercel environment variables |
+| `SAFIX_CURL` | `curl`, 8.3.0 or later, for Fly.io app secrets, Cloudflare Secrets Store and Workers, Vercel environment variables, GitLab CI/CD variables and Heroku config vars |
 | `SAFIX_YKMAN` | `ykman` |
 | `SAFIX_SSH` | `ssh` |
 | `SAFIX_SSH_KEYGEN` | `ssh-keygen` |
@@ -275,6 +275,15 @@ The Cloudflare token `safix sync` and `safix audit` need for `cloudflare` and `c
 #### `VERCEL_TOKEN`
 
 The Vercel token `safix sync vercel` and `safix audit vercel` need, read by `curl` and not by safix in the same way.
+
+#### `GITLAB_TOKEN`
+
+The GitLab access token `safix sync gitlab` and `safix audit gitlab` need, read by `curl` and not by safix in the same way.
+The instance is the declared `address`; `GITLAB_HOST` is not read.
+
+#### `HEROKU_API_KEY`
+
+The Heroku token `safix sync heroku` and `safix audit heroku` need, read by `curl` and not by safix in the same way.
 
 #### `GITHUB_ENV`
 

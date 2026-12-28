@@ -244,6 +244,8 @@ A setting marked "once mapped" is needed as soon as the target has a mapping, a 
 | `[cloudflare]` | none | `account`, `store`, `name`, (`scopes`) | [Cloudflare Secrets Store](../guides/cloudflare-secrets-store.md#declare-a-mapping) |
 | `[cloudflare-worker]` | none | `account`, `worker`, `name` | [Cloudflare Workers](../guides/cloudflare-worker-secrets.md#declare-a-mapping) |
 | `[vercel]` | none | (`team`), `project`, `name`, `targets`, (`branch`) | [Vercel](../guides/vercel-environment-variables.md#declare-a-mapping) |
+| `[gitlab]` | (`address`), (`prefix`) | `project` or `group`, `key`, (`environment`), (`protected`), (`masked`), (`hidden`) | [GitLab](../guides/gitlab-variables.md#declare-a-mapping) |
+| `[heroku]` | none | `app`, `name` | [Heroku](../guides/heroku-config-vars.md#declare-a-mapping) |
 
 A mode a store cannot serve, such as `backup` into `dashlane` or `two-way` with `fly`, is refused by both resolvers.
 `[bridge]`, the clan target, is declared in nix alone.

@@ -168,6 +168,8 @@ pub(crate) const TARGETS: &[&str] = &[
     "cloudflare",
     "cloudflare-worker",
     "vercel",
+    "gitlab",
+    "heroku",
 ];
 
 /// `--entry <file>`.

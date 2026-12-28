@@ -370,6 +370,8 @@ The targets added since the Secret Service share these codes; each message names
 | `safix::store_item_absent` | A pulling mapping's address holds nothing, or an empty value | Store the value there first, or declare the mapping the other way round |
 | `safix::store_mode_refused` | A mapping declares a mode its target cannot honour, or an `age-dotenv` mapping writes a file whose `allRecipientsAfterWrite` is empty | Change the mode, or complete the declaration; `fly`, `cloudflare`, `cloudflare-worker` and `vercel` serve `backup` alone |
 | `safix::store_write_refused` | safix will not make this write: the value would stay readable, the store cannot carry it, or the write would lock you out | What the message says; the store is as it was |
+| `safix::store_moved` | What the store holds changed after this run read it, and nothing was written: a Kubernetes Secret or a Heroku config var another writer changed, or a GitLab variable another writer created | Run sync again; it compares against what is there now |
+| `safix::store_write_contested` | The store took the write, and it cannot be reported as the declared one: a change to a Heroku app replaced another writer's or could not be shown not to have, or GitLab created a variable otherwise than declared | What the message says; safix writes no more there and takes nothing back |
 | `safix::store_write_not_held` | The store did not give back the value just written | Look at the item with the store's own tool before running safix again |
 | `safix::store_tool_failed` | The target's own command refused over one address | The message shows the command line, which carries no value, and what it said |
 

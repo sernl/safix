@@ -195,7 +195,7 @@
         # named rather than left to the standard environment because its
         # `sha256sum` and `base64` are the references `safix_core::fuzzing`
         # compares the hand-written digest and codec against. `curl` is the
-        # real one the Fly.io and Cloudflare configuration is held to, over loopback,
+        # real one the configuration written for curl is held to, over loopback,
         # which a darwin sandbox does not open.
         safix-rs-test = craneLib.cargoTest (
           withArtifacts

@@ -2406,6 +2406,32 @@ pub(super) fn store_write_refused(
     )
 }
 
+pub(super) fn store_moved(target: &str, address: &str, reason: &str) -> String {
+    format!(
+        "nothing was written to {target} at '{address}': {reason}.\n\
+        \n\
+        safix writes only on top of what this run read, and sends no second write over\n\
+        another writer's. Run safix sync {target} again: it compares against what is\n\
+        there now."
+    )
+}
+
+pub(super) fn store_write_contested(
+    target: &str,
+    address: &str,
+    reason: &str,
+    remedy: &str,
+) -> String {
+    format!(
+        "safix wrote to {target} at '{address}', and {reason}.\n\
+        \n\
+        The mapping is not reported as converged. safix writes nothing more there and\n\
+        takes nothing back.\n\
+        \n\
+        {remedy}"
+    )
+}
+
 pub(super) fn store_write_not_held(target: &str, address: &str) -> String {
     format!(
         "{target} did not give back the value safix wrote to '{address}', so the\n\

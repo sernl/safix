@@ -102,6 +102,10 @@ pub enum StoreTarget {
     CloudflareWorker,
     /// Vercel sensitive environment variables, through `curl` and Vercel's API.
     Vercel,
+    /// GitLab CI/CD variables, through `curl` and GitLab's API.
+    Gitlab,
+    /// Heroku config vars, through `curl` and Heroku's Platform API.
+    Heroku,
 }
 
 impl StoreTarget {
@@ -135,6 +139,8 @@ impl StoreTarget {
         Self::Cloudflare,
         Self::CloudflareWorker,
         Self::Vercel,
+        Self::Gitlab,
+        Self::Heroku,
     ];
 
     /// The word the command line, the modes and the reports name this target
@@ -170,6 +176,8 @@ impl StoreTarget {
             Self::Cloudflare => "cloudflare",
             Self::CloudflareWorker => "cloudflare-worker",
             Self::Vercel => "vercel",
+            Self::Gitlab => "gitlab",
+            Self::Heroku => "heroku",
         }
     }
 
@@ -206,6 +214,8 @@ impl StoreTarget {
             Self::Cloudflare => "flake.safix.cloudflare.mappings",
             Self::CloudflareWorker => "flake.safix.cloudflareWorker.mappings",
             Self::Vercel => "flake.safix.vercel.mappings",
+            Self::Gitlab => "flake.safix.gitlab.mappings",
+            Self::Heroku => "flake.safix.heroku.mappings",
         }
     }
 
@@ -241,6 +251,8 @@ impl StoreTarget {
             Self::Cloudflare => "the cloudflare target",
             Self::CloudflareWorker => "the cloudflare-worker target",
             Self::Vercel => "the vercel target",
+            Self::Gitlab => "the gitlab target",
+            Self::Heroku => "the heroku target",
         }
     }
 
@@ -290,6 +302,8 @@ impl StoreTarget {
             Self::Cloudflare => ["safix-to-cloudflare", "cloudflare-to-safix"],
             Self::CloudflareWorker => ["safix-to-cloudflare-worker", "cloudflare-worker-to-safix"],
             Self::Vercel => ["safix-to-vercel", "vercel-to-safix"],
+            Self::Gitlab => ["safix-to-gitlab", "gitlab-to-safix"],
+            Self::Heroku => ["safix-to-heroku", "heroku-to-safix"],
         }
     }
 
@@ -479,7 +493,19 @@ pub(crate) fn open<'p>(
         | StoreTarget::Fly
         | StoreTarget::Cloudflare
         | StoreTarget::CloudflareWorker
-        | StoreTarget::Vercel => crate::secret_store::open(target, declared, progress),
+        | StoreTarget::Vercel
+        | StoreTarget::Gitlab
+        | StoreTarget::Heroku => crate::secret_store::open(target, declared, progress),
+    }
+}
+
+/// Whether two readings of one address found the same: the same bytes, or
+/// nothing both times.
+pub(crate) fn same(one: Option<&Secret>, other: Option<&Secret>) -> bool {
+    match (one, other) {
+        (Some(one), Some(other)) => one.equals(other),
+        (None, None) => true,
+        _ => false,
     }
 }
 

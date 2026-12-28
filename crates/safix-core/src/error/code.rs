@@ -356,6 +356,8 @@ refusal_codes! {
     StoreItemAbsent => "safix::store_item_absent",
     StoreModeRefused => "safix::store_mode_refused",
     StoreWriteRefused => "safix::store_write_refused",
+    StoreMoved => "safix::store_moved",
+    StoreWriteContested => "safix::store_write_contested",
     StoreWriteNotHeld => "safix::store_write_not_held",
     StoreToolFailed => "safix::store_tool_failed",
     SecretStoreUnavailable => "safix::secret_store_unavailable",

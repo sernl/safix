@@ -144,6 +144,14 @@
           name = "DB_PASSWORD";
           targets = [ "production" ];
         };
+        gitlab = {
+          project = "acme/shop";
+          key = "DB_PASSWORD";
+        };
+        heroku = {
+          app = "web";
+          name = "DB_PASSWORD";
+        };
       };
 
       modesOf =
@@ -264,6 +272,13 @@
             cloudflare = backupOnly;
             cloudflareWorker = backupOnly;
             vercel = backupOnly;
+            gitlab = {
+              push = false;
+              pull = true;
+              two-way = false;
+              backup = true;
+            };
+            heroku = every;
           };
           tagless = [
             "gopass"

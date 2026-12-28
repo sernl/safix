@@ -84,6 +84,17 @@ A Secret that is there receives a merge patch naming the one key, so its other k
 Both reach `kubectl` on standard input, and safix reads the key back afterwards.
 No key and no Secret is ever deleted.
 
+## Another writer
+
+Every Secret carries a `resourceVersion` that changes with each write to it.
+safix sends the one it read with its patch, and the API server refuses a patch whose version is no longer the Secret's.
+So a change somebody else makes after safix read the Secret stays, whichever key it was to, and the mapping is refused with `safix::store_moved`.
+The same refusal covers a Secret somebody creates after safix found none, one removed after safix read it, and a second mapping onto the same Secret whose key changed while safix wrote the first.
+safix never sends the write again by itself.
+Run `safix sync kubernetes` once more: it compares against what is there now.
+
+## What the pods see
+
 Pods do not all notice.
 A Secret mounted as a volume is refreshed in time; one read into an environment variable stays as it was until the pod restarts, and safix restarts nothing.
 
@@ -101,6 +112,7 @@ safix cannot see any of that, so ask whoever runs the cluster before you map a v
 - A context that is not in your kubeconfig, and a server that does not answer, before any Secret is read.
 - A Secret you may not read, which is never taken for an absent one.
 - A write to a Secret marked `immutable`.
+- A write to a Secret that changed, appeared or went away after this run read it.
 - A name or a key Kubernetes would not accept, at evaluation.
 - A declared field: a key holds bytes, and labels belong to the whole Secret.
 
@@ -115,6 +127,9 @@ If you find a secret in one, take it out with `kubectl get configmap <name> -o j
 
 ## What was observed and what was not
 
-`checks.safix-kubernetes-cli` runs the real `kubectl` 1.37 against a small HTTP server that answers as the API does for Secrets, and holds what `kubectl` sends: the manifest and the merge patch from standard input, and other keys left alone.
+`checks.safix-kubernetes-cli` runs the real `kubectl` 1.37 against a small HTTP server that answers as the API does for Secrets, and holds what `kubectl` sends: the manifest and the merge patch with its `resourceVersion` from standard input, and other keys left alone.
+That server compares the versions as Kubernetes documents, and the check holds what `kubectl` prints for its refusals.
 No real cluster was run.
+That a real server refuses a patch against an older version is Kubernetes' documented behaviour and was not observed.
+A server that did not would leave the time between safix's read and its write open to being overwritten.
 What a server decides by itself, permissions, admission, encryption at rest and refusing a change to an immutable Secret, was not observed.
