@@ -1397,8 +1397,8 @@ pub fn listing_row(
             |generator| {
                 generator
                     .description
-                    .clone()
-                    .unwrap_or_else(|| "yes".to_owned())
+                    .as_deref()
+                    .map_or_else(|| "yes".to_owned(), crate::output::inline)
             },
         ),
         placement.key.clone(),
@@ -1462,7 +1462,7 @@ pub fn asked_each_run(entries: &[crate::json::context::Asked]) -> String {
         }
         if let Some(description) = &entry.description {
             out.push_str(": ");
-            out.push_str(description);
+            out.push_str(&crate::output::inline(description));
         }
         out.push('\n');
     }

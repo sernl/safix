@@ -238,6 +238,19 @@ impl Workspace {
         cached(&self.contract, || self.eval(Attribute::Contract))
     }
 
+    /// [`Workspace::contract`] where reading it evaluates no nix: under a
+    /// declaration file the built-in resolver reads, or once it has been read.
+    ///
+    /// # Errors
+    ///
+    /// As [`Workspace::contract`].
+    pub fn contract_at_hand(&self) -> Result<Option<&Contract>> {
+        if self.resolved_without_nix() {
+            return self.contract().map(Some);
+        }
+        Ok(self.contract.get())
+    }
+
     /// How strictly the repository requires a reason before a value is
     /// revealed, as the declarations state it.
     ///

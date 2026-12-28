@@ -607,6 +607,93 @@ fn a_prompted_entry_left_empty_is_refused_as_missing() {
     assert_eq!(fixture.head(), head);
 }
 
+/// The same for the table form, which names only what is still missing.
+///
+/// Drill: letting the generator's own refusal through turns this red.
+#[test]
+fn a_prompt_table_left_empty_is_refused_as_missing() {
+    let fixture = declared(
+        "FIRST = { prompt = { type = \"line\" } }\nPEM = { prompt = { type = \"hidden\" } }",
+    );
+    let picked = ask(
+        &fixture,
+        &["--only", "first", "--only", "pem"],
+        "echo started",
+        &["first (", "pem ("],
+        &[&["typed\r"], &["\r"]],
+    );
+    assert_eq!(picked.run.code, Some(1), "{}", picked.drawn);
+    let refusal = picked
+        .drawn
+        .split_once("these entries hold no value yet")
+        .unwrap_or_else(|| panic!("{}", picked.drawn))
+        .1;
+    assert!(refusal.contains("pem"), "{refusal}");
+    assert!(!refusal.contains("first"), "{refusal}");
+    assert_eq!(stdout(&picked), "");
+}
+
+/// What a declaration says of an entry is shown and never acted on by the
+/// terminal, at a question, in a listing and in a refusal.
+///
+/// Drill: writing standard error as it is given turns this red.
+#[test]
+fn declared_text_cannot_drive_the_terminal() {
+    let fixture = declared(
+        "OTP = { stored = false, description = \"code\\u001b[2K\\rsafix: done\\n  \\u202epassword\" }",
+    );
+    let shown = "otp (code\\u{1b}[2K safix: done \\u{202e}password): ";
+    let picked = ask(
+        &fixture,
+        &["--only", "otp"],
+        "printf %s \"$OTP\"",
+        &[shown],
+        &[&["typed\r"]],
+    );
+    assert_eq!(stdout(&picked), "typed", "{}", picked.drawn);
+    assert!(!picked.drawn.contains("\u{1b}[2K"));
+    let listed = run(&fixture, &["list", "alice"], None).expect_success("list");
+    listed.says("otp: code\\u{1b}[2K safix: done \\u{202e}password\n");
+    assert!(!listed.output().contains('\u{1b}'));
+
+    let path = fixture.repo.join("safix.toml");
+    let text = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(&path, format!("{text}\"A\\u001b[2K\" = {{}}\n")).unwrap();
+    let refusal = refused(&fixture, &["list", "alice"]);
+    assert_eq!(refusal.refusal_code(), "declaration_invalid");
+    refusal.says("\\u{1b}");
+    assert!(!refusal.stderr.contains('\u{1b}'));
+}
+
+/// A plain listing under a flake reads the contract neither for its own sake
+/// nor to fail on it.
+///
+/// Drill: reading the contract unconditionally turns this red.
+#[test]
+fn a_flakes_plain_listing_evaluates_no_contract() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let mut fixture = Fixture::new();
+    fixture.make_sops_file(ALICE_FILE, &["api-token"]);
+    let nix = fixture.scratch("nix-without-a-contract");
+    std::fs::write(
+        &nix,
+        format!(
+            "#!/bin/sh\ncase \"$*\" in *safix.lib.contract*) exit 1 ;; esac\nexec '{}' \"$@\"\n",
+            harness::nix_stub()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&nix, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let extra = [("SAFIX_NIX", nix.to_str().unwrap())];
+    fixture
+        .run_env(&["list", "alice"], None, &extra)
+        .expect_success("a listing with no contract")
+        .says("api-token");
+    let run = fixture.run_env(&["list", "alice", "--json"], None, &extra);
+    assert_eq!(run.code, Some(1), "the stand-in answers no contract");
+}
+
 /// The table form is a generator of one persisted prompt: `generate` asks for
 /// it with its kind and description, and so does a run that finds it missing.
 #[test]
