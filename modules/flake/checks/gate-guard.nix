@@ -65,6 +65,7 @@
         "safix-installer-coexistence"
         "safix-installer-generate-key-kind"
         "safix-installer-hibernation"
+        "safix-installer-hibernation-silent"
         "safix-installer-identity"
         "safix-installer-ordering"
         "safix-installer-overrides"

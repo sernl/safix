@@ -2,8 +2,8 @@
 # safix's stores, read off real `nixosSystem` evaluations.
 #
 # `safix-installer-hibernation` holds the hibernation warning to the hosts that
-# can write an image in plaintext: each row of `hosts` is one configuration,
-# and a row expecting `false` is as much the claim as one expecting `true`.
+# can write an image in plaintext, and `safix-installer-hibernation-silent` its
+# absence to those that cannot: each row of `hosts` is one configuration.
 #
 # `safix-installer-bootloader` holds the refusals of the bootloader phase, that
 # an entry of it wraps whatever installs the boot loader, and that a host with
@@ -11,7 +11,7 @@
 # `safix-installer-bootloader-destinations` holds what an initrd destination and
 # a specialisation may be, and `safix-installer-bootloader-warnings` the
 # warnings, converted entries and containers.
-# They are three because each host is a whole NixOS evaluation, and CI bounds
+# The checks are this many because each host is a whole NixOS evaluation, and CI bounds
 # what evaluating one check may take.
 {
   config,
@@ -308,14 +308,23 @@ in
         };
       };
       tooEarly = "is installed in the activation phase, and nixos-rebuild switch installs the boot loader before that";
+
+      hibernation =
+        name: expected:
+        let
+          held = lib.filterAttrs (host: _: builtins.elem host warnedHosts == expected) hosts;
+        in
+        mkStructuralCheck {
+          inherit name;
+          actual = lib.mapAttrs (_: { modules }: warned "this host can hibernate" modules) held;
+          expected = lib.mapAttrs (_: _: expected) held;
+        };
     in
     {
       checks = lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
-        safix-installer-hibernation = mkStructuralCheck {
-          name = "safix-installer-hibernation";
-          actual = lib.mapAttrs (_: { modules }: warned "this host can hibernate" modules) hosts;
-          expected = lib.mapAttrs (name: _: builtins.elem name warnedHosts) hosts;
-        };
+        safix-installer-hibernation = hibernation "safix-installer-hibernation" true;
+
+        safix-installer-hibernation-silent = hibernation "safix-installer-hibernation-silent" false;
 
         safix-installer-bootloader = mkStructuralCheck {
           name = "safix-installer-bootloader";
