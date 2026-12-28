@@ -897,7 +897,10 @@ fn a_heroku_var_is_absent_only_where_the_app_was_read() {
     let environment = borrowed(&heroku);
     let script = printed(&["--all"], "printf %s \"$API_TOKEN\"");
 
-    fixture.curl_seed("web", &json!({ "releases": [{ "API_TOKEN": "from-heroku", "B": "c" }] }));
+    fixture.curl_seed(
+        "web",
+        &json!({ "releases": [{ "API_TOKEN": "from-heroku", "B": "c" }] }),
+    );
     let held = run(&fixture, &script, &environment).expect_success("a var Heroku holds");
     assert_eq!(stdout(&held), "from-heroku");
     held.says("read from heroku at web/API_TOKEN.");
