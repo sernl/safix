@@ -432,7 +432,9 @@ fn a_derived_entry_takes_its_source_from_either() {
         &[],
     );
     assert!(
-        asked.drawn.contains("cannot be delivered as x509_certificate"),
+        asked
+            .drawn
+            .contains("cannot be delivered as x509_certificate"),
         "{}",
         asked.drawn
     );
