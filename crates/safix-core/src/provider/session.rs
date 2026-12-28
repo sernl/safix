@@ -44,6 +44,7 @@ use crate::access::{self, Access, Supplied};
 use crate::ciphertext::{self, Format};
 use crate::declaration_file::DEFAULT_PROFILE;
 use crate::git::Git;
+use crate::model::Placement;
 use crate::nix::Nix;
 use crate::progress::Silent;
 use crate::{Error, Secret, Workspace, deliver};
@@ -583,7 +584,7 @@ struct Loaded {
 struct Stored {
     name: String,
     path: PathBuf,
-    key: String,
+    placement: Placement,
 }
 
 impl Context {
@@ -740,16 +741,12 @@ const fn keyed_json(format: Format) -> bool {
 
 impl Loaded {
     /// Where `placement`'s value is stored, or `None` when it has no value
-    /// yet: no ciphertext file, or a shared document without its key. Decides
-    /// without decrypting.
+    /// yet: no file, or a shared document without its key. Decides without
+    /// decrypting.
     fn stored(&self, name: &str, placement: &str) -> Result<Option<Stored>, ProtocolError> {
         let found = self
             .workspace
             .resolve(&self.holder, placement)
-            .map_err(|error| refusal(&error))?;
-        let path = self
-            .workspace
-            .vault_absolute(&found.file)
             .map_err(|error| refusal(&error))?;
         // An entry with stores to fall back on is not one that is missing, and
         // the provider asks none: it has no terminal to name the store on, its
@@ -764,10 +761,14 @@ impl Loaded {
                 }))
             }
         };
-        if !path.is_file() {
+        let Some(path) = self
+            .workspace
+            .stored_at(found)
+            .map_err(|error| refusal(&error))?
+        else {
             return unheld();
-        }
-        if !found.key.is_empty() && keyed_json(found.format) {
+        };
+        if found.public.is_none() && !found.key.is_empty() && keyed_json(found.format) {
             let text = std::fs::read_to_string(&path).map_err(|_| {
                 ProtocolError::new(Kind::OperationFailed, "safix::document_operation")
             })?;
@@ -780,7 +781,7 @@ impl Loaded {
         Ok(Some(Stored {
             name: name.to_owned(),
             path,
-            key: found.key.clone(),
+            placement: found.clone(),
         }))
     }
 
@@ -817,11 +818,15 @@ impl Loaded {
             access
                 .record_each(&Silent, access::Mode::Named, &self.holder, &in_document)
                 .map_err(|error| refusal(&error))?;
-            let format = Format::from_path(path).map_err(|error| refusal(&error))?;
             let once = entries.len() > 1
-                && keyed_json(format)
-                && entries.iter().all(|entry| !entry.key.is_empty());
+                && entries.iter().all(|entry| {
+                    let placement = &entry.placement;
+                    placement.public.is_none()
+                        && !placement.key.is_empty()
+                        && keyed_json(placement.format)
+                });
             if once {
+                let format = Format::from_path(path).map_err(|error| refusal(&error))?;
                 let decrypted = self
                     .workspace
                     .sops()
@@ -838,7 +843,7 @@ impl Loaded {
                     let source = ciphertext::Source {
                         path: path.to_path_buf(),
                         format,
-                        key: entry.key.clone(),
+                        key: entry.placement.key.clone(),
                     };
                     let value = ciphertext::extract_json(&document, &source)
                         .map_err(|error| refusal(&error))?;
@@ -848,8 +853,7 @@ impl Loaded {
                 for entry in entries {
                     let decrypted = self
                         .workspace
-                        .sops()
-                        .decrypt_key(path, &entry.key)
+                        .stored_value(&entry.placement, path)
                         .map_err(|error| refusal(&error))?;
                     if decrypted.status != 0 {
                         return Err(response::sops_status(decrypted.status));
