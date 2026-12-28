@@ -1287,12 +1287,14 @@ mod tests {
         assert_eq!(out, b"last words [REDACTED]\n");
         // A child another test forks holds a copy of the reading end until it
         // executes its program, so the end closed here is waited for.
-        let mut left = 500;
-        while rustix::io::write(&out_writer, b"x") != Err(Errno::PIPE) {
-            assert!(left > 0, "the stream was left open");
-            left -= 1;
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
+        let closed = (0..500).any(|_| {
+            let refused = rustix::io::write(&out_writer, b"x") == Err(Errno::PIPE);
+            if !refused {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            refused
+        });
+        assert!(closed, "the stream was left open");
     }
 
     /// A real child writes a value less its last byte and waits on a pipe
