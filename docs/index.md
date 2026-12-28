@@ -41,6 +41,7 @@ Each is a complete tree under [`examples/`](../examples/README.md) that this rep
 - [Templates and services](guides/templates-and-services.md): handing values to a systemd service, templates, `restartUnits` and `reloadUnits`, and values needed before accounts exist.
 - [Migrating from sops-nix and agenix](guides/migrating-from-sops-nix-and-agenix.md): a plan walked end to end, with recovery.
 - [Hardware keys](guides/hardware-keys.md): enrolling a token, uploading it, and the proof it carries.
+- [Upgrading to 0.8](guides/upgrading-to-0-8.md): from 0.7.0 in order, and which steps most repositories can skip.
 - [Upgrading to 0.7](guides/upgrading-to-0-7.md): from 0.6.2 in order, with the edit or command of each step and what to expect.
 - [Runbooks](guides/runbooks/index.md): procedures for exercising the nix-darwin module and hardware enrollment on real hardware, with what to observe and when to stop.
 - [Verifying a release download](guides/verifying-a-release.md): the release archives, checking a checksum and a provenance attestation, and what the archives are not.

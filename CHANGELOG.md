@@ -18,6 +18,110 @@ A change to it is a breaking change whether or not any rust changed.
 
 ## [Unreleased]
 
+## [0.8.0] — 2026-12-28
+
+These changes repair writing into a vault, which no 0.7.0 command could do, and close a way for a note to add a recipient nobody reviewed.
+They add recovery keys, values asked for when a command starts, values read from a mapped store while safix holds none, certificates and keys in the form a program reads, hosts declared before they have a key, values for the boot loader, and four sync targets.
+`Cargo.toml` reads `0.8.0`.
+[Upgrading to 0.8](docs/guides/upgrading-to-0-8.md) gives the steps in order.
+
+**Breaking** (nix surface): a destination in `boot.initrd.secrets` under the link of a safix store, such as `/run/safix/…`, is refused at evaluation; `boot.initrd.network.ssh.hostKeys` naming a safix path as a string makes one.
+The initrd's copy stays in `/run` after the boot, where the installer refuses to replace it, so such a host stopped installing after its first reboot.
+Give the file a path of its own in the initrd, as [the boot loader section](docs/guides/templates-and-services.md) shows.
+**Breaking** (nix surface, `safix.toml`): a note that holds a carriage return, another Unicode line break or a control character other than a line feed or a tab is refused, and so is a storage root holding any of these.
+Retype the note; the first item under Security says why.
+**Breaking** (nix surface): `gitlab`, `heroku`, `vercel` and `cloudflare-worker` are reserved, so a mapping with one of these names is refused.
+Rename the mapping.
+**Breaking** (nix surface): with a vault declared, `flake.safix.lib.audiences` is keyed by the opaque names of the vault's documents, as `placements` is, and its rows carry `sharedKeys`.
+Read it by the file name `placements` gives.
+**Breaking** (command): `safix fix` refuses with `safix::vault_relocation_unclaimed` to move a document into or out of a vault while it holds a value no declaration claims, where it left that value out of the moved document.
+Declare the value or delete it, as the refusal names each.
+**Breaking** (`safix-core`): `Code` gains 18 variants, `install::Phase` gains `Bootloader` and `model::TypedKind` gains `Pkcs12Keystore` and `ReencodedPrivateKey`.
+Public fields are added to `Placement`, `Audience`, `GovernedFiles`, `ContractEntry`, `install`'s manifest types, `access::log::Record` and `Error::ValueMissing`, so code that builds one names them.
+
+### Security
+
+- Look in `.sops.yaml` for a recipient or an anchor you did not declare, if you accept declarations from others.
+  A note is written into that file as a comment, and a carriage return, NEL or a Unicode line or paragraph separator inside one ends the comment for sops, so what followed was read as policy; sops 3.13.3 was seen encrypting to a recipient added this way.
+  It affects `recipient_note` in `safix.toml`, the notes of recovery recipients, and in nix the custody notes of machines and organizations, up to 0.7.0.
+  Such a note is now refused by both forms of declaration, and the policy is not rendered with one.
+- A host that hibernates writes what is in memory to its resume device, the installed values among it, and the documentation said they never reach a disk or swap.
+  Set `security.protectKernelImage = true`, or encrypt the resume device with a key that is not on the disk.
+  A NixOS host that can hibernate to an unencrypted device while safix installs a value now gets a warning at evaluation, which `safix.installer.acceptHibernation` silences; [the threat model](docs/concepts/threat-model.md) covers it, with snapshots and crash dumps.
+- `safix sync kubernetes` could overwrite a change made between its read and its write.
+  Its patch now carries the version it read, and a Secret that changed, appeared or disappeared meanwhile is refused with `safix::store_moved`.
+  The real `kubectl` sends it; a real cluster refusing it was not observed.
+- Names, descriptions and notes from a repository no longer send escape sequences to your terminal through safix's questions, reports and refusals; they are spelled out.
+
+### Added
+
+#### Recovery keys
+
+- `flake.safix.recoveryKeys.<name>`, or `[recovery_keys.<name>]` in `safix.toml`, declares a key kept away from everyday use, with a note saying where.
+  An entry's `recoverableBy` or `recoverable_by` lets that key open the entry, and it opens nothing else.
+  `safix check`, `fix` and `audit` list what each key opens, and [the guide](docs/guides/recovery-keys.md) has the steps to prove one.
+
+#### Values for a command
+
+- `prompt = true` on an entry has `safix run` ask for a missing value, store it and commit it; `prompt = { type, description }` in `safix.toml` chooses how it is asked.
+- `stored = false` declares a value nothing stores: `safix run` asks for it each time, hands it to the command and forgets it.
+- `safix run --ask-missing` asks for missing values for one run and stores none.
+- `fallback` on an entry names mapped stores that `safix run`, `env` and `get` read a value from while safix holds none.
+  A stored value always wins, the next store is asked only when one says the item does not exist, and nothing read this way is stored.
+  A server the repository names is contacted only when your own environment names the same one, in `BAO_ADDR`, `VAULT_ADDR`, `SETEC_SERVER` or `AWS_ENDPOINT_URL`, so that a repository you cloned cannot have your token sent to a server of its choosing.
+  `--no-fallback` turns it off for one run.
+  The stores were stand-ins in every test of it.
+- The access log names the store a value came from and the entries that were asked for, and never an answer.
+
+#### Certificates and keys
+
+- `type`, `from` and `format` deliver part of a stored certificate or key to a command: the certificate, its issuers, the whole chain or the PKCS#8 key, as PEM or DER.
+  `safix.convertedSecrets` installs the same on NixOS, nix-darwin and home-manager.
+  A value that does not convert is refused with `safix::key_unconvertible` before the command starts or a host's secrets change ([guide](docs/guides/certificates-and-keys.md)).
+- The typed generator `pkcs12_keystore` writes a password-protected PKCS#12 file from a key, its certificate and an optional chain, and `reencoded_private_key` rewrites an RSA key as PKCS#1 or PKCS#8, or an EC key as SEC1 or PKCS#8.
+  Both work in `safix.toml` without Nix, given OpenSSL 3 and, on Linux, bubblewrap.
+  The keystores are read back by OpenSSL and by Java 21; NiFi, JDBC drivers and .NET were not run.
+  safix does not import PKCS#12 files; `safix::pkcs12_not_imported` gives the commands that extract one.
+
+#### Hosts
+
+- `flake.safix.machines.<name>.pending = true` declares a host before its recipient is known.
+  Its configuration evaluates and builds; its installer makes the host's identity, refuses with `safix::machine_pending` and prints the recipient to declare; `safix check` fails until it is declared.
+  [Bringing up a new host](docs/guides/unattended-hosts.md) gives one path from the first boot on.
+- `neededFor = "bootloader"` with `acceptUnencryptedBoot = true` installs a value just before the boot loader is, for a `boot.initrd.secrets` source or a GRUB password file.
+  NixOS installs the boot loader before it activates, so a value of the activation phase was missing on the first switch and one switch late after a rotation; an evaluation warning now names such an entry.
+  It is checked on virtual machines with systemd-boot and GRUB.
+
+#### Sync targets
+
+- `gitlab` creates an absent GitLab CI/CD variable of a project or group, and pulls an existing one; it replaces none, because GitLab offers no condition on a replacement and keeps no earlier value ([guide](docs/guides/gitlab-variables.md)).
+- `heroku` serves config vars in all four modes.
+  A sync that writes restarts the app, once for all the vars it sets; a change of another writer's that was replaced is reported with the release that still holds it ([guide](docs/guides/heroku-config-vars.md)).
+- `vercel` creates a sensitive environment variable a project does not have ([guide](docs/guides/vercel-environment-variables.md)).
+- `cloudflare-worker` adds a secret to a new version of one Worker and leaves deploying it to you.
+  Until that version is deployed `wrangler secret put` is refused for the Worker, and its next upload inherits the secret ([guide](docs/guides/cloudflare-worker-secrets.md)).
+- None of the four services was contacted: each was a stand-in written from the service's documentation or source, and each guide says what is unobserved and what safix does where an assumption is wrong.
+
+### Changed
+
+- A commit in a vault says `chore(safix): update the vault` and names no entry, because the vault's history would otherwise publish what its file names hide.
+- A malformed `prompt` in `safix.toml` is refused with `safix::declaration_invalid`; every `prompt` was refused with `safix::declaration_field_refused`.
+- The `check/1`, `list/1`, `sync/1` and `audit/1` documents and the access-log record may carry the new findings and fields.
+- The packaged command carries bubblewrap on Linux, which `SAFIX_BWRAP` overrides.
+- An initrd-phase entry with `restartUnits` or `reloadUnits`, which never took effect, and an embedded initrd identity whose `keyFile` is under `/run`, get an evaluation warning.
+
+### Fixed
+
+- With a vault declared, `safix set`, `generate`, `rotate`, `fix`, `enroll` and `migrate` into declared entries refused with `safix::no_audience_for_file`, and `safix check` missed a changed recipient.
+  The tests used names written by hand on both sides; a check now walks a vault's whole life over the names the module gives.
+  An existing vault needs no migration.
+- `safix check` reports the revoked copy of a shared entry in a vault as a revocation.
+- `safix fix` moves a document into or out of a vault when some names declared in it have no value yet.
+- `safix enroll` commits the audience records of raw age files with the rest.
+- `safix list` prints a generator's description on one line.
+- The guides said that clan's `--fake-prompts` answers prompts, which it does not, and that safix could only overwrite a Worker's secret.
+- [The vault guide](docs/guides/vault.md) described a rotation of the naming key that did not work, and now gives one that is checked.
+
 ## [0.7.0] — 2026-12-27
 
 These changes sync entries with 26 more stores and judge one entry mapped to several stores together, install values as copies and in the activation and initrd phases, encrypt to declared age plugins, mint post-quantum identities by default, and generate a migration plan from agenix, agenix-rekey or sops-nix.
