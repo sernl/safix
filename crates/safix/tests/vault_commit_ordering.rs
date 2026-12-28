@@ -194,3 +194,65 @@ fn adduser_with_a_vault_declared_still_commits_once_with_no_trailer() {
         "a single-root commit carries no trailer: {message}"
     );
 }
+
+/// The audience record the ceremony's re-wrap writes for a raw age file is
+/// committed with the file it describes, with a vault and without one.
+#[test]
+fn an_enrollment_commits_the_audience_records_it_wrote() {
+    for in_vault in [false, true] {
+        let mut fixture = Fixture::new();
+        fixture.seed_declarations();
+        let deploy = fixture.place_raw_age("alice", "deploy-key");
+        let alice = fixture.alice.clone();
+        fixture.set_raw_age_audience(&deploy, &["alice"], &[&alice]);
+        fixture.git(&["add", "--all"]);
+        fixture.git(&[
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "fixture: declarations",
+        ]);
+        let mut environment = fixture.card_env();
+        if in_vault {
+            let vault = fixture.declare_vault();
+            environment = enroll_env(&fixture, &vault);
+        } else {
+            environment.extend([
+                ("SAFIX_CARD_STUB_SERIALS".to_owned(), SERIAL.to_owned()),
+                ("SAFIX_CARD_STUB_RECIPIENT".to_owned(), CARD.to_owned()),
+                ("SAFIX_CARD_STUB_STATE".to_owned(), "provisioned".to_owned()),
+                ("SAFIX_CARD_STUB_EXPECTED_PIN".to_owned(), PIN.to_owned()),
+            ]);
+        }
+        let extra = as_pairs(&environment);
+        fixture
+            .run_env(&["set", "alice", "deploy-key"], Some("CANARY-age"), &extra)
+            .expect_success("giving alice a raw age file");
+
+        // One more reader than the record names, so the re-wrap rewrites both.
+        let widened = fixture.new_recipient();
+        fixture.set_raw_age_audience(&deploy, &["alice"], &[&alice, &widened]);
+        fixture
+            .run_on_terminal(
+                &[
+                    "enroll",
+                    "alice",
+                    "--no-store-pin",
+                    "--trust-declared-recipients",
+                ],
+                PIN_LINE,
+                &extra,
+            )
+            .says("re-encrypted");
+
+        assert_eq!(fixture.status(), "", "enroll left the repository dirty");
+        if in_vault {
+            assert_eq!(
+                fixture.vault_git(&["status", "--porcelain", "--", "secrets", "state"]),
+                "",
+                "enroll left the vault dirty"
+            );
+        }
+    }
+}

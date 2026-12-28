@@ -136,6 +136,16 @@ pub(crate) fn record_for<'a>(placements: &'a Placements, file: &str) -> Option<&
         .find_map(|placement| placement.audience_record.as_deref())
 }
 
+/// Every audience record a placement names, once each, in path order.
+pub(crate) fn records(placements: &Placements) -> std::collections::BTreeSet<&str> {
+    placements
+        .0
+        .values()
+        .flat_map(|held| held.values())
+        .filter_map(|placement| placement.audience_record.as_deref())
+        .collect()
+}
+
 /// Write this line to the record at this vault-relative path.
 ///
 /// Through a candidate beside the target and a rename, registered with
