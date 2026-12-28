@@ -1,0 +1,15 @@
+[project]
+name = "fixture"
+revision = "1.0"
+
+[users.alice]
+recipient = "age1fixturedeclaaa0000000000000000000000000000000000000000000000"
+
+[profiles.default]
+SSH_KEY = { held_by = "alice", type = "ssh_private_key", generate = { files = { SSH_PUBLIC = { output = "public", secret = false } } } }
+SSH_PUBLIC = { held_by = "alice" }
+
+[keepassxc.mappings.key]
+mode = "two-way"
+safix = { user = "alice", name = "ssh_public" }
+kdbx = { path = "key" }

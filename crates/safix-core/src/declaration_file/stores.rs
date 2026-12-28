@@ -1989,7 +1989,8 @@ impl Reader<'_> {
     }
 
     /// The messages that follow from the entry a mapping names: one nobody
-    /// holds, one a generator also produces, one no store is ever offered.
+    /// holds, one a generator also produces, a public output one would write,
+    /// one no store is ever offered.
     fn placement_rules(&self, target: &Target, mappings: &[Value]) -> Vec<String> {
         let at = |id: &str| format!("{}.mappings.{id}", target.option);
         let text = at_pointer;
@@ -2024,6 +2025,25 @@ impl Reader<'_> {
             if pulls && generated {
                 messages.push(format!(
                     "{} is {mode} into flake.safix.users.{}.{}, which a generator also produces — two producers for one value, and the winner is whichever ran last",
+                    at(&text(m, "/id")),
+                    text(m, "/safix/user"),
+                    text(m, "/safix/name"),
+                ));
+            }
+        }
+        for (m, placement) in &sound {
+            let mode = text(m, "/mode");
+            let held = |field: &str| {
+                placement
+                    .and_then(|p| p.get(field))
+                    .is_some_and(|value| !value.is_null())
+            };
+            if (mode.ends_with("-to-safix") || mode == "two-way")
+                && held("public")
+                && !held("generator")
+            {
+                messages.push(format!(
+                    "{} is {mode} into flake.safix.users.{}.{}, which is a public output: only its generator writes it, and a value from another place would not belong to what it minted",
                     at(&text(m, "/id")),
                     text(m, "/safix/user"),
                     text(m, "/safix/name"),

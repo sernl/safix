@@ -872,7 +872,10 @@ fn duplicate(value: &Secret) -> Result<Secret> {
 fn empty_source(workspace: &Workspace, link: &Link<'_>) -> Error {
     let file = workspace
         .resolve(&link.safix.user, &link.safix.name)
-        .map_or_else(|_| String::new(), |placement| placement.file.clone());
+        .map_or_else(
+            |_| String::new(),
+            |placement| placement.stored_file().to_owned(),
+        );
     let minted_by = workspace.placements().ok().and_then(|placements| {
         placements
             .minted_by(&link.safix.user, &link.safix.name)

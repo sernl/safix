@@ -807,7 +807,7 @@ impl Workspace {
     #[must_use]
     pub fn no_value_yet(user: &str, name: &str, placement: &Placement) -> Error {
         Error::NoValueYet {
-            file: placement.public.as_ref().unwrap_or(&placement.file).clone(),
+            file: placement.stored_file().to_owned(),
             name: name.to_owned(),
             user: user.to_owned(),
             verb: if placement.public.is_some() {

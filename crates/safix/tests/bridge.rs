@@ -597,3 +597,27 @@ fn sync_appears_in_the_help_with_all_three_directions() {
     help.says("two-way");
     help.says("--direction");
 }
+
+/// A public output is exported to clan from its plaintext file, and audited
+/// against it.
+#[test]
+fn a_public_output_is_exported_from_its_plaintext_file() {
+    let public = "public/safix/users/alice/host-key/value";
+    let mut fixture = Fixture::new();
+    fixture.seed_public_output("host-key", public);
+    fixture.seed_mapping(
+        "host",
+        "safix-to-clan",
+        (MACHINE, "ssh", "public"),
+        ("alice", "host-key"),
+    );
+    fixture.write(public, "ssh-ed25519 AAAA");
+
+    assert_eq!(bridge(&fixture, &["audit", "clan"], &[]).code, Some(1));
+    bridge(&fixture, &["sync", "clan"], &[]).expect_success("exporting a public output");
+    assert_eq!(
+        fixture.clan_holds(MACHINE, "ssh/public").as_deref(),
+        Some("ssh-ed25519 AAAA")
+    );
+    bridge(&fixture, &["audit", "clan"], &[]).expect_success("both sides hold the public output");
+}

@@ -542,7 +542,7 @@ fn one_export(
     mapping: &Mapping,
 ) -> Result<Outcome> {
     let placement = workspace.resolve(&mapping.safix.user, &mapping.safix.name)?;
-    let file = placement.file.clone();
+    let file = placement.stored_file().to_owned();
 
     let Some(outgoing) = held_for(workspace, mapping)? else {
         return Ok(Outcome::Refused(Error::SourceHasNoValue {
@@ -624,6 +624,7 @@ pub(crate) fn endpoints(mapping: &Mapping) -> (String, String) {
 /// with an empty value before it asks for one, so "the file exists and the key
 /// decrypts to nothing" is a state a value has never been written into and is
 /// not distinguishable from a value that is legitimately empty by decrypting.
+/// A public output is read from its plaintext file, and an empty one is absent.
 ///
 /// Addressed by the three names rather than by a [`Mapping`] because
 /// [`crate::sync`] asks the same question about a mapping of its own: what safix
@@ -636,6 +637,13 @@ pub(crate) fn held_by_safix(
     name: &str,
 ) -> Result<Option<Secret>> {
     let placement = workspace.resolve(user, name)?;
+    if placement.public.is_some() {
+        return workspace
+            .stored_at(placement)?
+            .map(|path| workspace.stored_value(placement, &path))
+            .transpose()
+            .map(|read| read.map(|read| read.value));
+    }
     let key = placement.key.clone();
     let relative = placement.file.clone();
     let absolute = workspace.vault_absolute(&relative)?;

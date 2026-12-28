@@ -130,6 +130,8 @@
           recipient = "age1fixtureaaa00000000000000000000000000000000000000000000000";
           private.tok = { };
           private.minted.generator.script = ''printf '%s' x > "$out/minted"'';
+          private.minted.generator.files.minted-pub.secret = false;
+          private.minted-pub = { };
         };
         bob = {
           recipient = "age1fixturebbb00000000000000000000000000000000000000000000000";
@@ -253,6 +255,17 @@
 
           pullOntoGeneratedMessages = violations fleet {
             mappings.a = mapping "1password-to-safix" "alice" "minted" "fixture-vault" "minted";
+          };
+
+          # Dropping `publicPulled` empties this. The modes that only read safix's
+          # side are declared beside the two refused and are not named.
+          ontoPublicMessages = violations fleet {
+            mappings = {
+              a = mapping "1password-to-safix" "alice" "minted-pub" "fixture-vault" "a";
+              b = mapping "two-way" "alice" "minted-pub" "fixture-vault" "b";
+              c = mapping "safix-to-1password" "alice" "minted-pub" "fixture-vault" "c";
+              d = mapping "backup" "alice" "minted-pub" "fixture-vault" "d";
+            };
           };
 
           twoWayOntoGeneratedMessages = violations fleet {
@@ -397,6 +410,11 @@
 
           pullOntoGeneratedMessages = [
             "flake.safix.onepassword.mappings.a is 1password-to-safix into flake.safix.users.alice.minted, which a generator also produces — two producers for one value, and the winner is whichever ran last"
+          ];
+
+          ontoPublicMessages = [
+            "flake.safix.onepassword.mappings.a is 1password-to-safix into flake.safix.users.alice.minted-pub, which is a public output: only its generator writes it, and a value from another place would not belong to what it minted"
+            "flake.safix.onepassword.mappings.b is two-way into flake.safix.users.alice.minted-pub, which is a public output: only its generator writes it, and a value from another place would not belong to what it minted"
           ];
 
           twoWayOntoGeneratedMessages = [

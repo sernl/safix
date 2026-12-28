@@ -152,6 +152,8 @@
           recipient = "age1fixtureaaa00000000000000000000000000000000000000000000000";
           private.tok = { };
           private.minted.generator.script = ''printf '%s' x > "$out/minted"'';
+          private.minted.generator.files.minted-pub.secret = false;
+          private.minted-pub = { };
         };
         bob = {
           recipient = "age1fixturebbb00000000000000000000000000000000000000000000000";
@@ -302,6 +304,17 @@
             mappings.a = mapping "keepassxc-to-safix" "alice" "minted" "alice/minted";
           };
 
+          # Dropping `publicPulled` empties this. The modes that only read safix's
+          # side are declared beside the two refused and are not named.
+          ontoPublicMessages = violations fleet {
+            mappings = {
+              a = mapping "keepassxc-to-safix" "alice" "minted-pub" "a";
+              b = mapping "two-way" "alice" "minted-pub" "b";
+              c = mapping "safix-to-keepassxc" "alice" "minted-pub" "c";
+              d = mapping "backup" "alice" "minted-pub" "d";
+            };
+          };
+
           twoWayOntoGeneratedMessages = violations fleet {
             mappings.a = mapping "two-way" "alice" "minted" "alice/minted";
           };
@@ -442,6 +455,11 @@
 
           pullOntoGeneratedMessages = [
             "flake.safix.keepassxc.mappings.a is keepassxc-to-safix into flake.safix.users.alice.minted, which a generator also produces — two producers for one value, and the winner is whichever ran last"
+          ];
+
+          ontoPublicMessages = [
+            "flake.safix.keepassxc.mappings.a is keepassxc-to-safix into flake.safix.users.alice.minted-pub, which is a public output: only its generator writes it, and a value from another place would not belong to what it minted"
+            "flake.safix.keepassxc.mappings.b is two-way into flake.safix.users.alice.minted-pub, which is a public output: only its generator writes it, and a value from another place would not belong to what it minted"
           ];
 
           twoWayOntoGeneratedMessages = [

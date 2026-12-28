@@ -584,6 +584,15 @@ pub struct Placement {
     pub rotation: Option<Rotation>,
 }
 
+impl Placement {
+    /// The file holding this entry's value: a public output's plaintext file, or
+    /// the document.
+    #[must_use]
+    pub fn stored_file(&self) -> &str {
+        self.public.as_deref().unwrap_or(&self.file)
+    }
+}
+
 /// `user -> name -> placement`, the whole of what the command resolves against.
 ///
 /// A [`BTreeMap`] rather than a hash map at both levels: `list` and `check`

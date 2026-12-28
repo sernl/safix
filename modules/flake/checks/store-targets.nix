@@ -30,6 +30,8 @@
           private.tok = { };
           private.other = { };
           private.minted.generator.script = ''printf '%s' x > "$out/minted"'';
+          private.minted.generator.files.minted-pub.secret = false;
+          private.minted-pub = { };
         };
       };
 
@@ -124,6 +126,23 @@
                 key = "hosts/0";
               };
             };
+          };
+          ontoPublic = violations "sopsFile" {
+            mappings =
+              lib.mapAttrs
+                (
+                  key: mode:
+                  mapping "sopsFile" mode "minted-pub" {
+                    inherit key;
+                    file = foreign;
+                  }
+                )
+                {
+                  a = "sops-file-to-safix";
+                  b = "two-way";
+                  c = "safix-to-sops-file";
+                  d = "backup";
+                };
           };
           shared = violations "sopsFile" {
             mappings = {
@@ -272,6 +291,10 @@
         };
         expected = {
           sound = [ ];
+          ontoPublic = [
+            "flake.safix.sopsFile.mappings.a is sops-file-to-safix into flake.safix.users.alice.minted-pub, which is a public output: only its generator writes it, and a value from another place would not belong to what it minted"
+            "flake.safix.sopsFile.mappings.b is two-way into flake.safix.users.alice.minted-pub, which is a public output: only its generator writes it, and a value from another place would not belong to what it minted"
+          ];
           shared = [
             "flake.safix.sopsFile.mappings.d names the secret 'absent', which flake.safix.users.alice does not hold"
             "flake.safix.sopsFile.mappings.c is two-way into flake.safix.users.alice.minted, which a generator also produces — two producers for one value, and the winner is whichever ran last"
