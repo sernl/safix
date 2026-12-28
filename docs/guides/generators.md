@@ -468,7 +468,7 @@ The sources are judged before anything is written:
 
 A keystore anyone who reads it can open is written only for `empty_password = true` in place of `password`.
 The keystore is encrypted with AES-256-CBC under PBKDF2 with HMAC-SHA-256 and 200,000 iterations, and nothing weaker is offered.
-Java opens it with a password of printable ASCII characters only, so choose one of those for a Java program; the `password` type writes one.
+Java opens it with a password of printable ASCII characters, and Java 21 refuses any other, so choose one of those for a Java program; the `password` type writes one.
 
 The finished file is opened again with the password, and its key, certificate and chain are compared with the sources, before it is stored.
 The entry may be read only by people who can read every encrypted source, since it holds what they hold: to grant `nifi-keystore` to a machine, grant it the key, the password and any certificate you store encrypted as well.

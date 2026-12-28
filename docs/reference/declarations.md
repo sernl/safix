@@ -676,7 +676,7 @@ What a source holds is judged when the value is minted, and refused with `safix:
 A PKCS#12 file as any of the first three is refused with `safix::pkcs12_not_imported`.
 
 A keystore is written with AES-256-CBC, PBKDF2 with HMAC-SHA-256 and 200,000 iterations, and an HMAC-SHA-256 integrity check of 200,000 iterations; .NET's default loader accepts up to 300,000 in one derivation.
-Java's PKCS#12 reader does not accept a password outside printable ASCII for this encryption.
+Give a keystore Java opens a password of printable ASCII characters: Java 21 refuses any other for this encryption, though Java 25 accepts them.
 Before a value is stored it is read back: the keystore is opened with its password and its key, certificate and chain are compared with the sources, and a re-encoded key's public half is compared with the source's.
 
 ### In `safix.toml`

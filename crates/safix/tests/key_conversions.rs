@@ -342,8 +342,8 @@ fn a_keystore_holds_the_key_the_certificate_and_the_chain_it_was_given() {
     }
 }
 
-/// Java is the reader the type is for. It takes no password outside printable
-/// ASCII for this encryption, which the reference says.
+/// Java is the reader the type is for. The password is printable ASCII, which is
+/// what the reference asks for: whether another opens differs between releases.
 #[test]
 fn java_reads_the_keystore() {
     if !ready() || !installed("keytool") {
@@ -356,33 +356,24 @@ fn java_reads_the_keystore() {
     set(&fixture, "key", &authority.read("rsa.key"));
     set(&fixture, "cert", &authority.read("rsa.crt"));
     set(&fixture, "chain", &authority.read("inter.crt"));
-    let keytool = |password: &str| {
-        set(&fixture, "pw", password);
-        fixture
-            .run_env(
-                &["generate", "--regenerate", "alice", "store"],
-                None,
-                &[NO_NIX],
-            )
-            .expect_success("a keystore for java");
-        let archive = stored(&fixture, "store");
-        password_file(&fixture, password);
-        harness::confined("keytool")
-            .args([
-                "-J-Dfile.encoding=UTF-8",
-                "-list",
-                "-v",
-                "-storetype",
-                "PKCS12",
-            ])
-            .arg("-keystore")
-            .arg(&archive)
-            .arg("-storepass:file")
-            .arg(fixture.work.join("tmp").join("password"))
-            .output()
-            .unwrap()
-    };
-    let read = keytool("-pass:two words");
+    let password = "-pass:two words";
+    set(&fixture, "pw", password);
+    fixture
+        .run_env(
+            &["generate", "--regenerate", "alice", "store"],
+            None,
+            &[NO_NIX],
+        )
+        .expect_success("a keystore for java");
+    let archive = stored(&fixture, "store");
+    password_file(&fixture, password);
+    let read = harness::confined("keytool")
+        .args(["-list", "-v", "-storetype", "PKCS12", "-keystore"])
+        .arg(&archive)
+        .arg("-storepass:file")
+        .arg(fixture.work.join("tmp").join("password"))
+        .output()
+        .unwrap();
     let said = String::from_utf8_lossy(&read.stdout).into_owned();
     assert!(read.status.success(), "{said}");
     for expected in [
@@ -394,10 +385,6 @@ fn java_reads_the_keystore() {
     ] {
         assert!(said.contains(expected), "{expected} is not in:\n{said}");
     }
-    assert!(
-        !keytool("pässwörd").status.success(),
-        "java now reads a password outside ASCII; the reference says it does not"
-    );
 }
 
 #[test]
