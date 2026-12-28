@@ -328,7 +328,10 @@ fn the_source_of_a_converted_entry_is_asked_for() {
     );
     assert_eq!(picked.run.code, Some(1), "{}", picked.drawn);
     let said = format!("{}{}", picked.drawn, picked.run.stderr);
-    assert!(said.contains("safix::key_unconvertible"), "{said}");
+    assert!(
+        said.contains("leaf cannot be delivered as x509_certificate"),
+        "{said}"
+    );
     assert!(!said.contains("CANARY-no"), "{said}");
     assert_eq!(stdout(&picked), "");
 }
@@ -673,7 +676,7 @@ fn declared_text_cannot_drive_the_terminal() {
 fn a_flakes_plain_listing_evaluates_no_contract() {
     use std::os::unix::fs::PermissionsExt as _;
 
-    let mut fixture = Fixture::new();
+    let fixture = Fixture::new();
     fixture.make_sops_file(ALICE_FILE, &["api-token"]);
     let nix = fixture.scratch("nix-without-a-contract");
     std::fs::write(
