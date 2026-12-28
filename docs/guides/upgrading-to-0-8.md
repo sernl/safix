@@ -42,13 +42,16 @@ $ safix check
 Update the command on every machine that runs safix against this repository, including CI runners.
 A project with a `safix.toml` and no Nix updates the command alone.
 
-Three new refusals can appear at evaluation:
+These refusals can appear at evaluation:
 
 | The message says | Do this |
 | --- | --- |
 | A note or a storage root holds a line break or a control character | Retype it; a note may still span lines |
 | A mapping is called `gitlab`, `heroku`, `vercel` or `cloudflare-worker` | Rename the mapping |
+| A `<target>-to-safix` or `two-way` mapping names a generator's public output | Use `safix-to-<target>` or `backup` |
 | A `boot.initrd.secrets` destination lies under a safix store | Give it a path of its own in the initrd, as in step 4 |
+
+If `safix check` reports `safix::check::unclaimed_value` for a public output, an earlier `safix set` or pull stored a copy nothing reads; run the command the finding prints.
 
 ## Step 3: read the hibernation warning
 

@@ -191,7 +191,7 @@ Entries the highlight passed through without resting, and every entry under `--n
 
 ### Requirement: A record carries metadata and never a value
 
-Each record SHALL be one JSON object on one line with `schema`, `time`, `run`, `seq`, `verb`, `mode`, `holder`, `entry` or `entries`, `outcome`, `reason`, `reason_source`, `actor` (`uid`, `user`, `agent`, `agent_variable`), `ppid` and `repository`, and for `run` only the program's first argument word.
+Each record SHALL be one JSON object on one line with `schema`, `time`, `run`, `seq`, `verb`, `mode`, `holder`, `entry` or `entries`, `outcome`, `reason`, `reason_source`, `actor` (`uid`, `user`, `agent`, `agent_variable`), `ppid` and `repository`, and for `run` only the program's first argument word and, where the run asked for values that nothing stores, `asked`, the names of those entries.
 No record SHALL contain a value, a fragment of one, a digest of one, or a command's further arguments.
 
 #### Scenario: A canary value never reaches the log
@@ -209,6 +209,11 @@ No record SHALL contain a value, a fragment of one, a digest of one, or a comman
 - **WHEN** a record is written
 - **THEN** its `schema` field is `access-log-record/1`, and the major number changes only when a field is removed or its meaning changes
 - **AND** `safix log` reads every major it was released with
+
+#### Scenario: A run that asked for a value
+
+- **WHEN** a run asks for `otp`, declared `stored = false`, and is answered
+- **THEN** its record's `asked` is `["otp"]`, the answer is nowhere in the log, and a run that asked for nothing has no `asked` field
 
 ### Requirement: The log lives in the user's state directory, owner-only
 
@@ -319,3 +324,29 @@ It SHALL be refused with `safix::user_config_unusable` when it is not a regular 
 
 - **WHEN** `safix install` runs during activation with no `HOME` and no state directory
 - **THEN** it behaves exactly as it did before this change, writes no record, and is not refused for the log
+
+### Requirement: A value read from a mapped store is recorded with the store that answered
+
+A value `run`, `env` or `get` reads from a mapped store SHALL be recorded once the store has answered and before any value of the run is delivered.
+Where that record cannot be written under the failure mode `refuse`, nothing SHALL be delivered.
+The record SHALL carry `fallback`, an object of each such entry to the word of the store that answered, and every other record SHALL omit it.
+
+#### Scenario: The store that answered is recorded
+
+- **WHEN** `safix run` reads `api_token` from 1Password with the log enabled
+- **THEN** the run's one record is in the log before the command is started, its `fallback` is `{"api_token": "1password"}`, and `safix log` shows the store beside the entry
+
+#### Scenario: One record for both sources
+
+- **WHEN** a run took `held` from openbao and was answered for `code`, declared `stored = false`
+- **THEN** its one record carries `"fallback": {"held": "openbao"}` and `"asked": ["code"]`
+
+#### Scenario: A store that refused leaves no record
+
+- **WHEN** the store ends the run with its refusal
+- **THEN** no value was revealed and no record is written
+
+#### Scenario: safix held every value
+
+- **WHEN** no value of a run came from a store
+- **THEN** its record is the one it wrote before this field existed

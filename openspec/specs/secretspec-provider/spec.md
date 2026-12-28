@@ -124,6 +124,7 @@ The endpoint SHALL advertise no coordinate beyond `item`, and SHALL refuse any o
 ### Requirement: Missing means not placed, and every failure is an error
 
 The endpoint SHALL return `missing` only when the declarations place no value at the address or the placed value has not been stored.
+A placed value that has not been stored and whose entry declares `fallback` SHALL be an error of kind `operation_failed` whose message is `safix::fallback_not_served`, from `provider.get`, `provider.get_many` and `provider.exists` alike, and no store SHALL be asked.
 Every other failure SHALL be an error with a stable kind, never `missing`.
 
 #### Scenario: An undeclared key
@@ -135,6 +136,11 @@ Every other failure SHALL be an error with a stable kind, never `missing`.
 
 - **WHEN** the holder holds the entry and its document does not exist
 - **THEN** the result is `missing`
+
+#### Scenario: An entry resting on a fallback
+
+- **WHEN** the entry declares `fallback = ["openbao"]` and safix holds no value for it
+- **THEN** the response is the error `safix::fallback_not_served`, and no store client is started
 
 #### Scenario: An entry the holder does not hold
 
@@ -331,3 +337,12 @@ A process killed by an uncaught signal MAY leave the flag on.
 
 - **WHEN** a session ends normally, by a write failure, or by a frame its reader did not take
 - **THEN** every duplicate of the output descriptor sees the non-blocking flag as it was before the session
+
+### Requirement: The endpoint refuses an entry nothing stores
+
+A read of an entry declared `stored = false`, by convention or by reference, SHALL be answered with an error saying that `safix run` asks for it, and SHALL NOT be answered `not_found`.
+
+#### Scenario: An unstored entry is read
+
+- **WHEN** `provider.get` names `OTP`, declared `stored = false`
+- **THEN** the response is an error naming `safix::entry_not_stored`, and nothing is decrypted

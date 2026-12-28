@@ -182,6 +182,7 @@ Each mapping acted on SHALL be reported as unchanged, updated, absent at source,
 ### Requirement: Each transferred mapping is its own commit
 
 A transfer SHALL commit each mapping separately, naming the mapping, and SHALL NOT combine several mappings into one commit.
+With a vault declared the commit SHALL still be the mapping's own and SHALL name nothing, as every commit at the vault root does.
 
 #### Scenario: One mapping, one commit
 
@@ -196,7 +197,7 @@ A transfer SHALL commit each mapping separately, naming the mapping, and SHALL N
 
 #### Scenario: The commit names the mapping and not the value
 
-- **WHEN** a transfer's commit message is read
+- **WHEN** a transfer's commit message is read and no vault is declared
 - **THEN** it names the mapping and the direction
 - **AND** it names no value
 

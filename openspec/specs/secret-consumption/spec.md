@@ -306,7 +306,7 @@ When the store cannot be unmounted, it SHALL be left empty and the command that 
 
 ### Requirement: Finix hosts consume safix at system scope
 
-The package SHALL publish a Finix consumption module under both `finixModules.safix` and `finixModules.default`, installing through activation steps alone, and SHALL refuse at evaluation what Finix cannot honour: service hooks and the initrd phase.
+The package SHALL publish a Finix consumption module under both `finixModules.safix` and `finixModules.default`, installing through activation steps alone, and SHALL refuse at evaluation what Finix cannot honour: service hooks, the initrd phase and the bootloader phase.
 
 #### Scenario: A Finix host installs its phases in order
 
@@ -331,5 +331,14 @@ No value SHALL be encrypted to a machine before its real recipient is declared.
 
 #### Scenario: A grant before enrolment is refused
 
-- **WHEN** a value is granted to a machine whose recipient is null
+- **WHEN** a value is granted to a machine whose recipient is null and which is not declared pending
 - **THEN** evaluation refuses, stating that no copy can be encrypted to it
+
+### Requirement: A pending machine's configuration builds before any value exists
+
+The configuration of a machine declared pending SHALL evaluate and build with every installed path known, whether or not its files exist yet.
+
+#### Scenario: A pending host's configuration builds
+
+- **WHEN** a value nobody has set yet is granted to a pending machine and a service on it reads the installed path
+- **THEN** the configuration evaluates and builds with that path

@@ -860,12 +860,12 @@ The note SHALL NOT fail the run.
 ### Requirement: check's exit status follows its failing findings
 
 `safix check` SHALL exit non-zero when at least one failing finding is reported and zero otherwise.
-Every finding SHALL fail except the SSH tag-match note.
+Every finding SHALL fail except one a requirement calls a note, and its `fails` flag SHALL say which it is.
 The closing line SHALL count failing findings only.
 
 #### Scenario: Notes alone exit zero
 
-- **WHEN** the only findings are tag-match notes
+- **WHEN** the only findings are notes
 - **THEN** `check` prints them, closes by stating that no drift was found and that the notes above qualify it, and exits zero
 
 #### Scenario: A failing finding beside a note exits non-zero
@@ -914,7 +914,7 @@ Any other entry file SHALL remain a plain nix file.
 
 ### Requirement: check judges requiredness and presence groups per profile
 
-`check` SHALL report a missing value as failing only for a required placement, and as a non-failing finding, saying whether a default covers it, for an optional or defaulted one.
+`check` SHALL report a missing value as failing only for a required placement resting on no fallback, and otherwise as a note saying whether a default covers it.
 It SHALL report a presence group as failing when an `at_least_one` group has no member present or an `exactly_one` group has other than one, naming the profile, the group and its members.
 With no declaration file, every placement SHALL be required and the report SHALL be what it was before this requirement.
 
@@ -1320,7 +1320,7 @@ A `--reason` with no following value SHALL be refused as an option needing a val
 #### Scenario: The usage forms
 
 - **WHEN** the help for `get`, `view` and `edit` is read
-- **THEN** the forms are `get [--reason <text>] [<user>] <name>`, `view [--no-preview] [--reason <text>] [<user>] [<name>]` and `edit [--allow-disk-staging] [--no-preview] [--reason <text>] [<user>] <name>`
+- **THEN** the forms are `get [--no-fallback] [--reason <text>] [<user>] <name>`, `view [--no-preview] [--reason <text>] [<user>] [<name>]` and `edit [--allow-disk-staging] [--no-preview] [--reason <text>] [<user>] <name>`
 - **AND** each help names `SAFIX_REASON`, the access log, and `safix log`
 
 #### Scenario: get's output is unchanged
@@ -1675,3 +1675,63 @@ A child that sets the terminal modes it needs for its own reads SHALL run under 
 
 - **WHEN** `safix prune` runs without `--yes` and its standard input ends before an answer
 - **THEN** the run is refused with `safix::prune_declined` and nothing is removed
+
+### Requirement: Declared text is shown inert
+
+What safix writes to standard error, and a description `list` prints, SHALL carry no control character but a line feed and a tab and no mark that reorders text; each SHALL be written as `\u{…}`.
+A declared description SHALL be shown on one line.
+
+#### Scenario: An escape sequence in a description
+
+- **WHEN** an entry a run asks for is described with an escape sequence that clears the line
+- **THEN** the question shows the sequence spelled out, and the terminal acts on none of it
+
+### Requirement: A listing evaluates no contract it does not need
+
+Under a flake, `list` with neither `--json` nor a selected profile SHALL NOT evaluate the contract, and SHALL NOT name the entries declared `stored = false`.
+
+#### Scenario: A contract that does not evaluate
+
+- **WHEN** `flake.safix.lib.contract` fails to evaluate and `safix list` runs without `--json`
+- **THEN** it prints the person's entries and exits 0
+
+### Requirement: The command says what a pending machine cannot read
+
+`safix check` SHALL report each machine declared pending as `safix::check::machine_pending`, in prose and in its JSON document, listing every file whose audience names it, and SHALL exit non-zero while one stands.
+A write that lands in such a file SHALL succeed and SHALL name the machine and say that `safix fix` admits it once its recipient is declared.
+
+#### Scenario: A value set before enrolment
+
+- **WHEN** `safix set alice api-token` writes a file shared with the pending machine web
+- **THEN** the value is encrypted to alice, and the run says that web cannot read it yet
+- **AND** `safix check` reports web and the file, and exits 1
+
+#### Scenario: The machine is enrolled
+
+- **WHEN** web's recipient is declared, `pending` is removed and `safix fix` runs
+- **THEN** web's identity opens the file, the value is unchanged, and `check` no longer reports web
+
+### Requirement: A public output is read from its plaintext file
+
+`safix get` and `safix view` SHALL print a public output's bytes from the plaintext file its placement names, at the vault root when a vault is declared, and SHALL record the access as they do for a secret.
+
+#### Scenario: A minted public output
+
+- **WHEN** a generator has written a public output and `safix get` names it
+- **THEN** standard output is the file's bytes, the same `safix run` delivers
+
+#### Scenario: One that was never minted
+
+- **WHEN** its plaintext file is absent or empty
+- **THEN** the run refuses with `safix::no_value_yet`, naming that file and `safix generate`
+
+### Requirement: check lists the entries that rest on a fallback
+
+`check` SHALL report an entry that holds no value and declares `fallback` as a note, `safix::check::rests_on_fallback`, in place of a missing value.
+The finding SHALL name its stores in order and the `safix sync` command that stores it from each, and SHALL say that no profile installs it.
+`check` SHALL ask no store, and SHALL NOT report a presence group that has no member present and one resting on a fallback.
+
+#### Scenario: An entry rests on a fallback
+
+- **WHEN** a required entry declaring `fallback = ["openbao"]` holds no value
+- **THEN** `check` lists it as resting on openbao, starts no store client, and exits zero for that finding

@@ -37,6 +37,12 @@ Read it by the file name `placements` gives.
 **Breaking** (command): `safix fix` refuses with `safix::vault_relocation_unclaimed` to move a document into or out of a vault while it holds a value no declaration claims, where it left that value out of the moved document.
 Declare the value or delete it, as the refusal names each.
 It refuses with `safix::vault_relocation_conflict` where a name holds one value in the repository and another in the vault, where it left the readable copy behind and said nothing; delete the one that is wrong.
+**Breaking** (nix surface, `safix.toml`): a `<target>-to-safix` or `two-way` mapping onto a public output of a generator is refused at evaluation, clan mappings included, because a pull stored an encrypted copy nothing reads and left the public file as it was.
+Use `safix-to-<target>` or `backup`.
+**Breaking** (command): `safix set`, `edit`, `import` and `migrate` refuse a public output with `safix::public_not_editable`; `set` stored an encrypted copy nothing reads and reported success, and `import` and `migrate` refused with other codes.
+Run the `safix generate` command the refusal names.
+**Breaking** (command): `safix check` fails with `safix::check::unclaimed_value` where such a copy is left.
+Run the command it prints, which removes the copy.
 **Breaking** (`safix-core`): `Code` gains 20 variants, `install::Phase` gains `Bootloader` and `model::TypedKind` gains `Pkcs12Keystore` and `ReencodedPrivateKey`.
 Public fields are added to `Placement`, `Audience`, `GovernedFiles`, `ContractEntry`, `install`'s manifest types, `access::log::Record` and `Error::ValueMissing`, so code that builds one names them.
 
@@ -117,6 +123,8 @@ Public fields are added to `Placement`, `Audience`, `GovernedFiles`, `ContractEn
   The tests used names written by hand on both sides; a check now walks a vault's whole life over the names the module gives.
   An existing vault needs no migration.
 - `safix get` and `safix view` print a public output, where they refused with "document key does not exist".
+- The secretspec endpoint serves a public output, which it answered as missing.
+- `safix sync` and `safix audit` read a mapped public output from its plaintext file; a push was refused as holding no value, and an audit could call an empty store agreeing.
 - `safix fix` finishes a move into a vault document that already exists.
 - `safix check` reports the revoked copy of a shared entry in a vault as a revocation.
 - `safix fix` moves a document into or out of a vault when some names declared in it have no value yet.

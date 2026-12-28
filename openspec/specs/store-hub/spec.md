@@ -108,3 +108,73 @@ It SHALL refuse a mirror naming an undeclared user, group or scope, one that cov
 
 - **WHEN** a mirror's leg is `two-way` and its glob selects an entry a generator produces
 - **THEN** evaluating the projection fails, naming the expanded mapping as a second producer
+
+### Requirement: No store holds or receives an unstored entry
+
+Both resolvers SHALL refuse a mapping of any target and a mirror's `names` item that names an entry declared `stored = false`, saying that the entry is not stored.
+A mirror's glob or scope that selects one SHALL pass over it.
+
+#### Scenario: A mapping names it
+
+- **WHEN** a mapping's `safix.name` is `otp`, declared `stored = false`
+- **THEN** resolution is refused, saying it is declared `stored = false`
+
+#### Scenario: A glob selects it
+
+- **WHEN** a mirror's `names` is `["*"]` and a user holds `token` beside the unstored `otp`
+- **THEN** the mirror expands to a mapping of `token` alone
+
+### Requirement: A store is read for a delivery only where absence is certain
+
+An adapter SHALL be named by an entry's `fallback` only when its "no such item" cannot also mean that the item is there and withheld from this account.
+Where a client reports as absent what it could not look at, or answers with one of several items, the adapter SHALL refuse a delivery's read of that address.
+The reference SHALL list every target, whether it may be named, and why not.
+
+#### Scenario: An unreadable directory of a pass store
+
+- **WHEN** a delivery reads an entry whose directory the account cannot read
+- **THEN** the read is refused naming the path, rather than taken as absent
+
+#### Scenario: An AWS secret without a current version
+
+- **WHEN** the secret exists and has no version under `AWSCURRENT`
+- **THEN** the read is refused, rather than taken as absent from the service's `ResourceNotFoundException`
+
+#### Scenario: sync is unchanged
+
+- **WHEN** `safix sync` reads the same address
+- **THEN** its outcome is what it was
+
+### Requirement: An unused new target changes no projection
+
+`flake.safix.lib.stores` SHALL leave out `cloudflare-worker` and `vercel` while no mapping, hand-written or expanded from a mirror, names them, under a flake and under a declaration file alike.
+
+#### Scenario: A repository that maps nothing to them
+
+- **WHEN** a repository declares no mapping of either target
+- **THEN** its `stores` projection has neither word and is otherwise what it was
+
+### Requirement: A store can take back a write it cannot confirm
+
+After a store's last write of a run the engine SHALL ask its adapter once which of the run's writes the store does not hold as asked, and SHALL report each of those as refused with the adapter's reason instead of as written.
+A store that names none SHALL be reported as before.
+
+#### Scenario: A store finds that a write did not hold
+
+- **WHEN** an adapter names a mapping's write as unconfirmed after the last write
+- **THEN** the mapping is reported as refused with that reason and the run fails
+
+#### Scenario: A repository that declares no such store
+
+- **WHEN** `safix sync` runs over stores that confirm each write by itself
+- **THEN** its report is what it was before the engine asked
+
+### Requirement: A store may take the pushes of a run together
+
+Where a store says that pushes of a run belong together, the run SHALL hand them to it at once, after every pull, and SHALL report the outcome the store gives for each mapping.
+A store that says nothing SHALL be given each push by itself.
+
+#### Scenario: One of several is refused
+
+- **WHEN** a store takes three pushes together and refuses the second
+- **THEN** the first and the third are reported as updated and the second as refused

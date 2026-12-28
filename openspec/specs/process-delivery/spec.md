@@ -91,7 +91,7 @@ A variable outside `[A-Za-z_][A-Za-z0-9_]*`, a reserved variable, and two select
 
 ### Requirement: The contract's delivery fields are applied at delivery
 
-For each selected entry `run` and `env` SHALL apply, in order: decryption, `encoding` decoding, `extract`, then `composed`; and then deliver the result as a variable or, where `as_path` holds, as a file.
+For each selected entry `run` and `env` SHALL apply, in order: decryption, `encoding` decoding, `extract`, a conversion, then `composed`; and then deliver the result as a variable or, where `as_path` holds, as a file.
 A required entry with no stored value and no `default`, and a selection violating a presence group, SHALL be refused naming every such entry at once.
 
 #### Scenario: A default stands in for a missing optional value
@@ -139,13 +139,19 @@ A required entry with no stored value and no `default`, and a selection violatin
 
 ### Requirement: Delivery never writes the repository
 
-`run` and `env` SHALL NOT generate, prompt for, store or commit any value, and SHALL NOT modify any file under the repository or vault root.
+`env` SHALL NOT generate, prompt for, store or commit any value, and `run` SHALL store and commit only a value typed at the terminal for an entry declared `prompt` or under `--set-missing`.
+Neither SHALL mint a value or modify any other file under the repository or vault root.
 
 #### Scenario: A declared generator does not run
 
 - **WHEN** a selected entry declares `generate` or a generator and holds no value
 - **THEN** the run refuses with `safix::value_missing`, naming `safix generate`
 - **AND** the repository's status is unchanged
+
+#### Scenario: A value asked for and not stored
+
+- **WHEN** a run asks for an entry declared `stored = false`, or for any entry under `--ask-missing`
+- **THEN** the repository's history and status are unchanged
 
 ### Requirement: A value the environment cannot carry is delivered as a file or refused
 
@@ -396,6 +402,7 @@ The masked values SHALL be the delivered values, every value one is composed or 
 ### Requirement: Masking matches a value's common spellings at any split
 
 Each masked value SHALL be matched as its bytes, without one trailing line break, in standard and URL-safe base64 with and without padding, percent-encoded, and JSON-escaped, at any split across the command's writes.
+A converted value SHALL also be matched as the bytes of each block delivered, and one delivered as DER as its PEM and as the lines `base64` wraps it into.
 A spelling shorter than 6 bytes SHALL NOT be matched, and output that may begin a value SHALL be held back at most 100 ms.
 
 #### Scenario: A value stalled before its last byte is masked once
@@ -417,6 +424,11 @@ A spelling shorter than 6 bytes SHALL NOT be matched, and output that may begin 
 
 - **WHEN** the command prints the value base64-encoded, percent-encoded and inside a JSON string
 - **THEN** none of the three spellings appears in the output
+
+#### Scenario: A converted key is masked in both encodings
+
+- **WHEN** a masked run is handed a private key as a DER file and prints the file, its base64, and the PEM `openssl` reads from it
+- **THEN** each is printed as `[REDACTED]`
 
 ### Requirement: Masking leaves the command's process behaviour unchanged
 
@@ -448,3 +460,319 @@ It SHALL NOT ask for an entry the selection does not name, and SHALL refuse with
 
 - **WHEN** the same run has no terminal on standard input
 - **THEN** it is refused with `safix::missing_needs_terminal`
+
+### Requirement: run asks for a prompted entry holding no value
+
+When a selected entry, or one a selected entry is composed or extracted from, is declared `prompt` and holds no value, `run` SHALL ask for it at the terminal, store and commit the answer, and deliver it.
+`prompt = true` SHALL be asked for and stored as `set --missing` does, and a `prompt` table SHALL be asked for with its type and description and stored as `generate` does.
+An entry that holds a value SHALL NOT be asked for.
+
+#### Scenario: The first run asks and later ones do not
+
+- **WHEN** `token` is declared `prompt = true` and holds no value, and `safix run --only token -- <command>` runs twice
+- **THEN** the first run asks for it, commits it and starts the command with it, and the second asks for nothing
+
+#### Scenario: An empty answer
+
+- **WHEN** the question is answered with nothing
+- **THEN** nothing is stored and the run is refused with `safix::value_missing`
+
+#### Scenario: A table prompt
+
+- **WHEN** `pem` is declared `prompt = { type = "multiline-hidden", description = "the key" }`
+- **THEN** both `safix generate <user> pem` and a run selecting it ask for several lines without echo, showing `the key`
+
+### Requirement: run asks for an unstored entry each time and keeps nothing
+
+A run SHALL ask once for each entry declared `stored = false` that is selected or that a selected entry is composed from, and SHALL deliver the answer with the entry's `variable`, `as_path`, `encoding`, `extract` and masking as it delivers a stored value.
+The answer SHALL reach the command alone: no file, commit, record or digest of it SHALL be written, apart from the staging root of an entry delivered as a file.
+
+#### Scenario: Asked for at each run
+
+- **WHEN** `otp` is declared `stored = false` and two runs selecting it are answered differently
+- **THEN** each command receives its own answer, and neither answer is found in the repository, its history or the access log
+
+#### Scenario: Composed from an unstored entry
+
+- **WHEN** a scope lists `login`, composed from `${OTP}`, and `otp`
+- **THEN** the run asks for `otp` once and delivers both
+
+#### Scenario: An empty answer
+
+- **WHEN** the question is answered with nothing
+- **THEN** a required entry is refused with `safix::answer_empty` before anything is decrypted, and an optional one is left out
+
+#### Scenario: A presence group
+
+- **WHEN** an unstored entry shares an `exactly_one` group with a stored one
+- **THEN** a run asks for it only while the stored one holds no value
+
+### Requirement: run asks in the order of the selection
+
+Questions SHALL follow the order of the scope's list, or of `--only`, or the names' order under `--all`, an entry read by a composed one standing where that one does, and those whose answers are stored SHALL come first.
+
+#### Scenario: A scope's order
+
+- **WHEN** a scope lists `mid`, composed from `${ZETA}` and `${ALPHA}`, and then `alpha`, and both components are unstored
+- **THEN** the run asks for `zeta`, then `alpha`, once each
+
+### Requirement: run settles the reason and the stores before it asks
+
+`run` SHALL settle the reason for the access, and then ask the mapped stores of the entries that declare `fallback`, before it puts any question to the operator.
+It SHALL ask only for what no store holds, and SHALL judge a presence group by what the stores answered.
+Every stored answer SHALL be committed before an unstored value is asked for.
+
+#### Scenario: No reason is given
+
+- **WHEN** a reason is required, none is given, and the run selects `token`, declared `prompt = true`, holding no value
+- **THEN** the run is refused with `safix::reason_required`, nothing is asked for and nothing is committed
+
+#### Scenario: A store and the operator in one run
+
+- **WHEN** a run selects `held`, which openbao holds, `kept`, declared `prompt = true` with a `fallback` holding no such item, and `code`, declared `stored = false`
+- **THEN** openbao is asked for both, `kept` is asked for and committed, `code` is asked for, and one access record names `held` under `fallback` and `code` under `asked`
+
+#### Scenario: A group a store satisfies
+
+- **WHEN** `code`, unstored, shares an `exactly_one` group with `token`, which a store answers for
+- **THEN** `code` is not asked for
+
+### Requirement: --ask-missing asks without storing
+
+Under `--ask-missing`, `run` SHALL ask for each entry `--set-missing` would ask for, an entry declared `prompt` included, and SHALL store nothing.
+`--ask-missing` with `--set-missing` SHALL be refused as a usage error.
+
+#### Scenario: A missing value for one run
+
+- **WHEN** `token` holds no value and `safix run --ask-missing --only token -- <command>` is answered
+- **THEN** the command receives the answer, and `token` still holds no value
+
+#### Scenario: A generated entry
+
+- **WHEN** the selection holds an entry a generator mints and that holds no value
+- **THEN** the run is refused with `safix::value_missing` before anything is asked for
+
+### Requirement: The questions are put to the terminal
+
+An entry a declaration or `--ask-missing` has `run` ask for SHALL be read from the controlling terminal and never from standard input.
+With no controlling terminal the run SHALL be refused with `safix::prompt_needs_terminal`, naming each, before anything is asked for or decrypted, and before a store is opened where the question is certain.
+What was typed before a question appeared SHALL be discarded, and the terminal's attributes SHALL be restored however the run ends.
+
+#### Scenario: No terminal
+
+- **WHEN** a run selecting `otp` and `token`, both to be asked for, has no controlling terminal
+- **THEN** it is refused naming both, and the command is not started
+
+#### Scenario: No terminal, and a store decides
+
+- **WHEN** a run with no terminal selects an entry declared `prompt = true` and `fallback`, and its store says the item does not exist
+- **THEN** it is refused with `safix::prompt_needs_terminal` once the store has answered
+
+#### Scenario: Typed ahead
+
+- **WHEN** a line is typed while the declarations are evaluated
+- **THEN** it answers nothing
+
+#### Scenario: Interrupted
+
+- **WHEN** Ctrl-C or Ctrl-D is typed at the question
+- **THEN** the command is not started and the terminal's echo is on again
+
+### Requirement: A verb that reads a stored value names an unstored entry as one
+
+`get`, `view`, `set`, `edit`, `generate`, `import` and `env` SHALL refuse an entry declared `stored = false`, or one read from it, with `safix::entry_not_stored`, and SHALL NOT report it as holding no value or answer with another profile's.
+`env --all` SHALL leave out such entries and name them on standard error.
+
+#### Scenario: get
+
+- **WHEN** `safix get alice otp` runs and `otp` is declared `stored = false`
+- **THEN** it is refused with `safix::entry_not_stored`
+
+#### Scenario: A profile that stops storing an entry
+
+- **WHEN** the default profile stores `kept` and `production` declares it `stored = false`
+- **THEN** `safix --profile production get alice kept` is refused, and does not print the default profile's value
+
+#### Scenario: Everything but what is not stored
+
+- **WHEN** `safix env --all --format json` runs
+- **THEN** it prints the stored entries and names `otp` as left out
+
+### Requirement: A certificate or key is converted in memory at delivery
+
+`run` and `env` SHALL deliver a converted declaration as the first certificate of its source, every certificate after it, all of them, or the one PKCS#8 private key, as its `type` says.
+Certificates SHALL keep the order they are stored in; whether each issued the one before it SHALL NOT be claimed to be verified.
+The stored value and the key's structure SHALL NOT change.
+
+#### Scenario: What is delivered is what openssl writes
+
+- **WHEN** a bundle of a key, a leaf and two issuers, with text between the blocks, is delivered as each type and encoding
+- **THEN** each value equals what `openssl` writes from the same certificate or key
+
+#### Scenario: A private key in a bundle stays out of a chain
+
+- **WHEN** a bundle holding a private key is delivered as a certificate, a chain or an issuer chain
+- **THEN** the value holds certificates alone
+
+### Requirement: What does not convert is refused by what it is
+
+The source SHALL be read as PEM blocks, with LF or CRLF line endings and any text outside them, or as one DER structure.
+Each block delivered SHALL carry the label its type delivers and hold one complete DER structure shaped as that type.
+
+#### Scenario: A value that does not convert starts nothing
+
+- **WHEN** the source is empty or malformed, holds a block whose label disagrees with its bytes, holds no certificate or no issuer where one is asked for, or for a key holds one in another structure, an encrypted one or several
+- **THEN** the run refuses with `safix::key_unconvertible` before the command starts, naming the entry, the type and what was found
+- **AND** no byte of the value, its label included, appears in the refusal
+
+### Requirement: A value safix does not hold is read from the stores its entry names
+
+When a selected entry, or one a selected value is composed or extracted from, holds no value in safix and declares `fallback`, `run`, `env` and `get` SHALL read it from the stores named, in order, each at the address its mapping declares.
+A value safix holds SHALL win, and no store SHALL be opened for it.
+A store SHALL be opened only when an entry reaches it, and once per run.
+
+#### Scenario: safix holds the value
+
+- **WHEN** an entry declaring `fallback = ["openbao"]` holds a value in safix and is delivered
+- **THEN** safix's value is delivered and no store client is started
+
+#### Scenario: Two entries rest on one store
+
+- **WHEN** two selected entries are read from openbao
+- **THEN** its session is checked once
+
+### Requirement: A server only the repository names is not contacted
+
+Before a store is opened, `run`, `env` and `get` SHALL compare each server address the declarations give a store they may ask with the one the store client's own environment variable names.
+They SHALL ignore the case of scheme and host, the scheme's default port and a closing slash.
+Where the variable is unset or differs, the run SHALL be refused with `safix::fallback_server_unconfirmed` before any client is started, and no flag SHALL waive it.
+
+#### Scenario: The operator names no server
+
+- **WHEN** `[openbao] address = "https://bao.example.com"` is declared, an entry resting on openbao is selected and neither `BAO_ADDR` nor `VAULT_ADDR` is set
+- **THEN** the run is refused with `safix::fallback_server_unconfirmed`, naming the address, `BAO_ADDR` and `safix sync`, and no process of any store is started
+
+#### Scenario: The operator names another server
+
+- **WHEN** `VAULT_ADDR` names a server other than the one declared for hashicorp-vault
+- **THEN** the run is refused alike, and neither server is contacted
+
+#### Scenario: The operator names the same server
+
+- **WHEN** `BAO_ADDR` is `HTTPS://Bao.Example.com:443/` and the declared address is `https://bao.example.com`
+- **THEN** the declared address is asked
+
+#### Scenario: A later store in the list
+
+- **WHEN** `fallback = ["1password", "openbao"]` and openbao's declared address is not confirmed
+- **THEN** the run is refused before 1Password is asked
+
+#### Scenario: A deliberate sync
+
+- **WHEN** `safix sync openbao` runs with no variable set
+- **THEN** the declared address is reached as before
+
+### Requirement: A client is not configured by the repository
+
+`run`, `env` and `get` SHALL refuse with `safix::fallback_config_in_repository`, before any client is started, a store whose client's configuration variable or local configuration leads into the repository or its vault.
+A declared setting that becomes part of a vendor's host name and is not letters, digits and hyphens, and a setting beginning with `-`, SHALL be refused alike with `safix::store_declaration_unreadable`.
+
+#### Scenario: A kubeconfig in the clone
+
+- **WHEN** `KUBECONFIG` names a file in the repository, by a relative path, an absolute one or a link, and an entry rests on kubernetes
+- **THEN** the run is refused and kubectl is not started
+
+### Requirement: Only "no such item" moves a delivery to the next store
+
+The next store SHALL be asked only when the one before it answers that the item does not exist.
+A store that is signed out, locked, unreachable, denies the read, finds several items, answers what safix cannot read, or holds the item without a value SHALL end the run with a refusal, and no later store SHALL be asked.
+
+#### Scenario: The first store has no such item
+
+- **WHEN** `fallback = ["openbao", "1password"]`, openbao answers that the path does not exist and 1Password holds the item
+- **THEN** 1Password's value is delivered
+
+#### Scenario: The first store is signed out
+
+- **WHEN** openbao refuses the operator's token
+- **THEN** the run ends with openbao's own refusal, 1Password is not started, and no command is started
+
+#### Scenario: The item is there without a value
+
+- **WHEN** the item exists in openbao and is empty
+- **THEN** the run is refused with `safix::fallback_empty`, naming the entry, the store and the address, and 1Password is not asked
+
+#### Scenario: No store holds it
+
+- **WHEN** every store named answers that the item does not exist and the entry is required
+- **THEN** the run is refused with `safix::value_missing`, naming each store and the address it was asked for
+
+#### Scenario: An optional entry and a default
+
+- **WHEN** no store holds an optional entry, or one declaring a `default`
+- **THEN** the first is left out and the default of the second is delivered
+
+### Requirement: A value read from a store is announced, delivered and not kept
+
+Standard error SHALL name the entry and each store that answered for it, with the address, and SHALL NOT show the value.
+Encoding, extraction, composition, file delivery and masking SHALL treat the value as they treat a stored one, byte for byte as the store holds it.
+safix SHALL NOT write the value into the repository, cache it, commit it, or write to the store, and SHALL leave a two-way mapping's record of the last agreement as it was.
+
+#### Scenario: The answer is named
+
+- **WHEN** 1Password answers for `api_token`
+- **THEN** standard error names `api_token`, `1password` and the item's address
+
+#### Scenario: Nothing is stored
+
+- **WHEN** a run delivered a value from a store
+- **THEN** the repository's status and its head are what they were, and the store recorded no write
+
+### Requirement: `--no-fallback` reads no store
+
+`run`, `env` and `get` SHALL accept `--no-fallback`, under which an entry safix holds no value for is judged as if it declared no `fallback`.
+
+#### Scenario: A required entry
+
+- **WHEN** `safix run --all --no-fallback -- <command>` selects a required entry that rests on a fallback
+- **THEN** it is refused with `safix::value_missing` and no store client is started
+
+### Requirement: The stores are asked before the operator
+
+Where an entry that rests on a fallback is also declared `prompt = true`, or is selected under `--set-missing` or `--ask-missing`, `run` SHALL ask its stores first and the operator only when each has said that it holds no such item.
+A store that cannot answer SHALL end the run and SHALL NOT lead to a question.
+`env` and `get` SHALL NOT put the question.
+
+#### Scenario: A store holds a prompted entry
+
+- **WHEN** `token` is declared `prompt = true` and `fallback = ["openbao"]`, and openbao holds it
+- **THEN** the run delivers openbao's value with no terminal, and commits nothing
+
+#### Scenario: No store holds it
+
+- **WHEN** openbao answers that the item does not exist
+- **THEN** the run asks for `token`, and stores the answer unless `--ask-missing` is given
+
+#### Scenario: The store is sealed
+
+- **WHEN** openbao cannot answer
+- **THEN** the run ends with its refusal and nothing is asked for
+
+### Requirement: What cannot change is refused before a store is asked
+
+`run` and `env` SHALL refuse a selected required entry that holds no value, names no store and is not to be asked for before any store is opened, and SHALL judge presence groups once the stores have answered.
+
+#### Scenario: Another entry is missing
+
+- **WHEN** `other` holds no value and declares no `fallback`, beside `api_token` that declares one
+- **THEN** the run is refused naming `other`, and no store client is started
+
+#### Scenario: A presence group
+
+- **WHEN** an `exactly_one` group holds one member stored in safix and one a store answers for
+- **THEN** the run is refused with `safix::presence_violated`
+
+#### Scenario: Only what no store holds is typed
+
+- **WHEN** `run --set-missing` selects `api_token`, which openbao holds, and `other`, which nothing holds
+- **THEN** `other` alone is asked for and committed, and `api_token` is delivered and not stored

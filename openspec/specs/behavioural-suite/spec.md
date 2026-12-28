@@ -351,3 +351,22 @@ Where `SAFIX_TEST_REQUIRE_SANDBOX` is set the skip SHALL be a failure, and every
 - **WHEN** `checks.safix-integration` fails on either linux job, where the envelope is required
 - **THEN** the suite and every check whose derivation has the suite among its inputs are left out of the build and named in the job summary, together with any check this runner leaves out for want of a hypervisor
 - **AND** every other check is built, and the job fails for that first failure rather than at the job's time limit
+
+### Requirement: The stand-in's vault projections are held to the modules' own
+
+The projections the integration harness hands the command with a vault declared SHALL be compared with the ones the published modules evaluate to over the same fleet, and a difference in a document name, key, public output, record, audience, governed file or creation rule SHALL fail the suite or a flake check.
+
+#### Scenario: One side of a projection moves alone
+
+- **WHEN** the modules name a vault document in one projection otherwise than the committed evaluation does
+- **THEN** `safix-vault-fixtures` fails
+- **AND** when the harness does, the test comparing it with that evaluation fails
+
+### Requirement: The life of a vault runs over evaluated projections
+
+A flake check SHALL run the packaged command over two git repositories whose every projection is evaluated from the published modules, through a vault's first value, a move into it, writing, generating, listing, migrating, a changed recipient reported and repaired, an enrollment, a rotation, delivery to a process, an installation of its manifest, and a move out of it.
+
+#### Scenario: A projection is keyed by a name no other projection uses
+
+- **WHEN** `audiences` is keyed by readable names while a vault is declared
+- **THEN** `safix-vault-lifecycle` fails
