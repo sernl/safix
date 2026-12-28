@@ -84,6 +84,9 @@ fn a_value_written_before_enrolment_reaches_the_host_through_fix() {
 
 #[test]
 fn generate_and_rotate_say_which_machine_cannot_read_what_they_wrote() {
+    if !harness::envelope_or_skip() {
+        return;
+    }
     let mut fixture = awaiting();
     fixture.seed_generator(
         "minted",
