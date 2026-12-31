@@ -148,8 +148,8 @@ fn bash_completes_entry_names() {
     );
 }
 
-fn literal_file_candidates(shell: &str) {
-    let project = Project::new("literal-files").expect("the project cannot be made");
+fn literal_file_candidates(shell: &str, fixture: &str) {
+    let project = Project::new(fixture).expect("the project cannot be made");
     let names = [
         "input $(touch pwned)",
         "input 'quoted'",
@@ -193,14 +193,14 @@ fn literal_file_candidates(shell: &str) {
 #[test]
 fn bash_keeps_file_candidates_literal_without_bash_completion() {
     if available(&["bash"]) {
-        literal_file_candidates("bash");
+        literal_file_candidates("bash", "literal-files");
     }
 }
 
 #[cfg(target_os = "macos")]
 #[test]
 fn bash_on_macos_keeps_file_candidates_literal() {
-    literal_file_candidates("/bin/bash");
+    literal_file_candidates("/bin/bash", "literal-files-system");
 }
 
 #[test]
