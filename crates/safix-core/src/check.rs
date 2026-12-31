@@ -1686,7 +1686,7 @@ pub fn orphaned_files(workspace: &Workspace) -> Result<Vec<String>> {
 /// Every regular file under `root`, relative to `base`, a `.git` directory
 /// and symbolic links left out; [`fenced`] has already refused a root that
 /// is or sits under one.
-fn files_under(base: &Path, root: &str) -> Result<Vec<String>> {
+pub(crate) fn files_under(base: &Path, root: &str) -> Result<Vec<String>> {
     let unreadable = |path: &Path, cause| Error::FileUnreadable {
         path: path.display().to_string(),
         cause,

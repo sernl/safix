@@ -35,7 +35,7 @@ use crate::progress::{Progress, log, note};
 use crate::secret::Secret;
 use crate::sops::document;
 use crate::workspace::Workspace;
-use crate::{git, scratch, stamps};
+use crate::{scratch, stamps};
 
 /// Where the value comes from.
 ///
@@ -121,6 +121,7 @@ pub fn run_committing(
 
     workspace.refuse_unwalkable_storage()?;
     refuse_bad_repository_state(workspace, &[(workspace.vault_root(), relative.as_str())])?;
+    workspace.prepare_write(&relative)?;
 
     let absolute = workspace.vault_absolute(&relative)?;
     let candidate = candidate_path(&absolute);
@@ -160,7 +161,7 @@ pub fn run_committing(
             let config = workspace.stage_vault_rules()?;
             let _quiet = scratch::quiet();
             workspace.sops().create_empty_document(
-                workspace.vault_root(),
+                workspace.document_root(),
                 &relative,
                 &key,
                 &candidate,
@@ -208,27 +209,23 @@ pub fn run_committing(
     // for a write that did not happen. Staging the one path is what makes the
     // question answerable, and it is the same staging the commit below repeats.
     let value_path = std::slice::from_ref(&relative);
-    workspace.git().stage(workspace.vault_root(), value_path)?;
+    let changed = if let Some(session) = &workspace.signed {
+        session.changed(&relative)?
+    } else {
+        workspace.git().stage(workspace.vault_root(), value_path)?;
+        workspace
+            .git()
+            .has_staged_changes(workspace.vault_root(), value_path)?
+    };
     let mut written = vec![relative.clone()];
-    if workspace
-        .git()
-        .has_staged_changes(workspace.vault_root(), value_path)?
-    {
+    if changed {
         // After the value is in place and before the commit that names both, so
         // the stamp and the value it dates land in one commit or in none.
         stamps::touch(workspace, placement, stamps::now())?;
         written.push(placement.stamp_record.clone());
     }
 
-    let identity = workspace.git().author_identity(workspace.root())?;
-    git::commit_written_files(
-        workspace.git(),
-        workspace.vault_root(),
-        progress,
-        workspace.vault_message(subject),
-        &written,
-        Some(&identity),
-    )?;
+    workspace.commit_documents(progress, workspace.vault_message(subject), &written)?;
     crate::pending::disclose(workspace, progress, std::slice::from_ref(&relative))?;
     if workspace.vault_root() != workspace.root() {
         progress.write(&workspace.disclose_lock_bump());

@@ -188,6 +188,16 @@ struct Verb {
 /// to the question the help already answers.
 const VERBS: &[Verb] = &[
     Verb {
+        grammar: &grammar::SIGN,
+        help: usage::SIGN,
+        run: sign_command,
+    },
+    Verb {
+        grammar: &grammar::TRUST,
+        help: usage::TRUST,
+        run: trust_command,
+    },
+    Verb {
         grammar: &grammar::INIT,
         help: usage::INIT,
         run: onboarding::init_command,
@@ -431,6 +441,7 @@ fn run(arguments: &[String]) -> Result<ExitCode, Refusal> {
             subcommand: subcommand.clone(),
         });
     };
+    let _ = UNATTENDED.set(subcommand == "rotate" && rest.iter().any(|s| s == "--due"));
     if !json::requested() {
         return (verb.run)(rest);
     }
@@ -471,6 +482,14 @@ fn parse_globals(arguments: &[String]) -> Result<(Nix, Option<String>, &[String]
     let mut rest = arguments;
     loop {
         match rest {
+            [option, tail @ ..] if option == grammar::ALLOW_OLDER.spelling => {
+                let _ = ALLOW_OLDER.set(true);
+                rest = tail;
+            }
+            [option, tail @ ..] if option == grammar::ACCEPT_RECIPIENTS.spelling => {
+                let _ = ACCEPT_RECIPIENTS.set(true);
+                rest = tail;
+            }
             [option, value, tail @ ..] if option == grammar::PROFILE.spelling => {
                 profile = Some(value.clone());
                 rest = tail;
@@ -514,6 +533,9 @@ static NIX: OnceLock<Nix> = OnceLock::new();
 /// The profile `--profile` selected, read by [`workspace`] over whatever
 /// `SAFIX_PROFILE` selected.
 static PROFILE: OnceLock<Option<String>> = OnceLock::new();
+static ALLOW_OLDER: OnceLock<bool> = OnceLock::new();
+static ACCEPT_RECIPIENTS: OnceLock<bool> = OnceLock::new();
+static UNATTENDED: OnceLock<bool> = OnceLock::new();
 
 /// The workspace `--entry`, `SAFIX_ENTRY`, `--nixpkgs` and `SAFIX_NIXPKGS`
 /// name, in place of [`Workspace::discover`]'s environment-only form.
@@ -522,10 +544,54 @@ static PROFILE: OnceLock<Option<String>> = OnceLock::new();
 /// directly, so `--entry`'s precedence over `SAFIX_ENTRY` is applied
 /// uniformly rather than by each subcommand remembering to read it.
 fn workspace() -> Result<Workspace, Refusal> {
-    Ok(
-        Workspace::discover_with(NIX.get().cloned().unwrap_or_default())?
-            .with_profile(PROFILE.get().cloned().flatten()),
-    )
+    Ok(Workspace::discover_for(
+        NIX.get().cloned().unwrap_or_default(),
+        safix_core::signing::Options {
+            allow_older: ALLOW_OLDER.get().is_some(),
+            accept_recipients: ACCEPT_RECIPIENTS.get().is_some(),
+            unattended: UNATTENDED.get().copied().unwrap_or_default(),
+        },
+    )?
+    .with_profile(PROFILE.get().cloned().flatten()))
+}
+
+fn manage(action: safix_core::signing::Action<'_>) -> Result<ExitCode, Refusal> {
+    safix_core::signing::manage(
+        NIX.get().cloned().unwrap_or_default(),
+        action,
+        &Terminal,
+        &mut prompt::Prompted,
+    )?;
+    Ok(ExitCode::SUCCESS)
+}
+
+fn sign_command(args: &[String]) -> Result<ExitCode, Refusal> {
+    use safix_core::signing::Action;
+    manage(match args {
+        [arg] if arg == grammar::ADOPT.spelling => Action::Adopt,
+        [arg] if arg == grammar::ROSTER.spelling => Action::Roster,
+        [arg] if arg == grammar::NEW_ROSTER.spelling => Action::NewRoster,
+        [path] if !path.starts_with('-') => Action::File(path),
+        _ => {
+            return Err(Refusal::Usage {
+                form: grammar::SIGN.form,
+            });
+        }
+    })
+}
+
+fn trust_command(args: &[String]) -> Result<ExitCode, Refusal> {
+    use safix_core::signing::Action;
+    manage(match args {
+        [] => Action::Trust,
+        [arg] if arg == grammar::TRUST_SHOW.spelling => Action::Show,
+        [arg] if arg == grammar::FORGET.spelling => Action::Forget,
+        _ => {
+            return Err(Refusal::Usage {
+                form: grammar::TRUST.form,
+            });
+        }
+    })
 }
 
 /// Which help text an invocation asks for, if any.

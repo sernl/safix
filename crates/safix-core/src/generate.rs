@@ -55,7 +55,7 @@ use crate::sandbox::Envelope;
 use crate::secret::Secret;
 use crate::sops::document;
 use crate::workspace::Workspace;
-use crate::{definition, git, public, scratch, set, stamps, typed};
+use crate::{definition, public, scratch, set, stamps, typed};
 
 /// Where a generator's prompts are answered and its cascade confirmed.
 ///
@@ -677,6 +677,9 @@ fn preflight(
         .map(|file| (workspace.vault_root(), file.as_str()))
         .collect();
     set::refuse_bad_repository_state(workspace, &touches)?;
+    for file in &distinct {
+        workspace.prepare_write(file)?;
+    }
     Ok(distinct)
 }
 
@@ -1451,7 +1454,7 @@ fn write(
                 })?;
             if matches!(placement.format, crate::ciphertext::Format::Yaml) && !first.is_empty() {
                 workspace.sops().create_empty_document(
-                    workspace.vault_root(),
+                    workspace.document_root(),
                     relative,
                     &first,
                     &candidate,
@@ -1519,15 +1522,7 @@ fn write(
         committed.push(stamp.stamp_record.clone());
     }
 
-    let identity = workspace.git().author_identity(workspace.root())?;
-    git::commit_written_files(
-        workspace.git(),
-        workspace.vault_root(),
-        progress,
-        workspace.vault_message(message),
-        &committed,
-        Some(&identity),
-    )?;
+    workspace.commit_documents(progress, workspace.vault_message(message), &committed)?;
     crate::pending::disclose(workspace, progress, distinct)?;
     if workspace.vault_root() != workspace.root() {
         progress.write(&workspace.disclose_lock_bump());
