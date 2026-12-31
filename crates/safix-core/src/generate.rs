@@ -194,7 +194,8 @@ pub fn run(
             // derived from a value that no longer exists, and the bulk form already
             // walks every generator in this same order.
             if options.regenerate {
-                let cascade = mine.map(|mine| mine.cascade(&producer)).unwrap_or_default();
+                let cascade =
+                    rotation_order(Some(workspace), user, mine, std::slice::from_ref(&producer))?;
                 confirm_cascade(
                     progress,
                     interaction,
@@ -210,9 +211,7 @@ pub fn run(
         Select::Tags(tags) => {
             let tagged = tagged(workspace, user, mine, tags)?;
             if options.regenerate {
-                let order = mine
-                    .map(|mine| mine.cascade_all(&tagged))
-                    .unwrap_or_default();
+                let order = rotation_order(Some(workspace), user, mine, &tagged)?;
                 confirm_tagged(progress, interaction, tags, &order, options.assume_yes)?;
                 order
             } else {
@@ -1690,4 +1689,38 @@ fn stage_records(workspace: &Workspace, records: &Records<'_>) -> Result<Vec<Pat
         staged.push(candidate);
     }
     Ok(staged)
+}
+
+// Retaining or retiring a previous credential never changes a generator input.
+pub(crate) fn rotation_order(
+    workspace: Option<&Workspace>,
+    user: &str,
+    plan: Option<&UserPlan>,
+    selected: &[String],
+) -> Result<Vec<String>> {
+    let Some(plan) = plan else {
+        return Ok(Vec::new());
+    };
+    let Some(ws) = workspace else {
+        return Ok(plan.cascade_all(selected));
+    };
+    let mut changing = None;
+    for (index, name) in selected.iter().enumerate() {
+        if crate::service_rotation::retiring(ws, ws.resolve(user, name)?)? {
+            changing
+                .get_or_insert_with(|| selected.iter().take(index).cloned().collect::<Vec<_>>());
+        } else if let Some(names) = &mut changing {
+            names.push(name.clone());
+        }
+    }
+    let Some(changing) = changing else {
+        return Ok(plan.cascade_all(selected));
+    };
+    let affected = plan.cascade_all(&changing);
+    Ok(plan
+        .order
+        .iter()
+        .filter(|name| selected.contains(name) || affected.contains(name))
+        .cloned()
+        .collect())
 }

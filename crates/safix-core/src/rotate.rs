@@ -202,7 +202,7 @@ fn plan_for(workspace: &Workspace, overdue: Vec<Due>) -> Result<Plan> {
             runs: Vec::new(),
         });
     }
-    let runs = runs(&overdue, workspace.generator_plan()?)?;
+    let runs = select_runs(Some(workspace), &overdue, workspace.generator_plan()?)?;
     Ok(Plan { due: overdue, runs })
 }
 
@@ -218,6 +218,14 @@ fn plan_for(workspace: &Workspace, overdue: Vec<Due>) -> Result<Plan> {
 /// [`Error::GeneratorCycle`] for a holder whose generator plan has a cycle,
 /// before any holder's run is returned.
 pub fn runs(overdue: &[Due], generators: &GeneratorPlan) -> Result<Vec<Run>> {
+    select_runs(None, overdue, generators)
+}
+
+fn select_runs(
+    workspace: Option<&Workspace>,
+    overdue: &[Due],
+    generators: &GeneratorPlan,
+) -> Result<Vec<Run>> {
     let mut users: Vec<&str> = Vec::new();
     for entry in overdue {
         if !users.contains(&entry.user.as_str()) {
@@ -236,21 +244,15 @@ pub fn runs(overdue: &[Due], generators: &GeneratorPlan) -> Result<Vec<Run>> {
                 cycle,
             });
         }
-        let marked: Vec<String> = overdue
+        let selected: Vec<String> = overdue
             .iter()
             .filter(|entry| entry.user == user)
-            .filter_map(|entry| entry.producer.as_deref())
-            .flat_map(|producer| mine.cascade(producer))
+            .filter_map(|entry| entry.producer.clone())
             .collect();
-        if marked.is_empty() {
+        if selected.is_empty() {
             continue;
         }
-        let order: Vec<String> = mine
-            .order
-            .iter()
-            .filter(|name| marked.contains(name))
-            .cloned()
-            .collect();
+        let order = generate::rotation_order(workspace, user, Some(mine), &selected)?;
         runs.push(Run {
             user: user.to_owned(),
             order,

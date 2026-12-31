@@ -119,6 +119,7 @@ impl Api {
         )
     }
     fn request(&mut self, stream: &mut TcpStream) -> &str {
+        stream.set_nonblocking(false).unwrap();
         stream
             .set_read_timeout(Some(Duration::from_secs(5)))
             .unwrap();
@@ -521,4 +522,88 @@ fn full_object_store_after_password_change() {
     api.run(&f, TIMER, None);
     assert_eq!(api.changes, 1);
     assert!(token(&f, GET) == pending && api.active == [pending]);
+}
+
+#[test]
+fn flake_cascades_once_and_only_after_promotion() {
+    use harness::ALICE_FILE;
+    use serde_json::json;
+    if !harness::envelope_or_skip() {
+        return;
+    }
+    let mut api = Api::new(true);
+    let mut f = Fixture::new();
+    f.make_sops_file(ALICE_FILE, &["token", "copy"]);
+    api.active = vec!["fixture-value-for-token".to_owned()];
+    let request = |op: &str| {
+        format!(
+            r#"{{ cat "$old"; printf '\n'; cat "$new"; }} | curl -fsS --max-time 5 --data-binary @- http://{}/{op}"#,
+            api.socket.local_addr().unwrap()
+        )
+    };
+    f.seed_generator("token", ALICE_FILE, &[], &json!({
+        "script":"", "type":"hex", "options":{"bytes":32}, "prompts":{}, "files":{}, "dependencies":[], "share":false,
+        "network":false,"runtimeInputs":[],"service":{"network":true,"runtimeInputs":["coreutils","curl"],
+        "verify":request("verify"),"change":request("change"),"retire":request("retire")}
+    }));
+    f.seed_generator("copy",ALICE_FILE,&[],&json!({
+        "script":"cat \"$in/token/token\" > \"$out/copy\"", "prompts":{},"files":{},"dependencies":["token"],"share":false,
+        "network":false,"runtimeInputs":["coreutils"]
+    }));
+    let regenerate = &["generate", "--regenerate", "--yes", "alice", "token"];
+    api.run(&f, regenerate, Some(2));
+    let candidate = token(&f, PENDING);
+    let copy = &["get", "alice", "copy"];
+    assert!(token(&f, copy) == "fixture-value-for-copy");
+    let head = f.git(&["rev-parse", "HEAD"]);
+    f.run(&["rotate", "--due", "--dry-run"])
+        .expect_success("pending dry run")
+        .says("copy");
+    assert_eq!(head, f.git(&["rev-parse", "HEAD"]));
+    api.run(&f, TIMER, None);
+    assert!(token(&f, copy) == candidate && token(&f, GET) == candidate);
+    let promoted = f.git(&["rev-parse", "HEAD"]);
+    api.run(&f, TIMER, None);
+    api.run(&f, regenerate, None);
+    assert_eq!(promoted, f.git(&["rev-parse", "HEAD"]));
+    api.run(&f, RETIRE, None);
+    assert!(api.active == [candidate]);
+}
+
+#[test]
+fn pending_credentials_block_replacement_and_reader_changes() {
+    if !harness::envelope_or_skip() {
+        return;
+    }
+    let mut api = Api::new(false);
+    let f = api.project("");
+    api.run(&f, ROTATE, Some(2));
+    let pending = token(&f, PENDING);
+    let source = f.scratch("replacement.env");
+    fs::write(&source, "TOKEN=replacement\n").unwrap();
+    f.run(&["import", source.to_str().unwrap(), "--yes"])
+        .expect_refusal("import")
+        .says("unfinished service rotation");
+    f.set("alice", "token", "replacement").expect_refusal("set");
+    for args in [
+        &["fix", "--yes"][..],
+        &["prune", "--yes"],
+        &["merge"],
+        &["rotation", "unset", "alice", "token"],
+    ] {
+        f.run(args)
+            .expect_refusal("conflicting writer")
+            .says("unfinished service rotation");
+    }
+    let config = f.repo.join("safix.toml");
+    let original = fs::read_to_string(&config).unwrap();
+    fs::write(&config, original.replace(&f.alice, &f.bob)).unwrap();
+    commit(&f);
+    f.run(ROTATE).expect_refusal("changed readers");
+    f.run(PENDING).expect_refusal("changed readers");
+    assert!(api.socket.accept().is_err());
+    fs::write(config, original).unwrap();
+    commit(&f);
+    api.run(&f, TIMER, None);
+    assert!(api.active == [pending] && api.changes == 1);
 }

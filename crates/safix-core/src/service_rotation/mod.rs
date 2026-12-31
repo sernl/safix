@@ -226,6 +226,11 @@ impl Record {
     }
 }
 
+pub(crate) fn retiring(ws: &Workspace, entry: &Placement) -> Result<bool> {
+    Ok(declared(entry)
+        && Record::load(ws, entry)?.is_some_and(|record| record.phase != Phase::Pending))
+}
+
 /// Read the selected encrypted credential after the caller has logged access.
 ///
 /// # Errors
