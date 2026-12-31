@@ -33,7 +33,12 @@ if [[ $(uname) == Darwin ]]; then
     machine setup --user-store "$account" --yes
     [[ $(stat -f '%u:%OLp' "$vol") == "$(id -u):700" ]]
     safix host setup alice --user --yes
-    launchctl print "gui/$(id -u)/org.safix.install" >/dev/null
+    agent="gui/$(id -u)/org.safix.install"
+    for _ in {1..30}; do
+        launchctl print "$agent" | grep -F 'last exit code = 0' && break
+        sleep 1
+    done
+    launchctl print "$agent" | grep -F 'last exit code = 0'
     safix host remove --user --yes
     machine remove --user-store "$account" --yes
     [[ ! -d $vol ]]
