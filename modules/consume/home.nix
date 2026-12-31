@@ -81,11 +81,6 @@ in
         secretsType = lib.types.attrsOf (common.secretEntryType { inherit cfg; });
       })
       {
-        installer.darwinUserStore = lib.mkOption {
-          type = lib.types.bool;
-          default = false;
-          description = "Require the private macOS tmpfs mounted by sudo safix host setup --user-store NAME, instead of the account's temporary directory.";
-        };
         identityPreflight = lib.mkOption {
           type = lib.types.bool;
           default = true;
@@ -216,6 +211,11 @@ in
         };
 
         installer = common.installerOptions { inherit cfg pkgs; } // {
+          darwinUserStore = lib.mkOption {
+            type = lib.types.bool;
+            default = false;
+            description = "Require the private macOS tmpfs mounted by sudo safix host setup --user-store NAME, instead of the account's temporary directory.";
+          };
           manifest = lib.mkOption {
             type = lib.types.package;
             readOnly = true;
