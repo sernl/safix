@@ -350,6 +350,19 @@ fn atomic_write(path: &Path, text: &str) -> Result<()> {
     written.map_err(error)
 }
 
+/// Put a declaration back as it was before an edit that was then refused.
+pub(crate) fn restore(workspace: &Workspace, relative: &str, original: Option<&str>) -> Result<()> {
+    let path = workspace.absolute(relative)?;
+    match original {
+        Some(text) => std::fs::write(path, text),
+        None => std::fs::remove_file(path),
+    }
+    .map_err(|cause| Error::FileUnwritable {
+        path: relative.to_owned(),
+        cause,
+    })
+}
+
 pub(crate) fn fresh(workspace: &Workspace) -> Workspace {
     Workspace::at(
         workspace.root().to_path_buf(),

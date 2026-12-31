@@ -480,11 +480,7 @@ pub fn scaffold(
     if let Some(session) = &workspace.signed
         && let Err(error) = session.sign_edit(workspace, &fresh, &mut paths)
     {
-        let path = workspace.absolute(&relative)?;
-        std::fs::write(&path, &original).map_err(|cause| Error::FileUnwritable {
-            path: path.display().to_string(),
-            cause,
-        })?;
+        edit::restore(workspace, &relative, Some(&original))?;
         return Err(error);
     }
 

@@ -17,7 +17,7 @@ pub(crate) use change::Change;
 pub(crate) use splice::{
     add_member, add_recipient, add_user, custody, recovery_key, remove_member, rotation,
 };
-pub(crate) use target::{Target, fresh};
+pub(crate) use target::{Target, fresh, restore};
 
 use std::path::Path;
 
