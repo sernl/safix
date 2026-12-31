@@ -5,16 +5,18 @@ set -euo pipefail
 [[ ${SAFIX_HOST_CI:-} == disposable ]]
 source .github/host-ci/sign.sh
 repo=$PWD
+host_path=/private/var/db/safix-tools/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
 export PATH=/private/var/db/safix-tools/bin:/usr/local/bin:$PATH
 unset SAFIX_REPO_ROOT SAFIX_ENTRY SAFIX_NIX SAFIX_SOPS SAFIX_AGE SAFIX_VAULT_ROOT SAFIX_TRUSTED_ROSTER
 current=/usr/local/bin/safix
 if [[ $(uname) == Darwin ]]; then current=/private/var/db/safix-tools/bin/safix; fi
+machine() { sudo "PATH=$host_path" "$current" host "$@"; }
 source_tree=$(nix eval --raw --impure --expr '(builtins.getFlake (toString ./.)).outPath')
 nixpkgs=$(nix eval --raw --impure --expr '(builtins.getFlake (toString ./.)).inputs.nixpkgs.rev')
 work=$(mktemp -d)
 if [[ $(uname) == Darwin ]]; then
     account=$(id -un)
-    sudo "$current" host setup --user-store "$account" --yes
+    machine setup --user-store "$account" --yes
     memory=/private/var/run/safix-user-$(id -u)
     export SAFIX_DARWIN_USER_STORE=1
     state=/var/db/safix store=/var/run/safix
@@ -25,7 +27,7 @@ else
     target=x86_64-unknown-linux-musl
 fi
 export HOME=$work/home SAFIX_STAGING_DIR=$memory XDG_RUNTIME_DIR=$memory
-export XDG_CONFIG_HOME=$HOME/.config GIT_CONFIG_GLOBAL=$HOME/.gitconfig SAFIX_REASON=upgrade
+export XDG_CONFIG_HOME=$HOME/.config GIT_CONFIG_GLOBAL=$HOME/.gitconfig
 export SAFIX_AGE_SSH_KEY_PATHS=
 mkdir -m 700 "$HOME"
 keys=$(mktemp -d "$memory/keys.XXXXXX")
@@ -44,7 +46,8 @@ commit_all() {
 }
 
 mint() { openssl rand -hex 32 | tr -d '\n' | "$1" set alice "$2"; }
-digest() { "$1" get alice "$2" | shasum -a 256; }
+value() { "$1" get --reason 'verify release compatibility' alice "$2"; }
+digest() { value "$@" | shasum -a 256; }
 
 # Compare both the tracked bytes and the selected commits: an unsolicited
 # rewrite of even one timestamp or one vault pointer must be visible here.
@@ -98,7 +101,7 @@ migration() (
     refuses safix::migration_refused "$reader" migrate ../migration/future.json
     [[ -z $(git status --porcelain) ]]
     "$reader" migrate ../migration/plan.json
-    "$reader" get alice token | cmp -s - <(age -d -i "$SAFIX_AGE_KEY_FILE" ../token.age)
+    value "$reader" token | cmp -s - <(age -d -i "$SAFIX_AGE_KEY_FILE" ../token.age)
     check_project "$writer" unsigned
 )
 
@@ -254,11 +257,10 @@ EOF
         "$current" install local.json
     )
     for name in token raw password deploy; do
-        "$current" get alice "$name" | cmp -s - "$memory/safix/$name"
+        value "$current" "$name" | cmp -s - "$memory/safix/$name"
     done
 )
 
-machine() { sudo "$current" host "$@"; }
 upgrade_host() (
     echo "upgrade $version host"
     dir=$work/$version-host
@@ -284,27 +286,27 @@ EOF
     mint "$old" token
     "$old" bundle web --output "$dir/first"
     machine update --from "$dir/first"
-    "$old" get alice token | sudo cmp -s - "$store/token"
+    value "$old" token | sudo cmp -s - "$store/token"
     first=$(digest "$old" token)
     sudo install -m 755 "$repo/standalone/bin/safix" "$current"
     machine boot
-    "$current" get alice token | sudo cmp -s - "$store/token"
+    value "$current" token | sudo cmp -s - "$store/token"
     mint "$current" token
     "$current" bundle web --output "$dir/second"
     machine update --from "$dir/second"
-    "$current" get alice token | sudo cmp -s - "$store/token"
+    value "$current" token | sudo cmp -s - "$store/token"
     machine rollback
     [[ $(sudo cat "$store/token" | shasum -a 256) == "$first" ]]
     sudo install -m 755 "$old" "$current"
     machine boot
     machine update --from "$dir/second"
-    "$old" get alice token | sudo cmp -s - "$store/token"
+    value "$old" token | sudo cmp -s - "$store/token"
     cp -R "$dir/second" "$dir/future"
     jq '.version = 99' "$dir/second/bundle.json" >"$dir/future/bundle.json"
     if machine update --from "$dir/future" >"$dir/refusal" 2>&1; then exit 1; fi
     grep -q 'safix::document_operation' "$dir/refusal"
     grep -q 'bundle version 99' "$dir/refusal"
-    "$old" get alice token | sudo cmp -s - "$store/token"
+    value "$old" token | sudo cmp -s - "$store/token"
     sudo install -m 755 "$repo/standalone/bin/safix" "$current"
     machine remove --yes
 )
@@ -339,7 +341,7 @@ release 0.8.0 d3333496ca4e9648ca7fb1512276ea3aee33e64bb40ebc7d4548d3f4b7ae9b26 f
 release 0.9.0 72d6e475b8d69551569f4fdeb7c01d4f656893303a9edeaecfc347dd42856aa5 fd81ead7ad6a73c236ff662e9a64c85560844bb7b1fa90ee93e7116c9d4af6c3
 rm -rf "$keys" "$work"
 if [[ $(uname) == Darwin ]]; then
-    sudo "$current" host remove --user-store "$account" --yes
+    machine remove --user-store "$account" --yes
 else
     rm -rf "$memory"
 fi
