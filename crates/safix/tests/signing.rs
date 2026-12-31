@@ -80,7 +80,16 @@ pass = {{ path = "alice/api" }}
             .iter()
             .map(|(k, v)| (k.as_str(), v.as_str()))
             .collect();
+        // On a Mac the default temporary directory lies behind a link.
+        let temporary = self.fixture.work.join("linked-tmp");
+        if !temporary.exists() {
+            let physical = self.fixture.work.join("physical-tmp");
+            fs::create_dir(&physical).unwrap();
+            std::os::unix::fs::symlink(&physical, &temporary).unwrap();
+        }
+        let temporary = temporary.to_str().unwrap();
         env.extend([
+            ("TMPDIR", temporary),
             ("SAFIX_SIGNING_KEY", self.key.as_str()),
             ("SAFIX_NIX", "/absent/nix"),
             ("EDITOR", "/absent/editor"),

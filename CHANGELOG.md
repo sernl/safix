@@ -26,6 +26,9 @@ A change to it is a breaking change whether or not any rust changed.
 
 ### Fixed
 
+- In a signed project on a Mac, creating a SOPS file or running `safix fix` failed with "no matching creation rules found", because macOS keeps its temporary folder behind a link.
+  Nothing was changed when it failed.
+  The same happened on Linux where `TMPDIR` named a link.
 - `safix host` and `safix deploy` wait up to two minutes for another installation on the same machine.
   In 0.9.0 a command could stop with "cannot lock host state" when the service started at the same moment, as happens on a Mac right after `safix host setup --from`.
   The values in force were not affected.

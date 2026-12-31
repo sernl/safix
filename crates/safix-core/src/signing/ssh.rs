@@ -13,7 +13,12 @@ pub(crate) struct Directory(pub(crate) PathBuf);
 
 impl Directory {
     pub(crate) fn new() -> Result<Self> {
-        let path = std::env::temp_dir().join(format!("safix-verify-{}", repository_id()?));
+        // SOPS matches the file relative to the rules' directory. Its working
+        // directory is physical even when TMPDIR goes through /tmp on macOS.
+        let path = std::env::temp_dir()
+            .canonicalize()
+            .map_err(|_| fail("Cannot resolve the verification directory. Check TMPDIR."))?
+            .join(format!("safix-verify-{}", repository_id()?));
         fs::DirBuilder::new()
             .mode(0o700)
             .create(&path)
