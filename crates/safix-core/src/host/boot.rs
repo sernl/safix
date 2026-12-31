@@ -79,6 +79,14 @@ impl Image {
     pub(super) fn detect(identity: PathBuf) -> Result<Self> {
         if !cfg!(target_os = "linux") {
             return Err(fail("only Linux has an initrd phase"));
+            if Path::new("/boot/.safix-previous")
+                .symlink_metadata()
+                .is_ok()
+            {
+                return Err(fail(
+                    "review the existing /boot/.safix-previous recovery directory before setting up early boot",
+                ));
+            }
         }
         for program in ["age-keygen", "mount", "umount", "sops", "age"] {
             require(program)?;
@@ -86,9 +94,11 @@ impl Image {
         check_identity(&identity)?;
         let builder = if install::available(Path::new("mkinitramfs")) {
             require("update-initramfs")?;
+            require("lsinitramfs")?;
             Builder::Initramfs
         } else {
             require("dracut")?;
+            require("lsinitrd")?;
             Builder::Dracut
         };
         Ok(Self { identity, builder })
@@ -184,7 +194,9 @@ fi
         }
         if matches!(self.builder, Builder::Dracut) {
             let dir = Path::new("/etc/safix-dracut");
-            fs::remove_dir(dir).map_err(io(dir))?;
+            if dir.exists() {
+                fs::remove_dir(dir).map_err(io(dir))?;
+            }
         }
         Ok(())
     }
@@ -208,9 +220,15 @@ fi
 
     pub(super) fn rebuild(&self, bundle: Option<&Path>) -> Result<()> {
         Self::prepare()?;
-        let images = kernels()?;
+        let backup = Path::new("/boot/.safix-previous");
+        mkdir(backup)?;
+        let images = kernels(self.builder, bundle.is_none())?;
         for (kernel, path) in images {
-            let next = path.with_extension("safix-new");
+            let name = path
+                .file_name()
+                .ok_or_else(|| fail("missing boot image name"))?;
+            let next = backup.join("building");
+            unlink(&next)?;
             write_new(&next, b"", 0o600)?;
             let mut command = match self.builder {
                 Builder::Initramfs => {
@@ -228,11 +246,36 @@ fi
             if let Some(dir) = bundle {
                 command.env("SAFIX_IMAGE_SOURCE", dir);
             }
-            let result = run(&mut command).and_then(|()| publish(&next, &path));
+            let result = run(&mut command).and_then(|()| {
+                let has_identity = contains_identity(self.builder, &next)?;
+                if has_identity != bundle.is_some() {
+                    return Err(fail(
+                        "boot image does not match the requested identity installation",
+                    ));
+                }
+                let previous = backup.join(name);
+                if bundle.is_some() && !previous.try_exists().map_err(io(&previous))? {
+                    fs::hard_link(&path, &previous).map_err(io(&previous))?;
+                    sync(backup)?;
+                }
+                publish(&next, &path)
+            });
             if result.is_err() {
                 unlink(&next)?;
             }
             result?;
+        }
+        if bundle.is_none() {
+            for entry in fs::read_dir(backup).map_err(io(backup))? {
+                let path = entry.map_err(io(backup))?.path();
+                if path
+                    .file_name()
+                    .is_some_and(|name| name.as_encoded_bytes().starts_with(b"initr"))
+                {
+                    unlink(&path)?;
+                }
+            }
+            fs::remove_dir(backup).map_err(io(backup))?;
         }
         Ok(())
     }
@@ -248,7 +291,24 @@ fn publish(next: &Path, path: &Path) -> Result<()> {
     sync(Path::new("/boot"))
 }
 
-fn kernels() -> Result<Vec<(String, PathBuf)>> {
+fn contains_identity(builder: Builder, path: &Path) -> Result<bool> {
+    let program = match builder {
+        Builder::Initramfs => "lsinitramfs",
+        Builder::Dracut => "lsinitrd",
+    };
+    let output = Command::new(program).arg(path).output().map_err(io(path))?;
+    if !output.status.success() {
+        return Err(fail(format!(
+            "{program} could not inspect {}",
+            path.display()
+        )));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .any(|line| line.ends_with(&IDENTITY[1..])))
+}
+
+fn kernels(builder: Builder, removing: bool) -> Result<Vec<(String, PathBuf)>> {
     let root = Path::new("/boot");
     let mut images = Vec::new();
     for entry in fs::read_dir(root).map_err(io(root))? {
@@ -256,25 +316,27 @@ fn kernels() -> Result<Vec<(String, PathBuf)>> {
         let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
             continue;
         };
-        if let Some(kernel) = name
+        if !name.starts_with("initr") || !path.symlink_metadata().map_err(io(&path))?.is_file() {
+            continue;
+        }
+        let version = name
             .strip_prefix("initrd.img-")
-            .or_else(|| name.strip_prefix("initramfs-")?.strip_suffix(".img"))
-        {
-            if !Path::new("/lib/modules").join(kernel).is_dir()
-                || !path.symlink_metadata().map_err(io(&path))?.is_file()
-                || name.contains("rescue")
-            {
-                return Err(fail(format!(
-                    "review unsupported boot image or backup {} before rebuilding",
-                    path.display()
-                )));
-            }
+            .or_else(|| name.strip_prefix("initramfs-")?.strip_suffix(".img"));
+        if let Some(kernel) = version.filter(|v| {
+            !v.is_empty() && !v.contains("rescue") && Path::new("/lib/modules").join(v).is_dir()
+        }) {
             images.push((kernel.to_owned(), path));
-        } else if name.starts_with("initr") && !path.is_symlink() {
-            return Err(fail(format!(
-                "review remaining boot image {}",
-                path.display()
-            )));
+        } else {
+            let note = if removing {
+                match contains_identity(builder, &path) {
+                    Ok(true) => "still contains the safix identity; secure or remove this image",
+                    Ok(false) => "does not contain the safix identity",
+                    Err(_) => "could not inspect; check for the safix identity manually",
+                }
+            } else {
+                "not managed by safix"
+            };
+            eprintln!("safix: skipping {}: {note}", path.display());
         }
     }
     if images.is_empty() {

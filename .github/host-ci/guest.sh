@@ -54,12 +54,14 @@ SH
             if command -v mkinitramfs; then exit 1; fi
         fi
         safix host setup web --initrd-identity /root/early.txt --accept-unencrypted-identity --yes
+        image=/boot/initrd.img-$(uname -r)
+        cp "$image" /boot/initramfs-0-rescue-ci.img
         safix host update --from /root/bundle
         test -f /root/grub-read-value
         rm /root/grub-read-value
         test ! -e /run/safix-for-bootloader
         test -s /run/safix/session
-        image=/boot/initrd.img-$(uname -r)
+        cmp -s "/boot/.safix-previous/${image##*/}" /boot/initramfs-0-rescue-ci.img
         test "$(stat -c %a "$image")" = 600
         if [[ $1 == dracut ]]; then
             lsinitrd "$image" | grep -F 'etc/safix-initrd/identity.txt'
@@ -105,7 +107,11 @@ SH
         findmnt --mountpoint /run/safix.d --types ramfs,tmpfs
         ;;
     remove)
-        safix host remove --yes
+        image=/boot/initrd.img-$(uname -r)
+        cp "$image" "$image.old-dkms-ci"
+        safix host remove --yes 2>&1 | grep -F 'old-dkms-ci: still contains the safix identity'
+        rm "$image.old-dkms-ci" /boot/initramfs-0-rescue-ci.img
+        test ! -e /boot/.safix-previous
         test ! -e /run/safix
         ;;
     *) exit 1 ;;

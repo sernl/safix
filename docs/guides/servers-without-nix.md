@@ -96,8 +96,14 @@ Set up with `sudo safix host setup web --initrd-identity /root/initrd.txt --acce
 This authorizes a **plaintext identity in each boot image**; anyone who can read the image can decrypt everything granted to that identity.
 
 Use a conventional `/boot` with initramfs-tools or dracut, a static safix binary, `age` and `sops`.
-Allow at least 1 GiB of available memory for the private build mount and room for a replacement image on `/boot`.
-Do not keep debug trees, rescue images, unified images or backup copies of the identity.
+Allow at least 1 GiB of available memory for the private build mount and room for both a replacement and a recovery image on `/boot`.
+Use a filesystem with hard links and Unix permissions.
+Safix saves the original image for each supported kernel under `/boot/.safix-previous/` until removal.
+If the new image fails, boot recovery media, mount `/boot` and copy the matching original image back under its original name before rebooting.
+The original image cannot supply values installed later.
+An early decryption failure logs a warning and continues without the affected values.
+Safix skips and names rescue and backup images, and checks them for the identity on removal.
+Do not keep debug trees, unified images or backup copies of the identity.
 Keep independent recovery media, inspect every kernel's image permissions after kernel changes and test a reboot before relying on the installation.
 
 ## Retire the server
