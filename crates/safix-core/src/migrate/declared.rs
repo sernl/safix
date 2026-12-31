@@ -568,30 +568,18 @@ pub(super) fn run(
             .iter()
             .filter(|outcome| **outcome == Outcome::Migrated)
             .count();
-        let message = format!(
-            "chore(safix): migrate {migrated} entr{} from {}",
-            if migrated == 1 { "y" } else { "ies" },
-            read.canonical_plan
-                .file_name()
-                .map_or_else(String::new, |name| name.to_string_lossy().into_owned())
-        );
-        if let Some(session) = &workspace.signed {
-            session.commit(
-                workspace,
-                progress,
-                workspace.vault_message(&message),
-                &written,
-            )?;
-        } else {
-            git::commit_written_files(
-                workspace.git(),
-                workspace.vault_root(),
-                progress,
-                workspace.vault_message(&message),
-                &written,
-                Some(&author),
-            )?;
-        }
+        workspace.commit_vault_files(
+            progress,
+            workspace.vault_message(&format!(
+                "chore(safix): migrate {migrated} entr{} from {}",
+                if migrated == 1 { "y" } else { "ies" },
+                read.canonical_plan
+                    .file_name()
+                    .map_or_else(String::new, |name| name.to_string_lossy().into_owned())
+            )),
+            &written,
+            &author,
+        )?;
     }
     restore.commit();
     scratch::keep_dirs();

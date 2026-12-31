@@ -40,6 +40,39 @@ impl Workspace {
         }
     }
 
+    pub(crate) fn vault_commit_error(&self, error: Error) -> Error {
+        if let Some(path) = self.portable_vault()
+            && matches!(error, Error::GitCommandFailed { .. })
+        {
+            Error::VaultCommitFailed { path: quoted(path) }
+        } else {
+            error
+        }
+    }
+
+    pub(crate) fn commit_vault_files(
+        &self,
+        progress: &dyn Progress,
+        message: &str,
+        paths: &[String],
+        identity: &crate::git::Identity,
+    ) -> Result<()> {
+        if let Some(session) = &self.signed {
+            return session
+                .commit(self, progress, message, paths)
+                .map_err(|error| self.vault_commit_error(error));
+        }
+        crate::git::commit_written_files(
+            &self.git,
+            &self.vault_root,
+            progress,
+            message,
+            paths,
+            Some(identity),
+        )
+        .map_err(|error| self.vault_commit_error(error))
+    }
+
     /// Whether the declaration repository leaves the nested vault version unpinned.
     ///
     /// # Errors

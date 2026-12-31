@@ -97,9 +97,7 @@ pub fn run(
             "chore(safix): prune {} generated file(s) no declaration names",
             tracked.len()
         );
-        crate::git::commit_written_files(
-            git,
-            root,
+        workspace.commit_vault_files(
             progress,
             if workspace.resolved_without_nix() {
                 workspace.vault_message(&message)
@@ -107,7 +105,7 @@ pub fn run(
                 &message
             },
             &tracked,
-            Some(&identity),
+            &identity,
         )?;
         if workspace.resolved_without_nix() {
             workspace.record_vault_commit(progress)?;
