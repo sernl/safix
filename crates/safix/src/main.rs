@@ -48,6 +48,7 @@ mod complete;
 mod credential;
 mod delivery;
 mod grammar;
+mod hosts;
 mod json;
 mod onboarding;
 mod output;
@@ -315,6 +316,21 @@ const VERBS: &[Verb] = &[
         grammar: &grammar::UPLOAD,
         help: usage::UPLOAD,
         run: upload_command,
+    },
+    Verb {
+        grammar: &grammar::BUNDLE,
+        help: usage::BUNDLE,
+        run: hosts::bundle,
+    },
+    Verb {
+        grammar: &grammar::DEPLOY,
+        help: usage::DEPLOY,
+        run: hosts::deploy,
+    },
+    Verb {
+        grammar: &grammar::HOST,
+        help: usage::HOST,
+        run: hosts::host,
     },
     Verb {
         grammar: &grammar::COMPLETIONS,

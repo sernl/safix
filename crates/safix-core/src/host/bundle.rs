@@ -29,6 +29,8 @@ struct Header {
     recipient: Option<String>,
     default_ssh: bool,
     accept_unencrypted_boot: bool,
+    accept_unencrypted_identity: bool,
+    accept_hibernation: bool,
     manifest_sha256: String,
 }
 
@@ -139,6 +141,8 @@ impl Bundle {
             recipient: resolved.recipient,
             default_ssh,
             accept_unencrypted_boot: resolved.accept_unencrypted_boot,
+            accept_unencrypted_identity: resolved.accept_unencrypted_identity,
+            accept_hibernation: resolved.accept_hibernation,
             manifest_sha256: sha256_hex(&json(&manifest)?),
         };
         let bundle = Self {
@@ -234,6 +238,12 @@ impl Bundle {
     }
     pub(super) fn accepts_boot(&self) -> bool {
         self.header.accept_unencrypted_boot
+    }
+    pub(super) fn accepts_identity(&self) -> bool {
+        self.header.accept_unencrypted_identity
+    }
+    pub(super) fn accepts_hibernation(&self) -> bool {
+        self.header.accept_hibernation
     }
 
     fn files(&self, mut put: impl FnMut(&str, &[u8]) -> Result<()>) -> Result<()> {

@@ -1,0 +1,269 @@
+//! Files owned by a single service manager and attested by the local setup record.
+
+use super::{Result, fail, home, io, require, run, write_new};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+pub(super) type Files = BTreeMap<PathBuf, String>;
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq)]
+pub(super) enum Manager {
+    Systemd,
+    OpenRc,
+    Launchd,
+}
+
+pub(super) fn program() -> Result<String> {
+    let path = std::env::current_exe().map_err(io(Path::new("safix")))?;
+    safe(&path)
+}
+
+fn safe(path: &Path) -> Result<String> {
+    path.to_str().filter(|s| s.starts_with('/') && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"_/-+ .@".contains(&b)))
+        .map(str::to_owned).ok_or_else(|| fail("use an absolute executable or repository path without shell or service-manager metacharacters"))
+}
+
+fn domain(user: bool) -> String {
+    if user {
+        format!("gui/{}", rustix::process::geteuid().as_raw())
+    } else {
+        "system".into()
+    }
+}
+
+fn plist(user: bool, label: &str) -> Result<PathBuf> {
+    let base = if user {
+        home()?.join("Library/LaunchAgents")
+    } else {
+        PathBuf::from("/Library/LaunchDaemons")
+    };
+    Ok(base.join(format!("{label}.plist")))
+}
+
+fn launchd(user: bool, rotation: Option<&Path>) -> Result<Files> {
+    let exe = program()?;
+    let mut files = Files::new();
+    for (label, repo) in [("org.safix.install", None), ("org.safix.rotate", rotation)] {
+        if label == "org.safix.rotate" && repo.is_none() {
+            continue;
+        }
+        let (arguments, schedule) = if let Some(path) = repo {
+            (
+                "<string>rotate</string><string>--due</string><string>--yes</string>".to_owned(),
+                format!(
+                    "<key>WorkingDirectory</key><string>{}</string><key>StartInterval</key><integer>86400</integer>",
+                    safe(path)?
+                ),
+            )
+        } else {
+            let flag = if user { "<string>--user</string>" } else { "" };
+            (
+                format!("<string>host</string><string>boot</string>{flag}"),
+                "<key>RunAtLoad</key><true/>".into(),
+            )
+        };
+        files.insert(plist(user, label)?, format!(r#"<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>Label</key><string>{label}</string>
+<key>ProgramArguments</key><array><string>{exe}</string>{arguments}</array>
+<key>EnvironmentVariables</key><dict><key>PATH</key><string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string></dict>
+{schedule}
+</dict></plist>
+"#));
+    }
+    Ok(files)
+}
+
+fn systemd(user: bool, rotation: Option<&Path>) -> Result<Files> {
+    let exe = program()?;
+    let dir = if user {
+        home()?.join(".config/systemd/user")
+    } else {
+        PathBuf::from("/etc/systemd/system")
+    };
+    let (ordering, target, flag) = if user {
+        ("Before=default.target", "default.target", " --user")
+    } else {
+        (
+            "DefaultDependencies=no\nRequiresMountsFor=/var/lib/safix /usr/local\nAfter=local-fs.target\nBefore=sysinit.target shutdown.target\nConflicts=shutdown.target",
+            "sysinit.target",
+            "",
+        )
+    };
+    let mut files = Files::new();
+    files.insert(dir.join("safix.service"), format!("[Unit]\nDescription=Install safix values\n{ordering}\n\n[Service]\nType=oneshot\nRemainAfterExit=yes\nExecStart=\"{exe}\" host boot{flag}\nLimitCORE=0\nUMask=0077\n\n[Install]\nWantedBy={target}\n"));
+    if let Some(repo) = rotation {
+        files.insert(dir.join("safix-rotate.service"), format!("[Unit]\nDescription=Rotate due safix values\n\n[Service]\nType=oneshot\nWorkingDirectory={}\nExecStart=\"{exe}\" rotate --due --yes\nLimitCORE=0\n", safe(repo)?));
+        files.insert(dir.join("safix-rotate.timer"), "[Unit]\nDescription=Check safix rotation each day\n\n[Timer]\nOnCalendar=daily\nPersistent=true\n\n[Install]\nWantedBy=timers.target\n".into());
+    }
+    Ok(files)
+}
+
+fn systemctl(user: bool) -> Command {
+    let mut command = Command::new("systemctl");
+    if user {
+        command.arg("--user");
+    }
+    command
+}
+
+impl Manager {
+    pub(super) fn detect(user: bool) -> Result<Self> {
+        if cfg!(target_os = "macos") {
+            require("launchctl")?;
+            return Ok(Self::Launchd);
+        }
+        if Path::new("/run/systemd/system").exists()
+            || (user && crate::install::available(Path::new("systemctl")))
+        {
+            require("systemctl")?;
+            return Ok(Self::Systemd);
+        }
+        if user {
+            return Err(fail(
+                "no systemd user manager or launchd agent is available",
+            ));
+        }
+        if Path::new("/sbin/openrc-run").exists() {
+            require("rc-update")?;
+            require("rc-service")?;
+            return Ok(Self::OpenRc);
+        }
+        Err(fail("this machine has neither systemd, OpenRC nor launchd"))
+    }
+
+    pub(super) fn files(self, user: bool, rotation: Option<&Path>) -> Result<Files> {
+        match self {
+            Self::Systemd => systemd(user, rotation),
+            Self::Launchd => launchd(user, rotation),
+            Self::OpenRc => Ok(Files::from([(
+                PathBuf::from("/etc/init.d/safix"),
+                format!(
+                    "#!/sbin/openrc-run\ndescription='Install safix values'\ndepend() {{\n    need localmount\n    before net\n}}\nstart() {{\n    '{}' host boot\n}}\n",
+                    program()?
+                ),
+            )])),
+        }
+    }
+
+    pub(super) fn register(self, user: bool, rotation: bool) -> Result<()> {
+        match self {
+            Self::Systemd => {
+                run(systemctl(user).arg("daemon-reload"))?;
+                run(systemctl(user).args(["enable", "safix.service"]))?;
+                if rotation {
+                    run(systemctl(user).args(["enable", "--now", "safix-rotate.timer"]))?;
+                }
+            }
+            Self::Launchd => {
+                for label in labels(rotation) {
+                    run(Command::new("launchctl")
+                        .arg("bootstrap")
+                        .arg(domain(user))
+                        .arg(plist(user, label)?))?;
+                }
+            }
+            Self::OpenRc => run(Command::new("rc-update").args(["add", "safix", "boot"]))?,
+        }
+        Ok(())
+    }
+
+    pub(super) fn unregister(self, user: bool, rotation: bool) -> Result<()> {
+        match self {
+            Self::Systemd => {
+                if rotation {
+                    run(systemctl(user).args(["disable", "--now", "safix-rotate.timer"]))?;
+                }
+                run(systemctl(user).args(["disable", "safix.service"]))?;
+            }
+            Self::Launchd => {
+                for label in labels(rotation) {
+                    let target = format!("{}/{label}", domain(user));
+                    if run(Command::new("launchctl").arg("print").arg(&target)).is_ok() {
+                        run(Command::new("launchctl").arg("bootout").arg(target))?;
+                    }
+                }
+            }
+            Self::OpenRc => run(Command::new("rc-update").args(["del", "safix", "boot"]))?,
+        }
+        Ok(())
+    }
+
+    pub(super) fn hooks(
+        self,
+        restart: &BTreeSet<String>,
+        reload: &BTreeSet<String>,
+        user: bool,
+    ) -> Result<()> {
+        #[cfg(target_os = "macos")]
+        {
+            crate::install::propagate(restart, reload, user)
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            if self != Self::OpenRc {
+                return crate::install::systemctl_hooks(
+                    Path::new("systemctl"),
+                    restart,
+                    reload,
+                    user,
+                );
+            }
+            for (verb, units) in [("restart", restart), ("reload", reload)] {
+                for unit in units {
+                    run(Command::new("rc-service").args([unit, verb]))?;
+                }
+            }
+            Ok(())
+        }
+    }
+}
+
+fn labels(rotation: bool) -> impl Iterator<Item = &'static str> {
+    std::iter::once("org.safix.install").chain(rotation.then_some("org.safix.rotate"))
+}
+
+pub(super) fn check(files: &Files, removing: bool) -> Result<()> {
+    for (path, hash) in files {
+        match path.symlink_metadata() {
+            Err(error) if removing && error.kind() == std::io::ErrorKind::NotFound => continue,
+            Ok(meta)
+                if meta.is_file()
+                    && crate::digest::sha256_hex(&fs::read(path).map_err(io(path))?) == *hash =>
+            {
+                ()
+            }
+            _ => {
+                return Err(fail(format!(
+                    "{} is missing or has been edited; restore it before continuing",
+                    path.display()
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn place(files: &Files) -> Result<()> {
+    for (path, contents) in files {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(io(parent))?;
+        }
+        write_new(
+            path,
+            contents.as_bytes(),
+            if contents.starts_with("#!") {
+                0o755
+            } else {
+                0o644
+            },
+        )?;
+        if Path::new("/sys/fs/selinux/enforce").exists() {
+            run(Command::new("restorecon").arg(path))?;
+        }
+    }
+    Ok(())
+}

@@ -166,6 +166,8 @@ pub struct Setup {
     pub initrd_identity: Option<PathBuf>,
     /// Repository for the user rotation schedule.
     pub rotation: Option<PathBuf>,
+    /// Explicitly choose a disk-backed user store on macOS.
+    pub allow_disk_store: bool,
 }
 
 /// Operations accepted on the destination. Only a pull needs a repository.
@@ -204,6 +206,7 @@ struct Config {
     rotation: Option<PathBuf>,
     initrd: Option<boot::Image>,
     generated: bool,
+    disk: bool,
 }
 
 struct Host<'a> {
@@ -274,6 +277,14 @@ impl Host<'_> {
     }
 
     fn setup(&self, options: Setup, confirm: impl FnOnce(&str) -> Result<bool>) -> Result<()> {
+        if options.allow_disk_store && !(self.user && cfg!(target_os = "macos")) {
+            return Err(fail(
+                "--allow-disk-store applies only to a macOS user store",
+            ));
+        }
+        if Path::new("/sys/fs/selinux/enforce").exists() {
+            require("restorecon")?;
+        }
         let record = self.root.join("setup.json");
         if record.exists() {
             return Err(fail("already configured; use host update or host remove"));
@@ -336,6 +347,7 @@ impl Host<'_> {
             rotation,
             initrd,
             generated: options.generate_key,
+            disk: options.allow_disk_store,
             files: files
                 .iter()
                 .map(|(path, contents)| {
