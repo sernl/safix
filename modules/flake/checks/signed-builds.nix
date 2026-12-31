@@ -170,8 +170,10 @@
           inputsFile = pkgs.writeText "manifest-inputs" (builtins.toJSON manifest.drvAttrs);
         in
         pkgs.writeText "candidate.nix" ''
-          let inputs = builtins.storePath "${inputsFile}";
-          in derivation (builtins.fromJSON (builtins.readFile inputs) // { inherit inputs; })
+          let
+            inputs = builtins.storePath "${inputsFile}";
+            json = builtins.unsafeDiscardStringContext (builtins.readFile inputs);
+          in derivation (builtins.fromJSON json // { inherit inputs; })
         '';
       bad = lib.mapAttrs (rev: _: candidate rev) refusals;
     in
