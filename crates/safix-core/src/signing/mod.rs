@@ -95,6 +95,29 @@ pub struct Signer {
 /// Principals are literal names, never SSH patterns.
 pub type Signers = BTreeMap<String, Signer>;
 
+/// Reuse OpenSSH key checks within one build, never authorization or signatures.
+pub(crate) struct Verifier<'a> {
+    trusted: &'a Signers,
+    keys: BTreeMap<&'a str, ssh::CheckedKey>,
+}
+
+impl<'a> Verifier<'a> {
+    pub(crate) fn new(trusted: &'a Signers) -> Self {
+        Self {
+            trusted,
+            keys: BTreeMap::new(),
+        }
+    }
+
+    fn key(&mut self, key: &'a str) -> Result<&ssh::CheckedKey> {
+        use std::collections::btree_map::Entry;
+        Ok(match self.keys.entry(key) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => entry.insert(ssh::CheckedKey::new(key)?),
+        })
+    }
+}
+
 /// Location in the ciphertext root. A vault's stored name is already opaque.
 #[must_use]
 pub fn statement_path(stored_file: &str) -> String {
@@ -276,14 +299,30 @@ impl Statement {
         path: &str,
         logical_directory: &str,
     ) -> Result<Self> {
+        Self::verify_with(
+            bytes,
+            repository,
+            &mut Verifier::new(signers),
+            path,
+            logical_directory,
+        )
+    }
+
+    pub(crate) fn verify_with(
+        bytes: &[u8],
+        repository: &str,
+        verifier: &mut Verifier<'_>,
+        path: &str,
+        logical_directory: &str,
+    ) -> Result<Self> {
         let (record, body, signature) = Self::read(bytes)?;
         if record.repository != repository || record.path != path {
             return Err(fail(format!(
                 "Statement names another repository or file. Restore the signed copy of {path}."
             )));
         }
-        let key = permitted(signers, &record.signer, Some(logical_directory))?;
-        ssh::verify(FILE, &record.signer, key, body, signature)?;
+        let key = permitted(verifier.trusted, &record.signer, Some(logical_directory))?;
+        ssh::verify_checked(FILE, &record.signer, verifier.key(key)?, body, signature)?;
         Ok(record)
     }
 
@@ -390,17 +429,22 @@ impl Roster {
     /// # Errors
     /// Refuses unknown, restricted, duplicate or invalid keys and bad signatures.
     pub fn verify(bytes: &[u8], trusted: &Signers) -> Result<Self> {
+        Self::verify_with(bytes, &mut Verifier::new(trusted))
+    }
+
+    pub(crate) fn verify_with(bytes: &[u8], verifier: &mut Verifier<'_>) -> Result<Self> {
         let (v, body, sig) = Self::read(bytes)?;
-        ssh::verify(
-            ROSTER,
-            &v.signer,
-            permitted(trusted, &v.signer, None)?,
-            body,
-            sig,
-        )?;
+        let key = permitted(verifier.trusted, &v.signer, None)?;
+        ssh::verify_checked(ROSTER, &v.signer, verifier.key(key)?, body, sig)?;
         let mut seen = BTreeSet::new();
-        for signer in v.signers.values() {
-            if !seen.insert(fingerprint(&signer.key)?) {
+        for (name, signer) in &v.signers {
+            let id = match verifier.trusted.get(name) {
+                Some(declared) if declared.key == signer.key => {
+                    verifier.key(&declared.key)?.fingerprint.clone()
+                }
+                _ => fingerprint(&signer.key)?,
+            };
+            if !seen.insert(id) {
                 return Err(fail(
                     "A signing key has multiple names. Declare each signing key once.",
                 ));

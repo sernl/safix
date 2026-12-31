@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 
 use crate::error::{Error, Result};
-use crate::signing::{Roster, Signers, Statement};
+use crate::signing::{Roster, Signers, Statement, Verifier};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -45,11 +45,11 @@ impl Inventory {
         &self,
         path: &str,
         repository: &str,
-        signers: &Signers,
+        verifier: &mut Verifier<'_>,
         documents: &BTreeMap<&PathBuf, Vec<u8>>,
         unchecked: &mut BTreeSet<&PathBuf>,
     ) -> Result<()> {
-        let record = Statement::verify(
+        let record = Statement::verify_with(
             &read(self.statement.as_deref().ok_or_else(|| {
                 refuse(format!(
                     "Missing {}. Restore it or review with safix sign {path}.",
@@ -57,7 +57,7 @@ impl Inventory {
                 ))
             })?)?,
             repository,
-            signers,
+            verifier,
             path,
             &self.directory,
         )?;
@@ -84,7 +84,8 @@ pub(super) fn check(documents: &BTreeMap<&PathBuf, Vec<u8>>) -> Result<()> {
     let plan: Plan = serde_json::from_reader(std::io::stdin().lock()).map_err(|_| {
         refuse("Missing or invalid verification plan. Rebuild with the matching safix module.")
     })?;
-    let roster = Roster::verify(&read(&plan.roster)?, &plan.signers)
+    let mut verifier = Verifier::new(&plan.signers);
+    let roster = Roster::verify_with(&read(&plan.roster)?, &mut verifier)
         .map_err(|cause| refuse(format!(".safix/roster: {cause}")))?;
     let mut unchecked: BTreeSet<_> = documents.keys().copied().collect();
     for (path, inventory) in &plan.files {
@@ -92,7 +93,7 @@ pub(super) fn check(documents: &BTreeMap<&PathBuf, Vec<u8>>) -> Result<()> {
             .verify(
                 path,
                 &roster.repository,
-                &plan.signers,
+                &mut verifier,
                 documents,
                 &mut unchecked,
             )
