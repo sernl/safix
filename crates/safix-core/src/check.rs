@@ -68,6 +68,11 @@ pub struct PublicCopy {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Finding {
+    /// Verification failed before any file could be used.
+    SignatureInvalid {
+        /// The affected path or signing policy and the remedy.
+        reason: String,
+    },
     /// No committed `.sops.yaml`, so no creation rule covers any file.
     PolicyMissing,
 

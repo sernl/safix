@@ -544,6 +544,10 @@ static UNATTENDED: OnceLock<bool> = OnceLock::new();
 /// directly, so `--entry`'s precedence over `SAFIX_ENTRY` is applied
 /// uniformly rather than by each subcommand remembering to read it.
 fn workspace() -> Result<Workspace, Refusal> {
+    open_workspace(false)
+}
+
+fn open_workspace(pruning: bool) -> Result<Workspace, Refusal> {
     static NOTICE: std::sync::Once = std::sync::Once::new();
     let workspace = Workspace::discover_for(
         NIX.get().cloned().unwrap_or_default(),
@@ -551,6 +555,7 @@ fn workspace() -> Result<Workspace, Refusal> {
             allow_older: ALLOW_OLDER.get().is_some(),
             accept_recipients: ACCEPT_RECIPIENTS.get().is_some(),
             unattended: UNATTENDED.get().copied().unwrap_or_default(),
+            pruning,
         },
     )?
     .with_profile(PROFILE.get().cloned().flatten());
@@ -1226,7 +1231,7 @@ fn prune_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
             }
         }
     }
-    let workspace = workspace()?;
+    let workspace = open_workspace(true)?;
     safix_core::prune::run(&workspace, &Terminal, &mut prompt::Prompted, assume_yes)?;
     Ok(ExitCode::SUCCESS)
 }
@@ -1261,7 +1266,32 @@ fn check_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
             form: grammar::CHECK.form,
         });
     }
-    let workspace = workspace()?;
+    let workspace = match workspace() {
+        Ok(ws) => ws,
+        Err(Refusal::Runtime(safix_core::Error::SigningRefused { reason })) => {
+            let (root, source) = Workspace::origin(&NIX.get().cloned().unwrap_or_default())?;
+            let declaration = json::context::origin(&root, &source);
+            let findings = [check::Finding::SignatureInvalid { reason }];
+            if json::requested() {
+                let profile = PROFILE
+                    .get()
+                    .cloned()
+                    .flatten()
+                    .unwrap_or_else(|| String::from("default"));
+                json::emit(&json::check::Document::new(
+                    only,
+                    declaration,
+                    profile,
+                    &findings,
+                    Vec::new(),
+                ));
+            } else {
+                crate::output::err!("{}", render::report(&findings, &declaration.declared()));
+            }
+            return Ok(ExitCode::from(1));
+        }
+        Err(other) => return Err(other),
+    };
     if let Some(user) = &only {
         workspace.require_user(user)?;
     }

@@ -124,6 +124,17 @@ impl Workspace {
         Ok(ws)
     }
 
+    /// Identify the declarations for a failed verification without exposing
+    /// a workspace whose files did not pass verification.
+    ///
+    /// # Errors
+    /// Returns the discovery error if the declaration source cannot be found.
+    pub fn origin(nix: &Nix) -> Result<(PathBuf, DeclarationSource)> {
+        let root = Git::from_environment().repository_root()?;
+        let source = declaration_source(nix, &root)?;
+        Ok((root, source))
+    }
+
     pub(crate) fn signing_declaration(&self) -> Result<Option<crate::signing::Declaration>> {
         self.eval(Attribute::Signing)
     }
@@ -1183,6 +1194,10 @@ pub(crate) fn declaration_source(nix: &Nix, root: &Path) -> Result<DeclarationSo
                 .extension()
                 .is_some_and(|extension| extension == "toml")
             {
+                let path = std::path::absolute(&path).map_err(|cause| Error::FileUnreadable {
+                    path: path.display().to_string(),
+                    cause,
+                })?;
                 DeclarationSource::DeclarationFile { path }
             } else {
                 DeclarationSource::NixEntry { path }

@@ -244,7 +244,11 @@ pub(crate) fn read_files(
         .strip_prefix(repository_root)
         .or_else(|_| path.strip_prefix(&root))
         .unwrap_or(path);
-    let start = Source::open(&root, relative, FILE_NAME, FILE_NAME)?;
+    let start = if let Ok(external) = relative.strip_prefix("/") {
+        Source::open(Path::new("/"), external, FILE_NAME, FILE_NAME)?
+    } else {
+        Source::open(&root, relative, FILE_NAME, FILE_NAME)?
+    };
     visit(start, &root, &mut stack, &mut order, check)?;
     Ok(order)
 }
@@ -273,17 +277,15 @@ fn visit(
     let path = &source.path;
     let file = parse::parse_named(&text, &name)?;
     stack.push(path.clone());
-    let directory = path
-        .parent()
-        .and_then(|p| p.strip_prefix(root).ok())
-        .unwrap_or_else(|| Path::new(""));
+    let directory = path.parent().and_then(|p| p.strip_prefix(root).ok());
     for target in &file.project.extends {
         let refuse = |reason| Error::DeclarationExtendsUnresolvable {
             file: name.clone(),
             target: target.clone(),
             reason,
         };
-        let resolved = Source::open(root, &directory.join(target), &name, target)?;
+        let parent = directory.ok_or_else(|| refuse("resolves outside the repository"))?;
+        let resolved = Source::open(root, &parent.join(target), &name, target)?;
         if stack.contains(&resolved.path) {
             return Err(refuse("extends this file again, which is a cycle"));
         }
@@ -355,27 +357,7 @@ fn merge(files: Vec<DeclarationFile>) -> Result<Declarations> {
         users: &users,
         recovery_keys: &recovery_keys,
     };
-    for (name, user) in &users {
-        if let Some(key) = &user.signing_key {
-            let signer = crate::signing::Signer {
-                key: key.clone(),
-                directories: user.signing_directories.clone(),
-            };
-            if signing.signers.insert(name.clone(), signer).is_some() {
-                return Err(Error::DeclarationInvalid {
-                    file: file.clone(),
-                    table: format!("[users.{name}]"),
-                    rule: "signer declared twice".into(),
-                });
-            }
-        } else if user.signing_directories.is_some() {
-            return Err(Error::DeclarationInvalid {
-                file: file.clone(),
-                table: format!("[users.{name}]"),
-                rule: "signing_directories requires signing_key".into(),
-            });
-        }
-    }
+    signing_keys(&file, &mut signing, &users)?;
     judge.override_policies(&rotation)?;
     let mut effective = BTreeMap::new();
     for (name, profile) in &profiles {
@@ -412,6 +394,35 @@ fn merge(files: Vec<DeclarationFile>) -> Result<Declarations> {
         stores,
         redacted_scopes,
     })
+}
+
+fn signing_keys(
+    file: &str,
+    signing: &mut parse::Signing,
+    users: &BTreeMap<String, User>,
+) -> Result<()> {
+    for (name, user) in users {
+        if let Some(key) = &user.signing_key {
+            let signer = crate::signing::Signer {
+                key: key.clone(),
+                directories: user.signing_directories.clone(),
+            };
+            if signing.signers.insert(name.clone(), signer).is_some() {
+                return Err(Error::DeclarationInvalid {
+                    file: file.to_owned(),
+                    table: format!("[users.{name}]"),
+                    rule: "signer declared twice".into(),
+                });
+            }
+        } else if user.signing_directories.is_some() {
+            return Err(Error::DeclarationInvalid {
+                file: file.to_owned(),
+                table: format!("[users.{name}]"),
+                rule: "signing_directories requires signing_key".into(),
+            });
+        }
+    }
+    Ok(())
 }
 
 fn overlay_defaults(own: Defaults, base: &Defaults) -> Defaults {
@@ -1457,6 +1468,21 @@ mod tests {
             assert!(error.to_string().contains("home installation"), "{error}");
         }
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn an_explicit_file_outside_the_repository_does_not_grant_access_to_its_neighbours() {
+        let root = repository("explicit");
+        let outside = repository("external");
+        let entry = write(&outside, "entry", &head(&[]));
+        assert_eq!(load(&entry, &root).unwrap().users(), ["alice"]);
+        write(&outside, "entry/other", &head(&[]));
+        write(&root, "other", &head(&[]));
+        write(&outside, "entry", &head(&["other"]));
+        let error = load(&entry, &root).unwrap_err();
+        assert!(error.to_string().contains("outside the repository"));
+        let _ = std::fs::remove_dir_all(root);
+        let _ = std::fs::remove_dir_all(outside);
     }
 
     #[test]
