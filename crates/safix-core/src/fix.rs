@@ -7,13 +7,8 @@
 //! declare a name, because each of those is a decision rather than a
 //! convergence.
 //!
-//! The two halves run in this order and not the other: re-wrapping first
-//! re-wraps to a policy that is about to change.
-//!
-//! It does not commit. Re-wrapping every governed file is a diff worth reading
-//! before it becomes history. In a project that signs its files it does: a
-//! signature and the file it covers are written as one step, after one question
-//! that shows who gains and who loses access.
+//! Signed projects commit the file and signature together after one review of
+//! the access changes. Unsigned projects leave the changes for review in Git.
 //!
 //! # Why the fan-out is bounded by one on the interactive path
 //!
@@ -272,15 +267,20 @@ fn report_commits(
     before: &[(PathBuf, String)],
 ) -> Result<()> {
     let mut committed = false;
-    for (root, head) in before {
+    for (index, (root, head)) in before.iter().enumerate() {
         if workspace.git().head_oid(root)? == *head {
             continue;
         }
         committed = true;
+        let changes = match (before.len(), index) {
+            (1, _) => "signed file or policy changes",
+            (_, 0) => "signed file changes",
+            _ => "policy or vault pointer changes",
+        };
         log(
             progress,
             &format!(
-                "safix: committed the signed files and policy in {}. Review with: git -C {} log -p {}..",
+                "safix: committed {changes} in {}. Review with: git -C {} log -p {}..",
                 crate::signing::place(workspace, root),
                 crate::workspace::portable_vault::quoted(&root.display().to_string()),
                 workspace.git().short(root, head)?
@@ -307,7 +307,14 @@ fn rewrap(
     managed: &[String],
     assume_yes: bool,
 ) -> Result<i32> {
-    progress.write(NOT_REVOCATION);
+    if workspace.signed.is_some() {
+        progress.write(
+            "Removed readers may have kept old values. Replace those values with \
+             safix set <user> <name> or safix rotate <user> <name>.\n",
+        );
+    } else {
+        progress.write(NOT_REVOCATION);
+    }
 
     let mut sops_files = Vec::new();
     for relative in managed {

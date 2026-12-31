@@ -105,7 +105,7 @@ The Nix resolver uses packages from nixpkgs:
 {
   flake.safix.users.alice.private.grafana-token.generator = {
     script = ''openssl rand -hex 32 > "$out/grafana-token"'';
-    runtimeInputs = [ "openssl" ];
+    runtimeInputs = [ "openssl" "gnugrep" ];
     description = "a grafana service account token";
   };
 }
@@ -159,6 +159,7 @@ Bytes are stored exactly as written.
    {
      flake.safix.users.alice.private = {
        db-password.generator = {
+         runtimeInputs = [ "coreutils" ];
          prompts.passphrase.description = "the account's login password";
          script = ''cp "$prompts/passphrase" "$out/db-password"'';
        };
@@ -180,6 +181,7 @@ Bytes are stored exactly as written.
 
    ```nix
    {
+     flake.safix.users.alice.private.wg-public = { };
      flake.safix.users.alice.private.wg-private.generator = {
        runtimeInputs = [ "wireguard-tools" ];
        files.wg-public.secret = false;
@@ -348,7 +350,7 @@ flake.safix.users.alice = {
 flake.safix.users.bob.private.db-password-hash.generator = {
   dependencies = [ "db-password" ];
   runtimeInputs = [ "mkpasswd" ];
-  script = ''mkpasswd -m sha-512 < "$in/db-password/db-password" > "$out/db-password-hash"'';
+  script = ''mkpasswd -s -m sha-512 < "$in/db-password/db-password" > "$out/db-password-hash"'';
 };
 ```
 
@@ -402,13 +404,8 @@ DH_PARAMS = { type = "dhparams", generate = true }
 ```
 
 The default is RFC 7919's `ffdhe4096` group, written by `openssl genpkey -genparam` in a second or two; `group` chooses `ffdhe2048` through `ffdhe8192`.
-`group = "generated"` with `bits` asks `openssl dhparam` for a fresh safe prime instead, which is what agenix-rekey's `dhparams` does:
-
-```toml
-DH_PARAMS = { type = "dhparams", generate = { group = "generated", bits = 4096 } }
-```
-
-A fresh prime of 4096 bits takes minutes; one of 2048 bits did not finish in thirteen minutes on a heavily loaded machine while this was written, and the `generated` path is exercised in the test suite through a stand-in for `openssl` rather than observed to finish against the real one.
+For a fresh safe prime, set `group = "generated"` and `bits = 4096` in the `generate` table instead.
+This runs `openssl dhparam` and can take minutes or hours.
 Either way the parameters are checked before anything is written: the PEM label, the prime's size, and the generator; a named group's prime is also checked against the RFC 7919 pattern.
 
 ## Keystores and key formats

@@ -183,6 +183,19 @@ While a command decrypts a value, safix and the tools it calls hold that value i
 The operating system can page this memory out even when the installed store cannot be swapped.
 Encrypted swap or no swap keeps those pages off disk in plaintext.
 
+At startup safix sets the soft core file size limit (`RLIMIT_CORE`) to zero.
+Children such as sops, age and generator scripts inherit it.
+The hard limit stays unchanged, so a program can raise its own limit.
+For `safix run`, safix restores your original limit while starting your command and lowers it again immediately afterwards.
+During that interval both processes have your limit.
+If changing the limit fails, safix warns and continues.
+
+This prevents ordinary core files, not all crash reports.
+Linux still passes a crash to a pipe handler configured in `kernel.core_pattern`.
+[systemd-coredump](https://github.com/systemd/systemd/blob/0839b600ee75c1f0bf2412f457565cb8389e9060/src/coredump/coredump-submit.c#L323-L330) skips saving the dump when the limit is below one page.
+Another collector can ignore the limit and save process memory, including decrypted values.
+Check the host's crash collection policy before handling secrets.
+
 Hibernating a machine writes its memory to the resume device, and the kernel makes no exception for ramfs or for tmpfs mounted `noswap`: every installed value, and the identity in the store, is in the image in plaintext, unless the device is encrypted.
 The image is not erased when the machine resumes, so the values can stay readable on that device until something overwrites them.
 
@@ -226,7 +239,11 @@ The sandbox gives that code no terminal.
 Its standard input is empty, and a prompt's answer reaches a script only as a file under `$prompts`.
 Its standard output and standard error are pipes that safix copies to its own, so what a script prints reaches the screen and nothing else of the terminal reaches the script.
 On Linux a script runs in a session of its own with no controlling terminal, so `/dev/tty` does not open, and no descriptor it holds is a terminal.
-On macOS the sandbox profile refuses to open `/dev/tty`, and no descriptor a script holds is a terminal; the script stays in safix's session, because safix starts no new session there, and no macOS run has observed this yet.
+On macOS the sandbox profile refuses to open `/dev/tty`, and no descriptor a script holds is a terminal.
+The script stays in safix's session but runs in its own process group.
+When a script or validation finishes, fails or is interrupted, safix terminates that group before removing the staging directory.
+A program that deliberately leaves the group can outlive the script, as can a child if safix itself is killed with `SIGKILL`.
+On Linux bubblewrap puts the fragment in a private PID namespace whose remaining processes die when its init process exits.
 So a script cannot read what you type, cannot change the terminal's settings, and cannot push input into it.
 What a script prints reaches your screen as printed, escape sequences included, so a script can print a line that imitates a question.
 safix asks nothing while a script runs, so nothing typed then answers anything.

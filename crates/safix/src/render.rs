@@ -248,13 +248,13 @@ fn push_finding(out: &mut String, finding: &Finding, declared: &Declared) {
         Finding::RecoveryKeyUnused { .. }
         | Finding::RecoveryKeyPending { .. }
         | Finding::RecoveryAudienceChanged { .. } => push_recovery(out, finding, declared),
-        Finding::MachinePending { machine, files } => push_pending(out, machine, files),
+        Finding::MachinePending { machine, files } => push_pending(out, machine, files, declared),
         _ => {}
     }
 }
 
 /// A machine granted secrets before its recipient is known.
-fn push_pending(out: &mut String, machine: &str, files: &[String]) {
+fn push_pending(out: &mut String, machine: &str, files: &[String], declared: &Declared) {
     headline(
         out,
         &format!(
@@ -271,8 +271,8 @@ fn push_pending(out: &mut String, machine: &str, files: &[String]) {
     remedy(
         out,
         &format!(
-            "set flake.safix.machines.{machine}.recipient to the recipient its refused \
-             installation prints, and remove pending:"
+            "set {} to the recipient its refused installation prints, and remove pending:",
+            declared.machine_recipient(machine)
         ),
     );
     remedy(out, &format!("{PROGRAM} fix"));

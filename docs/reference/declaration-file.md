@@ -382,7 +382,7 @@ network = false
 dependencies = ["SEED"]
 prompts.label = { type = "line", description = "Public label" }
 files.LABEL = { secret = false }
-validation = "test -s /dev/stdin"
+validation = 'test -n "$(cat)"'
 ```
 
 A string in `runtime_inputs` is a command on `PATH` without Nix and a package name with Nix.
@@ -394,6 +394,7 @@ Network access is off unless granted.
 Each prompt takes a `type`, optional `description` and `persist` (default false).
 A persisted prompt names its output; a hidden answer cannot become a public file.
 `validation` receives a candidate on standard input and its name in `$out_name`.
+Read the pipe to check its contents; its file size does not tell you how many bytes it carries.
 See [Generators](../guides/generators.md).
 
 

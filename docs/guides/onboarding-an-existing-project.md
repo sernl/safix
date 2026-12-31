@@ -7,6 +7,8 @@ title: "Onboarding an existing project"
 This guide takes a project whose secrets live in a plaintext `.env` file to one whose values are encrypted in git and handed to its processes by `safix run`.
 It needs a git repository, the `safix` command with `sops`, `age` and `git` on `PATH`, and nothing else: no nix and no existing identity.
 Installing the command without nix is described in the [README](../../README.md#installing-without-nix).
+Minting a hybrid identity needs age 1.3.0 or later, and reading the resulting sops files needs sops 3.12.0 or later.
+With older tools, add `--classic` to `safix init` below.
 
 ## The three commands
 

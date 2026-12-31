@@ -435,11 +435,11 @@ pub fn scaffold(
                 file: relative.clone(),
             })?;
 
+    let policy = match act {
+        Act::Set(policy) => Some(policy.as_str()),
+        Act::Unset => None,
+    };
     let edited = if let Some((profile, key)) = entry {
-        let policy = match act {
-            Act::Set(policy) => Some(policy.as_str()),
-            Act::Unset => None,
-        };
         let edited = edit::rotation(&original, &profile, &key, policy)?;
         if edited.is_none() {
             note(
@@ -470,12 +470,21 @@ pub fn scaffold(
     if let Some(session) = &workspace.signed {
         session.roster_author(workspace)?;
     }
-    target.write(workspace, &original, &edited)?;
+    target.write(
+        workspace,
+        &original,
+        &edited,
+        edit::Change::Rotation(&placement, policy),
+    )?;
     let fresh = edit::fresh(workspace);
     if let Some(session) = &workspace.signed
         && let Err(error) = session.sign_edit(workspace, &fresh, &mut paths)
     {
-        target.write(workspace, &edited, &original)?;
+        let path = workspace.absolute(&relative)?;
+        std::fs::write(&path, &original).map_err(|cause| Error::FileUnwritable {
+            path: path.display().to_string(),
+            cause,
+        })?;
         return Err(error);
     }
 
