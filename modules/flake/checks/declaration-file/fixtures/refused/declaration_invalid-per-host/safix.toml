@@ -4,4 +4,6 @@ revision = "1.0"
 
 [users.alice]
 recipient = "age1fixturedeclaaa0000000000000000000000000000000000000000000000"
-per_host.web.omit.token = { typo = true }
+
+[users.alice.per_host.web.force.token]
+mode = 440

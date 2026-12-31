@@ -367,8 +367,26 @@ let
         group = str;
         uid = number;
         gid = number;
-        path = str;
-        mode = str;
+        path =
+          at: key: v:
+          if
+            builtins.isString v
+            && lib.hasPrefix "/" v
+            && lib.all (
+              p:
+              !(builtins.elem p [
+                ""
+                "."
+                ".."
+              ])
+            ) (builtins.tail (lib.splitString "/" v))
+          then
+            v
+          else
+            fail at key;
+        mode =
+          at: key: v:
+          if builtins.isString v && builtins.match "[0-7]{3,4}" v != null then v else fail at key;
         restart_units = list;
         reload_units = list;
         delivery = word [
