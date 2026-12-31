@@ -1,14 +1,31 @@
 #!/usr/bin/env bash
 # Only on a fresh GitHub-hosted Ubuntu runner: the switch owns /etc and systemd.
 set -euo pipefail
-[[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted && $SYSTEM == x86_64-linux ]]
-trap 'echo "failed at line $LINENO" >&2' ERR
+if [[ ${SAFIX_DISPOSABLE_RUNNER:-} != 1 || ${GITHUB_ACTIONS:-} != true || ${RUNNER_ENVIRONMENT:-} != github-hosted || ${RUNNER_OS:-} != Linux ]]; then
+  echo 'This switch requires an explicitly disposable GitHub-hosted Linux runner.' >&2
+  exit 1
+fi
+case ${1:-} in
+  home-manager|system-manager) profile=$1 ;;
+  *) echo 'Expected home-manager or system-manager.' >&2; exit 1 ;;
+esac
+set -E
+diagnose() {
+  echo "failed at line $1" >&2
+  sudo journalctl -b --no-pager _SYSTEMD_USER_UNIT=safix.service
+  sudo journalctl -b --no-pager -u 'safix-install-*' -u 'safix-remove-*'
+}
+trap 'diagnose "$LINENO"' ERR
 repo=$PWD
 work=$(mktemp -d)
 cp modules/flake/checks/system-manager/flake.nix "$work/"
 cd "$work"
 mkdir repo
 git -C "$repo" archive HEAD | tar -x -C repo
+case $(uname -m) in
+  x86_64|aarch64) printf '%s-linux' "$(uname -m)" >system ;;
+  *) exit 1 ;;
+esac
 # Keep both identities outside the flake and the only plaintext in pipes or the stores.
 key=/run/safix-test-key
 sudo test ! -e "$key"
@@ -19,31 +36,34 @@ rotate() {
 }
 rotate
 nix flake lock
-sudo useradd --create-home safix-home
-uid=$(id -u safix-home)
-runtime=/run/user/$uid
-sudo loginctl enable-linger safix-home
-sudo systemctl start "user@$uid.service"
-sudo install -m 0600 -o safix-home "$key" /run/safix-home-key
-as_home() {
-  sudo -Hu safix-home env XDG_RUNTIME_DIR="$runtime" DBUS_SESSION_BUS_ADDRESS="unix:path=$runtime/bus" PATH="$PATH" "$@"
-}
-check_home() {
-  sudo "$(command -v age)" -d -i "$key" token.age | as_home cmp -s - "$runtime/safix/token"
-}
-echo 'home-manager standalone: activate, start through the user manager and rotate'
-activate_home() {
-  local profile
-  profile=$(nix build --no-link --print-out-paths .#homeConfigurations.reader.activationPackage)
-  as_home "$profile/activate"
+if [[ $profile == home-manager ]]; then
+  sudo useradd --create-home safix-home
+  uid=$(id -u safix-home)
+  runtime=/run/user/$uid
+  sudo loginctl enable-linger safix-home
+  sudo systemctl start "user@$uid.service"
+  sudo install -m 0600 -o safix-home "$key" /run/safix-home-key
+  as_home() {
+    sudo -Hu safix-home env XDG_RUNTIME_DIR="$runtime" DBUS_SESSION_BUS_ADDRESS="unix:path=$runtime/bus" PATH="$PATH" "$@"
+  }
+  check_home() {
+    sudo "$(command -v age)" -d -i "$key" token.age | as_home cmp -s - "$runtime/safix/token"
+  }
+  echo 'home-manager standalone: activate, start through the user manager and rotate'
+  activate_home() {
+    local generation
+    generation=$(nix build --no-link --print-out-paths .#homeConfigurations.reader.activationPackage)
+    as_home "$generation/activate"
+    check_home
+  }
+  activate_home
+  as_home systemctl --user restart safix.service
+  as_home systemctl --user is-active safix.service
   check_home
-}
-activate_home
-as_home systemctl --user restart safix.service
-as_home systemctl --user is-active safix.service
-check_home
-rotate
-activate_home
+  rotate
+  activate_home
+  exit 0
+fi
 
 echo 'System Manager: install before userborn and before the reader'
 manager=$(nix build --no-link --print-out-paths .#default)/bin/system-manager
@@ -88,3 +108,21 @@ done
 for unit in safix-install-secrets safix-install-users-secrets safix-reader; do
   [[ $(systemctl show -p LoadState --value "$unit.service") == not-found ]]
 done
+
+if [[ $(uname -m) == x86_64 ]]; then
+  echo 'System Manager: build the documented example with fresh recipients'
+  # Never include the walk's HOME in the flake source.
+  scratch=$(mktemp -d /dev/shm/safix-walk.XXXXXXXX)
+  export HOME="$scratch/home" WALK_PYTHON=/usr/bin/python3
+  mkdir "$HOME" "$scratch/sample"
+  git config --global user.email alice@example.com
+  git config --global user.name alice
+  package=$(nix build --no-link --print-out-paths "$repo#safix")
+  export PATH="$package/bin:$PATH"
+  cp repo/examples/system-manager/{archive.nix,secrets.nix,walk.sh} "$scratch/sample/"
+  source=$(<repo/examples/system-manager/flake.nix)
+  [[ $source == *path:../..* ]]
+  cd "$scratch/sample"
+  printf '%s\n' "${source/path:..\/../git+file:\/\/$repo}" >flake.nix
+  bash "$repo/modules/flake/checks/walk-harness.sh" ./walk.sh
+fi

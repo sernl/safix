@@ -1,0 +1,68 @@
+name: system-manager
+
+on:
+  push:
+    paths:
+      - ".github/workflows/system-manager.yml"
+      - "modules/consume/**"
+      - "modules/flake/safix/**"
+      - "modules/flake/checks/system-manager/**"
+      - "modules/flake/checks/walk-harness.sh"
+      - "modules/flake/rust.nix"
+      - "examples/system-manager/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "crates/**"
+      - "flake.nix"
+      - "flake.lock"
+  pull_request:
+    paths:
+      - ".github/workflows/system-manager.yml"
+      - "modules/consume/**"
+      - "modules/flake/safix/**"
+      - "modules/flake/checks/system-manager/**"
+      - "modules/flake/checks/walk-harness.sh"
+      - "modules/flake/rust.nix"
+      - "examples/system-manager/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "crates/**"
+      - "flake.nix"
+      - "flake.lock"
+  workflow_dispatch:
+
+concurrency:
+  group: system-manager-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  switch:
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [system-manager, home-manager]
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    name: ${{ matrix.profile }} on ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31.11.1
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+            accept-flake-config = false
+            extra-substituters = https://sernl-safix.cachix.org
+            extra-trusted-public-keys = sernl-safix.cachix.org-1:1AR/W7vHqw4fOVvY9lr79O4N2JigaPTf2sJSUEVXoZQ=
+      - name: Activate the profile on this runner
+        env:
+          SAFIX_DISPOSABLE_RUNNER: "1"
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          nix shell --inputs-from . nixpkgs#age nixpkgs#ssh-to-age \
+            --command bash modules/flake/checks/system-manager/ubuntu.sh "$PROFILE"

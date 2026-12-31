@@ -15,7 +15,7 @@
       ...
     }:
     let
-      system = "x86_64-linux";
+      system = builtins.readFile ./system;
       entry = {
         format = "age";
         key = "";
@@ -44,7 +44,9 @@
                 group = "safix-reader";
                 restartUnits = [ "safix-reader.service" ];
               };
-              early = entry // { neededFor = "users"; };
+              early = entry // {
+                neededFor = "users";
+              };
             };
             users.groups.safix-reader = { };
             users.users.safix-reader = {
