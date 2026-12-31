@@ -1,10 +1,26 @@
-# Signing secret files and upgrading to 0.9
+# Signing secret files
 
-## Before you upgrade
+Anyone who knows your colleagues' public keys can encrypt a file for them, so encryption alone does not say who wrote a value.
+With signing switched on, safix refuses a secret file unless one of the people you named signed exactly that version of it.
+It uses the SSH keys you already know, through `ssh-keygen`, and is off until you declare it.
 
-Anyone who knows the public recipients can encrypt a replacement file.
-A signature tells your colleagues that an authorized signer vouched for the exact ciphertext, the public outputs beside it and the records used for rotation and recipient checks.
+In daily work little changes.
+`safix set`, `generate`, `rotate` and the other writing commands sign what they write, and every reading command checks first.
+You are asked only when someone gains access to a value, or when a rule changes that decides where values go or how they are made.
+
+| You want to | Run |
+| --- | --- |
+| Switch signing on in a project | [`safix sign --adopt`](#adopt-signing) |
+| Use a signed project on another computer | [`safix trust`](#adopt-signing) |
+| Accept a change of people or keys | [`safix sign --roster`](#change-readers-or-signers) |
+| Accept a file changed by hand | [`safix sign <file>`](#review-a-change) |
+| Accept a changed rule | [`safix sign --declarations`](#review-a-declaration) |
+| Protect a machine without Nix | [`safix host trust`](#sign-an-installation-plan) |
+
+A signature says that a signer vouched for the ciphertext, the public outputs beside it and safix's records about it.
 It does not sign the programs in the repository or decide whether a value is correct.
+
+## Before you begin
 
 Update the CLI, any flake input and every machine that reads the project together.
 Leave signing off until all readers are ready.
@@ -132,8 +148,8 @@ It starts a new repository identity, so each clone must compare the new identifi
 
 Coordinate this change with everyone who uses the project, including CI and machines with a trusted roster.
 Remove the signing declaration, including each user's signing key and directory limits.
-Remove `.safix/roster`, `.safix/declarations` and, if present, `.safix/rosters/` from the declaration repository.
-Remove `.safix/statements/` from the repository holding the encrypted files, not the encrypted files or their records.
+Remove `.safix/roster`, `.safix/declarations` and, if present, `.safix/rosters/`, `.safix/plans/`, `.safix/installations/` and `.safix/ancestors/` from the declaration repository.
+Remove `.safix/statements/` and any `.safix/ancestors/` from the repository holding the encrypted files, not the encrypted files or their records.
 With a vault, commit the vault change first, then commit the new submodule pointer with the declaration and roster removals.
 Otherwise commit the changes together.
 After reviewing that commit independently, remove the protected CI pin and run `safix trust --forget` at a terminal in each trusted clone.
@@ -174,6 +190,13 @@ A signer limited to a directory can still generate or rotate values there under 
 
 If both branches changed a rule, resolve and stage the declaration source first.
 Leave `.safix/declarations` for `safix merge`, which combines independent approvals and asks you to review conflicting choices.
+
+## Builds with Nix
+
+NixOS, nix-darwin, home-manager and System Manager check every signature while the configuration is built.
+If a file, its statement or the roster does not hold, the build fails and the running values stay as they are.
+Set `safix.flake` as usual; there is nothing to install on the machine, because its configuration already decides what it accepts.
+A build has no memory: it cannot tell that a correctly signed file is an older one, so run `safix check` in a trusted clone before you deploy.
 
 ## Sign an installation plan
 

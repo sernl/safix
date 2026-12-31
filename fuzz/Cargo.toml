@@ -17,7 +17,7 @@ members = ["."]
 
 [dependencies]
 libfuzzer-sys = "0.4"
-safix-core = { path = "../crates/safix-core", version = "0.8.0" }
+safix-core = { path = "../crates/safix-core", version = "0.9.0" }
 
 [lints]
 workspace = true

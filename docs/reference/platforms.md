@@ -10,8 +10,8 @@ The two machines need not use the same installer.
 
 | Start with | What reads the declarations | What installs the values |
 | --- | --- | --- |
-| [Linux without Nix](../guides/servers-without-nix.md) | `safix.toml` | systemd or OpenRC at boot, or systemd at login |
-| [macOS without Nix](../guides/macs-without-nix.md) | `safix.toml` | A launchd daemon at boot or an agent at login |
+| [Linux without Nix](../guides/servers-without-nix.md) | `safix.toml`, or a bundle built elsewhere from a flake | systemd or OpenRC at boot, or systemd at login |
+| [macOS without Nix](../guides/macs-without-nix.md) | `safix.toml`, or a bundle built elsewhere from a flake | A launchd daemon at boot or an agent at login |
 | [NixOS](../tutorials/first-secret.md) | A flake with Nix declarations or `safix.toml` | Activation scripts or systemd units |
 | [nix-darwin](../guides/nix-darwin.md) | The same flake forms | Activation and a launchd daemon |
 | [home-manager](../../README.md#home-manager) | The same flake forms | A personal activation on Linux or macOS |
@@ -54,6 +54,7 @@ A link to another column points to the installer to use instead.
 | Install for one account | [home-manager](../../README.md#home-manager) | [home-manager](../../README.md#home-manager) | Yes | [home-manager](../../README.md#home-manager) | [systemd user manager](../guides/servers-without-nix.md#one-person) | [Login agent](../guides/macs-without-nix.md#install-for-one-account) | [One process](../guides/process-delivery.md) |
 | Render [templates](profile-options.md#templates) and place links or copies | Yes | Yes | Yes | Yes | Yes | Yes | [Process files only](../guides/process-delivery.md) |
 | [Extract certificates and keys](../guides/certificates-and-keys.md) | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
+| [Refuse unsigned or older files](../guides/signing.md) | [When building](../guides/signing.md#builds-with-nix) | [When building](../guides/signing.md#builds-with-nix) | [When building](../guides/signing.md#builds-with-nix) | [When building](../guides/signing.md#builds-with-nix) | [Installing and booting](../guides/signing.md#sign-an-installation-plan) | [Installing and booting](../guides/signing.md#sign-an-installation-plan) | [Every read](../guides/signing.md) |
 | Restart changed consumers | Yes | [Launchd labels](profile-options.md#hooks-and-owners) | Yes | Yes | [Service names](../guides/servers-without-nix.md#service-access-on-fedora-and-alpine) | [Launchd labels](../guides/macs-without-nix.md) | [No service](#switches-and-running-programs) |
 | Reload instead of restart | Yes | [No reload](profile-options.md#hooks-and-owners) | [Linux only](#switches-and-running-programs) | Yes | [If supported by service](#switches-and-running-programs) | [No reload](#switches-and-running-programs) | [No service](#switches-and-running-programs) |
 | Install before user creation | Yes | [No password file](../guides/nix-darwin.md#where-safix-differs-from-sops-nix-here) | [No user creation](#choose-where-the-value-should-appear) | [Requires userborn](../guides/system-manager.md#differences-from-nixos) | [Early store](../guides/servers-without-nix.md#early-boot) | [No Linux phases](../guides/macs-without-nix.md) | [No boot](#choose-where-the-value-should-appear) |

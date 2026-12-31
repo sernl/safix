@@ -11,6 +11,6 @@
 - [x] 3.1 Script generators with the machine's own tools, on Linux and macOS.
 - [x] 4.1 `adduser`, `enroll`, `group`, `rotation` and `upload` on a `safix.toml`.
 - [x] 5.1 The System Manager module.
-- [ ] 6.1 A check that runs every verb without a `nix` command and fails on `safix::needs_nix`.
-- [ ] 6.2 Distribution containers, the runner's systemd, a Mac's launchd, and a Debian virtual machine.
-- [ ] 7.1 Documentation that gives each kind of machine the same standing, and a table of what each supports.
+- [x] 6.1 A check that runs every verb without a `nix` command and fails on `safix::needs_nix`.
+- [x] 6.2 Distribution containers, the runner's systemd, a Mac's launchd, and a Debian virtual machine.
+- [x] 7.1 Documentation that gives each kind of machine the same standing, and a table of what each supports.

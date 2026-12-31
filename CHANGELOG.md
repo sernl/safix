@@ -18,6 +18,10 @@ A change to it is a breaking change whether or not any rust changed.
 
 ## [Unreleased]
 
+## [0.9.0] — 2027-01-01
+
+Upgrading is one page: [upgrading to 0.9](docs/guides/upgrading-to-0-9.md).
+
 ### Breaking changes
 
 - The standalone binary runs `command` and `x509_identity` in `safix.toml` with local tools even if `nix` is installed.
@@ -61,6 +65,8 @@ A change to it is a breaking change whether or not any rust changed.
 
 ### Security
 
+- Two rounds of independent review covered the signing commands, and their findings are fixed.
+  The signed record of declaration rules and the signature checks on machines without Nix were reviewed only by the maintainer.
 - Safix disables ordinary core files for itself and its tools, but restores your limit for a command started with `safix run`.
   [Crash collectors](docs/concepts/threat-model.md#hibernation-and-copies-of-memory) may still save memory.
 - On macOS, safix ends a generator's process group when the script or validation finishes, fails or is interrupted.

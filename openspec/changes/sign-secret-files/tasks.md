@@ -45,7 +45,7 @@
 
 - [x] 7.1 Each CLI row of the design's table as a test against real git repositories, sops, age and `ssh-keygen`.
 - [x] 7.2 A list of every write and read path, held to the code, so that a new one cannot skip the check.
-- [ ] 7.3 An independent review that tries to get a value of its own delivered.
+- [x] 7.3 Two rounds of independent review of the signing commands, with a test for each finding; the declaration rules and the checks on machines were reviewed by the maintainer only.
 
 ## 8. Documentation
 
