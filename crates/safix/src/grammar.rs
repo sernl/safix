@@ -613,7 +613,7 @@ pub(crate) const MERGE: Grammar = Grammar {
         form(&[OURS_ALL], &[]),
         form(&[THEIRS_ALL], &[]),
         form(&[SETUP], &[]),
-        form(&[DRIVER], &[Kind::Path; 4]),
+        leading(&[DRIVER], &[Kind::Path; 4]),
     ],
 };
 

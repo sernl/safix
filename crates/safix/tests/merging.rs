@@ -15,6 +15,12 @@ fn set(f: &Fixture, name: &str, value: &str) {
         .expect_success("writing a branch");
 }
 
+// A failing assertion must not print either decrypted value.
+#[track_caller]
+fn assert_secret(actual: &str, expected: &str) {
+    assert!(actual.eq(expected), "unexpected stored value");
+}
+
 fn git(f: &Fixture, root: &Path, args: &[&str]) -> bool {
     let path = std::env::join_paths(
         std::iter::once(Path::new(harness::safix()).parent().unwrap().to_path_buf())
@@ -44,9 +50,9 @@ fn diverge(f: &Fixture, other: &str, base: bool) {
 }
 
 fn assert_both(f: &Fixture) {
-    assert!(f.git(&["ls-files", "-u"]).is_empty());
-    assert!(f.value(ALICE_FILE, API) == "local-edit");
-    assert!(f.value(ALICE_FILE, MAIL) == "remote-edit");
+    assert_eq!(f.git(&["ls-files", "-u"]), "");
+    assert_secret(&f.value(ALICE_FILE, API), "local-edit");
+    assert_secret(&f.value(ALICE_FILE, MAIL), "remote-edit");
 }
 
 #[test]
@@ -95,8 +101,8 @@ fn rebase_and_cherry_pick_keep_git_stage_meanings() {
         } else {
             "remote-edit"
         };
-        assert!(f.value(ALICE_FILE, API) == expected);
-        assert!(f.git(&["ls-files", "-u"]).is_empty());
+        assert_secret(&f.value(ALICE_FILE, API), expected);
+        assert_eq!(f.git(&["ls-files", "-u"]), "");
     }
 }
 
@@ -117,7 +123,7 @@ fn git_runs_the_opt_in_driver_and_leaves_a_conflict_without_an_identity() {
         if available {
             assert_both(&f);
         } else {
-            assert!(!f.git(&["ls-files", "-u"]).is_empty());
+            assert_ne!(f.git(&["ls-files", "-u"]), "");
             assert_eq!(std::fs::read(f.repo.join(ALICE_FILE)).unwrap(), ours);
         }
     }
@@ -142,7 +148,7 @@ fn deletion_against_an_edit_requires_a_choice() {
     f.run(&["merge", "--theirs-all"])
         .expect_success("accepting deletion");
     assert!(!f.repo.join(ALICE_FILE).exists());
-    assert!(f.git(&["ls-files", "-u"]).is_empty());
+    assert_eq!(f.git(&["ls-files", "-u"]), "");
     assert!(
         !f.repo
             .join("state/safix/definitions/alice/api-token.stamps")
@@ -172,7 +178,7 @@ fn choosing_a_value_overrides_a_clean_but_wrong_timestamp_merge() {
     f.run(&["merge", "--ours", API])
         .expect_success("keep current record");
     assert_eq!(f.stamps_of(stamp), Some((10, 10)));
-    assert!(f.value(ALICE_FILE, API) == "local-edit");
+    assert_secret(&f.value(ALICE_FILE, API), "local-edit");
 }
 
 #[test]
@@ -186,7 +192,7 @@ fn revert_and_stash_leave_the_operation_to_the_caller() {
         .run(&["merge", "--theirs-all"])
         .expect_success("take parent");
     assert!(run.stderr.contains("git revert --continue"));
-    assert!(f.value(ALICE_FILE, API) == "initial");
+    assert_secret(&f.value(ALICE_FILE, API), "initial");
 
     let f = Fixture::new();
     set(&f, API, "initial");
@@ -200,7 +206,7 @@ fn revert_and_stash_leave_the_operation_to_the_caller() {
     let run = f.run(&["merge"]).expect_success("combine stashed entries");
     assert!(run.stderr.contains("git status"));
     assert_both(&f);
-    assert!(!f.git(&["stash", "list"]).is_empty());
+    assert_ne!(f.git(&["stash", "list"]), "");
 }
 
 #[test]
@@ -213,7 +219,7 @@ fn matching_edits_need_no_answer() {
     set(&f, API, "matching");
     assert!(!git(&f, &f.repo, &["merge", "incoming"]));
     f.run(&["merge"]).expect_success("same change");
-    assert!(f.value(ALICE_FILE, API) == "matching");
+    assert_secret(&f.value(ALICE_FILE, API), "matching");
 }
 
 #[test]
@@ -262,10 +268,10 @@ fn a_text_merge_can_leave_readable_metadata_but_an_invalid_mac() {
     f.git(&["add", ALICE_FILE]);
     f.git(&["commit", "-m", "annotate ciphertext"]);
     assert!(git(&f, &f.repo, &["merge", "incoming"]));
-    assert!(f.git(&["ls-files", "-u"]).is_empty());
+    assert_eq!(f.git(&["ls-files", "-u"]), "");
     let read = f.run(&["get", "alice", API]);
     assert!(!read.succeeded());
-    assert!(read.stdout.is_empty());
+    assert_eq!(read.stdout.len(), 0);
     let refused = f.run(&["merge"]).expect_refusal("no stages left");
     assert!(refused.stderr.contains("No unmerged governed files"));
 }
@@ -283,7 +289,7 @@ fn rebase_prompt_labels_both_commits_without_revealing_either_value() {
         assert!(run.stderr.contains(id.trim()));
     }
     assert!(!run.stderr.contains("-edit"));
-    assert!(f.value(ALICE_FILE, API) == "remote-edit");
+    assert_secret(&f.value(ALICE_FILE, API), "remote-edit");
 }
 
 #[test]
@@ -303,7 +309,7 @@ fn vault_conflicts_are_resolved_in_the_storage_repository() {
     assert!(!git(&f, &vault, &["merge", "incoming"]));
     f.run_env(&["merge"], None, &env)
         .expect_success("merging vault entries");
-    assert!(f.vault_git(&["ls-files", "-u"]).is_empty());
+    assert_eq!(f.vault_git(&["ls-files", "-u"]), "");
     assert!(
         f.run_env(&["get", "alice", MAIL], None, &env)
             .expect_success("reading vault")
@@ -435,9 +441,9 @@ fn generated_private_and_public_keys_move_together() {
         .expect_refusal("splitting a pair");
     f.run(&["merge", "--theirs", "paired"])
         .expect_success("take a pair");
-    assert!(f.value(ALICE_FILE, "paired") == pair.0);
-    assert!(f.public_value(public) == pair.1);
-    assert!(f.git(&["ls-files", "-u"]).is_empty());
+    assert_secret(&f.value(ALICE_FILE, "paired"), &pair.0);
+    assert_secret(&f.public_value(public), &pair.1);
+    assert_eq!(f.git(&["ls-files", "-u"]), "");
 }
 
 #[test]
@@ -531,7 +537,7 @@ fn revoked_access_requires_narrow_declarations_and_a_fresh_encryption() {
     assert!(refusal.stderr.contains("removed"));
     f.set_audience(ALICE_FILE, &["alice"], &[&alice]);
     f.run(&["merge"]).expect_success("narrowed declarations");
-    assert!(f.value(ALICE_FILE, MAIL) == "new");
+    assert_secret(&f.value(ALICE_FILE, MAIL), "new");
     assert!(
         !std::fs::read_to_string(f.repo.join(ALICE_FILE))
             .unwrap()
@@ -550,7 +556,7 @@ fn raw_age_records_describe_but_never_grant_access() {
         let file = f.place_raw_age("alice", "document");
         let record = "state/safix/definitions/alice/document.audience";
         let alice = f.alice.clone();
-        let removed = f.new_recipient();
+        let (removed, identity) = f.new_identity("removed");
         f.set_raw_age_audience(&file, &["alice", "other"], &[&alice, &removed]);
         f.run(&["merge", "--setup"])
             .expect_success("install driver");
@@ -575,7 +581,7 @@ fn raw_age_records_describe_but_never_grant_access() {
         let opens = |f: &Fixture| {
             harness::confined("age")
                 .args(["--decrypt", "-i"])
-                .arg(f.work.join("stranger-key.txt"))
+                .arg(&identity)
                 .arg(f.repo.join(&file))
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null())
@@ -600,7 +606,7 @@ fn raw_age_records_describe_but_never_grant_access() {
         } else {
             assert_eq!(resolved.stderr.matches("no usable record").count(), 2);
         }
-        assert!(f.git(&["ls-files", "-u"]).is_empty());
+        assert_eq!(f.git(&["ls-files", "-u"]), "");
         assert_eq!(f.repo.join(record).exists(), records);
         assert!(!opens(&f));
         assert!(

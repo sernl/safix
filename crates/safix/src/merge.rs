@@ -68,8 +68,15 @@ pub(super) fn command(arguments: &[String]) -> Result<ExitCode, Refusal> {
                 .next()
                 .filter(|s| !s.starts_with('-'))
                 .ok_or_else(usage)?;
-            if choices.entries.insert(entry.clone(), side).is_some() {
-                return Err(usage());
+            if choices
+                .entries
+                .insert(entry.clone(), side)
+                .is_some_and(|old| old != side)
+            {
+                return Err(safix_core::Error::Merge {
+                    reason: format!("Choose only one side for {entry}."),
+                }
+                .into());
             }
         }
     }
