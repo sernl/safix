@@ -75,6 +75,7 @@ pub(super) struct Trust {
     #[serde(default)]
     pub placed: BTreeMap<String, BTreeMap<String, Place>>,
     pub trusted: Option<Roster>,
+    pub declaration_commit: Option<String>,
     #[serde(default)]
     tips: BTreeMap<String, String>,
     #[serde(default)]

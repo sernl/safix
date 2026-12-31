@@ -259,6 +259,7 @@ fn start(
     }
     let mut trust = Trust::default();
     trust.accept(ws, &signed, None, false)?;
+    trust.declaration_commit = Some(trust::head(ws, ws.root())?);
     trust.save(ws)?;
     progress.write(&format!(
         "Roster {}, digest {}\n{}",
@@ -704,6 +705,7 @@ pub fn manage(
         )?;
         if let Some(old) = local.filter(|a| a.repository == roster.repository) {
             anchor.branches = old.branches;
+            anchor.declaration_commit = old.declaration_commit;
             anchor.placed = old.placed;
         }
         return anchor.save(&ws);

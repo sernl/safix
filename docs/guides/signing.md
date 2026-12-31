@@ -100,6 +100,10 @@ The second command compares every rule, without running generators, contacting s
 For a generator, review its inputs, script, options, prompts and validation, not just the name of its output.
 Never put a secret in a default, command or script: the signed record and the review both show the text.
 
+If the repository already has a roster but has never had a declaration record, `safix sign --declarations` shows every rule before asking you to sign the first record.
+If this clone or the available Git history has seen a record, restore it from the commit safix names instead.
+In a shallow clone, fetch the full history with `git fetch --unshallow` before deciding that the record never existed.
+
 A command that uses only one rule asks about that rule, not about unrelated edits.
 For example, changing a generator does not stop a reader from getting an existing signed value.
 Adding a plain stored entry or changing a description does not require approval of a rule.

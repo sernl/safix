@@ -159,6 +159,12 @@ Only an unrestricted signer at a terminal MAY approve a changed rule.
 An edit made by safix SHALL commit any changed approval with the edit.
 The record SHALL follow the same ancestry checks as file statements.
 
+#### Scenario: An adopted repository has no declaration record
+
+- **WHEN** the declaration record is absent
+- **THEN** commands that need it refuse, and if reachable history or local trust has seen one, safix names a commit to restore it from
+- **AND** only when neither has seen one, `safix sign --declarations` offers the complete first record for review, warning in the question if the clone is shallow
+
 #### Scenario: Someone changes a store destination
 
 - **WHEN** an unattended sync selects a mapping whose destination differs from the signed one

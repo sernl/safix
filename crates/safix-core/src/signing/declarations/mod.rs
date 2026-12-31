@@ -101,7 +101,9 @@ impl Record {
 
 impl Snapshot {
     fn verified(bytes: Option<Vec<u8>>, roster: &Roster) -> Result<Self> {
-        let bytes = bytes.ok_or_else(|| fail(format!("{PATH} is missing. Restore it, or run safix sign --adopt in a repository starting signing.")))?;
+        let bytes = bytes.ok_or_else(|| fail(format!(
+            "{PATH} is missing on one side of the merge. Restore the signed record on that branch before merging."
+        )))?;
         let record = Record::verify(&bytes, roster)?;
         Ok(Self {
             bytes,
@@ -133,17 +135,22 @@ impl Snapshot {
         Ok((after, diff))
     }
 
-    fn replace(&self, ws: &Workspace, next: &Self) -> Result<()> {
-        if read(ws.root(), PATH)?.as_deref() != Some(&self.bytes) {
+    fn replace(&self, ws: &Workspace, previous: Option<&Self>) -> Result<()> {
+        if read(ws.root(), PATH)?.as_deref() != previous.map(|s| s.bytes.as_slice()) {
             return Err(fail(format!(
                 "{PATH} changed during review. Reload and retry."
             )));
         }
-        put(ws.root(), PATH, &next.bytes)
+        put(ws.root(), PATH, &self.bytes)
     }
 
-    fn publish(&self, ws: &Workspace, next: &Self, progress: &dyn Progress) -> Result<()> {
-        self.replace(ws, next)?;
+    fn publish(
+        &self,
+        ws: &Workspace,
+        previous: Option<&Self>,
+        progress: &dyn Progress,
+    ) -> Result<()> {
+        self.replace(ws, previous)?;
         crate::git::commit_written_files(
             ws.git(),
             ws.root(),
@@ -151,7 +158,10 @@ impl Snapshot {
             "chore(safix): approve declaration rules",
             &[PATH.to_owned()],
             None,
-        )
+        )?;
+        let mut local = Trust::load(ws)?.ok_or_else(malformed)?;
+        local.declaration_commit = Some(trust::head(ws, ws.root())?);
+        local.save(ws)
     }
 }
 
@@ -188,15 +198,26 @@ pub(super) fn approve(
     progress: &dyn Progress,
     local: &mut Trust,
 ) -> Result<()> {
-    let current = Snapshot::load(ws, roster, local, false)?;
-    let (parts, diff) = current.compare(ws, &Selection::prefix(""))?;
-    if diff.is_empty() {
-        return Err(fail(format!("{PATH} already matches the declarations.")));
-    }
+    let current = Snapshot::open(ws, roster, local, false)?;
     permitted(&roster.signers, author.name(), None)?;
-    confirm(&diff)?;
-    let next = Record::seal(parts, roster, author, &[&current])?;
-    current.publish(ws, &next, progress)
+    let next = if let Some(prior) = &current {
+        let (parts, diff) = prior.compare(ws, &Selection::prefix(""))?;
+        if diff.is_empty() {
+            return Err(fail(format!("{PATH} already matches the declarations.")));
+        }
+        confirm(&diff)?;
+        Record::seal(parts, roster, author, &[prior])?
+    } else {
+        let parts = Selection::prefix("").project(ws)?;
+        let mut review = review::difference(&Parts::new(), &parts);
+        if trust::git(ws, ws.root(), &["rev-parse", "--is-shallow-repository"])? == b"true\n" {
+            review.push_str("This clone is shallow. Its missing history may contain an earlier approval. Fetch the full history with git fetch --unshallow to check.\n");
+        }
+        review.push_str("No previous declaration record was found. This starts a new history.\n");
+        confirm(&review)?;
+        Record::seal(parts, roster, author, &[])?
+    };
+    next.publish(ws, current.as_ref(), progress)
 }
 
 fn confirm(diff: &str) -> Result<()> {
@@ -259,7 +280,7 @@ impl Session {
         }
         confirm(&diff)?;
         let next = Record::seal(parts, &self.roster, self.author(ws)?, &[&current])?;
-        current.replace(ws, &next)?;
+        next.replace(ws, Some(&current))?;
         *current = next;
         paths.push(PATH.to_owned());
         Ok(())
@@ -293,7 +314,7 @@ impl Session {
         parts.retain(|path, _| !selection.includes(path));
         parts.extend(after);
         let next = Record::seal(parts, &self.roster, author, &[&current])?;
-        current.publish(ws, &next, &crate::progress::Silent)?;
+        next.publish(ws, Some(&current), &crate::progress::Silent)?;
         *current = next;
         Ok(())
     }

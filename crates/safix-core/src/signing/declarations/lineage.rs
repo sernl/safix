@@ -49,6 +49,46 @@ pub(super) fn current(ws: &Workspace) -> Result<Lineage> {
     Ok(Lineage::at(RULES, trust::head(ws, ws.root())?))
 }
 
+fn require_first(ws: &Workspace, local: &Trust) -> Result<()> {
+    let found = trust::git(
+        ws,
+        ws.root(),
+        &[
+            "log",
+            "-1",
+            "--format=%H",
+            "--all",
+            "HEAD",
+            "--full-history",
+            "-m",
+            "--diff-filter=AMT",
+            "--",
+            PATH,
+        ],
+    )?;
+    let revision = std::str::from_utf8(&found).map_err(|_| malformed())?.trim();
+    let seen = if revision.is_empty() {
+        local.declaration_commit.as_deref()
+    } else {
+        Some(revision)
+    };
+    if let Some(commit) = seen {
+        return Err(fail(format!(
+            "{PATH} is missing. Restore it from commit {commit} before continuing. If this clone lacks that commit, fetch its history first."
+        )));
+    }
+    if local
+        .branches
+        .values()
+        .any(|files| files.contains_key(PATH))
+    {
+        return Err(fail(format!(
+            "{PATH} is missing but this clone has seen it. Fetch the signed history and restore the record."
+        )));
+    }
+    Ok(())
+}
+
 impl Snapshot {
     pub(super) fn subject(&self) -> trust::Subject<'_> {
         trust::Subject {
@@ -65,7 +105,24 @@ impl Snapshot {
         local: &mut Trust,
         allow: bool,
     ) -> Result<Self> {
-        let mut current = Self::verified(read(ws.root(), PATH)?, roster)?;
+        Self::open(ws, roster, local, allow)?.ok_or_else(|| {
+            fail(format!(
+                "{PATH} is missing. Review the first record with safix sign --declarations."
+            ))
+        })
+    }
+
+    pub(super) fn open(
+        ws: &Workspace,
+        roster: &Roster,
+        local: &mut Trust,
+        allow: bool,
+    ) -> Result<Option<Self>> {
+        let Some(bytes) = read(ws.root(), PATH)? else {
+            require_first(ws, local)?;
+            return Ok(None);
+        };
+        let mut current = Self::verified(Some(bytes), roster)?;
         let scene = Scene {
             ws,
             root: ws.root(),
@@ -77,8 +134,10 @@ impl Snapshot {
             let mut known = vec![current.version()];
             known.extend(local.known(&branch, PATH).cloned());
             current.reconcile = history.tips(scene, PATH, "", known)?;
+        } else {
+            local.declaration_commit = Some(history.head().to_owned());
         }
-        Ok(current)
+        Ok(Some(current))
     }
 
     pub(super) fn version(&self) -> Version {
