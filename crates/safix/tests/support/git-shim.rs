@@ -22,6 +22,14 @@ fn main() -> ! {
         std::process::exit(1);
     }
 
+    let saving = arguments.iter().any(|s| s == "core.fsync=all");
+    let adding = saving && arguments.iter().any(|s| s == "add");
+    if adding {
+        if let Some(dir) = std::env::var_os("SAFIX_GIT_SHIM_FULL") {
+            full_disk(&real, &arguments, std::path::Path::new(&dir));
+        }
+        checkpoint();
+    }
     let status = Command::new(real)
         .args(&arguments)
         .status()
@@ -29,6 +37,9 @@ fn main() -> ! {
             eprintln!("safix-git-shim: could not run the real git: {cause}");
             std::process::exit(1);
         });
+    if status.success() && (adding || (saving && arguments.iter().any(|s| s == "commit"))) {
+        checkpoint();
+    }
     std::process::exit(status.code().unwrap_or(1));
 }
 
@@ -54,4 +65,46 @@ fn named_root(arguments: &[String]) -> Option<PathBuf> {
 
 fn canonicalized(path: &std::path::Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+// A real Git operation has returned, but safix is still waiting for the shim.
+fn checkpoint() {
+    use std::io::{Read, Write};
+    let Ok(endpoint) = std::env::var("SAFIX_GIT_SHIM_BARRIER") else {
+        return;
+    };
+    let Ok(mut stream) = std::net::TcpStream::connect(endpoint) else {
+        std::process::exit(1)
+    };
+    let _ = stream.write_all(b"POST /checkpoint HTTP/1.1\r\nContent-Length: 0\r\n\r\n");
+    let _ = stream.read_to_end(&mut Vec::new());
+}
+
+// Restrict only this git add's new objects to a one-page tmpfs. No mount
+// persists in the host namespace and none of the host's free space is used.
+fn full_disk(real: &str, arguments: &[String], directory: &std::path::Path) -> ! {
+    let Some(root) = named_root(arguments) else {
+        std::process::exit(1)
+    };
+    let result = Command::new("bwrap")
+        .args(["--ro-bind", "/", "/", "--bind"])
+        .arg(&root)
+        .arg(&root)
+        .args(["--size", "4096", "--tmpfs"])
+        .arg(directory)
+        .args(["--setenv", "GIT_OBJECT_DIRECTORY"])
+        .arg(directory)
+        .args(["--setenv", "GIT_ALTERNATE_OBJECT_DIRECTORIES"])
+        .arg(root.join(".git/objects"))
+        .arg(real)
+        .args(arguments)
+        .env("LC_ALL", "C")
+        .output();
+    if let Ok(output) = result
+        && !output.status.success()
+        && String::from_utf8_lossy(&output.stderr).contains("No space left on device")
+    {
+        let _ = std::fs::write(directory.join("enospc"), []);
+    }
+    std::process::exit(1)
 }

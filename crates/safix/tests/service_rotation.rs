@@ -183,8 +183,36 @@ impl Api {
         self.drive(f, args, None, false);
     }
     fn drive(&mut self, f: &Fixture, args: &[&str], kill_at: Option<usize>, success: bool) {
-        let mut child = f
-            .command(args)
+        self.execute(f, args, kill_at, success, false);
+    }
+    fn execute(
+        &mut self,
+        f: &Fixture,
+        args: &[&str],
+        kill_at: Option<usize>,
+        success: bool,
+        publication: bool,
+    ) {
+        let mut command = f.command(args);
+        if publication {
+            command
+                .env("SAFIX_GIT", harness::git_shim())
+                .env("SAFIX_SHIM_GIT", harness::real_git())
+                .env(
+                    "SAFIX_GIT_SHIM_BARRIER",
+                    self.socket.local_addr().unwrap().to_string(),
+                );
+        }
+        self.serve(f, command, kill_at, success);
+    }
+    fn serve(
+        &mut self,
+        f: &Fixture,
+        mut command: std::process::Command,
+        kill_at: Option<usize>,
+        success: bool,
+    ) {
+        let mut child = command
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
@@ -365,14 +393,9 @@ fn failed_commit_keeps_local_edits_and_retries_only_the_pending_value() {
     assert_eq!(api.changes, 1);
 }
 
-#[test]
-fn server_issued_token_survives_a_lost_issue_reply() {
-    if !harness::envelope_or_skip() {
-        return;
-    }
-    let mut api = Api::new(true);
+fn issuance(api: &Api) -> String {
     let endpoint = api.socket.local_addr().unwrap();
-    let config = format!(
+    format!(
         r#"type = "command"
 [profiles.default.TOKEN.generate]
 network = true
@@ -384,8 +407,16 @@ runtime_inputs = ["curl", "coreutils"]
 verify = '''{{ cat "$old"; printf '\n'; cat "$new"; }} | curl -fsS --max-time 5 --data-binary @- http://{endpoint}/verify'''
 retire = '''{{ cat "$old"; printf '\n'; cat "$new"; }} | curl -fsS --max-time 5 --data-binary @- http://{endpoint}/retire'''
 "#
-    );
-    let f = project(&config, "original", "");
+    )
+}
+
+#[test]
+fn server_issued_token_survives_a_lost_issue_reply() {
+    if !harness::envelope_or_skip() {
+        return;
+    }
+    let mut api = Api::new(true);
+    let f = project(&issuance(&api), "original", "");
     api.run(&f, TIMER, Some(1));
     assert!(!f.repo.join(RECORD).exists() && api.active.contains(&token(&f, GET)));
     api.run(&f, TIMER, Some(2));
@@ -422,4 +453,72 @@ fn refused_pending_commit_never_contacts_the_service() {
     api.run(&f, TIMER, None);
     assert_eq!(api.changes, 1);
     assert!(api.active.contains(&token(&f, GET)));
+}
+
+#[test]
+fn kill_at_each_checkout_index_and_commit_boundary() {
+    if !harness::envelope_or_skip() {
+        return;
+    }
+    // Each publication has three barriers: checkout, index and HEAD.
+    // Service calls between them are separate barriers, including issuance.
+    for (overlap, issued) in [(false, false), (true, false), (true, true)] {
+        let first = if issued { 2 } else { 1 };
+        let promotion = if issued { 6 } else { 7 };
+        for step in (first..first + 3).chain(promotion..promotion + 3) {
+            let mut api = Api::new(overlap);
+            let f = if issued {
+                project(&issuance(&api), "original", "")
+            } else {
+                api.project("")
+            };
+            api.execute(&f, TIMER, Some(step), false, true);
+            let committed = api.active.clone();
+            api.run(&f, TIMER, None);
+            let current = token(&f, GET);
+            assert!(api.active.contains(&current) && current != "original");
+            if step >= promotion || (issued && step == first + 2) {
+                assert!(api.active == committed);
+            }
+            assert_eq!(api.changes, if issued && step < first + 2 { 2 } else { 1 });
+            if overlap {
+                assert!(token(&f, PREVIOUS) == "original");
+                let retirement = if step < promotion {
+                    step - first + 2
+                } else {
+                    step - promotion + 7
+                };
+                api.execute(&f, RETIRE, Some(retirement), false, true);
+                api.run(&f, if retirement < 4 { RETIRE } else { TIMER }, None);
+                assert_eq!(api.retirements, 1);
+                assert!(
+                    !api.active.iter().any(|s| s == "original") && api.active.contains(&current)
+                );
+            }
+            assert!(!f.repo.join(RECORD).exists());
+            assert!(f.git(&["status", "--porcelain"]).is_empty());
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "needs bubblewrap with user namespaces and a private tmpfs"]
+fn full_object_store_after_password_change() {
+    let mut api = Api::new(false);
+    let f = api.project("");
+    api.run(&f, TIMER, Some(2));
+    let pending = token(&f, PENDING);
+    let dir = f.work.join("full");
+    fs::create_dir(&dir).unwrap();
+    let mut command = f.command(TIMER);
+    command
+        .env("SAFIX_GIT", harness::git_shim())
+        .env("SAFIX_SHIM_GIT", harness::real_git())
+        .env("SAFIX_GIT_SHIM_FULL", &dir);
+    api.serve(&f, command, None, false);
+    assert!(dir.join("enospc").exists());
+    api.run(&f, TIMER, None);
+    assert_eq!(api.changes, 1);
+    assert!(token(&f, GET) == pending && api.active == [pending]);
 }
