@@ -572,9 +572,6 @@ pub(crate) fn install(
         templates.iter().map(|(entry, _)| entry),
         options.ignore_passwd,
     )?);
-    if options.check_mode == CheckMode::Signed && manifest.pending_machine.is_some() {
-        return verify::check(&BTreeMap::new());
-    }
     if matches!(options.check_mode, CheckMode::Document | CheckMode::Signed) {
         check_documents(&manifest, options.check_mode)?;
     }
@@ -1887,6 +1884,9 @@ fn assemble_identity_with(
 /// [`Error::SopsDocumentUnreadable`] when it is not YAML, and
 /// [`Error::ManifestKeyMissing`] when a declared key is not in it.
 fn check_documents(manifest: &Manifest, mode: CheckMode) -> Result<()> {
+    if mode == CheckMode::Signed && manifest.pending_machine.is_some() {
+        return verify::check(&BTreeMap::new());
+    }
     let distinct: BTreeSet<_> = manifest
         .secrets
         .iter()

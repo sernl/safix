@@ -53,7 +53,7 @@ impl Policy {
                 out,
                 "  Install {:?} from {:?}, field {:?} ({:?}, conversion {:?}), at {:?} by {:?} during {:?}.",
                 entry.name,
-                entry.sops_file,
+                entry.sops_file.as_os_str(),
                 entry.key,
                 entry.format,
                 entry.conversion,

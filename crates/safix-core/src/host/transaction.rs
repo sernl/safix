@@ -331,7 +331,7 @@ impl Host<'_> {
         }
         let pending = self.root.join("next.json");
         let next = Index::decode(&fs::read(&pending).map_err(io(&pending))?)?;
-        if !next.current.is_some_and(|s| self.slot(s) == source) {
+        if next.current.is_none_or(|s| self.slot(s) != source) {
             return Err(fail(
                 "image source is not the selected or pending installation",
             ));
