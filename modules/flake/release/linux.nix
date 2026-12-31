@@ -107,13 +107,13 @@ in
         test -z "$(find control -type f -perm /111)"
         test "$(dpkg-deb -f ${packages}/*.deb Architecture)" = ${arch}
         bsdtar -xf ${packages}/*.rpm -C rpm
-        rpm -qp --scripts ${packages}/*.rpm > scripts
+        rpm --dbpath "$PWD/rpmdb" -qp --scripts ${packages}/*.rpm > scripts
         test ! -s scripts
-        test "$(rpm -qp --qf '%{ARCH}' ${packages}/*.rpm)" = ${rpmArch}
+        test "$(rpm --dbpath "$PWD/rpmdb" -qp --qf '%{ARCH}' ${packages}/*.rpm)" = ${rpmArch}
         diff -r deb/usr rpm/usr
         test -x deb/usr/bin/safix
         gzip -dc deb/usr/share/man/man1/safix.1.gz > manual
-        grep -F 'setup' manual || grep -F 'host' manual
+        grep -Fq 'setup|trust|update' manual
         ${pkgs.lib.concatStrings (
           pkgs.lib.mapAttrsToList (
             src: path:
