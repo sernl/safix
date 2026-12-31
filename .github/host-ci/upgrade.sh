@@ -1,0 +1,264 @@
+#!/usr/bin/env bash
+# Use only on disposable, hosted runners, after install.sh.
+set -euo pipefail
+[[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted ]]
+[[ ${SAFIX_HOST_CI:-} == disposable ]]
+source .github/host-ci/sign.sh
+repo=$PWD
+export PATH=/private/var/db/safix-tools/bin:/usr/local/bin:$PATH
+unset SAFIX_REPO_ROOT SAFIX_ENTRY SAFIX_NIX SAFIX_SOPS SAFIX_AGE SAFIX_VAULT_ROOT SAFIX_TRUSTED_ROSTER
+current=/usr/local/bin/safix
+if [[ $(uname) == Darwin ]]; then current=/private/var/db/safix-tools/bin/safix; fi
+source_tree=$(nix eval --raw --impure --expr '(builtins.getFlake (toString ./.)).outPath')
+nixpkgs=$(nix eval --raw --impure --expr '(builtins.getFlake (toString ./.)).inputs.nixpkgs.rev')
+work=$(mktemp -d)
+if [[ $(uname) == Darwin ]]; then
+    account=$(id -un)
+    sudo "$current" host setup --user-store "$account" --yes
+    memory=/private/var/run/safix-user-$(id -u)
+    export SAFIX_DARWIN_USER_STORE=1
+    state=/var/db/safix store=/var/run/safix
+    target=aarch64-apple-darwin
+else
+    memory=/dev/shm
+    state=/var/lib/safix store=/run/safix
+    target=x86_64-unknown-linux-musl
+fi
+export HOME=$work/home SAFIX_STAGING_DIR=$memory
+if [[ $(uname) == Linux ]]; then memory=$(mktemp -d /dev/shm/upgrade.XXXXXX); fi
+export XDG_RUNTIME_DIR=$memory
+mkdir -m 700 "$HOME"
+keys=$(mktemp -d "$memory/keys.XXXXXX")
+export SAFIX_AGE_KEY_FILE=$keys/identity
+age-keygen -o "$SAFIX_AGE_KEY_FILE" 2>/dev/null
+alice=$(age-keygen -y "$SAFIX_AGE_KEY_FILE")
+ssh-keygen -t ed25519 -q -N '' -f "$keys/signer"
+git config --global user.name 'Upgrade test'
+git config --global user.email test@example.invalid
+git config --global init.defaultBranch main
+
+commit_all() {
+    git -C "$1" add -A
+    git -C "$1" diff --cached --quiet || git -C "$1" commit -qm fixture
+}
+
+mint() { openssl rand -hex 32 | tr -d '\n' | "$1" set alice "$2"; }
+digest() { "$1" get alice "$2" | shasum -a 256; }
+
+# Compare both the tracked bytes and the selected commits: an unsolicited
+# rewrite of even one timestamp or one vault pointer must be visible here.
+clean() {
+    [[ $(git rev-parse HEAD) == "$project_head" && -z $(git status --porcelain) ]]
+    [[ $(git -C "$storage" rev-parse HEAD) == "$storage_head" && -z $(git -C "$storage" status --porcelain) ]]
+}
+
+project() (
+    local kind=$1 layout=$2 trust=$3
+    echo "upgrade $version $kind $layout $trust"
+    dir=$work/$version-$kind-$layout-$trust
+    mkdir -p "$dir"
+    git init -q "$dir/project"
+    cd "$dir/project"
+    storage=$PWD
+    if [[ $layout == vault ]]; then
+        storage=$PWD/vault
+        git init -q "$storage"
+        echo .sops-vault-rules.yaml >vault/.gitignore
+        commit_all "$storage"
+        echo /vault/ >.gitignore
+        export SAFIX_VAULT_ROOT=$storage
+    fi
+    if [[ $kind == toml ]]; then
+        cat >safix.toml <<EOF
+[project]
+name = "upgrade"
+revision = "1.0"
+[users.alice]
+recipient = "$alice"
+[profiles.default]
+TOKEN = {}
+RAW = { format = "age" }
+PASSWORD = { type = "password", generate = true }
+DEPLOY = { type = "ssh_private_key", generate = { files = { PEER = { output = "public", secret = false } } } }
+PEER = {}
+EOF
+        if [[ $layout == vault ]]; then
+            printf '\n[vault]\nroot = "vault"\nnaming_key = "%064d"\n' 1 >>safix.toml
+        fi
+    else
+        cat >flake.nix <<EOF
+{
+  inputs.nixpkgs.url = "github:nixos/nixpkgs/$nixpkgs";
+  inputs.safix = { url = "path:$source_tree"; flake = false; };
+  outputs = { self, nixpkgs, safix }: {
+    safix.lib = (import (safix + "/lib") { inherit (nixpkgs) lib; }).mkVault {
+      root = ./.;
+      modules = [ ./layout.nix ./signing.nix { flake.safix.users.alice = {
+        recipient = "$alice";
+        private = {
+          token = {};
+          raw.format = "age";
+          password.generator.type = "password";
+          deploy.generator = {
+            type = "ssh_private_key";
+            files.peer = { output = "public"; secret = false; };
+          };
+          peer = {};
+        };
+      }; } ];
+    };
+  };
+}
+EOF
+        echo '{}' >signing.nix
+        echo '{}' >layout.nix
+        if [[ $layout == vault ]]; then
+            printf '{ flake.safix.vault = { root = ./.; namingKey = "%064d"; }; }\n' 1 >layout.nix
+        fi
+        git add flake.nix layout.nix signing.nix
+        nix flake lock
+    fi
+    commit_all .
+    "$old" fix --yes
+    commit_all "$storage"
+    commit_all .
+    mint "$old" token
+    mint "$old" raw
+    if [[ $version == 0.8.0 && $(uname) == Darwin ]]; then
+        # 0.8 does not recognise the admin-provisioned tmpfs. Pin it explicitly.
+        "$old" generate --yes --allow-disk-staging
+    else
+        "$old" generate --yes
+    fi
+    "$old" fix --yes
+    commit_all "$storage"
+    commit_all .
+    if [[ $trust == signed ]]; then
+        export SAFIX_SIGNING_KEY=$keys/signer
+        if [[ $kind == toml ]]; then
+            printf '\n[signing]\nrequired = true\n' >>safix.toml
+            awk -v key="$(cat "$keys/signer.pub")" '{print} /^\[users.alice\]/ {print "signing_key = \"" key "\""}' safix.toml >signed.toml
+            mv signed.toml safix.toml
+        else
+            printf '{ flake.safix = { signing.required = true; users.alice.signingKey = "%s"; }; }\n' "$(cat "$keys/signer.pub")" >signing.nix
+        fi
+        commit_all .
+        printf 'yes\n' | "$old" sign --adopt
+        PATH="${old%/*}:$PATH" approve sign --user alice
+    fi
+    "$old" check
+    project_head=$(git rev-parse HEAD)
+    storage_head=$(git -C "$storage" rev-parse HEAD)
+    "$current" check
+    for name in token raw password deploy peer; do
+        before=$(digest "$old" "$name")
+        after=$(digest "$current" "$name")
+        [[ $before == "$after" ]]
+    done
+    clean
+    git -C "$storage" switch -qc incoming
+    mint "$old" token
+    incoming=$(digest "$old" token)
+    git -C "$storage" switch -q main
+    mint "$current" token
+    if git -C "$storage" merge --no-edit incoming; then exit 1; fi
+    [[ -n $(git -C "$storage" ls-files -u) ]]
+    "$current" merge --theirs-all
+    git -C "$storage" commit -qm merged
+    [[ $(digest "$current" token) == "$incoming" ]]
+    password=$(digest "$current" password)
+    "$current" rotate --yes alice password
+    changed=$(digest "$current" password)
+    [[ $password != "$changed" ]]
+    "$current" check
+    "$old" check
+    [[ $(digest "$old" token) == "$incoming" && $(digest "$old" password) == "$changed" ]]
+    "$current" bundle alice --user --output "$dir/person"
+    (
+        cd "$dir/person"
+        jq --arg key "$SAFIX_AGE_KEY_FILE" '.ageKeyFile = $key' manifest.json >local.json
+        "$current" install local.json
+    )
+    for name in token raw password deploy; do
+        "$current" get alice "$name" | cmp -s - "$memory/safix/$name"
+    done
+)
+
+machine() { sudo "$current" host "$@"; }
+upgrade_host() (
+    echo "upgrade $version host"
+    dir=$work/$version-host
+    mkdir "$dir"
+    git init -q "$dir/project"
+    cd "$dir/project"
+    sudo install -m 755 "$old" "$current"
+    machine setup web --generate-key --yes >/dev/null 2>&1
+    cat >safix.toml <<EOF
+[project]
+name = "upgrade"
+revision = "1.0"
+[users.alice]
+recipient = "$alice"
+[machines.web]
+recipient = "$(sudo "$(command -v age-keygen)" -y "$state/identity.txt")"
+[profiles.default]
+TOKEN = { held_by = "alice", shared_with = ["web"] }
+EOF
+    commit_all .
+    "$old" fix --yes
+    commit_all .
+    mint "$old" token
+    "$old" bundle web --output "$dir/first"
+    machine update --from "$dir/first"
+    "$old" get alice token | sudo cmp -s - "$store/token"
+    first=$(digest "$old" token)
+    sudo install -m 755 "$repo/standalone/bin/safix" "$current"
+    machine boot
+    "$current" get alice token | sudo cmp -s - "$store/token"
+    mint "$current" token
+    "$current" bundle web --output "$dir/second"
+    machine update --from "$dir/second"
+    "$current" get alice token | sudo cmp -s - "$store/token"
+    machine rollback
+    [[ $(sudo cat "$store/token" | shasum -a 256) == "$first" ]]
+    sudo install -m 755 "$old" "$current"
+    machine boot
+    machine update --from "$dir/second"
+    "$old" get alice token | sudo cmp -s - "$store/token"
+    cp -R "$dir/second" "$dir/future"
+    jq '.version = 99' "$dir/second/bundle.json" >"$dir/future/bundle.json"
+    if machine update --from "$dir/future" >"$dir/refusal" 2>&1; then exit 1; fi
+    grep -q 'safix::document_operation' "$dir/refusal"
+    grep -q 'bundle version 99' "$dir/refusal"
+    "$old" get alice token | sudo cmp -s - "$store/token"
+    sudo install -m 755 "$repo/standalone/bin/safix" "$current"
+    machine remove --yes
+)
+
+release() {
+    version=$1
+    digest_linux=$2 digest_mac=$3
+    stem=safix-$version-$target
+    checksum=$digest_linux
+    if [[ $(uname) == Darwin ]]; then checksum=$digest_mac; fi
+    curl -fsSL --proto '=https' --tlsv1.2 -o "$work/$stem.tar.gz" \
+        "https://github.com/sernl/safix/releases/download/v$version/$stem.tar.gz"
+    printf '%s  %s\n' "$checksum" "$work/$stem.tar.gz" | shasum -a 256 -c -
+    tar -xzf "$work/$stem.tar.gz" -C "$work" "$stem/safix"
+    old=$work/$stem/safix
+    "$old" --version | grep -F "$version"
+    for kind in toml flake; do
+        for layout in plain vault; do
+            if [[ $version == 0.8.0 && $kind == toml && $layout == vault ]]; then continue; fi
+            project "$kind" "$layout" unsigned
+            if [[ $version != 0.8.0 ]]; then project "$kind" "$layout" signed; fi
+        done
+    done
+    if [[ $version != 0.8.0 ]]; then upgrade_host; fi
+}
+
+# Version, Linux x86_64 and macOS arm64 archive SHA-256, respectively.
+release 0.8.0 d3333496ca4e9648ca7fb1512276ea3aee33e64bb40ebc7d4548d3f4b7ae9b26 f115d4431e3a4b6252f5dbdb9041bac27f32ea48458f8f2df0b090af0a3cacad
+release 0.9.0 72d6e475b8d69551569f4fdeb7c01d4f656893303a9edeaecfc347dd42856aa5 fd81ead7ad6a73c236ff662e9a64c85560844bb7b1fa90ee93e7116c9d4af6c3
+rm -rf "$keys" "$work"
+if [[ $(uname) == Darwin ]]; then sudo "$current" host remove --user-store "$account" --yes; fi
