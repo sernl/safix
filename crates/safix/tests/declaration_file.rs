@@ -380,6 +380,75 @@ fn group_and_rotation_edit_the_extended_file_not_the_root() {
     assert_eq!(fixture.git(&["status", "--porcelain"]), "");
 }
 
+#[test]
+fn toml_unsetting_the_only_dotted_field_preserves_the_entry() {
+    let fixture = Fixture::new();
+    let file = fixture.repo.join("safix.toml");
+    let base = format!(
+        "[project]\nname='demo'\nrevision='1.0'\n[users.alice]\nrecipient='{}'\n\
+         [rotation.daily]\nevery='1d'\n[profiles.default]\n\
+         TOKEN.rotation='daily' # keep\nEXTRA={{}}\n",
+        fixture.alice
+    );
+    std::fs::write(&file, &base).unwrap();
+    commit(&fixture, "declare a dotted entry");
+    run(&fixture, &["rotation", "unset", "alice", "token"], None)
+        .expect_success("remove the entry's only field");
+    let expected = base.replace("TOKEN.rotation='daily'", "TOKEN = {}");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), expected);
+}
+
+#[test]
+fn toml_removal_drops_all_equivalent_spellings_and_changes_the_policy() {
+    let fixture = Fixture::new();
+    let file = fixture.repo.join("safix.toml");
+    let key = fixture.work.join("carol.age");
+    harness::mint_identity(&key);
+    let base = format!(
+        "[project]\nname='demo'\nrevision='1.0'\n[users.alice]\nrecipient='{}'\n\
+         [users.bob]\nrecipient='{}'\n[users.carol]\nrecipient='{}'\n\
+         [groups.ops]\nmembers=['carol', 'bob', \"b\\u006fb\", \"\"\"bob\"\"\"] # note\n\
+         [profiles.default]\nTOKEN={{held_by='alice',shared_with=['ops']}}\n",
+        fixture.alice,
+        fixture.bob,
+        harness::recipient_of(&key)
+    );
+    std::fs::write(&file, &base).unwrap();
+    commit(&fixture, "declare equivalent names");
+    run(&fixture, &["fix", "--yes"], None).expect_success("original policy");
+    commit(&fixture, "policy before removal");
+    let policy = fixture.git(&["show", "HEAD:.sops.yaml"]);
+    run(&fixture, &["group", "remove", "ops", "bob"], None).expect_success("remove bob");
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        base.replace(", 'bob', \"b\\u006fb\", \"\"\"bob\"\"\"", "")
+    );
+    assert_ne!(fixture.git(&["show", "HEAD:.sops.yaml"]), policy);
+    assert_eq!(fixture.git(&["status", "--porcelain"]), "");
+}
+
+#[test]
+fn toml_pending_machines_warn_on_write_and_name_the_waiting_file() {
+    let fixture = Fixture::new();
+    let text = format!(
+        "[project]\nname='demo'\nrevision='1.0'\n[users.alice]\nrecipient='{}'\n\
+         [machines.spare]\npending=true\n[profiles.default]\n\
+         TOKEN={{held_by='alice',shared_with=['spare']}}\n",
+        fixture.alice
+    );
+    std::fs::write(fixture.repo.join("safix.toml"), text).unwrap();
+    commit(&fixture, "grant the pending machine access");
+    run(&fixture, &["fix", "--yes"], None).expect_success("write policy");
+    commit(&fixture, "policy");
+    run(&fixture, &["set", "alice", "token"], Some("value"))
+        .expect_success("set")
+        .says("spare is pending, so it cannot read this yet");
+    let report = run(&fixture, &["check"], None).expect_refusal("pending machine");
+    report.says("recipient in [machines.spare] in safix.toml");
+    report.says("secrets/safix/shared/alice,spare/secrets.yaml");
+    report.silent_about("flake.safix");
+}
+
 /// A real Nix store and daemon live outside the Rust suite's build sandbox.
 /// Set `SAFIX_TEST_FLAKE` to the checkout's store path on a host with Nix.
 #[test]
