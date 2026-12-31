@@ -14,6 +14,7 @@
         signing.required = true;
         users = {
           alice.private.token.format = "age";
+          alice.private.certificate.format = "binary";
           bob.private = {
             secret.generator = {
               script = ''
@@ -46,6 +47,8 @@
             nativeBuildInputs = [
               pkgs.age
               pkgs.openssh
+              pkgs.openssl
+              pkgs.sops
               pkgs.python3
             ];
           }
@@ -80,9 +83,16 @@
         user = "alice";
         hostname = "host";
         identity.keyFile = "/etc/safix-identity";
+        convertedSecrets.der = {
+          from = "certificate";
+          type = "x509_certificate";
+          format = "der";
+        };
+        templates.bundle.content = "<safix:certificate>";
       };
       refusals = {
         replaced = "differs from the signed statement";
+        binary = "${layout.placements.alice.certificate.file} differs";
         missing = "Missing .safix/statements/";
         swapped = "another repository or file";
         outsider = "Unknown signer outsider";
@@ -151,14 +161,7 @@
         '';
       public =
         revision:
-        (projection revision).verifyPublicOutputs (
-          pkgs
-          // {
-            pkgsBuildBuild = pkgs.pkgsBuildBuild // {
-              safix = self'.packages.safix;
-            };
-          }
-        );
+        (projection revision).verifyPublicOutputs (pkgs // { safix = self'.packages.safix; });
       bad = lib.mapAttrs (rev: _: system (profile rev)) refusals;
       drv = manifest: builtins.unsafeDiscardOutputDependency manifest.drvPath;
     in
@@ -199,6 +202,8 @@
           testScript = ''
             machine.wait_for_unit("multi-user.target")
             machine.succeed("cmp /run/safix/token ${fixture}/first.expected")
+            machine.succeed("cmp /run/safix/der ${fixture}/certificate.der")
+            machine.succeed("cmp /run/safix/bundle /run/safix/certificate")
             previous = machine.succeed("readlink /run/safix")
             ${lib.concatStringsSep "\n" (
               lib.mapAttrsToList (rev: reason: ''

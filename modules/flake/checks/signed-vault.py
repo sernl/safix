@@ -52,13 +52,23 @@ write(out / "recipient", recipient)
 signers = {name: {"key": (out / f"{name}.pub").read_text()} for name in ["alice", "limited"]}
 signers["limited"]["directories"] = ["another-directory"]
 sign(out / "declarations/.safix/roster", "safix-roster@safix", "alice", serial=1,
-     parents=[], signers=signers, recipients={"alice": [recipient.decode()]})
+     parents=[], signers=signers, recipients={name: [recipient.decode()] for name in ["alice", "bob"]})
 
 first = out / "first"
 token = placements["alice"]["token"]
+certificate = placements["alice"]["certificate"]
 public = placements["bob"]["peer"]
 write(first / public["public"], os.urandom(32).hex().encode())
 statement(first, public, "alice")
+write(Path(".sops.yaml"), b"creation_rules:\n  - age: " + recipient + b"\n")
+run(["openssl", "req", "-x509", "-newkey", "ed25519", "-nodes", "-subj", "/CN=fixture",
+     "-keyout", "tls.key", "-out", "certificate.pem"], check=True, stderr=DEVNULL)
+run(["openssl", "x509", "-in", "certificate.pem", "-outform", "DER",
+     "-out", out / "certificate.der"], check=True)
+write(first / certificate["file"], check_output(
+    ["sops", "encrypt", "--input-type", "binary", "--output-type", "binary", "certificate.pem"]
+))
+statement(first, certificate, "alice")
 for version in ["first", "second"]:
     vault = out / version
     if version != "first":
@@ -68,12 +78,16 @@ for version in ["first", "second"]:
     write(vault / token["file"], check_output(["age", "-R", out / "recipient"], input=value))
     statement(vault, token, "alice", None if version == "first" else first / token["statement"])
 
-for case in ["replaced", "missing", "swapped", "outsider", "limited", "public", "record"]:
+for case in ["replaced", "binary", "missing", "swapped", "outsider", "limited", "public", "record"]:
     vault = out / case
     copytree(first, vault)
     target = vault / token["statement"]
     if case == "replaced":
         write(vault / token["file"], (out / "second" / token["file"]).read_bytes())
+    elif case == "binary":
+        write(vault / certificate["file"], check_output(
+            ["sops", "encrypt", "--input-type", "binary", "--output-type", "binary", "certificate.pem"]
+        ))
     elif case == "missing":
         target.unlink()
     elif case == "swapped":
