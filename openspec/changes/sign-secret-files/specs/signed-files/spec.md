@@ -119,6 +119,21 @@ Where signatures are required, the installer SHALL verify every file of a bundle
 - **WHEN** a bundle is made from declarations that add another signer, and the machine was not told
 - **THEN** the machine refuses it unless a signer it trusts signed the roster that adds them
 
+### Requirement: What a machine without Nix installs is signed
+
+Where signatures are required, the whole manifest of a machine that Nix does not build SHALL be covered by a statement naming that machine, and the installer SHALL refuse a manifest that differs from it, names another machine or is older than the last it installed.
+A command that signs a changed plan SHALL show the difference and ask, and SHALL refuse without a terminal.
+
+#### Scenario: A template is added by someone who is no signer
+
+- **WHEN** a commit adds a template that writes `/etc/cron.d/x`, and the machine updates from its clone
+- **THEN** the machine refuses the plan before writing or decrypting anything, and `safix check` reports it
+
+#### Scenario: A signer deploys a changed plan
+
+- **WHEN** a signer runs `safix deploy` after someone else changed what the machine installs
+- **THEN** the changed paths, templates, units and commands are shown, and nothing is signed or sent until the signer accepts them
+
 ### Requirement: check verifies signatures without an identity
 
 `safix check` SHALL verify every covered file and the roster without decrypting anything, and SHALL exit non-zero for any that does not hold.

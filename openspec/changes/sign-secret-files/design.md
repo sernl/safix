@@ -14,7 +14,8 @@ They may hold an identity that decrypts: a host in the audience is a reader and 
 | Grant an existing recipient a file they did not have | `fix` names who gains the file and a signer has to accept it |
 | Remove the signing declaration | A clone that has trusted the repository refuses to go on without it |
 | Change the NixOS configuration in the same repository | Nothing here helps: whoever writes a host's configuration controls the host |
-| Change what is deployed to a machine without Nix | The machine holds its own list of signers and refuses the bundle |
+| Replace a secret in what is deployed to a machine without Nix | The machine holds its own list of signers and refuses the bundle |
+| Change in `safix.toml` what such a machine installs, where, or with which program it reads its key | The machine's plan no longer matches its signature: the machine refuses it, and a signer who deploys is shown the difference first |
 
 The NixOS row bounds the claim for hosts that Nix configures.
 A build's check protects a host where the secrets come from another place than its configuration, as a vault does, or where some people may change only the secret files.
@@ -129,7 +130,26 @@ With one signer and the key gone, nobody can sign the next roster: `safix sign -
 A stolen key is removed from the roster.
 Files it signed before stay valid in form, so `safix sign --roster` lists the files whose latest statement is by a removed key, and they are refused until another signer signs them.
 
-## D10. Adoption and removal
+## D10. A machine's plan is signed too
+
+On a machine without Nix the declarations decide more than who reads a value.
+A template puts text of its author's choosing at a path of their choosing as root, a path can replace a file, a unit is restarted, and `ssh_key_command` names a program that root runs at boot.
+Signed secrets with an unsigned plan would leave whoever can push in control of the machine.
+
+Each such machine therefore has a statement over its whole manifest: every entry with its source, path, owner, mode, phase and units, every template's text, the conversions, and the identity and installer settings.
+It names the machine, so a plan signed for one is refused by another, and it has a serial of its own.
+
+- `safix check` reports a machine whose plan differs from its statement.
+- `safix sign --machine <name>` and `safix deploy` show what changed since the signed plan and ask before signing; without a terminal they refuse.
+- `safix host update`, on a machine that pulls from a clone, cannot sign and installs only a plan that a signer has signed.
+- The machine verifies the plan and then every file it names, before it decrypts or writes anything, at installation and at boot.
+
+Where Nix builds the machine, the plan is part of a configuration that signing does not cover, as the table says.
+
+*Rejected:* signing `safix.toml` itself.
+Every edit, a description included, would need a signature, and `extends` spreads it over files, while what a machine does is the thing to approve.
+
+## D11. Adoption and removal
 
 `safix sign --adopt` needs a clean tree, lists every file with its entries, writes the first roster and a statement for each file in one commit.
 It vouches for the files as they are that day, and says so: it cannot show that nothing was replaced before.

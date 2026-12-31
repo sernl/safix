@@ -104,6 +104,7 @@ refusal_codes! {
     GitOutputNotText => "safix::git_output_not_text",
     MidOperation => "safix::mid_operation",
     ConflictEntries => "safix::conflict_entries",
+    Merge => "safix::merge",
     UncommittedChanges => "safix::uncommitted_changes",
     NoValueRead => "safix::no_value_read",
     NoConfirmationRead => "safix::no_confirmation_read",
