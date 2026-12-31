@@ -97,17 +97,22 @@ pass = {{ path = "alice/api" }}
     fn approve_rules(&self) {
         self.approve(&["sign", "--declarations"]);
     }
-    fn approve(&self, args: &[&str]) {
-        self.fixture
-            .run_with_a_controlling_terminal(
-                args,
-                "yes\n",
-                &[
-                    ("SAFIX_SIGNING_KEY", self.key.as_str()),
-                    ("SAFIX_NIX", "/absent/nix"),
-                ],
-            )
+    fn approve(&self, args: &[&str]) -> Run {
+        let store = self.fixture.pass_env();
+        let mut env: Vec<_> = store
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .collect();
+        env.extend([
+            ("SAFIX_SIGNING_KEY", self.key.as_str()),
+            ("SAFIX_NIX", "/absent/nix"),
+        ]);
+        let run = self
+            .fixture
+            .approve_once(args, &env)
             .expect_success("approve signed rules");
+        assert_eq!(run.stderr.matches("[y/N] ").count(), 1, "{}", run.stderr);
+        run
     }
     fn prepare_generator(&self) {
         let path = self.fixture.repo.join("safix.toml");

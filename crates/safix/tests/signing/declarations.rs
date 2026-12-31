@@ -131,12 +131,7 @@ fn a_first_record_requires_a_full_review_and_warns_about_incomplete_history() {
     refuses(&p, &["check"], ".safix/declarations");
     refuses(&p, &["sign", "--declarations"], "one.example.org");
     assert!(!p.run(&["sign", "--adopt"], Some("yes\n")).succeeded());
-    let result = p.fixture.run_with_a_controlling_terminal(
-        &["sign", "--declarations"],
-        "yes\n",
-        &[("SAFIX_SIGNING_KEY", &p.key), ("SAFIX_NIX", "/absent/nix")],
-    );
-    let result = result.expect_success("approve the first record");
+    let result = p.approve(&["sign", "--declarations"]);
     assert!(
         result.stderr.contains("shallow")
             && result.stderr.contains("one.example.org")
@@ -255,12 +250,61 @@ fn a_plain_entry_and_description_do_not_change_the_rules() {
         None,
     )
     .expect_success("plain entry");
+    p.run(&["set", "alice", "plain"], Some("first"))
+        .expect_success("store a new value without a review");
     let result = p.run(&["sign", "--declarations"], None);
     assert!(
         result.stderr.contains("already matches"),
         "{}",
         result.stderr
     );
+}
+
+#[test]
+fn one_question_covers_a_new_generator_and_its_readers() {
+    let p = Project::new();
+    edit(&p, |s| {
+        format!("{s}\n[users.bob]\nrecipient = '{}'\n", p.fixture.bob)
+    });
+    p.run(&["sign", "--roster"], Some("yes\n"))
+        .expect_success("trust bob");
+    edit(&p, |s| {
+        s.replace("[pass]", "EXTRA = { type = 'password', generate = true, held_by = 'alice', shared_with = ['bob'] }\n[pass]")
+    });
+    let args = ["generate", "alice", "extra"];
+    refuses(
+        &p,
+        &["--accept-recipients", "generate", "alice", "extra"],
+        "generator",
+    );
+    let result = p.approve(&args);
+    assert!(
+        result.stderr.contains("generator/alice/extra") && result.stderr.contains("bob"),
+        "{}",
+        result.stderr
+    );
+    p.run(&args, None).expect_success("already approved");
+}
+
+#[test]
+fn a_new_default_and_a_new_destination_each_require_one_review_when_used() {
+    let p = Project::new();
+    edit(&p, |s| {
+        s.replace(
+            "[pass]",
+            "SITE = { default = 'https://one.example.org' }\n[pass]",
+        )
+    });
+    let result = p.approve(&["run", "--only", "site", "alice", "--", "true"]);
+    assert!(result.stderr.contains("one.example.org"));
+    edit(&p, |s| {
+        format!(
+            "{s}\n[pass.mappings.extra]\nmode = 'safix-to-pass'\nsafix = {{ user = 'alice', name = 'api_token' }}\npass = {{ path = 'alice/extra' }}\n"
+        )
+    });
+    let result = p.approve(&["sync", "pass", "extra"]);
+    assert!(result.stderr.contains("alice/extra"));
+    p.run(&["check"], None).expect_success("reviewed rules");
 }
 
 #[test]

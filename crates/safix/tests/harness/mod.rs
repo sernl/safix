@@ -3264,6 +3264,11 @@ impl Fixture {
         self.on_terminal(arguments, feed, extra, Session::Controlled)
     }
 
+    /// Answer after the terminal's input queue has been flushed, never in advance.
+    pub fn approve_once(&self, arguments: &[&str], extra: &[(&str, &str)]) -> Run {
+        self.on_terminal(arguments, "yes\n", extra, Session::Review)
+    }
+
     fn on_terminal(
         &self,
         arguments: &[&str],
@@ -3292,7 +3297,7 @@ impl Fixture {
                 command.arg(safix());
                 command
             }
-            (Session::Controlled, _) => {
+            (Session::Controlled | Session::Review, _) => {
                 let mut command = claiming_the_terminal();
                 command.arg(safix());
                 command
@@ -3328,7 +3333,16 @@ impl Fixture {
             );
         }
         let mut child = command.spawn().expect("could not spawn the command");
-        if !typed_ahead && !feed.is_empty() {
+        drop(command);
+        if matches!(session, Session::Review) {
+            if drawn.wait_for("[y/N] ", 0) {
+                let from = drawn.len();
+                terminal.write_all(feed.as_bytes()).unwrap();
+                if drawn.wait_for("[y/N] ", from) {
+                    terminal.write_all(b"no\n").unwrap();
+                }
+            }
+        } else if !typed_ahead && !feed.is_empty() {
             terminal
                 .write_all(feed.as_bytes())
                 .expect("the feed cannot be written");
@@ -3339,7 +3353,6 @@ impl Fixture {
         // buffer while this process waits for it to exit is a deadlock rather than
         // a failure. The read ends when the child does — `command` is dropped
         // first so the only descriptions of the slave left are the child's.
-        drop(command);
 
         let mut stdout = Vec::new();
         if let Some(mut pipe) = child.stdout.take() {
@@ -6076,6 +6089,7 @@ enum Session {
     /// A session of its own, led by the run, whose controlling terminal is the
     /// pseudo-terminal on its standard input.
     Controlled,
+    Review,
 }
 
 /// Whom [`Fixture::interrupt_when`] sends its signal to.
