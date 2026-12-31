@@ -121,9 +121,6 @@ fn vault_head(f: &Fixture) -> String {
 }
 
 fn exercise(submodule: bool) {
-    if !harness::envelope_or_skip() {
-        return;
-    }
     let f = configured(submodule);
     run(&f, &["fix", "--yes"], None).expect_success("create policy");
     f.git(&["add", ".sops.yaml"]);
