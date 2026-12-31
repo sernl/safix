@@ -1,0 +1,115 @@
+# signed-files Specification Delta
+
+## ADDED Requirements
+
+### Requirement: Signing is declared, and undeclared it changes nothing
+
+A repository SHALL require signatures only where its declarations say so, in nix or in `safix.toml`.
+Where they do not, every projection, file and output SHALL be byte for byte what it is without this capability.
+
+#### Scenario: A repository that does not sign
+
+- **WHEN** no signing is declared and any command runs
+- **THEN** no statement is read or written, no signing tool is run, and the projections are unchanged
+
+### Requirement: Every write to a covered file is signed
+
+Where signatures are required, every command that writes an encrypted file, or a public output or record of an entry in it, SHALL write a statement over all of them, signed by a declared signer, and commit it together with them.
+A command that cannot sign SHALL refuse before it asks for or mints a value, and SHALL change nothing.
+
+#### Scenario: A value is set
+
+- **WHEN** a signer runs `safix set`
+- **THEN** one commit holds the encrypted file, its records and a statement whose signature verifies
+
+#### Scenario: The signing key is missing
+
+- **WHEN** a person without a usable signing key runs `safix set`
+- **THEN** the run refuses before asking for the value, and the tree and history are unchanged
+
+### Requirement: A writer never vouches for what it did not verify
+
+A command that writes into an existing file SHALL verify its statement first, and SHALL refuse where it does not hold.
+Only `safix sign`, naming the file, SHALL sign a file that did not verify, after showing what it holds and what changed it.
+
+#### Scenario: A neighbour was replaced
+
+- **WHEN** someone without a signing key has replaced one value of a file and a signer sets another value in it
+- **THEN** the run refuses, naming the file, and nothing is signed
+
+### Requirement: Nothing is delivered from a file that does not verify
+
+Every command that decrypts a value to print, deliver, send, compare or derive from it, and every read of a public output, SHALL verify the statement first, and SHALL refuse a file that is unsigned, differs from its statement, is at another path than it names, or is signed by a key that is no signer's or not allowed for its directory.
+
+#### Scenario: An encrypted file is replaced
+
+- **WHEN** a file is re-encrypted to the same recipients by someone who is no signer and committed
+- **THEN** `run`, `env`, `get`, `view`, `sync`, `audit` and the secretspec endpoint refuse it before decrypting, and `check` reports it and exits non-zero
+
+#### Scenario: Two signed files are exchanged
+
+- **WHEN** a signed file and its statement are copied over those of another path
+- **THEN** both readers and `check` refuse it
+
+#### Scenario: Git merges a file as text
+
+- **WHEN** a covered file results from a text merge
+- **THEN** it does not verify, and the refusal names `safix merge`
+
+### Requirement: The keys of signers and recipients are signed
+
+The signers, their keys and every subject's recipients SHALL be in a roster signed by a signer of the roster before it.
+Where the declarations differ from the trusted roster, every write to an affected file SHALL refuse until a signer has been shown the difference and signed a new roster.
+
+#### Scenario: A recipient's key is changed by someone else
+
+- **WHEN** someone who is no signer replaces a person's recipient in the declarations
+- **THEN** no file is encrypted to the new key, and the refusal names the person and both keys
+
+#### Scenario: An existing recipient is granted a file
+
+- **WHEN** the declarations give a recipient of the roster a file they could not open
+- **THEN** `safix fix` names the recipient and the file, and encrypts to them only once a signer has accepted it
+
+### Requirement: Trust does not come from the repository
+
+A clone SHALL keep the roster it trusts where a push cannot change it, SHALL establish it only by an explicit act of the person, and SHALL refuse a repository whose signing declaration has gone.
+A run without such a record SHALL refuse unless `SAFIX_TRUSTED_SIGNERS` names the signers it starts from.
+
+#### Scenario: A new clone
+
+- **WHEN** a person runs `safix run` in a fresh clone of a repository that requires signatures
+- **THEN** the run refuses and names `safix trust`, which prints the signers' fingerprints and asks
+
+#### Scenario: The declaration is removed
+
+- **WHEN** a commit removes the signing declaration and the statements
+- **THEN** a clone that has trusted the repository refuses every command that reads or writes a value
+
+### Requirement: An older signed file is refused where a newer one was seen
+
+A clone SHALL refuse a statement with a lower serial number than it has seen for that file, unless the run is given `--allow-older`, and SHALL then name each such file.
+
+#### Scenario: An old version is restored
+
+- **WHEN** a file and its statement are put back to an earlier signed state and a clone that had the later one pulls them
+- **THEN** its commands refuse the file and say that a newer version was seen
+
+### Requirement: A profile is not built from a file that does not verify
+
+Where signatures are required, building a manifest for NixOS, home-manager, nix-darwin or Finix SHALL verify every document it names against the declared signers, in every installation phase, and SHALL fail otherwise.
+Evaluation SHALL refuse a configuration that turns the validation off.
+
+#### Scenario: A vault's file is replaced
+
+- **WHEN** a file of a separate vault repository is replaced and its lock entry updated
+- **THEN** `nixos-rebuild` fails while building, naming the file, and the running system keeps its values
+
+### Requirement: check verifies signatures without an identity
+
+`safix check` SHALL verify every covered file and the roster without decrypting anything, and SHALL exit non-zero for any that does not hold.
+
+#### Scenario: CI guards a branch
+
+- **WHEN** CI without an identity runs `safix check` with `SAFIX_TRUSTED_SIGNERS` set on a branch that replaces a file
+- **THEN** the check fails and names the file
