@@ -118,7 +118,7 @@ impl<'a> Repo<'a> {
         }
         let rev = match side {
             Side::Ours => "HEAD",
-            Side::Theirs => operation.incoming,
+            Side::Theirs => operation.incoming.as_str(),
         };
         let entry = self.run(&["ls-tree", "-z", rev, "--", path])?;
         if entry.is_empty() {
@@ -154,21 +154,51 @@ impl<'a> Repo<'a> {
         }
     }
 
-    pub fn operation(&self) -> Result<Operation> {
+    fn matching_stash(&self, index: &Index) -> Result<String> {
+        let stashes = self.text(&["stash", "list", "--format=%H"])?;
+        for stash in stashes.lines() {
+            let mut matches = true;
+            for (path, versions) in index {
+                let listing = self.text(&["ls-tree", "-z", stash, "--", path])?;
+                let blob = listing.split_ascii_whitespace().nth(2);
+                if blob != versions.theirs.as_deref() {
+                    matches = false;
+                    break;
+                }
+            }
+            if matches {
+                return Ok(stash.to_owned());
+            }
+        }
+        Err(fail(
+            "No stash matches the incoming index stages. Inspect git status before resolving.",
+        ))
+    }
+
+    pub fn operation(&self, index: &Index) -> Result<Operation> {
         let marker = self.git.operation_in_progress(self.root)?;
         let (incoming, next) = match marker.as_ref().map(|m| m.state) {
             Some("rebase-merge" | "rebase-apply") => ("REBASE_HEAD", "git rebase --continue"),
             Some("MERGE_HEAD") => ("MERGE_HEAD", "git merge --continue"),
             Some("CHERRY_PICK_HEAD") => ("CHERRY_PICK_HEAD", "git cherry-pick --continue"),
             Some("REVERT_HEAD") => ("REVERT_HEAD^", "git revert --continue"),
-            _ => ("stash@{0}", "git status"),
+            _ if index.is_empty() => ("HEAD", "git status"),
+            _ => {
+                return Ok(Operation {
+                    incoming: self.matching_stash(index)?,
+                    next: "git status",
+                });
+            }
         };
-        Ok(Operation { incoming, next })
+        Ok(Operation {
+            incoming: incoming.to_owned(),
+            next,
+        })
     }
 }
 
 pub(super) struct Operation {
-    pub incoming: &'static str,
+    pub incoming: String,
     pub next: &'static str,
 }
 

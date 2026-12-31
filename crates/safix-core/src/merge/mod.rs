@@ -252,7 +252,7 @@ impl Resolution<'_> {
     fn label(&self, side: Side, stamp: &str) -> Result<String> {
         let rev = match side {
             Side::Ours => "HEAD",
-            Side::Theirs => self.operation.incoming,
+            Side::Theirs => self.operation.incoming.as_str(),
         };
         let commit = self.repo.text(&["rev-parse", "--verify", "--short", rev])?;
         let record = self
@@ -267,6 +267,49 @@ impl Resolution<'_> {
                 |s| format!("updated {} (Unix seconds)", s.updated),
             );
         Ok(format!("{rev} {commit}, {when}"))
+    }
+
+    fn verify_age(
+        &self,
+        record: &str,
+        sides: &[Option<PathBuf>; 3],
+        recipients: &[String],
+    ) -> Result<()> {
+        let digest = age_audience::audience_digest(recipients);
+        let invalid = || {
+            fail(
+                "Cannot verify the raw age audience record. Resolve recipient changes before merging.",
+            )
+        };
+        let base = if let Some(stages) = self.index.get(record) {
+            self.repo.stage_blob(stages, stages.base.as_deref())?
+        } else {
+            None
+        };
+        let parse = |bytes: &[u8]| {
+            std::str::from_utf8(bytes)
+                .ok()
+                .and_then(age_audience::recorded)
+                .map(|(audience, ciphertext)| (audience.to_owned(), ciphertext.to_owned()))
+                .ok_or_else(invalid)
+        };
+        let prior = base.as_deref().map(parse).transpose()?;
+        let [_, ours, theirs] = sides;
+        for (side, path) in [(Side::Ours, ours), (Side::Theirs, theirs)] {
+            let Some(path) = path else { continue };
+            let bytes = self
+                .repo
+                .record(&self.index, record, side, &self.operation)?
+                .ok_or_else(invalid)?;
+            let (audience, ciphertext) = parse(&bytes)?;
+            if ciphertext
+                != age_audience::ciphertext_digest(&fs::read(path).map_err(|_| invalid())?)
+                || (audience != digest && prior.as_ref().is_none_or(|(old, _)| *old != audience))
+            {
+                return Err(invalid());
+            }
+        }
+        Ok(())
     }
 
     fn choose(
@@ -515,7 +558,7 @@ pub fn run(
     let layouts = layouts(placements)?;
     let repo = Repo::vault(workspace);
     let index = repo.conflicts()?;
-    let operation = repo.operation()?;
+    let operation = repo.operation(&index)?;
     let scratch = Scratch::new(repo.root)?;
     let mut resolution = Resolution {
         repo,
@@ -527,6 +570,10 @@ pub fn run(
     for (n, (path, layout)) in layouts.iter().enumerate() {
         if let Some(stages) = resolution.index.get(path) {
             let paths = load(&resolution.repo, &scratch, stages, n)?;
+            if layout.format == Format::Age {
+                let record = age_audience::record_for(placements, path).ok_or_else(declarations)?;
+                resolution.verify_age(record, &paths, audience(workspace, path)?)?;
+            }
             let values = compare(
                 layout,
                 paths.each_ref().map(Option::as_deref),
