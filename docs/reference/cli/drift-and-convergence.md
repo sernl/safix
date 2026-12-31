@@ -229,10 +229,11 @@ safix prune [--yes]
 
 Removes every generated file no declaration names: a public output, a definition record, a `.stamps` record or an `.audience` record under the plaintext-output root (`public/safix` by default) or the generator-records root (`state/safix/definitions` by default), or under the vault's `public` and `state` buckets with a vault declared.
 These are the files `check` reports as `safix::check::generated_orphan`, left behind when a declaration was removed or renamed.
+In a signed project it also removes archived statements and plans in `.safix/ancestors` that no remaining statement or plan reaches.
 
 The files are listed before anything is removed, and the removal is asked once.
 `--yes` answers in advance; without a terminal the answer is read from standard input, and anything but yes, including end of input, declines and removes nothing.
-The tracked files are removed in one commit; a file git does not track is removed and named, with nothing to commit for it.
+The tracked files are removed in one commit per repository; a file git does not track is removed and named, with nothing to commit for it.
 
 None of these files holds a secret.
 A ciphertext document is never removed here, because a stranded one may hold the only copy of a value; it stays `check`'s `safix::check::stranded_value` and the operator's `git rm`.

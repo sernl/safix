@@ -78,7 +78,11 @@ pub(super) fn build(from: &Path, subject: &str, machine: &str, user: bool) -> Re
             |in_vault, relative| {
                 let base = if in_vault { &vault } else { &root };
                 let path = crate::workspace::beneath(base, relative, in_vault && nested.is_some())?;
+                if !path.try_exists().map_err(io(&path))? {
+                    return Ok(None);
+                }
                 super::bundle::read_bounded(open(&path, &root)?, &path, super::bundle::LIMIT)
+                    .map(Some)
             },
         )?)
     } else {

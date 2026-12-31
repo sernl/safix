@@ -195,7 +195,11 @@ The review copy and signature are public, so never put a secret in a template or
 
 `safix bundle` and `safix deploy` offer the same review if needed and refuse to sign unattended.
 `safix check` reports a missing first machine approval as a note, but rejects a changed, invalid or lost approval.
-Restore missing records and their ancestors from Git before proceeding.
+The first plan saves the earlier statements available in Git in `.safix/ancestors`.
+After that, each change saves its predecessor so machines can check updates without Git.
+Missing history blocks an update only when the machine needs that link to reach its last accepted version.
+Restore missing records from Git, then rebuild the bundle.
+Use `safix prune` to list and remove records no current statement or plan reaches.
 
 Install OpenSSH with signature support on the target.
 Build a bundle on a trusted workstation and transfer it to the machine.

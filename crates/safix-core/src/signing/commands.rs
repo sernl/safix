@@ -647,7 +647,8 @@ fn one(
         .ok_or_else(|| {
             fail("No covered files exist. Restore the file, remove its declaration, or write it again with --allow-older.")
         })?;
-    if let Some(old) = read(root, &path)?
+    if super::plans::ancestors::enabled(ws)?
+        && let Some(old) = read(root, &path)?
         && tips.iter().any(|tip| tip.digest == sha256_hex(&old))
     {
         paths.push(super::plans::retain(root, &old)?);

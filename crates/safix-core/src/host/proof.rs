@@ -145,7 +145,7 @@ pub(super) fn prepare(
     let policy = project(ws, bundle)?;
     plans::approve(ws, &target, &policy, false, progress)?;
     let proof = Proof::collect(&target, |vault, at| {
-        plans::required(if vault { ws.vault_root() } else { ws.root() }, at)
+        plans::optional(if vault { ws.vault_root() } else { ws.root() }, at)
     })?;
     if Roster::parse(proof.roster.as_bytes())? != session.roster
         || proof.directories != policy.directories
@@ -189,8 +189,15 @@ fn text(bytes: Vec<u8>) -> Result<String> {
 impl Proof {
     pub(super) fn collect(
         target: &MachineTarget,
-        mut read: impl FnMut(bool, &str) -> Result<Vec<u8>>,
+        mut source: impl FnMut(bool, &str) -> Result<Option<Vec<u8>>>,
     ) -> Result<Self> {
+        let mut read = |vault, at: &str| {
+            source(vault, at)?.ok_or_else(|| {
+                refuse(format!(
+                    "Restore missing signed record {at} from Git history."
+                ))
+            })
+        };
         let roster = text(read(false, plans::CURRENT)?)?;
         let mut pending = Roster::parse(roster.as_bytes())?.parents;
         let mut chain = BTreeMap::new();
@@ -231,7 +238,9 @@ impl Proof {
             if ancestors.contains_key(&hash) {
                 continue;
             }
-            let bytes = read(vault, &plans::ancestor(&hash))?;
+            let Some(bytes) = source(vault, &plans::ancestor(&hash))? else {
+                continue;
+            };
             if sha256_hex(&bytes) != hash {
                 return Err(invalid());
             }
@@ -333,6 +342,7 @@ impl Proof {
     fn descends(&self, from: &str, to: &str, path: Option<&str>) -> Result<bool> {
         let mut pending = vec![to.to_owned()];
         let mut seen = BTreeSet::new();
+        let mut gap = false;
         while let Some(hash) = pending.pop() {
             if hash == from {
                 return Ok(true);
@@ -345,8 +355,11 @@ impl Proof {
                     None => &self.plan,
                     Some(file) => self.statements.get(file).ok_or_else(invalid)?,
                 }
+            } else if let Some(ancestor) = self.ancestors.get(&hash) {
+                ancestor
             } else {
-                self.ancestors.get(&hash).ok_or_else(invalid)?
+                gap = true;
+                continue;
             };
             if sha256_hex(raw.as_bytes()) != hash {
                 return Err(invalid());
@@ -364,6 +377,11 @@ impl Proof {
                 }
                 pending.extend(record.parents);
             }
+        }
+        if gap {
+            return Err(refuse(
+                "Missing signed history. Restore .safix/ancestors from Git and rebuild the bundle. If history is lost, independently review the installation before safix host trust --forget and safix host trust --from DIR.",
+            ));
         }
         Ok(false)
     }

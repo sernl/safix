@@ -17,6 +17,7 @@ pub(crate) struct Merging {
     roster: Roster,
     author: Author,
     documents: Inventory,
+    retain: bool,
     base: Files,
     ours: Files,
     theirs: Files,
@@ -325,6 +326,7 @@ impl Merging {
             roster,
             author,
             documents,
+            retain: super::plans::ancestors::enabled(ws)?,
             base,
             ours,
             theirs,
@@ -389,11 +391,13 @@ impl Merging {
             } else {
                 None
             };
-            for parent in parents {
-                files.insert(
-                    super::plans::ancestor(&crate::digest::sha256_hex(parent)),
-                    Some(parent.to_vec()),
-                );
+            if self.retain && signed.is_some() {
+                for parent in parents {
+                    files.insert(
+                        super::plans::ancestor(&crate::digest::sha256_hex(parent)),
+                        Some(parent.to_vec()),
+                    );
+                }
             }
             files.insert(at, signed);
         }

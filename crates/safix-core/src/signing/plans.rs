@@ -1,5 +1,6 @@
 //! Approval history is local to a target. The adjacent review copy is authenticated
 //! by the plan digest; it is never itself authority to install anything.
+pub(crate) mod ancestors;
 use super::{
     BTreeMap, BTreeSet, MachinePlan, MachineScope, MachineTarget, Result, Roster, Session, Version,
     Workspace, canonical, fail,
@@ -34,7 +35,11 @@ pub(super) fn retain(root: &Path, bytes: &[u8]) -> Result<String> {
     Ok(at)
 }
 
-pub(crate) fn required(root: &Path, at: &str) -> Result<Vec<u8>> {
+pub(crate) fn optional(root: &Path, at: &str) -> Result<Option<Vec<u8>>> {
+    read(root, at)
+}
+
+fn required(root: &Path, at: &str) -> Result<Vec<u8>> {
     read(root, at)?.ok_or_else(|| fail(format!("Restore missing signed record {at} from history.")))
 }
 
@@ -309,6 +314,8 @@ pub(crate) fn approve(
     let mut paths = vec![at.clone(), review.clone()];
     if let Some(old) = prior {
         paths.push(retain(ws.root(), &old)?);
+    } else if !ancestors::enabled(ws)? {
+        ancestors::seed(scene, &mut paths, progress)?;
     }
     put(ws.root(), &at, &bytes)?;
     put(ws.root(), &review, &normalized)?;

@@ -1011,11 +1011,13 @@ impl Changes {
         }
         let _lock = trust::lock(ws)?;
         let mut local = Trust::load(ws)?;
+        let retain = !prepared.is_empty() && super::plans::ancestors::enabled(ws)?;
         for (path, next) in prepared {
             let at = statement_path(&path);
             let doc = files.get_mut(&path).ok_or_else(super::malformed)?;
             if let Some(bytes) = &next {
-                if let Some(old) = &doc.statement
+                if retain
+                    && let Some(old) = &doc.statement
                     && Statement::parse(old).is_ok()
                 {
                     changed.insert(super::plans::retain(root, old)?);

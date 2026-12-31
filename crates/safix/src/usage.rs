@@ -157,11 +157,12 @@ Remove every generated file no declaration names: a public output, a
 definition record, a .stamps record or an .audience record under the
 public-output root or the generator-records root, left behind when a
 declaration was removed or renamed. `safix check` reports each one.
+In signed projects this also removes unreachable installation history.
 
 The files are listed first and the removal is asked once; --yes answers in
 advance. Without a terminal the answer is read from standard input, and
 anything but yes, including end of input, declines and removes nothing. The
-removal is one commit. A file git does not track is removed and named, with
+removal is one commit per repository. An untracked file is removed and named,
 nothing to commit for it.
 
 None of these files holds a secret. A ciphertext document is never removed

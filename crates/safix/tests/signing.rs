@@ -1047,6 +1047,46 @@ fn a_stray_ciphertext_has_no_statement_to_consult() {
 }
 
 #[test]
+fn only_projects_with_plans_archive_history_and_prune_keeps_reachable_versions() {
+    let p = Project::new();
+    let f = &p.fixture;
+    let statement = f
+        .repo
+        .join(safix_core::signing::statement_path(&p.document()));
+    let archive = f.repo.join(".safix/ancestors");
+    let archived = || {
+        archive.join(safix_core::digest::sha256_hex(
+            &fs::read(&statement).unwrap(),
+        ))
+    };
+    let first = archived();
+    p.set("before plan").expect_success("first rotation");
+    assert!(!archive.exists());
+    p.approve(&["sign", "--user", "alice"]);
+    assert!(first.exists());
+    let second = archived();
+    p.set("after plan").expect_success("second rotation");
+    let unused = archived();
+    fs::copy(&statement, &unused).unwrap();
+    p.run(&["prune", "--yes"], None).expect_success("prune");
+    assert!(!unused.exists());
+    assert!(first.exists() && second.exists());
+    fs::remove_file(first).unwrap();
+    let out = f.work.join("gap");
+    p.run(
+        &[
+            "bundle",
+            "alice",
+            "--user",
+            "--output",
+            out.to_str().unwrap(),
+        ],
+        None,
+    )
+    .expect_success("a new installation needs no history");
+}
+
+#[test]
 fn personal_plan_survives_rotation_but_not_relocation_or_deletion() {
     let p = Project::new();
     let f = &p.fixture;
