@@ -183,12 +183,22 @@ pub(super) fn shallow(ws: &Workspace, root: &Path) -> Result<bool> {
     Ok(shallow)
 }
 
-pub(super) fn history(ws: &Workspace, root: &Path, path: &str) -> Result<Vec<String>> {
-    let output = text(
-        ws,
-        root,
-        &["log", "--full-history", "--format=%H", "HEAD", "--", path],
-    )?;
+pub(super) fn history(
+    ws: &Workspace,
+    root: &Path,
+    statement: &str,
+    paths: &BTreeSet<String>,
+) -> Result<Vec<String>> {
+    let mut args = vec![
+        "log",
+        "--full-history",
+        "--format=%H",
+        "HEAD",
+        "--",
+        statement,
+    ];
+    args.extend(paths.iter().map(String::as_str));
+    let output = text(ws, root, &args)?;
     Ok(output.lines().map(str::to_owned).collect())
 }
 

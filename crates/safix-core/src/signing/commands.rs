@@ -216,6 +216,40 @@ fn update(
     local.save(ws)
 }
 
+// A revoked key can establish the serial of a predecessor for explicit
+// review, never authorize a read or an automatic write.
+fn predecessor(
+    ws: &Workspace,
+    roster: &Roster,
+    file: &str,
+    directory: &str,
+    bytes: &[u8],
+) -> Result<Option<super::Statement>> {
+    let verify = |keys: &super::Signers| {
+        super::Statement::verify(bytes, &roster.repository, keys, file, directory).ok()
+    };
+    if let Some(record) = verify(&roster.signers) {
+        return Ok(Some(record));
+    }
+    let mut ancestors = roster.parents.clone();
+    let mut seen = BTreeSet::new();
+    while let Some(hash) = ancestors.pop_first() {
+        if !seen.insert(hash.clone()) {
+            continue;
+        }
+        let archived = read(ws.root(), &trust::archive(&hash))?.ok_or_else(super::malformed)?;
+        if sha256_hex(&archived) != hash {
+            return Err(super::malformed());
+        }
+        let previous = Roster::parse(&archived)?;
+        if let Some(record) = verify(&previous.signers) {
+            return Ok(Some(record));
+        }
+        ancestors.extend(previous.parents);
+    }
+    Ok(None)
+}
+
 fn one(
     ws: &Workspace,
     file: &str,
@@ -232,18 +266,21 @@ fn one(
     progress.write(&format!("{file}: {:?}\n", doc.entries));
     let mut changes = Vec::new();
     let mut parent = None;
-    for commit in trust::history(ws, root, file)? {
-        if let Ok(bytes) = trust::git(ws, root, &["cat-file", "blob", &format!("{commit}:{path}")])
-            && let Ok(record) = super::Statement::verify(
-                &bytes,
-                &roster.repository,
-                &roster.signers,
-                file,
-                &doc.directory,
+    for commit in trust::history(ws, root, &path, &doc.paths)? {
+        let blob = |member: &str| {
+            trust::git(
+                ws,
+                root,
+                &["cat-file", "blob", &format!("{commit}:{member}")],
             )
-            && let Ok(cipher) =
-                trust::git(ws, root, &["cat-file", "blob", &format!("{commit}:{file}")])
-            && record.verify_bytes(file, Some(&cipher)).is_ok()
+        };
+        if let Ok(bytes) = blob(&path)
+            && let Some(record) = predecessor(ws, roster, file, &doc.directory, &bytes)?
+            && record.files.keys().all(|member| {
+                record
+                    .verify_bytes(member, blob(member).ok().as_deref())
+                    .is_ok()
+            })
         {
             parent = Some(bytes);
             break;
