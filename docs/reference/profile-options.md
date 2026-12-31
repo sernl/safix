@@ -498,6 +498,8 @@ The build-platform package used to validate manifests.
 *Type:* boolean. *Default:* `true`.
 
 Validate ciphertext documents and include their input hash; where false, validate only manifest metadata.
+Where the repository requires signatures, evaluation refuses `false` and pending machines because either would skip the document check.
+An imported secret must use a document covered by a signed placement in that repository.
 
 #### `safix.installer.keepGenerations`
 

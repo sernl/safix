@@ -52,7 +52,7 @@ A process that replaces a component with a link between the two can still redire
 
 Encrypting needs only public recipients, and every encrypted file names its own.
 Someone who can change the repository and holds no identity cannot read a value, but can replace a whole encrypted file with one holding values of their choosing, encrypted to the same recipients.
-Nothing safix reads tells such a file from one you wrote: `safix check` reports no drift, and `run`, `get`, `sync` and an installation deliver what it holds.
+Without signatures, `safix check` reports no drift, and `run`, `get`, `sync` and an installation deliver what the replacement holds.
 A service can be pointed at another server this way, or given a password somebody else knows.
 sops has [the same property](https://github.com/getsops/sops/issues/224): its message authentication code is made with a data key that whoever encrypts the file chooses.
 
@@ -105,6 +105,16 @@ $ git commit -m 'chore: new data key' -- 'secrets/safix/shared/alice,bob/secrets
 ```
 
 ## Installed files on a host
+
+Where signatures are required, a Nix build checks the exact store files the installer will decrypt against the signers in the configuration.
+It reads the repository identifier from the signed roster beside the declarations, never from a separate vault.
+Whoever can change the host configuration controls the host, and a build cannot detect a rollback to an older signed generation.
+
+`publicValue` returns an unverified value during evaluation.
+The build of the bound system or home checks all present public outputs, since it cannot tell which ones evaluation used.
+A changed output can therefore stop even an unrelated host in the same repository.
+`nix eval` alone proves nothing about the signature.
+If you do not use a safix module, [build the public output check](../guides/generators.md#building-a-script-generator) before deployment.
 
 The NixOS module installs values into a store on ramfs, or on tmpfs mounted `noswap`, so on a NixOS host that does not hibernate they are never written to a disk or to swap.
 [Hibernation and copies of memory](#hibernation-and-copies-of-memory) says what a host that does writes.

@@ -199,6 +199,12 @@ Bytes are stored exactly as written.
    `outputPath` answers for every output and is a path rather than a value.
    Asking for a value on a secret output fails with a sentence naming the entry.
 
+   Where signatures are required, `publicValue` still returns the unverified value at evaluation.
+   `nix eval` alone proves nothing about who signed it.
+   The safix module bound to that repository checks all present public outputs when you build the system or home, even if you install no secrets.
+   Without that module, add `safix.lib.verifyPublicOutputs pkgs` to `system.extraDependencies` or build it as a flake check before deployment.
+   Supply a package set with `safix` for the build platform.
+
 6. Judge a candidate before anything is written:
 
    ```nix
