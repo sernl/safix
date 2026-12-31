@@ -412,6 +412,7 @@ fn generated_private_and_public_keys_move_together() {
 #[test]
 fn conflicting_declarations_block_decryption_and_policy_is_regenerated() {
     let f = Fixture::new();
+    f.seed_declarations();
     diverge(&f, MAIL, true);
     let policy = std::fs::read(f.repo.join(".sops.yaml")).unwrap();
     for branch in ["local", "incoming"] {
