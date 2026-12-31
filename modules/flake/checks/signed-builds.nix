@@ -191,6 +191,16 @@
     in
     {
       checks = {
+        safix-signed-storage = pkgs.runCommand "safix-signed-storage" { } ''
+          guard=${./signed-storage.pl}
+          (cd ${../../../crates/safix-core/src} && ${pkgs.perl}/bin/perl "$guard")
+          echo 'fn bypass(ws: &Workspace) { std::fs::read(ws.vault_root().join("token.yaml")); }' > reader.rs
+          if ${pkgs.perl}/bin/perl "$guard" 2>refusal; then
+            exit 1
+          fi
+          grep -F 'reader.rs:bypass: expected 0 raw access(es), saw 1' refusal
+          touch "$out"
+        '';
         safix-signed-home = test "home" home;
         safix-signed-system = test "system" system;
         safix-signed-pending = pkgs.runCommand "safix-signed-pending" { } ''
