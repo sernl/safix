@@ -355,6 +355,12 @@ impl Selection<'_> {
             selected.extend(s.force.iter().map(|(k, v)| (k, Some(v))));
         }
         for (n, adjust) in selected {
+            if r.is_shared(name, n) && r.own_entry(name, n).is_none() {
+                return Err(self.refuse.at(
+                    n,
+                    "a shared entry needs carried_by, not a host-scoped grant",
+                ));
+            }
             let owner = sources.get(n).map_or(name, |(_, owner)| owner.as_str());
             let entry = r
                 .own_entry(owner, n)

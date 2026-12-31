@@ -348,6 +348,20 @@ fn merge(files: Vec<DeclarationFile>) -> Result<Declarations> {
         users: &users,
         recovery_keys: &recovery_keys,
     };
+    for (name, user) in &users {
+        for scope in user.per_host.values().chain(user.per_tag.values()) {
+            for update in scope.add.values().chain(scope.force.values()) {
+                if let Some(policy) = &update.rotation
+                    && !rotation.contains_key(policy)
+                {
+                    return Err(judge.invalid(
+                        &format!("[users.{name}]"),
+                        format!("override names undeclared rotation policy '{policy}'"),
+                    ));
+                }
+            }
+        }
+    }
     let mut effective = BTreeMap::new();
     for (name, profile) in &profiles {
         let base = (name != DEFAULT_PROFILE && profile.defaults.inherit != Some(false))
