@@ -14,6 +14,8 @@ let
   };
   cfg = config.safix;
   systemManager = args.safixSystemManager or false;
+  publicOnly = common.signed cfg && !cfg.enable;
+  publicCheck = common.publicDependency { inherit cfg pkgs; };
 in
 {
   imports = [
@@ -23,6 +25,33 @@ in
         inherit cfg;
         platform = if systemManager then "System Manager" else "NixOS";
       };
+    }
+    {
+      config =
+        if systemManager then
+          {
+            systemd.services.safix-verify-public = lib.mkIf publicOnly {
+              script = publicCheck;
+              wantedBy = [ "sysinit.target" ];
+              requiredBy = [ "sysinit-reactivation.target" ];
+              partOf = [ "sysinit-reactivation.target" ];
+              before = [
+                "sysinit-reactivation.target"
+                "sysinit.target"
+              ];
+              after = [ "local-fs.target" ];
+              unitConfig.DefaultDependencies = false;
+              serviceConfig = {
+                Type = "oneshot";
+                RemainAfterExit = true;
+              };
+              restartIfChanged = false;
+            };
+          }
+        else
+          {
+            system.activationScripts.safixVerifyPublic = lib.mkIf publicOnly (lib.stringAfter [ ] publicCheck);
+          };
     }
   ];
 
@@ -53,9 +82,6 @@ in
     };
 
   config = {
-    system.activationScripts.safixVerifyPublic = lib.mkIf (common.signed cfg && !cfg.enable) (
-      lib.stringAfter [ ] (common.publicDependency { inherit cfg pkgs; })
-    );
     environment = lib.mkIf cfg.secretspecProvider.enable {
       systemPackages = [ cfg.installer.package ];
       # `mode` makes the entry a copy: secretspec refuses a claim that is not
