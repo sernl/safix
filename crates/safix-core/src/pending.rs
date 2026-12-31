@@ -52,7 +52,11 @@ pub(crate) fn refuse(
 /// Derived from the private half, so that what is printed is what the host
 /// decrypts with; an identity that yields none is one line and a skip, because
 /// the run is refused either way.
-fn host_recipients(manifest: &Manifest, converter: &Path, progress: &dyn Progress) -> Vec<String> {
+pub(crate) fn host_recipients(
+    manifest: &Manifest,
+    converter: &Path,
+    progress: &dyn Progress,
+) -> Vec<String> {
     let mut found = Vec::new();
     let mut add = |source: &str, derived: Result<Vec<String>>| match derived {
         Ok(recipients) => {

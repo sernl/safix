@@ -68,7 +68,12 @@ impl Host<'_> {
         Ok(self.index()?.current.map(|slot| self.slot(slot)))
     }
 
-    fn pull(&self, from: &Path, subject: Option<&str>, machine: Option<&str>) -> Result<Bundle> {
+    pub(super) fn pull(
+        &self,
+        from: &Path,
+        subject: Option<&str>,
+        machine: Option<&str>,
+    ) -> Result<Bundle> {
         if from.join("bundle.json").is_file() {
             return Bundle::open(from);
         }
@@ -163,9 +168,15 @@ impl Host<'_> {
             {
                 return Err(fail("bundle targets another machine"));
             }
+            runtime::identity(self, config.generated, &bundle)?;
             let path = self.slot(slot);
             clear_slot(&path)?;
             bundle.save(&path)?;
+            let result = self.commit(config, &index, slot, live.as_ref());
+            if result.is_err() && self.index()?.current != Some(slot) {
+                clear_slot(&path)?;
+            }
+            return result;
         }
         self.commit(config, &index, slot, live.as_ref())
     }
@@ -189,9 +200,7 @@ impl Host<'_> {
             0o600,
         )?;
         sync(&self.root)?;
-        let mut hooks = self.activate(config, slot, true).inspect_err(|_| {
-            let _ = unlink(&next);
-        })?;
+        let mut hooks = self.activate(config, slot, true)?;
         fs::rename(&next, &current).map_err(io(&next))?;
         sync(&self.root)?;
         if let Some(old) = live {
@@ -220,7 +229,7 @@ impl Host<'_> {
             return Err(fail("bundle scope or subject differs from setup"));
         }
         runtime::check(self, &bundle)?;
-        runtime::identity(self, config, &mut bundle)?;
+        bundle.manifest = runtime::identity(self, config.generated, &bundle)?;
         let runtime = runtime::directory(self, config)?;
         let mut manifests = bundle.phases(&path);
         if !updating {

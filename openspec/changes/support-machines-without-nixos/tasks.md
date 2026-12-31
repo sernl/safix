@@ -6,7 +6,7 @@
 - [ ] 2.2 `safix host setup`, `update`, `rollback`, `status` and `remove` for systemd, OpenRC and launchd, for the machine and for one user.
 - [ ] 2.3 `safix deploy`.
 - [ ] 2.4 The early phases, with dracut and initramfs-tools, and the hibernation warning.
-- [ ] 2.5 The SSH host key converted without `ssh-to-age`.
+- [ ] 2.5 Direct SSH host recipients without `ssh-to-age`, and a named refusal if an age recipient requires conversion and the tool is absent.
 - [ ] 2.6 Scheduled rotation without home-manager.
 - [ ] 3.1 Script generators with the machine's own tools, on Linux and macOS.
 - [ ] 4.1 `adduser`, `enroll`, `group`, `rotation` and `upload` on a `safix.toml`.

@@ -1960,7 +1960,7 @@ Unless using --user or root@host, the remote account needs sudo -n.
 
 /// `safix host -h`.
 pub const HOST: &str = "\
-safix host setup [name] [--user] [--generate-key] [--yes]
+safix host setup [name] [--from DIR] [--user] [--generate-key] [--yes]
                  [--initrd-identity PATH --accept-unencrypted-identity]
                  [--rotate DIR] [--allow-disk-store]
 safix host update [name] --from DIR [--user [--machine NAME]]
@@ -1968,6 +1968,7 @@ safix host rollback|status [--user]
 safix host remove [--user] [--yes]
 
 Register installation before services start, or at login with --user.
+Setup checks the identity against a local bundle or clone with --from.
 Update from a bundle directory or a clone with safix.toml.
 Rollback exchanges the active and previous bundles.
 Remove leaves a generated identity and does not stop consumers.

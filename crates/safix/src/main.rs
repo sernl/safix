@@ -328,7 +328,7 @@ const VERBS: &[Verb] = &[
         run: hosts::deploy,
     },
     Verb {
-        grammar: &grammar::HOST,
+        grammar: &grammar::HOST_VERB,
         help: usage::HOST,
         run: hosts::host,
     },

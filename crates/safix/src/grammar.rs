@@ -840,7 +840,7 @@ pub(crate) const DEPLOY: Grammar = Grammar {
     summary: "install a bundle over SSH",
     forms: &[form(&[TO, USER_SCOPE, MACHINE], &[Kind::Machine])],
 };
-pub(crate) const HOST: Grammar = Grammar {
+pub(crate) const HOST_VERB: Grammar = Grammar {
     name: "host",
     form: "host setup|update|rollback|status|remove [--user] [options]",
     summary: "manage local installation at boot or login",
@@ -849,6 +849,7 @@ pub(crate) const HOST: Grammar = Grammar {
             &[
                 USER_SCOPE,
                 YES,
+                FROM,
                 GENERATE_KEY,
                 INITRD_KEY,
                 ACCEPT_KEY,
@@ -946,7 +947,7 @@ pub(crate) const ALL: &[&Grammar] = &[
     &UPLOAD,
     &BUNDLE,
     &DEPLOY,
-    &HOST,
+    &HOST_VERB,
     &COMPLETIONS,
     &SCHEMA,
     &PROVIDER,

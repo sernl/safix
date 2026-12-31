@@ -160,6 +160,8 @@ pub enum Destination<'a> {
 pub struct Setup {
     /// Pin the declaration name, or bind it at first deployment.
     pub subject: Option<String>,
+    /// Check a local bundle or repository before registering services.
+    pub from: Option<PathBuf>,
     /// Mint an age identity rather than use the SSH host key.
     pub generate_key: bool,
     /// Separate identity explicitly accepted for inclusion in boot images.
@@ -276,6 +278,33 @@ impl Host<'_> {
         Ok(())
     }
 
+    fn check_source(&self, options: &Setup) -> Result<()> {
+        let Some(path) = &options.from else {
+            log(
+                self.progress,
+                "No declarations checked; pass --from DIR to check a bundle or repository.",
+            );
+            return Ok(());
+        };
+        let bundle = self.pull(path, options.subject.as_deref(), None)?;
+        if bundle.manifest.user_mode != self.user
+            || options
+                .subject
+                .as_deref()
+                .is_some_and(|s| s != bundle.subject())
+        {
+            return Err(fail("bundle subject or user scope differs from setup"));
+        }
+        if !options.generate_key || self.key().exists() {
+            runtime::identity(self, options.generate_key, &bundle)?;
+        } else if bundle.manifest.pending_machine.is_none() {
+            return Err(fail(
+                "a new identity cannot open an existing bundle; run setup without --from, declare its recipient, then run safix fix",
+            ));
+        }
+        Ok(())
+    }
+
     fn setup(&self, options: Setup, confirm: impl FnOnce(&str) -> Result<bool>) -> Result<()> {
         if options.allow_disk_store && !(self.user && cfg!(target_os = "macos")) {
             return Err(fail(
@@ -290,6 +319,7 @@ impl Host<'_> {
             return Err(fail("already configured; use host update or host remove"));
         }
         let manager = units::Manager::detect(self.user)?;
+        self.check_source(&options)?;
         if options.generate_key {
             require("age-keygen")?;
         }

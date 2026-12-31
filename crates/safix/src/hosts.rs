@@ -117,7 +117,7 @@ pub(super) fn deploy(input: &[String]) -> Outcome {
 }
 
 pub(super) fn host(input: &[String]) -> Outcome {
-    let mut args = Args::parse(input, grammar::HOST.form)?;
+    let mut args = Args::parse(input, grammar::HOST_VERB.form)?;
     let user = args.flag("--user");
     let yes = matches!(args.words.first(), Some(&"setup" | &"remove")) && args.flag("--yes");
     let subject = args.words.get(1).map(|word| (*word).to_owned());
@@ -129,6 +129,7 @@ pub(super) fn host(input: &[String]) -> Outcome {
             }
             Action::Setup(Setup {
                 subject,
+                from: args.flags.remove("--from").map(Into::into),
                 initrd_identity,
                 generate_key: args.flag("--generate-key"),
                 rotation: args.flags.remove("--rotate").map(Into::into),

@@ -11,6 +11,21 @@ use crate::progress::{Progress, log};
 const SSH: &str = "/etc/ssh/ssh_host_ed25519_key";
 const RSA: &str = "/etc/ssh/ssh_host_rsa_key";
 
+pub(super) fn check_ssh(line: &str) -> Result<()> {
+    use crate::recipient::{self, Plugins, Role};
+    recipient::refuse(line, &Plugins::default(), Role::Primary)?;
+    Ok(())
+}
+
+pub(super) fn require_converter() -> Result<()> {
+    if !install::available(&install::ssh_to_age_binary()) {
+        return Err(fail(
+            "install ssh-to-age for a converted age recipient, or declare the ssh-ed25519 public host key and run safix fix",
+        ));
+    }
+    Ok(())
+}
+
 fn public(key: &str) -> Result<String> {
     let path = PathBuf::from(format!("{key}.pub"));
     let text = fs::read_to_string(&path).map_err(io(&path))?;
@@ -23,6 +38,7 @@ fn public(key: &str) -> Result<String> {
             path.display()
         )));
     }
+    check_ssh(&text)?;
     Ok(text
         .split_whitespace()
         .take(2)
@@ -46,11 +62,10 @@ pub(super) fn show_ssh(progress: &dyn Progress) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn identity(host: &Host<'_>, config: &Config, bundle: &mut Bundle) -> Result<()> {
+pub(super) fn identity(host: &Host<'_>, generated: bool, bundle: &Bundle) -> Result<Manifest> {
     let default_ssh = bundle.default_ssh();
-    let recipient = bundle.recipient().map(str::to_owned);
-    let manifest = &mut bundle.manifest;
-    if config.generated {
+    let mut manifest = bundle.manifest.clone();
+    if generated {
         manifest.age_key_file = Some(host.key().display().to_string());
     } else if host.user && manifest.age_key_file.is_none() && default_ssh {
         let key = crate::keygen::identity_file();
@@ -64,43 +79,19 @@ pub(super) fn identity(host: &Host<'_>, config: &Config, bundle: &mut Bundle) ->
         && manifest.age_ssh_key_command.is_none()
         && manifest.gnupg_home.is_none()
     {
-        let key = if recipient
-            .as_deref()
-            .is_some_and(|r| r.starts_with("ssh-rsa "))
-        {
-            RSA
-        } else {
-            SSH
-        };
-        manifest.age_ssh_key_paths.push(key.into());
+        for key in [SSH, RSA] {
+            if Path::new(key).is_file() {
+                manifest.age_ssh_key_paths.push(key.into());
+            }
+        }
     }
     if let Some(machine) = &manifest.pending_machine {
         return Err(crate::pending::refuse(
-            manifest,
+            &manifest,
             machine,
             &install::ssh_to_age_binary(),
             host.progress,
         ));
-    }
-    if let Some(recipient) = recipient.as_deref() {
-        if recipient.starts_with("ssh-") && !manifest.age_ssh_key_paths.is_empty() {
-            let key = crate::openssh_key::public_line(recipient);
-            if !manifest.age_ssh_key_paths.iter().any(|path| {
-                public(path).is_ok_and(|line| crate::openssh_key::public_line(&line) == key)
-            }) {
-                return Err(fail(
-                    "SSH host key differs from the declared recipient; verify the replacement before running safix fix",
-                ));
-            }
-        } else if recipient.starts_with("age1")
-            && manifest.age_key_file.is_none()
-            && !manifest.age_ssh_key_paths.is_empty()
-            && !install::available(&install::ssh_to_age_binary())
-        {
-            return Err(fail(
-                "install ssh-to-age for the converted age recipient, or declare the ssh-ed25519 public host key and run safix fix",
-            ));
-        }
     }
     if let Some(command) = &manifest.age_ssh_key_command {
         require(
@@ -108,9 +99,7 @@ pub(super) fn identity(host: &Host<'_>, config: &Config, bundle: &mut Bundle) ->
                 .first()
                 .ok_or_else(|| fail("missing SSH identity command"))?,
         )?;
-        if !install::available(&install::ssh_to_age_binary()) {
-            return Err(fail("ssh-to-age is required for a commanded SSH identity"));
-        }
+        require_converter()?;
     }
     if manifest.gnupg_home.is_some() {
         require("gpg")?;
@@ -121,6 +110,37 @@ pub(super) fn identity(host: &Host<'_>, config: &Config, bundle: &mut Bundle) ->
         } else {
             "sops"
         })?;
+    }
+    if manifest.gnupg_home.is_none() {
+        check_keys(host, &manifest, bundle)?;
+    }
+    Ok(manifest)
+}
+
+fn check_keys(host: &Host<'_>, manifest: &Manifest, bundle: &Bundle) -> Result<()> {
+    let converter = install::ssh_to_age_binary();
+    let mut keys = crate::pending::host_recipients(manifest, &converter, host.progress);
+    for key in &manifest.age_ssh_key_paths {
+        if Path::new(key).is_file() {
+            let line = public(key)?;
+            if !keys.contains(&line) {
+                keys.push(line);
+            }
+        }
+    }
+    if !bundle.covered_by(&keys)? {
+        for key in &keys {
+            log(host.progress, &format!("This host's recipient: {key}"));
+        }
+        if keys.iter().any(|key| key.starts_with("ssh-ed25519 ")) && !install::available(&converter)
+        {
+            return Err(fail(
+                "no matching recipient; a missing converter may be why. Install ssh-to-age, or declare the ssh-ed25519 public host key and run safix fix",
+            ));
+        }
+        return Err(fail(
+            "the bundle is encrypted for another key; verify the host recipient and run safix fix",
+        ));
     }
     Ok(())
 }

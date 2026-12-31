@@ -151,6 +151,13 @@ impl Bundle {
             documents,
         };
         bundle.validate()?;
+        if bundle.manifest.age_ssh_key_command.is_some()
+            || (!bundle.manifest.age_ssh_key_paths.is_empty()
+                && bundle.manifest.age_key_file.is_none()
+                && bundle.recipient().is_some_and(|r| r.starts_with("age1")))
+        {
+            super::runtime::require_converter()?;
+        }
         Ok(bundle)
     }
 
@@ -179,6 +186,9 @@ impl Bundle {
                 }
             }
         }
+        if let Some(key) = self.recipient().filter(|r| r.starts_with("ssh-")) {
+            super::runtime::check_ssh(key)?;
+        }
         let options = Options {
             check_mode: CheckMode::Manifest,
             ignore_passwd: true,
@@ -188,6 +198,52 @@ impl Bundle {
             install::install(manifest, options, &Silent, |_, _, _| Ok(()))?;
         }
         Ok(())
+    }
+
+    pub(super) fn covered_by(&self, keys: &[String]) -> Result<bool> {
+        let mut checked = BTreeSet::new();
+        for entry in &self.manifest.secrets {
+            if entry.needed_for == Phase::Initrd || !checked.insert(&entry.sops_file) {
+                continue;
+            }
+            let bytes = self
+                .documents
+                .get(entry.sops_file.to_str().unwrap_or(""))
+                .ok_or_else(|| fail("bundle document missing"))?;
+            if entry.format == Format::Age {
+                let stanzas = crate::age_header::stanzas(bytes)?;
+                if stanzas.iter().any(|stanza| !stanza.is_ssh()) {
+                    // Anonymous age stanzas can only be checked by decrypting.
+                    continue;
+                }
+                if !keys
+                    .iter()
+                    .filter_map(|key| crate::age_header::ssh_tag(key))
+                    .any(|(kind, tag)| {
+                        stanzas
+                            .iter()
+                            .any(|s| s.kind == kind && s.first_argument.as_ref() == Some(&tag))
+                    })
+                {
+                    return Ok(false);
+                }
+            } else {
+                let text = std::str::from_utf8(bytes).map_err(|_| fail("invalid SOPS document"))?;
+                let audience = crate::sops::document::recipients_of(text)?;
+                if !audience.iter().any(|r| {
+                    keys.iter().any(|key| {
+                        r == key
+                            || (r.starts_with("ssh-")
+                                && r.split_whitespace()
+                                    .take(2)
+                                    .eq(key.split_whitespace().take(2)))
+                    })
+                }) {
+                    return Ok(false);
+                }
+            }
+        }
+        Ok(true)
     }
 
     pub(super) fn phases(&self, directory: &Path) -> Vec<Manifest> {
