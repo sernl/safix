@@ -275,13 +275,19 @@ fn adduser_and_rotation_preserve_the_declaration_and_refresh_the_policy() {
 fn group_and_rotation_edit_the_extended_file_not_the_root() {
     let fixture = declared();
     let root = fixture.repo.join("safix.toml");
-    let child = std::fs::read_to_string(&root)
-        .unwrap()
-        .replace("[project]", "[project]\nextends = ['common.toml']");
+    let key = fixture.work.join("carol.age");
+    harness::mint_identity(&key);
+    let child = format!(
+        "{}\n[users.carol]\nrecipient = '{}'\n",
+        std::fs::read_to_string(&root)
+            .unwrap()
+            .replace("[project]", "[project]\nextends = ['common.toml']"),
+        harness::recipient_of(&key)
+    );
     let base = "[project]\r\nname = 'base'\r\nrevision = '1.0'\r\n\
         [groups.'oncall'] # operators\r\nmembers = [\r\n  'alice', # keep, here\r\n]\r\n\
         [rotation.weekly]\r\nevery = '7d'\r\n[rotation.daily]\r\nevery = '1d'\r\n\
-        [profiles.default.ON_CALL]\r\nheld_by = 'alice'\r\nshared_with = ['oncall']\r\n\
+        [profiles.default.ON_CALL]\r\nheld_by = 'carol'\r\nshared_with = ['oncall']\r\n\
         rotation = 'daily' # review cadence\r\n";
     let path = fixture.repo.join("common.toml");
     std::fs::write(&root, &child).unwrap();
@@ -303,7 +309,7 @@ fn group_and_rotation_edit_the_extended_file_not_the_root() {
     assert_eq!(removed, base.replace(", # keep", ",  # keep"));
     run(
         &fixture,
-        &["rotation", "set", "alice", "on_call", "weekly"],
+        &["rotation", "set", "carol", "on_call", "weekly"],
         None,
     )
     .expect_success("replace policy");
