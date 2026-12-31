@@ -92,6 +92,11 @@ macOS may page memory to encrypted swap.
 The conditions on unencrypted boot partitions and the hibernation warning are the NixOS ones, answered from the running machine: its swap devices, its resume parameter and whether the kernel is locked down.
 Putting an identity in an initrd requires a separate age identity and explicit consent to embed it.
 Verify the initrd documents against that identity alone before building the image; never include the SSH host key.
+Package upgrades and manual rebuilds must obey the same rule.
+Configure a persistent boot-time RAM mount for the build tree, refuse setup with insufficient memory and make the hook check the actual filesystem before including the key.
+Fail the build rather than produce an image without its values.
+Keep the previous boot entry bootable on failure, require root-only images and refuse unsupported debug, kept, unified or rescue copies.
+When changing or removing the identity, rebuild every kernel's image and report any remaining backups and the risk from deleted blocks.
 
 ## D6. The machine's identity
 

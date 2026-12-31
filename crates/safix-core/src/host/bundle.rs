@@ -1,0 +1,389 @@
+//! The transport accepts a closed set of content-addressed files, not an archive.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use serde::{Deserialize, Serialize};
+
+use super::{Result, fail, io, json, require, write_new};
+use crate::Workspace;
+use crate::ciphertext::Format;
+use crate::digest::sha256_hex;
+use crate::install::{self, CheckMode, Delivery, Manifest, Options, Phase};
+use crate::progress::Silent;
+
+const VERSION: u32 = 1;
+const LIMIT: u64 = 512 * 1024 * 1024;
+const HEADER: &str = "bundle.json";
+const MANIFEST: &str = "manifest.json";
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Header {
+    version: u32,
+    subject: String,
+    machine: String,
+    recipient: Option<String>,
+    default_ssh: bool,
+    accept_unencrypted_boot: bool,
+    manifest_sha256: String,
+}
+
+pub(super) struct Bundle {
+    header: Header,
+    pub manifest: Manifest,
+    documents: BTreeMap<String, Vec<u8>>,
+}
+
+fn document(bytes: &[u8], format: Format) -> Result<()> {
+    if format == Format::Age {
+        crate::age_header::stanzas(bytes)?;
+        return Ok(());
+    }
+    let invalid = || fail("expected an encrypted SOPS document without plaintext fields");
+    let text = std::str::from_utf8(bytes).map_err(|_| invalid())?;
+    if !crate::sops::document::fully_encrypted(text).map_err(|_| invalid())? {
+        return Err(invalid());
+    }
+    Ok(())
+}
+
+fn destination(name: &str, delivery: Delivery, phase: Phase, user: bool) -> String {
+    let (mount, link) = roots(phase, user);
+    match delivery {
+        Delivery::Copy => format!("{mount}/copy/{name}"),
+        Delivery::Link => format!("{link}/{name}"),
+    }
+}
+
+pub(super) fn roots(phase: Phase, user: bool) -> (String, String) {
+    let prefix = if user { "%r" } else { "/run" };
+    let suffix = match phase {
+        Phase::Services => "",
+        Phase::Users => "-for-users",
+        Phase::Activation => "-for-activation",
+        Phase::Bootloader => "-for-bootloader",
+        Phase::Initrd => "-for-initrd",
+    };
+    (
+        format!("{prefix}/safix.d{suffix}"),
+        format!("{prefix}/safix{suffix}"),
+    )
+}
+
+impl Bundle {
+    pub(super) fn build(
+        workspace: &Workspace,
+        subject: &str,
+        machine: Option<&str>,
+        user: bool,
+    ) -> Result<Self> {
+        let host = machine.unwrap_or(subject);
+        let mut resolved = crate::declaration_file::resolve_machine(
+            workspace.root(),
+            host,
+            user.then_some(subject),
+        )?;
+        let mut documents = BTreeMap::new();
+        let mut names = BTreeMap::new();
+        for entry in &mut resolved.secrets {
+            let path = &mut entry.sops_file;
+            let relative = path
+                .to_str()
+                .ok_or_else(|| fail("invalid ciphertext path"))?;
+            if !names.contains_key(relative) {
+                let file = workspace.vault_absolute(relative)?;
+                let bytes = read_file(&file)?;
+                document(&bytes, entry.format)?;
+                let hash = sha256_hex(&bytes);
+                names.insert(relative.to_owned(), hash.clone());
+                documents.insert(hash, bytes);
+            }
+            *path = PathBuf::from(&names[relative]);
+            if entry.path.is_empty() {
+                entry.path = destination(&entry.name, entry.delivery, entry.needed_for, user);
+            }
+        }
+        for template in &mut resolved.templates {
+            if template.path.is_empty() {
+                template.path =
+                    destination(&template.name, template.delivery, Phase::Services, user);
+            }
+        }
+        let (secrets_mount_point, symlink_path) = roots(Phase::Services, user);
+        let default_ssh = resolved.age_ssh_key_paths.is_none();
+        let manifest = Manifest {
+            version: install::MANIFEST_VERSION,
+            secrets: resolved.secrets,
+            templates: resolved.templates,
+            gnupg_home: resolved.gnupg_home,
+            secrets_mount_point,
+            symlink_path,
+            keep_generations: resolved.keep_generations,
+            age_key_file: resolved.age_key_file,
+            age_ssh_key_paths: resolved.age_ssh_key_paths.unwrap_or_default(),
+            age_ssh_key_command: resolved.age_ssh_key_command,
+            use_tmpfs: resolved.use_tmpfs,
+            user_mode: user,
+            logging: resolved.logging,
+            manifest_input_hash: None,
+            pending_machine: resolved.pending.then(|| host.to_owned()),
+        };
+        let header = Header {
+            version: VERSION,
+            subject: subject.to_owned(),
+            machine: host.to_owned(),
+            recipient: resolved.recipient,
+            default_ssh,
+            accept_unencrypted_boot: resolved.accept_unencrypted_boot,
+            manifest_sha256: sha256_hex(&json(&manifest)?),
+        };
+        let bundle = Self {
+            header,
+            manifest,
+            documents,
+        };
+        bundle.validate()?;
+        Ok(bundle)
+    }
+
+    fn validate(&self) -> Result<()> {
+        let mut paths = BTreeSet::new();
+        for path in self
+            .manifest
+            .secrets
+            .iter()
+            .map(|entry| &entry.path)
+            .chain(self.manifest.templates.iter().map(|entry| &entry.path))
+        {
+            if !paths.insert(path) {
+                return Err(fail("two bundle outputs name the same destination"));
+            }
+        }
+        for entry in &self.manifest.secrets {
+            let bytes = self
+                .documents
+                .get(entry.sops_file.to_str().unwrap_or_default())
+                .ok_or_else(|| fail("ciphertext is missing from the bundle"))?;
+            if entry.format != Format::Age {
+                let text = std::str::from_utf8(bytes).map_err(|_| fail("invalid SOPS document"))?;
+                if !crate::sops::document::holds_key(text, &entry.key)? {
+                    return Err(install::missing_key(entry));
+                }
+            }
+        }
+        let options = Options {
+            check_mode: CheckMode::Manifest,
+            ignore_passwd: true,
+            dry_run: false,
+        };
+        for manifest in self.phases(Path::new("")) {
+            install::install(manifest, options, &Silent, |_, _, _| Ok(()))?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn phases(&self, directory: &Path) -> Vec<Manifest> {
+        let mut manifests = Vec::new();
+        for phase in [
+            Phase::Initrd,
+            Phase::Bootloader,
+            Phase::Users,
+            Phase::Activation,
+            Phase::Services,
+        ] {
+            if phase != Phase::Services && !self.has(phase) {
+                continue;
+            }
+            let mut manifest = self.manifest.clone();
+            (manifest.secrets_mount_point, manifest.symlink_path) =
+                roots(phase, manifest.user_mode);
+            manifest.secrets.retain(|entry| entry.needed_for == phase);
+            for entry in &mut manifest.secrets {
+                entry.sops_file = directory.join(&entry.sops_file);
+            }
+            if phase != Phase::Services {
+                manifest.templates.clear();
+            }
+            manifests.push(manifest);
+        }
+        manifests
+    }
+
+    pub(super) fn has(&self, phase: Phase) -> bool {
+        self.manifest
+            .secrets
+            .iter()
+            .any(|entry| entry.needed_for == phase)
+    }
+
+    pub(super) fn subject(&self) -> &str {
+        &self.header.subject
+    }
+    pub(super) fn machine(&self) -> &str {
+        &self.header.machine
+    }
+    pub(super) fn recipient(&self) -> Option<&str> {
+        self.header.recipient.as_deref()
+    }
+    pub(super) fn default_ssh(&self) -> bool {
+        self.header.default_ssh
+    }
+    pub(super) fn accepts_boot(&self) -> bool {
+        self.header.accept_unencrypted_boot
+    }
+
+    fn files(&self, mut put: impl FnMut(&str, &[u8]) -> Result<()>) -> Result<()> {
+        put(HEADER, &json(&self.header)?)?;
+        put(MANIFEST, &json(&self.manifest)?)?;
+        for (name, bytes) in &self.documents {
+            put(name, bytes)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn save(&self, directory: &Path) -> Result<()> {
+        use std::os::unix::fs::DirBuilderExt as _;
+        fs::DirBuilder::new()
+            .mode(0o700)
+            .create(directory)
+            .map_err(io(directory))?;
+        let result = self
+            .files(|name, bytes| write_new(&directory.join(name), bytes, 0o600))
+            .and_then(|()| super::sync(directory));
+        if result.is_err() {
+            let _ = fs::remove_dir_all(directory);
+        }
+        result
+    }
+
+    pub(super) fn open(directory: &Path) -> Result<Self> {
+        Self::decode(|name| read_file(&directory.join(name)))
+    }
+
+    fn decode(mut read: impl FnMut(&str) -> Result<Vec<u8>>) -> Result<Self> {
+        let header: Header = serde_json::from_slice(&read(HEADER)?)
+            .map_err(|_| fail("unrecognized bundle header; check the safix version"))?;
+        if header.version != VERSION {
+            return Err(fail(format!(
+                "bundle version {} is unsupported (expected {VERSION}); upgrade safix",
+                header.version
+            )));
+        }
+        let bytes = read(MANIFEST)?;
+        if sha256_hex(&bytes) != header.manifest_sha256 {
+            return Err(fail("bundle manifest digest mismatch"));
+        }
+        let manifest: Manifest = serde_json::from_slice(&bytes)
+            .map_err(|_| fail("unrecognized bundle manifest; check the safix version"))?;
+        manifest.validate_version()?;
+        let mut documents = BTreeMap::new();
+        for entry in &manifest.secrets {
+            let name = entry
+                .sops_file
+                .to_str()
+                .filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+                .ok_or_else(|| fail("invalid bundle file name"))?;
+            if !documents.contains_key(name) {
+                let bytes = read(name)?;
+                if sha256_hex(&bytes) != name {
+                    return Err(fail("bundle ciphertext digest mismatch"));
+                }
+                document(&bytes, entry.format)?;
+                documents.insert(name.to_owned(), bytes);
+            }
+        }
+        let bundle = Self {
+            header,
+            manifest,
+            documents,
+        };
+        bundle.validate()?;
+        Ok(bundle)
+    }
+
+    pub(super) fn receive(mut input: impl Read) -> Result<Self> {
+        let mut remaining = LIMIT;
+        let broken = |_| fail("interrupted or incomplete bundle transfer");
+        let bundle = Self::decode(|_| {
+            let mut size = [0; 8];
+            input.read_exact(&mut size).map_err(broken)?;
+            let size = u64::from_be_bytes(size);
+            remaining = remaining
+                .checked_sub(size)
+                .ok_or_else(|| fail("bundle exceeds 512 MiB"))?;
+            let mut bytes = Vec::new();
+            if input
+                .by_ref()
+                .take(size)
+                .read_to_end(&mut bytes)
+                .map_err(broken)? as u64
+                != size
+            {
+                return Err(fail("truncated bundle transfer"));
+            }
+            Ok(bytes)
+        })?;
+        if input.read(&mut [0]).map_err(broken)? != 0 {
+            return Err(fail("unexpected data after bundle"));
+        }
+        Ok(bundle)
+    }
+
+    pub(super) fn send(&self, address: &str) -> Result<()> {
+        require("ssh")?;
+        if address.is_empty()
+            || address.starts_with('-')
+            || address.chars().any(char::is_whitespace)
+        {
+            return Err(fail("expected an SSH address, not options"));
+        }
+        let remote = if self.manifest.user_mode {
+            "safix host receive --user"
+        } else if address.starts_with("root@") {
+            "safix host receive"
+        } else {
+            "sudo -n safix host receive"
+        };
+        let mut child = Command::new("ssh")
+            .args([
+                "-T",
+                "-o",
+                "StrictHostKeyChecking=yes",
+                "--",
+                address,
+                remote,
+            ])
+            .stdin(Stdio::piped())
+            .spawn()
+            .map_err(io(Path::new("ssh")))?;
+        let sent = {
+            let mut pipe = child
+                .stdin
+                .take()
+                .ok_or_else(|| fail("no SSH input pipe"))?;
+            self.files(|_, bytes| {
+                pipe.write_all(&(bytes.len() as u64).to_be_bytes())
+                    .and_then(|()| pipe.write_all(bytes))
+                    .map_err(io(Path::new("ssh")))
+            })
+        };
+        if !child.wait().map_err(io(Path::new("ssh")))?.success() {
+            return Err(fail(
+                "SSH deployment failed; check host status before retrying",
+            ));
+        }
+        sent
+    }
+}
+
+fn read_file(path: &Path) -> Result<Vec<u8>> {
+    let meta = path.symlink_metadata().map_err(io(path))?;
+    if !meta.is_file() || meta.len() > LIMIT {
+        return Err(fail("expected a regular bundle file of at most 512 MiB"));
+    }
+    fs::read(path).map_err(io(path))
+}

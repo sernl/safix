@@ -526,16 +526,24 @@ pub fn run(manifest_path: &Path, options: &Options, progress: &dyn Progress) -> 
             &ssh_to_age_binary(),
             progress,
         )),
-        _ => install(manifest, *options, progress),
+        _ => {
+            let mut manifest = manifest;
+            if manifest.user_mode && options.check_mode == CheckMode::Off {
+                expand_user_paths(&mut manifest, &runtime_directory()?);
+            }
+            install(manifest, *options, progress, propagate)
+        }
     }
 }
 
 /// [`run`], over a manifest of a known version for an enrolled machine, or for
 /// any machine in a check mode.
-fn install(mut manifest: Manifest, options: Options, progress: &dyn Progress) -> Result<()> {
-    if manifest.user_mode && options.check_mode == CheckMode::Off {
-        expand_user_paths(&mut manifest, &runtime_directory()?);
-    }
+pub(crate) fn install(
+    mut manifest: Manifest,
+    options: Options,
+    progress: &dyn Progress,
+    hooks: impl FnOnce(&BTreeSet<String>, &BTreeSet<String>, bool) -> Result<()>,
+) -> Result<()> {
     let templates: Vec<_> = std::mem::take(&mut manifest.templates)
         .into_iter()
         .map(ManifestTemplate::into_parts)
@@ -629,7 +637,7 @@ fn install(mut manifest: Manifest, options: Options, progress: &dyn Progress) ->
     )?;
     let destinations: BTreeSet<&str> = entries().map(|entry| entry.path.as_str()).collect();
     let retired = retire_copies(&placed, &copies, &destinations);
-    propagate(&restart, &reload, manifest.user_mode)?;
+    hooks(&restart, &reload, manifest.user_mode)?;
     retired
 }
 
@@ -972,6 +980,11 @@ pub(crate) fn mount_entry_containing<'table>(
         }
     }
     deepest.map(|(_, entry)| entry)
+}
+
+pub(crate) fn erase_copies(mount_point: &Path) -> Result<()> {
+    let record = CopyRecord::read(mount_point)?;
+    retire_copies(&record, &BTreeSet::new(), &BTreeSet::new())
 }
 
 /// Remove every copy the last installation placed that this one did not,
@@ -1452,7 +1465,7 @@ fn keys_group(ignore_passwd: bool) -> u32 {
 ///
 /// The runtime directory is resolved once and handed in, so that one
 /// installation cannot expand two of its own paths against two answers.
-fn expand_user_paths(manifest: &mut Manifest, runtime: &str) {
+pub(crate) fn expand_user_paths(manifest: &mut Manifest, runtime: &str) {
     manifest.secrets_mount_point = expand_runtime_dir(&manifest.secrets_mount_point, runtime);
     manifest.symlink_path = expand_runtime_dir(&manifest.symlink_path, runtime);
     for entry in &mut manifest.secrets {
@@ -1978,7 +1991,7 @@ pub fn extract_key(document: &Secret, entry: &ManifestSecret) -> Result<Secret> 
 }
 
 /// The refusal an entry whose key does not resolve carries.
-fn missing_key(entry: &ManifestSecret) -> Error {
+pub(crate) fn missing_key(entry: &ManifestSecret) -> Error {
     Error::ManifestKeyMissing {
         name: entry.name.clone(),
         document: entry.sops_file.display().to_string(),
@@ -2004,7 +2017,7 @@ fn missing_key(entry: &ManifestSecret) -> Error {
 /// [`Error::InstallMountFailed`] when the mount cannot be made,
 /// [`Error::FileUnreadable`] when the mount table cannot be read, and
 /// [`Error::FileUnwritable`] when the directory cannot be made or owned.
-fn mount_store(
+pub(crate) fn mount_store(
     manifest: &Manifest,
     mount_point: &Path,
     keys_gid: u32,
@@ -2101,7 +2114,7 @@ fn prepare_memory_store(
 /// Whether a tmpfs honouring ownership is mounted at exactly this point, as
 /// `statfs` reports it.
 #[cfg(target_os = "macos")]
-fn darwin_store_at(mount_point: &Path, canonical: &Path) -> Result<bool> {
+pub(crate) fn darwin_store_at(mount_point: &Path, canonical: &Path) -> Result<bool> {
     let answer = rustix::fs::statfs(mount_point).map_err(|cause| Error::FileUnreadable {
         path: mount_point.display().to_string(),
         cause: io::Error::from(cause),
@@ -2181,7 +2194,7 @@ const MOUNTINFO: &str = "/proc/self/mountinfo";
 /// The mount table, read whole; a failure is refused, because guessing past
 /// it would stack a store at every activation.
 #[cfg(target_os = "linux")]
-fn read_mountinfo() -> Result<String> {
+pub(crate) fn read_mountinfo() -> Result<String> {
     std::fs::read_to_string(MOUNTINFO).map_err(|cause| Error::FileUnreadable {
         path: MOUNTINFO.to_owned(),
         cause,
@@ -2504,7 +2517,7 @@ fn propagate(restart: &BTreeSet<String>, reload: &BTreeSet<String>, user_mode: b
 /// The program is handed in so that a test can stand a recording script in for
 /// systemd.
 #[cfg(any(not(target_os = "macos"), test))]
-fn systemctl_hooks(
+pub(crate) fn systemctl_hooks(
     systemctl: &Path,
     restart: &BTreeSet<String>,
     reload: &BTreeSet<String>,
@@ -2560,7 +2573,11 @@ fn hook_refusal(left: &str, failed: &[String]) -> Error {
 /// anything is mounted ([`refuse_reload_hooks`]), and one reaching here is
 /// refused too rather than dropped.
 #[cfg(target_os = "macos")]
-fn propagate(restart: &BTreeSet<String>, reload: &BTreeSet<String>, user_mode: bool) -> Result<()> {
+pub(crate) fn propagate(
+    restart: &BTreeSet<String>,
+    reload: &BTreeSet<String>,
+    user_mode: bool,
+) -> Result<()> {
     if !reload.is_empty() {
         return Err(layout_error("launchd has no reload verb for a reload hook"));
     }
