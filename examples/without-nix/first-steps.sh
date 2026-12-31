@@ -9,6 +9,7 @@ mkdir alice bob project
 export HOME="$work/alice"
 unset XDG_CONFIG_HOME
 export GIT_CONFIG_NOSYSTEM=1
+export GIT_PAGER=cat
 git config --global user.name alice
 git config --global user.email alice@example.com
 cd project
