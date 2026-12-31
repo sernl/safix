@@ -110,18 +110,19 @@ compare "fleet-system" (fixtures + "/fleet") fleet "web" null
 + compare "fleet-person" (fixtures + "/fleet") fleet "web" "alice"
 + compare "fleet-alone" (fixtures + "/fleet") fleet "alice" "alice"
 + compare "fleet-pending" (fixtures + "/fleet") fleet "spare" null
-+ lib.concatMapStrings make (
-  lib.cartesianProductOfSets {
-    delivery = [
-      "copy"
-      "link"
-    ];
-    phase = [
++
+  lib.concatMapStrings
+    (
+      phase:
+      lib.concatMapStrings (delivery: make { inherit phase delivery; }) [
+        "copy"
+        "link"
+      ]
+    )
+    [
       "services"
       "users"
       "activation"
       "initrd"
       "bootloader"
-    ];
-  }
-)
+    ]

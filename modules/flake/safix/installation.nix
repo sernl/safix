@@ -9,10 +9,7 @@
   user ? null,
 }:
 let
-  common = import ../../consume/common.nix {
-    inherit lib;
-    scope = "system";
-  };
+  common = import ./deployment.nix { inherit lib; };
   personal = user != null;
   host =
     if machine == user then

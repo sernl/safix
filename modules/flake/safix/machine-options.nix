@@ -1,10 +1,7 @@
 { lib }:
 let
   inherit (lib) types mkOption;
-  common = import ../../consume/common.nix {
-    inherit lib;
-    scope = "system";
-  };
+  common = import ./deployment.nix { inherit lib; };
   optional =
     type: description:
     mkOption {
