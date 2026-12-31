@@ -302,14 +302,7 @@ pub(super) fn keygen_kind_mismatch(program: &str, requested: &str, minted: &str)
 
 /// `--show` was asked and no identity has been minted on this machine yet.
 pub(super) fn keygen_no_identity_yet(file: &str) -> String {
-    format!(
-        "{file} holds no identity yet, so there is no public recipient to\n\
-        show.\n\
-        \n\
-        Mint one first:\n\
-        \n\
-        \x20   safix keygen"
-    )
+    format!("{file} holds no identity yet; run safix keygen to create one.")
 }
 
 /// A name outside the alphabet a path and a `path_regex` are built from.
@@ -772,35 +765,14 @@ pub(super) fn unknown_name(
     let holds = declarations.user(user);
     let places = match declarations {
         Declared::Flake => format!(
-            "A secret is declared in exactly one of three places, and this resolves\n\
-            the owning file from all three:\n\
-            \n\
-            \x20 1. flake.safix.catalogue.{name} — the shared catalogue — selected by\n\
-            \x20    flake.safix.users.{user}.carries.{name}\n\
-            \x20 2. flake.safix.users.{user}.private.{name} — this user's own entry\n\
-            \x20 3. flake.safix.users.<owner>.sharedWith.{user}.{name} — granted from outside\n\
-            \n\
-            Declare it in one of them, then re-run. A name reaching a set only\n\
-            through a perHost.<host> or perTag.<tag> add or force is refused here\n\
-            too: placement is derived from those three sources alone, and the\n\
-            per-host and per-tag scopes sit outside it deliberately, because they\n\
-            adjust a secret for one machine rather than declare who holds it. One\n\
-            file serves every host that resolves the secret, so a value set through\n\
-            a single host's adjustment would apply everywhere that secret\n\
-            resolves rather than only where the adjustment does."
+            "flake.safix.catalogue.{name}, flake.safix.users.{user}.private.{name} or \
+             flake.safix.users.<owner>.sharedWith.{user}.{name}"
         ),
-        Declared::File(file) => format!(
-            "A secret is declared under a [profiles.<profile>] table of {file}, and\n\
-            {user} holds it when its `held_by`, `shared_with` or `carried_by` names\n\
-            them, or when they are the only declared user. A verb takes the entry\n\
-            name: `DATABASE_URL` is `database_url`, and a profile other than default\n\
-            is selected with --profile rather than by its placement name.\n\
-            \n\
-            Declare it there, then re-run."
-        ),
+        Declared::File(file) => format!("[profiles.<profile>] in {file}"),
     };
     format!(
-        "'{name}' is not a secret {holds} holds.\n\n{places}\n\nNames {holds} holds:{}",
+        "'{name}' is not a secret {holds} holds; use the entry name from safix list {user} \
+         or check {places}.\n\nNames {holds} holds:{}",
         bulleted(held)
     )
 }

@@ -208,12 +208,7 @@ struct Verb {
     run: fn(&[String]) -> Result<ExitCode, Refusal>,
 }
 
-/// Every subcommand, in the order [`usage::SCAFFOLD`] lists them.
-///
-/// The order is the operator-facing one — write, read, converge, bridge,
-/// custody — and it is the order the unknown-subcommand refusal names them in,
-/// because a list in a different order from the help would be a second answer
-/// to the question the help already answers.
+/// Every subcommand, in the order the unknown-command refusal lists them.
 const VERBS: &[Verb] = &[
     Verb {
         grammar: &grammar::INIT,
@@ -420,6 +415,41 @@ pub(crate) fn expected_verbs() -> String {
     }
 }
 
+/// A hint must not evaluate a checkout, invoke its tools or read a key.
+fn next_step(nix: &Nix) -> Result<&'static str, Refusal> {
+    let here = std::env::current_dir().map_err(|_| Error::NotInsideRepository)?;
+    let named = std::env::var_os("SAFIX_REPO_ROOT")
+        .filter(|root| !root.is_empty())
+        .map(PathBuf::from);
+    let mut project = nix.entry().is_some();
+    let start = named.as_deref().unwrap_or(&here);
+    for directory in start.ancestors() {
+        project |= directory.join("safix.toml").is_file();
+        if named.is_some() || directory.join(".git").exists() {
+            if !project && !directory.join("flake.nix").is_file() {
+                return Ok("Start a project here with safix init.");
+            }
+            let identities = safix_core::ciphertext::Identities::from_environment()?;
+            if !identities.age_key_file.is_some_and(|path| path.is_file())
+                && !identities
+                    .age_ssh_key_paths
+                    .iter()
+                    .any(|path| path.is_file())
+                && !identities.gnupg_home.is_some_and(|path| path.is_dir())
+                && !["SOPS_AGE_KEY", "SOPS_AGE_KEY_CMD"]
+                    .iter()
+                    .any(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty()))
+            {
+                return Ok(
+                    "No key found: restore your identity or run safix keygen and ask a holder to add your public recipient.",
+                );
+            }
+            return Ok("Run safix list to see the secret names in this project.");
+        }
+    }
+    Ok("Run git init to start a project here, or change to your project's Git directory.")
+}
+
 fn run(arguments: &[String]) -> Result<ExitCode, Refusal> {
     if let [verb, mode, base, ours, theirs, path] = arguments
         && verb == grammar::MERGE.name
@@ -451,13 +481,12 @@ fn run(arguments: &[String]) -> Result<ExitCode, Refusal> {
     }
 
     let (nix, profile, arguments) = parse_globals(arguments)?;
-    let _ = NIX.set(nix);
-    let _ = PROFILE.set(profile);
-
     let Some((subcommand, rest)) = arguments.split_first() else {
-        crate::output::err!("{}", usage::SCAFFOLD);
+        crate::output::err!("{}\n", next_step(&nix)?);
         return Ok(ExitCode::from(1));
     };
+    let _ = NIX.set(nix);
+    let _ = PROFILE.set(profile);
 
     if let Some(text) = help_requested(subcommand, rest) {
         crate::output::out!("{text}");

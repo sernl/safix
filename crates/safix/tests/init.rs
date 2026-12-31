@@ -41,6 +41,25 @@ fn init(fixture: &Fixture, arguments: &[&str], identity: &Path) -> Run {
 }
 
 #[test]
+fn set_without_a_project_policy_points_to_fix_before_prompting() {
+    let fixture = bare();
+    std::fs::write(fixture.repo.join(".env"), "TOKEN=\n").unwrap();
+    init(
+        &fixture,
+        &["--from", ".env", "--user", "alice", "--yes"],
+        &alice_identity(&fixture),
+    )
+    .expect_success("initialise the project");
+    std::fs::remove_file(fixture.repo.join(".sops.yaml")).unwrap();
+    let refused = fixture
+        .run_graphical_env(&["set", "alice", "token"], &[NO_NIX])
+        .expect_refusal("set before fix");
+    refused.says("safix fix");
+    refused.silent_about("value: ");
+    assert_eq!(refused.refusal_code(), "no_creation_rule");
+}
+
+#[test]
 fn init_writes_names_and_never_values() {
     let fixture = bare();
     std::fs::write(

@@ -9,7 +9,7 @@ Each subcommand is described on the page for its group, linked from the table be
 
 `safix -h` prints the same list, and `safix <subcommand> -h` prints one subcommand's own help.
 Help asked for with `-h`, `--help` or `safix help` is printed on standard output and exits 0, so `safix -h | less` pages it.
-A bare `safix` with no subcommand prints the same list on standard error and exits 1.
+A bare `safix` suggests one next step on standard error and exits 1 without evaluating the project or reading a key.
 Refusal codes are listed in [Refusal codes](refusals.md), variables in [Environment variables](environment.md), and the documents `--json` prints in [JSON output](json-output.md).
 
 ## How a subcommand is described

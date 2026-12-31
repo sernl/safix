@@ -269,13 +269,20 @@ fn plan(user: &str, recipient: Option<&str>, declared: &[Declared], hybrid: bool
 }
 
 fn next(root: &Path, source: Option<&Path>) -> String {
-    let source = source.map_or_else(|| "<file>".to_owned(), |path| path.display().to_string());
-    let mut text = format!(
-        "\nNext, bring the values into custody and remove the plaintext, then run with them:\n\
-        \n\
-        \x20   safix import {source} --delete-source\n\
-        \x20   safix run --all -- <command>\n"
-    );
+    let mut text = if let Some(path) = source {
+        format!(
+            "\nNext, bring the values into custody and remove the plaintext, then run with them:\n\
+            \n\
+            \x20   safix import {} --delete-source\n\
+            \x20   safix run --all -- <command>\n",
+            path.display()
+        )
+    } else {
+        String::from(
+            "\nAdd a name such as API_TOKEN = {} under [profiles.default] in safix.toml, \
+             then run safix fix and review the changes before committing.\n",
+        )
+    };
     if root.join("flake.nix").exists() {
         text.push_str(
             "\nThis repository has a flake.nix, which safix does not edit. Until it reads the\n\

@@ -87,6 +87,7 @@
         # publication refuses the mint and the check fails on that refusal.
         # Observed during this change.
         safix-init-names = init "safix-init-names" "init_writes_names_and_never_values";
+        safix-init-policy = init "safix-init-policy" "set_without_a_project_policy_points_to_fix_before_prompting";
         safix-init-identity = init "safix-init-identity" "init_mints_an_identity_only_when_none_exists";
         safix-init-second = init "safix-init-second" "a_second_init_is_refused";
         safix-init-flake = init "safix-init-flake" "init_beside_a_flake_edits_no_nix";

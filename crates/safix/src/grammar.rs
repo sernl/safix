@@ -386,7 +386,7 @@ pub(crate) const INIT: Grammar = Grammar {
     name: "init",
     form: "init [--from <dotenv>] [--user <name>] [--recipient <public-key>] \
            [--project <name>] [--hybrid|--classic] [--yes]",
-    summary: "declare a project in safix.toml",
+    summary: "start a project in safix.toml",
     forms: &[
         form(&[FROM, USER, ONE_RECIPIENT, PROJECT, HYBRID, YES], &[]),
         form(&[FROM, USER, ONE_RECIPIENT, PROJECT, CLASSIC, YES], &[]),
@@ -397,7 +397,7 @@ pub(crate) const INIT: Grammar = Grammar {
 pub(crate) const SET: Grammar = Grammar {
     name: "set",
     form: "set [<user>] <name> | set --missing [<user>]",
-    summary: "write a value you type",
+    summary: "store or replace a value without echoing it",
     forms: &[form(&[], USER_ENTRY), leading(&[MISSING], &[Kind::User])],
 };
 
@@ -459,7 +459,7 @@ pub(crate) const RUN: Grammar = Grammar {
            [--allow-disk-staging] [--redact | --no-redact] \
            [--set-missing | --ask-missing] [--no-fallback] [--reason <text>] [<user>] \
            -- <command> [<argument>...]",
-    summary: "start a command with entries in its environment",
+    summary: "give a command only the secrets it needs",
     // `--redact` and `--no-redact` exclude each other, and so do
     // `--set-missing` and `--ask-missing`, so each selection has one form with
     // either of each.
@@ -544,7 +544,7 @@ pub(crate) const ENV: Grammar = Grammar {
 pub(crate) const LIST: Grammar = Grammar {
     name: "list",
     form: "list [--json] [<user>]",
-    summary: "every name a user holds",
+    summary: "show the names you can use",
     forms: &[form(&[JSON], &[Kind::User])],
 };
 
@@ -630,7 +630,7 @@ pub(crate) const TRUST: Grammar = Grammar {
 pub(crate) const FIX: Grammar = Grammar {
     name: "fix",
     form: "fix [--yes] [--vault-rollback]",
-    summary: "converge policy and ciphertext",
+    summary: "update encryption rules after changing who can read a secret",
     forms: &[form(&[YES, VAULT_ROLLBACK], &[])],
 };
 
