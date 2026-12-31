@@ -178,6 +178,7 @@ fn start(
     let files = inventory(ws)?;
     let directory = super::ssh::Directory::new()?;
     let holders = Holders::declared(ws)?;
+    let mut missing = Vec::new();
     for (path, doc) in &files {
         for member in &doc.paths {
             if let Some(bytes) = read(ws.vault_root(), member)? {
@@ -186,8 +187,18 @@ fn start(
         }
         if doc.paths.iter().any(|m| directory.0.join(m).exists()) {
             progress.write(&format!("{path}: {}\n", listed(&doc.names())));
-            progress.write(&holders::readers(ws, &directory.0, path, &holders)?);
+            let readers = holders::readers(ws, &directory.0, path, &holders)?;
+            progress.write(&readers.shown);
+            if readers.needs_record {
+                missing.push(path.as_str());
+            }
         }
+    }
+    if !missing.is_empty() {
+        return Err(fail(format!(
+            "Missing or stale .audience records for raw age files:\n  {}\nBefore enabling signing, run safix fix --yes, review and commit the result, then retry. If already signed, restore the records and ciphertext from a trusted revision.",
+            missing.join("\n  ")
+        )));
     }
     progress.write(&describe(roster, None)?);
     if let Some(previous) = previous {
@@ -234,6 +245,13 @@ fn start(
             Some(&identity),
         )?;
     } else {
+        let mut outer = vec![CURRENT.to_owned()];
+        if !paths.is_empty()
+            && let Some(path) = ws.portable_vault()
+            && ws.git().gitlink(ws.root(), path)?.is_some()
+        {
+            outer.push(path.to_owned());
+        }
         crate::git::commit_two_roots(
             ws.git(),
             ws.vault_root(),
@@ -242,9 +260,10 @@ fn start(
             message,
             message,
             &paths,
-            &[CURRENT.to_owned()],
+            &outer,
             &identity,
         )?;
+        ws.record_vault_commit(progress)?;
     }
     let mut trust = Trust::default();
     trust.accept(ws, &signed, None, false)?;
@@ -276,15 +295,17 @@ fn update(
         return Err(fail("The roster already matches the declarations."));
     }
     progress.write(&changes);
-    for file in inventory(ws)?.keys() {
-        if let Some(bytes) = read(ws.vault_root(), &statement_path(file))? {
+    let mut resign = BTreeMap::<String, Vec<String>>::new();
+    for file in inventory(ws)?.into_keys() {
+        if let Some(bytes) = read(ws.vault_root(), &statement_path(&file))? {
             let signer = Statement::parse(&bytes)?.signer;
             if roster.signers.get(&signer) != signers.get(&signer) {
-                progress.write(&format!(
-                    "{file}: signed by {signer}; review and sign again with safix sign {file}.\n"
-                ));
+                resign.entry(signer).or_default().push(file);
             }
         }
+    }
+    for (signer, files) in resign {
+        progress.write(&format!("After the roster change, review these files signed by {signer}. Use safix sign <file> for each one before safix fix:\n  {}\n", files.join("\n  ")));
     }
     confirm(prompt, "Approve these changes to the roster? [y/N] ")?;
     let hash = sha256_hex(previous);
@@ -460,12 +481,7 @@ impl Review<'_> {
         let commit = newest.and_then(|tip| self.introduced(&tip.digest));
         let mut shown = format!("{}\n", self.file);
         shown.push_str(&self.entries(commit)?);
-        shown.push_str(&holders::readers(
-            ws,
-            self.copy,
-            self.file,
-            &Holders::declared(ws)?,
-        )?);
+        shown.push_str(&holders::readers(ws, self.copy, self.file, &Holders::declared(ws)?)?.shown);
         if tips.is_empty() {
             shown.push_str("  It was never signed in this repository.\n");
         }
@@ -539,7 +555,16 @@ fn one(
     prompt: &mut dyn Interaction,
     progress: &dyn Progress,
 ) -> Result<()> {
-    let doc = inventory(ws)?
+    let mut files = inventory(ws)?;
+    let file = if files.contains_key(file) {
+        file
+    } else {
+        ws.portable_vault()
+            .and_then(|root| file.strip_prefix(root))
+            .and_then(|rest| rest.strip_prefix('/'))
+            .unwrap_or(file)
+    };
+    let doc = files
         .remove(file)
         .ok_or_else(|| fail("Name a declared ciphertext path, relative to the document root."))?;
     let root = ws.vault_root();
@@ -615,7 +640,11 @@ fn one(
         "chore(safix): sign reviewed secret file",
         &paths,
         Some(&identity),
-    )
+    )?;
+    if root != ws.root() {
+        ws.record_vault_commit(progress)?;
+    }
+    Ok(())
 }
 
 fn show_trust(
@@ -658,6 +687,13 @@ pub fn manage(
     let declared = ws
         .signing_declaration()?
         .ok_or_else(|| fail("Declare signing and at least one signing key first."))?;
+    if ws.vault_root() != ws.root() {
+        progress.write(&format!(
+            "Declarations: {}. File paths below are relative to the vault: {}.\n",
+            ws.root().display(),
+            ws.vault_root().display()
+        ));
+    }
     if matches!(action, Action::Adopt | Action::NewRoster) {
         if matches!(action, Action::Adopt)
             && (local.is_some() || read(ws.root(), CURRENT)?.is_some())

@@ -456,7 +456,14 @@ fn revoked_signatures_need_review_without_resetting_serials() {
         .run(&["sign", "--roster"], Some("yes\n"))
         .expect_success("replace signer");
     assert!(format!("{}{}", changed.output(), changed.stderr).contains(&file));
-    assert!(!p.run(&["get", "alice", "api_token"], None).succeeded());
+    let refused = p.run(&["get", "alice", "api_token"], None);
+    assert!(
+        !refused.succeeded()
+            && refused.stderr.contains("no longer on the roster")
+            && refused.stderr.contains(&format!("safix sign {file}")),
+        "{}",
+        refused.stderr
+    );
     p.run(&["sign", &file], Some("yes\n"))
         .expect_success("review");
     let next = safix_core::signing::Statement::parse(&fs::read(&at).unwrap()).unwrap();
@@ -659,11 +666,107 @@ WG_PUBLIC = { held_by = "alice" }"#,
 }
 
 #[test]
+fn starting_over_requires_the_raw_age_audience_before_any_signature() {
+    let p = Project::with_entries(r#"PAYLOAD = { format = "age", held_by = "alice" }"#);
+    p.run(&["set", "alice", "payload"], Some("opaque"))
+        .expect_success("age file");
+    let f = &p.fixture;
+    let files = f.git(&["ls-files"]);
+    let audience = files.lines().find(|p| p.ends_with(".audience")).unwrap();
+    let ciphertext = files.lines().find(|p| p.ends_with(".age")).unwrap();
+    for damage in [Some("stale"), None] {
+        if let Some(text) = damage {
+            fs::write(f.repo.join(audience), text).unwrap();
+        } else {
+            fs::remove_file(f.repo.join(audience)).unwrap();
+        }
+        f.git(&["commit", "-qam", "lose audience record"]);
+        let head = f.head();
+        let refusal = p.run(&["sign", "--new-roster"], Some("yes\n"));
+        assert!(
+            !refusal.succeeded()
+                && refusal.stderr.contains(ciphertext)
+                && refusal.stderr.contains("safix fix"),
+            "{}",
+            refusal.stderr
+        );
+        assert_eq!(head, f.head());
+        assert!(f.git(&["status", "--porcelain"]).is_empty());
+    }
+}
+
+#[test]
+fn a_new_entry_and_a_rename_keep_the_old_entry_readable() {
+    let p = Project::new();
+    let f = &p.fixture;
+    let path = f.repo.join("safix.toml");
+    let before = fs::read_to_string(&path).unwrap();
+    let both = before.replace(
+        "[profiles.default]",
+        "[profiles.default]\nNEW = { held_by = 'alice' }",
+    );
+    fs::write(&path, &both).unwrap();
+    let value = p
+        .run(&["get", "alice", "api_token"], None)
+        .expect_success("read before rename");
+    p.run(
+        &["set", "alice", "new"],
+        Some(std::str::from_utf8(&value.stdout).unwrap()),
+    )
+    .expect_success("write the new entry");
+    let retired = both
+        .replace(
+            "API_TOKEN = { description = \"token\", held_by = \"alice\" }",
+            "",
+        )
+        .replace("name = \"api_token\"", "name = \"new\"");
+    fs::write(&path, retired).unwrap();
+    assert_eq!(
+        p.run(&["get", "alice", "new"], None)
+            .expect_success("new value")
+            .stdout,
+        value.stdout
+    );
+    let check = p.run(&["check", "--json"], None);
+    assert!(
+        check.output().contains("api_token"),
+        "{} {}",
+        check.output(),
+        check.stderr
+    );
+    p.run(&["set", "alice", "new"], Some("changed"))
+        .expect_success("update the new entry");
+    assert_eq!(p.run(&["get", "alice", "new"], None).stdout, b"changed");
+}
+
+#[test]
+fn several_squashed_writes_build_on_the_last_seen_main_version() {
+    let p = Project::new();
+    let f = &p.fixture;
+    f.git(&["branch", "-M", "main"]);
+    let read = ["get", "alice", "api_token"];
+    p.run(&read, None).expect_success("main tip");
+    f.git(&["switch", "-qc", "work"]);
+    p.set("first").expect_success("first write");
+    p.set("last").expect_success("second write");
+    f.git(&["switch", "-q", "main"]);
+    f.git(&["merge", "--squash", "work"]);
+    f.git(&["commit", "-qm", "apply work as one commit"]);
+    f.git(&["branch", "-D", "work"]);
+    assert_eq!(
+        p.run(&read, None).expect_success("squash merge").stdout,
+        b"last"
+    );
+}
+
+#[test]
 fn raw_age_and_its_recipient_record_must_both_match() {
     let p = Project::with_entries(r#"PAYLOAD = { format = "age", held_by = "alice" }"#);
     p.run(&["set", "alice", "payload"], Some("opaque"))
         .expect_success("raw age write");
     assert_eq!(p.run(&["get", "alice", "payload"], None).stdout, b"opaque");
+    p.run(&["check", "--json"], None)
+        .expect_success("signed audience binds these bytes to the declared readers");
     let files = p.fixture.git(&["ls-files"]);
     for suffix in [".age", ".audience"] {
         let name = files
@@ -1472,7 +1575,7 @@ fn vault_relocation_authenticates_the_source_and_signs_the_destination() {
     assert!(!staged.contains("alice"));
 }
 
-fn gitlink_conflict(damaged: bool) -> Project {
+fn submodule() -> Project {
     let p = Project::new();
     let f = &p.fixture;
     f.git(&["init", "-q", "vault"]);
@@ -1499,6 +1602,51 @@ fn gitlink_conflict(damaged: bool) -> Project {
     f.git(&["commit", "-qm", "declare gitlink"]);
     p.run(&["fix", "--yes"], None)
         .expect_success("move to submodule");
+    p
+}
+
+#[test]
+fn adopting_and_reviewing_a_detached_submodule_record_its_pointer() {
+    let p = submodule();
+    let f = &p.fixture;
+    f.git(&["-C", "vault", "switch", "--detach"]);
+    let recorded = || {
+        assert_eq!(
+            f.git(&["rev-parse", "HEAD:vault"]),
+            f.git(&["-C", "vault", "rev-parse", "HEAD"])
+        )
+    };
+    let statement = f.git(&["-C", "vault", "ls-files", ".safix/statements"]);
+    let file = statement
+        .trim()
+        .strip_prefix(".safix/statements/")
+        .unwrap()
+        .strip_suffix(".sig")
+        .unwrap();
+    p.run(&["sign", "--new-roster"], Some("yes\n"))
+        .expect_success("new repository");
+    recorded();
+    p.run(&["sign", &format!("vault/{file}")], Some("yes\n"))
+        .expect_success("review vault file");
+    recorded();
+    let outer = f.git(&["branch", "--show-current"]);
+    let original = f.git(&["rev-parse", "HEAD:vault"]);
+    f.git(&["switch", "-qc", "work"]);
+    p.set("another").expect_success("write in a detached vault");
+    recorded();
+    f.git(&["switch", "-q", outer.trim()]);
+    f.git(&["-C", "vault", "switch", "--detach", original.trim()]);
+    assert_eq!(
+        p.run(&["get", "alice", "api_token"], None)
+            .expect_success("return to main")
+            .stdout,
+        b"original"
+    );
+}
+
+fn gitlink_conflict(damaged: bool) -> Project {
+    let p = submodule();
+    let f = &p.fixture;
     let base = f.head();
     let vault = f.git(&["-C", "vault", "rev-parse", "HEAD"]);
     f.git(&["switch", "-qc", "incoming"]);
@@ -1772,6 +1920,77 @@ fn an_impossible_serial_in_history_cannot_block_the_next_write() {
     assert_eq!(
         Statement::parse(&fs::read(path).unwrap()).unwrap().serial,
         2
+    );
+}
+
+#[test]
+fn a_recovery_key_grant_lists_each_file_before_one_decision() {
+    let p = Project::with_entries(r#"PAYLOAD = { format = "age", held_by = "alice" }"#);
+    let f = &p.fixture;
+    p.run(&["set", "alice", "payload"], Some("opaque"))
+        .expect_success("raw age");
+    let toml = f.repo.join("safix.toml");
+    let source = fs::read_to_string(&toml).unwrap();
+    fs::write(
+        &toml,
+        format!(
+            "{source}\n[users.alice.recovery_recipients.paper]\nkey = '{}'\n",
+            f.bob
+        ),
+    )
+    .unwrap();
+    f.git(&["commit", "-qam", "declare recovery"]);
+    p.run(&["sign", "--roster"], Some("yes\n"))
+        .expect_success("approve recovery");
+    let before = f.head();
+    let refused = p.run(&["fix", "--yes"], None);
+    assert!(!refused.succeeded());
+    assert_eq!(f.head(), before);
+    let shown = &refused.stderr;
+    assert_eq!(shown.matches("Who gains access").count(), 1, "{shown}");
+    assert!(
+        shown.contains("alice's recovery key paper")
+            && shown.contains("2 files:")
+            && shown.contains(".age")
+            && shown.contains(".yaml"),
+        "{shown}"
+    );
+    p.run(&["--accept-recipients", "fix"], None)
+        .expect_success("approved together");
+    assert_eq!(f.git(&["rev-parse", "HEAD~1"]).trim(), before.trim());
+    let committed = f.paths_in("HEAD").join("\n");
+    assert!(
+        committed.contains(".sops.yaml")
+            && committed.contains(".audience")
+            && committed.contains(".sig")
+    );
+}
+
+#[test]
+fn a_fast_forward_and_a_rebase_preserve_the_signed_file_chain() {
+    let p = Project::new();
+    let f = &p.fixture;
+    let branch = f.git(&["branch", "--show-current"]);
+    f.git(&["switch", "-qc", "topic"]);
+    f.git(&["commit", "--allow-empty", "-qm", "independent work"]);
+    f.git(&["switch", "-q", branch.trim()]);
+    p.set("updated").expect_success("update on main");
+    f.git(&["switch", "-q", "topic"]);
+    f.git(&["rebase", branch.trim()]);
+    assert_eq!(
+        p.run(&["get", "alice", "api_token"], None)
+            .expect_success("rebased topic")
+            .stdout,
+        b"updated"
+    );
+    p.set("next").expect_success("update after rebase");
+    f.git(&["switch", "-q", branch.trim()]);
+    f.git(&["merge", "--ff-only", "topic"]);
+    assert_eq!(
+        p.run(&["get", "alice", "api_token"], None)
+            .expect_success("colleague's fast-forward")
+            .stdout,
+        b"next"
     );
 }
 

@@ -479,6 +479,17 @@ impl Workspace {
         &self.vault_root
     }
 
+    pub(crate) fn display_document(&self, file: &str) -> String {
+        if self.signed.is_none() || self.vault_root() == self.root() {
+            return file.to_owned();
+        }
+        let root = self
+            .vault_root()
+            .strip_prefix(self.root())
+            .unwrap_or(self.vault_root());
+        root.join(file).display().to_string()
+    }
+
     pub(crate) fn document_root(&self) -> &Path {
         self.signed
             .as_ref()

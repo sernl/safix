@@ -370,6 +370,15 @@ impl Document {
             )
         }
         .map_err(|error| {
+            if let Ok(previous) = Statement::parse(&bytes) {
+                let signer = previous.signer;
+                let reason = if roster.signers.contains_key(&signer) {
+                    "The signature does not verify. The key or its permitted directories may have changed."
+                } else {
+                    "The signer is no longer on the roster."
+                };
+                return fail(format!("{path}: {signer}: {reason} {error} Review the file and run safix sign {path} with a current signing key."));
+            }
             fail(format!(
                 "{path}: {error} Use safix merge for a conflict or safix sign {path} after review."
             ))

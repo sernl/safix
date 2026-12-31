@@ -53,7 +53,9 @@ pub fn inline(text: &str) -> String {
     inert(&text.split_whitespace().collect::<Vec<_>>().join(" ")).into_owned()
 }
 
-const fn acted_on(character: char) -> bool {
+/// Whether unescaped output could change what the terminal shows.
+#[must_use]
+pub const fn acted_on(character: char) -> bool {
     match character {
         '\n' | '\t' => false,
         '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}' => {

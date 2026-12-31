@@ -127,6 +127,7 @@ Use --ours-all or --theirs-all for disputed entries only.
 Use --accept-recipients to authorize the listed new SOPS recipients without prompting.
 During rebase ours is the checkout being rebased onto, theirs the replayed commit.
 Use --setup to install this clone's merge driver and update .gitattributes.
+Signed files still need safix merge, even with the driver installed.
 Only Git should invoke --driver with its three temporary files and the path.
 ";
 
@@ -183,8 +184,10 @@ The governed set is the union of the files the declarations imply and the ones
 named in flake.safix.extraGovernedFiles. A file left out of it is a file a change
 of audience reaches for every other file and not for that one.
 
-It does not commit: re-wrapping every governed file is a diff worth reading
-first. It does not revoke either. A person removed from an audience has already
+In a signed project fix commits the files, signatures and .sops.yaml together.
+Review that commit with git show. Commit your declaration edits separately.
+Without signing, review git diff and commit the result yourself.
+Re-wrapping does not revoke access to old values. A removed reader has already
 read every value in the file, and re-wrapping the data key does not unread it;
 revoking means a new value, which is `set` or `rotate`.
 

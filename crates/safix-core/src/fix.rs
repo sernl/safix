@@ -1082,11 +1082,12 @@ fn concurrency() -> NonZeroUsize {
 }
 
 /// The line announcing what is about to happen to one file, or why nothing is.
-fn announce(relative: &str, present: bool) -> String {
+fn announce(workspace: &Workspace, relative: &str, present: bool) -> String {
     if present {
         format!("==> sops updatekeys {relative}")
     } else {
-        format!("==> {relative} does not exist yet; create it with: sops {relative}")
+        let path = workspace.display_document(relative);
+        format!("==> {relative} does not exist yet; create it with: sops {path}")
     }
 }
 
@@ -1198,7 +1199,7 @@ fn rewrap_one_at_a_time(
     let sops = workspace.sops();
     for relative in managed {
         let present = workspace.vault_exists(relative)?;
-        log(progress, &announce(relative, present));
+        log(progress, &announce(workspace, relative, present));
         if !present {
             continue;
         }
@@ -1325,7 +1326,7 @@ fn rewrap_together(
     for relative in managed {
         log(
             progress,
-            &announce(relative, by_file.contains_key(relative)),
+            &announce(workspace, relative, by_file.contains_key(relative)),
         );
         let Some(output) = by_file.get(relative) else {
             continue;

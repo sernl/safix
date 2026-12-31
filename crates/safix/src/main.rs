@@ -90,6 +90,10 @@ impl Progress for Terminal {
     }
 
     fn write_output(&self, bytes: &[u8]) {
+        if std::io::IsTerminal::is_terminal(&std::io::stdout()) {
+            output::out!("{}", String::from_utf8_lossy(bytes));
+            return;
+        }
         let mut out = output::Stdout;
         let _ = out.write_all(bytes);
         let _ = out.flush();

@@ -831,10 +831,6 @@ impl Session {
 
     /// Commit `paths`, or every changed file when there are none, with other
     /// files already written in the vault and in the declaration repository.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the two lists differ by repository, and each has one caller"
-    )]
     pub(crate) fn commit_with(
         &self,
         ws: &Workspace,

@@ -988,25 +988,38 @@ fn raw_age(
         cause: Box::new(cause),
     })?;
 
-    findings.extend(judge_age(
+    let mut judged = judge_age(
         file,
         &stanzas,
         &tagged(&audience.recipients),
         &tagged(holders.0.values().flatten()),
         holders,
         || mints_in(placements, file),
-    ));
+    );
 
     if let Some(record) = age_audience::record_for(placements, file) {
         let text = workspace.read_vault_relative(record)?;
-        findings.extend(audience_changed(
+        let declared = age_audience::audience_digest(&audience.recipients);
+        if workspace.signed.is_some()
+            && text
+                .as_deref()
+                .and_then(age_audience::recorded)
+                .is_some_and(|(readers, digest)| {
+                    readers == declared && digest == age_audience::ciphertext_digest(&bytes)
+                })
+        {
+            judged
+                .retain(|finding| !matches!(finding, Finding::RecipientRosterUnverifiable { .. }));
+        }
+        judged.extend(audience_changed(
             file,
             record,
             text.as_deref(),
             &bytes,
-            &age_audience::audience_digest(&audience.recipients),
+            &declared,
         ));
     }
+    findings.extend(judged);
     Ok(())
 }
 
@@ -1287,7 +1300,7 @@ fn shared(
                 findings.push(Finding::SharedStrayMigration {
                     name: name.clone(),
                     audience_file: audience_file.clone(),
-                    stray_file: file.clone(),
+                    stray_file: workspace.display_document(file),
                     key: key.clone(),
                     mint: mint.clone(),
                 });
@@ -1298,7 +1311,7 @@ fn shared(
             findings.push(Finding::SharedStrayRevocation {
                 name: name.clone(),
                 audience_file: audience_file.clone(),
-                stray_file: file.clone(),
+                stray_file: workspace.display_document(file),
                 key: key.clone(),
                 named,
                 orphaned,
@@ -1430,7 +1443,7 @@ fn unclaimed(
         if let Some(copy) = public.get(&(file.as_str(), "")) {
             if documents.has_value(workspace, file, "")? {
                 findings.push(Finding::UnclaimedValue {
-                    file: file.clone(),
+                    file: workspace.display_document(file),
                     key: String::new(),
                     output: Some(copy.clone()),
                 });
@@ -1445,7 +1458,7 @@ fn unclaimed(
                 continue;
             }
             findings.push(Finding::UnclaimedValue {
-                file: file.clone(),
+                file: workspace.display_document(file),
                 key: key.clone(),
                 output: public.get(&(file.as_str(), key.as_str())).cloned(),
             });

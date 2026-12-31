@@ -104,7 +104,7 @@ pub(super) fn command(arguments: &[String]) -> Result<ExitCode, Refusal> {
         let workspace = crate::workspace()?;
         merge::setup(&workspace)?;
         output::err!(
-            "Installed this clone's driver. Review .gitattributes in {}.\n",
+            "Installed this clone's driver. Signed conflicts still need safix merge. In {}, review the attributes with git add .gitattributes && git diff --cached -- .gitattributes.\n",
             workspace.vault_root().display()
         );
     } else {

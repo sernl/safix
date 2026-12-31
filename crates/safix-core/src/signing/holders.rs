@@ -33,7 +33,7 @@ impl Holders {
                 } else if !people.contains_key(name) {
                     (4, format!("{shown}"))
                 } else if anchor.map_or(last, |a| *a == format!("{name}-safix")) {
-                    (3, format!("{shown}"))
+                    (3, format!("person {shown}"))
                 } else {
                     let which =
                         anchor.map_or_else(String::new, |a| format!(" {}", a.escape_debug()));
@@ -89,6 +89,11 @@ pub(super) fn short(key: &str) -> String {
     }
 }
 
+pub(super) struct Readers {
+    pub shown: String,
+    pub needs_record: bool,
+}
+
 /// Who can open the copy of `file` below `root`, compared with who is declared.
 ///
 /// One line for each thing to notice, indented, and never a guess: raw age
@@ -98,11 +103,14 @@ pub(super) fn readers(
     root: &Path,
     file: &str,
     holders: &Holders,
-) -> Result<String> {
+) -> Result<Readers> {
     let mut shown = String::new();
     let Some(bytes) = read(root, file)? else {
         shown.push_str("  There is no encrypted file yet.\n");
-        return Ok(shown);
+        return Ok(Readers {
+            shown,
+            needs_record: false,
+        });
     };
     let declared: BTreeSet<&str> = crate::fix::file_audience(ws.audiences()?, file)
         .into_iter()
@@ -137,14 +145,20 @@ pub(super) fn readers(
         } else {
             "  WARNING: raw age does not show its recipients, and no current record says that these are the ones.\n"
         });
-        return Ok(shown);
+        return Ok(Readers {
+            shown,
+            needs_record: !recorded,
+        });
     }
     let Some(Ok(actual)) = std::str::from_utf8(&bytes)
         .ok()
         .map(crate::sops::document::recipients_of)
     else {
         shown.push_str("  WARNING: its recipients cannot be read.\n");
-        return Ok(shown);
+        return Ok(Readers {
+            shown,
+            needs_record: false,
+        });
     };
     let actual: BTreeSet<&str> = actual.iter().map(String::as_str).collect();
     let _ = writeln!(
@@ -168,7 +182,10 @@ pub(super) fn readers(
             list(&missing)
         );
     }
-    Ok(shown)
+    Ok(Readers {
+        shown,
+        needs_record: false,
+    })
 }
 
 /// What signing would change about who reads a set of files.
