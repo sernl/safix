@@ -507,6 +507,7 @@ A later machine, service, group, organization or silo set replaces the earlier r
 Check the resulting recipient policy with `safix check` before sharing any values.
 A missing target, a cycle, a path leaving the repository or a symbolic link below the repository root (including the initial declaration file) is refused with `safix::declaration_extends_unresolvable`.
 Use a regular declaration file and write the real path in `extends`.
+An explicit `--entry` can name a regular file outside the repository, but that file cannot extend other files.
 
 ## What is refused
 
