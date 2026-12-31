@@ -668,13 +668,13 @@ fn an_agenix_host_configuration_names_places_and_grants_its_entries() {
     );
     std::fs::copy(out.join("declarations.toml"), out.join("safix.toml")).unwrap();
     let installed = safix_core::declaration_file::resolve_machine(&out, "system1", None).unwrap();
-    let named = installed
+    let token = installed
         .secrets
         .iter()
         .find(|s| s.name == "named-owner")
         .unwrap();
-    assert_eq!(named.owner.as_deref(), Some("getpsyched"));
-    assert_eq!(named.path, "/srv/token");
+    assert_eq!(token.owner.as_deref(), Some("getpsyched"));
+    assert_eq!(token.path, "/srv/token");
     let nix = std::fs::read_to_string(out.join("declarations.nix")).unwrap();
     for expected in [
         "flake.safix.users.user1 = {",
