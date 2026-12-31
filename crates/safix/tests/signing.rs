@@ -106,7 +106,12 @@ pass = {{ path = "alice/api" }}
         self.fixture
             .git(&["ls-files"])
             .lines()
-            .find(|p| p.ends_with(".yaml") && !p.starts_with('.'))
+            .find(|p| {
+                std::path::Path::new(p)
+                    .extension()
+                    .is_some_and(|e| e == "yaml")
+                    && !p.starts_with('.')
+            })
             .unwrap()
             .to_owned()
     }

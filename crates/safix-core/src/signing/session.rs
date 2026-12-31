@@ -609,7 +609,8 @@ impl Session {
             let mut diff = doc.diff(root)?;
             if root == self.root()
                 && diff.contains(path)
-                && path.ends_with(".age")
+                && crate::ciphertext::Format::from_path(Path::new(path))?
+                    == crate::ciphertext::Format::Age
                 && let Some(cipher) = read(root, path)?
                 && let Some(record) = age_audience::record_for(ws.placements()?, path)
             {
