@@ -33,8 +33,9 @@ A profile the declarations do not declare is refused with `safix::unknown_profil
 
 #### `SAFIX_NIXPKGS`
 
-The flake reference a generator's sandbox resolves its tools against, as `--nixpkgs` does; the flag wins where both are given.
-Under `--entry`, a `generate` or `rotate` run with something to mint and neither this nor the flag refuses with `safix::generate_needs_nixpkgs` before the sandbox is probed.
+The flake reference a generator's sandbox resolves its tools against with a plain Nix `--entry`, as `--nixpkgs` does; the flag wins where both are given.
+Without either, a `generate` or `rotate` run that would execute a fragment refuses with `safix::generate_needs_nixpkgs` before probing the sandbox.
+With the built-in resolver a fragment uses [commands on `PATH`](../guides/generators.md#the-sandbox) instead.
 
 #### `SAFIX_VAULT_ROOT`
 
@@ -179,7 +180,7 @@ Each variable below names the executable to run instead of the one `PATH` finds.
 | `SAFIX_AGE_PLUGIN_YUBIKEY` | `age-plugin-yubikey`, which `enroll` generates a card identity with |
 | `SAFIX_SSH_TO_AGE` | `ssh-to-age` |
 | `SAFIX_OPENSSL` | `openssl`, which the `dhparams` generator type mints Diffie-Hellman parameters with, and the `pkcs12_keystore` and `reencoded_private_key` types convert keys with |
-| `SAFIX_BWRAP` | `bwrap`, the sandbox those two types run `openssl` in on Linux; a script's sandbox comes from nixpkgs and does not read this |
+| `SAFIX_BWRAP` | `bwrap`, the Linux sandbox for key conversions and for scripts, validations, `command` and `x509_identity` with the built-in resolver; the Nix resolver gets a fragment's sandbox from nixpkgs |
 | `SAFIX_GPG` | `gpg` |
 | `SAFIX_GPGCONF` | `gpgconf`; unset, the `gpgconf` beside `SAFIX_GPG` |
 | `SAFIX_GIT` | `git` |
