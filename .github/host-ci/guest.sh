@@ -124,7 +124,8 @@ SH
         cp /proc/sys/kernel/random/boot_id /root/before-reboot
         ;;
     booted)
-        if cmp -s /root/before-reboot /proc/sys/kernel/random/boot_id; then exit 1; fi
+        # procfs reports zero length; cmp -s can decide from st_size without reading the ID.
+        [[ $(</root/before-reboot) != "$(</proc/sys/kernel/random/boot_id)" ]]
         systemctl is-active safix.service
         ;;
     verify)
