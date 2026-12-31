@@ -8,9 +8,18 @@ cd "$work"
 export PATH=/private/var/db/safix-tools/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
 machine() { sudo "$(command -v safix)" host "$@"; }
 cp "$(command -v safix)" "$work/safix"
-if sudo "$work/safix" host setup web --yes; then exit 1; fi
-ln -s "$(command -v age)" "$work/age"
-if sudo env PATH="$work:$PATH" "$(command -v safix)" host setup web --yes; then exit 1; fi
+unsafe_setup() {
+    local name=$1 refusal
+    shift
+    if refusal=$(sudo "$@" host setup web --yes 2>&1); then exit 1; fi
+    printf '%s\n' "$refusal"
+    printf '%s\n' "${refusal//│/ }" | tr -s '[:space:]' ' ' | grep -F "not a root-controlled path for $name;" >/dev/null
+}
+unsafe_setup safix "$work/safix"
+mkdir -p brew/bin brew/Cellar/sops
+cp "$(command -v sops)" brew/Cellar/sops/sops
+ln -s ../Cellar/sops/sops brew/bin/sops
+unsafe_setup sops env PATH="$work/brew/bin:$PATH" "$(command -v safix)"
 unset SAFIX_REPO_ROOT SAFIX_AGE_KEY_FILE SAFIX_ENTRY SAFIX_NIX SAFIX_SOPS SAFIX_AGE
 if command -v nix; then exit 1; fi
 if [[ $(uname) == Darwin ]]; then

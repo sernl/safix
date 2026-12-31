@@ -80,6 +80,20 @@ impl Image {
         if !cfg!(target_os = "linux") {
             return Err(fail("only Linux has an initrd phase"));
         }
+        #[cfg(target_os = "linux")]
+        {
+            let mounts = install::read_mountinfo()?;
+            let boot = Path::new("/boot");
+            let entry =
+                install::mount_entry_containing(&mounts, &boot.canonicalize().map_err(io(boot))?)
+                    .ok_or_else(|| fail("cannot determine the filesystem for /boot"))?;
+            if matches!(entry.filesystem, "vfat" | "msdos" | "exfat" | "fat") {
+                return Err(fail(format!(
+                    "--initrd-identity requires hard links and Unix modes on /boot (found {})",
+                    entry.filesystem
+                )));
+            }
+        }
         if Path::new("/boot/.safix-previous")
             .symlink_metadata()
             .is_ok()

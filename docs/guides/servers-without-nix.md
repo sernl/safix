@@ -100,6 +100,7 @@ This authorizes a **plaintext identity in each boot image**; anyone who can read
 Use a conventional `/boot` with initramfs-tools or dracut, a static safix binary, `age` and `sops`.
 Allow at least 1 GiB of available memory for the private build mount and room for both a replacement and a recovery image on `/boot`.
 Use a filesystem with hard links and Unix permissions.
+Setup refuses `--initrd-identity` on FAT, including an EFI system partition mounted at `/boot`, even with a restrictive mount mask.
 Safix saves the original image for each supported kernel under `/boot/.safix-previous/` until removal.
 If the new image fails, boot recovery media, mount `/boot` and copy the matching original image back under its original name before rebooting.
 The original image cannot supply values installed later.
