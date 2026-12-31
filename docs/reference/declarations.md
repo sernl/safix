@@ -599,7 +599,7 @@ The type names, option names, defaults and bounds are secretspec's, so a `safix.
 | `jwk_private_key` | `ssh-keygen`, re-encoded in process as a JSON Web Key | `ssh-keygen` | yes |
 | `openpgp_private_key` | `gpg --quick-gen-key` then `--quick-add-key`, in a home inside the staging root | `gpg` 2.2 or later | yes |
 | `command` | the declared command inside the sandbox, its standard output captured | Bash, the declared commands and a sandbox backend | yes |
-| `x509_identity` | a reviewed `openssl` script safix ships, inside the sandbox | Bash, OpenSSL 3, `cp`, `mkdir` and a sandbox backend | yes |
+| `x509_identity` | a reviewed `openssl` script safix ships, inside the sandbox | Bash, OpenSSL 3 or 4, `cp`, `mkdir` and a sandbox backend | yes |
 | `dhparams` | an RFC 7919 group by `openssl genpkey -genparam`, or a fresh safe prime by `openssl dhparam` | `openssl` | yes |
 | `pkcs12_keystore` | `openssl pkcs12 -export` over other entries, inside the sandbox | `openssl` 3 or later and a sandbox backend | yes |
 | `reencoded_private_key` | `openssl pkey` over another entry, inside the sandbox | `openssl` 3 or later and a sandbox backend | yes |

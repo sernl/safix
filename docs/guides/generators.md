@@ -80,7 +80,7 @@ DEPLOY_KEY_PUB = {}
 
 Every type works without Nix.
 `command` and `x509_identity` use the same [sandbox](#the-sandbox) as scripts.
-With the standalone binary, put OpenSSL 3 on `PATH` before any LibreSSL installation for `x509_identity`, for example with `export PATH="$(brew --prefix openssl@3)/bin:$PATH"` on a Mac with Homebrew.
+With the standalone binary, put OpenSSL 3 or 4 on `PATH` before any LibreSSL installation for `x509_identity`, for example with `export PATH="$(brew --prefix openssl@3)/bin:$PATH"` on a Mac with Homebrew.
 A key type checks that its two halves belong together before anything is written.
 The key types that call `ssh-keygen` or `gpg` work in a staging root, which on macOS needs `--allow-disk-staging`, as described under [The sandbox](#the-sandbox).
 A typed generator rotates, cascades and reports definition drift exactly as a script generator does, and changing one of its options is drift.

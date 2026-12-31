@@ -211,13 +211,15 @@ impl NativeShell {
                 .stdin(Stdio::null())
                 .output()
                 .is_ok_and(|output| {
-                    output.status.success() && output.stdout.starts_with(b"OpenSSL 3.")
+                    output.status.success()
+                        && (output.stdout.starts_with(b"OpenSSL 3.")
+                            || output.stdout.starts_with(b"OpenSSL 4."))
                 })
         {
             return Err(unavailable(
                 generator,
                 "openssl",
-                "install OpenSSL 3 (brew install openssl@3 on macOS) and put its bin directory first on PATH",
+                "install OpenSSL 3 or 4 (brew install openssl@3 on macOS) and put its bin directory first on PATH",
             ));
         }
         Ok(())

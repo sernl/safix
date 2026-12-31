@@ -21,7 +21,7 @@ A change to it is a breaking change whether or not any rust changed.
 ### Breaking changes
 
 - The standalone binary runs `command` and `x509_identity` in `safix.toml` with local tools even if `nix` is installed.
-  Install Bash, basic Unix utilities, bubblewrap on Linux and OpenSSL 3 for `x509_identity`, or use the Nix package, which includes them.
+  Install Bash, basic Unix utilities, bubblewrap on Linux and OpenSSL 3 or 4 for `x509_identity`, or use the Nix package, which includes them.
 - Both readers refuse a symbolic link in `safix.toml` or any component of an `extends` path below the repository root.
   Use a regular declaration file and write the real path in `extends`.
 
