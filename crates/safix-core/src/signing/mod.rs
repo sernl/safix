@@ -1,6 +1,8 @@
 //! Repository-independent signed records. Callers supply the trust anchor,
 //! logical path and actual bytes, not a path for the verifier to reopen.
 
+mod machine;
+pub use machine::{MachinePlan, MachineScope, MachineTarget};
 mod ssh;
 #[cfg(test)]
 mod tests;

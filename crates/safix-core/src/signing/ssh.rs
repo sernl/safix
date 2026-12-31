@@ -42,7 +42,9 @@ fn run(command: &mut Command, bytes: &[u8]) -> Result<Output> {
     let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .env("LC_ALL", "C")
+        .env("SSH_ASKPASS_REQUIRE", "never")
+        .stderr(Stdio::piped())
         .spawn()
         .map_err(error)?;
     let sent = child
@@ -156,7 +158,10 @@ pub(super) fn verify(
     Ok(())
 }
 
-fn sign(path: &Path, namespace: &str, body: &[u8]) -> Result<Vec<u8>> {
+fn sign(path: &Path, namespace: &str, body: &[u8], hardware: bool) -> Result<Vec<u8>> {
+    if hardware {
+        eprintln!("safix: touch your SSH security key if prompted.");
+    }
     let out = run(
         program()
             .args(["-Y", "sign", "-n", namespace, "-f"])
@@ -164,9 +169,19 @@ fn sign(path: &Path, namespace: &str, body: &[u8]) -> Result<Vec<u8>> {
         body,
     )?;
     if !out.status.success() || crate::scratch::interrupted().is_some() {
-        return Err(fail(
-            "SSH signing failed or was interrupted. Check SAFIX_SIGNING_KEY and your agent or hardware key.",
-        ));
+        let diagnostic = String::from_utf8_lossy(&out.stderr).to_ascii_lowercase();
+        let message = if diagnostic.contains("no such file") {
+            "SSH signing key not found. Check SAFIX_SIGNING_KEY."
+        } else if diagnostic.contains("passphrase") {
+            "SSH signing passphrase was incorrect or unavailable. Retry in a terminal or load the key into your agent."
+        } else if diagnostic.contains("agent refused") {
+            "The SSH agent refused to sign. Unlock it and check the loaded keys."
+        } else if diagnostic.contains("timed out") || diagnostic.contains("timeout") {
+            "SSH security key touch timed out. Retry and touch the key when prompted."
+        } else {
+            "SSH signing failed or was interrupted. Check SAFIX_SIGNING_KEY and your agent or hardware key."
+        };
+        return Err(fail(message));
     }
     Ok(out.stdout)
 }
@@ -175,6 +190,7 @@ fn sign(path: &Path, namespace: &str, body: &[u8]) -> Result<Vec<u8>> {
 pub struct Author {
     path: PathBuf,
     name: String,
+    hardware: bool,
 }
 
 impl Author {
@@ -219,12 +235,20 @@ impl Author {
     pub fn probe(path: &Path, signers: &Signers) -> Result<Self> {
         let namespace = "safix-probe@safix";
         let body = b"safix signing key check\n";
-        let signature = sign(path, namespace, body)?;
+        let signature = sign(
+            path,
+            namespace,
+            body,
+            signers
+                .values()
+                .any(|s| s.key.trim_start().starts_with("sk-")),
+        )?;
         for (name, signer) in signers {
             if verify(namespace, name, &signer.key, body, &signature).is_ok() {
                 return Ok(Self {
                     path: path.to_owned(),
                     name: name.clone(),
+                    hardware: signer.key.trim_start().starts_with("sk-"),
                 });
             }
         }
@@ -240,6 +264,6 @@ impl Author {
     }
 
     pub(super) fn sign(&self, namespace: &str, body: &[u8]) -> Result<Vec<u8>> {
-        sign(&self.path, namespace, body)
+        sign(&self.path, namespace, body, self.hardware)
     }
 }

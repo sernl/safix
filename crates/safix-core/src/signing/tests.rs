@@ -22,6 +22,26 @@ fn signature_binds_path_bytes_absence_and_directory_authority() -> Result<()> {
     )]);
     let author = Author::probe(&key, &signers)?;
     let repository = repository_id()?;
+    let target = MachineTarget {
+        scope: MachineScope::System,
+        machine: "web".into(),
+        subject: "web".into(),
+    };
+    let plan = b"normalized plan";
+    let machine = MachinePlan::new(&repository, &target, plan, &author, &[])?;
+    let signed_plan = machine.sign(&author, &signers)?;
+    MachinePlan::verify(&signed_plan, &repository, &signers, &target, plan)?;
+    assert!(MachinePlan::verify(&signed_plan, &repository, &signers, &target, b"altered").is_err());
+    let user = MachineTarget {
+        scope: MachineScope::User,
+        ..target.clone()
+    };
+    assert!(MachinePlan::verify(&signed_plan, &repository, &signers, &user, plan).is_err());
+    let invalid = MachineTarget {
+        subject: "alice".into(),
+        ..target
+    };
+    assert!(MachinePlan::new(&repository, &invalid, plan, &author, &[]).is_err());
     let path = "secrets/002544ae.yaml";
     let directory = "encrypted/users/private";
     let bytes = b"ciphertext";
