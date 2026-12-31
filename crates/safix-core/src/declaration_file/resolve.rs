@@ -758,7 +758,7 @@ fn script_shape(refuse: &Refuse<'_>, name: &str, generator: &Generator) -> Resul
     let persisted = std::iter::once(name)
         .chain(generator.files.keys().map(String::as_str))
         .all(|key| generator.prompts.get(key).is_some_and(|p| p.persist));
-    if !persisted && !(script.contains("$out") || script.contains("${out}")) {
+    if !(persisted || script.contains("$out") || script.contains("${out}")) {
         return Err(bad("a script must write its outputs under $out"));
     }
     if ["$in_", "${in_", "$out_name", "${out_name}"]

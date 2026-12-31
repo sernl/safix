@@ -25,7 +25,7 @@ pub struct MachineInstall {
     pub accept_hibernation: bool,
     /// Age identity on the destination.
     pub age_key_file: Option<String>,
-    /// Explicit SSH identities, or the platform default when absent.
+    /// Destination keyring for `OpenPGP`.
     pub age_ssh_key_paths: Option<Vec<String>>,
     /// Absolute executable and arguments supplying the SSH identity.
     pub age_ssh_key_command: Option<Vec<String>>,
