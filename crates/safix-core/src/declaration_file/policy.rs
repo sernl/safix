@@ -66,14 +66,14 @@ struct Anchor {
     note: Option<String>,
 }
 
-struct Rule {
+struct Rule<'a> {
     file: String,
     format: String,
     path_regex: String,
     audience: Vec<String>,
     /// The recovery keys among the audience.
     recovery_keys: Vec<String>,
-    anchors: Vec<String>,
+    anchors: Vec<&'a Anchor>,
 }
 
 /// The pattern of a rule that covers every keyed YAML file in `dir`.
@@ -252,26 +252,21 @@ fn anchors(resolved: &Resolved<'_>) -> Vec<Anchor> {
 }
 
 /// `plan`.
-fn plan(resolved: &Resolved<'_>, anchors: &[Anchor]) -> Vec<Rule> {
-    let mut anchor_of_key: BTreeMap<&str, &str> = BTreeMap::new();
+fn plan<'a>(resolved: &Resolved<'_>, anchors: &'a [Anchor]) -> Vec<Rule<'a>> {
+    let mut anchor_of_key = BTreeMap::new();
     for anchor in anchors {
-        anchor_of_key.entry(&anchor.key).or_insert(&anchor.name);
+        anchor_of_key.entry(anchor.key.as_str()).or_insert(anchor);
     }
-    let rank = |name: &str| anchors.iter().position(|anchor| anchor.name == name);
     let mut rules: Vec<Rule> = resolved
         .audiences
         .iter()
         .map(|(file, row)| {
-            let mut named: Vec<String> = row
+            let mut named: Vec<_> = row
                 .recipients
                 .iter()
-                .filter_map(|key| {
-                    anchor_of_key
-                        .get(key.as_str())
-                        .map(|anchor| (*anchor).to_owned())
-                })
+                .filter_map(|key| anchor_of_key.get(key.as_str()).copied())
                 .collect();
-            named.sort_by_key(|anchor| rank(anchor));
+            named.sort_by_key(|a| anchors.iter().position(|anchor| anchor.name == a.name));
             Rule {
                 file: file.clone(),
                 format: row.format.clone(),
@@ -296,27 +291,13 @@ fn plan(resolved: &Resolved<'_>, anchors: &[Anchor]) -> Vec<Rule> {
 }
 
 /// `renderGroups`, with aliases.
-fn render_groups(anchors: &[Anchor], rule: &Rule, aliases: bool) -> String {
-    let pgp_anchor = |name: &&String| {
-        anchors
-            .iter()
-            .any(|anchor| anchor.name == **name && is_pgp(&anchor.key))
-    };
-    let pgp: Vec<&String> = rule.anchors.iter().filter(pgp_anchor).collect();
-    let age: Vec<&String> = rule
-        .anchors
-        .iter()
-        .filter(|name| !pgp_anchor(name))
-        .collect();
-    let rows = |names: &[&String]| -> String {
-        names.iter().fold(String::new(), |mut out, name| {
+fn render_groups(rule: &Rule<'_>, aliases: bool) -> String {
+    let (pgp, age): (Vec<_>, Vec<_>) = rule.anchors.iter().copied().partition(|a| is_pgp(&a.key));
+    let rows = |names: &[&Anchor]| -> String {
+        names.iter().fold(String::new(), |mut out, anchor| {
             if aliases {
-                let _ = writeln!(out, "          - *{name}");
+                let _ = writeln!(out, "          - *{}", anchor.name);
             } else {
-                let anchor = anchors
-                    .iter()
-                    .find(|a| a.name == **name)
-                    .expect("planned anchor");
                 let _ = writeln!(out, "          - {}", recipient_scalar(&anchor.key));
             }
             out
@@ -348,7 +329,7 @@ fn render_groups(anchors: &[Anchor], rule: &Rule, aliases: bool) -> String {
 /// keyed YAML row and builds it from `dir_of` of that row's own file, while an
 /// exact pattern escapes the `[` a wildcard suffix would need; the condition is
 /// held here by a unit test over rules no resolution produces.
-fn header(encrypted: &str, anchors: &[Anchor], rules: &[Rule]) -> String {
+fn header(encrypted: &str, anchors: &[Anchor], rules: &[Rule<'_>]) -> String {
     let mut text = HEADER
         .replace("${regenerateCommand}", REGENERATE)
         .replace("${storage.encrypted}", encrypted);
@@ -406,7 +387,7 @@ pub(crate) fn render(resolved: &Resolved<'_>) -> String {
                     )
                 ),
                 rule.path_regex,
-                render_groups(&anchors, rule, true)
+                render_groups(rule, true)
             )
         })
         .collect();
@@ -422,7 +403,7 @@ pub(super) fn vault_rules(resolved: &Resolved<'_>) -> serde_json::Value {
     let text=rules.iter().map(|rule|{
         let prefix=if rule.format=="age" {"  # Raw age recipient declaration for safix; not a SOPS operation or verified roster.\n"} else {""};
         let filename=resolved.registry.document(&rule.file,&rule.format);
-        format!("{prefix}  - path_regex: ^{}$\n{}",escape_regex(&filename),render_groups(&anchors,rule,false))
+        format!("{prefix}  - path_regex: ^{}$\n{}",escape_regex(&filename),render_groups(rule,false))
     }).collect::<Vec<_>>().join("\n");
     serde_json::Value::String(format!("creation_rules:\n{text}"))
 }

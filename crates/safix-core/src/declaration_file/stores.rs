@@ -2306,6 +2306,31 @@ fn uniform(target: &Target, mut settings: Map<String, Value>) -> Value {
     json!({ "settings": settings, "mappings": mappings })
 }
 
+fn include_group(
+    reader: &Reader<'_>,
+    table: &Map<String, Value>,
+    at: &str,
+    users: &mut Vec<String>,
+) -> Result<()> {
+    if let Some(group) = table.get("group") {
+        let fleet = &reader.declarations.fleet;
+        let group = group
+            .as_str()
+            .filter(|g| fleet.groups.contains_key(*g))
+            .ok_or_else(|| reader.invalid(at, "unknown mirror group"))?;
+        users.extend(
+            fleet
+                .expanded(group)
+                .into_iter()
+                .filter(|n| reader.declarations.users.contains_key(*n))
+                .map(str::to_owned),
+        );
+        users.sort();
+        users.dedup();
+    }
+    Ok(())
+}
+
 /// Every mirror's mappings, per target, sorted by id; refused as the nix
 /// expansion refuses them.
 fn expand(
@@ -2339,22 +2364,7 @@ fn expand(
                 ),
             ));
         }
-        if let Some(group) = table.get("group") {
-            let fleet = &reader.declarations.fleet;
-            let group = group
-                .as_str()
-                .filter(|g| fleet.groups.contains_key(*g))
-                .ok_or_else(|| reader.invalid(&at, "unknown mirror group"))?;
-            users.extend(
-                fleet
-                    .expanded(group)
-                    .into_iter()
-                    .filter(|n| reader.declarations.users.contains_key(*n))
-                    .map(str::to_owned),
-            );
-            users.sort();
-            users.dedup();
-        }
+        include_group(reader, table, &at, &mut users)?;
         reader.names_only_stored(&at, &where_, &names)?;
         let scopes = match table.get("scopes") {
             None => None,

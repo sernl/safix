@@ -1141,10 +1141,14 @@ impl Resolved<'_> {
             let every = registry.rotation.get(policy)?;
             Some(json!({ "policy": policy, "everySeconds": interval_seconds(every) }))
         });
+        let vault = registry.fleet.vault.is_some();
+        let file = entry_file(&registry.audience_file(&audience), entry, name);
+        let key = entry_key(entry, name);
+        let stamp = format!("{record}.stamps");
         let mut placement = json!({
             "origin": origin,
             "owner": owner,
-            "file": entry_file(&registry.audience_file(&audience), entry, name),
+            "file": registry.document(&file, &entry.format),
             "shared": shared,
             "format": entry.format,
             "neededFor": entry.needed_for,
@@ -1152,21 +1156,20 @@ impl Resolved<'_> {
             "intermediary": entry.intermediary,
             "restartUnits": entry.restart_units,
             "reloadUnits": entry.reload_units,
-            "key": entry_key(entry, name),
-            "public": public,
-            "definitionRecord": record,
-            "logicalFile": null,
-            "logicalKey": null,
-            "logicalPublic": null,
-            "logicalRecord": null,
-            "stampRecord": format!("{record}.stamps"),
-            "logicalStamp": null,
-            "audienceRecord": audience_record,
-            "logicalAudience": null,
+            "key": registry.field(&file, &key),
+            "public": public.as_ref().map(|p| registry.stored_path("public", p)),
+            "definitionRecord": registry.stored_path("state", &record),
+            "logicalFile": vault.then_some(&file),
+            "logicalKey": vault.then_some(&key),
+            "logicalPublic": vault.then_some(&public),
+            "logicalRecord": vault.then_some(&record),
+            "stampRecord": registry.stored_path("stamps", &stamp),
+            "logicalStamp": vault.then_some(&stamp),
+            "audienceRecord": audience_record.as_ref().map(|p| registry.stored_path("audience", p)),
+            "logicalAudience": vault.then_some(&audience_record),
             "rotation": rotation,
             "generator": entry.generator.as_ref().map(|generator| self.generator(name, generator, sources)),
         });
-        registry.remap(&mut placement);
         if let Some(fields) = placement.as_object_mut() {
             if !entry.recoverable_by.is_empty() {
                 fields.insert("recoverableBy".to_owned(), json!(entry.recoverable_by));
@@ -1180,28 +1183,10 @@ impl Resolved<'_> {
 
     /// `audiencesIn`.
     pub(crate) fn audiences(&self) -> Value {
-        self.documents(
-            self.audiences
-                .iter()
-                .map(|(file, row)| {
-                    (
-                        file.clone(),
-                        json!({
-                            "audience": row.audience,
-                            "dir": row.dir,
-                            "format": row.format,
-                            "legacy": row.legacy,
-                            "recipients": row.recipients,
-                        }),
-                    )
-                })
-                .collect(),
-        )
+        self.documents()
     }
 
-    /// The governed files: every file a rule is written for, and nothing extra,
-    /// with the encrypted root they all sit under. No vault is declared here,
-    /// so there is no readable root a migration moves documents out of.
+    /// The governed roots and the required and extra documents they cover.
     pub(crate) fn governed_files(&self) -> Value {
         let registry = self.registry;
         let files: BTreeSet<_> = self
@@ -1211,21 +1196,16 @@ impl Resolved<'_> {
             .collect();
         let extra = registry.fleet.extra_governed_files.as_ref();
         let managed: BTreeSet<_> = files.iter().chain(extra.into_iter().flatten()).collect();
+        let vault = registry.fleet.vault.is_some();
         let mut governed = json!({
-            "encryptedRoot": self.registry.storage.encrypted,
+            "encryptedRoot": if vault { "secrets" } else { &registry.storage.encrypted },
             "extra": extra.map_or_else(||json!([]),|e|json!(e)),
             "managed": managed,
-            "readableRoot": null,
+            "readableRoot": vault.then_some(&registry.storage.encrypted),
             "required": files,
-            "publicRoot": self.registry.storage.plaintext_outputs,
-            "recordsRoot": self.registry.storage.generator_records,
+            "publicRoot": if vault { "public" } else { &registry.storage.plaintext_outputs },
+            "recordsRoot": if vault { "state" } else { &registry.storage.generator_records },
         });
-        if registry.fleet.vault.is_some() {
-            governed["readableRoot"] = json!(registry.storage.encrypted);
-            governed["encryptedRoot"] = json!("secrets");
-            governed["publicRoot"] = json!("public");
-            governed["recordsRoot"] = json!("state");
-        }
         let keys = &self.registry.recovery_keys;
         if !keys.is_empty()
             && let Some(fields) = governed.as_object_mut()
