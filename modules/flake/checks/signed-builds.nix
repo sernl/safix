@@ -215,8 +215,8 @@
             ${lib.concatStringsSep "\n" (
               lib.mapAttrsToList (rev: reason: ''
                 with subtest("${rev}"):
-                    machine.fail("nix-build --no-out-link ${bad.${rev}} > /tmp/build.log 2>&1")
-                    machine.succeed("grep -F '${reason}' /tmp/build.log")
+                    status, log = machine.execute("nix-build --no-out-link ${bad.${rev}} 2>&1")
+                    assert status != 0 and "${reason}" in log, log
                     machine.succeed("cmp /run/safix/token ${fixture}/first.expected")
                     assert machine.succeed("readlink /run/safix") == previous
               '') refusals
