@@ -20,6 +20,7 @@ pub mod edit;
 mod expand;
 mod fallback;
 mod merge;
+mod machine;
 pub(crate) mod names;
 mod parse;
 mod policy;
@@ -30,6 +31,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
+pub use machine::MachineInstall;
 pub use merge::Declarations;
 pub use parse::{DeclarationFile, Resolver};
 
