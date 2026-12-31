@@ -5,18 +5,20 @@ boot_cloud() {
     [[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted ]]
     [[ ${SAFIX_HOST_CI:-} == disposable ]]
     ssh-keygen -q -t ed25519 -N '' -f guest
+    local sudo_rule='    sudo: ALL=(ALL) NOPASSWD:ALL'
+    if [[ ${1:-} == alpine ]]; then sudo_rule=''; fi
     cat >user-data <<EOF
 #cloud-config
 users:
   - name: tester
-${cloud_sudo-    sudo: ALL=(ALL) NOPASSWD:ALL}
+$sudo_rule
     ssh_authorized_keys:
       - $(cat guest.pub)
 runcmd:
 ${cloud_setup:-}
   - touch /root/safix-ci-guest
 EOF
-    if [[ -f network-config ]]; then
+    if [[ ${1:-} == alpine ]]; then
         seed_alpine
     fi
     qemu-img resize "${image:?}" "${disk_size:-8G}"

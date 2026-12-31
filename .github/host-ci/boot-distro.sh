@@ -50,7 +50,6 @@ case $1 in
         image=alpine-3.25.1-x86_64-cloudinit-r0.qcow2
         curl --retry 3 -fsSLO "https://dl-cdn.alpinelinux.org/alpine/v3.25/releases/cloud/$image"
         echo "4d63904efaf98fa2ac46b15a5ba5260e961e8638c328705ff410aa7246211d4c68c91b736d2a442b562cf3521ea7428b107a08d97b7de60db2610db8fd5bf641  $image" | sha512sum -c -
-        export cloud_sudo=''
         export cloud_setup='  - apk add --no-cache --repository https://dl-cdn.alpinelinux.org/alpine/v3.25/community sudo bash age util-linux openssh-sftp-server
   - echo "tester ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/tester
   - echo "tester:*" | chpasswd -e
@@ -59,7 +58,7 @@ case $1 in
         ;;
     *) exit 2 ;;
 esac
-boot_cloud
+boot_cloud "$1"
 scp "${options[@]}" -P 2222 distro-guest.sh safix sops tester@127.0.0.1:
 step() { remote bash distro-guest.sh "$@"; }
 step prepare

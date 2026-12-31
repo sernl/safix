@@ -28,6 +28,20 @@ check_store() {
         check_avc
     fi
 }
+# Boot and restart requests can return before nginx has read its files.
+check_nginx() {
+    local pid
+    for _ in {1..30}; do
+        pid=$(systemctl show -p MainPID --value nginx)
+        if [[ $pid != 0 && $pid != "$1" ]] && systemctl is-active --quiet nginx; then
+            grep -aqF ':httpd_t:' "/proc/$pid/attr/current"
+            echo "nginx running in httpd_t"
+            return
+        fi
+        sleep 1
+    done
+    return 1
+}
 case $1 in
     prepare)
         install -d /usr/local/bin
@@ -78,9 +92,7 @@ EOF
         if [[ $ID == fedora ]]; then
             dmesg | grep -F 'safix: initrd installation succeeded'
             systemctl is-active safix
-            systemctl is-active nginx
-            pid=$(systemctl show -p MainPID --value nginx)
-            grep -aF ':httpd_t:' "/proc/$pid/attr/current"
+            check_nginx 0
         else
             rc-service safix status
             rc-service consumer status
@@ -98,9 +110,7 @@ EOF
         fi
         check_store
         if [[ $ID == fedora ]]; then
-            pid=$(systemctl show -p MainPID --value nginx)
-            [[ $pid != 0 && $pid != "$before" ]]
-            grep -aF ':httpd_t:' "/proc/$pid/attr/current"
+            check_nginx "$before"
         else
             sha256sum -c /run/safix.d/consumer
         fi
