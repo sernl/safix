@@ -46,9 +46,7 @@ rotate() {
 rotate
 nix flake lock
 if [[ $profile == home-manager ]]; then
-  # The image may retain a runtime directory for a deleted low-numbered UID.
-  sudo test ! -e /run/user/21010
-  sudo useradd --uid 21010 --create-home safix-home
+  sudo useradd --create-home safix-home
   uid=$(id -u safix-home)
   runtime=/run/user/$uid
   sudo loginctl enable-linger safix-home
@@ -59,6 +57,9 @@ if [[ $profile == home-manager ]]; then
     sudo -Hu safix-home env XDG_RUNTIME_DIR="$runtime" DBUS_SESSION_BUS_ADDRESS="unix:path=$runtime/bus" PATH="$PATH" "$@"
   }
   as_home test -w "$runtime"
+  # Hosted images export the runner's runtime path even to a fresh user
+  # manager. Import only this login's runtime directory and private bus.
+  as_home systemctl --user import-environment XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS
   check_home() {
     sudo "$(command -v age)" -d -i "$key" token.age | as_home cmp -s - "$runtime/safix/token"
   }
@@ -85,6 +86,7 @@ switch() {
 }
 check_host() {
   systemctl is-active userborn.service
+  systemctl is-active safix-install-users-secrets.service
   systemctl is-active safix-install-secrets.service
   systemctl is-active safix-reader.service
   [[ $(stat -c '%U:%G:%a' /run/safix/token) == safix-reader:safix-reader:400 ]]
@@ -96,11 +98,13 @@ switch installed
 check_host
 invocation() { systemctl show -p InvocationID --value "$1.service"; }
 first=$(invocation safix-install-secrets)
+first_early=$(invocation safix-install-users-secrets)
 reader=$(invocation safix-reader)
 echo 'System Manager: identical switch reinstalls without restarting the reader'
 switch installed
 check_host
 [[ $(invocation safix-install-secrets) != "$first" ]]
+[[ $(invocation safix-install-users-secrets) != "$first_early" ]]
 [[ $(invocation safix-reader) == "$reader" ]]
 echo 'System Manager: changed value restarts the reader'
 rotate
@@ -127,6 +131,7 @@ if [[ $(uname -m) == x86_64 ]]; then
   # Never include the walk's HOME in the flake source.
   scratch=$(mktemp -d /dev/shm/safix-walk.XXXXXXXX)
   export HOME="$scratch/home"
+  export XDG_CONFIG_HOME="$HOME/.config"
   mkdir "$HOME" "$scratch/sample"
   git config --global user.email alice@example.com
   git config --global user.name alice

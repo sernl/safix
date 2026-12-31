@@ -136,7 +136,7 @@ The [profile options](../reference/profile-options.md) apply with these differen
 - Select `safix.machine` or set both `safix.user` and `safix.hostname`; the module does not infer the distribution's hostname.
 - The distribution supplies SSH host keys, not the installer.
   You can also set `safix.identity.keyFile` and `safix.identity.generateKey` to create a missing age identity, even before granting the machine any entries.
-- `neededFor = "users"` needs `services.userborn.enable`.
+- `neededFor = "users"` requires `services.userborn.enable = true` and `services.userborn.static = false`.
   The root-only installer runs before `userborn.service` and publishes those entries at `/run/safix-for-users`.
 - System Manager does not run NixOS activation scripts, so `neededFor = "activation"`, `safix.installer.afterActivation` and `safix.installer.useSystemdActivation = false` are refused.
   Use a service and `safix.installer.afterUnits` for an early dependency such as a unit that supplies a key.

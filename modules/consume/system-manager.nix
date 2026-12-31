@@ -22,7 +22,7 @@ let
     scope = "system";
   };
   cfg = config.safix;
-  userborn = config.services.userborn.enable;
+  userborn = config.services.userborn.enable && !(config.services.userborn.static or false);
   early = cfg.enable && installer.hasEarly;
   generate = cfg.identity.generateKey;
   target = "sysinit-reactivation.target";
@@ -105,7 +105,7 @@ let
         "safix.installer.afterActivation names NixOS activation scripts, which System Manager does not run. Use safix.installer.afterUnits."
     ++
       lib.optional (installer.hasEarly && !userborn)
-        "safix.secrets.<name>.neededFor = \"users\" requires services.userborn.enable: System Manager has no other user creation step."
+        "safix.secrets.<name>.neededFor = \"users\" requires userborn.service: enable services.userborn.enable and disable services.userborn.static."
     ++ map (
       e:
       "safix.secrets.${e.name}.neededFor = \"${e.neededFor}\" requires ${unsupported.${e.neededFor}}, which System Manager does not provide."
@@ -142,11 +142,14 @@ in
         lib.optional (cfg.enable && !cfg.installer.acceptHibernation)
           "safix: System Manager cannot check the distribution's resume device. Hibernation writes installed values to the hibernation image. Disable hibernation or encrypt that device before accepting this with safix.installer.acceptHibernation.";
       systemd.services = {
+        # The engine's own userborn restart follows reactivation. New owners
+        # must already exist when the installer resolves names during it.
+        userborn = lib.mkIf (cfg.enable && userborn) { partOf = [ target ]; };
         safix-generate-identity = lib.mkIf generate (
           activate installer.identityGenerator [ ]
           // {
             description = "Generate the safix host identity if absent";
-            after = [ "local-fs.target" ];
+            after = lib.optional (!early) "local-fs.target";
           }
         );
         safix-install-users-secrets = lib.mkIf early (
