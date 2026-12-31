@@ -2,6 +2,10 @@
 title: "Your first secret"
 ---
 
+This is the NixOS tutorial.
+Without Nix, start with [a Linux server](../guides/servers-without-nix.md), [a Mac](../guides/macs-without-nix.md) or [a project with a `.env` file](first-secret-without-nix.md).
+For Debian or Ubuntu with Nix managing services, use [System Manager](../guides/system-manager.md).
+
 ## What you will have at the end
 
 This lesson takes a plain NixOS flake to a running grafana that reads a password you typed and a key safix minted, and then delivers the same values to a person's home-manager profile.
@@ -14,8 +18,6 @@ Every `safix` command below runs inside that repository; `nix shell github:sernl
 
 Every nix block below is a region of a file under [`examples/tutorial/`](../../examples/tutorial), a flake this repository evaluates, and the block's title names that file.
 The file holds the whole text, so open it where a block alone leaves you unsure where a line goes.
-
-A project with no Nix at all starts from [Your first secret without Nix](first-secret-without-nix.md) instead.
 
 ## Step 1: add the input, and bind the declarations once
 
@@ -289,6 +291,8 @@ alice's home activation refuses before it links anything when her key file is ab
 Otherwise it installs both values under her own runtime directory, `$XDG_RUNTIME_DIR/safix/`, decrypted with her identity.
 
 ## Where to go next
+
+To give another service the same kind of access on a different system, [compare the installation methods](../reference/platforms.md).
 
 For an unattended host with no person on it, read [Unattended hosts](../guides/unattended-hosts.md).
 
