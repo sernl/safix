@@ -372,7 +372,10 @@ impl Session {
         };
         let session = Self {
             declarations: Mutex::new(super::declarations::Snapshot::load(
-                ws, &roster, trust, options.allow_older,
+                ws,
+                &roster,
+                trust,
+                options.allow_older,
             )?),
             roster,
             documents,

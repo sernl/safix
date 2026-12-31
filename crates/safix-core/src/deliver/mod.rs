@@ -633,7 +633,10 @@ pub fn prepare<'w>(
         let mut inputs = BTreeSet::new();
         reach(&specs, order.clone(), &mut inputs);
         crate::signing::declarations::Selection::delivery(
-            workspace.profile(), user, &inputs, selection,
+            workspace.profile(),
+            user,
+            &inputs,
+            selection,
         )
     })?;
     let mut passed_over = Vec::new();

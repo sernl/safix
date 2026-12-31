@@ -32,7 +32,10 @@ impl Selection {
 
     pub(crate) fn generators(user: &str, order: &[String]) -> Self {
         Self {
-            exact: order.iter().map(|name| key("generator", user, name)).collect(),
+            exact: order
+                .iter()
+                .map(|name| key("generator", user, name))
+                .collect(),
             ..Self::default()
         }
     }
@@ -48,7 +51,9 @@ impl Selection {
             wanted.exact.insert(format!("scope/{}", segment(name)));
         }
         if matches!(selection, crate::deliver::Selection::All) {
-            wanted.prefixes.push(format!("delivery/{}/", segment(profile)));
+            wanted
+                .prefixes
+                .push(format!("delivery/{}/", segment(profile)));
         }
         for name in names {
             wanted.exact.insert(key("delivery", profile, name));
@@ -62,15 +67,20 @@ impl Selection {
     }
 
     pub(crate) fn store(target: Option<Target>, only: &[String]) -> Self {
-        let Some(target) = target else { return Self::prefix("mapping/") };
-        Self::mappings(match target {
-            Target::Clan => "clan",
-            Target::Keepassxc => "keepassxc",
-            Target::Pass => "pass",
-            Target::Bitwarden => "bitwarden",
-            Target::OnePassword => "1password",
-            Target::Store(store) => store.word(),
-        }, only)
+        let Some(target) = target else {
+            return Self::prefix("mapping/");
+        };
+        Self::mappings(
+            match target {
+                Target::Clan => "clan",
+                Target::Keepassxc => "keepassxc",
+                Target::Pass => "pass",
+                Target::Bitwarden => "bitwarden",
+                Target::OnePassword => "1password",
+                Target::Store(store) => store.word(),
+            },
+            only,
+        )
     }
 
     pub(crate) fn mappings(target: &str, only: &[String]) -> Self {
@@ -88,7 +98,9 @@ impl Selection {
     }
 
     fn under(&self, prefix: &str) -> bool {
-        self.prefixes.iter().any(|p| p.starts_with(prefix) || prefix.starts_with(p))
+        self.prefixes
+            .iter()
+            .any(|p| p.starts_with(prefix) || prefix.starts_with(p))
             || self.exact.iter().any(|p| p.starts_with(prefix))
     }
 
@@ -118,7 +130,10 @@ impl Selection {
         if self.under("delivery/") || self.under("scope/") {
             self.delivery_rules(ws.signed_input(Attribute::Contract)?, &mut parts)?;
         }
-        if ["generator/", "fallback/", "prompt/", "rotation/"].iter().any(|p| self.under(p)) {
+        if ["generator/", "fallback/", "prompt/", "rotation/"]
+            .iter()
+            .any(|p| self.under(p))
+        {
             self.placements(ws.signed_input(Attribute::Placements)?, &mut parts)?;
         }
         if self.under("mapping/") {
@@ -131,16 +146,21 @@ impl Selection {
         for (profile, entries) in object(&contract["profiles"])? {
             for (name, entry) in object(entries)? {
                 let path = key("delivery", profile, name);
-                if !self.includes(&path) { continue; }
+                if !self.includes(&path) {
+                    continue;
+                }
                 let mut fields = object(entry)?.clone();
-                fields.retain(|field, value| !value.is_null() && match field.as_str() {
-                    "description" | "generate" | "holders" => false,
-                    "variable" => value != &name.to_ascii_uppercase().replace('-', "_"),
-                    "placement" => value != &names::placement_name(name, profile),
-                    "asPath" => value != false,
-                    "required" | "stored" => value != true,
-                    "presence" => value != &json!({"atLeastOne": [], "exactlyOne": []}),
-                    _ => true,
+                fields.retain(|field, value| {
+                    !value.is_null()
+                        && match field.as_str() {
+                            "description" | "generate" | "holders" => false,
+                            "variable" => value != &name.to_ascii_uppercase().replace('-', "_"),
+                            "placement" => value != &names::placement_name(name, profile),
+                            "asPath" => value != false,
+                            "required" | "stored" => value != true,
+                            "presence" => value != &json!({"atLeastOne": [], "exactlyOne": []}),
+                            _ => true,
+                        }
                 });
                 if !fields.is_empty() {
                     parts.insert(path, Value::Object(fields));
@@ -150,7 +170,9 @@ impl Selection {
         for (name, entries) in object(&contract["scopes"])? {
             let path = format!("scope/{}", segment(name));
             if self.includes(&path) {
-                let redact = contract["redactedScopes"].as_array().is_some_and(|s| s.iter().any(|n| n == name));
+                let redact = contract["redactedScopes"]
+                    .as_array()
+                    .is_some_and(|s| s.iter().any(|n| n == name));
                 parts.insert(path, json!({"entries": entries, "redact": redact}));
             }
         }
@@ -163,10 +185,18 @@ impl Selection {
                 for field in ["rotation", "fallback", "generator"] {
                     let path = key(field, user, name);
                     let value = &entry[field];
-                    if !self.includes(&path) || value.is_null() || value.as_array().is_some_and(Vec::is_empty) { continue; }
+                    if !self.includes(&path)
+                        || value.is_null()
+                        || value.as_array().is_some_and(Vec::is_empty)
+                    {
+                        continue;
+                    }
                     let mut value = value.clone();
                     if field == "generator" {
-                        value.as_object_mut().ok_or_else(malformed)?.remove("description");
+                        value
+                            .as_object_mut()
+                            .ok_or_else(malformed)?
+                            .remove("description");
                     }
                     parts.insert(path, value);
                 }
@@ -192,7 +222,10 @@ impl Selection {
                 self.store_rules(name, ws.signed_input(attr)?, parts)?;
             }
         }
-        if crate::target_report::StoreTarget::ALL.iter().any(|s| self.under(&format!("mapping/{}/", s.word()))) {
+        if crate::target_report::StoreTarget::ALL
+            .iter()
+            .any(|s| self.under(&format!("mapping/{}/", s.word())))
+        {
             for (name, store) in object(ws.signed_input(Attribute::Stores)?)? {
                 self.store_rules(name, store, parts)?;
             }
@@ -201,7 +234,9 @@ impl Selection {
     }
 
     fn store_rules(&self, name: &str, store: &Value, parts: &mut Parts) -> Result<()> {
-        let Some(mappings) = store["mappings"].as_array() else { return Ok(()) };
+        let Some(mappings) = store["mappings"].as_array() else {
+            return Ok(());
+        };
         for mapping in mappings {
             let id = mapping["id"].as_str().ok_or_else(malformed)?;
             let path = key("mapping", name, id);
@@ -209,10 +244,18 @@ impl Selection {
                 let settings = if let Some(settings) = store.get("settings") {
                     settings.clone()
                 } else {
-                    Value::Object(object(store)?.iter().filter(|(k, _)| *k != "mappings").map(|(k,v)| (k.clone(), v.clone())).collect())
+                    Value::Object(
+                        object(store)?
+                            .iter()
+                            .filter(|(k, _)| *k != "mappings")
+                            .map(|(k, v)| (k.clone(), v.clone()))
+                            .collect(),
+                    )
                 };
                 let value = json!({"settings":settings, "mapping":mapping});
-                if parts.insert(path, value).is_some() { return Err(malformed()); }
+                if parts.insert(path, value).is_some() {
+                    return Err(malformed());
+                }
             }
         }
         Ok(())

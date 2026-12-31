@@ -113,12 +113,13 @@ fn start(
         }
     }
     print_keys(roster, progress)?;
-    let declarations = super::declarations::adopt(ws, roster, author, progress)?;
+    let parts = super::declarations::preview(ws, progress)?;
     confirm(
         prompt,
         "Sign these files and rules as they are today? Earlier replacements cannot be detected. [y/N] ",
     )?;
     let signed = roster.sign(author, &roster.signers)?;
+    let declarations = super::declarations::adopt(parts, roster, author)?;
     let mut records = Vec::new();
     for (file, doc) in files {
         if let Some(statement) = doc.signed(&directory.0, &file, roster, author, &[])? {
@@ -206,6 +207,11 @@ fn update(
     };
     let bytes = next.sign(author, &roster.signers)?;
     let archive = trust::archive(&hash);
+    let mut paths = vec![archive.clone(), CURRENT.to_owned()];
+    if let Some(declarations) = super::declarations::renew(ws, roster, &next, author)? {
+        put(ws.root(), super::declarations::PATH, &declarations)?;
+        paths.push(super::declarations::PATH.to_owned());
+    }
     put(ws.root(), &archive, previous)?;
     put(ws.root(), CURRENT, &bytes)?;
     crate::git::commit_written_files(
@@ -213,7 +219,7 @@ fn update(
         ws.root(),
         progress,
         "chore(safix): approve the signing roster",
-        &[archive, CURRENT.to_owned()],
+        &paths,
         None,
     )?;
     let mut local = Trust::load(ws)?.ok_or_else(super::malformed)?;

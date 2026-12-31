@@ -765,7 +765,9 @@ impl Workspace {
     /// [`Error::NixEvalFailed`] or [`Error::NixSchemaMismatch`].
     pub fn age_plugins(&self) -> Result<&crate::recipient::Plugins> {
         cached(&self.age_plugins, || {
-            self.verify_rules(|| crate::signing::declarations::Selection::one("policy/agePlugins"))?;
+            self.verify_rules(|| {
+                crate::signing::declarations::Selection::one("policy/agePlugins")
+            })?;
             let declared: Option<crate::recipient::Plugins> = self.eval(Attribute::AgePlugins)?;
             Ok(declared.unwrap_or_default())
         })

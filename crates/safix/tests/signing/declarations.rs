@@ -38,10 +38,11 @@ fn changed_composition_stops_delivery_but_not_unrelated_reads() {
 
 #[test]
 fn changed_generator_stops_before_minting() {
-    let p = Project::with_entries(
-        "EXTRA = { type = 'password', generate = true, held_by = 'alice' }",
-    );
-    edit(&p, |s| s.replace("generate = true", "generate = { length = 32 }"));
+    let p =
+        Project::with_entries("EXTRA = { type = 'password', generate = true, held_by = 'alice' }");
+    edit(&p, |s| {
+        s.replace("generate = true", "generate = { length = 32 }")
+    });
     refuses(&p, &["generate", "alice", "extra"], "generator");
 }
 
@@ -59,7 +60,13 @@ fn onboarding_requires_review_of_the_hook_before_editing_the_roster() {
     edit(&p, |s| format!("onboarding_hook = 'true'\n{s}"));
     refuses(
         &p,
-        &["--accept-recipients", "adduser", "bob", &p.fixture.bob, "--yes"],
+        &[
+            "--accept-recipients",
+            "adduser",
+            "bob",
+            &p.fixture.bob,
+            "--yes",
+        ],
         "onboarding",
     );
 }
@@ -70,12 +77,67 @@ fn enrollment_requires_review_of_the_hook_before_contacting_a_card() {
     edit(&p, |s| format!("enroll_hook = 'true'\n{s}"));
     let env = p.fixture.card_env();
     let mut args: Vec<_> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
-    args.extend([("SAFIX_SIGNING_KEY", p.key.as_str()), ("SAFIX_NIX", "/absent/nix")]);
+    args.extend([
+        ("SAFIX_SIGNING_KEY", p.key.as_str()),
+        ("SAFIX_NIX", "/absent/nix"),
+    ]);
     let run = p.fixture.run_on_terminal(&["enroll", "alice"], "", &args);
     assert!(
-        !run.succeeded() && run.stderr.contains("hook/enroll") && run.stderr.contains("--declarations"),
+        !run.succeeded()
+            && run.stderr.contains("hook/enroll")
+            && run.stderr.contains("--declarations"),
         "{}",
         run.stderr
     );
     assert!(p.fixture.card_recorded("argv").is_empty());
+}
+
+#[test]
+fn deleted_rules_and_older_records_are_not_an_approval() {
+    let p = Project::with_entries("SITE = { default = 'https://one.example.org' }");
+    let record = p.fixture.repo.join(".safix/declarations");
+    let original = fs::read(&record).unwrap();
+    edit(&p, |s| {
+        s.replace("SITE = { default = 'https://one.example.org' }", "")
+    });
+    refuses(&p, &["check"], "delivery/default/site");
+    p.approve_rules();
+    p.run(&["check"], None).expect_success("approved removal");
+    fs::write(&record, original).unwrap();
+    let refused = p.run(&["get", "alice", "api_token"], None);
+    assert!(
+        !refused.succeeded() && refused.stderr.contains(".safix/declarations"),
+        "{}",
+        refused.stderr
+    );
+}
+
+#[test]
+fn review_is_scoped_to_the_running_command() {
+    let p = Project::with_entries("SITE = { default = 'one' }\nOTHER = { default = 'one' }");
+    edit(&p, |s| s.replace("default = 'one'", "default = 'two'"));
+    let one = ["run", "--only", "site", "alice", "--", "true"];
+    p.approve(&one);
+    p.run(&one, None).expect_success("one reviewed rule");
+    refuses(&p, &["check"], "delivery/default/other");
+}
+
+#[test]
+fn a_plain_entry_and_description_do_not_change_the_rules() {
+    let p = Project::new();
+    edit(&p, |s| {
+        s.replace("description = \"token\"", "description = \"new note\"")
+            .replace("[pass]", "PLAIN = { held_by = 'alice' }\n[pass]")
+    });
+    p.run(
+        &["env", "--only", "api_token", "--format", "json", "alice"],
+        None,
+    )
+    .expect_success("plain entry");
+    let result = p.run(&["sign", "--declarations"], None);
+    assert!(
+        result.stderr.contains("already matches"),
+        "{}",
+        result.stderr
+    );
 }

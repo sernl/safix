@@ -75,9 +75,10 @@ impl Due {
 /// [`Error::StampRecordUnparsable`] for a record that cannot be read.
 pub fn due(workspace: &Workspace, only: Option<&str>) -> Result<Vec<Due>> {
     workspace.verify_rules(|| {
-        crate::signing::declarations::Selection::prefix(
-            only.map_or_else(|| "rotation/".to_owned(), |user| format!("rotation/{user}/")),
-        )
+        crate::signing::declarations::Selection::prefix(only.map_or_else(
+            || "rotation/".to_owned(),
+            |user| format!("rotation/{user}/"),
+        ))
     })?;
     let placements = workspace.placements()?;
     let plan = workspace.generator_plan()?;
@@ -445,13 +446,23 @@ pub fn scaffold(
             Act::Unset => format!("safix: removing {name}'s rotation policy from {relative}"),
         },
     );
+    if let Some(session) = &workspace.signed {
+        session.roster_author(workspace)?;
+    }
     target.write(workspace, &original, &edited)?;
+    let fresh = edit::fresh(workspace);
+    if let Some(session) = &workspace.signed
+        && let Err(error) = session.sign_edit(workspace, &fresh, &mut paths)
+    {
+        target.write(workspace, &edited, &original)?;
+        return Err(error);
+    }
 
     workspace
         .git()
         .stage(workspace.root(), std::slice::from_ref(&relative))?;
     if target.toml() {
-        crate::group::regenerate_policy(&edit::fresh(workspace))?;
+        crate::group::regenerate_policy(&fresh)?;
     }
 
     let mut message = match act {
