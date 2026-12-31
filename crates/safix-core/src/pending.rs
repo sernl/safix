@@ -133,11 +133,16 @@ pub(crate) fn disclose(
     machines.sort_unstable();
     machines.dedup();
     for machine in machines {
+        let declaration = if workspace.resolved_without_nix() {
+            format!("recipient in [machines.{machine}]")
+        } else {
+            format!("flake.safix.machines.{machine}.recipient")
+        };
         note(
             progress,
             &format!(
                 "{machine} is pending, so it cannot read this yet; `safix fix` admits it once \
-                 flake.safix.machines.{machine}.recipient is declared and pending is removed."
+                 {declaration} is declared and pending is removed."
             ),
         );
     }

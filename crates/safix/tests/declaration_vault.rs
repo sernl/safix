@@ -226,3 +226,26 @@ fn a_failed_gitlink_update_names_the_remaining_commit() {
     assert!(refused.combined().contains("git commit"));
     assert!(refused.combined().contains(&vault_head(&f)));
 }
+
+#[test]
+fn an_unborn_vault_is_not_a_populated_clone() {
+    let f = configured(false);
+    fs::rename(f.repo.join("vault"), f.work.join("outside")).unwrap();
+    f.git(&["init", "-q", "vault"]);
+    assert_eq!(run(&f, &["check"], None).refusal_code(), "vault_unfetched");
+}
+
+#[test]
+fn a_failed_vault_commit_does_not_advance_the_outer_repository() {
+    let f = configured(true);
+    run(&f, &["fix", "--yes"], None).expect_success("create policy");
+    let outer = f.head();
+    let before = vault_head(&f);
+    let gitdir = f.git(&["-C", "vault", "rev-parse", "--absolute-git-dir"]);
+    fs::write(std::path::Path::new(&gitdir).join("HEAD.lock"), "busy").unwrap();
+    let failed = run(&f, &["set", "alice", "hidden_label"], Some("sample"));
+    assert_eq!(failed.refusal_code(), "git_command_failed");
+    assert_eq!(f.head(), outer);
+    assert_eq!(vault_head(&f), before);
+    assert_eq!(f.git(&["rev-parse", "HEAD:vault"]), before);
+}
