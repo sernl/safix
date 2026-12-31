@@ -15,6 +15,9 @@ struct Project {
 }
 impl Project {
     fn new() -> Self {
+        Self::with_entries("")
+    }
+    fn with_entries(entries: &str) -> Self {
         let fixture = Fixture::new();
         let key = fixture.work.join("signer");
         let status = Command::new("ssh-keygen")
@@ -38,6 +41,7 @@ signing_key = "{}"
 required = true
 [profiles.default]
 API_TOKEN = {{ description = "token", held_by = "alice" }}
+{entries}
 [pass]
 store = "{}"
 [pass.mappings.api]
@@ -106,6 +110,107 @@ pass = {{ path = "alice/api" }}
             .unwrap()
             .to_owned()
     }
+}
+
+#[test]
+fn pruning_an_orphan_removes_it_from_history_tip() {
+    let p = Project::new();
+    let path = ".safix/statements/obsolete.sig";
+    fs::write(p.fixture.repo.join(path), b"obsolete").unwrap();
+    p.fixture.git(&["add", path]);
+    p.fixture.git(&["commit", "-qm", "obsolete statement"]);
+    p.run(&["prune", "--yes"], None).expect_success("prune");
+    assert!(!p.fixture.git(&["ls-files"]).lines().any(|f| f == path));
+    assert_eq!(
+        p.run(&["get", "alice", "api_token"], None).stdout,
+        b"original"
+    );
+}
+
+#[test]
+fn a_forged_public_output_is_refused_before_display() {
+    let p = Project::with_entries(
+        r#"WG_KEY = { held_by = "alice", type = "wireguard_private_key", generate = { files = { WG_PUBLIC = { output = "public", secret = false } } } }
+WG_PUBLIC = { held_by = "alice" }"#,
+    );
+    let statement = fs::read(
+        p.fixture
+            .repo
+            .join(safix_core::signing::statement_path(&p.document())),
+    )
+    .unwrap();
+    let path = safix_core::signing::Statement::parse(&statement)
+        .unwrap()
+        .files
+        .into_keys()
+        .find(|name| name.ends_with("/value"))
+        .unwrap();
+    let output = p.fixture.repo.join(&path);
+    fs::create_dir_all(output.parent().unwrap()).unwrap();
+    fs::write(output, b"forged-public-output").unwrap();
+    for args in [
+        &["get", "alice", "wg_public"][..],
+        &["check"],
+        &["set", "alice", "api_token"],
+        &["sync", "pass"],
+    ] {
+        let run = p.run(args, Some("new"));
+        assert!(
+            !run.succeeded() && run.stderr.contains(&path),
+            "{args:?} {}",
+            run.stderr
+        );
+        assert!(!run.output().contains("forged-public-output"));
+    }
+}
+
+#[test]
+fn raw_age_and_its_recipient_record_must_both_match() {
+    let p = Project::with_entries(r#"PAYLOAD = { format = "age", held_by = "alice" }"#);
+    p.run(&["set", "alice", "payload"], Some("opaque"))
+        .expect_success("raw age write");
+    assert_eq!(p.run(&["get", "alice", "payload"], None).stdout, b"opaque");
+    let files = p.fixture.git(&["ls-files"]);
+    for suffix in [".age", ".audience"] {
+        let name = files
+            .lines()
+            .find(|f| f.ends_with(suffix))
+            .unwrap_or_else(|| panic!("missing {suffix} among {files}"));
+        let at = p.fixture.repo.join(name);
+        let original = fs::read(&at).unwrap();
+        fs::write(&at, b"substitution").unwrap();
+        let run = p.run(&["get", "alice", "payload"], None);
+        assert!(
+            !run.succeeded() && run.stderr.contains(name),
+            "{}",
+            run.stderr
+        );
+        assert!(run.stdout.is_empty());
+        fs::write(at, original).unwrap();
+    }
+}
+
+#[test]
+fn pinned_ci_detects_a_replaced_ciphertext_without_an_identity() {
+    let p = Project::new();
+    let key = fs::read_to_string(std::path::Path::new(&p.key).with_extension("pub")).unwrap();
+    let fingerprint = safix_core::signing::fingerprint(key.trim()).unwrap();
+    let env = [
+        ("SAFIX_TRUSTED_SIGNERS", fingerprint.as_str()),
+        ("SAFIX_NIX", "/absent/nix"),
+        ("SOPS_AGE_KEY_FILE", "/absent/age"),
+    ];
+    fs::remove_file(p.fixture.repo.join(".git/safix-trust")).unwrap();
+    p.fixture
+        .run_env(&["check"], None, &env)
+        .expect_success("check with fingerprints only");
+    p.fixture.make_sops_file(&p.document(), &["api_token"]);
+    let check = p.fixture.run_env(&["check"], None, &env);
+    assert!(
+        !check.succeeded() && check.stderr.contains(&p.document()),
+        "{}",
+        check.stderr
+    );
 }
 
 #[test]
