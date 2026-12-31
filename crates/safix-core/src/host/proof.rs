@@ -51,23 +51,27 @@ impl Policy {
         for entry in &m.secrets {
             let _ = writeln!(
                 out,
-                "  Install {:?} from {:?}, field {:?} ({:?}, conversion {:?}), at {:?} by {:?} during {:?}.",
+                "  Install {:?} from {:?}, field {:?} ({:?}), at {:?} by {:?} during {:?}.",
                 entry.name,
-                entry.sops_file.as_os_str(),
+                entry.sops_file.to_string_lossy(),
                 entry.key,
                 entry.format,
-                entry.conversion,
                 entry.path,
                 entry.delivery,
                 entry.needed_for
             );
+            if let Some(convert) = entry.conversion {
+                let _ = writeln!(
+                    out,
+                    "    Convert to {:?} in {:?} format.",
+                    convert.kind, convert.format
+                );
+            }
             let _ = writeln!(
                 out,
-                "    Owner {:?} ({}), group {:?} ({}), mode {}; restart {:?}, reload {:?}.",
-                entry.owner,
-                entry.uid,
-                entry.group,
-                entry.gid,
+                "    Owner {}, group {}, mode {}; restart {:?}, reload {:?}.",
+                account(entry.owner.as_deref(), entry.uid),
+                account(entry.group.as_deref(), entry.gid),
                 entry.mode,
                 entry.restart_units,
                 entry.reload_units
@@ -76,15 +80,13 @@ impl Policy {
         for t in &m.templates {
             let _ = writeln!(
                 out,
-                "  Render {:?} from {:?} at {:?} by {:?}. Owner {:?} ({}), group {:?} ({}), mode {}; restart {:?}, reload {:?}.",
+                "  Render {:?} from {:?} at {:?} by {:?}. Owner {}, group {}, mode {}; restart {:?}, reload {:?}.",
                 t.name,
                 t.content,
                 t.path,
                 t.delivery,
-                t.owner,
-                t.uid,
-                t.group,
-                t.gid,
+                account(t.owner.as_deref(), t.uid),
+                account(t.group.as_deref(), t.gid),
                 t.mode,
                 t.restart_units,
                 t.reload_units
@@ -92,23 +94,23 @@ impl Policy {
         }
         let _ = writeln!(
             out,
-            "  Identity: age file {:?}; SSH paths {:?}; use default SSH key: {}; SSH command {:?}; GnuPG home {:?}.",
-            m.age_key_file,
+            "  Identity: age file {}; SSH paths {:?}; use default SSH key: {}; SSH command {:?}; GnuPG home {}.",
+            optional(m.age_key_file.as_deref()),
             m.age_ssh_key_paths,
             self.default_ssh,
-            m.age_ssh_key_command,
-            m.gnupg_home
+            m.age_ssh_key_command.as_deref().unwrap_or_default(),
+            optional(m.gnupg_home.as_deref().and_then(Path::to_str))
         );
         let _ = writeln!(
             out,
-            "  Store {:?} at {:?}; keep {} generations; tmpfs: {}; log key imports: {}; log changes: {}; pending enrollment: {:?}.",
+            "  Store {:?} at {:?}; keep {} generations; tmpfs: {}; log key imports: {}; log changes: {}; pending enrollment: {}.",
             m.secrets_mount_point,
             m.symlink_path,
             m.keep_generations,
             m.use_tmpfs,
             m.logging.key_import,
             m.logging.secret_changes,
-            m.pending_machine
+            optional(m.pending_machine.as_deref())
         );
         let _ = writeln!(
             out,
@@ -119,6 +121,14 @@ impl Policy {
             let _ = writeln!(out, "  Signing directory for {file:?}: {dir:?}.");
         }
     }
+}
+
+fn optional(value: Option<&str>) -> String {
+    value.map_or_else(|| "none".into(), |s| format!("{s:?}"))
+}
+
+fn account(name: Option<&str>, id: u32) -> String {
+    name.map_or_else(|| id.to_string(), |name| format!("{name:?}"))
 }
 
 fn file(path: &Path) -> Result<&str> {
