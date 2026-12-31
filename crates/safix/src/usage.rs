@@ -118,12 +118,14 @@ safix merge [--ours <entry>...] [--theirs <entry>...]
 safix merge --ours-all
 safix merge --theirs-all
 safix merge --setup
+safix merge --driver <base> <ours> <theirs> <path>
 
 Resolve encrypted Git conflicts by entry and stage the result without committing.
 Review and resolve declarations first. Independent edits need no choice.
 Repeat --ours or --theirs for disputed entries, or use --ours-all or --theirs-all.
 During rebase ours is the checkout being rebased onto, theirs the replayed commit.
 Use --setup to install this clone's merge driver and update .gitattributes.
+Only Git should invoke --driver with its three temporary files and the path.
 ";
 
 /// `safix prune -h`.

@@ -601,17 +601,19 @@ pub(crate) const THEIRS: Flag = Flag::repeated("--theirs", Kind::Entry);
 pub(crate) const OURS_ALL: Flag = Flag::switch("--ours-all");
 pub(crate) const THEIRS_ALL: Flag = Flag::switch("--theirs-all");
 pub(crate) const SETUP: Flag = Flag::switch("--setup");
+pub(crate) const DRIVER: Flag = Flag::switch("--driver");
 
 /// `safix merge`.
 pub(crate) const MERGE: Grammar = Grammar {
     name: "merge",
-    form: "merge [--ours <entry>...] [--theirs <entry>...] | merge --ours-all | merge --theirs-all | merge --setup",
+    form: "merge [--ours <entry>...] [--theirs <entry>...] | merge --ours-all | merge --theirs-all | merge --setup | merge --driver <base> <ours> <theirs> <path>",
     summary: "resolve encrypted Git conflicts",
     forms: &[
         form(&[OURS, THEIRS], &[]),
         form(&[OURS_ALL], &[]),
         form(&[THEIRS_ALL], &[]),
         form(&[SETUP], &[]),
+        form(&[DRIVER], &[Kind::Path; 4]),
     ],
 };
 
@@ -904,6 +906,7 @@ pub(crate) const ALL: &[&Grammar] = &[
     &GENERATE,
     &CHECK,
     &FIX,
+    &MERGE,
     &PRUNE,
     &AUDIT,
     &SYNC,

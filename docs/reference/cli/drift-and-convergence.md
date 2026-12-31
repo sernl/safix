@@ -86,6 +86,7 @@ Neither flag changes it.
 | Code | When |
 | --- | --- |
 | `safix::recipients_unreadable` | A governed file's recipients could not be read; a raw age header that is not age v1 arrives as its cause, `safix::age_header_unreadable` |
+| `safix::conflict_entries` | A governed file is unmerged in Git's index; run `safix merge` |
 | `safix::stanza_unreadable`, `safix::document_unreadable` | A SOPS document or its metadata is malformed |
 | `safix::stamp_record_unparsable` | A per-value record is not the one line safix writes |
 
@@ -167,6 +168,7 @@ safix merge [--ours <entry>...] [--theirs <entry>...]
 safix merge --ours-all
 safix merge --theirs-all
 safix merge --setup
+safix merge --driver <base> <ours> <theirs> <path>
 ```
 
 Reads conflicting versions from the Git index in the storage repository.
@@ -182,6 +184,7 @@ See [Merging encrypted files](../../guides/merging.md) for the driver, examples 
 --ours-all        keep stage two for all disputed entries
 --theirs-all      keep stage three for all disputed entries
 --setup           install the clone-local Git driver and update .gitattributes
+--driver          for Git only; merge %O, %A and %B for %P into %A
 ```
 
 During rebase, stage two is the checkout onto which Git is replaying commits and stage three is the commit being replayed.

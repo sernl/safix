@@ -370,7 +370,7 @@ pub(crate) fn expected_verbs() -> String {
 fn run(arguments: &[String]) -> Result<ExitCode, Refusal> {
     if let [verb, mode, base, ours, theirs, path] = arguments
         && verb == grammar::MERGE.name
-        && mode == "--driver"
+        && mode == grammar::DRIVER.spelling
     {
         safix_core::merge::drive(base.as_ref(), ours.as_ref(), theirs.as_ref(), path)?;
         return Ok(ExitCode::SUCCESS);
