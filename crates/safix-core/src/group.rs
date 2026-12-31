@@ -99,14 +99,11 @@ pub fn run(
         ],
     )?;
 
-    let original =
-        workspace
-            .read_relative(&relative)?
-            .ok_or_else(|| Error::NoGroupDeclaration {
-                group: group.to_owned(),
-                file: relative.clone(),
-            })?;
-
+    let missing = || Error::NoGroupDeclaration {
+        group: group.to_owned(),
+        file: relative.clone(),
+    };
+    let original = workspace.read_relative(&relative)?.ok_or_else(missing)?;
     let edited = match act {
         Act::Add => match if target.toml() {
             edit::add_member(&original, group, subject)?
@@ -121,12 +118,7 @@ pub fn run(
                 );
                 None
             }
-            declaration::Edit::NoAnchor => {
-                return Err(Error::NoGroupDeclaration {
-                    group: group.to_owned(),
-                    file: relative,
-                });
-            }
+            declaration::Edit::NoAnchor => return Err(missing()),
         },
         Act::Remove => match if target.toml() {
             edit::remove_member(&original, group, subject)?
@@ -141,12 +133,7 @@ pub fn run(
                 );
                 None
             }
-            declaration::Removal::NoAnchor => {
-                return Err(Error::NoGroupDeclaration {
-                    group: group.to_owned(),
-                    file: relative,
-                });
-            }
+            declaration::Removal::NoAnchor => return Err(missing()),
         },
     };
 

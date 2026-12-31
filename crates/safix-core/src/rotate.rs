@@ -418,7 +418,7 @@ pub fn scaffold(
             note(
                 progress,
                 &format!(
-                    "'{name}' already has the requested rotation setting; nothing was written."
+                    "'{name}' needs no change to its local rotation setting; nothing was written."
                 ),
             );
         }
@@ -472,7 +472,7 @@ pub fn scaffold(
         &identity,
     )?;
 
-    progress.write(&report(act, user, name, &relative));
+    progress.write(&report(act, user, name, &relative, target.toml()));
     Ok(())
 }
 
@@ -555,7 +555,7 @@ fn refuse_undeclared(workspace: &Workspace, act: &Act, user: &str, name: &str) -
 /// A deadline is not custody: assigning one encrypts nothing and revokes
 /// nothing, and the report says so rather than leaving an operator to wonder
 /// whether the value just changed hands.
-fn report(act: &Act, user: &str, name: &str, relative: &str) -> String {
+fn report(act: &Act, user: &str, name: &str, relative: &str, toml: bool) -> String {
     match act {
         Act::Set(policy) => format!(
             "\nsafix: {user}'s '{name}' rotates on the '{policy}' policy.\n\
@@ -570,6 +570,9 @@ fn report(act: &Act, user: &str, name: &str, relative: &str) -> String {
             \n\
             \x20   safix check\n\
             \n"
+        ),
+        Act::Unset if toml => format!(
+            "safix: removed the local rotation setting for {user}'s '{name}' in {relative} and committed it. Any inherited rotation policy still applies.\n"
         ),
         Act::Unset => format!(
             "\nsafix: {user}'s '{name}' has no rotation policy.\n\

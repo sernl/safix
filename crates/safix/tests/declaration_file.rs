@@ -272,6 +272,36 @@ fn adduser_and_rotation_preserve_the_declaration_and_refresh_the_policy() {
 }
 
 #[test]
+fn toml_missing_hook_shell_refuses_before_adding_a_person() {
+    let fixture = declared();
+    let bin = fixture.work.join("git-only");
+    std::fs::create_dir(&bin).unwrap();
+    let git = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|dir| dir.join("git"))
+        .find(|file| file.is_file())
+        .unwrap();
+    std::os::unix::fs::symlink(git, bin.join("git")).unwrap();
+    let path = fixture.repo.join("safix.toml");
+    let text = format!(
+        "onboarding_hook = 'true'\n{}",
+        std::fs::read_to_string(&path).unwrap()
+    );
+    std::fs::write(&path, &text).unwrap();
+    commit(&fixture, "configure a hook");
+    let head = fixture.head();
+    fixture
+        .run_env(
+            &["adduser", "carol", &fixture.alice, "--yes"],
+            None,
+            &[NO_NIX, ("PATH", bin.to_str().unwrap())],
+        )
+        .expect_refusal("missing hook shell")
+        .says("bash");
+    assert_eq!(fixture.head(), head);
+    assert_eq!(fixture.git(&["status", "--porcelain"]), "");
+}
+
+#[test]
 fn group_and_rotation_edit_the_extended_file_not_the_root() {
     let fixture = declared();
     let root = fixture.repo.join("safix.toml");
@@ -306,7 +336,7 @@ fn group_and_rotation_edit_the_extended_file_not_the_root() {
     run(&fixture, &["group", "remove", "oncall", "bob"], None).expect_success("remove bob");
     assert_eq!(fixture.git(&["show", "HEAD:.sops.yaml"]), policy);
     let removed = std::fs::read_to_string(&path).unwrap();
-    assert_eq!(removed, base.replace(", # keep", ",  # keep"));
+    assert_eq!(removed, base);
     run(
         &fixture,
         &["rotation", "set", "carol", "on_call", "weekly"],

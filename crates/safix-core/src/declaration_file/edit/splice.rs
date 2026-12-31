@@ -46,8 +46,10 @@ fn newline(text: &str) -> &'static str {
     if text.contains("\r\n") { "\r\n" } else { "\n" }
 }
 
-// Names and policies have already passed the declaration name grammar.
 fn quoted(value: &str, example: &str) -> String {
+    if value.contains(['\'', '"', '\\']) || value.chars().any(char::is_control) {
+        return Value::from(value).to_string();
+    }
     let quote = ["'''", "\"\"\"", "'", "\""]
         .into_iter()
         .find(|quote| example.starts_with(quote))
@@ -165,7 +167,8 @@ pub(crate) fn add_member(text: &str, group: &str, subject: &str) -> Result<Edit>
     let path = ["groups", group];
     let group = table(&doc, &path).ok_or_else(invalid)?;
     let Some(members) = group.get("members").and_then(Item::as_array) else {
-        return insert(text, &path, "members", &format!("[\"{subject}\"]")).map(Edit::Inserted);
+        let value = Value::from(subject);
+        return insert(text, &path, "members", &format!("[{value}]")).map(Edit::Inserted);
     };
     if members.iter().any(|value| value.as_str() == Some(subject)) {
         return Ok(Edit::AlreadyPresent);
@@ -179,7 +182,7 @@ pub(crate) fn add_member(text: &str, group: &str, subject: &str) -> Result<Edit>
     } else {
         (
             next(members.span().ok_or_else(invalid)?.start)?,
-            format!("\"{subject}\""),
+            Value::from(subject).to_string(),
         )
     };
     replace(text, end..end, &addition).map(Edit::Inserted)
@@ -206,6 +209,11 @@ fn remove_separated(
     end: usize,
 ) -> Result<String> {
     let after = slice(text, span.end..end)?;
+    if let Some(start) = previous
+        && slice(text, start..span.start)? == ", "
+    {
+        return replace(text, start..span.end, "");
+    }
     if let Some(offset) = comma(after) {
         let pos = span.end.checked_add(offset).ok_or_else(invalid)?;
         let rest = replace(text, pos..next(pos)?, "")?;
@@ -216,9 +224,6 @@ fn remove_separated(
         let pos = start
             .checked_add(comma(before).ok_or_else(invalid)?)
             .ok_or_else(invalid)?;
-        if before.get(1..) == Some(" ") {
-            return replace(text, pos..span.end, "");
-        }
         let rest = replace(text, span, "")?;
         return replace(&rest, pos..next(pos)?, "");
     }
@@ -257,8 +262,10 @@ pub(crate) fn rotation(
         let Some(name) = policy else { return Ok(None) };
         let value = Value::from(name).to_string();
         if let Some(inline) = declaration.as_inline_table()
+            && !inline.is_dotted()
             && let Some(last) = inline
-                .iter()
+                .get_values()
+                .into_iter()
                 .filter_map(|(_, v)| v.span())
                 .max_by_key(|s| s.end)
         {
@@ -278,20 +285,35 @@ pub(crate) fn rotation(
         .and_then(toml_edit::Key::span)
         .ok_or_else(invalid)?
         .start;
-    if let Some(inline) = declaration.as_inline_table() {
+    let mut container = None;
+    let mut at = doc.as_item();
+    for name in path {
+        at = at.get(name).ok_or_else(invalid)?;
+        if let Some(inline) = at.as_inline_table()
+            && !inline.is_dotted()
+        {
+            container = Some(inline);
+        }
+    }
+    if let Some(inline) = container {
         let previous = inline
-            .iter()
+            .get_values()
+            .into_iter()
             .filter_map(|(_, v)| v.span())
             .map(|s| s.end)
             .filter(|end| *end <= start)
             .max();
-        return remove_separated(
-            text,
-            start..span.end,
-            previous,
-            inline.span().ok_or_else(invalid)?.end,
-        )
-        .map(Some);
+        let bounds = inline.span().ok_or_else(invalid)?;
+        let first = if let Some(end) = previous {
+            let offset = comma(slice(text, end..start)?).ok_or_else(invalid)?;
+            next(end.checked_add(offset).ok_or_else(invalid)?)?
+        } else {
+            next(bounds.start)?
+        };
+        let prefix = slice(text, first..start)?;
+        let dotted = prefix.rsplit('\n').next().unwrap_or_default().trim_start();
+        let key_start = start.checked_sub(dotted.len()).ok_or_else(invalid)?;
+        return remove_separated(text, key_start..span.end, previous, bounds.end).map(Some);
     }
     let before = slice(text, 0..start)?;
     let line = before
@@ -308,4 +330,30 @@ pub(crate) fn rotation(
         span.end
     };
     replace(text, line..end, "").map(Some)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn removing_a_dotted_policy_preserves_the_other_inline_fields() -> Result<()> {
+        let text = "profiles = { default.KEY.held_by = 'alice', default.KEY.rotation = 'daily', other.KEY.held_by = 'bob' } # retain\r\n";
+        let expected = text.replace(", default.KEY.rotation = 'daily'", "");
+        assert_eq!(rotation(text, "default", "KEY", None)?, Some(expected));
+        Ok(())
+    }
+
+    #[test]
+    fn a_comma_in_a_comment_does_not_separate_members() -> Result<()> {
+        let text = "[groups.ops]\nmembers = ['alice', # work, only\n 'bob' # personal, only\n]\n";
+        let Removal::Removed(edited) = remove_member(text, "ops", "bob")? else {
+            return Err(invalid());
+        };
+        assert_eq!(
+            edited,
+            "[groups.ops]\nmembers = ['alice' # work, only\n  # personal, only\n]\n"
+        );
+        Ok(())
+    }
 }
