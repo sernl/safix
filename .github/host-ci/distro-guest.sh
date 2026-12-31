@@ -5,6 +5,9 @@ export PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
 ID=$(grep '^ID=' /etc/os-release | cut -d= -f2)
 echo "$ID: $1"
 if [[ $ID == fedora ]]; then getenforce | grep -x Enforcing; fi
+if [[ $ID == fedora ]]; then
+    trap 'journalctl -b -u nginx -u safix --no-pager; dmesg | grep -F "safix:"; ausearch -m avc -i | grep -Ei "safix|httpd_t|nginx"' ERR
+fi
 check_avc() {
     systemctl is-active auditd
     local rc=0 denials
@@ -17,7 +20,7 @@ check_store() {
     test -s /run/safix/session
     if [[ $ID == fedora ]]; then
         ls -Zd /etc/systemd/system/safix.service /var/lib/safix /run/safix /run/safix.d /run/safix/session
-        matchpathcon -V /etc/systemd/system/safix.service /var/lib/safix /run/safix
+        matchpathcon -V /etc/systemd/system/safix.service /var/lib/safix /run/safix /run/safix.d /run/safix/session
         findmnt /run/safix.d
         check_avc
     fi
@@ -68,11 +71,11 @@ EOF
         if [[ $ID == fedora ]]; then systemctl reboot --no-block; else reboot; fi
         ;;
     booted)
-        ! cmp -s /proc/sys/kernel/random/boot_id /root/before-reboot
+        [[ $(</root/before-reboot) != "$(</proc/sys/kernel/random/boot_id)" ]]
         ;;
     verify)
         if [[ $ID == fedora ]]; then
-            journalctl -b -k -g 'safix: initrd installation succeeded'
+            dmesg | grep -F 'safix: initrd installation succeeded'
             systemctl is-active safix nginx
             pid=$(systemctl show -p MainPID --value nginx)
             grep -aF ':httpd_t:' "/proc/$pid/attr/current"
@@ -119,7 +122,7 @@ EOF
         test ! -e /var/lib/safix/setup.json
         if [[ $ID == fedora ]]; then
             test ! -e /etc/systemd/system/safix.service
-            if journalctl -b -k -g 'safix: initrd installation'; then exit 1; fi
+            if dmesg | grep -F 'safix: initrd installation'; then exit 1; fi
             check_avc
         else
             test ! -e /etc/init.d/safix

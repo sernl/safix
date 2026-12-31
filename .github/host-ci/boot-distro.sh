@@ -18,8 +18,10 @@ case $1 in
         image=alpine-3.25.1-x86_64-cloudinit-r0.qcow2
         curl --retry 3 -fsSLO "https://dl-cdn.alpinelinux.org/alpine/v3.25/releases/cloud/$image"
         echo "4d63904efaf98fa2ac46b15a5ba5260e961e8638c328705ff410aa7246211d4c68c91b736d2a442b562cf3521ea7428b107a08d97b7de60db2610db8fd5bf641  $image" | sha512sum -c -
-        export cloud_setup='  - apk add --no-cache sudo bash age util-linux
-  - echo "tester ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/tester'
+        export cloud_setup='  - apk add --no-cache --repository https://dl-cdn.alpinelinux.org/alpine/v3.25/community sudo bash age util-linux openssh-sftp-server
+  - echo "tester ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/tester
+  - rc-service sshd start'
+        printf 'version: 1\nconfig:\n  - type: physical\n    name: eth0\n    subnets:\n      - type: dhcp4\n' >network-config
         ;;
     *) exit 2 ;;
 esac
@@ -44,9 +46,9 @@ revision = "1.0"
 [users.alice]
 recipient = "$(age-keygen -y "$SAFIX_AGE_KEY_FILE")"
 [users.early]
-recipient = "$(cd .. && remote age-keygen -y /root/early.txt)"
+recipient = "$(remote age-keygen -y /root/early.txt)"
 [machines.web]
-recipient = "$(cd .. && remote age-keygen -y /root/web.txt)"
+recipient = "$(remote age-keygen -y /root/web.txt)"
 identity.key_file = "/root/web.txt"
 installer.accept_unencrypted_identity = true
 [profiles.default]
@@ -61,23 +63,26 @@ safix fix --yes
 git add -A
 git commit --allow-empty -qm policy
 mint() { head -c 24 /dev/urandom | base64 | safix set alice "$1"; }
-verify() { safix get alice session | (cd .. && remote cmp -s - /run/safix/session); }
+verify() { safix get alice session | remote cmp -s - /run/safix/session; }
 mint session
 if [[ $1 == fedora ]]; then mint unlock; fi
 PATH="$work:$PATH" safix deploy web --to web
 verify
-(cd .. && step deployed)
-(cd .. && step reboot)
-(cd .. && ready bash distro-guest.sh booted)
-(cd .. && step verify)
+step deployed
+step reboot
+ready bash distro-guest.sh booted
+step verify
 verify
+previous=$(safix get alice session | sha256sum)
 mint session
 safix bundle web --output ../new
-(cd .. && scp "${options[@]}" -P 2222 -r new tester@127.0.0.1: && step update)
+scp "${options[@]}" -P 2222 -r ../new tester@127.0.0.1:
+step update
 verify
-(cd .. && step rollback)
-if verify; then exit 1; fi
-(cd .. && step remove)
-(cd .. && step reboot)
-(cd .. && ready bash distro-guest.sh booted)
-(cd .. && step removed)
+[[ $(safix get alice session | sha256sum) != "$previous" ]]
+step rollback
+[[ $(remote sha256sum /run/safix/session | cut -d' ' -f1) == "${previous%% *}" ]]
+step remove
+step reboot
+ready bash distro-guest.sh booted
+step removed

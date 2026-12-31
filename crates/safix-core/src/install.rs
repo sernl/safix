@@ -531,7 +531,7 @@ pub fn run(manifest_path: &Path, options: &Options, progress: &dyn Progress) -> 
             if manifest.user_mode && options.check_mode == CheckMode::Off {
                 expand_user_paths(&mut manifest, &runtime_directory()?);
             }
-            install(manifest, *options, progress, propagate)
+            install(manifest, *options, progress, None, propagate)
         }
     }
 }
@@ -542,6 +542,7 @@ pub(crate) fn install(
     mut manifest: Manifest,
     options: Options,
     progress: &dyn Progress,
+    label_store: Option<fn(&Path) -> Result<()>>,
     hooks: impl FnOnce(&BTreeSet<String>, &BTreeSet<String>, bool) -> Result<()>,
 ) -> Result<()> {
     let templates: Vec<_> = std::mem::take(&mut manifest.templates)
@@ -575,6 +576,9 @@ pub(crate) fn install(
     let symlink_path = PathBuf::from(&manifest.symlink_path);
     refuse_occupied_store(&symlink_path)?;
     mount_store(&manifest, &mount_point, keys_gid, progress)?;
+    if let Some(label) = label_store {
+        label(&mount_point)?;
+    }
     let placed = CopyRecord::read(&mount_point)?;
     refuse_copy_destinations(&manifest, entries(), &mount_point, &placed)?;
     let identity = assemble_identity(&manifest, &mount_point, progress)?;
