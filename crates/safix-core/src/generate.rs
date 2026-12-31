@@ -698,11 +698,8 @@ fn run_one(
     let mine = plan.for_user(user).ok_or_else(missing_generator)?;
     let outputs = mine.outputs.get(generator).cloned().unwrap_or_default();
 
-    let record = workspace
-        .resolve(user, generator)?
-        .generator
-        .as_ref()
-        .ok_or_else(missing_generator)?;
+    let placement = workspace.resolve(user, generator)?;
+    let record = placement.generator.as_ref().ok_or_else(missing_generator)?;
 
     let mut targets = Vec::with_capacity(outputs.len());
     let mut records = Records {
@@ -739,16 +736,13 @@ fn run_one(
     }
 
     if let Some(service) = &record.service {
-        let placement = workspace.resolve(user, generator)?;
-        return crate::service_rotation::rotate(
+        let promoted = crate::service_rotation::rotate(
             workspace, progress, generator, placement, record, service, false,
-        )
-        .map(|promoted| {
-            if promoted {
-                Outcome::Ran
-            } else {
-                Outcome::Skipped
-            }
+        )?;
+        return Ok(if promoted {
+            Outcome::Ran
+        } else {
+            Outcome::Skipped
         });
     }
 

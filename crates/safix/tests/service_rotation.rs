@@ -145,7 +145,7 @@ impl Api {
         }
         if op == "/issue" {
             assert!(self.active.iter().any(|s| s.as_bytes() == data));
-            self.changes += 1;
+            self.changes = self.changes.saturating_add(1);
             self.active.push(format!("issued-{}", self.changes));
             return self.active.last().unwrap();
         }
@@ -164,12 +164,12 @@ impl Api {
                     self.active.clear();
                 }
                 self.active.push(new.to_owned());
-                self.changes += 1;
+                self.changes = self.changes.saturating_add(1);
                 "changed"
             }
             ("/retire", (true, true)) => {
                 self.active.retain(|s| s != old);
-                self.retirements += 1;
+                self.retirements = self.retirements.saturating_add(1);
                 "retired"
             }
             _ => panic!("invalid operation or neither credential works"),
@@ -219,14 +219,14 @@ impl Api {
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();
-        let mut count = 0;
+        let mut count = 0_usize;
         let started = Instant::now();
         while child.try_wait().unwrap().is_none() {
             assert!(started.elapsed() < Duration::from_secs(45));
             match self.socket.accept() {
                 Ok((mut stream, _)) => {
                     let result = self.request(&mut stream);
-                    count += 1;
+                    count = count.saturating_add(1);
                     if Some(count) == kill_at {
                         f.run(ROTATE)
                             .expect_refusal("exclusive checkout")

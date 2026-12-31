@@ -369,6 +369,13 @@ pub enum Act {
 }
 
 impl Act {
+    fn policy(&self) -> Option<&str> {
+        match self {
+            Self::Set(policy) => Some(policy),
+            Self::Unset => None,
+        }
+    }
+
     /// The word the report and the commit use.
     #[must_use]
     pub const fn as_str(&self) -> &'static str {
@@ -445,10 +452,7 @@ pub fn scaffold(
                 file: relative.clone(),
             })?;
 
-    let policy = match act {
-        Act::Set(policy) => Some(policy.as_str()),
-        Act::Unset => None,
-    };
+    let policy = act.policy();
     let edited = if let Some((profile, key)) = entry {
         let edited = edit::rotation(&original, &profile, &key, policy)?;
         if edited.is_none() {
