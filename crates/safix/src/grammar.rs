@@ -880,7 +880,7 @@ pub(crate) const UPLOAD: Grammar = Grammar {
 };
 
 const USER_SCOPE: Flag = Flag::switch("--user");
-const MACHINE: Flag = Flag::valued("--machine", Kind::Machine);
+pub(crate) const MACHINE: Flag = Flag::valued("--machine", Kind::Machine);
 const OUTPUT: Flag = Flag::valued("--output", Kind::Path);
 const GENERATE_KEY: Flag = Flag::switch("--generate-key");
 const INITRD_KEY: Flag = Flag::valued("--initrd-identity", Kind::Path);
@@ -907,7 +907,7 @@ pub(crate) const HOST_VERB: Grammar = Grammar {
     form: "host setup <name> [--from DIR [--trusted-roster DIGEST]] [--user [--machine NAME]] [--generate-key] [--yes] \
            [--initrd-identity PATH --accept-unencrypted-identity] [--rotate DIR] [--allow-disk-store] \
            | host setup|remove --user-store NAME [--yes] \
-           | host trust (--from DIR [--trusted-roster DIGEST] | --forget) [--user] \
+           | host trust --from DIR [--trusted-roster DIGEST] [--user] | host trust --forget [--user] \
            | host update [name] --from DIR [--user [--machine NAME]] \
            | host rollback|status [--user] | host remove [--user] [--yes]",
     summary: "manage local installation at boot or login",

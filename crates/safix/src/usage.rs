@@ -2002,10 +2002,10 @@ For signed projects, establish host trust on the receiving machine first.
 
 /// `safix host -h`.
 pub const HOST: &str = "\
-safix host setup <name> [--from DIR] [--user [--machine NAME]] [--generate-key] [--yes]
+safix host setup <name> [--from DIR [--trusted-roster DIGEST]]
+                 [--user [--machine NAME]] [--generate-key] [--yes]
                  [--initrd-identity PATH --accept-unencrypted-identity]
                  [--rotate DIR] [--allow-disk-store]
-                 [--trusted-roster DIGEST]
 safix host setup|remove --user-store NAME [--yes]
 safix host trust --from DIR [--trusted-roster DIGEST] [--user]
 safix host trust --forget [--user]

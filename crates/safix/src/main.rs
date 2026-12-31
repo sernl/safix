@@ -624,19 +624,20 @@ fn manage(action: safix_core::signing::Action<'_>) -> Result<ExitCode, Refusal> 
 }
 
 fn sign_command(args: &[String]) -> Result<ExitCode, Refusal> {
+    use grammar::{MACHINE, USER};
     use safix_core::signing::Action;
     let (args, full) = match args {
         [flag, rest @ ..] | [rest @ .., flag] if flag == grammar::FULL.spelling => (rest, true),
         _ => (args, false),
     };
     manage(match args {
-        [flag, name] if matches!(flag.as_str(), "--machine" | "--user") => {
-            return hosts::sign(name, None, flag == "--user", full);
+        [flag, name] if flag == MACHINE.spelling || flag == USER.spelling => {
+            return hosts::sign(name, None, flag == USER.spelling, full);
         }
-        [m, machine, u, person] if u == "--user" && m == "--machine" => {
+        [m, machine, u, person] if u == USER.spelling && m == MACHINE.spelling => {
             return hosts::sign(person, Some(machine), true, full);
         }
-        [u, person, m, machine] if u == "--user" && m == "--machine" => {
+        [u, person, m, machine] if u == USER.spelling && m == MACHINE.spelling => {
             return hosts::sign(person, Some(machine), true, full);
         }
         [arg] if !full && arg == grammar::ADOPT.spelling => Action::Adopt,
