@@ -7,6 +7,41 @@
   fleet,
 }:
 let
+  rejected =
+    name: native: declaration:
+    let
+      fleetPlan =
+        (moduleForm {
+          flake.safix = {
+            users.alice.recipient = "age1fixturedeclaaa0000000000000000000000000000000000000000000000";
+            machines.web = {
+              recipient = "age1web";
+            }
+            // native;
+          };
+        }).config.flake.safix.lib.installation
+          { machine = "web"; };
+      project = pkgs.writeTextDir "safix.toml" ''
+        [project]
+        name = "refused"
+        revision = "1.0"
+        [users.alice]
+        recipient = "age1fixturedeclaaa0000000000000000000000000000000000000000000000"
+        [machines.web]
+        recipient = "age1web"
+        ${declaration}
+      '';
+    in
+    if (builtins.tryEval (builtins.deepSeq fleetPlan true)).success then
+      throw "Nix accepted ${name}"
+    else
+      ''
+        if ${dump} plan ${project} web ""; then
+          echo 'Rust accepted ${name}' >&2
+          exit 1
+        fi
+      '';
+
   compare =
     name: root: projection: machine: user:
     let
@@ -110,6 +145,30 @@ compare "fleet-system" (fixtures + "/fleet") fleet "web" null
 + compare "fleet-person" (fixtures + "/fleet") fleet "web" "alice"
 + compare "fleet-alone" (fixtures + "/fleet") fleet "alice" "alice"
 + compare "fleet-pending" (fixtures + "/fleet") fleet "spare" null
++ rejected "identity in the store" {
+  identity.keyFile = "/nix/store/key";
+} ''identity.key_file = "/nix/store/key"''
++ rejected "relative destination" {
+  templates.env = {
+    path = "etc/token";
+    content = "data";
+  };
+} ''templates.env = {path = "etc/token", content = "data"}''
++ rejected "malformed permissions" {
+  templates.env = {
+    mode = "0800";
+    content = "data";
+  };
+} ''templates.env = {mode = "0800", content = "data"}''
++ rejected "conversion missing its source" {
+  convertedSecrets.cert = {
+    from = "absent";
+    type = "x509_certificate";
+  };
+} ''converted_secrets.cert = {from = "absent", type = "x509_certificate"}''
++ rejected "negative retention" {
+  installer.keepGenerations = -1;
+} "installer.keep_generations = -1"
 +
   lib.concatMapStrings
     (
