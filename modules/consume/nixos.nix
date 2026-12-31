@@ -53,6 +53,9 @@ in
     };
 
   config = {
+    system.activationScripts.safixVerifyPublic = lib.mkIf (common.signed cfg && !cfg.enable) (
+      lib.stringAfter [ ] (common.publicDependency { inherit cfg pkgs; })
+    );
     environment = lib.mkIf cfg.secretspecProvider.enable {
       systemPackages = [ cfg.installer.package ];
       # `mode` makes the entry a copy: secretspec refuses a claim that is not

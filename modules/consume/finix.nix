@@ -124,6 +124,9 @@ in
       platform = "Finix";
     })
     {
+      system.activation.scripts.safixVerifyPublic = lib.mkIf (common.signed cfg && !cfg.enable) (
+        lib.stringAfter [ ] (common.publicDependency { inherit cfg pkgs; })
+      );
       safix.secrets =
         let
           resolved = common.resolvedFor {

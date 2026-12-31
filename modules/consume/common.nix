@@ -695,7 +695,36 @@ let
     else
       sources // convertedEntries { inherit cfg sources; };
 
-  assertionsFor = { cfg, configured }: [
+  signed = cfg: cfg.lib != null && cfg.lib ? signing;
+  signingErrors =
+    cfg:
+    lib.optionals (signed cfg) (
+      lib.optional (!cfg.installer.validate)
+        "safix: signatures are required. Remove safix.installer.validate = false so the build can verify each file."
+      ++ lib.optional (isPending cfg)
+        "safix: a pending machine skips document validation. Enrol its recipient before building a signed profile."
+    );
+  verifier =
+    { cfg, pkgs }:
+    import ./verify.nix {
+      inherit lib pkgs;
+      registry = cfg.lib;
+      validator = cfg.installer.validationPackage;
+    };
+  publicDependency =
+    args:
+    let
+      errors = signingErrors args.cfg;
+    in
+    if errors != [ ] then
+      throw (lib.concatStringsSep "\n" errors)
+    else
+      "test -f ${(verifier args).publicCheck}";
+
+  assertionsFor = { cfg, configured }: map (message: {
+    assertion = false;
+    inherit message;
+  }) (signingErrors cfg) ++ [
     {
       assertion = cfg.lib != null || !configured;
       message = flakelessMessage;
@@ -1046,7 +1075,7 @@ let
       useTmpfs ? (scope == "system" && cfg.installer.useTmpfs),
     }:
     let
-      errors = deploymentErrors cfg;
+      errors = signingErrors cfg ++ deploymentErrors cfg;
       pending = isPending cfg;
       # Nothing opens a pending machine's documents, which may not have been
       # written yet, so its manifest names them as text and is held to its schema.
@@ -1104,7 +1133,7 @@ let
           }
           // lib.optionalAttrs pending { pendingMachine = cfg.machine; }
         );
-        checkPhase = ''
+        checkPhase = if signed cfg then (verifier { inherit cfg pkgs; }).manifestCheck files else ''
           ${cfg.installer.validationPackage}/bin/safix install --check-mode=${
             if validate then "document" else "manifest"
           } --ignore-passwd "$out"
@@ -1137,6 +1166,8 @@ in
     exportEnvironment
     boundedInstall
     makeManifest
+    signed
+    publicDependency
     privatePath
     darwinReloadRefusals
     phaseSuffix

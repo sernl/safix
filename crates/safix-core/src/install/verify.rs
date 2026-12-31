@@ -21,7 +21,7 @@ struct Plan {
 struct Inventory {
     owners: String,
     directory: String,
-    statement: PathBuf,
+    statement: Option<PathBuf>,
     members: BTreeMap<String, Option<PathBuf>>,
 }
 
@@ -50,7 +50,12 @@ impl Inventory {
         unchecked: &mut BTreeSet<&PathBuf>,
     ) -> Result<()> {
         let record = Statement::verify(
-            &read(&self.statement)?,
+            &read(self.statement.as_deref().ok_or_else(|| {
+                refuse(format!(
+                    "Missing {}. Restore it or review with safix sign {path}.",
+                    crate::signing::statement_path(path)
+                ))
+            })?)?,
             repository,
             signers,
             path,

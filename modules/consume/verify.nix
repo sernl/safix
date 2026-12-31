@@ -1,0 +1,60 @@
+{
+  lib,
+  pkgs,
+  registry,
+  validator ? pkgs.pkgsBuildBuild.safix,
+}:
+let
+  inherit (registry.signingRoots) declarations documents;
+  source = path: documents + "/${path}";
+  member = path: if builtins.pathExists (source path) then source path else null;
+  placements = lib.concatMap builtins.attrValues (builtins.attrValues registry.placements);
+  grouped = lib.groupBy (p: p.file) placements;
+
+  # Evaluation cannot tell us which publicValue calls contributed to the system.
+  public = lib.any (p: p.public != null && builtins.pathExists (source p.public));
+  inventory =
+    file: entries:
+    let
+      first = builtins.head entries;
+      paths = lib.concatMap (p: [
+        p.file
+        p.public
+        p.definitionRecord
+        p.stampRecord
+        p.audienceRecord
+      ]) entries;
+    in
+    {
+      owners = lib.concatStringsSep ", " (lib.unique (map (p: p.owner) entries));
+      directory = builtins.dirOf (if first.logicalFile == null then file else first.logicalFile);
+      statement = member first.statement;
+      members = lib.genAttrs (lib.filter (path: path != null) paths) member;
+    };
+  plan =
+    installed:
+    let
+      required = lib.genAttrs (map toString installed) (_: true);
+      selected = lib.filterAttrs (file: entries: required ? ${toString (source file)} || public entries) grouped;
+    in
+    pkgs.writeText "safix-verification.json" (
+      builtins.toJSON {
+        inherit (registry.signing) signers;
+        roster = declarations + "/.safix/roster";
+        files = lib.mapAttrs inventory selected;
+      }
+    );
+  check = installed: manifest: ''
+    export HOME="$(mktemp -d)"
+    export TMPDIR="$(mktemp -d)"
+    export PATH="${pkgs.buildPackages.openssh}/bin:$PATH"
+    ${validator}/bin/safix install --check-mode=signed --ignore-passwd ${manifest} < ${plan installed}
+  '';
+in
+{
+  manifestCheck = installed: check installed ''"$out"'';
+  publicCheck = pkgs.runCommand "safix-public-outputs" { } ''
+    ${check [ ] "-"}
+    touch "$out"
+  '';
+}
