@@ -1157,7 +1157,14 @@ impl Ceremony<'_> {
             &written_vault,
             &written_declaration,
             &identity,
-        )?;
+        )
+        .map_err(|error| {
+            if written_vault.is_empty() {
+                error
+            } else {
+                self.workspace.vault_commit_error(error)
+            }
+        })?;
 
         // Only the vault-commit branch of `commit_two_roots` above actually
         // landed a vault-root commit: `written_vault` empty means it

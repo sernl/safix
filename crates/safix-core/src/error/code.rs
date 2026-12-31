@@ -242,6 +242,7 @@ refusal_codes! {
     ClanMachineListFailed => "safix::clan_machine_list_failed",
     VaultDeclaredWithoutRoot => "safix::vault_declared_without_root",
     VaultUnfetched => "safix::vault_unfetched",
+    VaultCommitFailed => "safix::vault_commit_failed",
     VaultRecordFailed => "safix::vault_record_failed",
     VaultRootWithoutDeclaration => "safix::vault_root_without_declaration",
     VaultNotARepository => "safix::vault_not_a_repository",

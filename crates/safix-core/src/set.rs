@@ -35,7 +35,7 @@ use crate::progress::{Progress, log, note};
 use crate::secret::Secret;
 use crate::sops::document;
 use crate::workspace::Workspace;
-use crate::{git, scratch, stamps};
+use crate::{scratch, stamps};
 
 /// Where the value comes from.
 ///
@@ -208,11 +208,15 @@ pub fn run_committing(
     // for a write that did not happen. Staging the one path is what makes the
     // question answerable, and it is the same staging the commit below repeats.
     let value_path = std::slice::from_ref(&relative);
-    workspace.git().stage(workspace.vault_root(), value_path)?;
+    workspace
+        .git()
+        .stage(workspace.vault_root(), value_path)
+        .map_err(|error| workspace.vault_commit_error(error))?;
     let mut written = vec![relative.clone()];
     if workspace
         .git()
-        .has_staged_changes(workspace.vault_root(), value_path)?
+        .has_staged_changes(workspace.vault_root(), value_path)
+        .map_err(|error| workspace.vault_commit_error(error))?
     {
         // After the value is in place and before the commit that names both, so
         // the stamp and the value it dates land in one commit or in none.
@@ -221,13 +225,11 @@ pub fn run_committing(
     }
 
     let identity = workspace.git().author_identity(workspace.root())?;
-    git::commit_written_files(
-        workspace.git(),
-        workspace.vault_root(),
+    workspace.commit_vault_files(
         progress,
         workspace.vault_message(subject),
         &written,
-        Some(&identity),
+        &identity,
     )?;
     crate::pending::disclose(workspace, progress, std::slice::from_ref(&relative))?;
     if workspace.vault_root() != workspace.root() {

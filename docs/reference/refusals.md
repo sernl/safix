@@ -448,6 +448,7 @@ The targets added since the Secret Service share these codes; each message names
 | --- | --- | --- |
 | `safix::vault_declared_without_root` | A vault is declared and `SAFIX_VAULT_ROOT` names no path | Set it to the vault repository's working tree before running safix again |
 | `safix::vault_unfetched` | The nested vault checkout is absent or empty | Fetch it with the submodule or clone command the refusal prints |
+| `safix::vault_commit_failed` | Git did not confirm the vault commit, so safix did not attempt the declaration commit | Check the vault’s status and last commit with the printed commands, resolve the git error and review staged files before retrying |
 | `safix::vault_record_failed` | The vault commit succeeded but its submodule update failed | Check the vault commit and run the printed commit command in the declaration repository |
 | `safix::vault_root_without_declaration` | `SAFIX_VAULT_ROOT` names a path and no vault is declared | Declare the vault or unset the variable; a declaration removed without first running the rollback is recovered by re-declaring it |
 | `safix::vault_not_a_repository` | The named path is not a git repository | The vault root must name a git repository's working tree |
