@@ -2068,6 +2068,15 @@ pub enum Error {
         remedy: String,
     },
 
+    /// The vault write did not reach the declaration commit.
+    #[error(
+        "Could not confirm the vault commit. No declaration commit was attempted. Run git -C {path} status and git -C {path} log -1, resolve the git error and review any staged files before retrying."
+    )]
+    VaultCommitFailed {
+        /// The shell-quoted checkout path relative to the declaration repository.
+        path: String,
+    },
+
     /// A vault commit exists but the outer gitlink could not be updated.
     #[error(
         "The vault commit {commit} succeeded, but recording it in the declaration repository failed. Check that the vault is still at {commit}, then run git commit -m 'chore(safix): record the vault commit' -- {path} in the declaration repository."
