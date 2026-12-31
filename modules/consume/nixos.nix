@@ -1,5 +1,5 @@
 # System-scope selection. Registry policy and explicit ciphertext imports are
-# resolved once; installer.nix owns activation and the two independent stores.
+# resolved once; the installer owns activation and the independent stores.
 {
   config,
   options,
@@ -31,8 +31,10 @@ in
       inherit cfg;
       userDefault = null;
       userDefaultText = lib.literalExpression "null";
-      hostnameDefault = config.networking.hostName;
-      hostnameDefaultText = lib.literalExpression "config.networking.hostName";
+      hostnameDefault = if systemManager then null else config.networking.hostName;
+      hostnameDefaultText = lib.literalExpression (
+        if systemManager then "null" else "config.networking.hostName"
+      );
       secretsType = lib.types.attrsOf (common.secretEntryType { inherit cfg; });
     }
     // {
@@ -61,7 +63,8 @@ in
         source = common.secretspecClaim {
           inherit pkgs;
           package = cfg.installer.validationPackage;
-          executable = "/run/current-system/sw/bin/safix";
+          executable =
+            if systemManager then "/run/system-manager/sw/bin/safix" else "/run/current-system/sw/bin/safix";
         };
         mode = "0444";
       };

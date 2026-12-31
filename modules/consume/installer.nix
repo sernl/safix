@@ -5,8 +5,9 @@
   lib,
   pkgs,
   ...
-}:
+}@args:
 let
+  systemManager = args.safixSystemManager or false;
   common = import ./common.nix {
     inherit lib;
     scope = "system";
@@ -355,9 +356,7 @@ let
         WantsMountsFor = identityMounts;
       };
     };
-in
-{
-  options.safix.installer = common.installerOptions { inherit cfg pkgs; } // {
+  declarations.safix.installer = common.installerOptions { inherit cfg pkgs; } // {
     useTmpfs = lib.mkOption {
       type = lib.types.bool;
       default = false;
@@ -371,7 +370,8 @@ in
     useSystemdActivation = lib.mkOption {
       type = lib.types.bool;
       default =
-        (options.systemd ? sysusers && config.systemd.sysusers.enable)
+        systemManager
+        || (options.systemd ? sysusers && config.systemd.sysusers.enable)
         || (options.services ? userborn && config.services.userborn.enable);
       defaultText = lib.literalExpression "(options.systemd ? sysusers && config.systemd.sysusers.enable) || (options.services ? userborn && config.services.userborn.enable)";
       description = "Install with units instead of legacy activation scripts. Defaults from the host's user-management mechanism.";
@@ -391,11 +391,11 @@ in
   # Declared by NixOS without `apply`, which is what lets this one reach every
   # boot loader's definition; a host with no bootloader-phase entry gets the
   # definition back untouched.
-  options.system.build.installBootLoader = lib.mkOption {
+  declarations.system.build.installBootLoader = lib.mkOption {
     apply = loader: if hasBootloader then withBootloaderSecrets loader else loader;
   };
 
-  options.safix.initrd = {
+  declarations.safix.initrd = {
     identity.keyFile = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
       default = null;
@@ -420,12 +420,12 @@ in
     };
   };
 
-  options.safix.identity.deriveHostKeys = lib.mkOption {
+  declarations.safix.identity.deriveHostKeys = lib.mkOption {
     type = lib.types.bool;
     default = true;
     description = "Derive SSH identities from OpenSSH host keys of the types `safix.identity.deriveHostKeyTypes` names when no explicit identity is configured. Keys in either safix store are excluded.";
   };
-  options.safix.identity.deriveHostKeyTypes = lib.mkOption {
+  declarations.safix.identity.deriveHostKeyTypes = lib.mkOption {
     type = lib.types.listOf (
       lib.types.enum [
         "ed25519"
@@ -435,7 +435,7 @@ in
     default = [ "ed25519" ];
     description = "The host key types a derived identity is taken from, in the order they are tried. An ed25519 key is converted to an age identity; an RSA key is not converted, because age and sops decrypt with it directly, and it decrypts only what is wrapped to its `ssh-rsa` line, which must be 2048 bits or more. The default derives from ed25519 host keys only; add `\"rsa\"` where a host's files are wrapped to its RSA host key, as on a host migrated from agenix that never had an ed25519 key.";
   };
-  options.safix.identity.derivedHostKeys = lib.mkOption {
+  declarations.safix.identity.derivedHostKeys = lib.mkOption {
     type = lib.types.listOf lib.types.str;
     readOnly = true;
     internal = true;
@@ -447,7 +447,8 @@ in
         && cfg.identity.sshKeyPaths == [ ]
         && cfg.identity.sshKeyCommand == null
         && (
-          config.services.openssh.enable
+          systemManager
+          || config.services.openssh.enable
           || (options.services.openssh ? generateHostKeys && config.services.openssh.generateHostKeys)
         )
       then
@@ -470,7 +471,7 @@ in
     description = "Derived host identity paths shared by the manifest, preflight and mount ordering.";
   };
 
-  config = lib.mkMerge [
+  nixos = lib.mkMerge [
     # Outside the enable gate: a specialisation may enable what this
     # configuration does not.
     {
@@ -755,4 +756,25 @@ in
       );
     })
   ];
-}
+in
+if systemManager then
+  {
+    inherit
+      entries
+      hasEarly
+      identityGenerator
+      identitySshKeyPaths
+      installerScript
+      lateAfterUnits
+      linkOf
+      mountOf
+      unitBase
+      usersInstallerScript
+      ;
+    inherit (declarations) safix;
+  }
+else
+  {
+    options = declarations;
+    config = nixos;
+  }

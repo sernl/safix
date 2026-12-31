@@ -117,6 +117,7 @@ pub mod lastpass;
 mod lock_bump;
 pub mod macos_keychain;
 mod manager;
+pub mod merge;
 pub mod migrate;
 pub mod model;
 pub mod nix;

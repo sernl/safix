@@ -112,6 +112,24 @@ committed to git is still in its history and in every clone: the run says so,
 and each of its values is to be replaced at its issuer and set again.
 ";
 
+/// `safix merge -h`.
+pub const MERGE: &str = "\
+safix merge [--ours <entry>...] [--theirs <entry>...] [--accept-recipients]
+safix merge --ours-all [--accept-recipients]
+safix merge --theirs-all [--accept-recipients]
+safix merge --setup
+safix merge --driver <base> <ours> <theirs> <path>
+
+Resolve encrypted Git conflicts by entry and stage the result without committing.
+Review and resolve declarations first. Independent edits need no choice.
+Repeat --ours or --theirs to force a choice by entry or user/entry.
+Use --ours-all or --theirs-all for disputed entries only.
+Use --accept-recipients to authorize the listed new SOPS recipients without prompting.
+During rebase ours is the checkout being rebased onto, theirs the replayed commit.
+Use --setup to install this clone's merge driver and update .gitattributes.
+Only Git should invoke --driver with its three temporary files and the path.
+";
+
 /// `safix prune -h`.
 pub const PRUNE: &str = "\
 safix prune [--yes]
@@ -2178,6 +2196,8 @@ safix \u{2014} secrets by declaration name, with explicit migration and key cust
                                                     mint values from generators
   safix check    [<user>]                           report drift, change nothing
   safix fix      [--yes]                            converge policy and ciphertext
+  safix merge    [--ours <entry>...] [--theirs <entry>...] [--accept-recipients]  resolve encrypted Git conflicts
+  safix merge    --ours-all [--accept-recipients] | --theirs-all [--accept-recipients] | --setup
   safix prune    [--yes]                            remove generated files no declaration names
   safix audit    [<target>] [<mapping>...]          report bridge or mirror drift
   safix sync     [<target>] [<mapping>...]          converge declared relationships

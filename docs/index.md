@@ -17,6 +17,7 @@ Each is a complete tree under [`examples/`](../examples/README.md) that this rep
 - [`examples/nixos/`](../examples/nixos): one NixOS host in a plain flake, with one secret read by one service.
 - [`examples/nixos-dendritic/`](../examples/nixos-dendritic): the same host in a flake-parts flake where every file is a module, loaded with import-tree.
 - [`examples/home-manager/`](../examples/home-manager): a person's own secret, in a standalone home-manager profile and in one inside NixOS.
+- [`examples/system-manager/`](../examples/system-manager): an Ubuntu or Debian host that gives a backup service its password as a systemd credential.
 - [`examples/without-nix/`](../examples/without-nix): the commands that take a `.env` file to `safix run`, with `safix.toml` and no Nix.
 - [`examples/nix-darwin/`](../examples/nix-darwin): one Mac, one secret and the launchd daemon reading it, walked in [nix-darwin](guides/nix-darwin.md).
 
@@ -28,6 +29,7 @@ Each is a complete tree under [`examples/`](../examples/README.md) that this rep
 ## Guides
 
 - [Onboarding an existing project](guides/onboarding-an-existing-project.md): from a plaintext `.env` to encrypted values and `safix run`, and what the dotenv reader refuses.
+- [Merging encrypted files](guides/merging.md): resolve Git conflicts by entry, keep generated files together and optionally install a merge driver.
 - [Handing secrets to a process](guides/process-delivery.md): scopes, `safix run`, `safix env` in each format, and what each way of delivering exposes.
 - [Certificates and keys](guides/certificates-and-keys.md): a leaf, a chain or a private key out of one stored bundle, as PEM or DER, for a process and on a host.
 - [Using safix in CI](guides/ci.md): a runner identity, a GitHub Actions job reading one scope, and a drift report with no identity.
@@ -35,6 +37,7 @@ Each is a complete tree under [`examples/`](../examples/README.md) that this rep
 - [Unattended hosts](guides/unattended-hosts.md): machine identities against human ones, derived host keys, and the GnuPG caveats.
 - [A Linux server without Nix](guides/servers-without-nix.md): send a bundle over SSH, order services and install before the root filesystem mounts.
 - [A Mac without Nix](guides/macs-without-nix.md): install a boot daemon or a login agent.
+- [System Manager](guides/system-manager.md): installing system secrets on Linux without NixOS, ordering units and removing the stores.
 - [nix-darwin](guides/nix-darwin.md): the system scope on a Mac, its tmpfs store, launchd at boot, and what holds there that does not on NixOS.
 - [Inspectable recipients](guides/inspectable-recipients.md): choosing SOPS over raw age where the recipient roster has to be auditable, and what `fix --yes` authorizes.
 - [After removing access](guides/after-removing-access.md): removing a member, checking what narrowed, and rotating the value.

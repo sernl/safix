@@ -34,9 +34,17 @@ A change to it is a breaking change whether or not any rust changed.
 - Without Nix, use a Git submodule or a nested clone for the vault.
   Safix records changes to a submodule separately and `safix check` reports a different checkout.
 
+- [`safix merge`](docs/guides/merging.md) resolves Git conflicts by entry, verifies fresh encryption and stages the result without committing.
+  It names new SOPS recipients and asks for approval before granting access.
+  `safix merge --setup` installs an optional merge driver for the current clone.
+
+- `systemManagerModules.safix` installs secrets for systemd services and user creation on Debian, Ubuntu and other Linux distributions managed by System Manager.
+  See the [System Manager guide](docs/guides/system-manager.md).
+
 ### Fixed
 
 - A system without a `keys` group now uses root's group for store directories rather than `nogroup`.
+- `safix check` and commands that read an unmerged document now name the file and point to `safix merge`.
 - Evaluating a profile resolved every declaration again for each name its person holds, and since 0.7.0 twice for each, so a home-manager profile of a person with several hundred names took 46 seconds of processor time to evaluate where it now takes 13.
   The declarations are resolved once for each profile, and what a profile installs is unchanged.
 

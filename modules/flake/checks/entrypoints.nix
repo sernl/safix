@@ -1,6 +1,6 @@
 # Holds the module entrypoints a consumer reaches with no flake: that
 # `homeManagerModules` never drifts from `homeModules`, that each scope's
-# two published names are one value, and that all six are genuinely importable
+# two published names are one value, and that all are genuinely importable
 # with no flake anywhere in the importing tree.
 #
 # ── homeManagerModules is a plain alias ──
@@ -36,8 +36,8 @@
 # `lib.evalModules`'s own `.graph` records every module it collected through
 # `imports`, each carrying its own file path; flattened recursively, it
 # gives one predicate — does any reachable file's path fall under any
-# declared flake input's own store path — applicable uniformly to all six
-# values under test, `.safix` and `.default` on all three files alike. That
+# declared flake input's own store path — applicable uniformly to the
+# values under test, `.safix` and `.default` on each file alike. That
 # uniformity is not optional here:
 # flake-parts declares `flake.nixosModules` as `lazyAttrsOf deferredModule`,
 # and does not know `flake.homeModules` at all (safix imports no
@@ -93,6 +93,7 @@
       homeManagerModules = config.flake.homeManagerModules;
       nixosModules = config.flake.nixosModules;
       darwinModules = config.flake.darwinModules;
+      systemManagerModules = config.flake.systemManagerModules;
 
       bareFixtureBase = {
         config = {
@@ -104,8 +105,6 @@
         { modules }:
         lib.evalModules {
           modules = [ bareFixtureBase ] ++ modules;
-          # Only `home.nix`'s function signature requires `pkgs`; nothing
-          # `declaresLib` or `filesReachedFrom` reads ever forces it.
           specialArgs.pkgs = { };
         };
 
@@ -172,6 +171,8 @@
         "nixosModules.default" = nixosModules.default;
         "darwinModules.safix" = darwinModules.safix;
         "darwinModules.default" = darwinModules.default;
+        "systemManagerModules.safix" = systemManagerModules.safix;
+        "systemManagerModules.default" = systemManagerModules.default;
       };
 
       vacuousFixture = {
@@ -218,6 +219,7 @@
             home = declaresLib homeModules.safix;
             nixos = declaresLib nixosModules.safix;
             darwin = declaresLib darwinModules.safix;
+            systemManager = declaresLib systemManagerModules.safix;
           };
 
           # One symmetric row: no published form names any flake input. It
@@ -227,10 +229,7 @@
             lib.filterAttrs (_name: namesAnyFlakeInput) publishedForms
           );
 
-          # Each scope's two names reach one module, which is what makes the
-          # row above a statement about three modules rather than six. Measured
-          # over the consumption files each name reaches rather than by `==`,
-          # for the reason `consumeFilesOf` records.
+          # Compare the consumption files reached, not the module wrappers.
           collapsed = {
             home = consumeFilesOf homeModules.default == consumeFilesOf homeModules.safix;
             nixos = consumeFilesOf nixosModules.default == consumeFilesOf nixosModules.safix;
@@ -238,6 +237,9 @@
             nixosReaches = consumeFilesOf nixosModules.default;
             darwin = consumeFilesOf darwinModules.default == consumeFilesOf darwinModules.safix;
             darwinReaches = consumeFilesOf darwinModules.default;
+            systemManager =
+              consumeFilesOf systemManagerModules.default == consumeFilesOf systemManagerModules.safix;
+            systemManagerReaches = consumeFilesOf systemManagerModules.default;
           };
 
           antiVacuity = {
@@ -258,6 +260,7 @@
             home = true;
             nixos = true;
             darwin = true;
+            systemManager = true;
           };
 
           publishedFormsNamingAnInput = [ ];
@@ -272,6 +275,8 @@
             ];
             darwin = true;
             darwinReaches = [ "modules/consume/darwin.nix" ];
+            systemManager = true;
+            systemManagerReaches = [ "modules/consume/system-manager.nix" ];
           };
 
           antiVacuity = {

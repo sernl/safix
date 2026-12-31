@@ -236,6 +236,23 @@ pub(crate) fn load_checked(
     repository_root: &Path,
     check: Check,
 ) -> Result<Declarations> {
+    merge(read_checked(path, repository_root, check, &|_| Ok(()))?)
+}
+
+pub(crate) fn read_files(
+    path: &Path,
+    repository_root: &Path,
+    check: &impl Fn(&str) -> Result<()>,
+) -> Result<Vec<DeclarationFile>> {
+    read_checked(path, repository_root, |_, _| Ok(()), check)
+}
+
+fn read_checked(
+    path: &Path,
+    repository_root: &Path,
+    check: Check,
+    check_name: &impl Fn(&str) -> Result<()>,
+) -> Result<Vec<DeclarationFile>> {
     let root = fs::canonicalize(repository_root).map_err(|_| Error::NotInsideRepository)?;
     let mut order = Vec::new();
     let mut stack = Vec::new();
@@ -248,8 +265,8 @@ pub(crate) fn load_checked(
     } else {
         Source::open(&root, relative, FILE_NAME, FILE_NAME, check)?
     };
-    visit(start, &root, &mut stack, &mut order, check)?;
-    merge(order)
+    visit(start, &root, &mut stack, &mut order, check, check_name)?;
+    Ok(order)
 }
 
 fn label(path: &Path, root: &Path) -> String {
@@ -265,12 +282,14 @@ fn visit(
     stack: &mut Vec<PathBuf>,
     order: &mut Vec<DeclarationFile>,
     check: Check,
+    check_name: &impl Fn(&str) -> Result<()>,
 ) -> Result<()> {
     let path = &source.path;
     let name = label(path, root);
     if order.iter().any(|file| file.file == name) {
         return Ok(());
     }
+    check_name(&name)?;
     let text = source.read(&name)?;
     let path = &source.path;
     let file = parse::parse_named(&text, &name)?;
@@ -287,7 +306,7 @@ fn visit(
         if stack.contains(&resolved.path) {
             return Err(refuse("extends this file again, which is a cycle"));
         }
-        visit(resolved, root, stack, order, check)?;
+        visit(resolved, root, stack, order, check, check_name)?;
     }
     stack.pop();
     order.push(file);
