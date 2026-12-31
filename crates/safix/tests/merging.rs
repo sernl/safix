@@ -11,7 +11,8 @@ const API: &str = "api-token";
 const MAIL: &str = "mail-password";
 
 fn set(f: &Fixture, name: &str, value: &str) {
-    f.set("alice", name, value).expect_success("writing a branch");
+    f.set("alice", name, value)
+        .expect_success("writing a branch");
 }
 
 fn git(f: &Fixture, root: &Path, args: &[&str]) -> bool {
@@ -24,7 +25,7 @@ fn git(f: &Fixture, root: &Path, args: &[&str]) -> bool {
         .current_dir(root)
         .env("PATH", path)
         .env("HOME", &f.work)
-        .env("SOPS_AGE_KEY_FILE", &f.key_file)
+        .env("SOPS_AGE_KEY_FILE", f.work.join("age-key.txt"))
         .args(args)
         .output()
         .unwrap()
@@ -60,7 +61,9 @@ fn merge_and_add_add_preserve_independent_edits_without_committing() {
             assert!(!result.succeeded());
             assert!(result.stderr.contains("safix merge"), "{}", result.stderr);
         }
-        let result = f.run(&["merge"]).expect_success("merging independent edits");
+        let result = f
+            .run(&["merge"])
+            .expect_success("merging independent edits");
         assert!(result.stderr.contains("git merge --continue"));
         assert_eq!(before, f.head());
         assert_both(&f);
@@ -82,8 +85,16 @@ fn rebase_and_cherry_pick_keep_git_stage_meanings() {
         assert_eq!(f.git(&["ls-files", "-u"]), index);
         assert_eq!(std::fs::read(f.repo.join(ALICE_FILE)).unwrap(), before);
         let result = f.run(&["merge", "--theirs", API]).expect_success(operation);
-        assert!(result.stderr.contains(&format!("git {operation} --continue")));
-        let expected = if operation == "rebase" { "local-edit" } else { "remote-edit" };
+        assert!(
+            result
+                .stderr
+                .contains(&format!("git {operation} --continue"))
+        );
+        let expected = if operation == "rebase" {
+            "local-edit"
+        } else {
+            "remote-edit"
+        };
         assert!(f.value(ALICE_FILE, API) == expected);
         assert!(f.git(&["ls-files", "-u"]).is_empty());
     }
@@ -93,13 +104,14 @@ fn rebase_and_cherry_pick_keep_git_stage_meanings() {
 fn git_runs_the_opt_in_driver_and_leaves_a_conflict_without_an_identity() {
     for available in [true, false] {
         let f = Fixture::new();
-        f.run(&["merge", "--setup"]).expect_success("installing driver");
+        f.run(&["merge", "--setup"])
+            .expect_success("installing driver");
         f.git(&["add", ".gitattributes"]);
         f.git(&["commit", "-m", "enable encrypted merges"]);
         diverge(&f, MAIL, true);
         let ours = std::fs::read(f.repo.join(ALICE_FILE)).unwrap();
         if !available {
-            std::fs::remove_file(&f.key_file).unwrap();
+            std::fs::remove_file(f.work.join("age-key.txt")).unwrap();
         }
         assert_eq!(git(&f, &f.repo, &["merge", "incoming"]), available);
         if available {

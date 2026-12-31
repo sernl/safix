@@ -1386,11 +1386,42 @@ pub(crate) fn write(
     let (age, pgp) = recipient_sets(destination, recipients)?;
     let exists = destination_exists(destination)?;
     let plaintext = prepare_plaintext(destination, value, identities, exists)?;
+    encrypt_document(
+        destination,
+        plaintext.as_slice(),
+        &age,
+        &pgp,
+        identities,
+        !destination.key.is_empty(),
+    )
+}
 
+pub(crate) fn write_json_document(
+    destination: &Source,
+    value: &Value,
+    recipients: &[String],
+    identities: &Identities,
+) -> crate::Result<()> {
+    if matches!(destination.format, Format::Dotenv | Format::Ini) {
+        check_text_document(value, destination)?;
+    }
+    let (age, pgp) = recipient_sets(destination, recipients)?;
+    let bytes = encode_private_json(value, u64::MAX)?;
+    encrypt_document(destination, bytes.expose(), &age, &pgp, identities, true)
+}
+
+fn encrypt_document(
+    destination: &Source,
+    plaintext: &[u8],
+    age: &[&str],
+    pgp: &[&str],
+    identities: &Identities,
+    json: bool,
+) -> crate::Result<()> {
     let mut command = if destination.format == Format::Age {
         let (mut command, _) = age_command(None);
         command.arg("--encrypt");
-        for recipient in &age {
+        for recipient in age {
             command.arg("--recipient").arg(recipient);
         }
         command.arg("-");
@@ -1415,10 +1446,10 @@ pub(crate) fn write(
             .arg("--config")
             .arg("/dev/null")
             .arg("--input-type")
-            .arg(if destination.key.is_empty() {
-                destination.format.as_str()
-            } else {
+            .arg(if json {
                 "json"
+            } else {
+                destination.format.as_str()
             })
             .arg("--output-type")
             .arg(destination.format.as_str());
@@ -1437,7 +1468,7 @@ pub(crate) fn write(
 
     let ciphertext = filter(
         &mut command,
-        Some(plaintext.as_slice()),
+        Some(plaintext),
         destination,
         "encrypt",
         None,

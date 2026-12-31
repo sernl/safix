@@ -37,6 +37,7 @@ pub struct Workspace {
     nix: Nix,
     git: Git,
     sops: Sops,
+    unmerged: OnceLock<crate::merge::Index>,
     placements: OnceLock<Placements>,
     audiences: OnceLock<Audiences>,
     governed_files: OnceLock<GovernedFiles>,
@@ -361,6 +362,7 @@ impl Workspace {
             nix,
             git,
             sops,
+            unmerged: OnceLock::new(),
             placements: OnceLock::new(),
             audiences: OnceLock::new(),
             governed_files: OnceLock::new(),
@@ -448,6 +450,13 @@ impl Workspace {
     ///
     /// Those of [`Workspace::absolute`].
     pub fn vault_absolute(&self, relative: &str) -> Result<PathBuf> {
+        if self.vault_root.join(".git").exists()
+            && cached(&self.unmerged, || crate::merge::index(self))?.contains_key(relative)
+        {
+            return Err(Error::ConflictEntries {
+                file: relative.to_owned(),
+            });
+        }
         beneath(&self.vault_root, relative, self.vault_root != self.root)
     }
 

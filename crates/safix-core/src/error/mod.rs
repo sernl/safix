@@ -483,10 +483,17 @@ pub enum Error {
     },
 
     /// The target file has unmerged conflict entries.
-    #[error("{file} has unmerged conflict entries. Resolve them before setting a secret.")]
+    #[error("{file} has unmerged conflict entries. Run safix merge before reading or writing it.")]
     ConflictEntries {
         /// The repository-relative path.
         file: String,
+    },
+
+    /// Encrypted conflicts could not be resolved safely.
+    #[error("{reason}")]
+    Merge {
+        /// Public paths, entry names and recovery instructions only.
+        reason: String,
     },
 
     /// The target file has changes a commit here would sweep up.

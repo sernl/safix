@@ -596,6 +596,25 @@ pub(crate) const FIX: Grammar = Grammar {
     forms: &[form(&[YES, VAULT_ROLLBACK], &[])],
 };
 
+pub(crate) const OURS: Flag = Flag::repeated("--ours", Kind::Entry);
+pub(crate) const THEIRS: Flag = Flag::repeated("--theirs", Kind::Entry);
+pub(crate) const OURS_ALL: Flag = Flag::switch("--ours-all");
+pub(crate) const THEIRS_ALL: Flag = Flag::switch("--theirs-all");
+pub(crate) const SETUP: Flag = Flag::switch("--setup");
+
+/// `safix merge`.
+pub(crate) const MERGE: Grammar = Grammar {
+    name: "merge",
+    form: "merge [--ours <entry>...] [--theirs <entry>...] | merge --ours-all | merge --theirs-all | merge --setup",
+    summary: "resolve encrypted Git conflicts",
+    forms: &[
+        form(&[OURS, THEIRS], &[]),
+        form(&[OURS_ALL], &[]),
+        form(&[THEIRS_ALL], &[]),
+        form(&[SETUP], &[]),
+    ],
+};
+
 /// `safix prune`.
 pub(crate) const PRUNE: Grammar = Grammar {
     name: "prune",
