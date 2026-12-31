@@ -58,7 +58,11 @@ signed_lifecycle() {
     machine boot
     sudo test ! -e "$state/next.json"
     if safix get alice token | sudo cmp -s - "$store/token"; then exit 1; fi
-    machine update --from "$work/rotated"
+    if [[ $(uname) == Linux ]]; then
+        PATH="$work:$PATH" safix deploy web --to safix-loop
+    else
+        machine update --from "$work/rotated"
+    fi
     machine boot
     verify
     approve sign --machine standby
@@ -124,6 +128,23 @@ PY
     if machine boot; then exit 1; fi
     verify
     sudo cp "$work/pinned" "$state/index.json"
+    sudo python3 - "$state/index.json" <<'PY'
+import json, pathlib, sys
+record = pathlib.Path(sys.argv[1])
+index = json.loads(record.read_bytes())
+index["trust"]["roster"] = "0" * 64
+record.write_text(json.dumps(index))
+PY
+    if machine boot; then exit 1; fi
+    verify
+    sudo cp "$work/pinned" "$state/index.json"
+    printf '\n[machines.web.templates.extra]\ncontent = "<safix:token>"\n' >>safix.toml
+    git commit -qam 'install a new template'
+    approve sign --machine web
+    safix bundle web --output "$work/revised"
+    machine update --from "$work/revised"
+    refuse_update rotated
+    safix get alice token | sudo cmp - "$store/extra"
 
     ssh-keygen -q -t ed25519 -N '' -f "$work/second-signer"
     cp safix.toml "$work/initial"
