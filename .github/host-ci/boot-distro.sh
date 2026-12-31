@@ -31,18 +31,22 @@ EOF
 }
 
 reboot_guest() {
+    local before
+    before=$(remote cat /proc/sys/kernel/random/boot_id)
     # sshd may stop before returning the reboot command's exit status.
     step reboot || [[ $? == 255 ]]
-    ready bash distro-guest.sh booted
+    ready bash distro-guest.sh booted "$before"
 }
 
 case $1 in
     fedora)
+        consumer=nginx.service
         image=Fedora-Cloud-Base-Generic-45-1.4.x86_64.qcow2
         curl --retry 3 -fsSLO "https://download.fedoraproject.org/pub/fedora/linux/releases/45/Cloud/x86_64/images/$image"
         echo "50bdc5e70f6a24f540932d15411c1c6ae9fcfa40fb990d876d83c5cc823b2ad0  $image" | sha256sum -c -
         ;;
     alpine)
+        consumer=consumer
         image=alpine-3.25.1-x86_64-cloudinit-r0.qcow2
         curl --retry 3 -fsSLO "https://dl-cdn.alpinelinux.org/alpine/v3.25/releases/cloud/$image"
         echo "4d63904efaf98fa2ac46b15a5ba5260e961e8638c328705ff410aa7246211d4c68c91b736d2a442b562cf3521ea7428b107a08d97b7de60db2610db8fd5bf641  $image" | sha512sum -c -
@@ -63,7 +67,9 @@ printf 'Host web\n HostName 127.0.0.1\n User tester\n Port 2222\n IdentityFile %
 printf '#!/bin/sh\nexec /usr/bin/ssh -F "%s/config" "$@"\n' "$work" >ssh
 chmod 700 ssh
 export SAFIX_AGE_KEY_FILE="$work/operator.txt"
-age-keygen -o "$SAFIX_AGE_KEY_FILE"
+kind=()
+if age-keygen --help 2>&1 | grep -q -- '-pq'; then kind=(-pq=false); fi
+age-keygen "${kind[@]}" -o "$SAFIX_AGE_KEY_FILE"
 mkdir repo
 cd repo
 git init -q
@@ -82,7 +88,7 @@ recipient = "$(remote age-keygen -y /root/web.txt)"
 identity.key_file = "/root/web.txt"
 installer.accept_unencrypted_identity = true
 [profiles.default]
-SESSION = { held_by = "alice", shared_with = ["web"], format = "age" }
+SESSION = { held_by = "alice", shared_with = ["web"], format = "age", restart_units = ["$consumer"] }
 EOF
 if [[ $1 == fedora ]]; then
     echo 'UNLOCK = { held_by = "alice", shared_with = ["web", "early"], needed_for = "initrd", format = "age" }' >>safix.toml

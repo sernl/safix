@@ -57,7 +57,7 @@ EOF
             chmod +x /etc/init.d/consumer
             rc-update add consumer default
         fi
-        for name in web early; do age-keygen -o "/root/$name.txt"; done
+        for name in web early; do age-keygen -pq=false -o "/root/$name.txt"; done
         args=()
         if [[ $ID == fedora ]]; then args=(--initrd-identity /root/early.txt --accept-unencrypted-identity); fi
         safix host setup web --yes "${args[@]}"
@@ -69,11 +69,10 @@ EOF
         fi
         ;;
     reboot)
-        cp /proc/sys/kernel/random/boot_id /root/before-reboot
         if [[ $ID == fedora ]]; then systemctl reboot --no-block; else reboot; fi
         ;;
     booted)
-        [[ $(</root/before-reboot) != "$(</proc/sys/kernel/random/boot_id)" ]]
+        [[ -n $2 && $2 != "$(</proc/sys/kernel/random/boot_id)" ]]
         ;;
     verify)
         if [[ $ID == fedora ]]; then
@@ -90,6 +89,7 @@ EOF
         check_store
         ;;
     update | rollback)
+        if [[ $ID == fedora ]]; then before=$(systemctl show -p MainPID --value nginx); fi
         if [[ $1 == update ]]; then
             cp -r new /root/bundle
             safix host update --from /root/bundle
@@ -98,11 +98,10 @@ EOF
         fi
         check_store
         if [[ $ID == fedora ]]; then
-            systemctl restart nginx
             pid=$(systemctl show -p MainPID --value nginx)
+            [[ $pid != 0 && $pid != "$before" ]]
             grep -aF ':httpd_t:' "/proc/$pid/attr/current"
         else
-            rc-service consumer restart
             sha256sum -c /run/safix.d/consumer
         fi
         ;;
