@@ -34,6 +34,12 @@ let
     path = cfg.declarationFile;
     root = self;
   };
+  withMachineSettings =
+    projection:
+    projection
+    // lib.optionalAttrs (declared && declarationFile.machineSettings != { }) {
+      inherit (declarationFile) machineSettings;
+    };
 
   sortNames = lib.sort (a: b: a < b);
 
@@ -169,6 +175,27 @@ in
         mirrors = lib.mkIf declared (declarationFile.stores.mirrors or { });
         agePlugins = lib.mkIf declared declarationFile.agePlugins;
         recoveryKeys = lib.mkIf declared declarationFile.recoveryKeys;
+        groups = lib.mkIf declared declarationFile.fleet.groups;
+        services = lib.mkIf declared declarationFile.fleet.services;
+        machines = lib.mkIf declared declarationFile.machines;
+        organizations = lib.mkIf declared declarationFile.fleet.organizations;
+        silos = lib.mkIf declared declarationFile.fleet.silos;
+        onboardingHook = lib.mkIf (
+          declared && declarationFile.fleet ? onboardingHook
+        ) declarationFile.fleet.onboardingHook;
+        enrollHook = lib.mkIf (
+          declared && declarationFile.fleet ? enrollHook
+        ) declarationFile.fleet.enrollHook;
+        extraGovernedFiles = lib.mkIf declared (declarationFile.fleet.extraGovernedFiles or [ ]);
+        vault = lib.mkIf (declared && declarationFile.fleet ? vault) (
+          let
+            v = declarationFile.fleet.vault;
+          in
+          {
+            inherit (v) namingKey;
+            root = if v ? root then self.outPath + "/${v.root}" else lib.mkDefault self.outPath;
+          }
+        );
       }
       # Every store table a declaration file may name, per option rather than
       # per table: each is an option set, and a condition over a whole set
@@ -334,7 +361,7 @@ in
     };
   };
 
-  config.flake.safix.lib = {
+  config.flake.safix.lib = withMachineSettings {
     # The scoped view of one user's secrets on one host, and the names alone.
     inherit resolveSet resolveNames;
 

@@ -10,6 +10,7 @@ use super::parse::{
     self, Declaration, DeclarationFile, Defaults, Extract, Generate, Profile, Project, Prompt,
     RecoveryKey, Required, User,
 };
+use super::source::Source;
 use super::{DEFAULT_PROFILE, FILE_NAME};
 use crate::key_format::{KeyEncoding, KeyType};
 use crate::model::{OptionValue, PromptKind, TypedKind};
@@ -64,6 +65,7 @@ pub(crate) struct Storing {
     pub(crate) sops_key: Option<String>,
     pub(crate) rotation: Option<String>,
     pub(crate) mode: Option<String>,
+    pub(crate) path: Option<String>,
     pub(crate) owner: Option<String>,
     pub(crate) group: Option<String>,
     pub(crate) needed_for: String,
@@ -79,7 +81,7 @@ pub(crate) struct Storing {
 /// What generates a stored declaration's value: its type and its `generate`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Generating {
-    pub(crate) kind: TypedKind,
+    pub(crate) kind: Option<TypedKind>,
     pub(crate) written: Generate,
 }
 
@@ -140,6 +142,7 @@ pub struct Declarations {
     pub(crate) file: String,
     pub(crate) project: Project,
     pub(crate) users: BTreeMap<String, User>,
+    pub(crate) fleet: super::fleet::Fleet,
     pub(crate) storage: Storage,
     pub(crate) rotation: BTreeMap<String, String>,
     pub(crate) age_plugins: BTreeMap<String, crate::recipient::Plugin>,
@@ -228,12 +231,12 @@ pub(crate) fn load(path: &Path, repository_root: &Path) -> Result<Declarations> 
     let root = fs::canonicalize(repository_root).map_err(|_| Error::NotInsideRepository)?;
     let mut order = Vec::new();
     let mut stack = Vec::new();
-    let start = fs::canonicalize(path).map_err(|_| Error::DeclarationExtendsUnresolvable {
-        file: path.display().to_string(),
-        target: path.display().to_string(),
-        reason: "does not exist",
-    })?;
-    visit(&start, &root, &mut stack, &mut order)?;
+    let relative = path
+        .strip_prefix(repository_root)
+        .or_else(|_| path.strip_prefix(&root))
+        .unwrap_or(path);
+    let start = Source::open(&root, relative, FILE_NAME, FILE_NAME)?;
+    visit(start, &root, &mut stack, &mut order)?;
     merge(order)
 }
 
@@ -245,43 +248,35 @@ fn label(path: &Path, root: &Path) -> String {
 }
 
 fn visit(
-    path: &Path,
+    mut source: Source,
     root: &Path,
     stack: &mut Vec<PathBuf>,
     order: &mut Vec<DeclarationFile>,
 ) -> Result<()> {
+    let path = &source.path;
     let name = label(path, root);
     if order.iter().any(|file| file.file == name) {
         return Ok(());
     }
-    let text = fs::read_to_string(path).map_err(|_| Error::DeclarationExtendsUnresolvable {
-        file: name.clone(),
-        target: name.clone(),
-        reason: "cannot be read",
-    })?;
+    let text = source.read(&name)?;
+    let path = &source.path;
     let file = parse::parse_named(&text, &name)?;
-    stack.push(path.to_path_buf());
-    let directory = path.parent().unwrap_or(root);
+    stack.push(path.clone());
+    let directory = path
+        .parent()
+        .and_then(|p| p.strip_prefix(root).ok())
+        .unwrap_or_else(|| Path::new(""));
     for target in &file.project.extends {
         let refuse = |reason| Error::DeclarationExtendsUnresolvable {
             file: name.clone(),
             target: target.clone(),
             reason,
         };
-        let written = directory.join(target);
-        let candidate = if written.is_dir() {
-            written.join(FILE_NAME)
-        } else {
-            written
-        };
-        let resolved = fs::canonicalize(&candidate).map_err(|_| refuse("does not exist"))?;
-        if !resolved.starts_with(root) {
-            return Err(refuse("resolves outside the repository"));
-        }
-        if stack.contains(&resolved) {
+        let resolved = Source::open(root, &directory.join(target), &name, target)?;
+        if stack.contains(&resolved.path) {
             return Err(refuse("extends this file again, which is a cycle"));
         }
-        visit(&resolved, root, stack, order)?;
+        visit(resolved, root, stack, order)?;
     }
     stack.pop();
     order.push(file);
@@ -291,6 +286,7 @@ fn visit(
 /// Merge files given ancestors first; the last is the file the run named.
 fn merge(files: Vec<DeclarationFile>) -> Result<Declarations> {
     let mut users = BTreeMap::new();
+    let mut fleet = super::fleet::Fleet::default();
     let mut storage = parse::Storage::default();
     let mut rotation = BTreeMap::new();
     let mut age_plugins = BTreeMap::new();
@@ -302,6 +298,7 @@ fn merge(files: Vec<DeclarationFile>) -> Result<Declarations> {
     let mut last = None;
     for file in files {
         users.extend(file.users);
+        fleet.overlay(file.fleet);
         storage.encrypted = file.storage.encrypted.or(storage.encrypted);
         storage.plaintext_outputs = file.storage.plaintext_outputs.or(storage.plaintext_outputs);
         storage.generator_records = file.storage.generator_records.or(storage.generator_records);
@@ -344,6 +341,7 @@ fn merge(files: Vec<DeclarationFile>) -> Result<Declarations> {
         users: &users,
         recovery_keys: &recovery_keys,
     };
+    judge.override_policies(&rotation)?;
     let mut effective = BTreeMap::new();
     for (name, profile) in &profiles {
         let base = (name != DEFAULT_PROFILE && profile.defaults.inherit != Some(false))
@@ -368,6 +366,7 @@ fn merge(files: Vec<DeclarationFile>) -> Result<Declarations> {
         file,
         project,
         users,
+        fleet,
         storage,
         rotation,
         age_plugins,
@@ -429,6 +428,7 @@ fn overlay(own: &Declaration, base: &Declaration) -> Declaration {
         sops_key: own.sops_key.clone().or_else(|| base.sops_key.clone()),
         rotation: own.rotation.clone().or_else(|| base.rotation.clone()),
         mode: own.mode.clone().or_else(|| base.mode.clone()),
+        path: own.path.clone().or_else(|| base.path.clone()),
         owner: own.owner.clone().or_else(|| base.owner.clone()),
         group: own.group.clone().or_else(|| base.group.clone()),
         needed_for: own.needed_for.clone().or_else(|| base.needed_for.clone()),
@@ -454,6 +454,24 @@ struct Judge<'a> {
 }
 
 impl Judge<'_> {
+    fn override_policies(&self, rotation: &BTreeMap<String, String>) -> Result<()> {
+        for (name, user) in self.users {
+            for scope in user.per_host.values().chain(user.per_tag.values()) {
+                for update in scope.add.values().chain(scope.force.values()) {
+                    if let Some(policy) = &update.rotation
+                        && !rotation.contains_key(policy)
+                    {
+                        return Err(self.invalid(
+                            &format!("[users.{name}]"),
+                            format!("override names undeclared rotation policy '{policy}'"),
+                        ));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn invalid(&self, table: &str, rule: impl Into<String>) -> Error {
         Error::DeclarationInvalid {
             file: self.file.to_owned(),
@@ -684,16 +702,23 @@ impl Judge<'_> {
                 "is derived rather than stored, so nothing is generated into it; drop `generate`",
             ));
         }
-        let kind = written
-            .kind
-            .as_deref()
-            .and_then(TypedKind::from_name)
-            .ok_or_else(|| {
-                self.invalid(
-                    at,
-                    "sets `generate` without a `type`; the type is what is generated",
-                )
-            })?;
+        let kind = written.kind.as_deref().and_then(TypedKind::from_name);
+        if kind.is_none()
+            && (!generate.options.is_empty()
+                || generate.script.is_empty() && generate.prompts.is_empty())
+        {
+            return Err(self.invalid(at,"a generator without a type needs a script or persisted prompts and takes no typed options"));
+        }
+        if kind.is_some()
+            && (!generate.script.is_empty()
+                || !generate.prompts.is_empty()
+                || !generate.dependencies.is_empty())
+        {
+            return Err(self.invalid(
+                at,
+                "a typed generator takes no script, prompts or dependencies",
+            ));
+        }
         Ok(Some(Generating {
             kind,
             written: generate.clone(),
@@ -831,7 +856,9 @@ impl Judge<'_> {
         let mut shared_with = written.shared_with.clone().unwrap_or_default();
         self.distinct(at, "shared_with", &shared_with)?;
         for grantee in &shared_with {
-            self.user(at, "shared_with", grantee)?;
+            if self.recovery_keys.contains_key(grantee) {
+                self.user(at, "shared_with", grantee)?;
+            }
             if *grantee == holder {
                 return Err(self.invalid(
                     at,
@@ -892,6 +919,7 @@ impl Judge<'_> {
             sops_key: written.sops_key.clone(),
             rotation: written.rotation.clone(),
             mode: written.mode.clone(),
+            path: written.path.clone(),
             owner: written.owner.clone(),
             group: written.group.clone(),
             needed_for: written
@@ -1036,7 +1064,10 @@ impl Judge<'_> {
                     ));
                 }
             }
-            for option in crate::typed::options::sources(generating.kind) {
+            let Some(kind) = generating.kind else {
+                continue;
+            };
+            for option in crate::typed::options::sources(kind) {
                 let Some(OptionValue::Str(key)) = generating.written.options.get(*option) else {
                     continue;
                 };
@@ -1109,6 +1140,7 @@ fn placement_written(written: &Declaration) -> bool {
         || written.sops_key.is_some()
         || written.rotation.is_some()
         || written.mode.is_some()
+        || written.path.is_some()
         || written.owner.is_some()
         || written.group.is_some()
         || written.needed_for.is_some()
@@ -1372,6 +1404,26 @@ mod tests {
     }
 
     #[test]
+    fn personal_installations_refuse_ownership_and_early_phases() {
+        let root = repository("personal");
+        for field in [
+            "owner = \"root\"",
+            "group = \"wheel\"",
+            "needed_for = \"users\"",
+        ] {
+            write(
+                &root,
+                "",
+                &format!("{}[profiles.default]\nTOKEN = {{ {field} }}\n", head(&[])),
+            );
+            let error = crate::declaration_file::resolve_machine(&root, "alice", Some("alice"))
+                .unwrap_err();
+            assert!(error.to_string().contains("home installation"), "{error}");
+        }
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn a_diamond_applies_its_shared_ancestor_once() {
         let root = repository("diamond");
         write(
@@ -1482,7 +1534,11 @@ mod tests {
             error.code().as_str(),
             "safix::declaration_extends_unresolvable"
         );
-        assert!(error.to_string().contains("outside"), "{error}");
+        assert!(error.to_string().contains("inside"), "{error}");
+        assert!(
+            error.to_string().contains("real path in extends"),
+            "{error}"
+        );
     }
 
     #[test]

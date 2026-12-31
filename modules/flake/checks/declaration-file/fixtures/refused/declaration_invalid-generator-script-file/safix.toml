@@ -4,4 +4,7 @@ revision = "1.0"
 
 [users.alice]
 recipient = "age1fixturedeclaaa0000000000000000000000000000000000000000000000"
-per_host = {}
+
+[profiles.default.TOKEN.generate]
+script = 'echo value > "$out/token"'
+files.MISSING = { secret = false }

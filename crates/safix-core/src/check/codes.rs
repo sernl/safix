@@ -73,6 +73,7 @@ finding_codes! {
     DerivedValueStale => "safix::check::derived_value_stale",
     RotationDue => "safix::check::rotation_due",
     VaultGitignoreMissing => "safix::check::vault_gitignore_missing",
+    VaultCommitDiffers => "safix::check::vault_commit_differs",
     VaultRelocationPending => "safix::check::vault_relocation_pending",
     ValuelessOptional => "safix::check::valueless_optional",
     RestsOnFallback => "safix::check::rests_on_fallback",

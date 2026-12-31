@@ -1532,7 +1532,7 @@ fn write(
     )?;
     crate::pending::disclose(workspace, progress, distinct)?;
     if workspace.vault_root() != workspace.root() {
-        progress.write(&workspace.disclose_lock_bump());
+        workspace.record_vault_commit(progress)?;
     }
     Ok(Outcome::Ran)
 }

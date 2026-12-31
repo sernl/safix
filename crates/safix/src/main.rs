@@ -509,10 +509,13 @@ static PROFILE: OnceLock<Option<String>> = OnceLock::new();
 /// directly, so `--entry`'s precedence over `SAFIX_ENTRY` is applied
 /// uniformly rather than by each subcommand remembering to read it.
 fn workspace() -> Result<Workspace, Refusal> {
-    Ok(
-        Workspace::discover_with(NIX.get().cloned().unwrap_or_default())?
-            .with_profile(PROFILE.get().cloned().flatten()),
-    )
+    static NOTICE: std::sync::Once = std::sync::Once::new();
+    let workspace = Workspace::discover_with(NIX.get().cloned().unwrap_or_default())?
+        .with_profile(PROFILE.get().cloned().flatten());
+    if workspace.unpinned_vault()? {
+        NOTICE.call_once(|| Terminal.write("safix: this nested clone has no gitlink; the declaration repository does not record the vault commit.\n"));
+    }
+    Ok(workspace)
 }
 
 /// Which help text an invocation asks for, if any.
