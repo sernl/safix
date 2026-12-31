@@ -239,6 +239,10 @@ pub(crate) fn load_checked(
     merge(read_checked(path, repository_root, check, &|_| Ok(()))?)
 }
 
+pub(super) fn files(path: &Path, repository_root: &Path) -> Result<Vec<DeclarationFile>> {
+    read_files(path, repository_root, &|_| Ok(()))
+}
+
 pub(crate) fn read_files(
     path: &Path,
     repository_root: &Path,
@@ -314,7 +318,7 @@ fn visit(
 }
 
 /// Merge files given ancestors first; the last is the file the run named.
-fn merge(files: Vec<DeclarationFile>) -> Result<Declarations> {
+pub(super) fn merge(files: Vec<DeclarationFile>) -> Result<Declarations> {
     let mut users = BTreeMap::new();
     let mut fleet = super::fleet::Fleet::default();
     let mut storage = parse::Storage::default();

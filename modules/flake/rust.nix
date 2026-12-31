@@ -133,6 +133,8 @@
               --prefix PATH : ${
                 pkgs.lib.makeBinPath (
                   [
+                    pkgs.bash
+                    pkgs.coreutils
                     pkgs.age
                     pkgs.sops
                     gnupg
@@ -142,7 +144,7 @@
                     pkgs.gitMinimal
                     pkgs.nix
                   ]
-                  # The sandbox a conversion runs OpenSSL in, without nix.
+                  # Both conversions and native generator fragments need bubblewrap.
                   ++ pkgs.lib.optional pkgs.stdenv.hostPlatform.isLinux pkgs.bubblewrap
                 )
               } \

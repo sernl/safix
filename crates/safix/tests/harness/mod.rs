@@ -3241,6 +3241,7 @@ impl Fixture {
     /// The same, with the run leading a session whose controlling terminal is
     /// the pseudo-terminal this allocates: the operator's terminal, as `/dev/tty`
     /// opens it for the run and for anything the run leaves in its session.
+    /// Any lines in `feed` are typed and echoed before the run takes echo off.
     pub fn run_with_a_controlling_terminal(
         &self,
         arguments: &[&str],
@@ -3301,11 +3302,20 @@ impl Fixture {
             ))
             .stdout(Stdio::piped())
             .stderr(Stdio::from(slave));
+        let (drawn, reader) = Drawn::read_from(master.try_clone().unwrap());
+        let mut terminal = std::fs::File::from(master);
+        let typed_ahead = matches!(session, Session::Controlled) && !feed.is_empty();
+        if typed_ahead {
+            terminal
+                .write_all(feed.as_bytes())
+                .expect("cannot type ahead");
+            assert!(
+                drawn.wait_for(&feed.replace('\n', "\r\n"), 0),
+                "the terminal did not echo the typed lines before startup"
+            );
+        }
         let mut child = command.spawn().expect("could not spawn the command");
-
-        let mut terminal =
-            std::fs::File::from(master.try_clone().expect("the master cannot be duplicated"));
-        if !feed.is_empty() {
+        if !typed_ahead && !feed.is_empty() {
             terminal
                 .write_all(feed.as_bytes())
                 .expect("the feed cannot be written");
@@ -3317,19 +3327,6 @@ impl Fixture {
         // a failure. The read ends when the child does — `command` is dropped
         // first so the only descriptions of the slave left are the child's.
         drop(command);
-        let reader = std::thread::spawn(move || {
-            let mut seen = Vec::new();
-            let mut buffer = [0_u8; 4096];
-            loop {
-                match rustix::io::read(&master, &mut buffer) {
-                    Ok(0) | Err(rustix::io::Errno::IO) => break,
-                    Ok(read) => seen.extend_from_slice(&buffer[..read]),
-                    Err(rustix::io::Errno::INTR) => (),
-                    Err(_) => break,
-                }
-            }
-            seen
-        });
 
         let mut stdout = Vec::new();
         if let Some(mut pipe) = child.stdout.take() {
@@ -3337,7 +3334,8 @@ impl Fixture {
         }
         let status = child.wait().expect("the command did not finish");
         drop(terminal);
-        let seen = reader.join().unwrap_or_default();
+        reader.join().expect("the terminal reader failed");
+        let seen = drawn.take();
 
         Run {
             code: status.code(),
@@ -3721,20 +3719,7 @@ impl Fixture {
         let mut terminal =
             std::fs::File::from(master.try_clone().expect("the master cannot be duplicated"));
         let held = master.try_clone().expect("the master cannot be duplicated");
-        let drawn = std::sync::Arc::new(Drawn::default());
-        let shared = std::sync::Arc::clone(&drawn);
-        let reader = std::thread::spawn(move || {
-            let mut buffer = [0_u8; 4096];
-            loop {
-                match rustix::io::read(&master, &mut buffer) {
-                    Ok(0) | Err(rustix::io::Errno::IO) => break,
-                    Ok(read) => shared.extend(&buffer[..read]),
-                    Err(rustix::io::Errno::INTR) => (),
-                    Err(_) => break,
-                }
-            }
-            shared.end();
-        });
+        let (drawn, reader) = Drawn::read_from(master);
 
         if let Some(held) = &pick.held {
             type_while_held(&mut terminal, held, &path, &drawn);
@@ -5830,6 +5815,26 @@ struct Drawn {
 }
 
 impl Drawn {
+    fn read_from(
+        master: std::os::fd::OwnedFd,
+    ) -> (std::sync::Arc<Self>, std::thread::JoinHandle<()>) {
+        let drawn = std::sync::Arc::new(Self::default());
+        let shared = std::sync::Arc::clone(&drawn);
+        let reader = std::thread::spawn(move || {
+            let mut buffer = [0_u8; 4096];
+            loop {
+                match rustix::io::read(&master, &mut buffer) {
+                    Ok(0) | Err(rustix::io::Errno::IO) => break,
+                    Ok(read) => shared.extend(&buffer[..read]),
+                    Err(rustix::io::Errno::INTR) => (),
+                    Err(cause) => panic!("the terminal cannot be read: {cause}"),
+                }
+            }
+            shared.end();
+        });
+        (drawn, reader)
+    }
+
     fn extend(&self, bytes: &[u8]) {
         self.seen.lock().unwrap().extend_from_slice(bytes);
         self.grew.notify_all();
@@ -5854,16 +5859,17 @@ impl Drawn {
 
     /// Block until `text` has been drawn after the first `from` bytes, the
     /// run closes the terminal, or the deadline passes.
-    fn wait_for(&self, text: &str, from: usize) {
+    fn wait_for(&self, text: &str, from: usize) -> bool {
         let deadline = std::time::Instant::now() + PICKER_DRAW_DEADLINE;
         let mut seen = self.seen.lock().unwrap();
         while !String::from_utf8_lossy(seen.get(from..).unwrap_or_default()).contains(text) {
             let left = deadline.saturating_duration_since(std::time::Instant::now());
             if left.is_zero() || self.ended() {
-                return;
+                return false;
             }
             seen = self.grew.wait_timeout(seen, left).unwrap().0;
         }
+        true
     }
 
     fn take(&self) -> Vec<u8> {

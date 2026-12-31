@@ -39,6 +39,8 @@ fn on_path(program: &str) -> bool {
 /// Absent, a program fails the run when `SAFIX_TEST_REQUIRE_SHELLS` says it
 /// must be there, and is reported and skipped otherwise.
 fn available(programs: &[&str]) -> bool {
+    use std::io::Write as _;
+
     let missing: Vec<&str> = programs
         .iter()
         .copied()
@@ -60,8 +62,10 @@ fn available(programs: &[&str]) -> bool {
         std::env::var_os("SAFIX_TEST_REQUIRE_SHELLS").is_none(),
         "{missing:?} not on PATH (or a bash without `complete`), and this run requires them"
     );
-    eprintln!(
-        "{missing:?} not on PATH (or a bash without `complete`); this test asserts nothing here"
+    let _ = writeln!(
+        std::io::stderr(),
+        "skipped {}: {missing:?} missing from PATH or non-interactive bash without `complete`",
+        std::thread::current().name().unwrap_or("shell test")
     );
     false
 }
@@ -146,6 +150,60 @@ fn bash_completes_entry_names() {
         bash(&project, "safix run --ask", "safix run --ask", 2),
         ["--ask-missing"]
     );
+}
+
+fn literal_file_candidates(shell: &str, fixture: &str) -> std::io::Result<()> {
+    let project = Project::new(fixture)?;
+    let names = [
+        "input $(touch pwned)",
+        "input 'quoted'",
+        "input $USER",
+        "input `touch pwned`",
+        "input two words",
+    ];
+    for name in names {
+        std::fs::write(project.repository.join(name), "")?;
+    }
+    let script = project.script_for("bash");
+    let program = r#"
+        source "$1" || exit 1
+        COMP_LINE="safix install input"
+        COMP_POINT=${#COMP_LINE}
+        COMP_WORDS=(safix install input)
+        COMP_CWORD=2
+        _safix || exit 2
+        printf '%s\n' "${COMPREPLY[@]}"
+    "#;
+    let path = script.to_string_lossy();
+    let ran = project.shell(
+        shell,
+        &["--norc", "--noprofile", "-c", program, "completion", &path],
+    );
+    assert_eq!(ran.code, Some(0), "{}", ran.stderr);
+    let mut offered: Vec<_> = ran.stdout.lines().collect();
+    offered.sort_unstable();
+    let mut expected = names;
+    expected.sort_unstable();
+    assert_eq!(offered, expected, "{}", ran.stderr);
+    assert_eq!(
+        found(&project.directory, "pwned"),
+        Vec::<std::path::PathBuf>::new()
+    );
+    Ok(())
+}
+
+#[test]
+fn bash_keeps_file_candidates_literal_without_bash_completion() -> std::io::Result<()> {
+    if available(&["bash"]) {
+        literal_file_candidates("bash", "literal-files")?;
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn bash_on_macos_keeps_file_candidates_literal() -> std::io::Result<()> {
+    literal_file_candidates("/bin/bash", "literal-files-system")
 }
 
 #[test]
@@ -272,7 +330,7 @@ fn a_hostile_mapping_name_is_not_offered_in_any_shell() {
 /// A cache file with the right key and modes still cannot put a hostile name
 /// on the line: names are held to the alphabet when read back as well.
 #[test]
-fn a_planted_cache_cannot_inject() {
+fn bash_rejects_a_planted_cache() {
     if !available(&["bash"]) {
         return;
     }

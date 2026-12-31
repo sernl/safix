@@ -19,6 +19,9 @@ See the revocation rule in [Custody](../concepts/custody.md).
    $ safix group remove oncall bob
    ```
 
+   The command removes `bob` from `members` under `[groups.oncall]` in `safix.toml` or from `flake.safix.groups.oncall.members` in `safix/groups/oncall.nix`.
+   It commits the declaration and `.sops.yaml` together.
+
    For a grant, delete the declaration:
 
    ```nix
@@ -29,7 +32,7 @@ See the revocation rule in [Custody](../concepts/custody.md).
 
    See [`flake.safix.groups.<name>.members`](../reference/declarations.md#flakesafixgroupsnamemembers) and [`flake.safix.users.<name>.sharedWith`](../reference/declarations.md#flakesafixusersnamesharedwith).
 
-   In `safix.toml`, remove the person from the entry's `shared_with` or `carried_by` list and commit; `safix group` refuses there, because groups are declared in nix.
+   For the same grant in `safix.toml`, remove the person from the entry's `shared_with` or `carried_by` list and commit.
 
    For a recovery key, take its name out of the entry's `recoverableBy`, or `recoverable_by` in `safix.toml`; the entry then moves as a removed grant moves it.
 

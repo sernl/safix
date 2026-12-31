@@ -33,6 +33,16 @@ Who holds what: safix's own custody record, deliberately not a consumer's user r
 A `safix.toml` this flake reads, translated into `users`, `catalogue`, `storage` and `rotation` beside whatever the flake declares in nix.
 The same file serves a project with no nix through the resolver built into `safix`, and a flake check holds the two resolvers to one answer; see [Declaration file](declaration-file.md).
 
+When a flake or `mkVault` sets `declarationFile`, the editing commands read `safix.lib.declarationSources` (`declarationSources` on the result of `mkVault`).
+It gives the source root and file path, then the defining files and field names for each user, group and catalogue entry, not their values.
+It is absent when no file is set.
+If the command cannot tell where a record came from, update the safix input or edit the declaration by hand.
+
+`enroll`, `group` and `rotation` follow `extends` to the file that declares the person, group or profile entry in force.
+They refuse an edit outside the repository or a record defined in both nix and the file.
+`adduser` writes a new person in the selected TOML file unless the project also declares people in nix.
+In that case it announces that it will use `safix/users/<name>.nix`, as it does for nix alone.
+
 #### `flake.safix.requireReason`
 
 *Type:* one of `"never"`, `"agents"`, `"always"`. *Default:* `"never"`.
@@ -598,13 +608,14 @@ The type names, option names, defaults and bounds are secretspec's, so a `safix.
 | `rsa_private_key` | `ssh-keygen -t rsa -b <bits> -m PEM`, which writes PKCS#1 | `ssh-keygen` | yes |
 | `jwk_private_key` | `ssh-keygen`, re-encoded in process as a JSON Web Key | `ssh-keygen` | yes |
 | `openpgp_private_key` | `gpg --quick-gen-key` then `--quick-add-key`, in a home inside the staging root | `gpg` 2.2 or later | yes |
-| `command` | the declared command inside the sandbox, its standard output captured | nix and a sandbox backend | no |
-| `x509_identity` | a reviewed `openssl` script safix ships, inside the sandbox | nix and a sandbox backend | no |
+| `command` | the declared command inside the sandbox, its standard output captured | Bash, the declared commands and a sandbox backend | yes |
+| `x509_identity` | a reviewed `openssl` script safix ships, inside the sandbox | Bash, OpenSSL 3 or 4, `cp`, `mkdir` and a sandbox backend | yes |
 | `dhparams` | an RFC 7919 group by `openssl genpkey -genparam`, or a fresh safe prime by `openssl dhparam` | `openssl` | yes |
 | `pkcs12_keystore` | `openssl pkcs12 -export` over other entries, inside the sandbox | `openssl` 3 or later and a sandbox backend | yes |
 | `reencoded_private_key` | `openssl pkey` over another entry, inside the sandbox | `openssl` 3 or later and a sandbox backend | yes |
 
-The tools are the ones `SAFIX_AGE_KEYGEN`, `SAFIX_SSH_KEYGEN`, `SAFIX_GPG` and `SAFIX_OPENSSL` name, defaulting to the name on `PATH`.
+For `command` and `x509_identity`, the [sandbox](../guides/generators.md#the-sandbox) uses programs on `PATH` with the built-in resolver and packages from nixpkgs with the Nix resolver.
+For the other types, tools are the ones `SAFIX_AGE_KEYGEN`, `SAFIX_SSH_KEYGEN`, `SAFIX_GPG` and `SAFIX_OPENSSL` name, defaulting to the name on `PATH`.
 The last two types run that `openssl` inside the bubblewrap `SAFIX_BWRAP` names, or `bwrap` on `PATH`; on macOS the backend is the system's `sandbox-exec`.
 A tool that cannot be started or exits non-zero is refused with `safix::generator_tool_failed`, naming the variable.
 A key type checks that its halves belong together before anything is written, and a disagreement is refused with `safix::typed_generator_mismatch`.
@@ -682,25 +693,23 @@ Before a value is stored it is read back: the keystore is opened with its passwo
 ### In `safix.toml`
 
 `type = "<type>"` with `generate = true` or `generate = { … }` declares a typed generator on that entry.
-`type` without `generate` mints nothing, and `generate` without `type` is refused with `safix::declaration_invalid`.
-The `generate` table holds the type's options beside four keys safix reads itself:
+Without `type`, use `generate.script` to declare a [script generator](../guides/generators.md#script-generators).
+For typed generators the `generate` table holds the type's options beside fields safix reads itself:
 
 - `files`: further outputs, each an entry of the same profile with its `output` role and its `secret` flag.
-- `runtime_inputs`: on `command` only, the nixpkgs attribute names put on `PATH`, `["coreutils"]` by default.
+- `runtime_inputs`: on `command` only, command names with the built-in resolver and package names with the Nix resolver, `["coreutils"]` by default.
 - `network`: on `command` only, whether it reaches the network, `false` by default.
 - `tags`: words `safix generate --tag` selects the generator by.
 
 Under a profile other than `default`, the entry and every `files` name are placed as `<entry>--<profile>`, and a `files` entry that profile does not declare is refused with `safix::declaration_invalid`.
-`script`, `prompts`, `dependencies` and `validation` in `generate` are refused with `safix::declaration_field_refused`; a script generator is declared in nix.
+A script can take `prompts`, `dependencies` and a `validation` fragment.
 A value that is one typed answer needs none of them: it is the declaration's own [`prompt`](declaration-file.md#a-declaration).
-Under a `safix.toml` resolved without nix, a run whose order holds a `command` or `x509_identity` generator refuses with `safix::needs_nix` before anything mints, naming those entries; every other entry can still be minted alone with `safix generate <user> <name>`.
 
 ### Differences from secretspec
 
 - safix mints only at `safix generate` and `safix rotate`, never on resolution, because a mint is a commit.
 - `command` runs inside the sandbox with no network unless declared and no read of the operator's home; secretspec runs it with `sh -c` and the user's full authority.
 - Output that is empty or only whitespace from `command` is refused.
-- `command` and `x509_identity` need nix.
 - `hybrid` on `age_identity`, and `runtime_inputs` and `network` on `command`, exist only in safix.
 - `pkcs12_keystore` and `reencoded_private_key` exist only in safix, and are generators: their value is stored. secretspec's `pkcs12` derives an archive at delivery instead.
 - Derived types (`pkcs12`, `pkcs8_private_key`, `x509_certificate`, `x509_certificate_chain`, `x509_issuer_chain`) and `credentials` are refused; roles cover the same need at mint time.

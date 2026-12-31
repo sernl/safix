@@ -265,3 +265,264 @@ fn a_failed_vault_commit_does_not_advance_the_outer_repository() {
     assert_eq!(vault_head(&f), before);
     assert_eq!(f.git(&["rev-parse", "HEAD:vault"]), before);
 }
+
+fn merge_fixture(submodule: bool) -> Fixture {
+    let f = configured(submodule);
+    f.git(&["-C", "vault", "config", "user.name", "fixture"]);
+    f.git(&["-C", "vault", "config", "user.email", "test@example.com"]);
+    let path = f.repo.join("safix.toml");
+    let declarations = fs::read_to_string(&path).unwrap().replace(
+        "MINTED_LABEL = { type = \"password\", generate = true }",
+        "SECOND_LABEL = {}",
+    );
+    fs::write(path, declarations).unwrap();
+    run(&f, &["fix", "--yes"], None).expect_success("create policy");
+    f.git(&["add", ".sops.yaml", "safix.toml"]);
+    f.git(&["commit", "-qm", "record policy"]);
+    run(&f, &["set", "alice", "hidden_label"], Some("initial")).expect_success("base");
+    run(&f, &["set", "alice", "second_label"], Some("other")).expect_success("second base entry");
+    f
+}
+
+fn branches(submodule: bool, same: bool) -> Fixture {
+    let f = merge_fixture(submodule);
+    let base = f.head();
+    f.git(&["switch", "-c", "incoming"]);
+    f.git(&["-C", "vault", "switch", "-c", "incoming"]);
+    let name = if same { "hidden_label" } else { "second_label" };
+    run(&f, &["set", "alice", name], Some("remote-edit")).expect_success("incoming");
+    f.git(&["switch", "-c", "local", &base]);
+    f.git(&["-C", "vault", "switch", "-c", "local", "HEAD^"]);
+    run(&f, &["set", "alice", "hidden_label"], Some("local-edit")).expect_success("local");
+    f
+}
+
+fn conflict(f: &Fixture, repo: &str) {
+    let result = harness::confined("git")
+        .current_dir(f.repo.join(repo))
+        .env("HOME", &f.work)
+        .args(["merge", "incoming"])
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(1));
+    assert_ne!(f.git(&["-C", repo, "ls-files", "-u"]), "");
+}
+
+fn invoke(f: &Fixture, args: &[&str], success: bool) -> String {
+    let result = f
+        .command(args)
+        .env_remove("SAFIX_REPO_ROOT")
+        .env_remove("SAFIX_VAULT_ROOT")
+        .env("SAFIX_NIX", "nix")
+        .env("PATH", f.work.join("bin-without-nix"))
+        .output()
+        .unwrap();
+    let message = String::from_utf8(result.stderr).unwrap();
+    assert_eq!(result.status.success(), success, "{message}");
+    message
+}
+
+fn assert_value(f: &Fixture, name: &str, expected: &str) {
+    let value = run(f, &["get", "alice", name], None).expect_success("read selected entry");
+    assert!(
+        value.stdout.trim_ascii_end().eq(expected.as_bytes()),
+        "unexpected vault value"
+    );
+}
+
+fn host_sees_opaque_names(f: &Fixture) {
+    let history = f
+        .git(&[
+            "-C",
+            "vault",
+            "log",
+            "--all",
+            "-p",
+            "--format=%B",
+            "--full-history",
+        ])
+        .to_ascii_lowercase();
+    let names = ["hidden_label", "second_label", "minted_label"];
+    assert!(!names.iter().any(|name| history.contains(name)));
+    for path in f.git(&["-C", "vault", "ls-files"]).lines() {
+        let text = fs::read_to_string(f.repo.join("vault").join(path))
+            .unwrap()
+            .to_ascii_lowercase();
+        assert!(
+            !names
+                .iter()
+                .any(|name| path.to_ascii_lowercase().contains(name) || text.contains(name))
+        );
+    }
+}
+
+#[test]
+fn resolve_the_vault_index_from_the_declaration_checkout() {
+    for submodule in [false, true] {
+        let f = branches(submodule, false);
+        conflict(&f, "vault");
+        let outer = f.head();
+        let ours = vault_head(&f);
+        let result = invoke(&f, &["merge"], true);
+        assert!(result.contains("merge --continue"));
+        assert_eq!(result.contains("git add"), submodule, "{result}");
+        assert_eq!(f.head(), outer);
+        assert_eq!(vault_head(&f), ours);
+        assert_eq!(f.git(&["-C", "vault", "ls-files", "-u"]), "");
+        assert_value(&f, "hidden_label", "local-edit");
+        assert_value(&f, "second_label", "remote-edit");
+        let pending = invoke(&f, &["check"], false);
+        assert!(pending.contains("merge --continue"), "{pending}");
+        f.git(&["-C", "vault", "commit", "--no-edit"]);
+        if submodule {
+            let reminder = invoke(&f, &["check"], false);
+            assert!(reminder.contains("git add"), "{reminder}");
+            f.git(&["add", "vault"]);
+            f.git(&["commit", "-qm", "record merged vault"]);
+        }
+        invoke(&f, &["check"], true);
+        host_sees_opaque_names(&f);
+    }
+}
+
+#[test]
+fn setup_is_local_to_the_storage_checkout() {
+    for submodule in [false, true] {
+        let f = merge_fixture(submodule);
+        invoke(&f, &["merge", "--setup"], true);
+        assert!(!f.repo.join(".gitattributes").exists());
+        assert!(
+            !f.git(&["config", "--local", "--list"])
+                .contains("merge.safix.")
+        );
+        assert!(
+            f.git(&["-C", "vault", "config", "--local", "merge.safix.driver"])
+                .contains("--driver")
+        );
+        f.git(&["-C", "vault", "add", ".gitattributes"]);
+        f.git(&["-C", "vault", "commit", "-qm", "configure merges"]);
+        host_sees_opaque_names(&f);
+    }
+}
+
+#[test]
+fn merging_a_gitlink_preserves_both_parents_and_leaves_recording_to_git() {
+    for same in [false, true] {
+        let f = branches(true, same);
+        conflict(&f, ".");
+        let pointer = f.git(&["ls-files", "-u"]);
+        let ours = vault_head(&f);
+        let theirs = f.git(&["rev-parse", ":3:vault"]);
+        let before = invoke(&f, &["check"], false);
+        assert!(before.contains("safix merge"), "{before}");
+        if same {
+            let refusal = invoke(&f, &["merge"], false);
+            assert!(refusal.contains("hidden_label"), "{refusal}");
+        }
+        let args: &[&str] = if same {
+            &["merge", "--theirs", "hidden_label"]
+        } else {
+            &["merge"]
+        };
+        let result = invoke(&f, args, true);
+        assert!(
+            result.contains("merge --continue") && result.contains("git add"),
+            "{result}"
+        );
+        assert_eq!(f.git(&["ls-files", "-u"]), pointer);
+        assert_eq!(vault_head(&f), ours);
+        assert_eq!(f.git(&["-C", "vault", "rev-parse", "MERGE_HEAD"]), theirs);
+        assert_eq!(f.git(&["-C", "vault", "ls-files", "-u"]), "");
+        let pending = invoke(&f, &["check"], false);
+        assert!(pending.contains("merge --continue"), "{pending}");
+        f.git(&["-C", "vault", "commit", "--no-edit"]);
+        assert_eq!(f.git(&["-C", "vault", "rev-parse", "HEAD^2"]), theirs);
+        let reminder = invoke(&f, &["check"], false);
+        assert!(reminder.contains("git add"), "{reminder}");
+        f.git(&["add", "--", "vault"]);
+        let staged = invoke(&f, &["check"], false);
+        assert!(staged.contains("commit"), "{staged}");
+        f.git(&["commit", "--no-edit"]);
+        invoke(&f, &["check"], true);
+        if same {
+            assert_value(&f, "hidden_label", "remote-edit");
+        } else {
+            assert_value(&f, "hidden_label", "local-edit");
+            assert_value(&f, "second_label", "remote-edit");
+        }
+        host_sees_opaque_names(&f);
+    }
+}
+
+#[test]
+fn unfetched_gitlink_leaves_both_checkouts_alone() {
+    let f = branches(true, false);
+    let absent = "1".repeat(f.head().len());
+    f.git(&["switch", "incoming"]);
+    f.git(&[
+        "update-index",
+        "--cacheinfo",
+        &format!("160000,{absent},vault"),
+    ]);
+    f.git(&["commit", "-qm", "record remote revision"]);
+    f.git(&["switch", "local"]);
+    conflict(&f, ".");
+    let before = f.git(&["ls-files", "-u"]);
+    let head = vault_head(&f);
+    let message = invoke(&f, &["merge"], false);
+    assert!(
+        message.contains("fetch origin") && message.contains(&absent),
+        "{message}"
+    );
+    assert_eq!(f.git(&["ls-files", "-u"]), before);
+    assert_eq!(vault_head(&f), head);
+    assert_eq!(f.git(&["-C", "vault", "status", "--porcelain"]), "");
+    assert!(!f.repo.join(".git/modules/vault/MERGE_HEAD").exists());
+}
+
+#[test]
+fn a_dirty_vault_is_not_merged_into_a_gitlink_resolution() {
+    let f = branches(true, false);
+    conflict(&f, ".");
+    let before = f.git(&["ls-files", "-u"]);
+    fs::write(f.repo.join("vault/local"), "unrelated").unwrap();
+    f.git(&["-C", "vault", "add", "local"]);
+    let message = invoke(&f, &["merge"], false);
+    assert!(message.contains("clean"), "{message}");
+    assert_eq!(f.git(&["ls-files", "-u"]), before);
+    assert_eq!(
+        f.git(&["-C", "vault", "diff", "--cached", "--name-only"]),
+        "local"
+    );
+    assert!(!f.repo.join(".git/modules/vault/MERGE_HEAD").exists());
+}
+
+#[test]
+fn independent_vault_files_need_only_the_two_git_steps() {
+    let f = merge_fixture(true);
+    let base = f.head();
+    for (branch, path) in [("incoming", "one"), ("local", "two")] {
+        f.git(&["switch", "-c", branch, &base]);
+        let revision = f.git(&["rev-parse", "HEAD:vault"]);
+        f.git(&["-C", "vault", "switch", "-c", branch, &revision]);
+        fs::write(f.repo.join("vault").join(path), "public").unwrap();
+        f.git(&["-C", "vault", "add", path]);
+        f.git(&["-C", "vault", "commit", "-qm", "add public file"]);
+        f.git(&["add", "vault"]);
+        f.git(&["commit", "-qm", "record revision"]);
+    }
+    conflict(&f, ".");
+    let next = invoke(&f, &["merge"], true);
+    assert!(
+        next.contains("merge --continue") && next.contains("git add"),
+        "{next}"
+    );
+    assert_eq!(
+        f.git(&["-C", "vault", "diff", "--cached", "--name-only"]),
+        "one"
+    );
+    assert_eq!(
+        f.git(&["-C", "vault", "rev-parse", "MERGE_HEAD"]),
+        f.git(&["rev-parse", ":3:vault"])
+    );
+}

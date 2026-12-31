@@ -7,8 +7,8 @@ title: "Generators"
 This page shows you how to declare a value that writes itself: first from a type safix mints on its own, then from a script of your own, chained onto another, with a public half published in the clear.
 At the end `safix generate` mints every declared value that is still empty, and the repository records which declaration minted each one.
 
-A typed generator covers passwords, passphrases, random bytes, UUIDs and the common key pairs, and apart from `command` and `x509_identity` needs nothing but `safix` and the tool the type names.
-A script generator is the general case: any program nixpkgs carries, run in a sandbox, writing as many outputs as it likes.
+A typed generator covers passwords, passphrases, random bytes, UUIDs and the common key pairs.
+A script generator runs your program in a sandbox and can write several outputs.
 Rotation, cascades and drift reporting behave the same for both.
 
 ## Typed generators
@@ -78,8 +78,9 @@ DEPLOY_KEY = { type = "ssh_private_key", generate = { comment = "deploy@example.
 DEPLOY_KEY_PUB = {}
 ```
 
-Every type but `command` and `x509_identity` mints without nix, so a project declaring in `safix.toml` alone can run `safix generate`.
-A run whose order holds one of those two refuses with `safix::needs_nix` before anything mints, and names the entries; each other entry can still be minted alone with `safix generate <user> <name>`.
+Every type works without Nix.
+`command` and `x509_identity` use the same [sandbox](#the-sandbox) as scripts.
+With the standalone binary, put OpenSSL 3 or 4 on `PATH` before any LibreSSL installation for `x509_identity`, for example with `export PATH="$(brew --prefix openssl@3)/bin:$PATH"` on a Mac with Homebrew.
 A key type checks that its two halves belong together before anything is written.
 The key types that call `ssh-keygen` or `gpg` work in a staging root, which on macOS needs `--allow-disk-staging`, as described under [The sandbox](#the-sandbox).
 A typed generator rotates, cascades and reports definition drift exactly as a script generator does, and changing one of its options is drift.
@@ -87,8 +88,18 @@ The memory of a tool that mints a value is the tool's and outside safix's zeroin
 
 ## Script generators
 
-A script generator needs nix: its tools resolve through nixpkgs, and the sandbox it runs in is built from them.
-Its `script` writes files; it does not print a value.
+A `script` writes files rather than printing a value.
+In `safix.toml`, name each external command in `runtime_inputs` so safix can check it before minting:
+
+```toml
+[profiles.default.GRAFANA_TOKEN.generate]
+runtime_inputs = ["openssl"]
+script = 'openssl rand -hex 32 > "$out/grafana_token"'
+```
+
+The built-in resolver uses commands on `PATH` even if `nix` is installed.
+The Nix package puts its own Bash, coreutils, OpenSSL and, on Linux, bubblewrap first on that path.
+The Nix resolver uses packages from nixpkgs:
 
 ```nix
 {
@@ -121,8 +132,10 @@ Bytes are stored exactly as written.
 ## Building a script generator
 
 1. Name the tools.
-   The generator field `runtimeInputs` holds nixpkgs attribute names as strings, because the whole generator reaches the command as JSON and a derivation cannot cross that boundary.
-   Each string is resolved against the package set at build time, so a misspelling fails then rather than at a rotation.
+   With the built-in resolver, safix looks up each command on `PATH` and resolves links before the first generator runs.
+   The default `["coreutils"]` means the system's basic utilities, not a command called `coreutils`.
+   Name the commands you rely on explicitly, for example `runtime_inputs = ["cp", "wg"]`.
+   In Nix, `runtimeInputs` holds package names instead, for example `[ "coreutils" "wireguard-tools" ]`.
 
 2. Grant the network where the value comes from outside:
 
@@ -253,7 +266,7 @@ Each line is edited as the terminal edits a line, so Backspace does not reach ba
 The prompt's name has to name an output of its generator, which is the entry it is declared on or one of its `files`, and evaluation refuses it otherwise.
 A generator with a script as well runs it after the persisted outputs are in place, so the script can read `$out/<name>` and derive the rest.
 A hidden answer persisted into an output with `secret = false` is refused, because it would put a value read without echo in the clear.
-In a `safix.toml`, an entry whose value is one answer declares it as `prompt = { type = "multiline-hidden", description = "…" }`, without a generator; a prompt feeding a script is declared in nix only.
+In `safix.toml`, use `prompt = { type = "multiline-hidden", description = "…" }` for an entry whose value is one answer, or `generate.prompts` for answers that feed a script.
 See [Ask for a value when the command starts](process-delivery.md#ask-for-a-value-when-the-command-starts).
 
 ## Answering prompts without a terminal
@@ -501,10 +514,29 @@ flake.safix.users.alice.sharedWith.backup.db-password = { };
 ## The sandbox
 
 A script and its validation fragments run confined.
-The staging root is the only writable path, the nix store is readable, and there is no network unless the declaration grants it.
+Only the staging root is writable on the host.
+Without a network grant, native fragments cannot connect even to a listener on the same machine.
+The Nix sandbox reads the Nix store and on macOS permits loopback connections.
 
-A write outside `$out` fails, so a fragment cannot leave plaintext somewhere safix does not look and cannot shred.
-`runtimeInputs` is therefore the whole of what a fragment can run.
+With the standalone binary, install Bash, basic Unix utilities and, on Linux, bubblewrap (`bwrap`).
+On macOS safix uses `/usr/bin/sandbox-exec`.
+If Linux refuses the sandbox, check whether the machine permits unprivileged user namespaces for `bwrap`.
+On Ubuntu, ask the administrator to allow `userns` in the AppArmor profile for the exact `bwrap` executable rather than disabling the restriction system-wide.
+A container must permit the unprivileged user to create nested namespaces and mounts.
+Default Docker policies can block this, in which case safix refuses before minting anything.
+Run generation on the host instead, or use a typed generator that needs no sandbox, such as `password`.
+
+Native fragments start with a clean environment and a `PATH` restricted to system program directories.
+Install tools in `bin` or `sbin` under `/`, `/usr` or `/usr/local`, or use Homebrew under `/opt/homebrew` or `/usr/local` on macOS.
+An executable installed in your home directory is refused, even if a system copy comes later on `PATH`.
+An absolute profile directory that resolves into the Nix store works without invoking Nix.
+The sandbox can read system programs and libraries, the loader cache and, if a tool comes from the store, the store itself.
+On Linux, `/etc/alternatives` and Perl module directories under `/usr/share` and `/usr/local/share` are read-only.
+Programs such as `ssh-keygen` see a synthetic user and group with your numeric IDs, not the host account databases.
+`/proc` is empty, so use pipelines instead of Bash process substitution through `/dev/fd`.
+`runtime_inputs` is a preflight check, not an execution allowlist.
+`network = true` also exposes resolver configuration and system CA bundles, not the rest of `/etc`.
+The host's home directories, identity files and agent sockets are not mounted.
 
 A validation fragment has no writable path at all: the staging root is already shredded by the time a candidate is judged.
 
@@ -540,6 +572,8 @@ A generated value carries nothing saying which declaration produced it, so `gene
 The record sits under [`flake.safix.storage.generatorRecords`](../reference/declarations.md#flakesafixstoragegeneratorrecords), at `<generatorRecords>/<user>/<name>` or `<generatorRecords>/shared/<audience>/<name>`, as one plaintext line holding a format tag and a digest.
 
 For a script generator it covers the script, its `runtimeInputs`, its network grant, its prompts, its dependencies, the outputs it writes with their secrecy, and the validation fragment.
+For native tools the digest covers the declared command names, not the resolved paths or installed versions.
+The same declaration can therefore produce different results on two machines without a drift finding.
 For a typed generator it covers the type, its options with every default written out, and the role each file receives, so writing a default out is not a change; a script generator's digest is the same as before typed generators existed.
 No value and no derivative of a value is in it, which is what lets it be committed in the clear.
 
@@ -577,11 +611,11 @@ None of these files holds a secret, and a ciphertext document is never among the
 - `safix::generator_cycle` — the declared dependencies form a cycle, named with its participants.
   Self-reference is the same finding.
 - `safix::dependency_has_no_value` — an upstream entry the script reads holds nothing yet.
-- `safix::generate_needs_nixpkgs` — a run that holds a script, a validation, or a `command` or `x509_identity` generator, under `--entry` with neither `--nixpkgs` nor `SAFIX_NIXPKGS` set.
-  The sandbox resolves its tools through a flake; a run of other typed generators needs neither.
-- `safix::needs_nix` — a `safix.toml` resolved without nix declares a script, a validation, or a `command` or `x509_identity` generator in the run's order.
-  The message names the entries; mint the others alone with `safix generate <user> <name>`.
-- `safix::sandbox_unavailable` and `safix::sandbox_unsupported` — no confinement backend was found, named before the first fragment runs.
+- `safix::generate_needs_nixpkgs` — a fragment uses a plain Nix `--entry` with neither `--nixpkgs` nor `SAFIX_NIXPKGS` set.
+- `safix::generator_command_unavailable` — a command is missing, outside the permitted directories, or unsuitable for the type.
+  Correct the named command on `PATH` and run again.
+- `safix::sandbox_unavailable` and `safix::sandbox_unsupported` — the backend cannot run or the platform has none.
+  See [The sandbox](#the-sandbox) for the operating system requirements.
 - `safix::staging_not_memory_backed` — no memory-backed filesystem was available.
   `--allow-disk-staging` is the explicit acceptance.
 - `safix::staging_unusable` — the staging mount exists and cannot be used as required.

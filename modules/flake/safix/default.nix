@@ -9,6 +9,7 @@
 {
   lib,
   config,
+  options,
   self,
   ...
 }:
@@ -40,6 +41,20 @@ let
     // lib.optionalAttrs (declared && declarationFile.machineSettings != { }) {
       inherit (declarationFile) machineSettings;
     };
+
+  # Tag the definition, not its pathname. A consumer can declare a record in
+  # any file, even one with the same name as this module.
+  fromDeclaration =
+    value:
+    lib.mkIf declared (
+      lib.mkDefinition {
+        file = {
+          safixDeclaration = true;
+          __toString = _: toString cfg.declarationFile;
+        };
+        inherit value;
+      }
+    );
 
   sortNames = lib.sort (a: b: a < b);
 
@@ -158,210 +173,8 @@ let
   resolveNames = args: builtins.attrNames (resolveSet args);
 
   materialize = args: resolve.materializeFor (bound args);
-in
-{
-  imports = [
-    ./options.nix
-    # One definition per record rather than one conditional over
-    # `flake.safix`: the condition reads `flake.safix.declarationFile`, so a
-    # definition of the whole namespace guarded by it would need itself.
-    {
-      config.flake.safix = {
-        users = lib.mkIf declared declarationFile.users;
-        catalogue = lib.mkIf declared declarationFile.catalogue;
-        storage = lib.mkIf declared declarationFile.storage;
-        rotation = lib.mkIf declared declarationFile.rotation;
-        requireReason = lib.mkIf declared declarationFile.requireReason;
-        mirrors = lib.mkIf declared (declarationFile.stores.mirrors or { });
-        agePlugins = lib.mkIf declared declarationFile.agePlugins;
-        recoveryKeys = lib.mkIf declared declarationFile.recoveryKeys;
-        groups = lib.mkIf declared declarationFile.fleet.groups;
-        services = lib.mkIf declared declarationFile.fleet.services;
-        machines = lib.mkIf declared declarationFile.machines;
-        organizations = lib.mkIf declared declarationFile.fleet.organizations;
-        silos = lib.mkIf declared declarationFile.fleet.silos;
-        onboardingHook = lib.mkIf (
-          declared && declarationFile.fleet ? onboardingHook
-        ) declarationFile.fleet.onboardingHook;
-        enrollHook = lib.mkIf (
-          declared && declarationFile.fleet ? enrollHook
-        ) declarationFile.fleet.enrollHook;
-        extraGovernedFiles = lib.mkIf declared (declarationFile.fleet.extraGovernedFiles or [ ]);
-        vault = lib.mkIf (declared && declarationFile.fleet ? vault) (
-          let
-            v = declarationFile.fleet.vault;
-          in
-          {
-            inherit (v) namingKey;
-            root = if v ? root then self.outPath + "/${v.root}" else lib.mkDefault self.outPath;
-          }
-        );
-      }
-      # Every store table a declaration file may name, per option rather than
-      # per table: each is an option set, and a condition over a whole set
-      # would be pushed down through the set's content, forcing the file before
-      # knowing it exists.
-      // lib.mapAttrs' (
-        table: target:
-        lib.nameValuePair target.option (
-          lib.genAttrs (builtins.attrValues target.scalars ++ [ "mappings" ]) (fromFile table)
-        )
-      ) declarationFileLib.storeTargets;
-    }
-  ];
 
-  options.flake.safix = {
-    extraGovernedFiles = lib.mkOption {
-      type = lib.types.listOf lib.types.str;
-      default = [ ];
-      example = [ "secrets/safix/users/alice/ops-tooling.yaml" ];
-      # The example uses the default `flake.safix.storage.encrypted` spelling;
-      # a consumer who has renamed that root writes their own here.
-      description = ''
-        Encrypted files a consumer wants governed that no declaration implies,
-        as repository-relative paths.
-
-        A YAML file placed beside an ordinary keyed YAML document already rides
-        that audience's directory rule. Other formats and whole documents have
-        exact file rules. An adjacent YAML file is not in the set `safix fix` re-wraps,
-        so a change of audience would reach every file safix placed and leave
-        this one behind, encrypted to whoever it was encrypted to when it was
-        written. Naming it here puts it in that set.
-
-        Only files a rule already covers belong here. Naming a path no rule
-        matches does not create a rule for it: there is no catch-all, and a new
-        rule comes from a new user record with a recipient.
-      '';
-    };
-
-    onboardingHook = lib.mkOption {
-      type = lib.types.nullOr lib.types.lines;
-      default = null;
-      example = ''
-        name="$1"
-        recipient="$2"
-        shift 2
-        for host in "$@"; do
-          printf 'attach %s on %s\n' "$name" "$host"
-        done
-      '';
-      description = ''
-        A shell fragment `safix adduser` runs after the person's declaration and
-        the regenerated policy are committed, receiving their name as `$1`,
-        their recipient as `$2`, and every `--host` given as `$3` onward. It
-        runs with the repository root as its working directory.
-
-        Everything onboarding does beyond writing a custody record is here.
-        Attaching an account on a host, allocating an identifier, editing a
-        host's module imports: each is a property of one consumer's module tree,
-        and safix has no way to know its shape, so it passes the two facts it
-        does know and makes no assumption about what happens next.
-
-        Whatever the hook writes is left uncommitted, so safix's own commit
-        names only what safix did. A non-zero exit is reported and not
-        interpreted.
-
-        Unset is a supported configuration: `adduser` succeeds without it,
-        having done less. `--host` is refused while it is unset, because there
-        is nothing for a hostname to reach.
-      '';
-    };
-
-    enrollHook = lib.mkOption {
-      type = lib.types.nullOr lib.types.lines;
-      default = null;
-      example = ''
-        user="$1"
-        serial="$2"
-        recipient="$3"
-        printf 'wire %s (%s) into the vars lists\n' "$recipient" "$serial"
-      '';
-      description = ''
-        A shell fragment `safix enroll` runs after the card's identity, its
-        recipient and the regenerated policy are committed, receiving the
-        person's name as `$1`, the card's serial as `$2` and its age recipient
-        as `$3`. It runs with the repository root as its working directory.
-
-        Everything enrollment does beyond safix's own declarations is here.
-        Where a consumer wires recipients into lists of its own — a clan's
-        `vars.nix`, a host's module tree, a registry — is a property of that
-        consumer's tree, and safix has no way to know its shape, so it passes
-        the three facts it does know and makes no assumption about what happens
-        next.
-
-        Registration with clan is not this: when `flake.safix.bridge.clanFlake`
-        is set, the recipient is registered through clan's own
-        `clan secrets users` command, which is what keeps safix from writing
-        into clan's store. The hook is for what that command cannot know.
-
-        Whatever the hook writes is left uncommitted, so safix's own commit
-        names only what safix did. A non-zero exit is reported and not
-        interpreted.
-
-        Unset is a supported configuration: `enroll` succeeds without it,
-        having done less, and says so.
-      '';
-    };
-
-    agePlugins = lib.mkOption {
-      type = lib.types.attrsOf (
-        lib.types.submodule {
-          options = {
-            interactive = lib.mkOption {
-              type = lib.types.bool;
-              default = true;
-              description = ''
-                Whether decrypting with this plugin's keys needs a person
-                present: a touch, a PIN, a fingerprint. An interactive
-                plugin's recipient is refused as a person's or a machine's own
-                recipient, because activation decrypts with that one unattended,
-                and belongs among recovery recipients.
-              '';
-            };
-            generate = lib.mkOption {
-              type = lib.types.nullOr (lib.types.listOf lib.types.str);
-              default = null;
-              example = [
-                "--generate"
-                "--tpm-recipient"
-              ];
-              description = ''
-                The arguments `age-plugin-<name>` is run with to make a new
-                identity, which it prints on standard output; what
-                `safix enroll --plugin <name>` runs when it is given neither
-                `--identity` nor `--recipient`. `null` when the plugin makes
-                identities some other way.
-              '';
-            };
-          };
-        }
-      );
-      default = { };
-      example = lib.literalExpression ''
-        {
-          tpm = { interactive = false; generate = [ "--generate" "--tpm-recipient" ]; };
-          fido2-hmac = { generate = [ "-g" ]; };
-        }
-      '';
-      description = ''
-        The age plugins a recipient here may name, by the name its recipients
-        carry: `age1<name>1…`, decrypted by `age-plugin-<name>` from `PATH`.
-        A plugin is code that runs with your identity on every write to every
-        audience naming it, so the set is declared here rather than found, and
-        a recipient of a plugin not named here is refused. The card plugin,
-        `yubikey`, is built in and cannot be redeclared; nor can `pq`, `tag`
-        and `tagpq`, which age implements itself.
-      '';
-    };
-
-    lib = lib.mkOption {
-      type = lib.types.attrs;
-      readOnly = true;
-      description = "The resolution helpers, maps and generated policy this module derives from the two records. Read-only: every value here is a projection of what a consumer declared.";
-    };
-  };
-
-  config.flake.safix.lib = withMachineSettings {
+  projection = withMachineSettings {
     # The scoped view of one user's secrets on one host, and the names alone.
     inherit resolveSet resolveNames;
 
@@ -761,4 +574,226 @@ in
     # than about a second copy of it.
     mkChecks = pkgs: args: checks.mkChecks pkgs (policyRegistry // args);
   };
+
+  withSources =
+    safixOptions:
+    projection
+    // lib.optionalAttrs declared {
+      declarationSources = import ./declaration-sources.nix {
+        inherit lib;
+        inherit (safixOptions) users groups catalogue;
+        path = toString cfg.declarationFile;
+        root = toString self;
+      };
+    };
+in
+{
+  imports = [
+    ./options.nix
+    # One definition per record rather than one conditional over
+    # `flake.safix`: the condition reads `flake.safix.declarationFile`, so a
+    # definition of the whole namespace guarded by it would need itself.
+    {
+      config.flake.safix = {
+        users = fromDeclaration declarationFile.users;
+        catalogue = fromDeclaration declarationFile.catalogue;
+        storage = lib.mkIf declared declarationFile.storage;
+        rotation = lib.mkIf declared declarationFile.rotation;
+        requireReason = lib.mkIf declared declarationFile.requireReason;
+        mirrors = lib.mkIf declared (declarationFile.stores.mirrors or { });
+        agePlugins = lib.mkIf declared declarationFile.agePlugins;
+        recoveryKeys = lib.mkIf declared declarationFile.recoveryKeys;
+        groups = fromDeclaration declarationFile.fleet.groups;
+        services = lib.mkIf declared declarationFile.fleet.services;
+        machines = lib.mkIf declared declarationFile.machines;
+        organizations = lib.mkIf declared declarationFile.fleet.organizations;
+        silos = lib.mkIf declared declarationFile.fleet.silos;
+        onboardingHook = lib.mkIf (
+          declared && declarationFile.fleet ? onboardingHook
+        ) declarationFile.fleet.onboardingHook;
+        enrollHook = lib.mkIf (
+          declared && declarationFile.fleet ? enrollHook
+        ) declarationFile.fleet.enrollHook;
+        extraGovernedFiles = lib.mkIf declared (declarationFile.fleet.extraGovernedFiles or [ ]);
+        vault = lib.mkIf (declared && declarationFile.fleet ? vault) (
+          let
+            v = declarationFile.fleet.vault;
+          in
+          {
+            inherit (v) namingKey;
+            root = if v ? root then self.outPath + "/${v.root}" else lib.mkDefault self.outPath;
+          }
+        );
+      }
+      # Every store table a declaration file may name, per option rather than
+      # per table: each is an option set, and a condition over a whole set
+      # would be pushed down through the set's content, forcing the file before
+      # knowing it exists.
+      // lib.mapAttrs' (
+        table: target:
+        lib.nameValuePair target.option (
+          lib.genAttrs (builtins.attrValues target.scalars ++ [ "mappings" ]) (fromFile table)
+        )
+      ) declarationFileLib.storeTargets;
+    }
+  ];
+
+  options.flake.safix = {
+    extraGovernedFiles = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [ ];
+      example = [ "secrets/safix/users/alice/ops-tooling.yaml" ];
+      # The example uses the default `flake.safix.storage.encrypted` spelling;
+      # a consumer who has renamed that root writes their own here.
+      description = ''
+        Encrypted files a consumer wants governed that no declaration implies,
+        as repository-relative paths.
+
+        A YAML file placed beside an ordinary keyed YAML document already rides
+        that audience's directory rule. Other formats and whole documents have
+        exact file rules. An adjacent YAML file is not in the set `safix fix` re-wraps,
+        so a change of audience would reach every file safix placed and leave
+        this one behind, encrypted to whoever it was encrypted to when it was
+        written. Naming it here puts it in that set.
+
+        Only files a rule already covers belong here. Naming a path no rule
+        matches does not create a rule for it: there is no catch-all, and a new
+        rule comes from a new user record with a recipient.
+      '';
+    };
+
+    onboardingHook = lib.mkOption {
+      type = lib.types.nullOr lib.types.lines;
+      default = null;
+      example = ''
+        name="$1"
+        recipient="$2"
+        shift 2
+        for host in "$@"; do
+          printf 'attach %s on %s\n' "$name" "$host"
+        done
+      '';
+      description = ''
+        A shell fragment `safix adduser` runs after the person's declaration and
+        the regenerated policy are committed, receiving their name as `$1`,
+        their recipient as `$2`, and every `--host` given as `$3` onward. It
+        runs with the repository root as its working directory.
+
+        Everything onboarding does beyond writing a custody record is here.
+        Attaching an account on a host, allocating an identifier, editing a
+        host's module imports: each is a property of one consumer's module tree,
+        and safix has no way to know its shape, so it passes the two facts it
+        does know and makes no assumption about what happens next.
+
+        Whatever the hook writes is left uncommitted, so safix's own commit
+        names only what safix did. A non-zero exit is reported and not
+        interpreted.
+
+        Unset is a supported configuration: `adduser` succeeds without it,
+        having done less. `--host` is refused while it is unset, because there
+        is nothing for a hostname to reach.
+      '';
+    };
+
+    enrollHook = lib.mkOption {
+      type = lib.types.nullOr lib.types.lines;
+      default = null;
+      example = ''
+        user="$1"
+        serial="$2"
+        recipient="$3"
+        printf 'wire %s (%s) into the vars lists\n' "$recipient" "$serial"
+      '';
+      description = ''
+        A shell fragment `safix enroll` runs after the card's identity, its
+        recipient and the regenerated policy are committed, receiving the
+        person's name as `$1`, the card's serial as `$2` and its age recipient
+        as `$3`. It runs with the repository root as its working directory.
+
+        Everything enrollment does beyond safix's own declarations is here.
+        Where a consumer wires recipients into lists of its own — a clan's
+        `vars.nix`, a host's module tree, a registry — is a property of that
+        consumer's tree, and safix has no way to know its shape, so it passes
+        the three facts it does know and makes no assumption about what happens
+        next.
+
+        Registration with clan is not this: when `flake.safix.bridge.clanFlake`
+        is set, the recipient is registered through clan's own
+        `clan secrets users` command, which is what keeps safix from writing
+        into clan's store. The hook is for what that command cannot know.
+
+        Whatever the hook writes is left uncommitted, so safix's own commit
+        names only what safix did. A non-zero exit is reported and not
+        interpreted.
+
+        Unset is a supported configuration: `enroll` succeeds without it,
+        having done less, and says so.
+      '';
+    };
+
+    agePlugins = lib.mkOption {
+      type = lib.types.attrsOf (
+        lib.types.submodule {
+          options = {
+            interactive = lib.mkOption {
+              type = lib.types.bool;
+              default = true;
+              description = ''
+                Whether decrypting with this plugin's keys needs a person
+                present: a touch, a PIN, a fingerprint. An interactive
+                plugin's recipient is refused as a person's or a machine's own
+                recipient, because activation decrypts with that one unattended,
+                and belongs among recovery recipients.
+              '';
+            };
+            generate = lib.mkOption {
+              type = lib.types.nullOr (lib.types.listOf lib.types.str);
+              default = null;
+              example = [
+                "--generate"
+                "--tpm-recipient"
+              ];
+              description = ''
+                The arguments `age-plugin-<name>` is run with to make a new
+                identity, which it prints on standard output; what
+                `safix enroll --plugin <name>` runs when it is given neither
+                `--identity` nor `--recipient`. `null` when the plugin makes
+                identities some other way.
+              '';
+            };
+          };
+        }
+      );
+      default = { };
+      example = lib.literalExpression ''
+        {
+          tpm = { interactive = false; generate = [ "--generate" "--tpm-recipient" ]; };
+          fido2-hmac = { generate = [ "-g" ]; };
+        }
+      '';
+      description = ''
+        The age plugins a recipient here may name, by the name its recipients
+        carry: `age1<name>1…`, decrypted by `age-plugin-<name>` from `PATH`.
+        A plugin is code that runs with your identity on every write to every
+        audience naming it, so the set is declared here rather than found, and
+        a recipient of a plugin not named here is refused. The card plugin,
+        `yubikey`, is built in and cannot be redeclared; nor can `pq`, `tag`
+        and `tagpq`, which age implements itself.
+      '';
+    };
+
+    lib = lib.mkOption {
+      type = lib.types.attrs;
+      readOnly = true;
+      description = "The resolution helpers, maps and generated policy this module derives from the two records. Read-only: every value here is a projection of what a consumer declared.";
+    };
+  };
+
+  # flake-parts evaluates `flake` as a submodule; mkVault declares the same
+  # options directly. Read the definitions in the scope that merges them.
+  config.flake =
+    if lib.isOption options.flake then
+      ({ options, ... }: { config.safix.lib = withSources options.safix; })
+    else
+      { safix.lib = withSources options.flake.safix; };
 }

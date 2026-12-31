@@ -51,7 +51,7 @@ use crate::error::{Error, Result};
 use crate::inputs::Tree;
 use crate::model::{Generator, Placement, PromptKind, TypedKind, UserPlan};
 use crate::progress::{Progress, log, note};
-use crate::sandbox::Envelope;
+use crate::sandbox::{Envelope, NativeShell};
 use crate::secret::Secret;
 use crate::sops::document;
 use crate::workspace::Workspace;
@@ -316,51 +316,7 @@ fn walk(
     }
     workspace.refuse_unwalkable_storage()?;
 
-    // Only a fragment needs the envelope: a script, a validation, or a typed
-    // generator whose type runs inside it. A run of typed generators that mint
-    // in process or through a pinned tool needs neither nix nor a sandbox
-    // backend, which is what lets a declaration file with no nix mint at all.
-    let mut fragments = Vec::new();
-    for generator in order {
-        if workspace
-            .resolve(user, generator)?
-            .generator
-            .as_ref()
-            .is_some_and(Generator::runs_a_fragment)
-        {
-            fragments.push(format!("'{generator}'"));
-        }
-    }
-
-    let envelope = if fragments.is_empty() {
-        None
-    } else {
-        // Named, so an operator without nix can still mint every other entry
-        // by naming it, and sees which ones need a host that resolves nix.
-        workspace.require_nix(
-            "generate",
-            "a script, a validation, or a command or x509_identity generator runs inside the \
-             sandbox, whose tools resolve through nixpkgs",
-            format!(
-                "\n\n{} run inside the sandbox; mint any other entry alone with `safix generate {user} \
-                 <name>`, or run this where nix resolves the declarations",
-                fragments.join(", ")
-            ),
-        )?;
-        // `--entry` names a plain file rather than a flake, and the sandbox's
-        // tools resolve through `nix shell`, a flake-only operation. This sits
-        // after the empty-order return above, so a user with nothing to mint is
-        // unaffected, and before the probe below, so the refusal fires before
-        // anything is committed.
-        if workspace.nix().entry().is_some() && workspace.nix().nixpkgs().is_none() {
-            return Err(Error::GenerateNeedsNixpkgs);
-        }
-
-        // Once, and before the first fragment. Availability does not change
-        // mid-run, and a refusal after generator three has committed is worse
-        // than the same refusal before generator one.
-        Some(Envelope::probe(workspace.nix(), workspace.root())?)
-    };
+    let fragments = prepare_fragments(workspace, user, order, options.allow_disk_staging)?;
 
     // The same question for the conversions, which run OpenSSL in the envelope
     // without nix: asked once, and before anything is committed.
@@ -378,7 +334,7 @@ fn walk(
         }
     }
     let envelopes = Envelopes {
-        fragments: envelope,
+        fragments: fragments.as_ref(),
         converting: converting.as_ref(),
     };
 
@@ -990,15 +946,15 @@ fn mint(
     // envelope, so the three directories `tree.apply` names resolve inside it by
     // the names the fragment was written against. What else a fragment can reach
     // is [`crate::sandbox`]'s to state rather than this call site's.
-    let confinement = envelope.confine(Some(tree.root()), record.network);
-    let mut command = workspace.nix().generator_shell(
-        workspace.root(),
-        &record.runtime_inputs,
+    let mut command = envelope.command(
+        workspace,
+        generator,
+        record,
         fragment
             .as_ref()
             .map_or(record.script.as_str(), |fragment| fragment.script.as_str()),
-        &confinement,
-    );
+        Some(tree.root()),
+    )?;
     command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -1092,8 +1048,7 @@ fn collected(
 /// The envelopes [`walk`] probed for what its order holds.
 #[derive(Clone, Copy)]
 struct Envelopes<'a> {
-    /// For fragments, through nix.
-    fragments: Option<Envelope>,
+    fragments: Option<&'a Fragments<'a>>,
     /// For the conversions, around the OpenSSL safix resolved.
     converting: Option<&'a crate::sandbox::ToolEnvelope>,
 }
@@ -1156,6 +1111,72 @@ fn convert(
     }
 }
 
+enum Fragments<'a> {
+    Nix(Envelope),
+    Native {
+        shells: std::collections::BTreeMap<&'a str, NativeShell>,
+        accounts: Option<crate::staging::Staging>,
+    },
+}
+
+fn prepare_fragments<'a>(
+    workspace: &Workspace,
+    user: &str,
+    order: &'a [String],
+    allow_disk_staging: bool,
+) -> Result<Option<Fragments<'a>>> {
+    let mut shells = std::collections::BTreeMap::new();
+    let mut accounts = None;
+    for name in order {
+        let Some(record) = workspace
+            .resolve(user, name)?
+            .generator
+            .as_ref()
+            .filter(|record| record.runs_a_fragment())
+        else {
+            continue;
+        };
+        if !workspace.resolved_without_nix() {
+            let nix = workspace.nix();
+            if nix.entry().is_some() && nix.nixpkgs().is_none() {
+                return Err(Error::GenerateNeedsNixpkgs);
+            }
+            return Envelope::probe(nix, workspace.root()).map(|e| Some(Fragments::Nix(e)));
+        }
+        if cfg!(target_os = "linux") && accounts.is_none() {
+            accounts = Some(NativeShell::accounts(allow_disk_staging)?);
+        }
+        shells.insert(
+            name.as_str(),
+            NativeShell::probe(name, record, accounts.as_ref())?,
+        );
+    }
+    Ok((!shells.is_empty()).then_some(Fragments::Native { shells, accounts }))
+}
+
+impl Fragments<'_> {
+    fn command(
+        &self,
+        workspace: &Workspace,
+        name: &str,
+        record: &Generator,
+        script: &str,
+        staging: Option<&std::path::Path>,
+    ) -> Result<std::process::Command> {
+        match self {
+            Self::Nix(envelope) => Ok(workspace.nix().generator_shell(
+                workspace.root(),
+                &record.runtime_inputs,
+                script,
+                &envelope.confine(staging, record.network),
+            )),
+            Self::Native { shells, accounts } => {
+                Ok(confined(shells.get(name))?.command(staging, accounts.as_ref(), script))
+            }
+        }
+    }
+}
+
 /// The envelope a fragment runs in, which [`walk`] probed because the order
 /// holds a fragment.
 ///
@@ -1163,7 +1184,7 @@ fn convert(
 ///
 /// [`Error::NixSchemaMismatch`] when a fragment is reached that the order did
 /// not announce, which [`walk`]'s scan of the same records rules out.
-fn confined(envelope: Option<Envelope>) -> Result<Envelope> {
+fn confined<T>(envelope: Option<T>) -> Result<T> {
     envelope.ok_or_else(|| Error::NixSchemaMismatch {
         attribute: "flake.safix.lib.generatorPlan",
         cause: "a generator runs a fragment the run did not probe an envelope for".to_owned(),
@@ -1234,15 +1255,9 @@ fn validate(
     generator: &str,
     output: &str,
     value: &Secret,
-    envelope: Envelope,
+    envelope: &Fragments<'_>,
 ) -> Result<Step<()>> {
-    let confinement = envelope.confine(None, record.network);
-    let mut command = workspace.nix().generator_shell(
-        workspace.root(),
-        &record.runtime_inputs,
-        validation,
-        &confinement,
-    );
+    let mut command = envelope.command(workspace, generator, record, validation, None)?;
     command
         .env("out_name", output)
         .stdin(Stdio::piped())

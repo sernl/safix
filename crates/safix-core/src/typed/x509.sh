@@ -1,6 +1,6 @@
 # The x509_identity fragment: a self-signed P-256 certificate and its key.
 #
-# Runs inside the envelope with openssl and coreutils from nixpkgs, under
+# Runs inside the envelope with OpenSSL 3, mkdir and cp, under
 # bash -euo pipefail, with the staging root as its working directory. Its
 # options arrive as variables, none of which is a value:
 #   SAFIX_X509_SAN     subjectAltName, as DNS:<name> and IP:<address> joined by ","
@@ -20,7 +20,7 @@ umask 077
 work="$PWD/x509"
 mkdir "$work"
 
-openssl genpkey -quiet -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$work/key.pem"
+openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$work/key.pem"
 
 extensions=(
   -addext "subjectAltName=$SAFIX_X509_SAN"
@@ -38,7 +38,9 @@ openssl req -new -x509 -sha256 \
   "${extensions[@]}" \
   -out "$work/certificate.pem"
 
-if [ "$(openssl x509 -in "$work/certificate.pem" -noout -pubkey)" != "$(openssl pkey -in "$work/key.pem" -pubout)" ]; then
+certificate_public=$(openssl x509 -in "$work/certificate.pem" -noout -pubkey)
+key_public=$(openssl pkey -in "$work/key.pem" -pubout)
+if [ "$certificate_public" != "$key_public" ]; then
   echo "x509_identity: the certificate does not carry the key's public half" >&2
   exit 65
 fi
@@ -52,6 +54,6 @@ if ! openssl pkcs12 -info -noout -passin pass: -in "$work/identity.p12" >/dev/nu
   exit 65
 fi
 
-base64 -w0 "$work/identity.p12" >"$out/identity"
+openssl base64 -A -in "$work/identity.p12" >"$out/identity"
 cp "$work/certificate.pem" "$out/certificate"
 openssl pkey -in "$work/key.pem" -out "$out/private_key"
