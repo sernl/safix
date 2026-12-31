@@ -186,7 +186,7 @@ pub(crate) fn dir_of(path: &str) -> String {
 
 impl Registry {
     /// `ownEntry`: the record an owner holds for one of their own names.
-    fn own_entry(&self, owner: &str, name: &str) -> Option<&Entry> {
+    pub(super) fn own_entry(&self, owner: &str, name: &str) -> Option<&Entry> {
         let person = self.users.get(owner)?;
         person.private.get(name).or_else(|| {
             person
@@ -198,7 +198,7 @@ impl Registry {
     }
 
     /// `isShared`.
-    fn is_shared(&self, owner: &str, name: &str) -> bool {
+    pub(super) fn is_shared(&self, owner: &str, name: &str) -> bool {
         self.catalogue.get(name).is_some_and(|entry| entry.shared)
             && self
                 .users
@@ -216,7 +216,7 @@ impl Registry {
     }
 
     /// `audienceOf`.
-    fn audience_of(&self, owner: &str, name: &str) -> Vec<String> {
+    pub(super) fn audience_of(&self, owner: &str, name: &str) -> Vec<String> {
         let mut audience: BTreeSet<String> = BTreeSet::new();
         if self.is_shared(owner, name) {
             audience.extend(self.carriers_of(name));
@@ -225,7 +225,7 @@ impl Registry {
             if let Some(person) = self.users.get(owner) {
                 for (grantee, granted) in &person.shared_with {
                     if granted.contains(name) {
-                        audience.insert(grantee.clone());
+                        audience.insert(self.fleet.element(grantee));
                     }
                 }
             }
@@ -237,7 +237,7 @@ impl Registry {
     }
 
     /// `audienceFileOf`.
-    fn audience_file(&self, audience: &[String]) -> String {
+    pub(super) fn audience_file(&self, audience: &[String]) -> String {
         let encrypted = &self.storage.encrypted;
         match audience {
             [one] => format!("{encrypted}/users/{one}/secrets.yaml"),
@@ -250,17 +250,33 @@ impl Registry {
 
     /// `audienceRecipients`.
     fn audience_recipients(&self, audience: &[String]) -> Vec<String> {
-        unique(audience.iter().flat_map(|member| {
-            match (self.users.get(member), self.recovery_keys.get(member)) {
-                (Some(person), _) => recipients_of(person),
-                (None, Some(key)) => vec![key.recipient.clone()],
-                (None, None) => Vec::new(),
-            }
-        }))
+        unique(
+            audience
+                .iter()
+                .flat_map(|element| self.fleet.leaves(element))
+                .flat_map(|member| {
+                    if let Some(person) = self.users.get(member) {
+                        let mut keys = recipients_of(person);
+                        keys.extend(
+                            person
+                                .escrowed_to
+                                .iter()
+                                .flat_map(|o| self.fleet.custody(o)),
+                        );
+                        keys
+                    } else if let Some(key) = self.recovery_keys.get(member) {
+                        vec![key.recipient.clone()]
+                    } else if let Some(machine) = self.fleet.machines.get(member) {
+                        machine.recipient.iter().cloned().collect()
+                    } else {
+                        self.fleet.custody(member).collect()
+                    }
+                }),
+        )
     }
 
     /// `ownedNames`, over every owner, in owner then name order.
-    fn owned(&self) -> impl Iterator<Item = (&String, &String)> {
+    pub(super) fn owned(&self) -> impl Iterator<Item = (&String, &String)> {
         self.users.iter().flat_map(|(owner, person)| {
             let names: BTreeSet<&String> =
                 person.carries.iter().chain(person.private.keys()).collect();
@@ -270,7 +286,7 @@ impl Registry {
 
     /// `sourcesIn`: every name one user's placements carry, with the origin
     /// and the owner of each, a later source replacing an earlier one.
-    fn sources(&self, user: &str) -> BTreeMap<&String, (&'static str, &String)> {
+    pub(super) fn sources(&self, user: &str) -> BTreeMap<&String, (&'static str, &String)> {
         let mut sources = BTreeMap::new();
         let Some((user, person)) = self.users.get_key_value(user) else {
             return sources;
@@ -282,8 +298,12 @@ impl Registry {
             sources.insert(name, ("private", user));
         }
         for (owner, granter) in &self.users {
-            for name in granter.shared_with.get(user).into_iter().flatten() {
-                sources.insert(name, ("shared", owner));
+            for (reference, names) in &granter.shared_with {
+                if owner != user && self.fleet.leaves(reference).contains(user.as_str()) {
+                    for name in names {
+                        sources.insert(name, ("shared", owner));
+                    }
+                }
             }
         }
         sources.retain(|name, (_, owner)| self.own_entry(owner, name).is_some());
@@ -292,7 +312,11 @@ impl Registry {
 
     /// `publiclyDeclared`: a generator among one user's placements names this
     /// one as an output with `secret = false`.
-    fn published(&self, name: &str, sources: &BTreeMap<&String, (&'static str, &String)>) -> bool {
+    pub(super) fn published(
+        &self,
+        name: &str,
+        sources: &BTreeMap<&String, (&'static str, &String)>,
+    ) -> bool {
         sources.iter().any(|(other, (_, holder))| {
             self.own_entry(holder, other)
                 .and_then(|other| other.generator.as_ref())
@@ -361,7 +385,7 @@ impl Registry {
 }
 
 /// `entryKey`, with the refusal for binary and age judged beforehand.
-fn entry_key(entry: &Entry, name: &str) -> String {
+pub(super) fn entry_key(entry: &Entry, name: &str) -> String {
     if entry.format == "binary" || entry.format == "age" {
         String::new()
     } else {
@@ -370,7 +394,7 @@ fn entry_key(entry: &Entry, name: &str) -> String {
 }
 
 /// `entryFile`.
-fn entry_file(legacy_file: &str, entry: &Entry, name: &str) -> String {
+pub(super) fn entry_file(legacy_file: &str, entry: &Entry, name: &str) -> String {
     if entry.format == "yaml" && !entry_key(entry, name).is_empty() {
         legacy_file.to_owned()
     } else {
@@ -378,12 +402,12 @@ fn entry_file(legacy_file: &str, entry: &Entry, name: &str) -> String {
     }
 }
 
-struct Refuse<'a> {
-    file: &'a str,
+pub(super) struct Refuse<'a> {
+    pub(super) file: &'a str,
 }
 
 impl Refuse<'_> {
-    fn at(&self, table: impl Into<String>, rule: impl Into<String>) -> Error {
+    pub(super) fn at(&self, table: impl Into<String>, rule: impl Into<String>) -> Error {
         Error::DeclarationInvalid {
             file: self.file.to_owned(),
             table: table.into(),
@@ -463,6 +487,16 @@ fn violations(refuse: &Refuse<'_>, registry: &Registry) -> Result<()> {
                 .insert(recipient);
         }
     }
+    for (n, m) in &registry.fleet.machines {
+        if let Some(key) = &m.recipient {
+            anchors.entry(format!("{n}-safix")).or_default().insert(key);
+        }
+    }
+    for o in registry.fleet.organizations.values() {
+        for (n, c) in &o.custody {
+            anchors.entry(n.clone()).or_default().insert(&c.key);
+        }
+    }
     for (name, key) in &registry.recovery_keys {
         anchors
             .entry(recovery_anchor(name))
@@ -530,6 +564,9 @@ fn recovery_key_violations(refuse: &Refuse<'_>, registry: &Registry) -> Result<(
                     .entry(crate::recipient::identity(&key))
                     .or_insert_with(|| format!("[users.{user}]"));
             }
+        }
+        for (table, key, _) in registry.fleet.keys() {
+            declared.insert(crate::recipient::identity(key), table);
         }
     }
     for (name, key) in &registry.recovery_keys {
@@ -638,7 +675,9 @@ fn recipients_by_table(registry: &Registry) -> impl Iterator<Item = (String, Vec
             vec![(key.recipient.as_str(), false)],
         )
     });
-    people.chain(keys)
+    people
+        .chain(keys)
+        .chain(registry.fleet.keys().map(|(t, k, p)| (t, vec![(k, p)])))
 }
 
 /// `formatAudienceErrors`, `fileCollisions` and `storageViolations`.
@@ -946,16 +985,20 @@ fn source_violations(refuse: &Refuse<'_>, registry: &Registry, user: &String) ->
 pub(crate) fn resolve<'r>(file: &str, registry: &'r Registry) -> Result<Resolved<'r>> {
     let refuse = Refuse { file };
     violations(&refuse, registry)?;
+    registry.validate_subjects(&refuse)?;
+    registry.validate_vault(&refuse)?;
     let options = generator_violations(&refuse, registry)?;
     let mut audiences = BTreeMap::new();
     for row in audience_rows(registry) {
         audiences.entry(row.file.clone()).or_insert(row);
     }
-    Ok(Resolved {
+    let resolved = Resolved {
         registry,
         audiences,
         options,
-    })
+    };
+    resolved.validate_extra(&refuse)?;
+    Ok(resolved)
 }
 
 /// An option as the projection carries it.
@@ -1123,6 +1166,7 @@ impl Resolved<'_> {
             "rotation": rotation,
             "generator": entry.generator.as_ref().map(|generator| self.generator(name, generator, sources)),
         });
+        registry.remap(&mut placement);
         if let Some(fields) = placement.as_object_mut() {
             if !entry.recoverable_by.is_empty() {
                 fields.insert("recoverableBy".to_owned(), json!(entry.recoverable_by));
@@ -1136,7 +1180,7 @@ impl Resolved<'_> {
 
     /// `audiencesIn`.
     pub(crate) fn audiences(&self) -> Value {
-        Value::Object(
+        self.documents(
             self.audiences
                 .iter()
                 .map(|(file, row)| {
@@ -1159,16 +1203,29 @@ impl Resolved<'_> {
     /// with the encrypted root they all sit under. No vault is declared here,
     /// so there is no readable root a migration moves documents out of.
     pub(crate) fn governed_files(&self) -> Value {
-        let files: Vec<&String> = self.audiences.keys().collect();
+        let registry = self.registry;
+        let files: BTreeSet<_> = self
+            .audiences
+            .values()
+            .map(|row| registry.document(&row.file, &row.format))
+            .collect();
+        let extra = registry.fleet.extra_governed_files.as_ref();
+        let managed: BTreeSet<_> = files.iter().chain(extra.into_iter().flatten()).collect();
         let mut governed = json!({
             "encryptedRoot": self.registry.storage.encrypted,
-            "extra": [],
-            "managed": files,
+            "extra": extra.map_or_else(||json!([]),|e|json!(e)),
+            "managed": managed,
             "readableRoot": null,
             "required": files,
             "publicRoot": self.registry.storage.plaintext_outputs,
             "recordsRoot": self.registry.storage.generator_records,
         });
+        if registry.fleet.vault.is_some() {
+            governed["readableRoot"] = json!(registry.storage.encrypted);
+            governed["encryptedRoot"] = json!("secrets");
+            governed["publicRoot"] = json!("public");
+            governed["recordsRoot"] = json!("state");
+        }
         let keys = &self.registry.recovery_keys;
         if !keys.is_empty()
             && let Some(fields) = governed.as_object_mut()
@@ -1191,6 +1248,19 @@ impl Resolved<'_> {
                 .map(|(user, person)| (user.clone(), json!(recipients_of(person))))
                 .chain(
                     self.registry
+                        .fleet
+                        .machines
+                        .iter()
+                        .map(|(n, m)| (n.clone(), json!(m.recipient.iter().collect::<Vec<_>>()))),
+                )
+                .chain(self.registry.fleet.organizations.keys().map(|n| {
+                    (
+                        n.clone(),
+                        json!(self.registry.fleet.custody(n).collect::<Vec<_>>()),
+                    )
+                }))
+                .chain(
+                    self.registry
                         .recovery_keys
                         .iter()
                         .map(|(name, key)| (name.clone(), json!([key.recipient]))),
@@ -1201,8 +1271,7 @@ impl Resolved<'_> {
 
     /// No organization, so no manager and no group: every user is a subject.
     pub(crate) fn delegation(&self) -> Value {
-        let users: Vec<&String> = self.registry.users.keys().collect();
-        json!({ "groups": {}, "managedBy": {}, "managers": {}, "subjects": users })
+        self.registry.delegation()
     }
 
     /// `generatorPlanIn`: a typed generator reads the entries its options name,
@@ -1275,9 +1344,6 @@ pub(crate) fn fixed(attribute: &str) -> Option<Value> {
     Some(match attribute {
         "nameRegex" => json!(NAME_PATTERN),
         "bridge" => json!({ "clanFlake": null, "mappings": [] }),
-        "subjects" => json!({ "groups": {}, "machines": {}, "services": {} }),
-        "vaultDeclared" => json!(false),
-        "onboardingHook" | "enrollHook" | "vaultCreationRulesText" => Value::Null,
         _ => return None,
     })
 }

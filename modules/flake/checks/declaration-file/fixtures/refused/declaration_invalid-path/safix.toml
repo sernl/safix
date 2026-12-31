@@ -8,5 +8,5 @@ recipient = "age1fixturedeclaaa0000000000000000000000000000000000000000000000"
 [users.bob]
 recipient = "age1fixturedeclbbb0000000000000000000000000000000000000000000000"
 
-[machines.web]
-recipient = "x"
+[profiles.default]
+X = { held_by = "alice", path = false }

@@ -5,8 +5,10 @@ revision = "1.0"
 [users.alice]
 recipient = "age1fixturedeclaaa0000000000000000000000000000000000000000000000"
 
-[users.bob]
-recipient = "age1fixturedeclbbb0000000000000000000000000000000000000000000000"
+[vault]
+root = "vault"
+naming_key = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
 [profiles.default]
-X = { held_by = "alice", path = "/etc/x" }
+TOKEN = {}
+SECOND = { format = "age" }

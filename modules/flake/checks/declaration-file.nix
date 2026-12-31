@@ -85,6 +85,8 @@
         asked-delivery = "asked-delivery";
         age-plugins = "age-plugins";
         recovery-keys = "recovery-keys/child";
+        fleet = "fleet";
+        opaque = "opaque";
         script = "script";
       };
 
@@ -176,6 +178,7 @@
               projection.bitwarden
               projection.onepassword
               projection.stores
+              projection.governedFiles
             ] (projection.violations == [ ])
           );
         in

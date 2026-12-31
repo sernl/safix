@@ -169,6 +169,27 @@ in
         mirrors = lib.mkIf declared (declarationFile.stores.mirrors or { });
         agePlugins = lib.mkIf declared declarationFile.agePlugins;
         recoveryKeys = lib.mkIf declared declarationFile.recoveryKeys;
+        groups = lib.mkIf declared declarationFile.fleet.groups;
+        services = lib.mkIf declared declarationFile.fleet.services;
+        machines = lib.mkIf declared declarationFile.machines;
+        organizations = lib.mkIf declared declarationFile.fleet.organizations;
+        silos = lib.mkIf declared declarationFile.fleet.silos;
+        onboardingHook = lib.mkIf (
+          declared && declarationFile.fleet ? onboardingHook
+        ) declarationFile.fleet.onboardingHook;
+        enrollHook = lib.mkIf (
+          declared && declarationFile.fleet ? enrollHook
+        ) declarationFile.fleet.enrollHook;
+        extraGovernedFiles = lib.mkIf declared (declarationFile.fleet.extraGovernedFiles or [ ]);
+        vault = lib.mkIf (declared && declarationFile.fleet ? vault) (
+          let
+            v = declarationFile.fleet.vault;
+          in
+          {
+            inherit (v) namingKey;
+            root = if v ? root then self.outPath + "/${v.root}" else self.outPath;
+          }
+        );
       }
       # Every store table a declaration file may name, per option rather than
       # per table: each is an option set, and a condition over a whole set
@@ -334,404 +355,408 @@ in
     };
   };
 
-  config.flake.safix.lib = {
-    # The scoped view of one user's secrets on one host, and the names alone.
-    inherit resolveSet resolveNames;
+  config.flake.safix.lib =
+    lib.optionalAttrs (declared && declarationFile.machineSettings != { }) {
+      inherit (declarationFile) machineSettings;
+    }
+    // {
+      # The scoped view of one user's secrets on one host, and the names alone.
+      inherit resolveSet resolveNames;
 
-    # The scoped view materialized into the shape the provisioner's option tree
-    # takes, for `scope = "system"` or `scope = "user"`.
-    inherit materialize;
+      # The scoped view materialized into the shape the provisioner's option tree
+      # takes, for `scope = "system"` or `scope = "user"`.
+      inherit materialize;
 
-    # Every custody and generator rule the declarations break, as messages. The
-    # resolvers throw on this list; a check asserts it empty, which covers the
-    # users no configuration builds and so never forces a resolution.
-    #
-    # The two halves concatenate rather than interleave, and the generator half
-    # is empty while the custody half is not: a generator rule is a statement
-    # about one user's resolved set, and there is no resolved set to state it
-    # against until custody resolves.
-    violations =
-      resolve.violations registry
-      ++ lib.optionals (resolve.violations registry == [ ]) fallbacks.violations
-      ++ resolve.generatorViolations registry
-      ++ resolve.vaultViolations cfg.vault
-      ++ resolve.storageViolations cfg.storage;
+      # Every custody and generator rule the declarations break, as messages. The
+      # resolvers throw on this list; a check asserts it empty, which covers the
+      # users no configuration builds and so never forces a resolution.
+      #
+      # The two halves concatenate rather than interleave, and the generator half
+      # is empty while the custody half is not: a generator rule is a statement
+      # about one user's resolved set, and there is no resolved set to state it
+      # against until custody resolves.
+      violations =
+        resolve.violations registry
+        ++ lib.optionals (resolve.violations registry == [ ]) fallbacks.violations
+        ++ resolve.generatorViolations registry
+        ++ resolve.vaultViolations cfg.vault
+        ++ resolve.storageViolations cfg.storage;
 
-    # Whether a vault is declared, cross-checked by the command-line runtime
-    # against the `SAFIX_VAULT_ROOT` it was given. `true` the
-    # instant `flake.safix.vault` is set, independent of whether its naming
-    # key is well formed — that refusal is `vaultViolations`' own, above.
-    vaultDeclared = cfg.vault != null;
+      # Whether a vault is declared, cross-checked by the command-line runtime
+      # against the `SAFIX_VAULT_ROOT` it was given. `true` the
+      # instant `flake.safix.vault` is set, independent of whether its naming
+      # key is well formed — that refusal is `vaultViolations`' own, above.
+      vaultDeclared = cfg.vault != null;
 
-    # file -> { audience; dir; recipients; }: who can open each encrypted file a
-    # secret is placed in. The recipient policy and the resolved entries are both
-    # derived from this, so a file, its rule and its stanzas cannot disagree by
-    # construction — only by someone editing ciphertext or the policy out from
-    # under it.
-    #
-    # `audience` holds subjects rather than only people: a group appears as
-    # `@<group>`, a service as `%<service>`, an organization as
-    # `=<organization>` and the owner of a machine as `@~<machine>`, which is
-    # what names the directory and so what keeps a membership change a re-wrap of
-    # one file. `recipients` is the expansion of that, which is what a data key is
-    # wrapped for, and it carries the custody of every organization the audience's
-    # people consent to the escrow of.
-    inherit audiences;
+      # file -> { audience; dir; recipients; }: who can open each encrypted file a
+      # secret is placed in. The recipient policy and the resolved entries are both
+      # derived from this, so a file, its rule and its stanzas cannot disagree by
+      # construction — only by someone editing ciphertext or the policy out from
+      # under it.
+      #
+      # `audience` holds subjects rather than only people: a group appears as
+      # `@<group>`, a service as `%<service>`, an organization as
+      # `=<organization>` and the owner of a machine as `@~<machine>`, which is
+      # what names the directory and so what keeps a membership change a re-wrap of
+      # one file. `recipients` is the expansion of that, which is what a data key is
+      # wrapped for, and it carries the custody of every organization the audience's
+      # people consent to the escrow of.
+      inherit audiences;
 
-    # user -> name -> { file; key; origin; owner; shared; generator; }: the
-    # inverse of the map above, keyed the way an operator asks the question.
-    # `audiences` answers "who can open this file"; this answers "which file
-    # holds this name, under which key", which is what the command reads so that
-    # setting a value names a secret and never a path. Both are the same audience
-    # computation, so a value written through it lands in the file the policy
-    # writes a rule for.
-    #
-    # Keyed by person, because a name is placed by whoever declared it. A machine
-    # holds only what a person granted it, under that person's own record, so a
-    # machine's entries are already here under their owner's name and appear again
-    # under no second key.
-    #
-    # A two-way bridge mapping's companion entry is folded in here rather than
-    # exposed as a separate map: it is a placement like any other by the time the
-    # command reads it (`safix sync clan --direction two-way` resolves it through
-    # the same `Workspace::resolve` every other write goes through), and giving it
-    # a second surface would be a second way to ask "does this name exist" that
-    # could disagree with this one.
-    placements =
-      let
-        base = fallbacks.placements;
-        companions = bridgeLib.companionsOf registry cfg.bridge;
-      in
-      lib.mapAttrs (user: named: named // (companions.${user} or { })) base;
+      # user -> name -> { file; key; origin; owner; shared; generator; }: the
+      # inverse of the map above, keyed the way an operator asks the question.
+      # `audiences` answers "who can open this file"; this answers "which file
+      # holds this name, under which key", which is what the command reads so that
+      # setting a value names a secret and never a path. Both are the same audience
+      # computation, so a value written through it lands in the file the policy
+      # writes a rule for.
+      #
+      # Keyed by person, because a name is placed by whoever declared it. A machine
+      # holds only what a person granted it, under that person's own record, so a
+      # machine's entries are already here under their owner's name and appear again
+      # under no second key.
+      #
+      # A two-way bridge mapping's companion entry is folded in here rather than
+      # exposed as a separate map: it is a placement like any other by the time the
+      # command reads it (`safix sync clan --direction two-way` resolves it through
+      # the same `Workspace::resolve` every other write goes through), and giving it
+      # a second surface would be a second way to ask "does this name exist" that
+      # could disagree with this one.
+      placements =
+        let
+          base = fallbacks.placements;
+          companions = bridgeLib.companionsOf registry cfg.bridge;
+        in
+        lib.mapAttrs (user: named: named // (companions.${user} or { })) base;
 
-    # subject -> [ recipient ]: every key a declared subject holds of its own — a
-    # person's own and their recovery keys, a machine's host identity, an
-    # organization's custody. `audiences` answers the same question per file and
-    # unions the members' keys into one list, which loses which key is whose; a
-    # check that has found a stanza on a file and wants to say who left it there
-    # needs the direction this way round.
-    #
-    # A person's escrow consent is deliberately not folded into their row. The
-    # keys are the organization's custody, so they answer to the organization here,
-    # which is what lets a withdrawn consent be reported as the organization's
-    # access rather than as the person's own.
-    #
-    # Groups and services are absent by construction. Neither holds a key of its
-    # own — a group's recipients are its members' and a service's are its machines'
-    # — so a row for one would attribute another subject's key to two subjects and
-    # a report naming who can open a file would name both.
-    recipients =
-      lib.mapAttrs (_: resolve.recipientsOf) cfg.users
-      // lib.mapAttrs (_: m: lib.optional (m.recipient != null) m.recipient) cfg.machines
-      // lib.mapAttrs (_: resolve.custodyOf) cfg.organizations
-      // lib.mapAttrs (_: key: [ key.recipient ]) cfg.recoveryKeys;
+      # subject -> [ recipient ]: every key a declared subject holds of its own — a
+      # person's own and their recovery keys, a machine's host identity, an
+      # organization's custody. `audiences` answers the same question per file and
+      # unions the members' keys into one list, which loses which key is whose; a
+      # check that has found a stanza on a file and wants to say who left it there
+      # needs the direction this way round.
+      #
+      # A person's escrow consent is deliberately not folded into their row. The
+      # keys are the organization's custody, so they answer to the organization here,
+      # which is what lets a withdrawn consent be reported as the organization's
+      # access rather than as the person's own.
+      #
+      # Groups and services are absent by construction. Neither holds a key of its
+      # own — a group's recipients are its members' and a service's are its machines'
+      # — so a row for one would attribute another subject's key to two subjects and
+      # a report naming who can open a file would name both.
+      recipients =
+        lib.mapAttrs (_: resolve.recipientsOf) cfg.users
+        // lib.mapAttrs (_: m: lib.optional (m.recipient != null) m.recipient) cfg.machines
+        // lib.mapAttrs (_: resolve.custodyOf) cfg.organizations
+        // lib.mapAttrs (_: key: [ key.recipient ]) cfg.recoveryKeys;
 
-    # What the scaffolding verbs read to know whose act they are performing: the
-    # managers each organization declares, the organization each consenting person
-    # names, every group's membership with the organizations whose silo
-    # declarations cover it, and the subject name space a group edit is checked
-    # against.
-    #
-    # Read by `safix enroll` and `safix group` and by nothing else here. It is not
-    # part of the resolution algebra: no value in it reaches an audience, a
-    # placement or the generated policy, so a fleet that declares a delegation
-    # derives the byte-identical tree.
-    delegation = resolve.delegationOf registry;
+      # What the scaffolding verbs read to know whose act they are performing: the
+      # managers each organization declares, the organization each consenting person
+      # names, every group's membership with the organizations whose silo
+      # declarations cover it, and the subject name space a group edit is checked
+      # against.
+      #
+      # Read by `safix enroll` and `safix group` and by nothing else here. It is not
+      # part of the resolution algebra: no value in it reaches an audience, a
+      # placement or the generated policy, so a fleet that declares a delegation
+      # derives the byte-identical tree.
+      delegation = resolve.delegationOf registry;
 
-    # The subject records themselves, as the consumption modules read them: a
-    # machine's tags default a profile that names it, `pending` makes its
-    # installer refuse, and nothing else here is read outside this namespace.
-    # `pending` is present only where it is set, so a fleet declaring none
-    # projects the records it always has.
-    subjects = {
-      machines = lib.mapAttrs (
-        _: m: { inherit (m) owner tags; } // lib.optionalAttrs m.pending { inherit (m) pending; }
-      ) cfg.machines;
-      services = lib.mapAttrs (_: s: {
-        inherit (s)
-          machines
-          owner
-          user
-          group
-          ;
-      }) cfg.services;
-      groups = lib.mapAttrs (_: g: { inherit (g) members; }) cfg.groups;
-    };
-
-    # policy -> { everySeconds; }: every declared rotation policy, with its
-    # interval reduced to the unit the runtime reads.
-    #
-    # Projected rather than passed through, so `every = "90d"` stays the
-    # declaration's own vocabulary and no consumer of this attribute parses a
-    # unit. A placement carries the policy governing it, so the only reader of
-    # this is `safix rotation set`, which has to refuse a policy the
-    # declarations do not define — the one question placements cannot answer,
-    # because a declared policy nobody names appears in no placement.
-    rotation = lib.mapAttrs (_policy: declared: {
-      everySeconds = resolve.rotationSeconds declared.every;
-    }) cfg.rotation;
-
-    # user -> { order; outputs; inputs; }: the order `safix generate` runs that
-    # user's generators in, what each one writes, and the name space its script
-    # addresses its prompts and dependencies by.
-    generatorPlan = resolve.generatorPlanOf registry;
-
-    # Every repository-relative path the plaintext store holds, sorted. What the
-    # generated recipient policy is checked against: no rule may match any of
-    # them, because a rule reaching the public store would encrypt a value the
-    # whole point of which is being readable at evaluation.
-    publicPaths = resolve.publicPathsOf registry;
-
-    # The two accessors a consuming module reads an output through, bound to
-    # this flake's own source. `resolve.nix` holds both and states what each of
-    # the three answers is for; binding them here is the only thing this file
-    # adds, because `root` is what a check has to be able to vary.
-    publicValue = resolve.publicValueOf registry self;
-    outputPath = resolve.outputPathOf registry;
-
-    # The declared bridge, flattened into what `safix import` and `safix export`
-    # read: the clan flake reference, and one record per mapping carrying the
-    # attribute name it was declared under.
-    #
-    # The id travels inside the record rather than as the key of a map, because
-    # every consumer of it — a report line, a commit message, a refusal — needs
-    # the id and the endpoints together, and a map would make the runtime carry
-    # the key alongside the value everywhere it passes one.
-    #
-    # `clanFlake` is stringified here. The option is a path so that a consumer
-    # writes `./.` and gets their own flake, and the runtime hands the result
-    # to clan's `--flake`, which takes a reference rather than a nix value.
-    bridge = {
-      clanFlake = if cfg.bridge.clanFlake == null then null else toString cfg.bridge.clanFlake;
-      mappings = bridgeLib.mappingsOf cfg.bridge;
-    };
-
-    # The declared mirror, flattened into what `safix sync` reads: the database,
-    # the group every entry path is relative to, and one record per mapping
-    # carrying the attribute name it was declared under.
-    #
-    # `database` is not stringified the way `clanFlake` is, because the option is
-    # already a string: a nix path here would put a copy of the whole encrypted
-    # database in the store on every evaluation, which ./options.nix records.
-    keepassxc = {
-      inherit (cfg.keepassxc)
-        database
-        group
-        yubikey
-        keyFile
-        ;
-      mappings = storeMappings.keepassxc;
-    };
-
-    # The declared pass store, flattened into what `safix sync` reads: the store
-    # root and one record per mapping carrying the attribute name it was
-    # declared under. No group here, because a `pass` path is already absolute
-    # within the store.
-    #
-    # `store` is not stringified the way `clanFlake` is, because the option is
-    # already a string: a nix path here would copy the whole encrypted tree into
-    # the world-readable store on every evaluation, and it would additionally
-    # make this value root-dependent, which `safix-examples` compares.
-    pass = {
-      inherit (cfg.pass) store;
-      mappings = storeMappings.pass;
-    };
-
-    # The declared vault, flattened into what `safix sync` reads: the optional
-    # server and one record per mapping carrying the attribute name it was
-    # declared under. No folder here, because a folder is per mapping — an item
-    # lives in one folder or in the vault's root.
-    #
-    # `server` is not stringified the way `clanFlake` is, because the option is
-    # already a string — and unlike `clanFlake` it is a URL rather than a path,
-    # so nothing is copied into the store by naming it at all.
-    bitwarden = {
-      inherit (cfg.bitwarden) server;
-      mappings = storeMappings.bitwarden;
-    };
-
-    # The declared 1Password mirror, flattened into what `safix sync` reads: the
-    # optional account shorthand and one record per mapping carrying the
-    # attribute name it was declared under.
-    #
-    # Every member is a string, a null or a list of them, and none is a
-    # function: `modules/flake/checks/examples.nix` compares this record field
-    # for field between the flake-parts consumer and the standalone one, and a
-    # function member is invisible to that comparison. Nothing here is derived
-    # from the flake's own root either, for the same reason — a root-dependent
-    # value resolves to two different strings for those two consumers.
-    onepassword = {
-      inherit (cfg.onepassword) account;
-      mappings = storeMappings.onepassword;
-    };
-
-    # Every store target added since the first four, keyed by its word: its
-    # settings and its mappings, hand-written and expanded from a mirror, in
-    # the one shape `crates/safix-core/src/target_report.rs` reads.
-    stores =
-      lib.mapAttrs'
-        (key: target: lib.nameValuePair target.word (target.projectionOf cfg.${key} storeMappings.${key}))
-        (
-          lib.filterAttrs (
-            key: target: !(target.omittedWhenEmpty && storeMappings.${key} == [ ])
-          ) storeTargets
-        );
-
-    # The alphabet a user, anchor or secret name must be drawn from, as the
-    # unanchored pattern resolve.nix matches with. `safix adduser` reads it to
-    # refuse a malformed name at the point it would otherwise scaffold one: a
-    # name only becomes subject to the resolver's own check once it is a declared
-    # user, which is one commit too late to be a refusal.
-    nameRegex = resolve.nameRegex;
-
-    # Every file the recipient policy governs, split by where it comes from.
-    # `required` is computed from the audiences the declarations imply;
-    # `extra` is what the consumer named through `extraGovernedFiles`.
-    #
-    # `safix fix` re-wraps `managed`, and the checks judge `required` for
-    # existence and `extra` for its stanzas. The union is what keeps those the
-    # same set: a file judged out of policy that no sanctioned command can name
-    # is a file that can only drift further.
-    #
-    # The source this was ported from computed the second half by reading a fixed
-    # directory of the consumer's tree. That is a layout assumption safix does
-    # not get to make, and it also fails the other way: a registry entry exists
-    # before anyone encrypts its file, so a readDir and the declarations were
-    # never the same set in either direction.
-    governedFiles =
-      let
-        declaredExtra = sortNames (lib.unique cfg.extraGovernedFiles);
-        plan = policy.plan registry;
-        mappedFile =
-          rule:
-          if cfg.vault == null then
-            rule.file
-          else
-            resolve.vaultFile cfg.storage cfg.vault.namingKey rule.file rule.format;
-        inScope =
-          file:
-          resolve.wellFormedStorageRoot file
-          && lib.any (
-            rule:
-            if cfg.vault == null then builtins.match rule.pathRegex file != null else file == mappedFile rule
-          ) plan.rules;
-        extra =
-          if lib.all inScope declaredExtra then
-            declaredExtra
-          else
-            throw "safix extraGovernedFiles: every path must be repository-relative and covered by an existing audience rule; vault paths must name mapped opaque files";
-        required = sortNames (lib.unique (map mappedFile plan.rules));
-      in
-      {
-        inherit extra required;
-        managed = sortNames (lib.unique (extra ++ required));
-        # The trees `safix check` walks for encrypted files no placement names:
-        # a file a changed audience left behind is in none of the lists above.
-        # The vault's bucket is read off `vaultFile` rather than spelled again,
-        # so the two cannot part company.
-        encryptedRoot =
-          if cfg.vault == null then
-            cfg.storage.encrypted
-          else
-            builtins.dirOf (
-              resolve.vaultFile cfg.storage cfg.vault.namingKey "${cfg.storage.encrypted}/root" "yaml"
-            );
-        readableRoot = if cfg.vault == null then null else cfg.storage.encrypted;
-        # The trees `safix check` walks for generated files no placement names:
-        # public outputs and generator records left by a removed declaration.
-        # The vault's buckets are literal in `resolve.nix` for the reason
-        # `secrets/` is.
-        publicRoot = if cfg.vault == null then cfg.storage.plaintextOutputs else "public";
-        recordsRoot = if cfg.vault == null then cfg.storage.generatorRecords else "state";
-      }
-      # name -> note, for the reports that name each key and what it opens.
-      # Carried here because `safix check` reads this attribute already, and
-      # absent where none is declared.
-      // lib.optionalAttrs (cfg.recoveryKeys != { }) {
-        recoveryKeys = lib.mapAttrs (_: key: key.note) cfg.recoveryKeys;
+      # The subject records themselves, as the consumption modules read them: a
+      # machine's tags default a profile that names it, `pending` makes its
+      # installer refuse, and nothing else here is read outside this namespace.
+      # `pending` is present only where it is set, so a fleet declaring none
+      # projects the records it always has.
+      subjects = {
+        machines = lib.mapAttrs (
+          _: m: { inherit (m) owner tags; } // lib.optionalAttrs m.pending { inherit (m) pending; }
+        ) cfg.machines;
+        services = lib.mapAttrs (_: s: {
+          inherit (s)
+            machines
+            owner
+            user
+            group
+            ;
+        }) cfg.services;
+        groups = lib.mapAttrs (_: g: { inherit (g) members; }) cfg.groups;
       };
 
-    # The recipient policy these declarations imply, as text and as the
-    # structured plan the text renders. The sops CLI reads the committed file off
-    # disk, so the text is an artifact that must be regenerated and committed,
-    # never something a build alone can satisfy.
-    policyText = policy.render policyRegistry;
-    policyPlan = policy.plan registry;
+      # policy -> { everySeconds; }: every declared rotation policy, with its
+      # interval reduced to the unit the runtime reads.
+      #
+      # Projected rather than passed through, so `every = "90d"` stays the
+      # declaration's own vocabulary and no consumer of this attribute parses a
+      # unit. A placement carries the policy governing it, so the only reader of
+      # this is `safix rotation set`, which has to refuse a policy the
+      # declarations do not define — the one question placements cannot answer,
+      # because a declared policy nobody names appears in no placement.
+      rotation = lib.mapAttrs (_policy: declared: {
+        everySeconds = resolve.rotationSeconds declared.every;
+      }) cfg.rotation;
 
-    # What each declaration promises its consumer, per profile: the
-    # declaration file's when one is set, `flake.safix.delivery`'s otherwise,
-    # and empty when neither declares anything.
-    contract =
-      if declared then
-        if cfg.delivery.entries != { } || cfg.delivery.scopes != { } then
-          throw "safix delivery: a declaration file declares delivery in its own [profiles] and [scopes]; declare it there rather than in flake.safix.delivery"
-        else
-          declarationFile.contract
-      else
-        declarationFileLib.moduleContract {
-          inherit (cfg) delivery;
-          holders = lib.zipAttrsWith (_: sortNames) (
-            lib.mapAttrsToList (user: lib.mapAttrs (_: _: user)) config.flake.safix.lib.placements
+      # user -> { order; outputs; inputs; }: the order `safix generate` runs that
+      # user's generators in, what each one writes, and the name space its script
+      # addresses its prompts and dependencies by.
+      generatorPlan = resolve.generatorPlanOf registry;
+
+      # Every repository-relative path the plaintext store holds, sorted. What the
+      # generated recipient policy is checked against: no rule may match any of
+      # them, because a rule reaching the public store would encrypt a value the
+      # whole point of which is being readable at evaluation.
+      publicPaths = resolve.publicPathsOf registry;
+
+      # The two accessors a consuming module reads an output through, bound to
+      # this flake's own source. `resolve.nix` holds both and states what each of
+      # the three answers is for; binding them here is the only thing this file
+      # adds, because `root` is what a check has to be able to vary.
+      publicValue = resolve.publicValueOf registry self;
+      outputPath = resolve.outputPathOf registry;
+
+      # The declared bridge, flattened into what `safix import` and `safix export`
+      # read: the clan flake reference, and one record per mapping carrying the
+      # attribute name it was declared under.
+      #
+      # The id travels inside the record rather than as the key of a map, because
+      # every consumer of it — a report line, a commit message, a refusal — needs
+      # the id and the endpoints together, and a map would make the runtime carry
+      # the key alongside the value everywhere it passes one.
+      #
+      # `clanFlake` is stringified here. The option is a path so that a consumer
+      # writes `./.` and gets their own flake, and the runtime hands the result
+      # to clan's `--flake`, which takes a reference rather than a nix value.
+      bridge = {
+        clanFlake = if cfg.bridge.clanFlake == null then null else toString cfg.bridge.clanFlake;
+        mappings = bridgeLib.mappingsOf cfg.bridge;
+      };
+
+      # The declared mirror, flattened into what `safix sync` reads: the database,
+      # the group every entry path is relative to, and one record per mapping
+      # carrying the attribute name it was declared under.
+      #
+      # `database` is not stringified the way `clanFlake` is, because the option is
+      # already a string: a nix path here would put a copy of the whole encrypted
+      # database in the store on every evaluation, which ./options.nix records.
+      keepassxc = {
+        inherit (cfg.keepassxc)
+          database
+          group
+          yubikey
+          keyFile
+          ;
+        mappings = storeMappings.keepassxc;
+      };
+
+      # The declared pass store, flattened into what `safix sync` reads: the store
+      # root and one record per mapping carrying the attribute name it was
+      # declared under. No group here, because a `pass` path is already absolute
+      # within the store.
+      #
+      # `store` is not stringified the way `clanFlake` is, because the option is
+      # already a string: a nix path here would copy the whole encrypted tree into
+      # the world-readable store on every evaluation, and it would additionally
+      # make this value root-dependent, which `safix-examples` compares.
+      pass = {
+        inherit (cfg.pass) store;
+        mappings = storeMappings.pass;
+      };
+
+      # The declared vault, flattened into what `safix sync` reads: the optional
+      # server and one record per mapping carrying the attribute name it was
+      # declared under. No folder here, because a folder is per mapping — an item
+      # lives in one folder or in the vault's root.
+      #
+      # `server` is not stringified the way `clanFlake` is, because the option is
+      # already a string — and unlike `clanFlake` it is a URL rather than a path,
+      # so nothing is copied into the store by naming it at all.
+      bitwarden = {
+        inherit (cfg.bitwarden) server;
+        mappings = storeMappings.bitwarden;
+      };
+
+      # The declared 1Password mirror, flattened into what `safix sync` reads: the
+      # optional account shorthand and one record per mapping carrying the
+      # attribute name it was declared under.
+      #
+      # Every member is a string, a null or a list of them, and none is a
+      # function: `modules/flake/checks/examples.nix` compares this record field
+      # for field between the flake-parts consumer and the standalone one, and a
+      # function member is invisible to that comparison. Nothing here is derived
+      # from the flake's own root either, for the same reason — a root-dependent
+      # value resolves to two different strings for those two consumers.
+      onepassword = {
+        inherit (cfg.onepassword) account;
+        mappings = storeMappings.onepassword;
+      };
+
+      # Every store target added since the first four, keyed by its word: its
+      # settings and its mappings, hand-written and expanded from a mirror, in
+      # the one shape `crates/safix-core/src/target_report.rs` reads.
+      stores =
+        lib.mapAttrs'
+          (key: target: lib.nameValuePair target.word (target.projectionOf cfg.${key} storeMappings.${key}))
+          (
+            lib.filterAttrs (
+              key: target: !(target.omittedWhenEmpty && storeMappings.${key} == [ ])
+            ) storeTargets
           );
-          generated = lib.unique (
-            lib.concatMap (
-              placed:
-              lib.concatLists (
-                lib.mapAttrsToList (
-                  name: p:
-                  lib.optionals (p.generator != null) (
-                    lib.optional (
-                      p.generator.type != null
-                      || p.generator.script != ""
-                      || !(p.generator.prompts.${name}.persist or false)
-                    ) name
-                    ++ builtins.attrNames p.generator.files
-                  )
-                ) placed
-              )
-            ) (builtins.attrValues config.flake.safix.lib.placements)
-          );
+
+      # The alphabet a user, anchor or secret name must be drawn from, as the
+      # unanchored pattern resolve.nix matches with. `safix adduser` reads it to
+      # refuse a malformed name at the point it would otherwise scaffold one: a
+      # name only becomes subject to the resolver's own check once it is a declared
+      # user, which is one commit too late to be a refusal.
+      nameRegex = resolve.nameRegex;
+
+      # Every file the recipient policy governs, split by where it comes from.
+      # `required` is computed from the audiences the declarations imply;
+      # `extra` is what the consumer named through `extraGovernedFiles`.
+      #
+      # `safix fix` re-wraps `managed`, and the checks judge `required` for
+      # existence and `extra` for its stanzas. The union is what keeps those the
+      # same set: a file judged out of policy that no sanctioned command can name
+      # is a file that can only drift further.
+      #
+      # The source this was ported from computed the second half by reading a fixed
+      # directory of the consumer's tree. That is a layout assumption safix does
+      # not get to make, and it also fails the other way: a registry entry exists
+      # before anyone encrypts its file, so a readDir and the declarations were
+      # never the same set in either direction.
+      governedFiles =
+        let
+          declaredExtra = sortNames (lib.unique cfg.extraGovernedFiles);
+          plan = policy.plan registry;
+          mappedFile =
+            rule:
+            if cfg.vault == null then
+              rule.file
+            else
+              resolve.vaultFile cfg.storage cfg.vault.namingKey rule.file rule.format;
+          inScope =
+            file:
+            resolve.wellFormedStorageRoot file
+            && lib.any (
+              rule:
+              if cfg.vault == null then builtins.match rule.pathRegex file != null else file == mappedFile rule
+            ) plan.rules;
+          extra =
+            if lib.all inScope declaredExtra then
+              declaredExtra
+            else
+              throw "safix extraGovernedFiles: every path must be repository-relative and covered by an existing audience rule; vault paths must name mapped opaque files";
+          required = sortNames (lib.unique (map mappedFile plan.rules));
+        in
+        {
+          inherit extra required;
+          managed = sortNames (lib.unique (extra ++ required));
+          # The trees `safix check` walks for encrypted files no placement names:
+          # a file a changed audience left behind is in none of the lists above.
+          # The vault's bucket is read off `vaultFile` rather than spelled again,
+          # so the two cannot part company.
+          encryptedRoot =
+            if cfg.vault == null then
+              cfg.storage.encrypted
+            else
+              builtins.dirOf (
+                resolve.vaultFile cfg.storage cfg.vault.namingKey "${cfg.storage.encrypted}/root" "yaml"
+              );
+          readableRoot = if cfg.vault == null then null else cfg.storage.encrypted;
+          # The trees `safix check` walks for generated files no placement names:
+          # public outputs and generator records left by a removed declaration.
+          # The vault's buckets are literal in `resolve.nix` for the reason
+          # `secrets/` is.
+          publicRoot = if cfg.vault == null then cfg.storage.plaintextOutputs else "public";
+          recordsRoot = if cfg.vault == null then cfg.storage.generatorRecords else "state";
+        }
+        # name -> note, for the reports that name each key and what it opens.
+        # Carried here because `safix check` reads this attribute already, and
+        # absent where none is declared.
+        // lib.optionalAttrs (cfg.recoveryKeys != { }) {
+          recoveryKeys = lib.mapAttrs (_: key: key.note) cfg.recoveryKeys;
         };
 
-    # How strictly the repository asks for a reason before a value is
-    # revealed; the runtime takes the stricter of this and the user's own.
-    inherit (cfg) requireReason;
+      # The recipient policy these declarations imply, as text and as the
+      # structured plan the text renders. The sops CLI reads the committed file off
+      # disk, so the text is an artifact that must be regenerated and committed,
+      # never something a build alone can satisfy.
+      policyText = policy.render policyRegistry;
+      policyPlan = policy.plan registry;
 
-    # The age plugins recipients may name, with the card plugin beside the
-    # declared ones; the runtime reads this to judge a recipient it is given.
-    agePlugins = resolve.agePluginsOf registry;
+      # What each declaration promises its consumer, per profile: the
+      # declaration file's when one is set, `flake.safix.delivery`'s otherwise,
+      # and empty when neither declares anything.
+      contract =
+        if declared then
+          if cfg.delivery.entries != { } || cfg.delivery.scopes != { } then
+            throw "safix delivery: a declaration file declares delivery in its own [profiles] and [scopes]; declare it there rather than in flake.safix.delivery"
+          else
+            declarationFile.contract
+        else
+          declarationFileLib.moduleContract {
+            inherit (cfg) delivery;
+            holders = lib.zipAttrsWith (_: sortNames) (
+              lib.mapAttrsToList (user: lib.mapAttrs (_: _: user)) config.flake.safix.lib.placements
+            );
+            generated = lib.unique (
+              lib.concatMap (
+                placed:
+                lib.concatLists (
+                  lib.mapAttrsToList (
+                    name: p:
+                    lib.optionals (p.generator != null) (
+                      lib.optional (
+                        p.generator.type != null
+                        || p.generator.script != ""
+                        || !(p.generator.prompts.${name}.persist or false)
+                      ) name
+                      ++ builtins.attrNames p.generator.files
+                    )
+                  ) placed
+                )
+              ) (builtins.attrValues config.flake.safix.lib.placements)
+            );
+          };
 
-    # A disposable rendering of the same `policyPlan` for the two sops
-    # invocations that need creation rules to reach a vault-rooted document
-    # (`encrypt`, `updatekeys`): no header, no `Audience:` comments, no
-    # `keys:` anchors, and a literal opaque `path_regex` per rule rather than
-    # a directory wildcard. `null` when no vault is declared,
-    # because the committed `.sops.yaml` at the declaration root is the only
-    # rules file that case ever needs.
-    vaultCreationRulesText =
-      if cfg.vault == null then
-        null
-      else
-        policy.renderVaultRules cfg.storage (policy.plan registry) cfg.vault.namingKey;
+      # How strictly the repository asks for a reason before a value is
+      # revealed; the runtime takes the stricter of this and the user's own.
+      inherit (cfg) requireReason;
 
-    # The check a consumer instantiates over its own committed policy file. Built
-    # here so that its failure and the generated header name one command.
-    mkDriftCheck =
-      pkgs: committed:
-      policy.mkDriftCheck pkgs {
-        inherit committed;
-        generated = policy.render policyRegistry;
-      };
+      # The age plugins recipients may name, with the card plugin beside the
+      # declared ones; the runtime reads this to judge a recipient it is given.
+      agePlugins = resolve.agePluginsOf registry;
 
-    # Every check safix has to offer, over the declarations this flake carries,
-    # as an attrset a consumer assigns straight into `perSystem.checks`. The two
-    # optional arguments are the ones safix cannot derive: the committed policy
-    # file to compare the generated one against, and the materializations that
-    # only the consumer's own configurations produce.
-    #
-    # ../checks calls the same builders with fleets written beside them, so a
-    # claim asserted there is asserted about the function a consumer runs rather
-    # than about a second copy of it.
-    mkChecks = pkgs: args: checks.mkChecks pkgs (policyRegistry // args);
-  };
+      # A disposable rendering of the same `policyPlan` for the two sops
+      # invocations that need creation rules to reach a vault-rooted document
+      # (`encrypt`, `updatekeys`): no header, no `Audience:` comments, no
+      # `keys:` anchors, and a literal opaque `path_regex` per rule rather than
+      # a directory wildcard. `null` when no vault is declared,
+      # because the committed `.sops.yaml` at the declaration root is the only
+      # rules file that case ever needs.
+      vaultCreationRulesText =
+        if cfg.vault == null then
+          null
+        else
+          policy.renderVaultRules cfg.storage (policy.plan registry) cfg.vault.namingKey;
+
+      # The check a consumer instantiates over its own committed policy file. Built
+      # here so that its failure and the generated header name one command.
+      mkDriftCheck =
+        pkgs: committed:
+        policy.mkDriftCheck pkgs {
+          inherit committed;
+          generated = policy.render policyRegistry;
+        };
+
+      # Every check safix has to offer, over the declarations this flake carries,
+      # as an attrset a consumer assigns straight into `perSystem.checks`. The two
+      # optional arguments are the ones safix cannot derive: the committed policy
+      # file to compare the generated one against, and the materializations that
+      # only the consumer's own configurations produce.
+      #
+      # ../checks calls the same builders with fleets written beside them, so a
+      # claim asserted there is asserted about the function a consumer runs rather
+      # than about a second copy of it.
+      mkChecks = pkgs: args: checks.mkChecks pkgs (policyRegistry // args);
+    };
 }

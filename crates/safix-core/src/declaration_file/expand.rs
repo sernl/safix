@@ -66,6 +66,10 @@ impl Generator {
 pub(crate) struct Entry {
     pub(crate) format: String,
     pub(crate) sops_key: Option<String>,
+    pub(crate) mode: Option<String>,
+    pub(crate) owner: Option<String>,
+    pub(crate) group: Option<String>,
+    pub(crate) path: Option<String>,
     pub(crate) rotation: Option<String>,
     pub(crate) shared: bool,
     pub(crate) recoverable_by: Vec<String>,
@@ -84,6 +88,8 @@ pub(crate) struct Person {
     pub(crate) recipient: Option<String>,
     pub(crate) recipient_note: Option<String>,
     pub(crate) recovery: BTreeMap<String, Recovery>,
+    pub(crate) escrowed_to: Vec<String>,
+    pub(crate) managed_by: Option<String>,
     pub(crate) carries: BTreeSet<String>,
     pub(crate) private: BTreeMap<String, Entry>,
     /// Grantee to the names granted to them.
@@ -94,6 +100,7 @@ pub(crate) struct Person {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Registry {
     pub(crate) users: BTreeMap<String, Person>,
+    pub(crate) fleet: super::fleet::Fleet,
     pub(crate) catalogue: BTreeMap<String, Entry>,
     pub(crate) storage: Storage,
     pub(crate) rotation: BTreeMap<String, String>,
@@ -107,6 +114,10 @@ fn entry_of(storing: &Storing, shared: bool, generator: Option<Generator>) -> En
         format: storing.format.clone(),
         sops_key: storing.sops_key.clone(),
         rotation: storing.rotation.clone(),
+        mode: storing.mode.clone(),
+        owner: storing.owner.clone(),
+        group: storing.group.clone(),
+        path: storing.path.clone(),
         shared,
         recoverable_by: storing.recoverable_by.clone(),
         needed_for: storing.needed_for.clone(),
@@ -208,6 +219,8 @@ pub(crate) fn registry(declarations: &Declarations) -> Registry {
                     recipient: user.recipient.clone(),
                     recipient_note: user.recipient_note.clone(),
                     recovery: user.recovery.clone(),
+                    escrowed_to: user.escrowed_to.clone(),
+                    managed_by: user.managed_by.clone(),
                     ..Person::default()
                 },
             )
@@ -262,6 +275,7 @@ pub(crate) fn registry(declarations: &Declarations) -> Registry {
     }
     Registry {
         users,
+        fleet: declarations.fleet.clone(),
         catalogue,
         storage: declarations.storage.clone(),
         rotation: declarations.rotation.clone(),
