@@ -34,6 +34,15 @@ impl Declared {
         }
     }
 
+    /// Where to declare a pending machine's recipient.
+    #[must_use]
+    pub fn machine_recipient(&self, machine: &str) -> String {
+        match self {
+            Self::Flake => format!("flake.safix.machines.{machine}.recipient"),
+            Self::File(file) => format!("recipient in [machines.{machine}] in {file}"),
+        }
+    }
+
     /// Where one entry more than one person may hold is declared.
     #[must_use]
     pub fn entry(&self, name: &str) -> String {

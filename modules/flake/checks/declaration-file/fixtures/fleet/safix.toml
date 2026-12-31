@@ -36,6 +36,9 @@ converted_secrets.cert = { from = "cert_source", type = "x509_certificate" }
 [machines.spare]
 pending = true
 
+[machines.reserve]
+pending = true
+
 [services.api]
 machines = ["web"]
 owner = "office"
@@ -49,7 +52,7 @@ members = ["bob", "api"]
 members = ["ops", "alice"]
 
 [groups.other]
-members = ["spare"]
+members = ["spare", "reserve"]
 
 [silos.teams]
 groups = ["staff", "other"]
@@ -61,6 +64,8 @@ CERT_SOURCE = { held_by = "alice", shared_with = ["web"] }
 OWNER = { held_by = "alice", shared_with = ["ownerOf.web"] }
 TEAM = { held_by = "alice", shared_with = ["staff"] }
 OFFICE = { held_by = "alice", shared_with = ["office"] }
+DIRECT = { held_by = "alice", shared_with = ["spare"] }
+WAITING = { held_by = "alice", shared_with = ["spare", "other"] }
 
 [mirrors.backup]
 group = "ops"

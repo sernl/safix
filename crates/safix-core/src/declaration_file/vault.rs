@@ -91,6 +91,7 @@ impl Resolved<'_> {
     pub(super) fn documents(&self) -> Value {
         let registry = self.registry;
         let vault = registry.fleet.vault.is_some();
+        let has_pending = registry.fleet.machines.values().any(|m| m.pending);
         let mut shared = std::collections::BTreeSet::new();
         if vault {
             for (owner, person) in &registry.users {
@@ -117,6 +118,17 @@ impl Resolved<'_> {
                         "legacy": !vault && row.legacy,
                         "recipients": row.recipients,
                     });
+                    if has_pending {
+                        let pending: std::collections::BTreeSet<_> = row
+                            .audience
+                            .iter()
+                            .flat_map(|element| registry.fleet.leaves(element))
+                            .filter(|name| registry.fleet.machines.get(*name).is_some_and(|m| m.pending))
+                            .collect();
+                        if !pending.is_empty() {
+                            doc["pending"] = json!(pending);
+                        }
+                    }
                     if vault && let Some(fields) = doc.as_object_mut() {
                         let mut keys = Map::new();
                         if row.legacy {
