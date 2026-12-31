@@ -160,13 +160,13 @@ pub fn resolve(declarations: &Declarations) -> Result<Projection> {
     let registry = expand::registry(declarations);
     let resolved = resolve::resolve(&declarations.file, &registry)?;
     let mut placements = resolved.placements();
-    if declarations.signing.required {
-        if let Some(users) = placements.as_object_mut() {
-            for named in users.values_mut().filter_map(Value::as_object_mut) {
-                for entry in named.values_mut() {
-                    if let Some(path) = entry["file"].as_str() {
-                        entry["statement"] = Value::String(crate::signing::statement_path(path));
-                    }
+    if declarations.signing.required
+        && let Some(users) = placements.as_object_mut()
+    {
+        for named in users.values_mut().filter_map(Value::as_object_mut) {
+            for entry in named.values_mut() {
+                if let Some(path) = entry["file"].as_str() {
+                    entry["statement"] = Value::String(crate::signing::statement_path(path));
                 }
             }
         }
@@ -180,7 +180,6 @@ pub fn resolve(declarations: &Declarations) -> Result<Projection> {
             Attribute::Signing if declarations.signing.required => {
                 serde_json::json!({"signers":declarations.signing.signers})
             }
-            Attribute::Signing => continue,
             Attribute::Audiences => resolved.audiences(),
             Attribute::GovernedFiles => resolved.governed_files(),
             Attribute::Recipients => resolved.recipients(),
@@ -197,7 +196,7 @@ pub fn resolve(declarations: &Declarations) -> Result<Projection> {
             Attribute::VaultCreationRulesText => policy::vault_rules(&resolved),
             Attribute::OnboardingHook => serde_json::json!(registry.fleet.onboarding_hook),
             Attribute::EnrollHook => serde_json::json!(registry.fleet.enroll_hook),
-            Attribute::PolicyText => continue,
+            Attribute::Signing | Attribute::PolicyText => continue,
             Attribute::Keepassxc
             | Attribute::Pass
             | Attribute::Bitwarden
