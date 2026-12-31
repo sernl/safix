@@ -1569,7 +1569,7 @@ let
         if lib.hasPrefix "/" relative then
           unresolvable file target "resolves outside the repository"
         else
-          /. + candidate;
+          candidate;
       visit =
         stack: order: path:
         let
