@@ -2366,10 +2366,10 @@ fn expand(
         }
         include_group(reader, table, &at, &mut users)?;
         reader.names_only_stored(&at, &where_, &names)?;
-        let scopes = match table.get("scopes") {
-            None => None,
-            Some(_) => Some(reader.strings(table, &at, "scopes")?),
-        };
+        let scopes = table
+            .get("scopes")
+            .map(|_| reader.strings(table, &at, "scopes"))
+            .transpose()?;
         if let Some(unknown) = scopes
             .iter()
             .flatten()
@@ -2431,10 +2431,7 @@ fn expand(
                         ),
                     );
                     let mapping = reader.mapping(target, &id, &Value::Object(raw), &leg_at)?;
-                    expanded
-                        .entry(target.table)
-                        .or_default()
-                        .insert(id, mapping);
+                    expanded.entry(target.table).or_default().insert(id, mapping);
                 }
             }
         }
