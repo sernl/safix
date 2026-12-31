@@ -172,6 +172,8 @@ fn every_command_accepts_a_project_without_nix() {
         &["log"],
         &["generate", "alice", "absent"],
         &["check"],
+        &["sign", "--roster"],
+        &["trust", "--show"],
         &["fix", "--yes"],
         &["prune"],
         &["audit", "keepassxc"],
