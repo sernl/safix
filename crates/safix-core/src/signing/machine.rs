@@ -145,7 +145,7 @@ impl MachinePlan {
         target: &MachineTarget,
         normalized: &[u8],
     ) -> Result<Self> {
-        let (record, body, signature) = Self::read(bytes)?;
+        let record = Self::authenticate(bytes, signers)?;
         if record.repository != repository
             || &record.target != target
             || record.plan != sha256_hex(normalized)
@@ -154,6 +154,11 @@ impl MachinePlan {
                 "Machine plan or target differs. Review the plan with safix sign --machine before deploying.",
             ));
         }
+        Ok(record)
+    }
+
+    pub(super) fn authenticate(bytes: &[u8], signers: &Signers) -> Result<Self> {
+        let (record, body, signature) = Self::read(bytes)?;
         let key = permitted(signers, &record.signer, None)?;
         ssh::verify(NAMESPACE, &record.signer, key, body, signature)?;
         Ok(record)

@@ -11,10 +11,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
-pub(super) const CURRENT: &str = ".safix/roster";
+pub(crate) const CURRENT: &str = ".safix/roster";
 const LOCAL: &str = "safix-trust";
 
-pub(super) fn archive(digest: &str) -> String {
+pub(crate) fn archive(digest: &str) -> String {
     format!(".safix/rosters/{digest}")
 }
 
