@@ -9,7 +9,7 @@ They may hold an identity that decrypts: a host in the audience is a reader and 
 | --- | --- |
 | Replace a file, or one value in it | Every reader refuses it, and so does the next writer |
 | Replace a public output, such as a WireGuard public key | The same: the statement covers it |
-| Restore an older signed file | A clone that has seen the newer one refuses it; a new clone and a nix build cannot tell |
+| Restore an older signed file | A clone checks its observations and newer statements reachable from HEAD; neither a fresh clone nor a Nix build can detect a rewrite that erased all newer evidence |
 | Add their key as a signer or recipient in the declarations | The roster no longer matches its signature, and nothing is written or read until a signer signs it |
 | Grant an existing recipient a file they did not have | `fix` names who gains the file and a signer has to accept it |
 | Remove the signing declaration | A clone that has trusted the repository refuses to go on without it |
@@ -164,3 +164,53 @@ Removing signing is a change to the declarations that each clone has to accept w
 
 A safix older than 0.9.0 does not know signatures: it reads such a repository without checking and writes files the others refuse.
 The declaration carries a field older resolvers refuse by name, so that they stop instead.
+
+## Verification by command
+
+Test names below are unique filters in `crates/safix/tests/signing.rs` unless another target is named.
+`signed_write_and_substitution` replaces a file with one freshly encrypted for the same audience.
+`challenge_the_author` removes the signing key before a write.
+The table distinguishes writing a signed document from editing declarations, copying ciphertext or writing to a different store.
+
+| Command | Input and effect | Substitution or review test | Key before input test |
+| --- | --- | --- | --- |
+| `set`, `edit` | Verify the old file; sign the changed file and records | `signed_write_and_substitution`, `losing_the_key_after_the_probe` | `challenge_the_author` |
+| `import` | Read an external source; write through `set` | `signed_write_and_substitution` | `challenge_the_author` |
+| `get`, `view`, `env`, `run` | Read selected files or public outputs for display, export or execution | `signed_write_and_substitution`, `a_forged_public_output`, `unrelated_damage` | Read only |
+| `list` | Read presence and timestamps | `signed_write_and_substitution` | Read only |
+| `credential` | Deliver selected values to a helper | `credential_delivery` | Read only |
+| `provider` | Answer presence and value requests | `secretspec_provider`: `neither_presence_nor_delivery` | Read only |
+| `generate`, `rotate` | Read dependencies and records; sign generated files, public outputs and records | `signed_write_and_substitution`, `a_script_never_sees`, `unsigned_input_never_reaches`, `a_generated_public_output` | `a_generator_and_rotation_probe` |
+| `check` | Verify every statement and report unclaimed files without decryption | `pinned_ci_detects`, `a_stray_ciphertext`, `a_replaced_roster_record` | Read only |
+| `fix` | Verify before rewrapping or moving files; sign the new contents or path | `signed_write_and_substitution`, `vault_relocation_authenticates`, `sharing_with_an_existing_reader` | `challenge_the_author` |
+| `merge` | Verify the base and both sides; sign the staged resolution, including roster and vault conflicts | `a_signed_driver_leaves`, `gitlink_input_is_authenticated`, `signed_gitlink_merge`, `independent_roster_updates` | `conflicting_ciphertexts` |
+| `prune` | Verify retained files and remove obsolete companions and statements | `signed_write_and_substitution` | `pruning_an_orphan` |
+| `audit`, `sync` | Compare with another store; only a pull can replace the local value | `signed_write_and_substitution` | `an_inbound_sync` for possible pulls; none for audit or export |
+| `migrate` | Read an external source; verify and sign declared destinations | `a_declared_migration` | `a_declared_migration` |
+| `adduser`, `group`, `enroll` | Review and sign recipient changes; enrollment also checks files before a rewrap | `recipient_edits_require_review`, `signed_write_and_substitution` for enrollment | `missing_roster_key` |
+| `rotation` | Edit policy, not the value or recipient set | `recipient_edits_require_review` | No signed write |
+| `sign` | Explicitly review a file, adoption, roster update or replacement | `revoked_signatures`, `a_repo_key_cannot_substitute` | `challenge_the_author` |
+| `trust` | Compare, save or forget local trust | `piped_confirmation_cannot_replace_trust` | No signing key |
+| `upload` | Check the declared machine recipient before seeding an identity | `a_changed_machine_input` | No signed file write |
+| `bundle`, `deploy` | Read verified ciphertext for a directory or transport | `a_changed_machine_input` | No signed file write |
+| `install` | Verify manifest inputs in signed check mode | `safix-signed-system`, `safix-signed-home`, `safix-signed-pending`, `safix-signed-public` | Read only at verification |
+| `host` | Read a bundle or a checkout through `host/checkout.rs` without a workspace | Machine trust boundary in D10, not a CLI verification witness | No file signing key |
+| `init`, `keygen`, `identity`, `log`, `schema`, `completions` | Initialize declarations, manage identities, read the access log or emit static metadata; no governed values | Not applicable | No signed file write |
+
+`Workspace::vault_absolute` returns the session's copy of verified bytes for a signed file.
+`safix-signed-storage` checks raw repository access against the reviewed functions and counts in `modules/flake/checks/signed-storage.pl`, including a second run with an extra reader that must fail.
+This is a guard against accidental new paths, not a sandbox for hostile Rust code.
+
+## Evidence for the threat model
+
+| Change | Witness or limit |
+| --- | --- |
+| File or entry replaced | `signed_write_and_substitution`, `raw_age_and_its_recipient_record`, `pinned_ci_detects` |
+| Public output replaced | `a_forged_public_output`, `safix-signed-public` |
+| Older version restored | `restored_commit_is_refused`, `a_detached_linked_checkout`, `branch_switch_is_not_a_replay` |
+| Signer or recipient added without approval | `a_replaced_roster_record`, `sharing_with_an_existing_reader` |
+| Existing reader granted another file | `sharing_with_an_existing_reader` |
+| Signing declaration removed | `a_replaced_roster_record` |
+| NixOS configuration itself replaced | Outside the guarantee; `safix-signed-builds-vm` tests a substituted vault under a trusted configuration |
+| Deployment file replaced | `a_changed_machine_input` tests the sender; installation and boot require D10 |
+| Machine plan changed | D10 requires independent verification on the receiving machine; checking the sender's files does not establish this |

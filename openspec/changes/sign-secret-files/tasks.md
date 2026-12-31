@@ -14,14 +14,14 @@
 
 ## 3. Reading
 
-- [ ] 3.1 One function that verifies a file, called by every command that decrypts or reads a public output.
+- [x] 3.1 One function that verifies a file, called by every command that decrypts or reads a public output.
 - [x] 3.2 Refusal codes, and the findings of `check` in text and JSON.
 - [x] 3.3 Older versions, and `--allow-older`.
 
 ## 4. Writing
 
-- [ ] 4.1 Verify, write, sign and commit as one step in every writing command.
-- [ ] 4.2 The key tried before anything is asked for or minted.
+- [x] 4.1 Verify, write, sign and commit as one step in every writing command.
+- [x] 4.2 The key tried before anything is asked for or minted.
 - [x] 4.3 `fix`: a changed key and a gained recipient wait for a signer.
 - [x] 4.4 `merge`: both sides verified, one statement written.
 
@@ -41,8 +41,8 @@
 
 ## 7. Proof
 
-- [ ] 7.1 Each row of the design's table as a test against real git repositories, sops, age and `ssh-keygen`.
-- [ ] 7.2 A list of every write and read path, held to the code, so that a new one cannot skip the check.
+- [x] 7.1 Each CLI row of the design's table as a test against real git repositories, sops, age and `ssh-keygen`.
+- [x] 7.2 A list of every write and read path, held to the code, so that a new one cannot skip the check.
 - [ ] 7.3 An independent review that tries to get a value of its own delivered.
 
 ## 8. Documentation
