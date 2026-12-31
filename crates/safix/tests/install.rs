@@ -503,6 +503,14 @@ fn a_signed_check_requires_the_builds_own_verification_inputs() {
         .install(&["install", "--check-mode=signed", path.to_str().unwrap()])
         .expect_refusal("a manifest alone supplies no signing authority")
         .says("verification plan");
+    store
+        .install(&["install", "-", "--check-mode=signed"])
+        .expect_refusal("a public-only check needs the same plan")
+        .says("verification plan");
+    store
+        .install(&["install", "--check-mode=document", "-"])
+        .expect_refusal("only a signed public check may omit the manifest")
+        .says("usage: safix install");
     assert_eq!(std::fs::read_dir(&store.runtime).unwrap().count(), 0);
 }
 
