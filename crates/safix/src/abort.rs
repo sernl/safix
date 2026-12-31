@@ -50,14 +50,14 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use signal_hook::consts::{SIGHUP, SIGINT, SIGQUIT, SIGTERM};
 use signal_hook::iterator::Signals;
 
-/// What the process exits with when interrupted at the keyboard.
-
 // SSH runs in separate process groups. The coordinator owns the wait and exit status.
 static DRAINING: AtomicBool = AtomicBool::new(false);
 
 pub(super) fn drain_transfers() {
     DRAINING.store(true, Ordering::SeqCst);
 }
+
+/// What the process exits with when interrupted at the keyboard.
 pub const INTERRUPTED: i32 = 130;
 
 /// What the process exits with when asked to terminate.

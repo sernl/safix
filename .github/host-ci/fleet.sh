@@ -214,6 +214,22 @@ signing_key = \"$(cat "$SAFIX_SIGNING_KEY.pub")\"
         safix bundle "$name" --output "$work/bundles/$project-$name"
         target "$name" safix host trust --from "$directory/$project-$name" --trusted-roster "$roster"
     done
+    : >"$work/calls"
+    if [[ $project == toml ]]; then
+        cp safix.toml "$work/original"
+        sed 's/@web"/@other"/;s/deploy_to = "web"/deploy_to = "other"/' "$work/original" >safix.toml
+        if safix deploy web --dry-run --json >"$work/report"; then exit 1; fi
+        jq -e '.code == "safix::signing_refused"' "$work/report"
+        mv "$work/original" safix.toml
+    fi
+    # The final plan is unauthentic. A valid first machine must not receive anything.
+    last=$(git diff-tree --no-commit-id --name-only -r HEAD -- .safix/plans)
+    cp "$last" "$work/approved"
+    printf 'invalid' >"$last"
+    if safix deploy "${names[@]}" --json >"$work/report"; then exit 1; fi
+    jq -e '.code == "safix::signing_refused"' "$work/report"
+    mv "$work/approved" "$last"
+    [[ ! -s $work/calls ]]
     if [[ $project == toml ]]; then
         for name in "${names[@]}"; do printf '\n[machines.%s.templates.env]\ncontent = "TOKEN=<safix:token>"\n' "$name" >>safix.toml; done
     else
@@ -231,6 +247,9 @@ signing_key = \"$(cat "$SAFIX_SIGNING_KEY.pub")\"
     for name in "${names[@]}"; do
         { printf 'TOKEN='; safix get alice token; } | target "$name" cmp -s - "$store/env"
         target "$name" safix host remove --yes
-        if [[ $project == toml ]]; then target "$name" safix host setup "$name" --generate-key --yes; fi
+        if [[ $project == toml ]]; then
+            target "$name" safix host setup "$name" --generate-key --yes
+            target "$name" age-keygen -y "$state/identity.txt" >"$work/$name.pub"
+        fi
     done
 done

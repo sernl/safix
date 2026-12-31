@@ -6,7 +6,7 @@ use super::{Bundle, Result, Workspace, bundle, fail, proof, require, valid_addre
 use crate::{
     progress::{Progress, log},
     scratch,
-    signing::{declarations::Selection, plans},
+    signing::plans,
 };
 use serde::Serialize;
 use std::{
@@ -188,7 +188,9 @@ pub fn prepare(
     dry_run: bool,
     progress: &dyn Progress,
 ) -> Result<Deployment> {
-    ws.verify_rules(|| Selection::prefix("deploy/"))?;
+    if let Some(session) = &ws.signed {
+        session.check_deployments(ws)?;
+    }
     let mut skipped = Vec::new();
     let selected = select(ws, targets, &mut skipped)?;
     if !dry_run {

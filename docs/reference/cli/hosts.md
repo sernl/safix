@@ -63,6 +63,7 @@ safix deploy <person> --user [--machine NAME] [--to [USER@]HOST] [--dry-run] [--
 
 Prepare every bundle before the first SSH connection.
 In a signed project, review the changed installation plans at one prompt.
+Approve changed destinations with `safix sign --declarations` before deploying.
 A refusal or a bad bundle stops the entire run before transfer.
 
 ### Options
