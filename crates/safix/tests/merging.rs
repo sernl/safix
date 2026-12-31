@@ -143,6 +143,77 @@ fn deletion_against_an_edit_requires_a_choice() {
         .expect_success("accepting deletion");
     assert!(!f.repo.join(ALICE_FILE).exists());
     assert!(f.git(&["ls-files", "-u"]).is_empty());
+    assert!(
+        !f.repo
+            .join("state/safix/definitions/alice/api-token.stamps")
+            .exists()
+    );
+}
+
+#[test]
+fn choosing_a_value_overrides_a_clean_but_wrong_timestamp_merge() {
+    let f = Fixture::new();
+    let stamp = "state/safix/definitions/alice/api-token.stamps";
+    let commit_stamp = |seconds| {
+        f.stamp("alice", API, seconds);
+        f.git(&["add", stamp]);
+        f.git(&["commit", "-m", "date this version"]);
+    };
+    set(&f, API, "initial");
+    commit_stamp(10);
+    f.git(&["switch", "-c", "incoming"]);
+    set(&f, API, "remote-edit");
+    commit_stamp(20);
+    f.git(&["switch", "-c", "local", "HEAD~2"]);
+    set(&f, API, "local-edit");
+    commit_stamp(10);
+    assert!(!git(&f, &f.repo, &["merge", "incoming"]));
+    assert_eq!(f.stamps_of(stamp), Some((20, 20)));
+    f.run(&["merge", "--ours", API])
+        .expect_success("keep current record");
+    assert_eq!(f.stamps_of(stamp), Some((10, 10)));
+    assert!(f.value(ALICE_FILE, API) == "local-edit");
+}
+
+#[test]
+fn revert_and_stash_leave_the_operation_to_the_caller() {
+    let f = Fixture::new();
+    set(&f, API, "initial");
+    set(&f, API, "remote-edit");
+    set(&f, API, "local-edit");
+    assert!(!git(&f, &f.repo, &["revert", "HEAD^"]));
+    let run = f
+        .run(&["merge", "--theirs-all"])
+        .expect_success("take parent");
+    assert!(run.stderr.contains("git revert --continue"));
+    assert!(f.value(ALICE_FILE, API) == "initial");
+
+    let f = Fixture::new();
+    set(&f, API, "initial");
+    f.git(&["switch", "-c", "source"]);
+    set(&f, MAIL, "remote-edit");
+    f.git(&["switch", "-c", "local", "HEAD^"]);
+    f.git(&["restore", "--source=source", "--", ALICE_FILE]);
+    f.git(&["stash", "push"]);
+    set(&f, API, "local-edit");
+    assert!(!git(&f, &f.repo, &["stash", "pop"]));
+    let run = f.run(&["merge"]).expect_success("combine stashed entries");
+    assert!(run.stderr.contains("git status"));
+    assert_both(&f);
+    assert!(!f.git(&["stash", "list"]).is_empty());
+}
+
+#[test]
+fn matching_edits_need_no_answer() {
+    let f = Fixture::new();
+    set(&f, API, "initial");
+    f.git(&["switch", "-c", "incoming"]);
+    set(&f, API, "matching");
+    f.git(&["switch", "-c", "local", "HEAD^"]);
+    set(&f, API, "matching");
+    assert!(!git(&f, &f.repo, &["merge", "incoming"]));
+    f.run(&["merge"]).expect_success("same change");
+    assert!(f.value(ALICE_FILE, API) == "matching");
 }
 
 #[test]
