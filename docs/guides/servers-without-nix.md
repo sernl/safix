@@ -60,6 +60,36 @@ A consumer opening multiple files should open the generation directory once and 
 A generation switch is atomic, but two independent opens can straddle a switch.
 The store uses ramfs or tmpfs with `noswap`; encrypt the resume device or disable hibernation even with ramfs.
 
+## Service access on Fedora and Alpine
+
+On Fedora, keep SELinux enforcing.
+Run `sudo restorecon /usr/local/bin/safix /usr/local/bin/sops` if you installed standalone binaries there.
+Order the consumer after safix and give only the file it reads the type its policy allows.
+For the system `nginx.service`, put the following in a systemd drop-in:
+
+```ini
+[Unit]
+Requires=safix.service
+After=safix.service
+```
+
+For example, to use `/run/safix/token` as nginx's `ssl_password_file`, install `policycoreutils-python-utils` and register the type before deploying:
+
+```sh
+sudo semanage fcontext -a -t httpd_config_t '/run/safix\.d/[0-9]+/token'
+```
+
+The rule names the actual file in each numbered generation, not the `/run/safix` symlink.
+Safix applies the policy before switching generations.
+Set `restart_units = ["nginx.service"]` on the entry so that updates and rollbacks ask systemd to restart nginx.
+The restart is asynchronous; check `systemctl status nginx` before relying on the new value.
+Check the service's own SELinux policy and inspect `sudo ausearch -m avc -i` for denials rather than disabling enforcement.
+
+On Alpine, setup adds `safix` to OpenRC's `boot` runlevel.
+Put the consumer in `default` and declare `need safix` in its `depend()` function.
+Use the OpenRC service name, without a `.service` suffix, in `restart_units`.
+Alpine's usual `mkinitfs` is not an initrd builder that safix supports.
+
 ## Deliver offline or pull locally
 
 On the operator's machine, `safix bundle web --output ./web-bundle` creates a new directory containing the manifest and encrypted documents, not your private key.

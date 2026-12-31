@@ -40,6 +40,19 @@ fn phase(manifest: &Manifest) -> Phase {
         .map_or(Phase::Services, |entry| entry.needed_for)
 }
 
+// An administrator's mount otherwise gets a user temporary-file type on Fedora.
+// Set the policy's type before creating any identity or generation below it.
+fn label_store(path: &Path, recursive: bool) -> Result<()> {
+    if Path::new("/sys/fs/selinux/enforce").exists() {
+        let mut command = Command::new("restorecon");
+        if recursive {
+            command.arg("-R");
+        }
+        run(command.arg(path))?;
+    }
+    Ok(())
+}
+
 fn clear_slot(path: &Path) -> Result<()> {
     if path.try_exists().map_err(io(path))? {
         fs::remove_dir_all(path).map_err(io(path))?;
@@ -301,6 +314,7 @@ impl Host<'_> {
                         ..Options::default()
                     },
                     self.progress,
+                    (!self.user).then_some(label_store),
                     |_, _, _| Ok(()),
                 )?;
             }
@@ -335,6 +349,7 @@ impl Host<'_> {
                 manifest,
                 Options::default(),
                 self.progress,
+                (!self.user).then_some(label_store),
                 |restart, reload, _| {
                     hooks.restart.extend(restart.iter().cloned());
                     hooks.reload.extend(reload.iter().cloned());

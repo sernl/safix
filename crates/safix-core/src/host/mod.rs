@@ -510,7 +510,7 @@ pub fn execute(
     if let Action::UserStore(name, operation) = action {
         #[cfg(target_os = "macos")]
         if !user {
-            return darwin::manage(&name, operation, progress, confirm);
+            return darwin::manage(&name, &operation, progress, confirm);
         }
         #[cfg(not(target_os = "macos"))]
         let _ = (name, operation);
@@ -553,6 +553,18 @@ pub fn execute(
         ));
     }
     private(&host.root)?;
+    // launchd runs the new job while setup may still own the lock. Until
+    // the first deployment there is nothing to install or recover.
+    #[cfg(target_os = "macos")]
+    if matches!(action, Action::Boot) {
+        let pending = host.root.join("next.json");
+        let current = host.root.join("index.json");
+        if !pending.try_exists().map_err(io(&pending))?
+            && !current.try_exists().map_err(io(&current))?
+        {
+            return Ok(());
+        }
+    }
     let lock = File::open(&host.root).map_err(io(&host.root))?;
     lock.try_lock().map_err(|cause| {
         fail(format!(

@@ -249,7 +249,7 @@ impl Bundle {
             dry_run: false,
         };
         for manifest in self.phases(Path::new("")) {
-            install::install(manifest, options, &Silent, |_, _, _| Ok(()))?;
+            install::install(manifest, options, &Silent, None, |_, _, _| Ok(()))?;
         }
         Ok(())
     }
