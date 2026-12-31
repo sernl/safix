@@ -28,7 +28,7 @@ else
     target=x86_64-unknown-linux-musl
 fi
 export HOME=$work/home SAFIX_STAGING_DIR=$memory XDG_RUNTIME_DIR=$memory
-export XDG_CONFIG_HOME=$HOME/.config GIT_CONFIG_GLOBAL=$HOME/.gitconfig
+export XDG_CONFIG_HOME=$HOME/.config XDG_STATE_HOME=$HOME/.local/state GIT_CONFIG_GLOBAL=$HOME/.gitconfig
 export SAFIX_AGE_SSH_KEY_PATHS=
 mkdir -m 700 "$HOME"
 keys=$(mktemp -d "$memory/keys.XXXXXX")
@@ -126,6 +126,57 @@ declarations() (
     fi
 )
 
+agreement() (
+    local dir=$work/$version-agreement
+    git init -q "$dir"
+    cd "$dir"
+    cat >safix.toml <<EOF
+[project]
+name = "upgrade"
+revision = "1.0"
+[users.alice]
+recipient = "$alice"
+[profiles.default]
+TOKEN = {}
+[age-dotenv.files.team]
+path = "team.env.age"
+all_recipients_after_write = ["$alice"]
+[age-dotenv.mappings.token]
+mode = "two-way"
+safix = { user = "alice", name = "token" }
+age-dotenv = { file = "team", key = "TOKEN" }
+EOF
+    echo /team.env.age >.gitignore
+    printf '# baseline\n' | age -R "$keys/recipient" -o team.env.age
+    commit_all .
+    "$old" fix --yes
+    commit_all .
+    for binary in "$old" "$current" "$old"; do
+        mint "$binary" token
+        "$binary" sync age-dotenv
+        "$binary" audit age-dotenv
+        age -d -i "$SAFIX_AGE_KEY_FILE" team.env.age | grep -q '^# safix-sync-state TOKEN safix-sync-v2 '
+        value "$binary" token >/dev/null
+    done
+    for binary in "$current" "$old"; do
+        "$binary" log -n 3 --json | jq -se 'length == 3 and all(.[]; .schema == "access-log-record/1")' >/dev/null
+    done
+)
+
+adopt() {
+    export SAFIX_SIGNING_KEY=$keys/signer
+    if [[ $1 == toml ]]; then
+        printf '\n[signing]\nrequired = true\n' >>safix.toml
+        awk 'NR==FNR {key=$0; next} {print} /^\[users.alice\]/ {print "signing_key = \"" key "\""}' "$keys/signer.pub" safix.toml >signed.toml
+        mv signed.toml safix.toml
+    else
+        printf '{ flake.safix = { signing.required = true; users.alice.signingKey = "%s"; }; }\n' "$(cat "$keys/signer.pub")" >signing.nix
+    fi
+    commit_all .
+    printf 'yes\n' | "$old" sign --adopt
+    PATH="${old%/*}:$PATH" approve sign "$2" "$3"
+}
+
 project() (
     local kind=$1 layout=$2 trust=$3
     echo "upgrade $version $kind $layout $trust"
@@ -212,17 +263,7 @@ EOF
     commit_all "$storage"
     commit_all .
     if [[ $trust == signed ]]; then
-        export SAFIX_SIGNING_KEY=$keys/signer
-        if [[ $kind == toml ]]; then
-            printf '\n[signing]\nrequired = true\n' >>safix.toml
-            awk 'NR==FNR {key=$0; next} {print} /^\[users.alice\]/ {print "signing_key = \"" key "\""}' "$keys/signer.pub" safix.toml >signed.toml
-            mv signed.toml safix.toml
-        else
-            printf '{ flake.safix = { signing.required = true; users.alice.signingKey = "%s"; }; }\n' "$(cat "$keys/signer.pub")" >signing.nix
-        fi
-        commit_all .
-        printf 'yes\n' | "$old" sign --adopt
-        PATH="${old%/*}:$PATH" approve sign --user alice
+        adopt "$kind" --user alice
     fi
     check_project "$old" "$trust"
     git -C "$storage" grep -q '^safix-definition-v2 ' HEAD -- state/
@@ -337,6 +378,29 @@ EOF
     grep -q 'safix::bundle_version_unknown' "$dir/refusal"
     grep -q 'upgrade safix' "$dir/refusal"
     value "$old" token | sudo cmp -s - "$store/token"
+
+    sudo install -m 755 "$old" "$current"
+    adopt toml --machine web
+    "$old" bundle web --output "$dir/signed"
+    roster=$(shasum -a 256 .safix/roster | cut -d ' ' -f1)
+    machine trust --from "$dir/signed" --trusted-roster "$roster"
+    machine update --from "$dir/signed"
+    signed=$(digest "$old" token)
+    sudo install -m 755 "$repo/standalone/bin/safix" "$current"
+    machine boot
+    value "$current" token | sudo cmp -s - "$store/token"
+    mint "$current" token
+    "$current" bundle web --output "$dir/next"
+    machine update --from "$dir/next"
+    value "$current" token | sudo cmp -s - "$store/token"
+    machine rollback
+    [[ $(sudo cat "$store/token" | shasum -a 256) == "$signed" ]]
+    sudo install -m 755 "$old" "$current"
+    machine boot
+    if machine update --from "$dir/signed" >"$dir/refusal" 2>&1; then exit 1; fi
+    grep -q 'safix::signing_refused' "$dir/refusal"
+    [[ $(sudo cat "$store/token" | shasum -a 256) == "$signed" ]]
+    sudo install -m 755 "$repo/standalone/bin/safix" "$current"
     machine remove --yes
 )
 
@@ -358,6 +422,7 @@ release() {
     mkdir "$released_tree"
     git -C "$work/$version.git" archive "$4" lib modules/flake/safix modules/consume | tar -x -C "$released_tree"
     declarations
+    agreement
     migration "$old" "$current" forward
     migration "$current" "$old" reverse
     for kind in toml flake; do
