@@ -820,6 +820,66 @@ fn raw_age_and_its_recipient_record_must_both_match() {
 }
 
 #[test]
+fn service_rotation_merges_one_whole_signed_unit_or_refuses_both() {
+    if !harness::envelope_or_skip() {
+        return;
+    }
+    for competing in [false, true] {
+        let p = Project::with_entries(r#"OTHER = { held_by = "alice" }"#);
+        let f = &p.fixture;
+        let file = f.repo.join("safix.toml");
+        let edit = fs::read_to_string(&file).unwrap().replace(
+            "description = \"token\"",
+            r#"type = "hex", generate.service = { verify = "echo both", change = "exit 1", retire = "exit 1" }"#,
+        );
+        fs::write(file, edit).unwrap();
+        f.git(&["commit", "-qam", "enable overlapping credentials"]);
+        p.approve_rules();
+        let branch = f.git(&["branch", "--show-current"]);
+        let rotate = &["rotate", "alice", "api_token"];
+        let get = &["get", "alice", "api_token"];
+        f.git(&["switch", "-qc", "incoming"]);
+        p.run(rotate, None).expect_success("promote incoming");
+        let current = p.run(get, None).expect_success("promoted").stdout;
+        f.git(&["switch", "-q", branch.trim()]);
+        if competing {
+            p.run(rotate, None).expect_success("promote locally");
+        } else {
+            p.run(&["set", "alice", "other"], Some("independent"))
+                .expect_success("edit another key");
+        }
+        merge_incoming(&p);
+        let index = f.git(&["ls-files", "--stage"]);
+        let run = p.run(&["merge", "--ours-all"], None);
+        if competing {
+            run.expect_refusal("two rotations").says("alice/api_token");
+            assert_eq!(index, f.git(&["ls-files", "--stage"]));
+        } else {
+            run.expect_success("merge while awaiting retirement");
+            f.git(&["commit", "-qm", "merge independent change"]);
+            assert!(
+                p.run(get, None)
+                    .expect_success("current")
+                    .stdout
+                    .eq(&current)
+            );
+            assert!(
+                p.run(&["get", "--previous", "alice", "api_token"], None)
+                    .expect_success("previous")
+                    .stdout
+                    .eq(b"original")
+            );
+            assert!(
+                p.run(&["get", "alice", "other"], None)
+                    .expect_success("unrelated entry")
+                    .stdout
+                    .eq(b"independent")
+            );
+        }
+    }
+}
+
+#[test]
 fn service_rotation_authenticates_scripts_and_saved_values() {
     if !harness::envelope_or_skip() {
         return;

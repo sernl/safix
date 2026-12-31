@@ -267,7 +267,9 @@ An interruption between issue and commit can leave an unused token: compare the 
 ### Recover after an interruption
 
 Retry the same command in the same checkout after fixing connectivity, disk space or the failed commit.
-Do not discard the checkout, change readers or scripts, resolve a merge over pending work or check out an older revision.
+Do not discard the checkout, change readers or scripts, or check out an older revision.
+`safix merge` can combine a rotation with another entry's edit in the same document.
+If both branches changed the rotating entry or its records, stop and reconcile the two versions with the service before merging.
 The next run checks the saved files against Git and asks the service which credential works before deciding whether to repeat a change.
 It refuses unrelated edits instead of overwriting them.
 If Git reports a lock, establish that its owner is gone before resolving it.

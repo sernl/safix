@@ -82,7 +82,7 @@ pub(crate) fn refuse_records(files: &[u8]) -> Result<()> {
         .any(|p| p.ends_with(b".safix-rotation"))
     {
         return Err(fail(
-            "An unfinished service rotation protects this checkout. Finish it before changing custody, pruning or resolving conflicts.",
+            "An unfinished service rotation protects this checkout. Finish it before changing custody or pruning.",
         ));
     }
     Ok(())
@@ -90,6 +90,11 @@ pub(crate) fn refuse_records(files: &[u8]) -> Result<()> {
 
 pub(crate) fn refuse_open(ws: &Workspace) -> Result<()> {
     let repo = crate::merge::Repo::vault(ws);
+    refuse_interrupted(&repo)?;
+    refuse_records(&repo.run(&["ls-files", "-z"])?)
+}
+
+pub(crate) fn refuse_interrupted(repo: &crate::merge::Repo<'_>) -> Result<()> {
     if !repo.root.join(".git").exists() {
         return Ok(());
     }
@@ -103,7 +108,7 @@ pub(crate) fn refuse_open(ws: &Workspace) -> Result<()> {
             "Resume the interrupted rotation in this checkout before changing other files.",
         ));
     }
-    refuse_records(&repo.run(&["ls-files", "-z"])?)
+    Ok(())
 }
 
 /// A credential saved in addition to the currently deployed entry.
@@ -176,6 +181,10 @@ fn encrypt(ws: &Workspace, entry: &Placement, value: &Secret, preserve: bool) ->
     fs::read(file).map_err(|_| storage())
 }
 
+pub(crate) fn check_record(ws: &Workspace, entry: &Placement, bytes: &[u8]) -> Result<()> {
+    Record::parse(ws, entry, bytes).map(drop)
+}
+
 impl Record {
     fn seal(ws: &Workspace, entry: &Placement, value: &Secret, phase: Phase) -> Result<Self> {
         let bytes = encrypt(ws, entry, value, false)?;
@@ -195,15 +204,19 @@ impl Record {
         let Some(text) = ws.read_vault_relative(&path(entry))? else {
             return Ok(None);
         };
-        let record: Self = serde_json::from_str(&text).map_err(|_| invalid())?;
+        Self::parse(ws, entry, text.as_bytes()).map(Some)
+    }
+    fn parse(ws: &Workspace, entry: &Placement, text: &[u8]) -> Result<Self> {
+        let record: Self = serde_json::from_slice(text).map_err(|_| invalid())?;
         if record.version != 1
             || record.binding != binding(entry)?
             || record.audience != audience(ws, entry)?
         {
             return Err(invalid());
         }
-        Ok(Some(record))
+        Ok(record)
     }
+
     fn decrypt(&self, ws: &Workspace, entry: &Placement) -> Result<Secret> {
         let bytes = base64::decode(&self.ciphertext).ok_or_else(invalid)?;
         if self.digest != age_audience::ciphertext_digest(&bytes) {

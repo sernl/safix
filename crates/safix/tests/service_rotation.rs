@@ -238,7 +238,7 @@ impl Api {
                     write!(stream,"HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{result}",result.len()).unwrap();
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                    std::thread::sleep(Duration::from_millis(5))
+                    std::thread::sleep(Duration::from_millis(5));
                 }
                 Err(e) => panic!("{e}"),
             }
@@ -288,10 +288,10 @@ fn token_change_resumes_at_every_service_observation() {
                 assert_eq!(api.retirements, 1);
                 assert_eq!(fs::read(f.repo.join(STAMP)).unwrap(), stamp);
             }
-            assert!(api.active == [pending]);
+            assert!(api.active.eq(&[pending]));
             assert!(!f.repo.join(RECORD).exists());
             f.run(PREVIOUS).expect_refusal("no retired credential");
-            assert!(f.git(&["status", "--porcelain"]).is_empty());
+            assert_eq!(f.git(&["status", "--porcelain"]), "");
         }
     }
 }
@@ -482,7 +482,7 @@ fn kill_at_each_checkout_index_and_commit_boundary() {
             let current = token(&f, GET);
             assert!(api.active.contains(&current) && current != "original");
             if step >= promotion || (issued && step == committed_pending) {
-                assert!(api.active == committed);
+                assert!(api.active.eq(&committed));
             }
             assert_eq!(
                 api.changes,
@@ -493,7 +493,7 @@ fn kill_at_each_checkout_index_and_commit_boundary() {
                 }
             );
             if overlap {
-                assert!(token(&f, PREVIOUS) == "original");
+                assert!(token(&f, PREVIOUS).eq("original"));
                 api.execute(&f, RETIRE, Some(retirement), false, true);
                 api.run(&f, if retirement < 4 { RETIRE } else { TIMER }, None);
                 assert_eq!(api.retirements, 1);
@@ -502,7 +502,7 @@ fn kill_at_each_checkout_index_and_commit_boundary() {
                 );
             }
             assert!(!f.repo.join(RECORD).exists());
-            assert!(f.git(&["status", "--porcelain"]).is_empty());
+            assert_eq!(f.git(&["status", "--porcelain"]), "");
         }
     }
 }
@@ -559,7 +559,7 @@ fn flake_cascades_once_and_only_after_promotion() {
     api.run(&f, regenerate, Some(2));
     let candidate = token(&f, PENDING);
     let copy = &["get", "alice", "copy"];
-    assert!(token(&f, copy) == "fixture-value-for-copy");
+    assert!(token(&f, copy).eq("fixture-value-for-copy"));
     let head = f.git(&["rev-parse", "HEAD"]);
     f.run(&["rotate", "--due", "--dry-run"])
         .expect_success("pending dry run")
@@ -572,7 +572,7 @@ fn flake_cascades_once_and_only_after_promotion() {
     api.run(&f, regenerate, None);
     assert_eq!(promoted, f.git(&["rev-parse", "HEAD"]));
     api.run(&f, RETIRE, None);
-    assert!(api.active == [candidate]);
+    assert!(api.active.eq(&[candidate]));
 }
 
 #[test]
@@ -593,7 +593,6 @@ fn pending_credentials_block_replacement_and_reader_changes() {
     for args in [
         &["fix", "--yes"][..],
         &["prune", "--yes"],
-        &["merge"],
         &["rotation", "unset", "alice", "token"],
     ] {
         f.run(args)

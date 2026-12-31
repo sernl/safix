@@ -245,7 +245,7 @@ fn exercise(pg: bool) {
                 overlap
             );
             if overlap {
-                assert!(token(&f, PREVIOUS) == before);
+                assert!(token(&f, PREVIOUS).eq(&before));
                 api.run(&f, RETIRE, Some(step));
                 api.run(&f, if step == 1 { RETIRE } else { TIMER }, None);
                 f.run(PREVIOUS).expect_refusal("old login revoked");

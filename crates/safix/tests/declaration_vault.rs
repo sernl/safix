@@ -276,7 +276,7 @@ fn recover_opaque_pointer(submodule: bool) {
     assert_eq!(vault_head(&f), pending);
     if submodule {
         assert_eq!(f.git(&["rev-parse", "HEAD:vault"]), pending);
-        assert!(f.git(&["status", "--porcelain"]).is_empty());
+        assert_eq!(f.git(&["status", "--porcelain"]), "");
     }
     let saved = f
         .run(&["get", "--pending", "alice", "hidden_label"])

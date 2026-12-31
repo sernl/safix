@@ -95,7 +95,8 @@ Only the current value is delivered or passed to dependent generators.
 `get --pending` and `get --previous` select the other value explicitly and use the same reason checks and pre-decryption access log as `get`.
 The unattended rotation itself reveals no value to the caller and follows the existing machine-facing log exclusion.
 Block conflicting merges, moves, pruning, recipient and rule changes during a rotation rather than splitting the entry or exposing either credential to new readers.
-A clean merge keeps the companion with its entry and records.
+Compare the current key, companion, definition and stamp with their common ancestor as one unit.
+Take a one-sided change whole while merging other keys normally; refuse if both sides changed that unit.
 Removal means absence from the live tree; Git history and backups still contain ciphertext, which is why retirement must invalidate the old value at the service.
 
 ## Risks and trade-offs

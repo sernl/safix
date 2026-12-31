@@ -342,6 +342,9 @@ impl Merging {
     pub(crate) fn staged(&self, path: &str) -> Result<Option<&[u8]>> {
         require(&self.staged, path)
     }
+    pub(crate) fn touched(&self, path: &str) -> bool {
+        self.base.contains_key(path)
+    }
     pub(crate) fn versions(&self, path: &str) -> Result<[Option<&[u8]>; 3]> {
         Ok([
             require(&self.base, path)?,
