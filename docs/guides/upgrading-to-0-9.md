@@ -72,6 +72,9 @@ If a check fails, keep the old installation serving and resolve the named file o
 On Linux without a `keys` group, the installer now uses root's group instead of `nogroup` for store directories.
 Check access as the service account; grant it the specific entry instead of relying on membership of `nogroup`.
 
+If you set `safix.installer.keepGenerations = 0`, old values now stay in the runtime store until reboot or removal.
+Set it to `1` (the default) to keep only the newest generation.
+
 Activate the updated NixOS or home-manager configuration **with the entries still enabled** before relying on automatic removal.
 The installer can only identify files it has recorded.
 When retiring the installation later, stop its consumers, disable safix, switch, check the old paths and only then remove the import.

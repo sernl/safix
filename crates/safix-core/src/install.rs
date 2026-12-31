@@ -373,7 +373,7 @@ pub struct Manifest {
     pub secrets_mount_point: String,
     /// The symlink that names the current generation.
     pub symlink_path: String,
-    /// How many generations survive a run.
+    /// How many generations survive a run. Zero retains all.
     pub keep_generations: usize,
     /// The age identity file, appended to the assembled identity.
     pub age_key_file: Option<String>,
@@ -2901,6 +2901,9 @@ impl Drop for PreparedLink<'_> {
 /// future path that writes a generation without swapping onto it — a dry run
 /// did exactly this — turns a count into a deletion of the live store.
 fn prune(mount_point: &Path, keep: usize, symlink_path: &Path, newest: u64) -> Result<()> {
+    if keep == 0 {
+        return Ok(());
+    }
     let Ok(entries) = std::fs::read_dir(mount_point) else {
         return Ok(());
     };
@@ -3438,6 +3441,11 @@ mod tests {
                 .expect("the fixture makes a generation");
         }
         symlink(mount_point.join("1"), &link).expect("the fixture links");
+        prune(&mount_point, 0, &link, 3).expect("unlimited retention");
+        assert!(
+            mount_point.join("2").is_dir(),
+            "zero keeps even unlinked generations"
+        );
 
         // keepGenerations = 1 against a newest of 3 would leave 3 alone, and
         // the live store is 1: an arithmetic prune deletes what a reader is

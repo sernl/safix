@@ -81,6 +81,7 @@ revision = "1.0"
 recipient = "$(age-keygen -y "$SAFIX_AGE_KEY_FILE")"
 [machines.web]
 recipient = "$recipient"
+installer.keep_generations = 0
 templates.env = { content = "TOKEN=<safix:token>" }
 templates.copy = { content = "TOKEN=<safix:token>", delivery = "copy" }
 [profiles.default]
@@ -107,6 +108,7 @@ mint
 safix bundle web --output "$work/first"
 cp "$work/first/bundle.json" "$work/header"
 machine update --from "$work/first"
+original=$(sudo readlink "$store")
 touch "$work/first/untracked"
 if machine update --from "$work/first"; then exit 1; fi
 rm "$work/first/untracked"
@@ -210,6 +212,8 @@ else
     PATH="$work:$PATH" safix deploy web --to safix-loop
 fi
 verify
+sudo test -s "$original/token"
+if safix get alice token | sudo cmp -s - "$original/token"; then exit 1; fi
 machine rollback
 if safix get alice token | sudo cmp -s - "$store/token"; then exit 1; fi
 machine rollback
@@ -240,6 +244,7 @@ machine remove --yes
 sudo test -f "$state/identity.txt"
 [[ ! -e $unit && ! -L $store ]]
 sudo test ! -e "$store.d/copy/copy"
+sudo test ! -e "$original"
 if [[ $(uname) == Linux ]]; then
     sudo rm /run/sshd/safix-authorized
     inventory >"$work/after"

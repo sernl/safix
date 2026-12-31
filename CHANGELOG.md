@@ -63,6 +63,8 @@ A change to it is a breaking change whether or not any rust changed.
 
 ### Fixed
 
+- `safix.installer.keepGenerations = 0` now retains all generations instead of just the newest.
+  Old values stay in the runtime store until reboot or removal.
 - Switching off safix on NixOS or home-manager removes recorded copies, links and generations without deleting the original identity.
   Disable the module and switch before removing its import.
 - `safix group remove` removes repeated names and refuses to delete another member on the same line of a multiline Nix list.
