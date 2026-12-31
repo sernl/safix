@@ -202,6 +202,42 @@ fn a_persons_name_is_refused_the_same_way_as_an_undeclared_machine() {
 // ── --directory mode ───────────────────────────────────────────────────────
 
 #[test]
+fn toml_upload_checks_the_machine_before_seeding_it() {
+    let fixture = Fixture::new();
+    std::fs::write(fixture.repo.join("safix.toml"), format!(
+        "[project]\nname = 'demo'\nrevision = '1.0'\n[machines.deck]\nrecipient = '{DECK_RECIPIENT}'\n"
+    )).unwrap();
+    let out = fixture.work.join("preseed");
+    let environment = transport_env(&fixture, None);
+    let mut tools = borrowed(&environment);
+    tools.push(("SAFIX_NIX", "/nonexistent/safix-test/nix"));
+    let seed = |value| {
+        let identity = identity_file(&fixture, "supplied", value);
+        fixture.run_env(
+            &[
+                "upload",
+                "deck",
+                "--directory",
+                &out.to_string_lossy(),
+                "--identity",
+                &identity.to_string_lossy(),
+            ],
+            None,
+            &tools,
+        )
+    };
+    seed("another-machine").expect_refusal("mismatched machine key");
+    assert!(!out.exists());
+    seed(DECK_IDENTITY).expect_success("matching machine key");
+    let file = out.join("etc/ssh/ssh_host_ed25519_key");
+    assert!(std::fs::read_to_string(&file).unwrap() == DECK_IDENTITY);
+    assert_eq!(
+        std::fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+}
+
+#[test]
 fn directory_mode_writes_the_matching_identity_at_the_declared_paths_and_modes() {
     let fixture = fleet();
     let identity = identity_file(&fixture, "id", DECK_IDENTITY);

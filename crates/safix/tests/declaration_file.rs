@@ -272,6 +272,118 @@ fn adduser_and_rotation_preserve_the_declaration_and_refresh_the_policy() {
 }
 
 #[test]
+fn group_and_rotation_edit_the_extended_file_not_the_root() {
+    let fixture = declared();
+    let root = fixture.repo.join("safix.toml");
+    let child = std::fs::read_to_string(&root)
+        .unwrap()
+        .replace("[project]", "[project]\nextends = ['common.toml']");
+    let base = "[project]\r\nname = 'base'\r\nrevision = '1.0'\r\n\
+        [groups.'oncall'] # operators\r\nmembers = [\r\n  'alice', # keep, here\r\n]\r\n\
+        [rotation.weekly]\r\nevery = '7d'\r\n[rotation.daily]\r\nevery = '1d'\r\n\
+        [profiles.default.ON_CALL]\r\nheld_by = 'alice'\r\nshared_with = ['oncall']\r\n\
+        rotation = 'daily' # review cadence\r\n";
+    let path = fixture.repo.join("common.toml");
+    std::fs::write(&root, &child).unwrap();
+    std::fs::write(&path, base).unwrap();
+    commit(&fixture, "declare the group and grant in a base file");
+    run(&fixture, &["fix", "--yes"], None).expect_success("write the old policy");
+    commit(&fixture, "policy without bob");
+    let policy = fixture.git(&["show", "HEAD:.sops.yaml"]);
+    run(&fixture, &["group", "add", "oncall", "bob"], None).expect_success("add bob");
+    assert_eq!(fixture.paths_in("HEAD"), [".sops.yaml", "common.toml"]);
+    assert_ne!(fixture.git(&["show", "HEAD:.sops.yaml"]), policy);
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        base.replace("'alice', #", "'alice', 'bob', #")
+    );
+    run(&fixture, &["group", "remove", "oncall", "bob"], None).expect_success("remove bob");
+    assert_eq!(fixture.git(&["show", "HEAD:.sops.yaml"]), policy);
+    let removed = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(removed, base.replace(", # keep", ",  # keep"));
+    run(
+        &fixture,
+        &["rotation", "set", "alice", "on_call", "weekly"],
+        None,
+    )
+    .expect_success("replace policy");
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        removed.replace("'daily'", "'weekly'")
+    );
+    assert_eq!(std::fs::read_to_string(root).unwrap(), child);
+    assert_eq!(fixture.git(&["status", "--porcelain"]), "");
+}
+
+/// A real Nix store and daemon live outside the Rust suite's build sandbox.
+/// Set `SAFIX_TEST_FLAKE` to the checkout's store path on a host with Nix.
+#[test]
+fn a_mixed_flake_edits_toml_and_refuses_a_second_definition() {
+    let Ok(source) = std::env::var("SAFIX_TEST_FLAKE") else {
+        return;
+    };
+    let fixture = Fixture::new();
+    let flake = |extra: &str| {
+        format!(
+            r#"{{
+      inputs.safix.url = "path:{source}";
+      outputs = {{ self, safix }}: {{
+        safix.lib = safix.lib.mkVault {{
+          root = self;
+          modules = [
+            {{ flake.safix.declarationFile = ./people.toml; }}
+            {{ {extra} }}
+          ];
+        }};
+      }};
+    }}"#
+        )
+    };
+    let people = format!(
+        "[project]\nname = 'demo'\nrevision = '1.0'\n\
+         [users.alice]\nrecipient = '{}'\n[users.bob]\nrecipient = '{}'\n\
+         [groups.oncall]\nmembers = ['alice'] # rota\n\
+         [rotation.weekly]\nevery = '7d'\n[profiles.default]\nTOKEN = {{ held_by = 'alice' }}\n",
+        fixture.alice, fixture.bob
+    );
+    let path = fixture.repo.join("flake.nix");
+    std::fs::write(&path, flake("")).unwrap();
+    std::fs::write(fixture.repo.join("people.toml"), &people).unwrap();
+    commit(&fixture, "declare in a flake");
+    assert!(
+        harness::confined("nix")
+            .current_dir(&fixture.repo)
+            .args(["flake", "lock"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    commit(&fixture, "lock the flake");
+    let invoke = |args: &[&str]| fixture.run_env(args, None, &[("SAFIX_NIX", "nix")]);
+    invoke(&["group", "add", "oncall", "bob"]).expect_success("edit the flake's group");
+    assert!(
+        fixture
+            .git(&["show", "HEAD:people.toml"])
+            .contains("['alice', 'bob'] # rota")
+    );
+    invoke(&["rotation", "set", "alice", "token", "weekly"])
+        .expect_success("edit the flake's entry");
+    assert!(
+        fixture
+            .git(&["show", "HEAD:people.toml"])
+            .contains("rotation = \"weekly\"")
+    );
+    std::fs::write(path, flake("flake.safix.groups.oncall.members = [ ];")).unwrap();
+    commit(&fixture, "also define the group in nix");
+    let head = fixture.head();
+    invoke(&["group", "remove", "oncall", "bob"])
+        .expect_refusal("ambiguous group")
+        .says("is also defined in");
+    assert_eq!(fixture.head(), head);
+    assert_eq!(fixture.git(&["status", "--porcelain"]), "");
+}
+
+#[test]
 fn no_nix_is_invoked_under_a_declaration_file() {
     let fixture = declared();
     run(&fixture, &["set", "alice", "api_token"], Some("value")).expect_success("set");
