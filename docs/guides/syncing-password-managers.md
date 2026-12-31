@@ -196,7 +196,9 @@ pass = { mode = "safix-to-pass", pass = { path = "mirrored/{user}/{name}" } }
 
 `safix sync pass` then pushes `api-token` to `alice/api` and each selected entry to `mirrored/alice/<name>`, and no `nix` program runs.
 A mapping the target's rules refuse, which nix reports in a flake check, is refused when the file is read, with `safix::declaration_invalid`.
-A mirror in `safix.toml` selects by `users`, `names` and `scopes`, and has no `group`, because groups are declared in nix.
+A mirror in `safix.toml` can name a `group` instead of `users`, or both.
+It includes people in nested groups, not machines or services.
+Use `names` and `scopes` to narrow the selection.
 
 ## What is never deleted
 

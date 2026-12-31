@@ -35,10 +35,10 @@ group = "grafana"
 members = ["alice", "bob"]
 
 [profiles.default]
-GRAFANA_ADMIN = { shared_with = ["grafana"], restart_units = ["grafana.service"] }
+GRAFANA_ADMIN = { held_by = "alice", shared_with = ["grafana"], restart_units = ["grafana.service"] }
 
 [machines.web.templates.grafana-env]
-content = "GF_SECURITY_ADMIN_PASSWORD=<safix:grafana_admin>"
+content = "GF_SECURITY_ADMIN_PASSWORD=<safix:grafana/grafana_admin>"
 owner = "grafana"
 ```
 

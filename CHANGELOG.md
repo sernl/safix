@@ -18,6 +18,12 @@ A change to it is a breaking change whether or not any rust changed.
 
 ## [Unreleased]
 
+### Added
+
+- `safix.toml` declares machines, services, groups, organizations, silo sets, personal host and tag overrides, machine installations, scripts, hooks, vaults, extra governed files and group mirrors.
+  Use `shared_with` to grant an entry to any subject.
+  Both resolvers read these tables, which older releases refused.
+
 ### Fixed
 
 - Evaluating a profile resolved every declaration again for each name its person holds, and since 0.7.0 twice for each, so a home-manager profile of a person with several hundred names took 46 seconds of processor time to evaluate where it now takes 13.
