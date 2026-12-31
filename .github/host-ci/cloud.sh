@@ -4,7 +4,7 @@
 boot_cloud() {
     [[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted ]]
     [[ ${SAFIX_HOST_CI:-} == disposable ]]
-    qemu-img resize "${image:?}" 8G
+    qemu-img resize "${image:?}" "${disk_size:-8G}"
     ssh-keygen -q -t ed25519 -N '' -f guest
     cat >user-data <<EOF
 #cloud-config
@@ -14,6 +14,7 @@ users:
     ssh_authorized_keys:
       - $(cat guest.pub)
 runcmd:
+${cloud_setup:-}
   - touch /root/safix-ci-guest
 EOF
     cloud-localds seed.img user-data
@@ -32,6 +33,7 @@ ready() {
         if remote "$@" 2>/dev/null; then return; fi
         sleep 2
     done
-    grep -E 'safix:|Kernel panic|initramfs.*failed' serial.log || true
+    remote true || :
+    grep -Ei 'safix:|Kernel panic|initramfs.*failed|cloud-init.*(error|warning|failed)|failed to start|login:' serial.log || true
     exit 1
 }

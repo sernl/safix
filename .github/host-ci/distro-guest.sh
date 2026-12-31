@@ -1,0 +1,130 @@
+#!/usr/bin/env bash
+set -euo pipefail
+[[ ${SAFIX_HOST_CI:-} == disposable && -f /root/safix-ci-guest && $(id -u) == 0 ]]
+export PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+ID=$(grep '^ID=' /etc/os-release | cut -d= -f2)
+echo "$ID: $1"
+if [[ $ID == fedora ]]; then getenforce | grep -x Enforcing; fi
+check_avc() {
+    systemctl is-active auditd
+    local rc=0 denials
+    denials=$(ausearch -m avc -i) || rc=$?
+    [[ $rc == 0 || ($rc == 1 && -z $denials) ]]
+    if grep -Ei 'safix|nginx|httpd_t' <<<"$denials"; then exit 1; fi
+    echo 'No safix or nginx AVC denial.'
+}
+check_store() {
+    test -s /run/safix/session
+    if [[ $ID == fedora ]]; then
+        ls -Zd /etc/systemd/system/safix.service /var/lib/safix /run/safix /run/safix.d /run/safix/session
+        matchpathcon -V /etc/systemd/system/safix.service /var/lib/safix /run/safix
+        findmnt /run/safix.d
+        check_avc
+    fi
+}
+case $1 in
+    prepare)
+        install -d /usr/local/bin
+        install safix sops /usr/local/bin/
+        if [[ $ID == fedora ]]; then
+            dnf -y install age nginx audit policycoreutils
+            restorecon /usr/local/bin/{safix,sops}
+            systemctl enable --now auditd
+            mkdir -p /etc/systemd/system/nginx.service.d
+            cat >/etc/systemd/system/nginx.service.d/safix.conf <<'EOF'
+[Unit]
+Requires=safix.service
+After=safix.service
+[Service]
+LoadCredential=session:/run/safix/session
+EOF
+            echo 'ssl_password_file /run/credentials/nginx.service/session;' >/etc/nginx/conf.d/safix.conf
+            systemctl enable nginx
+        else
+            cat >/etc/init.d/consumer <<'EOF'
+#!/sbin/openrc-run
+depend() { need safix; }
+start() {
+    test -s /run/safix/session || return 1
+    sha256sum /run/safix/session > /run/safix.d/consumer
+}
+EOF
+            chmod +x /etc/init.d/consumer
+            rc-update add consumer default
+        fi
+        for name in web early; do age-keygen -o "/root/$name.txt"; done
+        args=()
+        if [[ $ID == fedora ]]; then args=(--initrd-identity /root/early.txt --accept-unencrypted-identity); fi
+        safix host setup web --yes "${args[@]}"
+        ;;
+    deployed)
+        check_store
+        if [[ $ID == fedora ]]; then
+            lsinitrd "/boot/initramfs-$(uname -r).img" | grep -F 'etc/safix-initrd/identity.txt'
+        fi
+        ;;
+    reboot)
+        cp /proc/sys/kernel/random/boot_id /root/before-reboot
+        if [[ $ID == fedora ]]; then systemctl reboot --no-block; else reboot; fi
+        ;;
+    booted)
+        ! cmp -s /proc/sys/kernel/random/boot_id /root/before-reboot
+        ;;
+    verify)
+        if [[ $ID == fedora ]]; then
+            journalctl -b -k -g 'safix: initrd installation succeeded'
+            systemctl is-active safix nginx
+            pid=$(systemctl show -p MainPID --value nginx)
+            grep -aF ':httpd_t:' "/proc/$pid/attr/current"
+            cmp -s "/proc/$pid/root/run/credentials/nginx.service/session" /run/safix/session
+        else
+            rc-service safix status
+            rc-service consumer status
+            sha256sum -c /run/safix.d/consumer
+        fi
+        check_store
+        ;;
+    update | rollback)
+        if [[ $1 == update ]]; then
+            cp -r new /root/bundle
+            safix host update --from /root/bundle
+        else
+            safix host rollback
+        fi
+        check_store
+        if [[ $ID == fedora ]]; then
+            systemctl restart nginx
+            pid=$(systemctl show -p MainPID --value nginx)
+            cmp -s "/proc/$pid/root/run/credentials/nginx.service/session" /run/safix/session
+        else
+            rc-service consumer restart
+            sha256sum -c /run/safix.d/consumer
+        fi
+        ;;
+    remove)
+        if [[ $ID == fedora ]]; then
+            systemctl disable --now nginx
+        else
+            rc-service consumer stop
+            rc-update del consumer default
+        fi
+        safix host remove --yes
+        test ! -e /run/safix
+        test ! -e /run/safix.d
+        if [[ $ID == fedora ]]; then check_avc; fi
+        ;;
+    removed)
+        test ! -e /run/safix
+        test ! -e /run/safix.d
+        test ! -e /var/lib/safix/setup.json
+        if [[ $ID == fedora ]]; then
+            test ! -e /etc/systemd/system/safix.service
+            if journalctl -b -k -g 'safix: initrd installation'; then exit 1; fi
+            check_avc
+        else
+            test ! -e /etc/init.d/safix
+            test ! -L /etc/runlevels/boot/safix
+        fi
+        ;;
+    *) exit 2 ;;
+esac
