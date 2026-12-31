@@ -55,7 +55,7 @@ use crate::sandbox::Envelope;
 use crate::secret::Secret;
 use crate::sops::document;
 use crate::workspace::Workspace;
-use crate::{definition, git, public, scratch, set, stamps, typed};
+use crate::{definition, public, scratch, set, stamps, typed};
 
 /// Where a generator's prompts are answered and its cascade confirmed.
 ///
@@ -1520,13 +1520,11 @@ fn write(
     }
 
     let identity = workspace.git().author_identity(workspace.root())?;
-    git::commit_written_files(
-        workspace.git(),
-        workspace.vault_root(),
+    workspace.commit_vault_files(
         progress,
         workspace.vault_message(message),
         &committed,
-        Some(&identity),
+        &identity,
     )?;
     crate::pending::disclose(workspace, progress, distinct)?;
     if workspace.vault_root() != workspace.root() {

@@ -257,7 +257,13 @@ fn a_failed_vault_commit_does_not_advance_the_outer_repository() {
     let gitdir = f.git(&["-C", "vault", "rev-parse", "--absolute-git-dir"]);
     fs::write(std::path::Path::new(&gitdir).join("HEAD.lock"), "busy").unwrap();
     let failed = run(&f, &["set", "alice", "hidden_label"], Some("sample"));
-    assert_eq!(failed.refusal_code(), "git_command_failed");
+    assert_eq!(failed.refusal_code(), "vault_commit_failed");
+    let message = diagnostic(&failed);
+    assert!(
+        message.contains("No declaration commit was attempted"),
+        "{message}"
+    );
+    assert!(message.contains("git -C 'vault' status"), "{message}");
     assert_eq!(f.head(), outer);
     assert_eq!(vault_head(&f), before);
     assert_eq!(f.git(&["rev-parse", "HEAD:vault"]), before);
