@@ -190,6 +190,15 @@ See [Merging encrypted files](../../guides/merging.md) for the driver, examples 
 During rebase, stage two is the checkout onto which Git is replaying commits and stage three is the commit being replayed.
 Choices apply to the entire group of outputs of a generator.
 
+### What it writes
+
+`merge` stages the resolved encrypted files, their associated public outputs and records, and a regenerated `.sops.yaml` if it conflicted.
+It removes an encrypted file when no entries remain.
+It does not commit or continue the Git operation.
+
+`--setup` writes the driver command and file layouts in the storage repository's local Git configuration and updates `.gitattributes` without staging it.
+`--driver` replaces only the temporary file Git supplies for the current side, and only after verification.
+
 ### Exit status
 
 Zero on success, nonzero on refusal.
