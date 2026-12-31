@@ -205,12 +205,17 @@ pub(crate) fn check(ws: &Workspace, session: &Session) -> Result<()> {
 fn entries(bytes: &[u8]) -> Result<BTreeMap<String, serde_json::Value>> {
     let mut policy: serde_json::Value = serde_json::from_slice(bytes).map_err(|_| malformed())?;
     let mut entries = BTreeMap::new();
+    let manifest = policy.get_mut("manifest").ok_or_else(malformed)?;
     for (field, kind) in [("secrets", "install"), ("templates", "render")] {
-        let values = policy["manifest"][field]
-            .as_array_mut()
+        let values = manifest
+            .get_mut(field)
+            .and_then(serde_json::Value::as_array_mut)
             .ok_or_else(malformed)?;
         for entry in values.drain(..) {
-            let name = entry["name"].as_str().ok_or_else(malformed)?;
+            let name = entry
+                .get("name")
+                .and_then(serde_json::Value::as_str)
+                .ok_or_else(malformed)?;
             if entries.insert(format!("{kind} {name}"), entry).is_some() {
                 return Err(malformed());
             }

@@ -316,11 +316,7 @@ impl Merging {
                 false,
             )?;
             verify_tip(file, doc, scene, &theirs, &incoming)?;
-            if touched {
-                verify_side(file, doc, &roster, &base)?;
-            } else {
-                verify_side(file, doc, &roster, &staged)?;
-            }
+            verify_side(file, doc, &roster, if touched { &base } else { &staged })?;
         }
         Ok(Some(Self {
             roster,

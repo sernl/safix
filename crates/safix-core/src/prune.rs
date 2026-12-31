@@ -55,7 +55,7 @@ pub fn run(
         return Ok(0);
     }
 
-    let count = orphans.len() + separate.len();
+    let count = orphans.len().saturating_add(separate.len());
     let mut listing = if separate.is_empty() {
         format!(
             "\nsafix: {count} generated file(s) no declaration names, which this removes in one commit:\n\n"
