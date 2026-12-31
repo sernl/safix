@@ -13,6 +13,7 @@ pub(super) struct Document {
     pub entries: BTreeSet<String>,
     pub owners: BTreeSet<String>,
     pub statement: Option<Vec<u8>>,
+    pub loaded: bool,
 }
 pub(super) type Inventory = BTreeMap<String, Document>;
 
@@ -152,7 +153,14 @@ impl Document {
             .map(Some)
     }
 
-    pub fn load(&mut self, root: &Path, path: &str, roster: &Roster, store: &Path) -> Result<u64> {
+    pub fn load(
+        &mut self,
+        root: &Path,
+        path: &str,
+        roster: &Roster,
+        store: &Path,
+        trust: &mut trust::Trust,
+    ) -> Result<u64> {
         let statement = read(root, &statement_path(path))?;
         let Some(bytes) = statement else {
             for member in &self.paths {
@@ -164,18 +172,31 @@ impl Document {
             }
             return Ok(0);
         };
-        let record = Statement::verify(
-            &bytes,
-            &roster.repository,
-            &roster.signers,
-            path,
-            &self.directory,
-        )
+        let digest = sha256_hex(&bytes);
+        let record = if trust.verified.contains(&digest) {
+            let record = Statement::parse(&bytes)?;
+            if record.path != path || record.repository != roster.repository {
+                return Err(fail(format!(
+                    "Restore the statement for {path}; this one belongs to another file."
+                )));
+            }
+            super::permitted(&roster.signers, &record.signer, Some(&self.directory))?;
+            Ok(record)
+        } else {
+            Statement::verify(
+                &bytes,
+                &roster.repository,
+                &roster.signers,
+                path,
+                &self.directory,
+            )
+        }
         .map_err(|error| {
             fail(format!(
                 "{path}: {error} Use safix merge for a conflict or safix sign {path} after review."
             ))
         })?;
+        trust.verified.insert(digest);
         record.verify_members(self.paths.iter().map(String::as_str))?;
         for member in &self.paths {
             let value = read(root, member)?;
@@ -186,61 +207,6 @@ impl Document {
         }
         self.statement = Some(bytes);
         Ok(record.serial)
-    }
-
-    pub fn history(&self, ws: &Workspace, root: &Path, path: &str, roster: &Roster) -> Result<u64> {
-        let statement = statement_path(path);
-        let mut highest = 0;
-        let raw = trust::git(
-            ws,
-            root,
-            &[
-                "log",
-                "--full-history",
-                "-m",
-                "--raw",
-                "--no-abbrev",
-                "--no-renames",
-                "--format=",
-                "HEAD",
-                "--",
-                &statement,
-            ],
-        )?;
-        let mut seen = BTreeSet::new();
-        for line in raw.split(|b| *b == b'\n').filter(|l| l.starts_with(b":")) {
-            let Some(hash) = line.split(|b| *b == b' ').nth(3) else {
-                return Err(super::malformed());
-            };
-            if hash.iter().all(|b| *b == b'0') || !seen.insert(hash) {
-                continue;
-            }
-            let blob = trust::git(
-                ws,
-                root,
-                &[
-                    "cat-file",
-                    "blob",
-                    std::str::from_utf8(hash).map_err(|_| super::malformed())?,
-                ],
-            )?;
-            if let Ok(entry) = Statement::parse(&blob)
-                && entry.serial > highest
-                && entry.repository == roster.repository
-                && entry.path == path
-                && Statement::verify(
-                    &blob,
-                    &roster.repository,
-                    &roster.signers,
-                    path,
-                    &self.directory,
-                )
-                .is_ok()
-            {
-                highest = entry.serial;
-            }
-        }
-        Ok(highest)
     }
 
     pub fn diff(&self, root: &Path) -> Result<BTreeSet<String>> {

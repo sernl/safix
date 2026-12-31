@@ -102,9 +102,18 @@ fn run(f: &Fixture, args: &[&str], stdin: Option<&str>) -> Run {
         &[
             ("PATH", bin.to_str().unwrap()),
             ("SAFIX_NIX", "nix"),
+            ("SAFIX_ERROR_FORMAT", "graphical"),
             ("EDITOR", &format!("/bin/sh {}", edit.display())),
         ],
     )
+}
+
+fn diagnostic(run: &Run) -> String {
+    run.stderr
+        .split_whitespace()
+        .filter(|word| *word != "│")
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn vault_head(f: &Fixture) -> String {
@@ -202,7 +211,7 @@ fn unavailable_and_linked_roots() {
             } else {
                 "git clone"
             };
-            assert!(refusal.combined().contains(command));
+            assert!(diagnostic(&refusal).contains(command), "{}", refusal.stderr);
         }
         fs::remove_dir(&path).unwrap();
         symlink(outside, path).unwrap();
@@ -223,7 +232,11 @@ fn a_failed_gitlink_update_names_the_remaining_commit() {
     let refused = run(&f, &["set", "alice", "hidden_label"], Some("sample"));
     assert_ne!(before, vault_head(&f));
     assert_eq!(refused.refusal_code(), "vault_record_failed");
-    assert!(refused.combined().contains("git commit"));
+    assert!(
+        diagnostic(&refused).contains("git commit"),
+        "{}",
+        refused.stderr
+    );
     assert!(refused.combined().contains(&vault_head(&f)));
 }
 
@@ -244,7 +257,13 @@ fn a_failed_vault_commit_does_not_advance_the_outer_repository() {
     let gitdir = f.git(&["-C", "vault", "rev-parse", "--absolute-git-dir"]);
     fs::write(std::path::Path::new(&gitdir).join("HEAD.lock"), "busy").unwrap();
     let failed = run(&f, &["set", "alice", "hidden_label"], Some("sample"));
-    assert_eq!(failed.refusal_code(), "git_command_failed");
+    assert_eq!(failed.refusal_code(), "vault_commit_failed");
+    let message = diagnostic(&failed);
+    assert!(
+        message.contains("No declaration commit was attempted"),
+        "{message}"
+    );
+    assert!(message.contains("git -C 'vault' status"), "{message}");
     assert_eq!(f.head(), outer);
     assert_eq!(vault_head(&f), before);
     assert_eq!(f.git(&["rev-parse", "HEAD:vault"]), before);

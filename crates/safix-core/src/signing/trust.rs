@@ -45,8 +45,21 @@ fn directory(ws: &Workspace) -> Result<PathBuf> {
     Ok(PathBuf::from(text(
         ws,
         ws.root(),
-        &["rev-parse", "--absolute-git-dir"],
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
     )?))
+}
+
+// The record is replaced by rename, so lock a stable neighbour, not its inode.
+pub(super) fn lock(ws: &Workspace) -> Result<fs::File> {
+    let file = fs::File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(directory(ws)?.join("safix-trust.lock"))
+        .map_err(|_| fail("Cannot open the trust lock. Check Git directory permissions."))?;
+    file.lock()
+        .map_err(|_| fail("Cannot lock the clone's trust record. Check the Git directory."))?;
+    Ok(file)
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -56,6 +69,11 @@ pub(super) struct Trust {
     pub roster: String,
     pub serial: u64,
     pub branches: BTreeMap<String, BTreeMap<String, u64>>,
+    pub trusted: Option<Roster>,
+    #[serde(default)]
+    pub verified: BTreeSet<String>,
+    #[serde(default)]
+    pub checked: BTreeMap<String, String>,
 }
 
 impl Trust {
@@ -75,9 +93,15 @@ impl Trust {
             .map_err(|_| fail("Cannot save the trust record. Check Git directory permissions."))
     }
     pub fn advance(&mut self, roster: &Roster, bytes: &[u8]) {
+        let digest = sha256_hex(bytes);
+        if self.roster != digest {
+            self.verified.clear();
+            self.checked.clear();
+            self.trusted = Some(roster.clone());
+        }
         self.repository.clone_from(&roster.repository);
         self.serial = roster.serial;
-        self.roster = sha256_hex(bytes);
+        self.roster = digest;
     }
     pub fn observe(
         &mut self,
@@ -117,6 +141,10 @@ impl Trust {
             .insert(path.to_owned(), serial.max(highest));
         Ok(())
     }
+}
+
+pub(super) fn head(ws: &Workspace, root: &Path) -> Result<String> {
+    text(ws, root, &["rev-parse", "--verify", "HEAD"])
 }
 
 pub(super) fn branch(ws: &Workspace, root: &Path) -> Result<String> {
@@ -193,6 +221,9 @@ pub(super) fn verify_chain(
     pins: Option<&BTreeSet<String>>,
 ) -> Result<Roster> {
     let tip = Roster::parse(bytes)?;
+    if pins.is_none() && anchor.is_some_and(|a| a.roster == sha256_hex(bytes)) {
+        return Ok(tip);
+    }
     let mut pending = vec![(sha256_hex(bytes), tip.clone())];
     let mut chain = BTreeMap::new();
     while let Some((hash, record)) = pending.pop() {

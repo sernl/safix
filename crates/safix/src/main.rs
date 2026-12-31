@@ -188,16 +188,6 @@ struct Verb {
 /// to the question the help already answers.
 const VERBS: &[Verb] = &[
     Verb {
-        grammar: &grammar::SIGN,
-        help: usage::SIGN,
-        run: sign_command,
-    },
-    Verb {
-        grammar: &grammar::TRUST,
-        help: usage::TRUST,
-        run: trust_command,
-    },
-    Verb {
         grammar: &grammar::INIT,
         help: usage::INIT,
         run: onboarding::init_command,
@@ -261,6 +251,16 @@ const VERBS: &[Verb] = &[
         grammar: &grammar::CHECK,
         help: usage::CHECK,
         run: check_command,
+    },
+    Verb {
+        grammar: &grammar::SIGN,
+        help: usage::SIGN,
+        run: sign_command,
+    },
+    Verb {
+        grammar: &grammar::TRUST,
+        help: usage::TRUST,
+        run: trust_command,
     },
     Verb {
         grammar: &grammar::FIX,
@@ -441,7 +441,12 @@ fn run(arguments: &[String]) -> Result<ExitCode, Refusal> {
             subcommand: subcommand.clone(),
         });
     };
-    let _ = UNATTENDED.set(subcommand == "rotate" && rest.iter().any(|s| s == "--due"));
+    let _ =
+        UNATTENDED.set(subcommand == "rotate" && rest.iter().any(|s| s == grammar::DUE.spelling));
+    let _ = VERIFY_ALL.set(matches!(
+        subcommand.as_str(),
+        "check" | "prune" | "fix" | "enroll"
+    ));
     if !json::requested() {
         return (verb.run)(rest);
     }
@@ -536,6 +541,7 @@ static PROFILE: OnceLock<Option<String>> = OnceLock::new();
 static ALLOW_OLDER: OnceLock<bool> = OnceLock::new();
 static ACCEPT_RECIPIENTS: OnceLock<bool> = OnceLock::new();
 static UNATTENDED: OnceLock<bool> = OnceLock::new();
+static VERIFY_ALL: OnceLock<bool> = OnceLock::new();
 
 /// The workspace `--entry`, `SAFIX_ENTRY`, `--nixpkgs` and `SAFIX_NIXPKGS`
 /// name, in place of [`Workspace::discover`]'s environment-only form.
@@ -556,6 +562,7 @@ fn open_workspace(pruning: bool) -> Result<Workspace, Refusal> {
             accept_recipients: ACCEPT_RECIPIENTS.get().is_some(),
             unattended: UNATTENDED.get().copied().unwrap_or_default(),
             pruning,
+            on_demand: !VERIFY_ALL.get().copied().unwrap_or_default(),
         },
     )?
     .with_profile(PROFILE.get().cloned().flatten());

@@ -498,18 +498,8 @@ impl Workspace {
         message: &str,
         paths: &[String],
     ) -> Result<()> {
-        if let Some(session) = &self.signed {
-            return session.commit(self, progress, message, paths);
-        }
         let identity = self.git.author_identity(self.root())?;
-        crate::git::commit_written_files(
-            &self.git,
-            self.vault_root(),
-            progress,
-            message,
-            paths,
-            Some(&identity),
-        )
+        self.commit_vault_files(progress, message, paths, &identity)
     }
 
     /// The message a commit at the vault root carries: `message` with no vault

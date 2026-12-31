@@ -212,10 +212,14 @@ pub fn run_committing(
     let changed = if let Some(session) = &workspace.signed {
         session.changed(&relative)?
     } else {
-        workspace.git().stage(workspace.vault_root(), value_path)?;
         workspace
             .git()
-            .has_staged_changes(workspace.vault_root(), value_path)?
+            .stage(workspace.vault_root(), value_path)
+            .map_err(|error| workspace.vault_commit_error(error))?;
+        workspace
+            .git()
+            .has_staged_changes(workspace.vault_root(), value_path)
+            .map_err(|error| workspace.vault_commit_error(error))?
     };
     let mut written = vec![relative.clone()];
     if changed {

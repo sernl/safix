@@ -130,7 +130,16 @@ Use --setup to install this clone's merge driver and update .gitattributes.
 Only Git should invoke --driver with its three temporary files and the path.
 ";
 
-pub const SIGN: &str = "safix sign <file> | sign --adopt | sign --roster | sign --new-roster\n\nReview one ciphertext and its records, adopt signing in a clean tree, approve\na roster change, or replace the repository identity after losing the last key.\nChoose the key in your own config.toml under [signing] key or SAFIX_SIGNING_KEY.\n";
+pub const SIGN: &str = "\
+safix sign <file>
+safix sign --adopt
+safix sign --roster
+safix sign --new-roster
+
+Review one ciphertext and its records, adopt signing in a clean tree, approve
+a roster change, or replace the repository identity after losing the last key.
+Choose the key in your own config.toml under [signing] key or SAFIX_SIGNING_KEY.
+";
 pub const TRUST: &str = "safix trust [--show | --forget]\n\nCompare the repository identifier and SSH fingerprints with a colleague.\n--show prints this clone's record; --forget withdraws it after confirmation.\n";
 
 /// `safix prune -h`.
