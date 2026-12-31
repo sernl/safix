@@ -858,6 +858,9 @@ impl Judge<'_> {
         let mut shared_with = written.shared_with.clone().unwrap_or_default();
         self.distinct(at, "shared_with", &shared_with)?;
         for grantee in &shared_with {
+            if self.recovery_keys.contains_key(grantee) {
+                self.user(at, "shared_with", grantee)?;
+            }
             if *grantee == holder {
                 return Err(self.invalid(
                     at,
