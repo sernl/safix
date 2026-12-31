@@ -228,6 +228,28 @@ impl Envelope {
     pub fn confine(self, staging: Option<&Path>, network: bool) -> Confinement {
         self.confine_reading(staging, &[Path::new(STORE)], network)
     }
+    pub(crate) fn service(self, network: bool) -> Confinement {
+        let mut confinement = self.confine(None, network);
+        match self.backend {
+            Backend::Bubblewrap => {
+                // A private /proc/self/fd backs bash process substitution.
+                let index = confinement.words.iter().position(|word| word == "--bind");
+                if let Some(index) = index {
+                    confinement.words.splice(
+                        index..index + 3,
+                        [OsString::from("--proc"), OsString::from("/proc")],
+                    );
+                }
+            }
+            Backend::SandboxExec if !network => {
+                if let Some(profile) = confinement.words.last_mut() {
+                    profile.push("\n(deny network*)\n");
+                }
+            }
+            Backend::SandboxExec => {}
+        }
+        confinement
+    }
 
     /// [`Envelope::confine`] over other readable paths than the store alone.
     fn confine_reading(

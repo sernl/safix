@@ -64,6 +64,11 @@ pub fn setup(workspace: &Workspace) -> Result<()> {
             layout.remove(&entry.placement.file);
         }
     }
+    for entry in placements.0.values().flat_map(|entries| entries.values()) {
+        if crate::service_rotation::declared(entry) {
+            layout.remove(&entry.file);
+        }
+    }
     layout.retain(|_, l| l.format != Format::Age);
     if workspace.signed.is_some() {
         layout.clear();

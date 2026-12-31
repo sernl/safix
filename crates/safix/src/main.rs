@@ -596,8 +596,17 @@ static VERIFY: OnceLock<Scope> = OnceLock::new();
 /// directly, so `--entry`'s precedence over `SAFIX_ENTRY` is applied
 /// uniformly rather than by each subcommand remembering to read it.
 fn workspace() -> Result<Workspace, Refusal> {
+    discover(false)
+}
+
+fn discover(rotating: bool) -> Result<Workspace, Refusal> {
     static NOTICE: std::sync::Once = std::sync::Once::new();
-    let workspace = Workspace::discover_for(
+    let open = if rotating {
+        Workspace::discover_rotation
+    } else {
+        Workspace::discover_for
+    };
+    let workspace = open(
         NIX.get().cloned().unwrap_or_default(),
         safix_core::signing::Options {
             allow_older: ALLOW_OLDER.get().is_some(),
@@ -809,12 +818,19 @@ fn reason_value(tail: &[String]) -> Result<(Supplied, &[String]), Refusal> {
 fn get(arguments: &[String]) -> Result<ExitCode, Refusal> {
     let mut supplied = None;
     let mut fallback = true;
+    let mut alternate = None;
     let mut arguments = arguments;
     while let Some((flag, tail)) = arguments.split_first() {
         if *flag == grammar::REASON.spelling && supplied.is_none() {
             let (reason, rest) = reason_value(tail)?;
             supplied = Some(reason);
             arguments = rest;
+        } else if *flag == grammar::PENDING.spelling && alternate.is_none() {
+            alternate = Some(safix_core::service_rotation::Read::Pending);
+            arguments = tail;
+        } else if *flag == grammar::PREVIOUS.spelling && alternate.is_none() {
+            alternate = Some(safix_core::service_rotation::Read::Previous);
+            arguments = tail;
         } else if *flag == grammar::NO_FALLBACK.spelling {
             fallback = false;
             arguments = tail;
@@ -842,7 +858,8 @@ fn get(arguments: &[String]) -> Result<ExitCode, Refusal> {
         &Terminal,
     )?;
     let placement = workspace.resolve_in_profile(&user, &name)?;
-    if fallback
+    if alternate.is_none()
+        && fallback
         && !placement.fallback.is_empty()
         && !safix_core::deliver::holds_value(&workspace, placement)?
     {
@@ -859,15 +876,22 @@ fn get(arguments: &[String]) -> Result<ExitCode, Refusal> {
         &[name.as_str()],
         None,
     )?;
-    let decrypted = workspace.stored_value(placement, &path)?;
+    let (value, status) = if let Some(which) = alternate {
+        (
+            safix_core::service_rotation::read(&workspace, placement, which)?,
+            0,
+        )
+    } else {
+        let decrypted = workspace.stored_value(placement, &path)?;
+        (decrypted.value, decrypted.status)
+    };
     let mut stdout = output::Stdout;
-    decrypted
-        .value
+    value
         .write_to(&mut stdout)
         .and_then(|()| stdout.flush())
         .map_err(|cause| Error::SecretRead { cause })?;
 
-    Ok(abort::exit_code(decrypted.status))
+    Ok(abort::exit_code(status))
 }
 
 /// [`get`] of an entry safix holds no value for, from the stores it falls back
@@ -1433,7 +1457,7 @@ fn generate_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     // A generator's hidden prompts come after the evaluation and the runs before
     // them, so echo is held off from here.
     let _held = hold_terminal();
-    let workspace = workspace()?;
+    let workspace = discover(true)?;
     // A tag selects among one person's generators, so it takes a person and
     // no name: naming a value as well would be two selections of which one
     // has to lose.
@@ -2271,10 +2295,12 @@ fn rotate_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     let mut options = generate::Options::default();
     let mut bulk = false;
     let mut dry_run = false;
+    let mut retire = false;
     let mut rest = arguments;
     while let Some((first, tail)) = rest.split_first() {
         match first.as_str() {
             word if word == grammar::DUE.spelling => bulk = true,
+            word if word == grammar::RETIRE.spelling && !retire => retire = true,
             word if word == grammar::DRY_RUN.spelling => dry_run = true,
             word if word == grammar::YES.spelling => options.assume_yes = true,
             word if word == grammar::ALLOW_DISK_STAGING.spelling => {
@@ -2286,6 +2312,9 @@ fn rotate_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
         rest = tail;
     }
 
+    if retire && (bulk || dry_run || options.assume_yes || options.allow_disk_staging) {
+        return Err(Refusal::Usage { form: FORM });
+    }
     // A listing takes none of a minting run's flags, and a minting run prints
     // no document: one printed after a partial rotation would be a partial
     // report.
@@ -2312,7 +2341,7 @@ fn rotate_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     // A re-minted generator's hidden prompts come after the evaluation, so echo
     // is held off from here.
     let _held = hold_terminal();
-    let workspace = workspace()?;
+    let workspace = discover(true)?;
     if bulk {
         let only = match rest {
             [] => None,
@@ -2334,6 +2363,10 @@ fn rotate_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
         [user, name] => (user.clone(), name.clone()),
         _ => return Err(Refusal::Usage { form: FORM }),
     };
+    if retire {
+        safix_core::service_rotation::retire(&workspace, &Terminal, &user, &name)?;
+        return Ok(ExitCode::SUCCESS);
+    }
     let status = rotate::one(
         &workspace,
         &Terminal,

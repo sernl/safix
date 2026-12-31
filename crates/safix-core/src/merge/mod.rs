@@ -834,6 +834,7 @@ pub fn run(
     workspace.audiences().map_err(|_| declarations())?;
     let layouts = layouts(placements)?;
     let repo = Repo::vault(workspace);
+    crate::service_rotation::refuse_open(workspace)?;
     let outer_rules = merge_outer_rules(workspace)?;
     let (merging_pointer, author) = vault::start(workspace, &repo)?;
     let index = repo.conflicts()?;

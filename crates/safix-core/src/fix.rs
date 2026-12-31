@@ -140,6 +140,7 @@ pub(crate) fn converge(
     let _guard = scratch::Guard;
 
     workspace.refuse_unwalkable_storage()?;
+    crate::service_rotation::refuse_open(workspace)?;
     let managed = workspace.governed_files()?.managed.clone();
     let touches: Vec<(&Path, &str)> = managed
         .iter()

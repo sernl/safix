@@ -655,6 +655,13 @@ pub enum Error {
         cycle: Vec<String>,
     },
 
+    /// The service and its committed credentials could not safely advance.
+    #[error("Service rotation stopped. {reason}")]
+    ServiceRotation {
+        /// What the operator needs to resolve before trying again.
+        reason: &'static str,
+    },
+
     /// The name resolves to an entry nothing mints.
     #[error("{}", no_generator(.user, .name, .minted_by.as_deref()))]
     NoGenerator {

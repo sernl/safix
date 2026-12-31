@@ -145,6 +145,7 @@ pub mod scratch;
 mod secret;
 pub mod secret_service;
 pub mod secret_store;
+pub mod service_rotation;
 pub mod set;
 pub mod setec;
 pub mod signing;

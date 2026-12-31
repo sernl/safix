@@ -90,15 +90,19 @@ fn collect_due(workspace: &Workspace, only: Option<&str>) -> Result<Vec<Due>> {
             continue;
         }
         for (name, placement) in placements.held_by(user).into_iter().flatten() {
-            let Some(rotation) = placement.rotation.as_ref() else {
+            let open = crate::service_rotation::declared(placement)
+                && workspace.vault_exists(&crate::service_rotation::path(placement))?;
+            if !open && placement.rotation.is_none() {
                 continue;
-            };
+            }
             if !seen.insert(placement.stamp_record.clone()) {
                 continue;
             }
             let recorded = stamps::read(workspace, placement)?;
-            let Some(overdue) = Deadline::at(recorded, placement, now).overdue() else {
-                continue;
+            let overdue = match Deadline::at(recorded, placement, now).overdue() {
+                Some(seconds) => seconds,
+                None if open => 0,
+                None => continue,
             };
             let elsewhere = placements
                 .minted_by(user, name)
@@ -110,7 +114,10 @@ fn collect_due(workspace: &Workspace, only: Option<&str>) -> Result<Vec<Due>> {
             found.push(Due {
                 user: holder.to_owned(),
                 name: name.clone(),
-                policy: rotation.policy.clone(),
+                policy: placement
+                    .rotation
+                    .as_ref()
+                    .map_or_else(|| "service".to_owned(), |r| r.policy.clone()),
                 overdue_seconds: overdue,
                 minted_by,
                 producer: plan

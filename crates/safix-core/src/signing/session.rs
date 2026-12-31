@@ -909,6 +909,71 @@ impl Session {
         Ok(())
     }
 
+    pub(crate) fn rotate(
+        &self,
+        ws: &Workspace,
+        file: &str,
+        changes: &mut crate::merge::Files,
+        publish: impl FnOnce(&crate::merge::Files) -> Result<()>,
+    ) -> Result<()> {
+        self.ensure(ws, file)?;
+        let mut files = self.files()?;
+        let doc = files.get(file).ok_or_else(super::malformed)?;
+        for (path, bytes) in &*changes {
+            if !doc.paths.contains(path) {
+                return Err(super::malformed());
+            }
+            if let Some(value) = bytes {
+                put(self.root(), path, value)?;
+            } else {
+                remove(self.root(), path)?;
+            }
+        }
+        let mut signed = self.prepare(
+            ws,
+            &self.documents,
+            &files,
+            ws.vault_root(),
+            &[file.to_owned()],
+        )?;
+        if signed.changed.iter().any(|key| !changes.contains_key(key)) {
+            return Err(super::malformed());
+        }
+        let statement = signed
+            .prepared
+            .remove(file)
+            .flatten()
+            .ok_or_else(super::malformed)?;
+        let doc = files.get_mut(file).ok_or_else(super::malformed)?;
+        if let Some(old) = &doc.statement
+            && super::plans::ancestors::enabled(ws)?
+        {
+            changes.insert(
+                super::plans::ancestor(&super::sha256_hex(old)),
+                Some(old.clone()),
+            );
+        }
+        let _lock = trust::lock(ws)?;
+        let mut local = Trust::load(ws)?;
+        if let Some(trust) = &mut local {
+            trust.remember(
+                &self.documents.line,
+                file,
+                Version::of(&Statement::parse(&statement)?, &statement),
+                Some(&doc.names()),
+            );
+        }
+        let path = statement_path(file);
+        changes.insert(path.clone(), Some(statement));
+        publish(changes)?;
+        doc.statement = changes.remove(&path).flatten();
+        doc.admitted = false;
+        if let Some(trust) = local {
+            trust.save(ws)?;
+        }
+        Ok(())
+    }
+
     fn prepare(
         &self,
         ws: &Workspace,

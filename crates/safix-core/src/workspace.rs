@@ -40,6 +40,7 @@ pub struct Workspace {
     git: Git,
     sops: Sops,
     pub(crate) signed: Option<crate::signing::Session>,
+    pub(crate) rotation_guard: Option<crate::service_rotation::Guard>,
     unmerged: OnceLock<crate::merge::Index>,
     placements: OnceLock<Placements>,
     audiences: OnceLock<Audiences>,
@@ -122,6 +123,25 @@ impl Workspace {
     /// Refuses untrusted declarations, invalid signatures and unexpected rollbacks.
     pub fn discover_for(nix: Nix, options: crate::signing::Options) -> Result<Self> {
         let mut ws = Self::discover_roots(nix)?;
+        ws.signed = crate::signing::Session::open(&ws, options)?;
+        ws.verify_rules(|| crate::signing::declarations::Selection::one("policy/vault"))?;
+        Ok(ws)
+    }
+
+    /// Lock the writer and repair interrupted publication before verifying files.
+    ///
+    /// # Errors
+    /// Refuses a busy checkout, an unrelated edit or unverified declarations.
+    pub fn discover_rotation(nix: Nix, options: crate::signing::Options) -> Result<Self> {
+        let mut ws = Self::discover_roots(nix)?;
+        if ws
+            .placements()?
+            .0
+            .values()
+            .any(|entries| entries.values().any(crate::service_rotation::declared))
+        {
+            ws.rotation_guard = Some(crate::service_rotation::acquire(&ws)?);
+        }
         ws.signed = crate::signing::Session::open(&ws, options)?;
         ws.verify_rules(|| crate::signing::declarations::Selection::one("policy/vault"))?;
         Ok(ws)
@@ -449,6 +469,7 @@ impl Workspace {
             git,
             sops,
             signed: None,
+            rotation_guard: None,
             unmerged: OnceLock::new(),
             placements: OnceLock::new(),
             audiences: OnceLock::new(),
@@ -554,6 +575,13 @@ impl Workspace {
 
     /// Everything one command writes, so that it asks about access once.
     pub(crate) fn prepare_writes(&self, entries: &[&Placement]) -> Result<()> {
+        for entry in entries {
+            if crate::service_rotation::declared(entry) {
+                return Err(crate::service_rotation::fail(
+                    "Use safix rotate for a service credential. Seed its first value before adding service scripts.",
+                ));
+            }
+        }
         if let Some(session) = &self.signed {
             let writes: Vec<_> = entries.iter().map(|p| (*p).into()).collect();
             session.approve(self, &writes, crate::signing::Losses::Ignore)?;

@@ -34,6 +34,7 @@ pub fn run(
     interaction: &mut dyn Interaction,
     assume_yes: bool,
 ) -> Result<usize> {
+    crate::service_rotation::refuse_open(workspace)?;
     let mut orphans = crate::check::orphaned_files(workspace)?;
     let mut separate = Vec::new();
     if let Some(session) = &workspace.signed {

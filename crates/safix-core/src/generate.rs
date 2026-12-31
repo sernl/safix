@@ -742,6 +742,20 @@ fn run_one(
         return Ok(Outcome::Skipped);
     }
 
+    if let Some(service) = &record.service {
+        let placement = workspace.resolve(user, generator)?;
+        return crate::service_rotation::rotate(
+            workspace, progress, generator, placement, record, service, false,
+        )
+        .map(|promoted| {
+            if promoted {
+                Outcome::Ran
+            } else {
+                Outcome::Skipped
+            }
+        });
+    }
+
     let distinct = preflight(workspace, &targets, &records)?;
 
     let names = outputs.join(", ");
@@ -1169,7 +1183,7 @@ pub(crate) fn prepare_fragments<'a>(
             .resolve(user, name)?
             .generator
             .as_ref()
-            .filter(|record| record.runs_a_fragment())
+            .filter(|record| record.service.is_none() && record.runs_a_fragment())
         else {
             continue;
         };

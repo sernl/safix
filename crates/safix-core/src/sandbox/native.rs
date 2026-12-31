@@ -116,6 +116,7 @@ pub(crate) struct NativeShell {
     shell: PathBuf,
     path: OsString,
     network: bool,
+    private_proc: bool,
     store: bool,
 }
 
@@ -175,6 +176,7 @@ impl NativeShell {
             shell,
             path,
             network: record.network,
+            private_proc: record.service.is_some(),
             store,
         };
         this.check_commands(generator, record, accounts)?;
@@ -288,7 +290,8 @@ impl NativeShell {
             }
         }
         // Containers may prohibit mounting another procfs even in an isolated PID namespace.
-        command.args(["--dev", "/dev", "--dir", "/proc"]);
+        command.args(["--dev", "/dev"]);
+        command.args([if self.private_proc { "--proc" } else { "--dir" }, "/proc"]);
         if let Some(root) = staging {
             command.arg("--bind").arg(root).arg(root);
         }
