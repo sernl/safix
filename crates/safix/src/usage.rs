@@ -2196,9 +2196,9 @@ safix \u{2014} secrets by declaration name, with explicit migration and key cust
                                                     declare how long a value lives
   safix upload   <machine> --directory DIR | --to ADDRESS
                                                     seed a machine's host identity
-  safix bundle   <name> --output DIR                prepare a host installation
-  safix deploy   <name> --to ADDRESS                install over SSH
-  safix host     setup|update|rollback|status|remove manage installation at boot
+  safix bundle   <name> --output DIR                write a ciphertext-only installation bundle
+  safix deploy   <name> --to ADDRESS                install a bundle over SSH
+  safix host     setup|update|rollback|status|remove manage local installation at boot or login
   safix completions bash|zsh|fish|nushell
                                                     print a shell's completion script
   safix schema   [<name>]                           print a published JSON Schema

@@ -843,7 +843,11 @@ pub(crate) const DEPLOY: Grammar = Grammar {
 };
 pub(crate) const HOST_VERB: Grammar = Grammar {
     name: "host",
-    form: "host setup|update|rollback|status|remove [--user] [options]",
+    form: "host setup <name> [--from DIR] [--user [--machine NAME]] [--generate-key] [--yes] \
+           [--initrd-identity PATH --accept-unencrypted-identity] [--rotate DIR] [--allow-disk-store] \
+           | host setup|remove --user-store NAME [--yes] \
+           | host update [name] --from DIR [--user [--machine NAME]] \
+           | host rollback|status [--user] | host remove [--user] [--yes]",
     summary: "manage local installation at boot or login",
     forms: &[
         form(&[USER_STORE, YES], &[Kind::Words(&["setup", "remove"])]),

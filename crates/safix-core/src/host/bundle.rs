@@ -359,8 +359,20 @@ impl Bundle {
     fn files(&self, mut put: impl FnMut(&str, &[u8]) -> Result<()>) -> Result<()> {
         put(HEADER, &json(&self.header)?)?;
         put(MANIFEST, &json(&self.manifest)?)?;
-        for (name, bytes) in &self.documents {
-            put(name, bytes)?;
+        // The receiver reads each distinct document at its first use in the manifest.
+        let mut sent = BTreeSet::new();
+        for entry in &self.manifest.secrets {
+            let name = entry
+                .sops_file
+                .to_str()
+                .ok_or_else(|| fail("invalid bundle file name"))?;
+            if sent.insert(name) {
+                let bytes = self
+                    .documents
+                    .get(name)
+                    .ok_or_else(|| fail("bundle document missing"))?;
+                put(name, bytes)?;
+            }
         }
         Ok(())
     }

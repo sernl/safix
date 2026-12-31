@@ -109,13 +109,16 @@ SH
         cp -p "$hook" /root/original
         trap 'cp -p /root/original "$hook"' EXIT
         head -n 1 /root/original >"$hook"
+        echo "if [ \"\${1:-}\" != prereqs ] && [ -f /etc/safix-initrd/identity.txt ]; then" >>"$hook"
+        echo "echo 'safix: testing $3' >/dev/kmsg || :" >>"$hook"
         case $3 in
-            missing) echo 'rm -f /usr/bin/age' >>"$hook" ;;
+            missing) echo 'rm -f /usr/bin/age /usr/local/bin/age /bin/age' >>"$hook" ;;
             identity) echo ': >/etc/safix-initrd/identity.txt' >>"$hook" ;;
             damaged) echo "for f in /etc/safix-initrd/????????????????????????????????????????????????????????????????; do : >\"\$f\"; done" >>"$hook" ;;
             clean) ;;
             *) exit 1 ;;
         esac
+        echo 'fi' >>"$hook"
         tail -n +2 /root/original >>"$hook"
         "${build[@]}"
         cp /proc/sys/kernel/random/boot_id /root/before-reboot
@@ -125,6 +128,7 @@ SH
         systemctl is-active safix.service
         ;;
     verify)
+        dmesg | grep -F 'safix:' || true
         if [[ ${2:-clean} == clean ]]; then
             dmesg | grep -F 'safix: initrd installation succeeded'
         else
