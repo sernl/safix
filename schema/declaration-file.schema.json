@@ -21,6 +21,36 @@
         "$ref": "#/$defs/user"
       }
     },
+    "signing": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "required"
+      ],
+      "properties": {
+        "required": {
+          "type": "boolean"
+        },
+        "signers": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "key"
+            ],
+            "properties": {
+              "key": {
+                "type": "string"
+              },
+              "directories": {
+                "$ref": "#/$defs/signingDirectories"
+              }
+            }
+          }
+        }
+      }
+    },
     "storage": {
       "$ref": "#/$defs/storage"
     },
@@ -612,12 +642,22 @@
         }
       }
     },
+    "signingDirectories": {
+      "$ref": "#/$defs/strings",
+      "minItems": 1
+    },
     "user": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
         "recipient": {
           "type": "string"
+        },
+        "signing_key": {
+          "type": "string"
+        },
+        "signing_directories": {
+          "$ref": "#/$defs/signingDirectories"
         },
         "recipient_note": {
           "type": "string"
