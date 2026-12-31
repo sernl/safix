@@ -11,6 +11,8 @@
 - [x] 2.1 `signing` and `signingKey` in both resolvers, held to one answer by the parity checks.
 - [x] 2.2 The statement's path in every placement, opaque in a vault.
 - [x] 2.3 Projections unchanged where signing is not declared.
+- [x] 2.4 Sign effective declaration rules, compare them before use, and review changes and removals at a terminal.
+- [x] 2.5 Check the rule record's ancestry and combine approvals during a merge.
 
 ## 3. Reading
 

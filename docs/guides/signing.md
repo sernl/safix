@@ -44,8 +44,8 @@ safix trust --show
 safix check
 ```
 
-Read the file and entry list before answering.
-Adoption signs the roster and each existing document, and records trust for this clone.
+Read the file and entry list, then check the rules that generate, deliver and copy values.
+Adoption signs the roster, the rules and each existing document, and records trust for this clone.
 Share the repository identifier and SSH fingerprints with your colleagues over a separate authenticated channel.
 On another clone, run `safix trust` at a terminal and compare them before accepting.
 Do not accept a new identifier just because a command refuses to proceed.
@@ -69,7 +69,7 @@ A removed reader may have kept a previous copy: [rotate exposed values](../conce
 
 For `sync`, a pull or a two-way mapping can write a secret even if the two copies agreed last time.
 Have your signing key ready before opening the store.
-An export-only mapping needs no signing key.
+An export-only mapping needs no signing key once its destination and other settings have been approved.
 
 Before you leave, ask another unrestricted signer who will remain on the roster to sign your removal.
 If a signer loses a key, have another unrestricted signer approve the replacement.
@@ -77,6 +77,38 @@ Review files attributed to the old key before signing them again.
 If no signing key remains, independently check every file, replace the declared keys and run `safix sign --new-roster` on a clean checkout.
 It starts a new repository identity, so each clone must compare the new identifier and fingerprints again.
 To leave signing deliberately, coordinate removal of the declarations and signatures, then run `safix trust --forget` at a terminal in each clone.
+
+## Review a declaration
+
+Suppose someone edits a mapping to send a token to a different project.
+The ciphertext has not changed, but `safix sync` now has a different destination.
+Before opening the store, safix shows the old and new rule.
+If the change is intentional, an unrestricted signer can approve it at the terminal.
+Otherwise restore the declaration.
+Piping `yes` to the command cannot approve a rule.
+
+To review all outstanding changes together, inspect the source edits first, then run:
+
+```sh
+safix sign --declarations
+safix check
+```
+
+The first command commits the approved rules in `.safix/declarations` beside the roster.
+Include the declaration edits themselves when you share that commit.
+The second command compares every rule, without running generators, contacting stores or asking for approval.
+For a generator, review its inputs, script, options, prompts and validation, not just the name of its output.
+Never put a secret in a default, command or script: the signed record and the review both show the text.
+
+A command that uses only one rule asks about that rule, not about unrelated edits.
+For example, changing a generator does not stop a reader from getting an existing signed value.
+Adding a plain stored entry or changing a description does not require approval of a rule.
+A signer limited to a directory can still generate or rotate values there under approved rules.
+
+If both branches changed a rule, resolve and stage the declaration source first.
+Leave `.safix/declarations` for `safix merge`, which combines inde
+…
+ies the files.
 
 ## Older versions
 
