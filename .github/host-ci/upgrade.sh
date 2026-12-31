@@ -20,19 +20,20 @@ if [[ $(uname) == Darwin ]]; then
     state=/var/db/safix store=/var/run/safix
     target=aarch64-apple-darwin
 else
-    memory=/dev/shm
+    memory=$(mktemp -d /dev/shm/upgrade.XXXXXX)
     state=/var/lib/safix store=/run/safix
     target=x86_64-unknown-linux-musl
 fi
-export HOME=$work/home SAFIX_STAGING_DIR=$memory
-if [[ $(uname) == Linux ]]; then memory=$(mktemp -d /dev/shm/upgrade.XXXXXX); fi
-export XDG_RUNTIME_DIR=$memory
+export HOME=$work/home SAFIX_STAGING_DIR=$memory XDG_RUNTIME_DIR=$memory
+export XDG_CONFIG_HOME=$HOME/.config GIT_CONFIG_GLOBAL=$HOME/.gitconfig SAFIX_REASON=upgrade
+export SAFIX_AGE_SSH_KEY_PATHS=
 mkdir -m 700 "$HOME"
 keys=$(mktemp -d "$memory/keys.XXXXXX")
 export SAFIX_AGE_KEY_FILE=$keys/identity
 age-keygen -o "$SAFIX_AGE_KEY_FILE" 2>/dev/null
 alice=$(age-keygen -y "$SAFIX_AGE_KEY_FILE")
-ssh-keygen -t ed25519 -q -N '' -f "$keys/signer"
+age-keygen -y "$SAFIX_AGE_KEY_FILE" >"$keys/recipient"
+ssh-keygen -t ed25519 -q -N '' -C fixture -f "$keys/signer"
 git config --global user.name 'Upgrade test'
 git config --global user.email test@example.invalid
 git config --global init.defaultBranch main
@@ -51,6 +52,75 @@ clean() {
     [[ $(git rev-parse HEAD) == "$project_head" && -z $(git status --porcelain) ]]
     [[ $(git -C "$storage" rev-parse HEAD) == "$storage_head" && -z $(git -C "$storage" status --porcelain) ]]
 }
+
+refuses() {
+    local code=$1 status=0
+    shift
+    "$@" >"$work/refusal" 2>"$work/diagnostic" || status=$?
+    [[ $status == 1 ]] && grep -qF "$code" "$work/refusal" "$work/diagnostic" || {
+        echo "expected exit 1 and $code, got exit $status" >&2
+        exit 1
+    }
+}
+
+# Unsigned raw age ciphertext has no way to identify its X25519 recipient.
+# A signed audience record removes this one failing finding.
+check_project() {
+    local status=0
+    "$1" check --json >"$work/report" || status=$?
+    if [[ $2 == signed ]]; then
+        [[ $status == 0 ]]
+        jq -e '.schema == "check/1" and .ok and all(.findings[]; .fails == false)' "$work/report" >/dev/null
+    else
+        [[ $status == 1 ]]
+        jq -e '.schema == "check/1" and .ok == false and
+          ([.findings[] | select(.fails) | .code] == ["safix::check::recipient_roster_unverifiable"])' "$work/report" >/dev/null
+    fi
+}
+
+migration() (
+    local writer=$1 reader=$2 dir=$work/$version-$3
+    mkdir "$dir"
+    cd "$dir"
+    mkdir migration
+    printf '{ "token.age".publicKeys = [ "%s" ]; }\n' "$alice" >secrets.nix
+    printf '[users.alice]\nkeys = ["%s"]\n' "$alice" >subjects.toml
+    openssl rand -hex 32 | tr -d '\n' | age -R "$keys/recipient" -o token.age
+    "$writer" migrate plan --from agenix --rules secrets.nix --subjects subjects.toml \
+        --source-identity "$SAFIX_AGE_KEY_FILE" --out migration
+    git init -q project
+    cd project
+    cp ../migration/declarations.toml safix.toml
+    commit_all .
+    "$writer" fix --yes
+    commit_all .
+    jq '.version = 99' ../migration/plan.json >../migration/future.json
+    refuses safix::migration_refused "$reader" migrate ../migration/future.json
+    [[ -z $(git status --porcelain) ]]
+    "$reader" migrate ../migration/plan.json
+    "$reader" get alice token | cmp -s - <(age -d -i "$SAFIX_AGE_KEY_FILE" ../token.age)
+    check_project "$writer" unsigned
+)
+
+declarations() (
+    mkdir "$work/$version-refusals"
+    cd "$work/$version-refusals"
+    git init -q
+    printf '[project]\nname = "upgrade"\nrevision = "99.0"\n' >safix.toml
+    commit_all .
+    for binary in "$old" "$current"; do
+        refuses safix::declaration_invalid "$binary" check --json
+        jq -e '.schema == "refusal/1" and .code == "safix::declaration_invalid" and (.message | contains("revision"))' "$work/refusal" >/dev/null
+    done
+    if [[ $version == 0.8.0 ]]; then
+        printf '[project]\nname = "upgrade"\nrevision = "1.0"\n[vault]\nroot = "vault"\n' >safix.toml
+        refuses safix::declaration_field_refused "$old" check --json
+        jq -e '.message | contains("vault")' "$work/refusal" >/dev/null
+        printf '[project]\nname = "upgrade"\nrevision = "1.0"\n[signing]\nrequired = true\n' >safix.toml
+        refuses safix::declaration_invalid "$old" check --json
+        jq -e '.message | contains("signing")' "$work/refusal" >/dev/null
+    fi
+)
 
 project() (
     local kind=$1 layout=$2 trust=$3
@@ -137,7 +207,7 @@ EOF
         export SAFIX_SIGNING_KEY=$keys/signer
         if [[ $kind == toml ]]; then
             printf '\n[signing]\nrequired = true\n' >>safix.toml
-            awk -v key="$(cat "$keys/signer.pub")" '{print} /^\[users.alice\]/ {print "signing_key = \"" key "\""}' safix.toml >signed.toml
+            awk 'NR==FNR {key=$0; next} {print} /^\[users.alice\]/ {print "signing_key = \"" key "\""}' "$keys/signer.pub" safix.toml >signed.toml
             mv signed.toml safix.toml
         else
             printf '{ flake.safix = { signing.required = true; users.alice.signingKey = "%s"; }; }\n' "$(cat "$keys/signer.pub")" >signing.nix
@@ -146,16 +216,19 @@ EOF
         printf 'yes\n' | "$old" sign --adopt
         PATH="${old%/*}:$PATH" approve sign --user alice
     fi
-    "$old" check
+    check_project "$old" "$trust"
     project_head=$(git rev-parse HEAD)
     storage_head=$(git -C "$storage" rev-parse HEAD)
-    "$current" check
+    check_project "$current" "$trust"
     for name in token raw password deploy peer; do
         before=$(digest "$old" "$name")
         after=$(digest "$current" "$name")
         [[ $before == "$after" ]]
     done
     clean
+    raw=$(digest "$current" raw)
+    deploy=$(digest "$current" deploy)
+    peer=$(digest "$current" peer)
     git -C "$storage" switch -qc incoming
     mint "$old" token
     incoming=$(digest "$old" token)
@@ -170,10 +243,11 @@ EOF
     "$current" rotate --yes alice password
     changed=$(digest "$current" password)
     [[ $password != "$changed" ]]
-    "$current" check
-    "$old" check
+    check_project "$current" "$trust"
+    check_project "$old" "$trust"
     [[ $(digest "$old" token) == "$incoming" && $(digest "$old" password) == "$changed" ]]
     "$current" bundle alice --user --output "$dir/person"
+    [[ $(digest "$old" raw) == "$raw" && $(digest "$old" deploy) == "$deploy" && $(digest "$old" peer) == "$peer" ]]
     (
         cd "$dir/person"
         jq --arg key "$SAFIX_AGE_KEY_FILE" '.ageKeyFile = $key' manifest.json >local.json
@@ -247,6 +321,9 @@ release() {
     tar -xzf "$work/$stem.tar.gz" -C "$work" "$stem/safix"
     old=$work/$stem/safix
     "$old" --version | grep -F "$version"
+    declarations
+    migration "$old" "$current" forward
+    migration "$current" "$old" reverse
     for kind in toml flake; do
         for layout in plain vault; do
             if [[ $version == 0.8.0 && $kind == toml && $layout == vault ]]; then continue; fi
@@ -261,4 +338,8 @@ release() {
 release 0.8.0 d3333496ca4e9648ca7fb1512276ea3aee33e64bb40ebc7d4548d3f4b7ae9b26 f115d4431e3a4b6252f5dbdb9041bac27f32ea48458f8f2df0b090af0a3cacad
 release 0.9.0 72d6e475b8d69551569f4fdeb7c01d4f656893303a9edeaecfc347dd42856aa5 fd81ead7ad6a73c236ff662e9a64c85560844bb7b1fa90ee93e7116c9d4af6c3
 rm -rf "$keys" "$work"
-if [[ $(uname) == Darwin ]]; then sudo "$current" host remove --user-store "$account" --yes; fi
+if [[ $(uname) == Darwin ]]; then
+    sudo "$current" host remove --user-store "$account" --yes
+else
+    rm -rf "$memory"
+fi
