@@ -1041,6 +1041,42 @@ fn a_stray_ciphertext_has_no_statement_to_consult() {
 }
 
 #[test]
+fn personal_plan_survives_rotation_but_not_relocation_or_deletion() {
+    let p = Project::new();
+    let f = &p.fixture;
+    let first = p.approve(&["sign", "--user", "alice"]);
+    assert!(first.stderr.contains("api_token"));
+    let plan = f.repo.join(f.git(&["ls-files", ".safix/plans"]).trim());
+    let signed = fs::read(&plan).unwrap();
+    p.set("replacement").expect_success("rotate");
+    let out = f.work.join("personal");
+    let build = [
+        "bundle",
+        "alice",
+        "--user",
+        "--output",
+        out.to_str().unwrap(),
+    ];
+    p.run(&build, None).expect_success("same plan");
+    assert_eq!(fs::read(&plan).unwrap(), signed);
+    fs::remove_dir_all(&out).unwrap();
+    let path = f.repo.join("safix.toml");
+    let original = fs::read_to_string(&path).unwrap();
+    fs::write(
+        &path,
+        original.replace("description = \"token\"", "path = '/tmp/moved'"),
+    )
+    .unwrap();
+    assert!(!p.run(&["check"], None).succeeded());
+    assert!(!p.run(&build, None).succeeded());
+    assert!(!out.exists());
+    let review = p.approve(&build);
+    assert!(review.stderr.contains("/tmp/moved") && review.stderr.contains("%r/safix/api_token"));
+    fs::remove_file(plan).unwrap();
+    assert!(!p.run(&["check"], None).succeeded());
+}
+
+#[test]
 fn a_changed_machine_input_never_reaches_a_bundle_or_transport() {
     let p = Project::new();
     let f = &p.fixture;
@@ -1069,6 +1105,10 @@ fn a_changed_machine_input_never_reaches_a_bundle_or_transport() {
         .unwrap();
     let out = f.work.join("offline");
     let build = ["bundle", "web", "--output", out.to_str().unwrap()];
+    assert!(!p.run(&build, None).succeeded());
+    assert!(!out.exists());
+    let review = p.approve(&["sign", "--machine", "web"]);
+    assert!(review.stderr.contains("/run/safix/shared"));
     p.run(&build, None).expect_success("verified bundle");
     fs::remove_dir_all(&out).unwrap();
     f.make_sops_file(&file, &["shared"]);
