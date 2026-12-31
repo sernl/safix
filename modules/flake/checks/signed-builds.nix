@@ -121,7 +121,7 @@
             }
           ];
         }).config.safix.installer.manifest;
-      system =
+      systemBuild =
         args:
         (
           if isDarwin then
@@ -145,7 +145,28 @@
                 }
               ];
             }
-        ).config.system.build.safix-manifest;
+        ).config.system.build;
+      system = args: (systemBuild args).safix-manifest;
+      phases = [
+        "users"
+        "activation"
+        "initrd"
+        "bootloader"
+      ];
+      early =
+        revision:
+        systemBuild (
+          profile revision
+          // {
+            importedSecrets = lib.genAttrs phases (phase: {
+              neededFor = phase;
+              acceptUnencryptedBoot = phase == "bootloader";
+              sopsFile = "${fixture}/${revision}/${layout.placements.alice.token.file}";
+              format = "age";
+              key = "";
+            });
+          }
+        );
       web =
         pending: revision:
         system {
@@ -232,6 +253,25 @@
         '';
       }
       // lib.optionalAttrs isLinux {
+        safix-signed-phases =
+          let
+            good = early "first";
+            badPhase = early "replaced";
+          in
+          pkgs.runCommand "safix-signed-phases" { } ''
+            ${lib.concatMapStringsSep "\n" (
+              phase:
+              let
+                name = "safix-${phase}-manifest";
+                rejected = pkgs.testers.testBuildFailure badPhase.${name};
+              in
+              ''
+                ${pkgs.jq}/bin/jq -e '.secrets | any(.neededFor == "${phase}")' ${good.${name}}
+                grep -F 'differs from the signed statement' ${rejected}/testBuildFailure.log
+              ''
+            ) phases}
+            touch "$out"
+          '';
         safix-signed-builds-vm = pkgs.testers.runNixOSTest {
           name = "safix-signed-builds";
           nodes.machine = {
