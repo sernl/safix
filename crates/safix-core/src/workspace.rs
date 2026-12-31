@@ -29,6 +29,8 @@ use crate::model::{
 use crate::nix::{Attribute, Nix};
 use crate::sops::Sops;
 
+pub(crate) mod portable_vault;
+
 /// The repository a run is operating on, and what has been evaluated about it.
 #[derive(Debug)]
 pub struct Workspace {
@@ -111,19 +113,34 @@ impl Workspace {
         let git = Git::from_environment();
         let root = git.repository_root()?;
         let source = declaration_source(&nix, &root)?;
-        let vault_root = if matches!(source, DeclarationSource::DeclarationFile { .. }) {
-            root.clone()
+        let (vault_root, projection) = if let DeclarationSource::DeclarationFile { path } = &source
+        {
+            let declarations = declaration_file::load(path, &root)?;
+            let vault_root = declaration_file::vault_root_for(&root, &declarations)?;
+            if let Some(named) = std::env::var_os("SAFIX_VAULT_ROOT").filter(|p| !p.is_empty())
+                && (vault_root == root || crate::git::named_root(named.into(), true)? != vault_root)
+            {
+                return Err(Error::DeclarationInvalid {
+                    file: declarations.file.clone(),
+                    table: "[vault]".to_owned(),
+                    rule: "SAFIX_VAULT_ROOT does not match the declared checkout; unset it"
+                        .to_owned(),
+                });
+            }
+            (vault_root, Some(declaration_file::resolve(&declarations)?))
         } else {
-            resolve_vault_root(&git, &nix, &root)?
+            (resolve_vault_root(&git, &nix, &root)?, None)
         };
         let profile = std::env::var("SAFIX_PROFILE")
             .ok()
             .filter(|profile| !profile.is_empty());
-        Ok(
-            Self::at(root, vault_root, git, nix, Sops::from_environment())
-                .with_source(source)
-                .with_profile(profile),
-        )
+        let mut workspace = Self::at(root, vault_root, git, nix, Sops::from_environment())
+            .with_source(source)
+            .with_profile(profile);
+        if let Some(projection) = projection {
+            workspace.projection = OnceLock::from(projection);
+        }
+        Ok(workspace)
     }
 
     /// The same workspace, reading its declarations from `source`.
@@ -1098,6 +1115,10 @@ pub(crate) fn declaration_source(nix: &Nix, root: &Path) -> Result<DeclarationSo
                 .extension()
                 .is_some_and(|extension| extension == "toml")
             {
+                let path = std::path::absolute(&path).map_err(|cause| Error::FileUnreadable {
+                    path: path.display().to_string(),
+                    cause,
+                })?;
                 DeclarationSource::DeclarationFile { path }
             } else {
                 DeclarationSource::NixEntry { path }
@@ -1116,11 +1137,7 @@ fn declaration_source_from(start: &Path, root: &Path) -> Result<DeclarationSourc
             root: root.to_path_buf(),
         });
     };
-    let text = std::fs::read_to_string(&path).map_err(|cause| Error::FileUnreadable {
-        path: path.display().to_string(),
-        cause,
-    })?;
-    Ok(match declaration_file::parse(&text)?.resolver() {
+    Ok(match declaration_file::root_resolver(root)? {
         Resolver::Rust => DeclarationSource::DeclarationFile { path },
         Resolver::Nix => DeclarationSource::Flake {
             root: root.to_path_buf(),

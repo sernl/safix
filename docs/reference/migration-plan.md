@@ -320,7 +320,7 @@ What is not carried is reported, and written as a comment beside the entry:
 - a `path`, `mode`, `owner` or `group` equal to the tool's default, and a `uid` or `gid`, which have to be named as an account and a group;
 - agenix-rekey's derived files: with `storageMode = "local"` the rekeyed files under `localStorageDir`, and with `"derivation"` the cache, are neither migrated nor deleted;
 - agenix-rekey generator `dependencies`, which its built-in generators do not read and a typed safix generator does not take, a generator script, and a generator that is none of the built-ins;
-- sops-nix `templates`.
+- sops-nix templates without public content, a declared target machine or a mapping for each placeholder to a service-phase entry on that machine.
 
 agenix-rekey's built-in generators map to typed ones:
 
@@ -333,7 +333,9 @@ agenix-rekey's built-in generators map to typed ones:
 | `dhparams` (`openssl dhparam 4096`) | `dhparams`, `group = "generated"`, `bits = 4096` |
 | `ssh-ed25519` | `ssh_private_key`, `algorithm = "ed25519"`, without the `<host>:<name>` comment |
 
-`declarations.toml` is written only when every audience is people and no entry names a path, because `safix.toml` declares no machine, no group and no path; the report says which entry kept it from being written.
+`declarations.toml` includes machine and group grants, paths and the public templates that can be mapped to a machine.
+The report and a `Partial` comment identify each omitted template.
+If the declarations cannot be resolved as TOML, the report explains why the file was withheld.
 The source identities default to agenix's `~/.ssh/id_ed25519` and `~/.ssh/id_rsa`, to agenix-rekey's master identity files, and to the age key file sops reads; every identity is written to the plan as an absolute path.
 
 ### What is evaluated, and how

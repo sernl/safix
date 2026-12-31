@@ -44,7 +44,7 @@ No message quotes a `default`: a refusal names the file, the table and the key.
 | `safix::declaration_invalid` | A key or value breaks a rule of the declarations, from an unknown field to a holder with no recipient | It names the table and the rule |
 | `safix::declaration_name_collision` | Two keys reach one entry name or one variable | It names both keys; rename one |
 | `safix::declaration_not_at_root` | A `safix.toml` was found below the repository root | Move it to the root, or name it with `--entry` |
-| `safix::declaration_extends_unresolvable` | An `extends` target is missing, unreadable, outside the repository, or part of a cycle | It names the target and which of these it is |
+| `safix::declaration_extends_unresolvable` | A declaration path passes through a symbolic link below the repository root, or an `extends` target is missing, unreadable, outside the repository or part of a cycle | Use a regular declaration file and write its real path in `extends`; remove any cycle |
 | `safix::unknown_profile` | `--profile` or `SAFIX_PROFILE` selects a profile the declarations do not declare | It lists every declared profile |
 | `safix::needs_nix` | `adduser`, `enroll`, `group`, `rotation` or `upload`, or a run that includes a `command` or `x509_identity` generator, under a declaration file resolved without nix | `adduser` and `rotation` print the `safix.toml` text that declares the same thing, `enroll` names the table to record the card's recipient in, and `generate` names the entries that need nix |
 
@@ -448,6 +448,9 @@ The targets added since the Secret Service share these codes; each message names
 | Code | What it means | Remedy |
 | --- | --- | --- |
 | `safix::vault_declared_without_root` | A vault is declared and `SAFIX_VAULT_ROOT` names no path | Set it to the vault repository's working tree before running safix again |
+| `safix::vault_unfetched` | The nested vault checkout is absent or empty | Fetch it with the submodule or clone command the refusal prints |
+| `safix::vault_commit_failed` | Git did not confirm the vault commit, so safix did not attempt the declaration commit | Check the vault’s status and last commit with the printed commands, resolve the git error and review staged files before retrying |
+| `safix::vault_record_failed` | The vault commit succeeded but its submodule update failed | Check the vault commit and run the printed commit command in the declaration repository |
 | `safix::vault_root_without_declaration` | `SAFIX_VAULT_ROOT` names a path and no vault is declared | Declare the vault or unset the variable; a declaration removed without first running the rollback is recovered by re-declaring it |
 | `safix::vault_not_a_repository` | The named path is not a git repository | The vault root must name a git repository's working tree |
 | `safix::vault_root_not_top_level` | The named path is not a repository's top level | It names the top level git reports instead; the vault root must be that top level itself |

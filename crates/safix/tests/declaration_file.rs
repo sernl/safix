@@ -814,24 +814,32 @@ fn levels() -> Vec<Level> {
                 ("bitwarden", format!("{PROJECT}[bitwarden]\n")),
                 ("onepassword", format!("{PROJECT}[onepassword]\n")),
                 ("mirrors", format!("{PROJECT}[mirrors]\n")),
+                ("machines", format!("{PROJECT}[machines]\n")),
+                ("services", format!("{PROJECT}[services]\n")),
+                ("groups", format!("{PROJECT}[groups]\n")),
+                ("organizations", format!("{PROJECT}[organizations]\n")),
+                ("silos", format!("{PROJECT}[silos]\n")),
+                (
+                    "vault",
+                    format!("{PROJECT}[vault]\nnaming_key = '{}'\n", "a".repeat(64)),
+                ),
+                (
+                    "onboarding_hook",
+                    format!("onboarding_hook='echo hello'\n{PROJECT}"),
+                ),
+                (
+                    "enroll_hook",
+                    format!("enroll_hook='echo hello'\n{PROJECT}"),
+                ),
+                (
+                    "extra_governed_files",
+                    format!("extra_governed_files=[]\n{PROJECT}"),
+                ),
             ],
-            refused: [
-                "providers",
-                "defaults",
-                "machines",
-                "services",
-                "groups",
-                "organizations",
-                "silos",
-                "vault",
-                "bridge",
-                "onboarding_hook",
-                "enroll_hook",
-                "extra_governed_files",
-            ]
-            .into_iter()
-            .map(|field| (field, format!("{PROJECT}[{field}]\n")))
-            .collect(),
+            refused: ["providers", "defaults", "bridge"]
+                .into_iter()
+                .map(|field| (field, format!("{PROJECT}[{field}]\n")))
+                .collect(),
             unknown: format!("{PROJECT}[nonesuch]\n"),
         },
         Level {
@@ -862,18 +870,18 @@ fn levels() -> Vec<Level> {
                         "recovery_recipients",
                         "recovery_recipients = { paper = { key = \"k\" } }",
                     ),
+                    ("escrowed_to", "escrowed_to = ['org']"),
+                    ("managed_by", "managed_by = 'org'"),
+                    ("per_host", "per_host = {}"),
+                    ("per_tag", "per_tag = {}"),
                 ],
             ),
             refused: each(
                 &users,
                 &[
-                    ("escrowed_to", "escrowed_to = \"x\""),
-                    ("managed_by", "managed_by = \"x\""),
                     ("carries", "carries = \"x\""),
                     ("private", "private = \"x\""),
                     ("shared_with", "shared_with = \"x\""),
-                    ("per_host", "per_host = \"x\""),
-                    ("per_tag", "per_tag = \"x\""),
                 ],
             ),
             unknown: format!("{users}nonesuch = \"x\"\n"),
@@ -985,6 +993,7 @@ fn levels() -> Vec<Level> {
                 ("mode", "mode = \"0400\"".to_owned()),
                 ("owner", "owner = \"root\"".to_owned()),
                 ("group", "group = \"root\"".to_owned()),
+                ("path", "path = '/run/test'".to_owned()),
                 ("needed_for", "needed_for = \"users\"".to_owned()),
                 (
                     "accept_unencrypted_boot",
@@ -1004,7 +1013,6 @@ fn levels() -> Vec<Level> {
                 "ref",
                 "refs",
                 "credentials",
-                "path",
                 "generator",
                 "needed_for_users",
             ]
@@ -1063,16 +1071,24 @@ fn levels() -> Vec<Level> {
                 ),
                 ("network", declaring("generate = { network = false }")),
                 ("tags", declaring("generate = { tags = [\"tls\"] }")),
+                (
+                    "script",
+                    declaring("generate = { script = 'echo hi > $out/token' }"),
+                ),
+                (
+                    "prompts",
+                    declaring("generate = { prompts = { q = { persist = true } } }"),
+                ),
+                (
+                    "dependencies",
+                    declaring("generate = { dependencies = ['OTHER'] }"),
+                ),
+                (
+                    "validation",
+                    declaring("generate = { validation = 'test -s /dev/stdin' }"),
+                ),
             ],
-            refused: ["script", "prompts", "dependencies", "validation"]
-                .into_iter()
-                .map(|field| {
-                    (
-                        field,
-                        declaring(&format!("generate = {{ {field} = \"x\" }}")),
-                    )
-                })
-                .collect(),
+            refused: Vec::new(),
             // Any other key is one of the type's options, so what this level does
             // not read is an option whose value no option takes.
             unknown: declaring("generate = { length = { a = 1 } }"),

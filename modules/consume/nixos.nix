@@ -16,7 +16,15 @@ let
   systemManager = args.safixSystemManager or false;
 in
 {
-  imports = [ ./installer.nix ];
+  imports = [
+    ./installer.nix
+    {
+      config = common.machineDefaults {
+        inherit cfg;
+        platform = if systemManager then "System Manager" else "NixOS";
+      };
+    }
+  ];
 
   options.safix =
     common.sharedOptions {

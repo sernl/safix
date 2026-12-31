@@ -563,9 +563,7 @@ pub(super) fn run(
             .iter()
             .filter(|outcome| **outcome == Outcome::Migrated)
             .count();
-        git::commit_written_files(
-            workspace.git(),
-            workspace.vault_root(),
+        workspace.commit_vault_files(
             progress,
             workspace.vault_message(&format!(
                 "chore(safix): migrate {migrated} entr{} from {}",
@@ -575,13 +573,13 @@ pub(super) fn run(
                     .map_or_else(String::new, |name| name.to_string_lossy().into_owned())
             )),
             &written,
-            Some(&author),
+            &author,
         )?;
     }
     restore.commit();
     scratch::keep_dirs();
     if workspace.vault_root() != workspace.root() && !written.is_empty() {
-        progress.write(&workspace.disclose_lock_bump());
+        workspace.record_vault_commit(progress)?;
     }
     progress.write(&format!(
         "Migration complete: {} entr{} written into their declared placements, {} already held; the receipt is {}, and every source was retained.\n",

@@ -5,8 +5,6 @@ revision = "1.0"
 [users.alice]
 recipient = "age1fixturedeclaaa0000000000000000000000000000000000000000000000"
 
-[users.bob]
-recipient = "age1fixturedeclbbb0000000000000000000000000000000000000000000000"
-
-[machines.web]
-recipient = "x"
+[profiles.default.TOKEN.generate]
+script = 'echo test > "$out/token"'
+validation = false

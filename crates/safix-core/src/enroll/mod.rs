@@ -1139,7 +1139,14 @@ impl Ceremony<'_> {
             &written_vault,
             &written_declaration,
             &identity,
-        )?;
+        )
+        .map_err(|error| {
+            if written_vault.is_empty() {
+                error
+            } else {
+                self.workspace.vault_commit_error(error)
+            }
+        })?;
 
         // Only the vault-commit branch of `commit_two_roots` above actually
         // landed a vault-root commit: `written_vault` empty means it
@@ -1147,7 +1154,7 @@ impl Ceremony<'_> {
         // own doc comment, and there is nothing to disclose about a lock
         // that did not just move.
         if self.workspace.vault_root() != self.workspace.root() && !written_vault.is_empty() {
-            self.progress.write(&self.workspace.disclose_lock_bump());
+            self.workspace.record_vault_commit(self.progress)?;
         }
         self.workspace = reload(&self.workspace);
         Ok(())

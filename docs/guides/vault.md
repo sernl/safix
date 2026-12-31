@@ -5,12 +5,23 @@ title: "Vault"
 ## What you will have
 
 This page shows you how to move every ciphertext document, public value and definition record into a second repository whose file names disclose nothing.
-At the end the declaring flake still computes both the readable names and the opaque ones, and the vault host sees only the opaque ones.
-A vault is declared in nix; a `safix.toml` refuses `[vault]`.
+The declaration repository computes both the readable names and the opaque ones.
+The vault host sees only the opaque ones.
 
 ## Steps
 
-1. Take the second repository as a non-flake input and declare it:
+1. Declare the vault in `safix.toml`:
+
+   ```toml
+   [vault]
+   root = "vault"
+   naming_key = "<64 or more lowercase hexadecimal characters>"
+   ```
+
+   Generate the naming key with `openssl rand -hex 32`.
+   It is visible to readers of the declarations, so never use an identity or a password for it.
+   When a flake supplies a separate locked input, omit `root` from the file and set `flake.safix.vault.root = inputs.vault;` for the read-only copy.
+   To declare both fields in Nix instead, take the second repository as a non-flake input:
 
    ```nix
    {
@@ -23,13 +34,25 @@ A vault is declared in nix; a `safix.toml` refuses `[vault]`.
 
    See [`flake.safix.vault.root`](../reference/declarations.md#flakesafixvaultroot) and [`flake.safix.vault.namingKey`](../reference/declarations.md#flakesafixvaultnamingkey).
 
-2. Point the command at your own working tree of that repository, which is what it writes and commits into:
+2. With the Rust resolver, fetch that checkout under your declaration repository.
+   For a project with a submodule at `vault`, run:
+
+   ```console
+   $ git submodule update --init -- vault
+   ```
+
+   To start using a submodule, use `git submodule add <vault-url> vault` and commit the path and `.gitmodules` first.
+   If you do not want to pin the version, use `git clone <vault-url> vault` instead and ignore that directory in the declaration repository.
+   Safix never fetches a checkout or follows a link to it.
+   Add `.sops-vault-rules.yaml` to the vault's own `.gitignore`.
+
+   With the Nix resolver, point the command at the working tree it writes and commits into:
 
    ```console
    $ export SAFIX_VAULT_ROOT=/home/alice/src/vault
    ```
 
-   The variable is unset and unread while no vault is declared, and required whenever one is.
+   Leave this variable unset with the Rust resolver.
    Name the working tree by its resolved path: a path through a symbolic link, such as one under `/tmp` on macOS, is refused.
    See [Environment](../reference/environment.md).
 
@@ -45,7 +68,8 @@ A vault is declared in nix; a `safix.toml` refuses `[vault]`.
    A declared name that holds no value yet moves nothing and stops nothing; `safix set` writes it into the vault later.
    A value no declaration claims stops the run before anything is written, naming the document and the key: declare it, or delete it with `sops unset`.
 
-4. Commit in the order the run's closing note names, and update the pin afterwards:
+4. Commit in the order the run’s closing note names.
+   If a flake pins the vault, update that pin afterwards:
 
    ```console
    $ nix flake update vault
@@ -83,7 +107,12 @@ A command touching both roots commits the vault first and the declaration root s
 `fix` itself commits nothing.
 It prints the order that follows, so the diff is yours to read first.
 
-A vault commit is not visible to any consuming build until the declaring flake's lock entry for the vault is updated.
+With a submodule, commands that commit a change in the vault also commit just its path in the outer repository.
+Other staged files stay staged.
+After a manual commit in the vault, for example after `fix`, review the update and run `git commit -m 'Record the vault commit' -- vault` in the declaration repository.
+With a plain nested clone nothing records the version, and safix says so once per run.
+
+When a flake pins the vault, a build sees the commit only after the flake’s lock entry for the vault is updated.
 The commit's closing note says so, and names the exact lock command, `nix flake update <input>`, when exactly one lock input settles on the vault root; run it in the declaring flake's directory.
 That form needs Nix 2.19 or later.
 
@@ -103,7 +132,7 @@ $ safix fix                  # readable layout at the declaration root → the v
 $ safix fix --vault-rollback # the vault → readable layout at the declaration root
 ```
 
-Run `--vault-rollback` while `flake.safix.vault` is still declared.
+Run `--vault-rollback` while `[vault]` or `flake.safix.vault` is still declared.
 The naming key needed to find a vault-rooted entry's readable name is reachable only through the standing declaration.
 Remove the declaration and unset `SAFIX_VAULT_ROOT` yourself once it finishes.
 
@@ -124,18 +153,20 @@ Start with both repositories committed and `safix check` reporting no drift.
    The documents now sit in your working tree under their readable names.
    Commit nothing in either repository until step 3 is done: a commit here would record those names in the declaring flake's history.
 
-2. Put the new key in `flake.safix.vault.namingKey`.
+2. Put the new key in `[vault]` as `naming_key` or in `flake.safix.vault.namingKey`.
    Changing it before step 1 leaves the old documents in the vault under names nothing computes any more; put the old key back to reach them.
 
-3. Move everything into the vault under its new names, then commit the vault first and the declaring flake second:
+3. Move everything into the vault under its new names, then commit the vault first and the declaration repository second:
 
    ```console
    $ safix fix
    $ git -C "$SAFIX_VAULT_ROOT" add --all
    $ git -C "$SAFIX_VAULT_ROOT" commit -m "chore(safix): update the vault"
-   $ git commit -m "rotate the vault's naming key" -- path/to/the/declaration.nix
-   $ nix flake update vault
+   $ git commit -m "rotate the vault’s naming key" -- safix.toml
    ```
+
+   For Nix declarations, commit the changed `.nix` file instead.
+   If a flake pins the vault, run `nix flake update vault`.
 
 The vault's host sees one commit that removes every old name and adds every new one.
 Each document is encrypted again under a new data key, but the host can still pair most old documents with new ones by their recipients, their number of keys and the length of each value.
@@ -144,7 +175,11 @@ To leave that history behind as well, point `SAFIX_VAULT_ROOT` and `flake.safix.
 
 ## What can go wrong
 
-- `safix::vault_declared_without_root` — a vault is declared and `SAFIX_VAULT_ROOT` names no working tree.
+- `safix::vault_unfetched` — fetch the submodule or clone the vault at the declared path.
+- `safix::vault_commit_failed` — no declaration commit was attempted; inspect the vault’s status and last commit, then resolve the git error before retrying.
+- `safix::vault_record_failed` — the vault commit succeeded; review it and run the printed command in the declaration repository.
+- `safix::check::vault_commit_differs` — the checkout and the recorded submodule commit differ.
+- `safix::vault_declared_without_root` — Nix declares a vault and `SAFIX_VAULT_ROOT` names no working tree.
 - `safix::vault_root_without_declaration` — the variable is set and no vault is declared.
 - `safix::vault_not_a_repository` — the path it names is not a repository.
 - `safix::vault_root_not_top_level` — the path is inside a repository rather than at its top level.

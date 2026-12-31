@@ -35,7 +35,7 @@ use crate::progress::{Progress, log, note};
 use crate::secret::Secret;
 use crate::sops::document;
 use crate::workspace::Workspace;
-use crate::{git, scratch, stamps};
+use crate::{scratch, stamps};
 
 /// Where the value comes from.
 ///
@@ -200,20 +200,9 @@ pub fn run_committing(
     })?;
     scratch::keep_dirs();
 
-    // Whether this write changed anything, asked of git and asked before the
-    // stamp is touched. `updated` dates the last change to a value rather than
-    // the last run of this command: re-setting the identical value is the
-    // "unchanged" case `commit_written_files` already declines to commit, and
-    // a stamp moved there would put a bookkeeping-only commit in the history
-    // for a write that did not happen. Staging the one path is what makes the
-    // question answerable, and it is the same staging the commit below repeats.
-    let value_path = std::slice::from_ref(&relative);
-    workspace.git().stage(workspace.vault_root(), value_path)?;
+    let changed = value_changed(workspace, std::slice::from_ref(&relative))?;
     let mut written = vec![relative.clone()];
-    if workspace
-        .git()
-        .has_staged_changes(workspace.vault_root(), value_path)?
-    {
+    if changed {
         // After the value is in place and before the commit that names both, so
         // the stamp and the value it dates land in one commit or in none.
         stamps::touch(workspace, placement, stamps::now())?;
@@ -221,19 +210,27 @@ pub fn run_committing(
     }
 
     let identity = workspace.git().author_identity(workspace.root())?;
-    git::commit_written_files(
-        workspace.git(),
-        workspace.vault_root(),
+    workspace.commit_vault_files(
         progress,
         workspace.vault_message(subject),
         &written,
-        Some(&identity),
+        &identity,
     )?;
     crate::pending::disclose(workspace, progress, std::slice::from_ref(&relative))?;
     if workspace.vault_root() != workspace.root() {
-        progress.write(&workspace.disclose_lock_bump());
+        workspace.record_vault_commit(progress)?;
     }
     Ok(0)
+}
+
+// A repeated value must not move its stamp. Compare the staged document
+// before touching the stamp that would travel in the same commit.
+fn value_changed(workspace: &Workspace, paths: &[String]) -> Result<bool> {
+    let git = workspace.git();
+    let root = workspace.vault_root();
+    git.stage(root, paths)
+        .and_then(|()| git.has_staged_changes(root, paths))
+        .map_err(|error| workspace.vault_commit_error(error))
 }
 
 /// Hands `set` a value read before the write began.
