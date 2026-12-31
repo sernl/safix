@@ -105,7 +105,7 @@ The Nix resolver uses packages from nixpkgs:
 {
   flake.safix.users.alice.private.grafana-token.generator = {
     script = ''openssl rand -hex 32 > "$out/grafana-token"'';
-    runtimeInputs = [ "openssl" ];
+    runtimeInputs = [ "openssl" "gnugrep" ];
     description = "a grafana service account token";
   };
 }
@@ -159,6 +159,7 @@ Bytes are stored exactly as written.
    {
      flake.safix.users.alice.private = {
        db-password.generator = {
+         runtimeInputs = [ "coreutils" ];
          prompts.passphrase.description = "the account's login password";
          script = ''cp "$prompts/passphrase" "$out/db-password"'';
        };
@@ -180,6 +181,7 @@ Bytes are stored exactly as written.
 
    ```nix
    {
+     flake.safix.users.alice.private.wg-public = { };
      flake.safix.users.alice.private.wg-private.generator = {
        runtimeInputs = [ "wireguard-tools" ];
        files.wg-public.secret = false;
@@ -348,7 +350,7 @@ flake.safix.users.alice = {
 flake.safix.users.bob.private.db-password-hash.generator = {
   dependencies = [ "db-password" ];
   runtimeInputs = [ "mkpasswd" ];
-  script = ''mkpasswd -m sha-512 < "$in/db-password/db-password" > "$out/db-password-hash"'';
+  script = ''mkpasswd -s -m sha-512 < "$in/db-password/db-password" > "$out/db-password-hash"'';
 };
 ```
 
