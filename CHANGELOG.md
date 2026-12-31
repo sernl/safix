@@ -31,6 +31,8 @@ A change to it is a breaking change whether or not any rust changed.
 - `safix migrate plan` writes machine and group grants, paths and supported sops-nix templates in `declarations.toml`.
 - `safix bundle`, `safix deploy` and `safix host` install encrypted bundles without Nix, at boot or login, with rollback.
   See [Linux servers](docs/guides/servers-without-nix.md) and [Macs](docs/guides/macs-without-nix.md).
+- Without Nix, use a Git submodule or a nested clone for the vault.
+  Safix records changes to a submodule separately and `safix check` reports a different checkout.
 
 ### Fixed
 

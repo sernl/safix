@@ -9,21 +9,26 @@ fn quoted(path: &str) -> String {
 
 pub(crate) fn checkout(git: &Git, root: &Path, relative: &str) -> Result<PathBuf> {
     let path = beneath(root, relative, false)?;
-    if !path.join(".git").is_file() && !path.join(".git").is_dir() || path.join(".git").is_symlink()
-    {
-        let target = quoted(relative);
-        let remedy = if git.gitlink(root, relative)?.is_some() {
-            format!("git submodule update --init -- {target}")
-        } else {
-            format!("git clone <vault-url> {target}")
-        };
-        return Err(Error::VaultUnfetched {
-            path: relative.to_owned(),
-            remedy,
-        });
+    let metadata = std::fs::symlink_metadata(path.join(".git"));
+    if metadata.is_ok_and(|m| m.is_file() || m.is_dir()) {
+        verify_vault_repository(git, &path)?;
+        match git.head_oid(&path) {
+            Ok(_) => return Ok(path),
+            Err(Error::GitCommandFailed { .. }) => (),
+            Err(error) => return Err(error),
+        }
     }
-    verify_vault_repository(git, &path)?;
-    Ok(path)
+
+    let target = quoted(relative);
+    let remedy = if git.gitlink(root, relative)?.is_some() {
+        format!("git submodule update --init -- {target}")
+    } else {
+        format!("git clone -- <vault-url> {target}")
+    };
+    Err(Error::VaultUnfetched {
+        path: relative.to_owned(),
+        remedy,
+    })
 }
 
 impl Workspace {

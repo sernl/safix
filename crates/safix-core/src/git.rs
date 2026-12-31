@@ -241,7 +241,12 @@ impl Git {
         Ok(self
             .capture(
                 root,
-                &["rev-parse".into(), "--verify".into(), "HEAD".into()],
+                &[
+                    "rev-parse".into(),
+                    "--verify".into(),
+                    "--quiet".into(),
+                    "HEAD".into(),
+                ],
             )?
             .trim_end()
             .to_owned())
