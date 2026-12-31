@@ -1612,7 +1612,7 @@ pub(crate) fn convert_commanded_ssh_key(converter: &Path, command: &[String]) ->
         .args(arguments)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::inherit())
+        .stderr(Stdio::null())
         .spawn()
         .map_err(|cause| failed(format!("it could not be run: {cause}")))?;
     let key = {

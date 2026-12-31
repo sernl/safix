@@ -57,15 +57,26 @@ pub(super) fn build(from: &Path, subject: &str, machine: &str, user: bool) -> Re
     open(&root, &root)?;
     let declarations =
         declaration_file::load_checked(&root.join(declaration_file::FILE_NAME), &root, check)?;
-    let vault = declaration_file::vault_root_for(&root, &declarations)?;
-    if !vault.starts_with(&root) {
-        return Err(refuse(&vault));
-    }
-    open(&vault, &root)?;
+    let nested = declaration_file::vault_relative(&declarations)?;
+    let vault = match nested {
+        None => root.clone(),
+        Some(relative) => {
+            let path = crate::workspace::beneath(&root, relative, false)?;
+            if !path.starts_with(&root) {
+                return Err(refuse(&path));
+            }
+            open(&path, &root)?;
+            open(&path.join(".git"), &root)?;
+            path
+        }
+    };
     let install =
         declaration_file::select_machine(&declarations, machine, user.then_some(subject))?;
     Bundle::build(install, subject, Some(machine), user, |relative| {
-        let path = crate::workspace::beneath(&vault, relative, vault != root)?;
+        let path = crate::workspace::beneath(&vault, relative, nested.is_some())?;
+        if !path.starts_with(&vault) {
+            return Err(refuse(&path));
+        }
         let file = open(&path, &root)?;
         if !file.metadata().map_err(io(&path))?.is_file() {
             return Err(refuse(&path));
