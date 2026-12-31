@@ -850,6 +850,7 @@ impl Ceremony<'_> {
                     &relative,
                     &original,
                     &edited,
+                    edit::Change::Custody(self.user, name),
                     &format!(
                         "chore(safix): re-wrap governed files for {}'s custody",
                         self.serial
@@ -1071,6 +1072,7 @@ impl Ceremony<'_> {
             &relative,
             &original,
             &edited,
+            edit::Change::Recovery(self.user, anchor, &captured.recipient),
             &format!(
                 "chore(safix): re-wrap governed files for {}'s enrollment",
                 self.serial
@@ -1085,6 +1087,7 @@ impl Ceremony<'_> {
         relative: &str,
         original: &str,
         edited: &str,
+        change: edit::Change<'_>,
         vault_message: &str,
         message: &str,
     ) -> Result<()> {
@@ -1118,7 +1121,8 @@ impl Ceremony<'_> {
         crate::set::refuse_bad_repository_state(&self.workspace, &touches)?;
 
         if edited != original {
-            self.target.write(&self.workspace, original, edited)?;
+            self.target
+                .write(&self.workspace, original, edited, change)?;
             // Staged before the policy is regenerated, for the reason `adduser`
             // states at length: an evaluation reads the files git tracks, so
             // regenerating first writes the policy of the declarations as they

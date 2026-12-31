@@ -313,8 +313,10 @@ It writes no value, encrypts nothing and re-wraps nothing.
 A membership change is a reason to run `safix fix`, which re-wraps every file the group's audience names, and the report says so.
 `remove` takes nothing back: a subject that has been in a group has been able to read every value in that group's files, and only minting new values revokes; see [After removing access](../../guides/after-removing-access.md).
 
-The `members` list it edits is written on one line or one name per line; a list computed elsewhere is edited by hand.
-A membership that would make a cycle among groups is refused at the next evaluation, not here.
+`remove` deletes every occurrence of the name, including equivalent spellings of a TOML string.
+In Nix, write the `members` list on one line or one name per line.
+If removing the name from a multiline list would also remove another member, safix points to the lines to edit by hand.
+It refuses an edit if the resulting membership differs from the change you asked for.
 
 ### Options
 

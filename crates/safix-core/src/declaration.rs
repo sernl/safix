@@ -235,12 +235,24 @@ pub fn remove_group_member(declaration: &str, group: &str, subject: &str) -> Rem
             let Some(closing) = closing_line(&lines, at) else {
                 return Removal::NoAnchor;
             };
-            let Some(member) = member_line(&lines, at, closing, &quoted) else {
-                return Removal::NotPresent;
-            };
-            let mut rebuilt: Vec<String> = lines.iter().map(|line| (*line).to_owned()).collect();
-            rebuilt.remove(member);
-            Removal::Removed(joined(&rebuilt, declaration))
+            let mut rebuilt = Vec::new();
+            for (index, line) in lines.iter().enumerate() {
+                if at <= index && index < closing {
+                    let code = line.split_once('#').map_or(*line, |(code, _)| code).trim();
+                    if code == quoted {
+                        continue;
+                    }
+                    if code.contains(&quoted) {
+                        return Removal::NoAnchor;
+                    }
+                }
+                rebuilt.push((*line).to_owned());
+            }
+            if rebuilt.len() == lines.len() {
+                Removal::NotPresent
+            } else {
+                Removal::Removed(joined(&rebuilt, declaration))
+            }
         }
     }
 }
