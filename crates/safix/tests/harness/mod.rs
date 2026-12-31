@@ -1366,6 +1366,19 @@ impl Fixture {
         self.write_fixtures();
     }
 
+    pub fn signing_key(&self, name: &str) -> (PathBuf, String) {
+        let path = self.work.join(name);
+        run_to_success(
+            confined("ssh-keygen")
+                .env("HOME", &self.work)
+                .args(["-q", "-t", "ed25519", "-N", "", "-f"])
+                .arg(&path),
+            "minting a signing key",
+        );
+        let public = std::fs::read_to_string(path.with_extension("pub")).unwrap();
+        (path, public)
+    }
+
     /// Mint an ed25519 SSH key in this fixture's scratch directory and answer
     /// its public line, comment included.
     ///

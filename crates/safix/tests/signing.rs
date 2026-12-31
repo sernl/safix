@@ -19,15 +19,7 @@ impl Project {
     }
     fn with_entries(entries: &str) -> Self {
         let fixture = Fixture::new();
-        let key = fixture.work.join("signer");
-        let status = Command::new("ssh-keygen")
-            .env("HOME", &fixture.work)
-            .args(["-q", "-t", "ed25519", "-N", "", "-f"])
-            .arg(&key)
-            .status()
-            .unwrap();
-        assert!(status.success());
-        let public = fs::read_to_string(key.with_extension("pub")).unwrap();
+        let (key, public) = fixture.signing_key("signer");
         fs::write(
             fixture.repo.join("safix.toml"),
             format!(
@@ -86,6 +78,7 @@ pass = {{ path = "alice/api" }}
         env.extend([
             ("SAFIX_SIGNING_KEY", self.key.as_str()),
             ("SAFIX_NIX", "/absent/nix"),
+            ("EDITOR", "/absent/editor"),
         ]);
         self.fixture.run_env(args, input, &env)
     }
@@ -130,17 +123,7 @@ fn revoked_signatures_need_review_without_resetting_serials() {
         .repo
         .join(safix_core::signing::statement_path(&file));
     let prior = safix_core::signing::Statement::parse(&fs::read(&at).unwrap()).unwrap();
-    let new_key = p.fixture.work.join("next");
-    assert!(
-        Command::new("ssh-keygen")
-            .env("HOME", &p.fixture.work)
-            .args(["-q", "-t", "ed25519", "-N", "", "-f"])
-            .arg(&new_key)
-            .status()
-            .unwrap()
-            .success()
-    );
-    let public = fs::read_to_string(new_key.with_extension("pub")).unwrap();
+    let (new_key, public) = p.fixture.signing_key("next");
     let previous = fs::read_to_string(format!("{}.pub", p.key)).unwrap();
     let config = p.fixture.repo.join("safix.toml");
     let original = fs::read_to_string(&config).unwrap();
@@ -256,6 +239,18 @@ fn pruning_an_orphan_removes_it_from_history_tip() {
     fs::write(p.fixture.repo.join(path), b"obsolete").unwrap();
     p.fixture.git(&["add", path]);
     p.fixture.git(&["commit", "-qm", "obsolete statement"]);
+    let missing = p.fixture.work.join("absent");
+    let run = p.fixture.run_env(
+        &["prune"],
+        None,
+        &[("SAFIX_SIGNING_KEY", missing.to_str().unwrap())],
+    );
+    assert!(
+        !run.succeeded() && run.stderr.contains("SAFIX_SIGNING_KEY"),
+        "{}",
+        run.stderr
+    );
+    assert!(p.fixture.repo.join(path).exists());
     p.run(&["prune", "--yes"], None).expect_success("prune");
     assert!(!p.fixture.git(&["ls-files"]).lines().any(|f| f == path));
     assert_eq!(
@@ -278,12 +273,50 @@ DEPLOY_PUBLIC = { held_by = "alice" }"#,
 }
 
 #[test]
+fn losing_the_key_after_the_probe_leaves_the_index_and_file_untouched() {
+    let p = Project::new();
+    let f = &p.fixture;
+    let editor = f.scratch("withdraw");
+    fs::write(
+        &editor,
+        "set -eu\nrm -- \"$SAFIX_SIGNING_KEY\"\nprintf changed > \"$1\"\n",
+    )
+    .unwrap();
+    let head = f.git(&["rev-parse", "HEAD"]);
+    let run = f.run_env(
+        &["edit", "--allow-disk-staging", "alice", "api_token"],
+        None,
+        &[
+            ("SAFIX_SIGNING_KEY", &p.key),
+            ("EDITOR", &format!("/bin/sh {}", editor.display())),
+        ],
+    );
+    assert!(
+        !run.succeeded()
+            && !std::path::Path::new(&p.key).exists()
+            && run.stderr.contains("signing"),
+        "{}",
+        run.stderr
+    );
+    assert_eq!(head, f.git(&["rev-parse", "HEAD"]));
+    assert!(f.git(&["status", "--porcelain"]).is_empty());
+    assert_eq!(
+        p.run(&["get", "alice", "api_token"], None).stdout,
+        b"original"
+    );
+}
+
+#[test]
 fn challenge_the_author_before_editing_or_reading_import_input() {
     let p = Project::new();
     fs::remove_file(&p.key).unwrap();
     for args in [
         &["edit", "--allow-disk-staging", "alice", "api_token"][..],
         &["import", "alice", "-"],
+        &["set", "alice", "api_token"],
+        &["fix", "--yes"],
+        &["sign", "--roster"],
+        &["sign", &p.document()],
     ] {
         let run = p.fixture.run_env(
             args,
@@ -426,6 +459,12 @@ fn signed_write_and_substitution() {
     for args in [
         &["get", "alice", "api_token"][..],
         &["check"],
+        &["view", "alice", "api_token"],
+        &["list", "alice"],
+        &["env", "--only", "api_token", "--format", "json", "alice"],
+        &["edit", "--allow-disk-staging", "alice", "api_token"],
+        &["prune", "--yes"],
+        &["enroll", "alice"],
         &["check", "--json"],
         &["fix", "--yes"],
         &["set", "alice", "api_token"],
@@ -452,14 +491,88 @@ fn signed_write_and_substitution() {
         );
     }
     assert!(p.fixture.pass_holds("alice/api").is_none());
+    let imported = p.run(&["import", "alice", "-"], Some("API_TOKEN=changed\n"));
+    assert!(
+        !imported.succeeded() && imported.stderr.contains(&path),
+        "{}",
+        imported.stderr
+    );
     p.add_generator();
-    let run = p.run(&["generate", "alice", "api_token"], None);
+    for command in ["generate", "rotate"] {
+        let run = p.run(&[command, "alice", "api_token"], None);
+        assert!(
+            !run.succeeded() && run.stderr.contains(&path),
+            "{command}: {}",
+            run.stderr
+        );
+    }
+    assert_eq!(head.trim(), p.fixture.git(&["rev-parse", "HEAD~1"]).trim());
+}
+
+#[test]
+fn credential_delivery_rejects_a_replaced_file() {
+    let p = Project::with_entries(
+        "AWS_ACCESS_KEY_ID = { held_by = 'alice' }\nAWS_SECRET_ACCESS_KEY = { held_by = 'alice' }",
+    );
+    let path = p.document();
+    p.fixture
+        .make_sops_file(&path, &["aws_access_key_id", "aws_secret_access_key"]);
+    let run = p.run(&["credential", "aws", "--all", "alice"], None);
+    assert!(
+        !run.succeeded() && run.stdout.is_empty() && run.stderr.contains(&path),
+        "{}",
+        run.stderr
+    );
+}
+
+#[test]
+fn a_script_never_sees_an_unverified_dependency() {
+    if !harness::envelope_or_skip() {
+        return;
+    }
+    let p = Project::with_entries(
+        r#"[profiles.default.PROBE]
+held_by = "alice"
+format = "age"
+[profiles.default.PROBE.generate]
+dependencies = ["API_TOKEN"]
+script = 'printf generated > "$out/probe"'"#,
+    );
+    let path = p.document();
+    p.fixture.make_sops_file(&path, &["api_token"]);
+    let before = p.fixture.git(&["rev-parse", "HEAD"]);
+    let run = p.run(&["generate", "alice", "probe"], None);
     assert!(
         !run.succeeded() && run.stderr.contains(&path),
         "{}",
         run.stderr
     );
-    assert_eq!(head.trim(), p.fixture.git(&["rev-parse", "HEAD~1"]).trim());
+    assert_eq!(p.fixture.git(&["rev-parse", "HEAD"]), before);
+}
+
+#[test]
+fn a_generator_and_rotation_probe_the_author_before_a_value_prompt() {
+    if !harness::envelope_or_skip() {
+        return;
+    }
+    let p = Project::with_entries(
+        r#"[profiles.default.PROBE]
+held_by = "alice"
+[profiles.default.PROBE.generate]
+prompts.prefix = { type = "line", description = "private prefix" }
+script = 'printf generated > "$out/probe"'"#,
+    );
+    fs::remove_file(&p.key).unwrap();
+    for command in ["generate", "rotate"] {
+        let run = p.run(&[command, "alice", "probe"], None);
+        assert!(
+            !run.succeeded()
+                && run.stderr.contains("SAFIX_SIGNING_KEY")
+                && !run.stderr.contains("private prefix"),
+            "{command}: {}",
+            run.stderr
+        );
+    }
 }
 
 #[test]
@@ -595,10 +708,18 @@ fn a_replaced_roster_record_or_declaration_blocks_readers_and_writers() {
         .0;
     let toml = fs::read_to_string(p.fixture.repo.join("safix.toml")).unwrap();
     let head = p.fixture.git(&["rev-parse", "HEAD"]);
+    let (_, other) = p.fixture.signing_key("other");
     for (target, substitution) in [
         (record.as_str(), "forged".to_owned()),
         (".safix/roster", "forged".to_owned()),
         ("safix.toml", toml.replace(&p.fixture.alice, &p.fixture.bob)),
+        (
+            "safix.toml",
+            format!(
+                "{toml}\n[signing.signers.other]\nkey = '{}'\n",
+                other.trim()
+            ),
+        ),
         (
             "safix.toml",
             toml.replace("[signing]\nrequired = true\n", "")
@@ -786,6 +907,39 @@ fn sharing_with_an_existing_reader_needs_explicit_approval() {
 }
 
 #[test]
+fn a_signed_driver_leaves_the_merge_for_a_signer() {
+    let p = Project::new();
+    let file = p.document();
+    let f = &p.fixture;
+    p.run(&["merge", "--setup"], None)
+        .expect_success("install driver");
+    f.git(&["add", ".gitattributes"]);
+    f.git(&["commit", "-qm", "install driver"]);
+    let version = fs::read(f.repo.join(&file)).unwrap();
+    let result = p.run(&["merge", "--driver", &file, &file, &file, &file], None);
+    assert!(
+        !result.succeeded() && result.stderr.contains("safix merge"),
+        "{}",
+        result.stderr
+    );
+    assert_eq!(version, fs::read(f.repo.join(&file)).unwrap());
+    let branch = f.git(&["branch", "--show-current"]);
+    f.git(&["switch", "-qc", "incoming"]);
+    f.make_sops_file(&file, &["api_token"]);
+    f.git(&["switch", "-q", branch.trim()]);
+    p.set("ours").expect_success("our write");
+    merge_incoming(&p);
+    let staged = f.git(&["ls-files", "--stage"]);
+    let refused = p.run(&["merge", "--theirs-all"], None);
+    assert!(
+        !refused.succeeded() && refused.stderr.contains(&file),
+        "{}",
+        refused.stderr
+    );
+    assert_eq!(staged, f.git(&["ls-files", "--stage"]));
+}
+
+#[test]
 fn conflicting_ciphertexts_have_two_authenticated_parents() {
     let p = Project::new();
     let branch = p.fixture.git(&["branch", "--show-current"]);
@@ -794,6 +948,14 @@ fn conflicting_ciphertexts_have_two_authenticated_parents() {
     p.fixture.git(&["switch", "-q", branch.trim()]);
     p.set("ours").expect_success("our write");
     merge_incoming(&p);
+    let run = p
+        .fixture
+        .run_env(&["merge"], None, &[("SAFIX_SIGNING_KEY", "/absent/signer")]);
+    assert!(
+        !run.succeeded() && run.stderr.contains("SAFIX_SIGNING_KEY"),
+        "{}",
+        run.stderr
+    );
     p.run(&["merge", "--theirs-all"], None)
         .expect_success("signed merge");
     let path = safix_core::signing::statement_path(&p.document());
@@ -982,12 +1144,13 @@ fn recipient_edits_require_review_and_commit_the_signed_roster() {
 
 #[test]
 fn missing_roster_key_refuses_before_scaffolding_or_enrollment() {
-    let p = Project::new();
+    let p = Project::with_entries("[groups.ops]\nmembers = ['alice']");
     let f = &p.fixture;
     fs::remove_file(&p.key).unwrap();
     for args in [
         &["adduser", "bob", &f.bob, "--yes"][..],
         &["enroll", "alice"],
+        &["group", "remove", "ops", "alice"],
     ] {
         let run = p.run(args, None);
         assert!(
@@ -997,4 +1160,52 @@ fn missing_roster_key_refuses_before_scaffolding_or_enrollment() {
         );
         assert!(f.git(&["status", "--porcelain"]).is_empty());
     }
+}
+
+#[test]
+fn a_declared_migration_checks_its_target_before_unlocking_the_source() {
+    let p = Project::with_entries("COPY = { held_by = 'alice' }");
+    let f = &p.fixture;
+    let source = f.work.join("source.yaml");
+    let file = p.document();
+    fs::copy(f.repo.join(&file), &source).unwrap();
+    let plan = f.work.join("plan.json");
+    let receipt = f.work.join("receipt.json");
+    let identity = f.work.join("age-key.txt");
+    fs::write(&plan, serde_json::json!({
+        "version": 1, "deploymentTarget": "declared", "receipt": receipt,
+        "sourceIdentities": {"ageKeyFile": identity}, "targetIdentities": {"ageKeyFile": identity},
+        "entries": [{"name": "copy", "recipients": [f.alice], "destination": {"user": "alice"},
+                   "source": {"path": source, "format": "yaml", "key": "api_token"}}]
+    }).to_string()).unwrap();
+    let args = ["migrate", plan.to_str().unwrap()];
+    let missing = f.run_env(
+        &args,
+        None,
+        &[
+            ("SAFIX_SIGNING_KEY", "/absent/signer"),
+            ("SAFIX_NIX", "/absent/nix"),
+        ],
+    );
+    assert!(
+        !missing.succeeded()
+            && missing.stderr.contains("SAFIX_SIGNING_KEY")
+            && !missing.stderr.contains("Reading every source"),
+        "{}",
+        missing.stderr
+    );
+    assert!(!receipt.exists());
+    p.run(&args, None).expect_success("signed migration");
+    assert_eq!(p.run(&["get", "alice", "copy"], None).stdout, b"original");
+    fs::remove_file(&receipt).unwrap();
+    f.make_sops_file(&file, &["api_token", "copy"]);
+    let run = p.run(&args, None);
+    assert!(
+        !run.succeeded()
+            && run.stderr.contains(&file)
+            && !run.stderr.contains("Reading every source"),
+        "{}",
+        run.stderr
+    );
+    assert!(!receipt.exists());
 }
