@@ -230,7 +230,9 @@ fn toml_upload_checks_the_machine_before_seeding_it() {
     assert!(!out.exists());
     seed(DECK_IDENTITY).expect_success("matching machine key");
     let file = out.join("etc/ssh/ssh_host_ed25519_key");
-    assert!(std::fs::read_to_string(&file).unwrap() == DECK_IDENTITY);
+    // A failed comparison must not print either identity.
+    let matches_identity = std::fs::read_to_string(&file).unwrap() == DECK_IDENTITY;
+    assert!(matches_identity, "the installed host key differs");
     assert_eq!(
         std::fs::metadata(&file).unwrap().permissions().mode() & 0o777,
         0o600
