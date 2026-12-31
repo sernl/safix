@@ -178,6 +178,10 @@ On the Mac, from a clone of the repository:
 $ sudo darwin-rebuild switch --flake .#studio
 ```
 
+Where the repository requires signatures, the build checks each encrypted document and every present public output before activation.
+It uses the signers declared in the configuration, not keys the vault supplies.
+Anyone who can edit the Mac's configuration controls the Mac, and the build cannot tell if you return to an older signed generation.
+
 The activation prints `installing safix secrets...`, decrypts the value with the Mac's host key, and installs it at `/run/safix/restic-password`.
 [Your first secret](../tutorials/first-secret.md) walks the same path for NixOS step by step.
 

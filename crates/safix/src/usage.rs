@@ -2100,8 +2100,8 @@ log, with the reason secretspec passes.
 
 /// `safix install -h`.
 pub const INSTALL: &str = "\
-safix install <manifest> [--check-mode=off|manifest|document] [--ignore-passwd]
-                         [--dry-run]
+safix install <manifest> [--check-mode=off|manifest|document|signed]
+                         [--ignore-passwd] [--dry-run]
 
 Install a manifest using raw age or SOPS YAML, JSON, dotenv, INI or binary.
 Decrypt with configured age, SSH or GnuPG identities, render templates in a
@@ -2119,8 +2119,11 @@ user-scope install, which is a field of the manifest rather than a flag here.
              every owner and group, then stop. Opens no document at all
   document   everything manifest does, and additionally open each distinct
              document and verify that every declared key is in it
+  signed     check the signatures against the build's verification plan
+             on stdin and perform the document checks. Use - instead of a
+             manifest to check public outputs alone
 
-Neither check mode decrypts anything, and neither needs a key. The document
+No check mode decrypts anything or needs a private key. The document
 mode inspects public ciphertext structure. SOPS keeps mapping keys in the
 clear; raw age supports only a whole document, whose header is inspected.
 This build-time validation needs no identity. It does not prove that runtime

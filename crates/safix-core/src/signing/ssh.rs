@@ -99,7 +99,23 @@ fn public(key: &str) -> Result<String> {
 /// # Errors
 /// Refuses options, certificates, unsupported algorithms and short RSA keys.
 pub fn fingerprint(key: &str) -> Result<String> {
-    let text = public(key)?;
+    Ok(CheckedKey::new(key)?.fingerprint)
+}
+
+pub(super) struct CheckedKey {
+    text: String,
+    pub(super) fingerprint: String,
+}
+
+impl CheckedKey {
+    pub(super) fn new(key: &str) -> Result<Self> {
+        let text = public(key)?;
+        let fingerprint = fingerprint_of(&text)?;
+        Ok(Self { text, fingerprint })
+    }
+}
+
+fn fingerprint_of(text: &str) -> Result<String> {
     let out = run(
         program().args(["-E", "sha256", "-l", "-f", "-"]),
         format!("{text}\n").as_bytes(),
@@ -129,16 +145,25 @@ pub(super) fn verify(
     body: &[u8],
     signature: &[u8],
 ) -> Result<()> {
+    verify_checked(namespace, name, &CheckedKey::new(key)?, body, signature)
+}
+
+pub(super) fn verify_checked(
+    namespace: &str,
+    name: &str,
+    key: &CheckedKey,
+    body: &[u8],
+    signature: &[u8],
+) -> Result<()> {
     if !principal(name) {
         return Err(fail(
             "Invalid signer name. Use a literal principal, not a pattern.",
         ));
     }
-    fingerprint(key)?;
     let dir = Directory::new()?;
     let allowed = dir.0.join("allowed");
     let sig = dir.0.join("signature");
-    let line = format!("{name} namespaces=\"{namespace}\" {}\n", public(key)?);
+    let line = format!("{name} namespaces=\"{namespace}\" {}\n", key.text);
     fs::write(&allowed, line)
         .and_then(|()| fs::write(&sig, signature))
         .map_err(|_| fail("Cannot prepare SSH verification. Check TMPDIR."))?;

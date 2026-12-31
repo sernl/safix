@@ -498,6 +498,10 @@ The build-platform package used to validate manifests.
 *Type:* boolean. *Default:* `true`.
 
 Validate ciphertext documents and include their input hash; where false, validate only manifest metadata.
+Where the repository requires signatures, evaluation refuses `false`.
+A pending machine still checks public outputs, but only names its encrypted documents until you enrol it.
+Its installer refuses to install anything while it is pending.
+An imported secret must use a document covered by a signed placement in that repository.
 
 #### `safix.installer.keepGenerations`
 

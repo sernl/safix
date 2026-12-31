@@ -695,45 +695,73 @@ let
     else
       sources // convertedEntries { inherit cfg sources; };
 
-  assertionsFor = { cfg, configured }: [
-    {
-      assertion = cfg.lib != null || !configured;
-      message = flakelessMessage;
-    }
-    {
-      assertion = cfg.flake == null || cfg.flake ? safix.lib;
-      message = missingLibMessage;
-    }
-    {
-      assertion = cfg.lib == null || cfg.user != null || cfg.machine != null;
-      message = "safix: the registry binding needs safix.user or safix.machine.";
-    }
-    {
-      assertion = cfg.user == null || cfg.machine == null;
-      message = "safix: select only one of safix.user and safix.machine.";
-    }
-    {
-      assertion = cfg.lib == null || cfg.machine != null || cfg.hostname != null;
-      message = "safix: a registry user binding requires safix.hostname.";
-    }
-    {
-      assertion = lib.all privatePath (
-        cfg.identity.sshKeyPaths
-        ++ lib.optional (cfg.identity.keyFile != null) cfg.identity.keyFile
-        ++ lib.optional (cfg.identity.gnupgHome != null) cfg.identity.gnupgHome
-      );
-      message = "safix: private identity paths must be absolute and must never be in the Nix store.";
-    }
-    {
-      assertion =
-        cfg.identity.sshKeyCommand == null || lib.hasPrefix "/" (lib.head cfg.identity.sshKeyCommand);
-      message = "safix: safix.identity.sshKeyCommand must name its program by an absolute path, such as a store path; a bare name would be looked up on whatever PATH the installer runs under.";
-    }
-    {
-      assertion = !cfg.identity.generateKey || cfg.identity.keyFile != null;
-      message = "safix: safix.identity.generateKey is set, but safix.identity.keyFile names no file to generate.";
-    }
-  ];
+  signed = cfg: cfg.lib != null && cfg.lib ? signing;
+  signingErrors =
+    cfg:
+    lib.optional (signed cfg && !cfg.installer.validate)
+      "safix: signatures are required. Remove safix.installer.validate = false so the build can verify each file.";
+  verifier =
+    { cfg, pkgs }:
+    import ./verify.nix {
+      inherit lib pkgs;
+      registry = cfg.lib;
+      validator = cfg.installer.validationPackage;
+    };
+  publicDependency =
+    args:
+    let
+      errors = signingErrors args.cfg;
+    in
+    if errors != [ ] then
+      throw (lib.concatStringsSep "\n" errors)
+    else
+      "test -f ${(verifier args).publicCheck}";
+
+  assertionsFor =
+    { cfg, configured }:
+    [
+      {
+        assertion = cfg.lib != null || !configured;
+        message = flakelessMessage;
+      }
+      {
+        assertion = cfg.flake == null || cfg.flake ? safix.lib;
+        message = missingLibMessage;
+      }
+      {
+        assertion = cfg.lib == null || cfg.user != null || cfg.machine != null;
+        message = "safix: the registry binding needs safix.user or safix.machine.";
+      }
+      {
+        assertion = cfg.user == null || cfg.machine == null;
+        message = "safix: select only one of safix.user and safix.machine.";
+      }
+      {
+        assertion = cfg.lib == null || cfg.machine != null || cfg.hostname != null;
+        message = "safix: a registry user binding requires safix.hostname.";
+      }
+      {
+        assertion = lib.all privatePath (
+          cfg.identity.sshKeyPaths
+          ++ lib.optional (cfg.identity.keyFile != null) cfg.identity.keyFile
+          ++ lib.optional (cfg.identity.gnupgHome != null) cfg.identity.gnupgHome
+        );
+        message = "safix: private identity paths must be absolute and must never be in the Nix store.";
+      }
+      {
+        assertion =
+          cfg.identity.sshKeyCommand == null || lib.hasPrefix "/" (lib.head cfg.identity.sshKeyCommand);
+        message = "safix: safix.identity.sshKeyCommand must name its program by an absolute path, such as a store path; a bare name would be looked up on whatever PATH the installer runs under.";
+      }
+      {
+        assertion = !cfg.identity.generateKey || cfg.identity.keyFile != null;
+        message = "safix: safix.identity.generateKey is set, but safix.identity.keyFile names no file to generate.";
+      }
+    ]
+    ++ map (message: {
+      assertion = false;
+      inherit message;
+    }) (signingErrors cfg);
 
   # The identity is the kind `safix.identity.generateKeyKind` names, asked of
   # age-keygen by name wherever its help names `-pq` (age 1.3.0 and later),
@@ -1046,7 +1074,7 @@ let
       useTmpfs ? (scope == "system" && cfg.installer.useTmpfs),
     }:
     let
-      errors = deploymentErrors cfg;
+      errors = signingErrors cfg ++ deploymentErrors cfg;
       pending = isPending cfg;
       # Nothing opens a pending machine's documents, which may not have been
       # written yet, so its manifest names them as text and is held to its schema.
@@ -1104,11 +1132,15 @@ let
           }
           // lib.optionalAttrs pending { pendingMachine = cfg.machine; }
         );
-        checkPhase = ''
-          ${cfg.installer.validationPackage}/bin/safix install --check-mode=${
-            if validate then "document" else "manifest"
-          } --ignore-passwd "$out"
-        '';
+        checkPhase =
+          if signed cfg then
+            (verifier { inherit cfg pkgs; }).manifestCheck (if pending then [ ] else files)
+          else
+            ''
+              ${cfg.installer.validationPackage}/bin/safix install --check-mode=${
+                if validate then "document" else "manifest"
+              } --ignore-passwd "$out"
+            '';
       };
 in
 {
@@ -1137,6 +1169,8 @@ in
     exportEnvironment
     boundedInstall
     makeManifest
+    signed
+    publicDependency
     privatePath
     darwinReloadRefusals
     phaseSuffix

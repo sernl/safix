@@ -301,6 +301,9 @@ in
       };
     })
     (lib.mkIf (!cfg.enable) {
+      system.activationScripts.openssh.text = lib.mkIf (common.signed cfg) (
+        lib.mkAfter (common.publicDependency { inherit cfg pkgs; })
+      );
       system.activationScripts.postActivation.text = lib.mkAfter cfg.removal;
     })
     # Outside the enable gate, so a host brought up with no secrets mints the

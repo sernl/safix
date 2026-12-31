@@ -83,6 +83,9 @@ fn signature_binds_path_bytes_absence_and_directory_authority() -> Result<()> {
     signers.get_mut("alice").unwrap().directories = Some(BTreeSet::from([directory.into()]));
     verify_file(&signed, &repository, &signers, path, bytes, directory)?;
     let other = "encrypted/users/private2";
+    let mut verifier = Verifier::new(&signers);
+    Statement::verify_with(&signed, &repository, &mut verifier, path, directory)?;
+    assert!(Statement::verify_with(&signed, &repository, &mut verifier, path, other).is_err());
     assert!(verify_file(&signed, &repository, &signers, path, bytes, other).is_err());
     assert!(record.sign(&author, &signers, other).is_err());
     signers.get_mut("alice").unwrap().directories = Some(BTreeSet::new());

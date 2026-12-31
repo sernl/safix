@@ -2504,11 +2504,11 @@ fn install_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
                 if let Some(named) = other.strip_prefix(grammar::CHECK_MODE.spelling) {
                     // The usage form rather than an unknown-option refusal:
                     // the option is known and its value is not, and the form
-                    // is where the three accepted spellings are written down
+                    // is where the accepted spellings are written down
                     // once.
                     options.check_mode =
                         install::CheckMode::parse(named).ok_or(Refusal::Usage { form: FORM })?;
-                } else if other.starts_with('-') || manifest.is_some() {
+                } else if (other.starts_with('-') && other != "-") || manifest.is_some() {
                     return Err(Refusal::Usage { form: FORM });
                 } else {
                     manifest = Some(other.to_owned());
@@ -2520,6 +2520,9 @@ fn install_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     let Some(manifest) = manifest else {
         return Err(Refusal::Usage { form: FORM });
     };
+    if manifest == "-" && options.check_mode != install::CheckMode::Signed {
+        return Err(Refusal::Usage { form: FORM });
+    }
 
     if install::dry_activation_requested() {
         options.dry_run = true;

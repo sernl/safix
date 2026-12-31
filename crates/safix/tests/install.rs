@@ -485,14 +485,33 @@ fn an_installing_run_with_no_runtime_directory_refuses_naming_what_it_asked() {
 }
 
 #[test]
-fn an_unknown_check_mode_is_refused_naming_the_three() {
+fn an_unknown_check_mode_is_refused_naming_the_modes() {
     let store = Store::new("mode");
     let path = store.write("mode", &store.manifest());
 
     store
         .install(&["install", "--check-mode=sopsfile", path.to_str().unwrap()])
-        .expect_refusal("there are three modes and that is not one of them")
-        .says("--check-mode=off|manifest|document");
+        .expect_refusal("an unknown check mode must not install")
+        .says("--check-mode=off|manifest|document|signed");
+}
+
+#[test]
+fn a_signed_check_requires_the_builds_own_verification_inputs() {
+    let store = Store::new("signed");
+    let path = store.write("manifest", &store.manifest());
+    store
+        .install(&["install", "--check-mode=signed", path.to_str().unwrap()])
+        .expect_refusal("a manifest alone supplies no signing authority")
+        .says("verification plan");
+    store
+        .install(&["install", "-", "--check-mode=signed"])
+        .expect_refusal("a public-only check needs the same plan")
+        .says("verification plan");
+    store
+        .install(&["install", "--check-mode=document", "-"])
+        .expect_refusal("only a signed public check may omit the manifest")
+        .says("usage: safix install");
+    assert_eq!(std::fs::read_dir(&store.runtime).unwrap().count(), 0);
 }
 
 #[test]

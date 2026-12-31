@@ -294,7 +294,7 @@ pub(crate) const FORCE: Flag = Flag::switch("--force");
 /// `--check-mode=<mode>`.
 pub(crate) const CHECK_MODE: Flag = Flag {
     spelling: "--check-mode=",
-    value: Some(Kind::Words(&["off", "manifest", "document"])),
+    value: Some(Kind::Words(&["off", "manifest", "document", "signed"])),
     repeatable: false,
     joined: true,
     offered: true,
@@ -889,7 +889,7 @@ pub(crate) const PROVIDER: Grammar = Grammar {
 /// `safix install`.
 pub(crate) const INSTALL: Grammar = Grammar {
     name: "install",
-    form: "install <manifest> [--check-mode=off|manifest|document] \
+    form: "install <manifest> [--check-mode=off|manifest|document|signed] \
            [--ignore-passwd] [--dry-run]",
     summary: "what an activation runs",
     forms: &[form(&[CHECK_MODE, IGNORE_PASSWD, DRY_RUN], &[Kind::Path])],

@@ -14,6 +14,8 @@ let
   };
   cfg = config.safix;
   systemManager = args.safixSystemManager or false;
+  publicOnly = common.signed cfg && !cfg.enable;
+  publicCheck = common.publicDependency { inherit cfg pkgs; };
 in
 {
   imports = [
@@ -23,6 +25,33 @@ in
         inherit cfg;
         platform = if systemManager then "System Manager" else "NixOS";
       };
+    }
+    {
+      config =
+        if systemManager then
+          {
+            systemd.services.safix-verify-public = lib.mkIf publicOnly {
+              script = publicCheck;
+              wantedBy = [ "sysinit.target" ];
+              requiredBy = [ "sysinit-reactivation.target" ];
+              partOf = [ "sysinit-reactivation.target" ];
+              before = [
+                "sysinit-reactivation.target"
+                "sysinit.target"
+              ];
+              after = [ "local-fs.target" ];
+              unitConfig.DefaultDependencies = false;
+              serviceConfig = {
+                Type = "oneshot";
+                RemainAfterExit = true;
+              };
+              restartIfChanged = false;
+            };
+          }
+        else
+          {
+            system.activationScripts.safixVerifyPublic = lib.mkIf publicOnly (lib.stringAfter [ ] publicCheck);
+          };
     }
   ];
 

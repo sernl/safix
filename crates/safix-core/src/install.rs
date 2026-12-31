@@ -3,9 +3,8 @@
 //! This is the half of safix that runs on the host being activated rather than
 //! at an operator's terminal. Nobody types `safix install`; a NixOS activation
 //! script or a home-manager activation entry does, against a manifest the nix
-//! half built in the store. The manifest is the whole input — which is why
-//! `userMode` is a field of it rather than a flag, and why the two check modes
-//! validate the artifact rather than an argument vector.
+//! half built in the store. A signed build also supplies a verification
+//! plan, which is not part of the manifest that reaches the host.
 //!
 //! # The schema is here, and only here
 //!
@@ -50,6 +49,8 @@
 //! reload hook is refused, launchd having no reload verb. Every platform tool
 //! is named by an absolute path on the sealed system volume, which is as fixed
 //! as a store path and is not something nixpkgs ships.
+
+mod verify;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{DirBuilder, File, OpenOptions, Permissions};
@@ -443,6 +444,9 @@ pub enum CheckMode {
     /// the clear. That is what makes this the mode the manifest derivation's
     /// own check phase runs in, inside a build sandbox holding no identity.
     Document,
+    /// Check the build's signed inventory and, for an installation, do
+    /// everything [`CheckMode::Document`] does on the same document bytes.
+    Signed,
 }
 
 impl CheckMode {
@@ -453,6 +457,7 @@ impl CheckMode {
             "off" => Some(Self::Off),
             "manifest" => Some(Self::Manifest),
             "document" => Some(Self::Document),
+            "signed" => Some(Self::Signed),
             _ => None,
         }
     }
@@ -520,6 +525,9 @@ struct Resolved {
 /// read, a document that does not decrypt, a mount it cannot make, and any
 /// filesystem step that fails.
 pub fn run(manifest_path: &Path, options: &Options, progress: &dyn Progress) -> Result<()> {
+    if options.check_mode == CheckMode::Signed && manifest_path == Path::new("-") {
+        return verify::check(&BTreeMap::new());
+    }
     let manifest = load(manifest_path)?;
     manifest.validate_version()?;
     match &manifest.pending_machine {
@@ -558,8 +566,11 @@ fn install(mut manifest: Manifest, options: Options, progress: &dyn Progress) ->
         templates.iter().map(|(entry, _)| entry),
         options.ignore_passwd,
     )?);
-    if options.check_mode == CheckMode::Document {
-        check_documents(&manifest)?;
+    if options.check_mode == CheckMode::Signed && manifest.pending_machine.is_some() {
+        return verify::check(&BTreeMap::new());
+    }
+    if matches!(options.check_mode, CheckMode::Document | CheckMode::Signed) {
+        check_documents(&manifest, options.check_mode)?;
     }
     if options.check_mode != CheckMode::Off {
         return Ok(());
@@ -1838,7 +1849,7 @@ fn assemble_identity_with(
 /// [`Error::FileUnreadable`] when a named document is absent or unreadable,
 /// [`Error::SopsDocumentUnreadable`] when it is not YAML, and
 /// [`Error::ManifestKeyMissing`] when a declared key is not in it.
-fn check_documents(manifest: &Manifest) -> Result<()> {
+fn check_documents(manifest: &Manifest, mode: CheckMode) -> Result<()> {
     let distinct: BTreeSet<_> = manifest
         .secrets
         .iter()
@@ -1851,6 +1862,9 @@ fn check_documents(manifest: &Manifest) -> Result<()> {
             cause,
         })?;
         documents.insert(path, bytes);
+    }
+    if mode == CheckMode::Signed {
+        verify::check(&documents)?;
     }
     for entry in &manifest.secrets {
         let bytes = documents
@@ -3013,7 +3027,8 @@ mod tests {
 
         // No identity is named anywhere and no sops is reachable: a check that
         // decrypted could not pass this.
-        check_documents(&manifest).expect("the key is in the document's cleartext structure");
+        check_documents(&manifest, CheckMode::Document)
+            .expect("the key is in the document's cleartext structure");
     }
 
     #[test]
@@ -3034,7 +3049,8 @@ mod tests {
         );
         let manifest: Manifest = serde_json::from_value(json).expect("it parses");
 
-        let refusal = check_documents(&manifest).expect_err("that key is not in it");
+        let refusal =
+            check_documents(&manifest, CheckMode::Document).expect_err("that key is not in it");
         assert_eq!(refusal.code().as_str(), "safix::manifest_key_missing");
         assert!(refusal.to_string().contains("services/nginx/absent"));
         assert!(refusal.to_string().contains("secrets.yaml"));
@@ -3050,7 +3066,8 @@ mod tests {
         );
         let manifest: Manifest = serde_json::from_value(json).expect("it parses");
 
-        let refusal = check_documents(&manifest).expect_err("nothing is there to open");
+        let refusal =
+            check_documents(&manifest, CheckMode::Document).expect_err("nothing is there to open");
         assert_eq!(refusal.code().as_str(), "safix::file_unreadable");
         assert!(refusal.to_string().contains("/nowhere/at/all.yaml"));
     }

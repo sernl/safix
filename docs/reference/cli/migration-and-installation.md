@@ -102,7 +102,7 @@ A bare `safix migrate plan` is refused with `safix::usage`, which names both the
 ## install
 
 ```text
-safix install <manifest> [--check-mode=off|manifest|document] [--ignore-passwd] [--dry-run]
+safix install <manifest> [--check-mode=off|manifest|document|signed] [--ignore-passwd] [--dry-run]
 ```
 
 Installs a manifest: decrypts raw age or SOPS YAML, JSON, dotenv, INI and binary documents with the configured age, SSH or GnuPG identities, renders templates into a private generation, publishes it, then runs the service hooks of the values that changed.
@@ -115,7 +115,9 @@ At home scope on Linux it is under the session's runtime directory, a tmpfs whos
 
 `--check-mode=manifest` validates the schema, the version, every mode's octal parse and every owner and group, and opens no document.
 `--check-mode=document` also opens each distinct document and verifies that every declared key is in it, from the public ciphertext structure: SOPS keeps mapping keys in the clear, and a raw age document is read only as a whole, by its header.
-Neither check mode decrypts anything or needs a key, and neither proves that the runtime identities can decrypt.
+`--check-mode=signed` also verifies the signatures against a plan the Nix build supplies on standard input.
+With `-` instead of a manifest it checks the public outputs alone.
+None of these checks decrypts anything, needs a private key or proves that the runtime identities can decrypt.
 
 `--ignore-passwd` skips every user, group and keys-group lookup and sets ownership to 0, for a check inside a nix build, where those users do not exist, and for a dry activation.
 
@@ -125,17 +127,16 @@ Neither check mode decrypts anything or needs a key, and neither proves that the
 ### Options
 
 ```text
---check-mode=off|manifest|document  how much of the manifest to verify, and stop;
-                                    off, the default, installs
---ignore-passwd                     skip user and group lookups; owner 0
---dry-run                           decrypt and render, publish nothing
+--check-mode=off|manifest|document|signed  how much to verify; off installs
+--ignore-passwd                           skip user and group lookups; owner 0
+--dry-run                                 decrypt and render, publish nothing
 ```
 
 ### What it writes
 
 A new generation holding the installed files, the links that point at it, and the removal of older generations; then whatever the service hooks do.
 An entry delivered as a copy is written as a regular file at its path instead of a link, and the store's record of copies, `copies.json`, names it; a copy whose entry is gone is deleted after the generation is published.
-`--check-mode=manifest`, `--check-mode=document` and `--dry-run` publish nothing.
+`--check-mode=manifest`, `--check-mode=document`, `--check-mode=signed` and `--dry-run` publish nothing.
 
 ### Exit status
 
