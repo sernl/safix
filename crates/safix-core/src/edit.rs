@@ -207,6 +207,7 @@ pub fn run(
     workspace.refuse_public_output(user, name, placement)?;
     let relative = placement.file.clone();
     let key = placement.key.clone();
+    workspace.prepare_write(&relative)?;
 
     log(
         progress,

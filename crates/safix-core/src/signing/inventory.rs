@@ -14,6 +14,7 @@ pub(super) struct Document {
     pub owners: BTreeSet<String>,
     pub statement: Option<Vec<u8>>,
     pub loaded: bool,
+    pub approved: bool,
 }
 pub(super) type Inventory = BTreeMap<String, Document>;
 

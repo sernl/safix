@@ -633,8 +633,8 @@ fn preflight(
         .map(|file| (workspace.vault_root(), file.as_str()))
         .collect();
     set::refuse_bad_repository_state(workspace, &touches)?;
-    for file in &distinct {
-        workspace.prepare_write(file)?;
+    for placement in &records.stamps {
+        workspace.prepare_write(&placement.file)?;
     }
     Ok(distinct)
 }

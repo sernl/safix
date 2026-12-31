@@ -485,6 +485,18 @@ impl Workspace {
             .map_or_else(|| self.vault_root(), crate::signing::Session::root)
     }
 
+    /// Challenge the signer before consuming a source whose target files are not yet known.
+    ///
+    /// # Errors
+    ///
+    /// Returns a signing refusal when no declared signer can sign the challenge.
+    pub fn prepare_import(&self) -> Result<()> {
+        if let Some(session) = &self.signed {
+            session.author(self)?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn prepare_write(&self, file: &str) -> Result<()> {
         if let Some(session) = &self.signed {
             session.approve(self, file)?;

@@ -342,6 +342,9 @@ pub fn run_missing_among(
         .map(|file| (workspace.vault_root(), file.as_str()))
         .collect();
     refuse_bad_repository_state(workspace, &touches)?;
+    for file in &files {
+        workspace.prepare_write(file)?;
+    }
     if wanted.is_empty() {
         progress.write(&format!(
             "safix: every required entry {user} holds has a value or a generator\n"

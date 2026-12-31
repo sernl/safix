@@ -142,6 +142,7 @@ pub(crate) fn import_command(arguments: &[String]) -> Result<ExitCode, Refusal> 
         Some(user) => user,
         None => workspace.default_user()?,
     };
+    workspace.prepare_import()?;
     let source = import::open(argument, format)?;
     if declare && let Some(fresh) = import::declare(&workspace, &Terminal, &user, &source, &only)? {
         workspace = fresh;

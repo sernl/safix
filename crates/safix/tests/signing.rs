@@ -265,6 +265,40 @@ fn pruning_an_orphan_removes_it_from_history_tip() {
 }
 
 #[test]
+fn a_generated_public_output_and_its_private_key_share_a_statement() {
+    let p = Project::with_entries(
+        r#"DEPLOY_KEY = { held_by = "alice", type = "ssh_private_key", generate = { files = { DEPLOY_PUBLIC = { output = "public", secret = false } } } }
+DEPLOY_PUBLIC = { held_by = "alice" }"#,
+    );
+    p.run(&["generate", "alice", "deploy_key"], None)
+        .expect_success("generate the keypair");
+    p.run(&["get", "alice", "deploy_public"], None)
+        .expect_success("verify the generated public output");
+    p.run(&["check"], None).expect_success("verify all records");
+}
+
+#[test]
+fn challenge_the_author_before_editing_or_reading_import_input() {
+    let p = Project::new();
+    fs::remove_file(&p.key).unwrap();
+    for args in [
+        &["edit", "--allow-disk-staging", "alice", "api_token"][..],
+        &["import", "alice", "-"],
+    ] {
+        let run = p.fixture.run_env(
+            args,
+            Some("not an import"),
+            &[("SAFIX_SIGNING_KEY", &p.key), ("EDITOR", "/absent/editor")],
+        );
+        assert!(
+            !run.succeeded() && run.stderr.contains("SAFIX_SIGNING_KEY"),
+            "{args:?} {}",
+            run.stderr
+        );
+    }
+}
+
+#[test]
 fn a_forged_public_output_is_refused_before_display() {
     let p = Project::with_entries(
         r#"WG_KEY = { held_by = "alice", type = "wireguard_private_key", generate = { files = { WG_PUBLIC = { output = "public", secret = false } } } }

@@ -458,12 +458,27 @@ impl Session {
     pub(crate) fn approve(&self, ws: &Workspace, file: &str) -> Result<()> {
         self.ensure(ws, file)?;
         let author = self.author(ws)?;
-        let files = self.files()?;
-        let doc = files.get(file).ok_or_else(|| {
+        let mut files = self.files()?;
+        let doc = files.get_mut(file).ok_or_else(|| {
             fail(format!(
                 "No signed placement for {file}. Check the declaration."
             ))
         })?;
+        if doc.approved {
+            return Ok(());
+        }
+        self.approve_audience(ws, file, author, doc)?;
+        doc.approved = true;
+        Ok(())
+    }
+
+    fn approve_audience(
+        &self,
+        ws: &Workspace,
+        file: &str,
+        author: &Author,
+        doc: &super::inventory::Document,
+    ) -> Result<()> {
         super::permitted(&self.roster.signers, author.name(), Some(&doc.directory))?;
         let audience = crate::fix::file_audience(ws.audiences()?, file).ok_or_else(|| {
             crate::Error::NoAudienceForFile {
