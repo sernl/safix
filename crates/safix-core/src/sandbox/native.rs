@@ -222,7 +222,7 @@ impl NativeShell {
             command.arg("--bind").arg(root).arg(root);
         }
         command
-            .args(["--remount-ro", "/", "--chdir"])
+            .args(["--remount-ro", "/dev", "--remount-ro", "/", "--chdir"])
             .arg(staging.unwrap_or(Path::new("/")))
             .arg("--");
     }
