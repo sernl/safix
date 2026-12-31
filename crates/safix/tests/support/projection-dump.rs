@@ -77,15 +77,37 @@ fn canonicalize(input: &Path, output: &Path) -> ExitCode {
     }
 }
 
+fn installation(root: &Path, machine: &str, user: &str) -> ExitCode {
+    let user = (!user.is_empty()).then_some(user);
+    let mut installed = match declaration_file::resolve_machine(root, machine, user) {
+        Ok(i) => i,
+        Err(e) => return fail(&e.to_string()),
+    };
+    for s in &mut installed.secrets {
+        if s.path.is_empty() {
+            s.path = format!("/run/safix/{}", s.name);
+        }
+    }
+    for t in &mut installed.templates {
+        if t.path.is_empty() {
+            t.path = format!("/run/safix/{}", t.name);
+        }
+    }
+    let value = serde_json::json!({"secrets":installed.secrets,"templates":installed.templates,"keyFile":installed.age_key_file,"sshKeyPaths":installed.age_ssh_key_paths.unwrap_or_default(),"useTmpfs":installed.use_tmpfs,"keepGenerations":installed.keep_generations,"logging":installed.logging});
+    print!("{value}");
+    ExitCode::SUCCESS
+}
+
 fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let words: Vec<&str> = arguments.iter().map(String::as_str).collect();
     match words.as_slice() {
         ["resolve", file, root, out] => resolve(Path::new(file), Path::new(root), Path::new(out)),
+        ["install", root, machine, user] => installation(Path::new(root), machine, user),
         ["refusal", file, root] => refusal(Path::new(file), Path::new(root)),
         ["canonicalize", input, output] => canonicalize(Path::new(input), Path::new(output)),
         _ => fail(
-            "usage: resolve <file> <root> <out> | refusal <file> <root> | canonicalize <in> <out>",
+            "usage: resolve <file> <root> <out> | install <root> <machine> <user> | refusal <file> <root> | canonicalize <in> <out>",
         ),
     }
 }

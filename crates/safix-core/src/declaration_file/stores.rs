@@ -2306,6 +2306,31 @@ fn uniform(target: &Target, mut settings: Map<String, Value>) -> Value {
     json!({ "settings": settings, "mappings": mappings })
 }
 
+fn include_group(
+    reader: &Reader<'_>,
+    table: &Map<String, Value>,
+    at: &str,
+    users: &mut Vec<String>,
+) -> Result<()> {
+    if let Some(group) = table.get("group") {
+        let fleet = &reader.declarations.fleet;
+        let group = group
+            .as_str()
+            .filter(|g| fleet.groups.contains_key(*g))
+            .ok_or_else(|| reader.invalid(at, "unknown mirror group"))?;
+        users.extend(
+            fleet
+                .expanded(group)
+                .into_iter()
+                .filter(|n| reader.declarations.users.contains_key(*n))
+                .map(str::to_owned),
+        );
+        users.sort();
+        users.dedup();
+    }
+    Ok(())
+}
+
 /// Every mirror's mappings, per target, sorted by id; refused as the nix
 /// expansion refuses them.
 fn expand(
@@ -2316,19 +2341,22 @@ fn expand(
 ) -> Result<BTreeMap<&'static str, Vec<Value>>> {
     let mirrors = reader.object(mirrors, "[mirrors]")?;
     let mut expanded: BTreeMap<&'static str, BTreeMap<String, Value>> = BTreeMap::new();
-    let mut known: Vec<&str> = vec!["users", "names", "scopes"];
+    let mut known: Vec<&str> = vec!["users", "names", "scopes", "group"];
     known.extend(targets().map(|t| t.table));
     for (mirror, value) in mirrors {
         let at = format!("[mirrors.{mirror}]");
         let table = reader.object(value, &at)?;
         reader.known(table, &at, &known)?;
-        let users = reader.strings(table, &at, "users")?;
+        let mut users = reader.strings(table, &at, "users")?;
         let names = match table.get("names") {
             None => vec!["*".to_owned()],
             Some(_) => reader.strings(table, &at, "names")?,
         };
         let where_ = format!("flake.safix.mirrors.{mirror}");
-        if let Some(stranger) = users.iter().find(|u| !reader.placements.contains_key(*u)) {
+        if let Some(stranger) = users
+            .iter()
+            .find(|u| !reader.declarations.users.contains_key(*u))
+        {
             return Err(reader.invalid(
                 &at,
                 format!(
@@ -2336,6 +2364,7 @@ fn expand(
                 ),
             ));
         }
+        include_group(reader, table, &at, &mut users)?;
         reader.names_only_stored(&at, &where_, &names)?;
         let scopes = match table.get("scopes") {
             None => None,
@@ -2351,7 +2380,7 @@ fn expand(
                 format!("{where_}.scopes names '{unknown}', which [scopes] does not declare"),
             ));
         }
-        if users.is_empty() {
+        if users.is_empty() && !table.contains_key("group") {
             return Err(reader.invalid(&at, format!("{where_} covers no user: declare users")));
         }
         if !targets().any(|t| table.contains_key(t.table)) {

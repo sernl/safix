@@ -24,6 +24,11 @@ A change to it is a breaking change whether or not any rust changed.
   It names new SOPS recipients and asks for approval before granting access.
   `safix merge --setup` installs an optional merge driver for the current clone.
 
+- `safix.toml` declares machines, services, groups, organizations, silo sets, personal host and tag overrides, machine installations, scripts, hooks, vaults, extra governed files and group mirrors.
+  Use `shared_with` to grant an entry to any subject.
+  Both resolvers read these tables, which older releases refused.
+- `safix migrate plan` writes machine and group grants, paths and supported sops-nix templates in `declarations.toml`.
+
 ### Fixed
 
 - `safix check` and commands that read an unmerged document now name the file and point to `safix merge`.

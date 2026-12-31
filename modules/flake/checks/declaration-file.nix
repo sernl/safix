@@ -85,6 +85,9 @@
         asked-delivery = "asked-delivery";
         age-plugins = "age-plugins";
         recovery-keys = "recovery-keys/child";
+        fleet = "fleet";
+        opaque = "opaque";
+        script = "script";
       };
 
       refused = builtins.attrNames (builtins.readDir (fixtures + "/refused"));
@@ -98,6 +101,127 @@
             { flake.safix.declarationFile = file; }
           ];
         };
+
+      machineView =
+        platform: registry: machine: user: extra:
+        let
+          common = import ../../consume/common.nix {
+            inherit lib;
+            scope = "system";
+          };
+          evaluated = lib.evalModules {
+            modules = [
+              (
+                { config, ... }:
+                let
+                  cfg = config.safix;
+                in
+                {
+                  options.assertions = lib.mkOption {
+                    type = lib.types.listOf lib.types.raw;
+                    default = [ ];
+                  };
+                  options.safix =
+                    common.sharedOptions {
+                      inherit cfg;
+                      userDefault = null;
+                      userDefaultText = "none";
+                      hostnameDefault = null;
+                      hostnameDefaultText = "none";
+                      secretsType = lib.types.attrsOf (common.secretEntryType { inherit cfg; });
+                    }
+                    // {
+                      installer =
+                        common.installerOptions { inherit cfg pkgs; }
+                        //
+                          lib.genAttrs
+                            ([
+                              "useTmpfs"
+                              "acceptHibernation"
+                            ])
+                            (
+                              _:
+                              lib.mkOption {
+                                type = lib.types.bool;
+                                default = false;
+                              }
+                            );
+                      initrd.acceptUnencryptedIdentity = lib.mkOption {
+                        type = lib.types.bool;
+                        default = false;
+                      };
+                    };
+                  config = lib.mkMerge [
+                    (common.machineDefaults { inherit cfg platform; })
+                    {
+                      safix = {
+                        inherit user;
+                        machine = if user == null then machine else null;
+                        hostname = if user == null then null else machine;
+                        tags = if user == null then [ ] else registry.subjects.machines.${machine}.tags;
+                        lib = registry;
+                        secrets = common.resolvedFor {
+                          inherit cfg;
+                          target = config;
+                        };
+                      };
+                    }
+                  ];
+                }
+              )
+              { safix = extra; }
+            ];
+          };
+          cfg = evaluated.config.safix;
+          failures = lib.filter (a: !a.assertion) evaluated.config.assertions;
+          entry =
+            e:
+            (common.entryManifest e)
+            // {
+              sopsFile = lib.removePrefix (toString fixtures + "/") (toString e.sopsFile);
+            };
+        in
+        if failures != [ ] then
+          throw (builtins.head failures).message
+        else
+          {
+            inherit (cfg.identity) keyFile sshKeyPaths;
+            inherit (cfg.installer) keepGenerations useTmpfs;
+            logging = {
+              keyImport = builtins.elem "keyImport" cfg.installer.log;
+              secretChanges = builtins.elem "secretChanges" cfg.installer.log;
+            };
+            secrets = map entry (lib.attrValues cfg.secrets);
+            templates = common.templateManifests cfg;
+          };
+
+      fleet = (vault (fixtures + "/fleet/safix.toml")).config.flake.safix.lib;
+      installation = platform: user: machineView platform fleet "web" user { };
+      overridden = machineView "NixOS" fleet "web" null {
+        installer.keepGenerations = 4;
+        identity.keyFile = "/etc/keys/host";
+        templates.env.content = "local";
+        convertedSecrets.cert = {
+          from = "cert_source";
+          type = "x509_certificate";
+          mode = "0600";
+        };
+      };
+      checkedInstallation =
+        assert !((vault (fixtures + "/minimal/safix.toml")).config.flake.safix.lib ? machineSettings);
+        assert overridden.keepGenerations == 4 && overridden.keyFile == "/etc/keys/host";
+        assert (builtins.head overridden.templates).content == "local";
+        assert (lib.findFirst (s: s.name == "cert") { } overridden.secrets).mode == "0600";
+        assert !(builtins.tryEval (installation "nix-darwin" null)).success;
+        assert (machineView "nix-darwin" fleet "spare" null { }).templates == [ ];
+        assert installation "NixOS" null == installation "Finix" null;
+        assert installation "NixOS" null == installation "System Manager" null;
+        installation "NixOS" null;
+      compareInstallation = suffix: user: expected: ''
+        ${dump} install ${fixtures}/fleet web "${user}" > rust/${suffix}.json
+        ${dump} canonicalize ${pkgs.writeText suffix (builtins.toJSON expected)} nix/${suffix}.json
+        diff <(tr ',' '\n' < nix/${suffix}.json) <(tr ',' '\n' < rust/${suffix}.json)
+      '';
 
       # Every attribute the runtime reads, by the name the dump writes it under.
       attributes = [
@@ -175,6 +299,8 @@
               projection.bitwarden
               projection.onepassword
               projection.stores
+              projection.governedFiles
+              (projection.machineSettings or { })
             ] (projection.violations == [ ])
           );
         in
@@ -516,6 +642,8 @@
                 fi
               '') accepted
             )}
+            ${compareInstallation "system" "" checkedInstallation}
+            ${compareInstallation "person" "alice" (installation "NixOS" "alice")}
             [ "$failed" = 0 ]
             touch "$out"
           '';

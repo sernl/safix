@@ -216,6 +216,10 @@ in
       };
 
   config = lib.mkMerge [
+    (common.machineDefaults {
+      inherit cfg;
+      platform = "nix-darwin";
+    })
     {
       safix.secrets =
         let

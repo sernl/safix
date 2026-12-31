@@ -19,17 +19,21 @@ mod contract;
 pub mod edit;
 mod expand;
 mod fallback;
+mod fleet;
+mod machine;
 mod merge;
 pub(crate) mod names;
 mod parse;
 mod policy;
 mod resolve;
 mod stores;
+mod vault;
 
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
+pub use machine::{MachineInstall, resolve_machine};
 pub use merge::Declarations;
 pub(crate) use merge::read_files;
 pub use parse::{DeclarationFile, Resolver};
@@ -173,6 +177,11 @@ pub fn resolve(declarations: &Declarations) -> Result<Projection> {
                 Value::String(declarations.project.require_reason.as_str().to_owned())
             }
             Attribute::AgePlugins => registry.age_plugins.to_json(),
+            Attribute::Subjects => registry.fleet.subjects(),
+            Attribute::VaultDeclared => serde_json::json!(registry.fleet.vault.is_some()),
+            Attribute::VaultCreationRulesText => policy::vault_rules(&resolved),
+            Attribute::OnboardingHook => serde_json::json!(registry.fleet.onboarding_hook),
+            Attribute::EnrollHook => serde_json::json!(registry.fleet.enroll_hook),
             Attribute::PolicyText => continue,
             Attribute::Keepassxc
             | Attribute::Pass

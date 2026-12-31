@@ -64,6 +64,7 @@ pub(crate) struct Storing {
     pub(crate) sops_key: Option<String>,
     pub(crate) rotation: Option<String>,
     pub(crate) mode: Option<String>,
+    pub(crate) path: Option<String>,
     pub(crate) owner: Option<String>,
     pub(crate) group: Option<String>,
     pub(crate) needed_for: String,
@@ -79,7 +80,7 @@ pub(crate) struct Storing {
 /// What generates a stored declaration's value: its type and its `generate`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Generating {
-    pub(crate) kind: TypedKind,
+    pub(crate) kind: Option<TypedKind>,
     pub(crate) written: Generate,
 }
 
@@ -140,6 +141,7 @@ pub struct Declarations {
     pub(crate) file: String,
     pub(crate) project: Project,
     pub(crate) users: BTreeMap<String, User>,
+    pub(crate) fleet: super::fleet::Fleet,
     pub(crate) storage: Storage,
     pub(crate) rotation: BTreeMap<String, String>,
     pub(crate) age_plugins: BTreeMap<String, crate::recipient::Plugin>,
@@ -301,6 +303,7 @@ fn visit(
 /// Merge files given ancestors first; the last is the file the run named.
 fn merge(files: Vec<DeclarationFile>) -> Result<Declarations> {
     let mut users = BTreeMap::new();
+    let mut fleet = super::fleet::Fleet::default();
     let mut storage = parse::Storage::default();
     let mut rotation = BTreeMap::new();
     let mut age_plugins = BTreeMap::new();
@@ -312,6 +315,7 @@ fn merge(files: Vec<DeclarationFile>) -> Result<Declarations> {
     let mut last = None;
     for file in files {
         users.extend(file.users);
+        fleet.overlay(file.fleet);
         storage.encrypted = file.storage.encrypted.or(storage.encrypted);
         storage.plaintext_outputs = file.storage.plaintext_outputs.or(storage.plaintext_outputs);
         storage.generator_records = file.storage.generator_records.or(storage.generator_records);
@@ -354,6 +358,20 @@ fn merge(files: Vec<DeclarationFile>) -> Result<Declarations> {
         users: &users,
         recovery_keys: &recovery_keys,
     };
+    for (name, user) in &users {
+        for scope in user.per_host.values().chain(user.per_tag.values()) {
+            for update in scope.add.values().chain(scope.force.values()) {
+                if let Some(policy) = &update.rotation
+                    && !rotation.contains_key(policy)
+                {
+                    return Err(judge.invalid(
+                        &format!("[users.{name}]"),
+                        format!("override names undeclared rotation policy '{policy}'"),
+                    ));
+                }
+            }
+        }
+    }
     let mut effective = BTreeMap::new();
     for (name, profile) in &profiles {
         let base = (name != DEFAULT_PROFILE && profile.defaults.inherit != Some(false))
@@ -378,6 +396,7 @@ fn merge(files: Vec<DeclarationFile>) -> Result<Declarations> {
         file,
         project,
         users,
+        fleet,
         storage,
         rotation,
         age_plugins,
@@ -439,6 +458,7 @@ fn overlay(own: &Declaration, base: &Declaration) -> Declaration {
         sops_key: own.sops_key.clone().or_else(|| base.sops_key.clone()),
         rotation: own.rotation.clone().or_else(|| base.rotation.clone()),
         mode: own.mode.clone().or_else(|| base.mode.clone()),
+        path: own.path.clone().or_else(|| base.path.clone()),
         owner: own.owner.clone().or_else(|| base.owner.clone()),
         group: own.group.clone().or_else(|| base.group.clone()),
         needed_for: own.needed_for.clone().or_else(|| base.needed_for.clone()),
@@ -694,16 +714,23 @@ impl Judge<'_> {
                 "is derived rather than stored, so nothing is generated into it; drop `generate`",
             ));
         }
-        let kind = written
-            .kind
-            .as_deref()
-            .and_then(TypedKind::from_name)
-            .ok_or_else(|| {
-                self.invalid(
-                    at,
-                    "sets `generate` without a `type`; the type is what is generated",
-                )
-            })?;
+        let kind = written.kind.as_deref().and_then(TypedKind::from_name);
+        if kind.is_none()
+            && (!generate.options.is_empty()
+                || generate.script.is_empty() && generate.prompts.is_empty())
+        {
+            return Err(self.invalid(at,"a generator without a type needs a script or persisted prompts and takes no typed options"));
+        }
+        if kind.is_some()
+            && (!generate.script.is_empty()
+                || !generate.prompts.is_empty()
+                || !generate.dependencies.is_empty())
+        {
+            return Err(self.invalid(
+                at,
+                "a typed generator takes no script, prompts or dependencies",
+            ));
+        }
         Ok(Some(Generating {
             kind,
             written: generate.clone(),
@@ -841,7 +868,9 @@ impl Judge<'_> {
         let mut shared_with = written.shared_with.clone().unwrap_or_default();
         self.distinct(at, "shared_with", &shared_with)?;
         for grantee in &shared_with {
-            self.user(at, "shared_with", grantee)?;
+            if self.recovery_keys.contains_key(grantee) {
+                self.user(at, "shared_with", grantee)?;
+            }
             if *grantee == holder {
                 return Err(self.invalid(
                     at,
@@ -902,6 +931,7 @@ impl Judge<'_> {
             sops_key: written.sops_key.clone(),
             rotation: written.rotation.clone(),
             mode: written.mode.clone(),
+            path: written.path.clone(),
             owner: written.owner.clone(),
             group: written.group.clone(),
             needed_for: written
@@ -1046,7 +1076,10 @@ impl Judge<'_> {
                     ));
                 }
             }
-            for option in crate::typed::options::sources(generating.kind) {
+            let Some(kind) = generating.kind else {
+                continue;
+            };
+            for option in crate::typed::options::sources(kind) {
                 let Some(OptionValue::Str(key)) = generating.written.options.get(*option) else {
                     continue;
                 };
@@ -1119,6 +1152,7 @@ fn placement_written(written: &Declaration) -> bool {
         || written.sops_key.is_some()
         || written.rotation.is_some()
         || written.mode.is_some()
+        || written.path.is_some()
         || written.owner.is_some()
         || written.group.is_some()
         || written.needed_for.is_some()
