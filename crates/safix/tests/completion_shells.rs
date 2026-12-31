@@ -39,6 +39,8 @@ fn on_path(program: &str) -> bool {
 /// Absent, a program fails the run when `SAFIX_TEST_REQUIRE_SHELLS` says it
 /// must be there, and is reported and skipped otherwise.
 fn available(programs: &[&str]) -> bool {
+    use std::io::Write as _;
+
     let missing: Vec<&str> = programs
         .iter()
         .copied()
@@ -60,9 +62,12 @@ fn available(programs: &[&str]) -> bool {
         std::env::var_os("SAFIX_TEST_REQUIRE_SHELLS").is_none(),
         "{missing:?} not on PATH (or a bash without `complete`), and this run requires them"
     );
-    eprintln!(
-        "{missing:?} not on PATH (or a bash without `complete`); this test asserts nothing here"
-    );
+    writeln!(
+        std::io::stderr(),
+        "skipped {}: {missing:?} missing from PATH or non-interactive bash without `complete`",
+        std::thread::current().name().unwrap_or("shell test")
+    )
+    .expect("cannot report a skipped shell test");
     false
 }
 
@@ -327,7 +332,7 @@ fn a_hostile_mapping_name_is_not_offered_in_any_shell() {
 /// A cache file with the right key and modes still cannot put a hostile name
 /// on the line: names are held to the alphabet when read back as well.
 #[test]
-fn a_planted_cache_cannot_inject() {
+fn bash_rejects_a_planted_cache() {
     if !available(&["bash"]) {
         return;
     }

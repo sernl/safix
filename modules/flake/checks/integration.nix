@@ -244,7 +244,11 @@ let
   # make that check state an absence and pass — which is how a claim stops being
   # made without anybody deciding to stop making it.
   runOneWith =
-    extra: suite: name: target: filter:
+    extra: suite: name: target: selection:
+    let
+      byPrefix = builtins.isAttrs selection;
+      filter = if byPrefix then selection.prefix else selection;
+    in
     pkgs.runCommand name
       {
         nativeBuildInputs = backends ++ extra;
@@ -259,7 +263,7 @@ let
 
         set +e
         output="$(${suite}/bin/${target} ${
-          if filter == "" then "" else "${filter} --exact"
+          if filter == "" || byPrefix then filter else "${filter} --exact"
         } --nocapture --test-threads 1 2>&1)"
         status=$?
         set -e
@@ -281,6 +285,13 @@ let
             exit 1
             ;;
         esac
+        ${pkgs.lib.optionalString byPrefix ''
+          passed="$(printf '%s\n' "$output" | grep -c '^test ${filter}.* \.\.\. ok$' || true)"
+          if [ "$passed" -lt ${toString selection.minimum} ]; then
+            echo "expected at least ${toString selection.minimum} ${target} tests starting with ${filter}, got $passed" >&2
+            exit 1
+          fi
+        ''}
 
         skipped="$(printf '%s\n' "$output" | grep -c 'skipped for want of the envelope:' || true)"
         echo "${target} ${filter}: $skipped test(s) skipped for want of the envelope"

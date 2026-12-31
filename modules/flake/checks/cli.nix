@@ -2170,7 +2170,10 @@
               });
         in
         {
-          checks.safix-completions-bash = withShells "safix-completions-bash" "bash_completes_entry_names";
+          checks.safix-completions-bash = withShells "safix-completions-bash" {
+            prefix = "bash_";
+            minimum = if pkgs.stdenv.hostPlatform.isDarwin then 4 else 3;
+          };
           checks.safix-completions-zsh = withShells "safix-completions-zsh" "zsh_completes_entry_names";
           checks.safix-completions-zsh-compsys = withShells "safix-completions-zsh-compsys" "zsh_inserts_through_compsys";
           checks.safix-completions-fish = withShells "safix-completions-fish" "fish_completes_entry_names";
@@ -2184,7 +2187,7 @@
           # every shell; changing the bash script to `COMPREPLY=( $(...) )`
           # turned the bash case red on the glob matching `decoy`.
           checks.safix-completions-hostile = withShells "safix-completions-hostile" "a_hostile_mapping_name_is_not_offered_in_any_shell";
-          checks.safix-completions-planted = withShells "safix-completions-planted" "a_planted_cache_cannot_inject";
+          checks.safix-completions-planted = withShells "safix-completions-planted" "bash_rejects_a_planted_cache";
 
           # Ctrl-C during a slow evaluation returns the prompt within two
           # seconds and leaves no evaluation running, in bash and zsh; fish's
