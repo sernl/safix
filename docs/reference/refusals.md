@@ -21,6 +21,7 @@ Its `code` is the code below; see [JSON output](json-output.md#the-refusal-docum
 
 | Code | What it means | Remedy |
 | --- | --- | --- |
+| `safix::signing_refused` | Trust, the roster, a statement or the signing key failed a check | Restore the signed version or [review the change](../guides/signing.md) before signing it |
 | `safix::document_operation` | A ciphertext format or cryptographic subprocess operation failed | It names the operation, the path and a diagnostic carrying no plaintext; where no identity opened the file, it names each place safix looked for one and the variables that name one, as [Which identity decrypts](environment.md#which-identity-decrypts) states |
 | `safix::not_a_repository` | Nothing here is a repository, so no path resolves against one | Run inside the repository holding the declarations, or set `SAFIX_REPO_ROOT` |
 | `safix::nix_eval_failed` | The nix half could not be evaluated | It names the attribute and the root; a nix that ran and refused has already said why on its own stderr |

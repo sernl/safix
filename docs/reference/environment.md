@@ -11,6 +11,19 @@ Variables whose names begin `SAFIX_TEST_`, and the variables the repository's ow
 
 An empty value counts as unset for every variable on this page unless its entry says otherwise.
 
+## File signing
+
+#### `SAFIX_SIGNING_KEY`
+
+The absolute path of a signing key outside the repository and vault, instead of `key` in `[signing]` in your personal `config.toml`.
+Use the public key file for a key held by an SSH agent.
+
+#### `SAFIX_TRUSTED_SIGNERS`
+
+The complete set of SSH `SHA256:` fingerprints for a trusted roster, separated by commas or whitespace.
+An empty list is refused.
+Use a [protected CI setting](../guides/signing.md), never a list supplied by the checkout.
+
 ## Where a run is rooted
 
 #### `SAFIX_REPO_ROOT`

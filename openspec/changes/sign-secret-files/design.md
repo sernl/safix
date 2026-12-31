@@ -108,9 +108,13 @@ Once a clone has a record, a repository without a signing declaration is refused
 
 ## D7. Older versions
 
-A clone refuses a statement whose serial is lower than the highest it has seen for the file, in every command that writes, sends or delivers.
-Checking out an older commit on purpose gives the same picture, so `--allow-older` accepts it for one run and says which files are older.
-A new clone has seen nothing and cannot tell, and neither can a nix build, where going back a generation is normal.
+The clone records the highest serial for each file on each branch, shared across linked worktrees.
+Detached HEAD uses the default branch of `origin`, or `main` if no default is recorded.
+Commands refuse an older statement than that record or any verified statement reachable from HEAD, including when a commit restores an old version.
+Seeing an older file for the first time on another branch prints a note instead of refusing it.
+`--allow-older` accepts an older version for one run and names the file without lowering the record.
+A shallow clone warns that it cannot check complete history.
+A fresh clone cannot detect removed history, and a Nix build has no record of earlier generations.
 A machine without Nix remembers the highest serial it installed, so a deployment of older files is refused there, and `safix host rollback` is the deliberate way back.
 
 ## D8. Signing in every writing command, without surprises

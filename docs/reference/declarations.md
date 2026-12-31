@@ -26,6 +26,13 @@ The secret catalogue: one definition per secret more than one person may hold, s
 
 Who holds what: safix's own custody record, deliberately not a consumer's user registry and never reading one.
 
+#### `flake.safix.signing`
+
+`required` defaults to `false`.
+Set it to `true` and give each signer a public SSH key in `users.<name>.signingKey` or `signing.signers.<name>.key`.
+Limit a key to logical directories with `users.<name>.signingDirectories` or `signing.signers.<name>.directories`.
+Leave at least one signer unrestricted for [roster changes](../guides/signing.md).
+
 #### `flake.safix.declarationFile`
 
 *Type:* null or path. *Default:* `null`.
