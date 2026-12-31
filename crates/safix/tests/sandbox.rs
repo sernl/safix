@@ -96,7 +96,8 @@ esac
             .run_env(&["generate", "alice"], Some("test-\n"), &[NO_NIX])
             .expect_success("validate prompt, dependency and public output");
         let seed = fixture.value(ALICE_FILE, "seed");
-        assert!(fixture.value(ALICE_FILE, "probe") == format!("test-{seed}"));
+        let probe = fixture.value(ALICE_FILE, "probe");
+        assert!(probe.strip_prefix("test-").is_some_and(|rest| rest == seed));
         assert_eq!(
             fixture.public_value("public/safix/users/alice/label/value"),
             "issued"
