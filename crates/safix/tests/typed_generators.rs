@@ -1125,7 +1125,10 @@ fn native_fragments_mint_a_command_and_an_identity_without_nix() {
 #[test]
 fn native_fragments_refuse_a_shell_under_home_before_minting() {
     let fixture = Fixture::new();
-    declared(&fixture, "STAMP = { type = \"command\", generate = { command = \"date +%s\" } }\n");
+    declared(
+        &fixture,
+        "STAMP = { type = \"command\", generate = { command = \"date +%s\" } }\n",
+    );
     fixture
         .run_env(&["fix", "--yes"], None, &[NO_NIX])
         .expect_success("fix");

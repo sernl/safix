@@ -1,0 +1,294 @@
+//! A declaration-file fragment uses the host's commands, never `nix shell`.
+
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use super::{BWRAP_VARIABLE, Backend, SHELL, STORE, backend_of, locate};
+use crate::error::{Error, Result};
+use crate::model::{Generator, TypedKind};
+
+const PROGRAMS: &[&str] = &[
+    "/bin",
+    "/sbin",
+    "/usr/bin",
+    "/usr/sbin",
+    "/usr/local/bin",
+    "/usr/local/sbin",
+];
+const LIBRARIES: &[&str] = &[
+    "/lib",
+    "/lib64",
+    "/usr/lib",
+    "/usr/lib64",
+    "/usr/local/lib",
+    "/usr/local/lib64",
+    "/etc/ld.so.cache",
+];
+const NETWORK: &[&str] = &[
+    "/etc/hosts",
+    "/etc/resolv.conf",
+    "/etc/nsswitch.conf",
+    "/etc/ssl/cert.pem",
+    "/etc/ssl/certs/ca-certificates.crt",
+    "/etc/pki/tls/certs/ca-bundle.crt",
+    "/etc/ca-certificates/extracted/tls-ca-bundle.pem",
+];
+
+fn system_program(path: &Path) -> bool {
+    path.starts_with(STORE)
+        || PROGRAMS.iter().any(|dir| path.starts_with(dir))
+        || (cfg!(target_os = "macos")
+            && ["/opt/homebrew", "/usr/local"].iter().any(|prefix| {
+                let Ok(relative) = path.strip_prefix(prefix) else {
+                    return false;
+                };
+                let mut parts = relative.iter();
+                match parts.next().and_then(|s| s.to_str()) {
+                    Some("bin" | "sbin") => true,
+                    Some("Cellar") => parts.nth(2).is_some_and(|p| p == "bin" || p == "sbin"),
+                    _ => false,
+                }
+            }))
+}
+
+fn unavailable(generator: &str, command: &str, reason: &'static str) -> Error {
+    Error::GeneratorCommandUnavailable {
+        generator: generator.to_owned(),
+        command: command.to_owned(),
+        reason,
+    }
+}
+
+fn resolve(generator: &str, name: &str) -> Result<PathBuf> {
+    let path = Path::new(name);
+    if path.file_name().is_none_or(|file| file != name) {
+        return Err(unavailable(generator, name, "expected a command name"));
+    }
+    let missing = || unavailable(generator, name, "not executable on PATH");
+    let found = locate(path).ok_or_else(missing)?;
+    let real = found.canonicalize().map_err(|_| missing())?;
+    let parent = found
+        .parent()
+        .ok_or_else(missing)?
+        .canonicalize()
+        .map_err(|_| missing())?;
+    if !system_program(&real) || !system_program(&parent) {
+        return Err(unavailable(
+            generator,
+            name,
+            "outside system program directories",
+        ));
+    }
+    Ok(real)
+}
+
+fn commands(record: &Generator) -> impl Iterator<Item = &str> {
+    // `coreutils` is the shared default, not an executable on BSD or BusyBox.
+    let extra: &[&str] = if record.kind == Some(TypedKind::X509Identity) {
+        &["mkdir", "cp", "openssl"]
+    } else {
+        &[]
+    };
+    record
+        .runtime_inputs
+        .iter()
+        .map(String::as_str)
+        .filter(|name| *name != "coreutils")
+        .chain(extra.iter().copied())
+}
+
+pub(crate) struct NativeShell {
+    backend: Backend,
+    launcher: PathBuf,
+    shell: PathBuf,
+    path: OsString,
+    network: bool,
+    store: bool,
+}
+
+impl NativeShell {
+    pub(crate) fn probe(generator: &str, record: &Generator) -> Result<Self> {
+        let shell = resolve(generator, SHELL)?;
+        let mut store = shell.starts_with(STORE);
+        for name in commands(record) {
+            store |= resolve(generator, name)?.starts_with(STORE);
+        }
+        // Preserve PATH order and aliases: BusyBox selects its applet by argv[0].
+        let search = std::env::var_os("PATH").unwrap_or_default();
+        let directories = std::env::split_paths(&search)
+            .filter(|dir| dir.is_absolute())
+            .filter_map(|dir| dir.canonicalize().ok())
+            .filter(|dir| system_program(dir));
+        let path = std::env::join_paths(directories).map_err(|_| {
+            unavailable(
+                generator,
+                SHELL,
+                "a resolved PATH directory contains a colon",
+            )
+        })?;
+        let backend = backend_of(std::env::consts::OS, true)?;
+        let program = match backend {
+            Backend::Bubblewrap => std::env::var_os(BWRAP_VARIABLE).filter(|s| !s.is_empty()),
+            Backend::SandboxExec => None,
+        };
+        let launcher = locate(Path::new(
+            program
+                .as_deref()
+                .unwrap_or_else(|| backend.program().as_ref()),
+        ))
+        .and_then(|path| path.canonicalize().ok())
+        .ok_or_else(|| sandbox_unavailable(backend))?;
+        let this = Self {
+            backend,
+            launcher,
+            shell,
+            path,
+            network: record.network,
+            store,
+        };
+        let result = this
+            .command(
+                None,
+                r#"for cmd; do type -P -- "$cmd" >/dev/null || exit 70; done"#,
+            )
+            .arg(SHELL)
+            .args(commands(record))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        if !result.is_ok_and(|status| status.success()) {
+            return Err(sandbox_unavailable(backend));
+        }
+        if record.kind == Some(TypedKind::X509Identity)
+            && !this
+                .command(None, "openssl version")
+                .stdin(Stdio::null())
+                .output()
+                .is_ok_and(|output| {
+                    output.status.success() && output.stdout.starts_with(b"OpenSSL 3.")
+                })
+        {
+            return Err(unavailable(
+                generator,
+                "openssl",
+                "x509_identity requires OpenSSL 3",
+            ));
+        }
+        Ok(this)
+    }
+
+    pub(crate) fn command(&self, staging: Option<&Path>, script: &str) -> Command {
+        let mut command = Command::new(&self.launcher);
+        command
+            .env_clear()
+            .env("PATH", &self.path)
+            .env("OPENSSL_CONF", "/dev/null");
+        if let Some(root) = staging {
+            command.env("TMPDIR", root);
+        }
+        match self.backend {
+            Backend::Bubblewrap => self.bubblewrap(&mut command, staging),
+            Backend::SandboxExec => self.sandbox_exec(&mut command, staging),
+        }
+        command
+            .arg(&self.shell)
+            .args(["-euo", "pipefail", "-c", script]);
+        command
+    }
+
+    fn bubblewrap(&self, command: &mut Command, staging: Option<&Path>) {
+        command.arg("--unshare-all");
+        if self.network {
+            command.arg("--share-net");
+        }
+        command.args(["--new-session", "--die-with-parent", "--tmpfs", "/"]);
+        // Bind each spelling independently: /bin and /lib can be directories or
+        // symlinks into /usr. Never bind /usr itself or the parent's procfs.
+        for dir in PROGRAMS.iter().chain(LIBRARIES) {
+            command.args(["--ro-bind-try", dir, dir]);
+        }
+        if self.store {
+            command.args(["--ro-bind", STORE, STORE]);
+        }
+        if self.network {
+            for path in NETWORK {
+                command.args(["--ro-bind-try", path, path]);
+            }
+        }
+        command.args(["--dev", "/dev", "--proc", "/proc"]);
+        if let Some(root) = staging {
+            command.arg("--bind").arg(root).arg(root);
+        }
+        command
+            .args(["--remount-ro", "/", "--chdir"])
+            .arg(staging.unwrap_or(Path::new("/")))
+            .arg("--");
+    }
+
+    fn sandbox_exec(&self, command: &mut Command, staging: Option<&Path>) {
+        let mut profile = String::from(DARWIN);
+        if self.store {
+            profile.push_str("(allow file-read* process-exec (subpath \"/nix/store\"))\n");
+        }
+        if self.network {
+            profile.push_str(DARWIN_NETWORK);
+        }
+        if let Some(root) = staging {
+            let mut parameter = OsString::from("ROOT=");
+            parameter.push(root);
+            command.arg("-D").arg(parameter);
+            profile.push_str(
+                "(allow file-read* file-write* process-exec (subpath (param \"ROOT\")))\n",
+            );
+        }
+        command
+            .current_dir(staging.unwrap_or(Path::new("/")))
+            .arg("-p")
+            .arg(profile);
+    }
+}
+
+fn sandbox_unavailable(backend: Backend) -> Error {
+    Error::SandboxUnavailable {
+        backend: backend.program(),
+        supplied_by: match backend {
+            Backend::Bubblewrap => {
+                "Install bubblewrap (bwrap on PATH or SAFIX_BWRAP). Allow unprivileged user namespaces for bwrap; on Ubuntu ask the administrator for an AppArmor profile allowing userns for that executable. In a container, the runtime must permit nested namespaces and mounts."
+            }
+            Backend::SandboxExec => {
+                "Run on a Mac that permits /usr/bin/sandbox-exec outside a build sandbox."
+            }
+        },
+    }
+}
+
+// The native profile has no localhost exception. Even a grant permits IP
+// traffic only, not connections to arbitrary Unix-domain sockets.
+const DARWIN: &str = r#"(version 1)
+(deny default)
+(deny file-write-setugid)
+(allow process-fork sysctl-read)
+(allow signal (target same-sandbox))
+(allow file-read* process-exec
+    (subpath "/bin") (subpath "/sbin") (subpath "/usr/bin") (subpath "/usr/sbin")
+    (regex #"^/(opt/homebrew|usr/local)/(Cellar/[^/]+/[^/]+/)?(bin|sbin)(/|$)"))
+(allow file-read*
+    (subpath "/usr/lib") (subpath "/System/Library/Frameworks")
+    (subpath "/System/Library/PrivateFrameworks")
+    (literal "/System/Library/CoreServices/SystemVersion.plist")
+    (regex #"^/(opt/homebrew|usr/local)/(Cellar/[^/]+/[^/]+/)?lib(/|$)")
+    (literal "/dev/random") (literal "/dev/urandom") (subpath "/dev/fd"))
+(allow file-read-metadata (literal "/") (literal "/usr") (literal "/dev") (literal "/private"))
+(allow file-read* file-write* (literal "/dev/null"))
+"#;
+
+const DARWIN_NETWORK: &str = r#"(allow system-socket)
+(allow network-outbound (remote ip "*:*"))
+(allow network-bind network-inbound (local ip "*:*"))
+(allow network-outbound (literal "/private/var/run/mDNSResponder"))
+(allow file-read* (literal "/private/etc/hosts") (literal "/private/etc/resolv.conf")
+    (literal "/private/etc/ssl/cert.pem") (literal "/opt/homebrew/etc/ca-certificates/cert.pem")
+    (literal "/usr/local/etc/ca-certificates/cert.pem"))
+"#;
