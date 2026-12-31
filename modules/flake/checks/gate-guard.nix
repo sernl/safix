@@ -95,8 +95,8 @@
         "safix-pending-machine"
         "safix-pending-machine-vm"
         "safix-portability-system"
-        # Declared linux-only in the release module: static linkage is a
-        # property of the musl builds; the darwin archive has its own check.
+        # Only the Linux release ships static binaries and Debian and RPM packages.
+        "safix-release-packages"
         "safix-release-static"
         "safix-retirement-vm"
         # Declared linux-only in process-delivery.nix: one scans other

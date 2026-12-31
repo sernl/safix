@@ -134,6 +134,8 @@
               | gzip -n -9 > "$out/${stem}.tar.gz"
           '';
 
+      linux = import ./linux.nix { inherit pkgs archive; };
+
       # What a release archive has to be, asserted on the archive itself rather
       # than on the binary it was made from. Every platform: the archive holds
       # the command, both licences, the install note and, where the build could
@@ -176,12 +178,17 @@
       packages = {
         safix-standalone = standalone;
         safix-release-archive = archive;
+      }
+      // lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+        safix-release-packages = linux.packages;
+        safix-upgrade-fixture = linux.previous;
       };
 
       checks = {
         safix-release-archive = archiveCheck;
       }
       // lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+        safix-release-packages = linux.check;
         # The linux command is a static executable: it asks the kernel for no
         # program interpreter and names no shared library, so there is nothing
         # for the host to supply. `ldd` is not used because it runs the loader
