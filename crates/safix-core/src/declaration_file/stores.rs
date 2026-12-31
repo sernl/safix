@@ -2431,7 +2431,10 @@ fn expand(
                         ),
                     );
                     let mapping = reader.mapping(target, &id, &Value::Object(raw), &leg_at)?;
-                    expanded.entry(target.table).or_default().insert(id, mapping);
+                    expanded
+                        .entry(target.table)
+                        .or_default()
+                        .insert(id, mapping);
                 }
             }
         }
