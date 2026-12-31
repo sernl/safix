@@ -85,6 +85,7 @@
               }
             ];
             virtualisation.writableStore = true;
+            virtualisation.writableStoreUseTmpfs = false;
             nix.settings.substituters = lib.mkForce [ ];
             users.users.alice.isNormalUser = true;
             systemd.services.reader = {
@@ -114,7 +115,7 @@
           testScript = ''
             machine.start()
             machine.wait_for_unit("multi-user.target")
-            machine.succeed("systemctl is-active safix-cleanup.service reader.service")
+            machine.succeed("systemctl is-active safix-cleanup.service", "systemctl is-active reader.service")
             machine.shutdown()
             machine.start()
             machine.wait_for_unit("multi-user.target")
@@ -156,7 +157,8 @@
                 machine.succeed(user + f" {path}/activate >&2")
 
             def active():
-                machine.wait_until_succeeds(user + " systemctl --user is-active safix-cleanup.service safix.service")
+                for unit in ("safix-cleanup.service", "safix.service"):
+                    machine.wait_until_succeeds(user + f" systemctl --user is-active {unit}", timeout=30)
                 machine.succeed(f"test $(cat {runtime}/linked) = first && test -e {runtime}/copied")
 
             activate("first")
@@ -168,7 +170,8 @@
             active()
             original = machine.succeed(f"readlink {runtime}/safix").strip()
             activate("second")
-            machine.wait_until_succeeds(f"test $(cat {runtime}/linked) = second")
+            machine.wait_until_succeeds(f"test $(cat {runtime}/linked) = second", timeout=30)
+            machine.succeed(f"test $(cat {original}/linked) = first")
             activate("first")
             active()
             activate("unrelated")
