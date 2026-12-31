@@ -17,7 +17,9 @@ The file names the project, one person with their recipient, and, with `--from`,
 Only names are written: the dotenv file's values are read only to find where each assignment ends, and they reach neither the file, the output nor a commit.
 
 The recipient is `--recipient` when given; otherwise that of the age identity this machine already holds; otherwise a new identity is minted with `age-keygen` and appended to the identity file, which is never replaced or truncated.
-The new identity is minted as `keygen` mints one: a post-quantum hybrid, or classic X25519 with `--classic`, asked of `age-keygen` by name whichever age it belongs to, and refused with nothing appended when the kind minted is not the kind asked for; see [`keygen`](people-and-identities.md#keygen).
+Minting the default hybrid identity requires age 1.3.0 or later.
+With an older age, pass `--classic` to mint a classic X25519 identity instead; otherwise safix refuses with `safix::keygen_kind_mismatch` before appending anything.
+See [`keygen`](people-and-identities.md#keygen) for reader requirements.
 The plan is printed and confirmed on standard input before anything is written.
 
 `init` edits no nix file.

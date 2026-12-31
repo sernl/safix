@@ -268,6 +268,8 @@ The value is installed only if alice's identity file is present and readable; ho
 ### Without Nix
 
 A project without Nix declares its names in `safix.toml`.
+Minting the default hybrid identity needs age 1.3.0 or later, and reading the resulting sops files needs sops 3.12.0 or later.
+With older tools, add `--classic` to `safix init` below.
 From a `.env` file that git ignores, three commands bring the values into git, encrypted, and start a program with them:
 
 ```console title="examples/without-nix/walk.sh#quickstart"

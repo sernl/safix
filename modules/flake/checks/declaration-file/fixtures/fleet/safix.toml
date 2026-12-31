@@ -19,6 +19,9 @@ per_tag.production.force.local = { mode = "0600", path = "/run/local" }
 [users.bob]
 recipient = "age1fixturedeclbbb0000000000000000000000000000000000000000000000"
 
+[users.carol]
+recipient = "age1fixturedeclccc0000000000000000000000000000000000000000000000"
+
 [organizations.office]
 managers = ["bob"]
 custody.offsite = { key = "age1office", note = "Office" }
@@ -36,6 +39,9 @@ converted_secrets.cert = { from = "cert_source", type = "x509_certificate" }
 [machines.spare]
 pending = true
 
+[machines.reserve]
+pending = true
+
 [services.api]
 machines = ["web"]
 owner = "office"
@@ -49,7 +55,7 @@ members = ["bob", "api"]
 members = ["ops", "alice"]
 
 [groups.other]
-members = ["spare"]
+members = ["spare", "reserve"]
 
 [silos.teams]
 groups = ["staff", "other"]
@@ -61,6 +67,8 @@ CERT_SOURCE = { held_by = "alice", shared_with = ["web"] }
 OWNER = { held_by = "alice", shared_with = ["ownerOf.web"] }
 TEAM = { held_by = "alice", shared_with = ["staff"] }
 OFFICE = { held_by = "alice", shared_with = ["office"] }
+DIRECT = { held_by = "carol", shared_with = ["spare"] }
+WAITING = { held_by = "carol", shared_with = ["other"] }
 
 [mirrors.backup]
 group = "ops"

@@ -7,7 +7,8 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
-use crate::declaration_file::{DEFAULT_PROFILE, DeclarationFile, merge, names, parse};
+use super::Change;
+use crate::declaration_file::{DEFAULT_PROFILE, DeclarationFile, merge, names};
 use crate::progress::{Progress, note};
 use crate::workspace::{DeclarationSource, Workspace};
 use crate::{Error, Result};
@@ -281,30 +282,34 @@ impl Target {
         ))
     }
 
-    pub(crate) fn write(&self, workspace: &Workspace, original: &str, edited: &str) -> Result<()> {
+    pub(crate) fn write(
+        &self,
+        workspace: &Workspace,
+        original: &str,
+        edited: &str,
+        change: Change<'_>,
+    ) -> Result<()> {
         let path = workspace.absolute(&self.relative)?;
         let Some(root) = &self.project else {
-            std::fs::write(&path, edited).map_err(|cause| Error::FileUnwritable {
-                path: self.relative.clone(),
-                cause,
-            })?;
-            if !workspace.nix().parses(&path) {
-                std::fs::write(&path, original).map_err(|cause| Error::FileUnwritable {
-                    path: self.relative.clone(),
-                    cause,
-                })?;
-                return Err(Error::Unparsable {
+            atomic_write(&path, edited)?;
+            let checked = if workspace.nix().parses(&path) {
+                change.check_groups(workspace, &self.relative)
+            } else {
+                Err(Error::Unparsable {
                     path: path.display().to_string(),
-                });
+                })
+            };
+            if checked.is_err() {
+                atomic_write(&path, original)?;
             }
-            return Ok(());
+            return checked;
         };
         let mut files = merge::files(root, workspace.root())?;
         let file = files
             .iter_mut()
             .find(|file| file.file == self.relative)
             .ok_or_else(|| invalid(&self.relative, "no longer part of this project"))?;
-        *file = parse::parse_named(edited, &self.relative)?;
+        change.check(file, edited)?;
         if workspace.resolved_without_nix() {
             crate::declaration_file::resolve(&merge::merge(files)?)?;
         }
@@ -315,13 +320,23 @@ impl Target {
             ));
         }
         atomic_write(&path, edited)?;
-        if !workspace.resolved_without_nix()
-            && let Err(error) = workspace.policy_text()
-        {
-            atomic_write(&path, original)?;
-            return Err(error);
+        if !workspace.resolved_without_nix() {
+            let checked = change
+                .check_groups(workspace, &self.relative)
+                .and_then(|()| fresh(workspace).policy_text().map(|_| ()));
+            if let Err(error) = checked {
+                atomic_write(&path, original)?;
+                return Err(error);
+            }
         }
         Ok(())
+    }
+
+    pub(crate) fn restore(&self, workspace: &Workspace, edited: &str, original: &str) -> Result<()> {
+        if workspace.read_relative(&self.relative)?.as_deref() != Some(edited) {
+            return Err(invalid(&self.relative, "changed while signing; restore the original by hand"));
+        }
+        atomic_write(&workspace.absolute(&self.relative)?, original)
     }
 }
 

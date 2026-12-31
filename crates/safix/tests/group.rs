@@ -209,6 +209,33 @@ fn a_removal_says_what_it_does_not_undo_and_the_next_check_reports_the_shrink() 
     assert_eq!(fixture.head(), head, "an idempotent re-run committed");
 }
 
+#[test]
+fn multiline_removal_refuses_shared_lines_and_removes_repeated_singletons() {
+    let fixture = managed_fleet();
+    fixture.commit_as("alice", "alice@example.com");
+    for names in ["\"bob\" \"carol\"", "\"carol\" \"bob\""] {
+        let shared = ONCALL.replace("\"bob\"", names);
+        fixture.write_group_declaration("oncall", &shared);
+        let head = fixture.head();
+        fixture
+            .run(&["group", "remove", "oncall", "bob"])
+            .expect_refusal("a line with two members")
+            .says("safix/groups/oncall.nix:5");
+        assert_eq!(fixture.head(), head);
+        assert_eq!(fixture.read("safix/groups/oncall.nix"), shared);
+        assert_eq!(fixture.git(&["status", "--porcelain"]), "");
+    }
+    let repeated = ONCALL.replace("\"bob\"", "\"bob\" # first\n    \"bob\"");
+    fixture.write_group_declaration("oncall", &repeated);
+    fixture
+        .run(&["group", "remove", "oncall", "bob"])
+        .expect_success("remove each line for bob");
+    assert_eq!(
+        fixture.read("safix/groups/oncall.nix"),
+        ONCALL.replace("    \"bob\"\n", "")
+    );
+}
+
 /// The delegation over groups: silo coverage decides it, and an uncovered group is
 /// anybody's.
 #[test]

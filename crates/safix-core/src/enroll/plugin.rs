@@ -326,6 +326,7 @@ fn wire(
         relative,
         &original,
         &edited,
+        edit::Change::Recovery(ceremony.user, anchor, recipient),
         &format!("chore(safix): re-wrap governed files for the enrollment of {anchor}"),
         &message,
     )
