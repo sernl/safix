@@ -1,15 +1,19 @@
 //! One signed collection. A command compares just the rules it is about to use.
+mod lineage;
+mod merge;
 mod parts;
 mod review;
 
 use super::{
     Author, BTreeMap, BTreeSet, Deserialize, Result, Roster, Serialize, Session, Workspace, decode,
     digest, fail,
+    history::Version,
     inventory::put,
     permitted, read, sha256_hex, signed, ssh,
     trust::{self, Trust},
 };
-use crate::{merge::Repo, progress::Progress};
+use crate::progress::Progress;
+pub(super) use merge::merge;
 use parts::Parts;
 pub(crate) use parts::Selection;
 use serde_json::Value;
@@ -39,6 +43,7 @@ struct Record {
 pub(super) struct Snapshot {
     bytes: Vec<u8>,
     record: Record,
+    reconcile: Vec<Version>,
 }
 
 impl Record {
@@ -49,7 +54,6 @@ impl Record {
             || !ssh::principal(&record.signer)
             || record.serial == 0
             || record.parents.is_empty() != (record.serial == 1)
-            || record.parents.len() > 2
             || !record.parents.iter().all(|p| digest(p))
         {
             return Err(malformed());
@@ -66,22 +70,29 @@ impl Record {
         parents: &[&Snapshot],
     ) -> Result<Snapshot> {
         permitted(&roster.signers, author.name(), None)?;
+        let mut serial = 0;
+        let mut digests = BTreeSet::new();
+        for parent in parents {
+            if parent.reconcile.is_empty() {
+                serial = serial.max(parent.record.serial);
+                digests.insert(sha256_hex(&parent.bytes));
+            } else {
+                for tip in &parent.reconcile {
+                    serial = serial.max(tip.serial);
+                    digests.insert(tip.digest.clone());
+                }
+            }
+        }
         let record = Self {
             version: 1,
             repository: roster.repository.clone(),
-            serial: parents
-                .iter()
-                .map(|p| p.record.serial)
-                .max()
-                .unwrap_or(0)
-                .checked_add(1)
-                .ok_or_else(malformed)?,
-            parents: parents.iter().map(|p| sha256_hex(&p.bytes)).collect(),
+            serial: serial.checked_add(1).ok_or_else(malformed)?,
+            parents: digests,
             signer: author.name().to_owned(),
             parts,
         };
         let bytes = signed(&record, author, NAMESPACE)?;
-        Ok(Snapshot { bytes, record })
+        Ok(Snapshot { bytes, record, reconcile: Vec::new() })
     }
 }
 
@@ -89,32 +100,15 @@ impl Snapshot {
     fn verified(bytes: Option<Vec<u8>>, roster: &Roster) -> Result<Self> {
         let bytes = bytes.ok_or_else(|| fail(format!("{PATH} is missing. Restore it, or run safix sign --adopt in a repository starting signing.")))?;
         let record = Record::verify(&bytes, roster)?;
-        Ok(Self { bytes, record })
+        Ok(Self { bytes, record, reconcile: Vec::new() })
     }
 
-    pub(super) fn load(
-        ws: &Workspace,
-        roster: &Roster,
-        local: &mut Trust,
-        allow: bool,
-    ) -> Result<Self> {
-        let snapshot = Self::verified(read(ws.root(), PATH)?, roster)?;
-        let branch = trust::branch(ws, ws.root())?;
-        let repo = Repo {
-            git: ws.git(),
-            root: ws.root(),
-        };
-        let mut highest = 0;
-        for rev in trust::history(ws, ws.root(), PATH, &BTreeSet::new())? {
-            if let Some(bytes) = repo.at(&rev, PATH)?
-                && bytes != snapshot.bytes
-                && let Ok(record) = Record::verify(&bytes, roster)
-            {
-                highest = highest.max(record.serial);
-            }
+    pub(super) fn verify_vault(&self, ws: &Workspace) -> Result<()> {
+        let (_, diff) = self.compare(ws, &Selection::one("policy/vault"))?;
+        if !diff.is_empty() {
+            return Err(fail(format!("{PATH}: resolve the vault declaration before merging.\n{diff}")));
         }
-        local.observe(&branch, PATH, snapshot.record.serial, highest, allow)?;
-        Ok(snapshot)
+        Ok(())
     }
 
     fn compare(&self, ws: &Workspace, selection: &Selection) -> Result<(Parts, String)> {
