@@ -18,6 +18,10 @@ A change to it is a breaking change whether or not any rust changed.
 
 ## [Unreleased]
 
+### Added
+
+- [Deploy several servers over SSH](docs/guides/servers-without-nix.md#deploy-three-servers) with one plan review, a first installation on its own, bounded parallel transfers and an offline preview.
+
 ## [0.9.1] — 2027-01-01
 
 ### Added

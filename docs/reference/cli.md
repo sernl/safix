@@ -57,7 +57,7 @@ The table follows the order `safix -h` lists them in.
 | [`trust`](../guides/signing.md) | Compares signers, shows the clone's trust or forgets it | Yes, except `--show` |
 | [`upload`](cli/people-and-identities.md#upload) | Seeds a machine's own host identity | No |
 | [`bundle`](cli/hosts.md#bundle) | Prepares a machine's encrypted files for offline delivery | No |
-| [`deploy`](cli/hosts.md#deploy) | Installs a bundle over SSH | Only if SSH prompts |
+| [`deploy`](cli/hosts.md#deploy) | Installs bundles over SSH | Once for changed installation plans |
 | [`host`](cli/hosts.md#host) | Manages boot and login installation | Setup and removal ask unless `--yes` |
 | [`completions`](cli/tooling.md#completions) | Prints a shell's completion script | No |
 | [`schema`](cli/tooling.md#schema) | Prints a published JSON Schema | No |

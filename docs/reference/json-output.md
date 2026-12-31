@@ -7,7 +7,7 @@ title: "JSON output"
 This page lets a program read what safix reports: the documents `--json` prints, the schemas they are validated against, and what each one exposes.
 The verbs themselves are in [Command reference](cli.md), and the refusal codes in [Refusal codes](refusals.md).
 
-Six invocations print JSON on standard output:
+These invocations print JSON on standard output:
 
 | Invocation | Schema |
 | --- | --- |
@@ -16,6 +16,7 @@ Six invocations print JSON on standard output:
 | `safix audit --json` | `audit/1` |
 | `safix sync --json` | `sync/1` |
 | `safix rotate --due --dry-run --json` | `rotate-due/1` |
+| `safix deploy --json` | `deploy/1` |
 | `safix log --json` | `access-log-record/1`, one per line |
 
 Any of them, refused, prints a `refusal/1` document instead.
@@ -108,6 +109,16 @@ An entry's `strandedIn` lists the files no placement names that hold an earlier 
 A mapping of a `sync/1` document carries `staged` where the value was written to a version the store has not deployed, which only the `cloudflare-worker` target does.
 `outcome` is `updated` for it, as for any written value.
 `version` is the version's id, `number` its number, and `deploy` the command that deploys it with everything else the run staged there.
+
+## Deployments
+
+In a `deploy/1` report, `machines` lists the name, SSH address, proposed output paths and status of each target.
+A preview marks targets `planned` and sets `needsApproval` if the next deployment will ask you to sign the plan shown in `changes`.
+For a transfer, check `status`: `installed`, `unreachable`, `failed` or `notStarted`.
+An automatic selection also lists `skipped` machines and the reason for each exclusion.
+The `summary.failed` count includes unreachable machines.
+A failed transfer still prints the report, with `ok` false.
+A refusal before transfer prints `refusal/1` instead.
 
 ## The refusal document
 
