@@ -68,6 +68,7 @@ use std::sync::OnceLock;
 
 use safix_core::access::{self, Access, Supplied};
 use safix_core::deliver::fallback;
+use safix_core::signing::Scope;
 use safix_core::{
     Error, Progress, Workspace, adduser, audit, bridge, check, edit, enroll, fix, generate, group,
     install, keygen, model::Direction, nix::Nix, rotate, set, sync, upload,
@@ -443,10 +444,11 @@ fn run(arguments: &[String]) -> Result<ExitCode, Refusal> {
     };
     let _ =
         UNATTENDED.set(subcommand == "rotate" && rest.iter().any(|s| s == grammar::DUE.spelling));
-    let _ = VERIFY_ALL.set(matches!(
-        subcommand.as_str(),
-        "check" | "prune" | "fix" | "enroll"
-    ));
+    let _ = VERIFY.set(match subcommand.as_str() {
+        "prune" => Scope::Prune,
+        "check" | "fix" | "enroll" => Scope::All,
+        _ => Scope::OnDemand,
+    });
     if !json::requested() {
         return (verb.run)(rest);
     }
@@ -541,7 +543,7 @@ static PROFILE: OnceLock<Option<String>> = OnceLock::new();
 static ALLOW_OLDER: OnceLock<bool> = OnceLock::new();
 static ACCEPT_RECIPIENTS: OnceLock<bool> = OnceLock::new();
 static UNATTENDED: OnceLock<bool> = OnceLock::new();
-static VERIFY_ALL: OnceLock<bool> = OnceLock::new();
+static VERIFY: OnceLock<Scope> = OnceLock::new();
 
 /// The workspace `--entry`, `SAFIX_ENTRY`, `--nixpkgs` and `SAFIX_NIXPKGS`
 /// name, in place of [`Workspace::discover`]'s environment-only form.
@@ -550,10 +552,6 @@ static VERIFY_ALL: OnceLock<bool> = OnceLock::new();
 /// directly, so `--entry`'s precedence over `SAFIX_ENTRY` is applied
 /// uniformly rather than by each subcommand remembering to read it.
 fn workspace() -> Result<Workspace, Refusal> {
-    open_workspace(false)
-}
-
-fn open_workspace(pruning: bool) -> Result<Workspace, Refusal> {
     static NOTICE: std::sync::Once = std::sync::Once::new();
     let workspace = Workspace::discover_for(
         NIX.get().cloned().unwrap_or_default(),
@@ -561,8 +559,7 @@ fn open_workspace(pruning: bool) -> Result<Workspace, Refusal> {
             allow_older: ALLOW_OLDER.get().is_some(),
             accept_recipients: ACCEPT_RECIPIENTS.get().is_some(),
             unattended: UNATTENDED.get().copied().unwrap_or_default(),
-            pruning,
-            on_demand: !VERIFY_ALL.get().copied().unwrap_or_default(),
+            scope: VERIFY.get().copied().unwrap_or_default(),
         },
     )?
     .with_profile(PROFILE.get().cloned().flatten());
@@ -1238,7 +1235,7 @@ fn prune_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
             }
         }
     }
-    let workspace = open_workspace(true)?;
+    let workspace = workspace()?;
     safix_core::prune::run(&workspace, &Terminal, &mut prompt::Prompted, assume_yes)?;
     Ok(ExitCode::SUCCESS)
 }

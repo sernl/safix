@@ -111,7 +111,7 @@ impl History {
             }
             let mut lf = [0];
             stream.read_exact(&mut lf).map_err(|_| incomplete())?;
-            if lf != [b'\n'] {
+            if &lf != b"\n" {
                 return Err(incomplete());
             }
             if let Ok(record) = Statement::parse(&bytes)

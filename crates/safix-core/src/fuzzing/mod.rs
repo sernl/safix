@@ -38,8 +38,8 @@ pub mod pem_armour;
 pub mod provider_frame;
 pub mod provider_request;
 pub mod reason_text;
-pub mod runtime_dir;
 pub mod roster;
+pub mod runtime_dir;
 pub mod secret_stream;
 #[cfg(test)]
 mod sha256;
