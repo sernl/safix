@@ -67,8 +67,8 @@ const TRUNCATED: char = '\u{2026}';
 /// final buffer is allocated at exactly the value's length, so the handoff to
 /// the secret box does not reallocate either.
 ///
-/// This type does not defend against swap, against a core dump, or against a
-/// debugger attached to the process.
+/// The CLI sets a zero soft core limit, but a crash collector can ignore it.
+/// This type cannot prevent swapping, crash collection or debugger access.
 ///
 /// # Compile-time probes
 ///

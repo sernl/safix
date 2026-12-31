@@ -65,7 +65,7 @@ mod usage;
 use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::OnceLock;
+use std::sync::{LazyLock, OnceLock};
 
 use safix_core::access::{self, Access, Supplied};
 use safix_core::deliver::fallback;
@@ -100,7 +100,29 @@ impl Progress for Terminal {
     }
 }
 
+/// The hard limit is the caller's throughout. Only the operator's own program
+/// under `run` inherits the original soft limit.
+static CORE_LIMIT: LazyLock<rustix::process::Rlimit> =
+    LazyLock::new(|| rustix::process::getrlimit(rustix::process::Resource::Core));
+
+fn core_limit(restore: bool) {
+    use rustix::process::{Resource, setrlimit};
+
+    let mut limit = *CORE_LIMIT;
+    if limit.current == Some(0) {
+        return;
+    }
+    if !restore {
+        limit.current = Some(0);
+    }
+    if let Err(cause) = setrlimit(Resource::Core, limit) {
+        let action = if restore { "restore" } else { "disable" };
+        output::err!("safix: warning: could not {action} core dumps: {cause}\n");
+    }
+}
+
 fn main() -> ExitCode {
+    core_limit(false);
     if let Some(status) = card_session() {
         return ExitCode::from(status);
     }

@@ -832,7 +832,7 @@ fn a_command_cannot_read_the_operators_home() {
 /// before it exits and the run waits for it to exit, so by the time the run
 /// returns a connection it made is already queued with the token in it.
 #[test]
-fn a_command_has_no_network_unless_declared() {
+fn a_command_obeys_the_platforms_loopback_policy() {
     if !harness::envelope_or_skip() {
         return;
     }
@@ -848,11 +848,11 @@ fn a_command_has_no_network_unless_declared() {
     fixture
         .run(&["generate", "alice", "probe"])
         .expect_success("the undeclared command");
-    assert_eq!(fixture.value(ALICE_FILE, "probe"), "isolated");
-    assert!(
-        !dialled_with(&listener, &token),
-        "a command without the grant reached the listener"
-    );
+    // The Nix profile on Darwin permits localhost even without a grant.
+    let local = cfg!(target_os = "macos");
+    let expected = if local { "reached" } else { "isolated" };
+    assert_eq!(fixture.value(ALICE_FILE, "probe"), expected);
+    assert_eq!(dialled_with(&listener, &token), local);
 
     fixture.edit_generator("probe", &command(&line, true));
     fixture
@@ -863,6 +863,29 @@ fn a_command_has_no_network_unless_declared() {
         dialled_with(&listener, &token),
         "the granted command reached no listener"
     );
+}
+
+/// A UDP connect selects a remote peer without sending a datagram.
+/// Use a documentation address outside the Nix profile's localhost exception.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_command_needs_the_grant_to_connect_beyond_localhost() {
+    if !harness::envelope_or_skip() {
+        return;
+    }
+    let mut fixture = Fixture::new();
+    fixture.make_sops_file(ALICE_FILE, &["api-token"]);
+    let line = "if (exec 3<>/dev/udp/192.0.2.1/9) 2>/dev/null; then printf reached; else printf isolated; fi";
+    fixture.seed_generator("probe", ALICE_FILE, &[], &command(line, false));
+    fixture
+        .run(&["generate", "alice", "probe"])
+        .expect_success("the undeclared command");
+    assert_eq!(fixture.value(ALICE_FILE, "probe"), "isolated");
+    fixture.edit_generator("probe", &command(line, true));
+    fixture
+        .run(&["generate", "--regenerate", "alice", "probe"])
+        .expect_success("the granted command");
+    assert_eq!(fixture.value(ALICE_FILE, "probe"), "reached");
 }
 
 /// Whether any connection waiting on `listener` carries `token`, accepting and
