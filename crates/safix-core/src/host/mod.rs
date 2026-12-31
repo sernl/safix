@@ -2,6 +2,7 @@
 
 mod boot;
 mod bundle;
+mod checkout;
 #[cfg(target_os = "macos")]
 pub(crate) mod darwin;
 mod runtime;
@@ -145,11 +146,22 @@ pub fn deliver(
     machine: Option<&str>,
     user: bool,
     destination: Destination<'_>,
+    progress: &dyn Progress,
 ) -> Result<()> {
-    let bundle = Bundle::build(workspace, subject, machine, user)?;
+    let install = crate::declaration_file::resolve_machine(
+        workspace.root(),
+        machine.unwrap_or(subject),
+        user.then_some(subject),
+    )?;
+    let bundle = Bundle::build(install, subject, machine, user, |name| {
+        bundle::read_file(&workspace.vault_absolute(name)?)
+    })?;
     match destination {
         Destination::Directory(directory) => bundle.save(directory),
-        Destination::Remote(address) => bundle.send(address),
+        Destination::Remote(address) => {
+            bundle.preview(progress);
+            bundle.send(address)
+        }
     }
 }
 

@@ -10,7 +10,7 @@ use super::parse::{
     self, Declaration, DeclarationFile, Defaults, Extract, Generate, Profile, Project, Prompt,
     RecoveryKey, Required, User,
 };
-use super::source::Source;
+use super::source::{Check, Source};
 use super::{DEFAULT_PROFILE, FILE_NAME};
 use crate::key_format::{KeyEncoding, KeyType};
 use crate::model::{OptionValue, PromptKind, TypedKind};
@@ -228,6 +228,14 @@ impl Declarations {
 
 /// Read a declaration file and every file it extends.
 pub(crate) fn load(path: &Path, repository_root: &Path) -> Result<Declarations> {
+    load_checked(path, repository_root, |_, _| Ok(()))
+}
+
+pub(crate) fn load_checked(
+    path: &Path,
+    repository_root: &Path,
+    check: Check,
+) -> Result<Declarations> {
     let root = fs::canonicalize(repository_root).map_err(|_| Error::NotInsideRepository)?;
     let mut order = Vec::new();
     let mut stack = Vec::new();
@@ -235,8 +243,8 @@ pub(crate) fn load(path: &Path, repository_root: &Path) -> Result<Declarations> 
         .strip_prefix(repository_root)
         .or_else(|_| path.strip_prefix(&root))
         .unwrap_or(path);
-    let start = Source::open(&root, relative, FILE_NAME, FILE_NAME)?;
-    visit(start, &root, &mut stack, &mut order)?;
+    let start = Source::open(&root, relative, FILE_NAME, FILE_NAME, check)?;
+    visit(start, &root, &mut stack, &mut order, check)?;
     merge(order)
 }
 
@@ -252,6 +260,7 @@ fn visit(
     root: &Path,
     stack: &mut Vec<PathBuf>,
     order: &mut Vec<DeclarationFile>,
+    check: Check,
 ) -> Result<()> {
     let path = &source.path;
     let name = label(path, root);
@@ -272,11 +281,11 @@ fn visit(
             target: target.clone(),
             reason,
         };
-        let resolved = Source::open(root, &directory.join(target), &name, target)?;
+        let resolved = Source::open(root, &directory.join(target), &name, target, check)?;
         if stack.contains(&resolved.path) {
             return Err(refuse("extends this file again, which is a cycle"));
         }
-        visit(resolved, root, stack, order)?;
+        visit(resolved, root, stack, order, check)?;
     }
     stack.pop();
     order.push(file);

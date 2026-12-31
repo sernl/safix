@@ -24,6 +24,8 @@ Resolve the named machine from `safix.toml`, check the manifest and encrypted do
 
 `bundle.json`, `manifest.json` and the selected encrypted documents named by their SHA-256 digests.
 The manifest, names and template text are public information.
+Keep secret values out of identity command arguments.
+`deploy` displays identity commands and their arguments, nondefault destinations and units to restart or reload before sending anything.
 Nothing is committed.
 
 ### Exit status
@@ -79,6 +81,12 @@ safix host remove [--user] [--yes]
 
 `setup` registers boot or login installation.
 `update` installs from a bundle directory or a trusted checkout with `safix.toml`.
+For a checkout, safix reads declarations and ciphertext directly, without running git, filters or Nix.
+The installing account must own the checkout, any nested vault and all files read, with no group or other write access and no links.
+Ancestors may also belong to root.
+For a machine, use `sudo install -d -m 700 /root/safix-source` and `sudo git clone --recurse-submodules <trusted-url> /root/safix-source`.
+Alternatively, build a bundle as an ordinary user and review it before `sudo safix host update --from <bundle>`.
+`setup --from` and `update --from` display the same actions as `deploy` before applying them.
 `status` reports the selected and previous bundle without decrypting values.
 `rollback` reinstalls the previous bundle, exchanging the two selections.
 `remove` unregisters installation and removes the bundles and runtime files, but does not stop consumers or revoke their cached values.

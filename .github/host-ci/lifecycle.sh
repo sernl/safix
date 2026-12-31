@@ -75,6 +75,25 @@ if machine update --from "$work/first"; then exit 1; fi
 cp "$work/header" "$work/first/bundle.json"
 machine update --from "$work/first"
 verify
+if machine update --from "$PWD"; then exit 1; fi
+verify
+if [[ $(uname) == Linux ]]; then
+    trusted=/root/safix-ci-checkout
+    git config core.fsmonitor "$trusted/trap"
+    printf '#!/bin/sh\ntouch /root/safix-ran-git\n' >trap
+    chmod +x trap
+    printf 'throw "not a flake"\n' >flake.nix
+    sudo cp -R . "$trusted"
+    machine update --from "$trusted"
+    sudo test ! -e /root/safix-ran-git
+    sudo chmod g+w "$trusted/safix.toml"
+    if machine update --from "$trusted"; then exit 1; fi
+    sudo mv "$trusted/safix.toml" /root/safix-external
+    sudo ln -s /root/safix-external "$trusted/safix.toml"
+    if machine update --from "$trusted"; then exit 1; fi
+    git config --unset core.fsmonitor
+    rm trap flake.nix
+fi
 if [[ $(uname) == Darwin ]]; then
     sudo launchctl bootout system/org.safix.install
     sudo launchctl bootstrap system "$unit"

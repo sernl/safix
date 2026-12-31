@@ -34,8 +34,10 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
+pub(crate) use machine::select_machine;
 pub use machine::{MachineInstall, resolve_machine};
 pub use merge::Declarations;
+pub(crate) use merge::load_checked;
 pub use parse::{DeclarationFile, Resolver};
 
 use crate::nix::Attribute;

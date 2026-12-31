@@ -9,14 +9,14 @@ use std::process::{Command, Stdio};
 use serde::{Deserialize, Serialize};
 
 use super::{Result, fail, io, json, require, write_new};
-use crate::Workspace;
 use crate::ciphertext::Format;
+use crate::declaration_file::MachineInstall;
 use crate::digest::sha256_hex;
 use crate::install::{self, CheckMode, Delivery, Manifest, Options, Phase};
-use crate::progress::Silent;
+use crate::progress::{Progress, Silent, log};
 
 const VERSION: u32 = 1;
-const LIMIT: u64 = 512 * 1024 * 1024;
+pub(super) const LIMIT: u64 = 512 * 1024 * 1024;
 const HEADER: &str = "bundle.json";
 const MANIFEST: &str = "manifest.json";
 
@@ -82,17 +82,13 @@ pub(super) fn roots(phase: Phase, user: bool) -> (String, String) {
 
 impl Bundle {
     pub(super) fn build(
-        workspace: &Workspace,
+        mut resolved: MachineInstall,
         subject: &str,
         machine: Option<&str>,
         user: bool,
+        read: impl Fn(&str) -> Result<Vec<u8>>,
     ) -> Result<Self> {
         let host = machine.unwrap_or(subject);
-        let mut resolved = crate::declaration_file::resolve_machine(
-            workspace.root(),
-            host,
-            user.then_some(subject),
-        )?;
         let mut documents = BTreeMap::new();
         let mut names = BTreeMap::<String, String>::new();
         for entry in &mut resolved.secrets {
@@ -103,8 +99,7 @@ impl Bundle {
             *path = if let Some(hash) = names.get(relative) {
                 PathBuf::from(hash)
             } else {
-                let file = workspace.vault_absolute(relative)?;
-                let bytes = read_file(&file)?;
+                let bytes = read(relative)?;
                 document(&bytes, entry.format)?;
                 let hash = sha256_hex(&bytes);
                 names.insert(relative.to_owned(), hash.clone());
@@ -166,6 +161,51 @@ impl Bundle {
             super::runtime::require_converter()?;
         }
         Ok(bundle)
+    }
+
+    pub(super) fn preview(&self, progress: &dyn Progress) {
+        let manifest = &self.manifest;
+        if let Some(command) = &manifest.age_ssh_key_command {
+            log(
+                progress,
+                &format!("Identity command and arguments: {command:?}"),
+            );
+        }
+        let preview =
+            |name: &str, path: &str, delivery, phase, restart: &[String], reload: &[String]| {
+                if path != destination(name, delivery, phase, manifest.user_mode) {
+                    log(
+                        progress,
+                        &format!("Install {name:?} at {path:?} ({delivery:?})"),
+                    );
+                }
+                for unit in restart {
+                    log(progress, &format!("Restart {unit:?} when {name:?} changes"));
+                }
+                for unit in reload {
+                    log(progress, &format!("Reload {unit:?} when {name:?} changes"));
+                }
+            };
+        for entry in &manifest.secrets {
+            preview(
+                &entry.name,
+                &entry.path,
+                entry.delivery,
+                entry.needed_for,
+                &entry.restart_units,
+                &entry.reload_units,
+            );
+        }
+        for entry in &manifest.templates {
+            preview(
+                &entry.name,
+                &entry.path,
+                entry.delivery,
+                Phase::Services,
+                &entry.restart_units,
+                &entry.reload_units,
+            );
+        }
     }
 
     fn validate(&self) -> Result<()> {
@@ -472,7 +512,7 @@ impl Bundle {
     }
 }
 
-fn read_file(path: &Path) -> Result<Vec<u8>> {
+pub(super) fn read_file(path: &Path) -> Result<Vec<u8>> {
     let meta = path.symlink_metadata().map_err(io(path))?;
     if !meta.is_file() || meta.len() > LIMIT {
         return Err(fail("expected a regular bundle file of at most 512 MiB"));

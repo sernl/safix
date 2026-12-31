@@ -104,7 +104,14 @@ fn deliver(input: &[String], remote: bool) -> Outcome {
     let [subject] = args.words.as_slice() else {
         return Err(args.usage());
     };
-    host::deliver(&workspace()?, subject, machine, user, destination)?;
+    host::deliver(
+        &workspace()?,
+        subject,
+        machine,
+        user,
+        destination,
+        &Terminal,
+    )?;
     Ok(ExitCode::SUCCESS)
 }
 

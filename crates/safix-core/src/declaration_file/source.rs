@@ -15,13 +15,21 @@ pub(super) fn linked(component: &str) -> Error {
     }
 }
 
+pub(super) type Check = fn(&Path, &File) -> Result<()>;
+
 pub(super) struct Source {
     pub path: PathBuf,
     file: File,
 }
 
 impl Source {
-    pub fn open(root: &Path, relative: &Path, from: &str, target: &str) -> Result<Self> {
+    pub fn open(
+        root: &Path,
+        relative: &Path,
+        from: &str,
+        target: &str,
+        check: Check,
+    ) -> Result<Self> {
         let refuse = |reason| Error::DeclarationExtendsUnresolvable {
             file: from.to_owned(),
             target: target.to_owned(),
@@ -30,6 +38,7 @@ impl Source {
         let outside = || refuse("resolves outside the repository");
         let mut path = PathBuf::new();
         let mut directory = File::open(root).map_err(|_| Error::NotInsideRepository)?;
+        check(root, &directory)?;
         let mut parents = Vec::new();
         let open = |parent: &File, component: &std::ffi::OsStr, path: &Path| {
             openat(
@@ -50,6 +59,7 @@ impl Source {
                 Component::Normal(component) => {
                     path.push(component);
                     let next = open(&directory, component, &path)?;
+                    check(&root.join(&path), &next)?;
                     parents.push(directory);
                     directory = next;
                 }
@@ -64,6 +74,7 @@ impl Source {
         if directory.metadata().is_ok_and(|m| m.is_dir()) {
             path.push(FILE_NAME);
             directory = open(&directory, FILE_NAME.as_ref(), &path)?;
+            check(&root.join(&path), &directory)?;
         }
         if !directory.metadata().is_ok_and(|m| m.is_file()) {
             return Err(refuse("is not a regular declaration file"));

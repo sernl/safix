@@ -6,8 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use super::{
-    Action, Bundle, Config, Host, Result, Workspace, fail, io, json, run, runtime, sync, unlink,
-    write_new,
+    Action, Bundle, Config, Host, Result, fail, io, json, run, runtime, sync, unlink, write_new,
 };
 use crate::install::{self, Manifest, Options, Phase};
 use crate::progress::log;
@@ -87,19 +86,13 @@ impl Host<'_> {
     }
 
     pub(super) fn pull(&self, from: &Path, subject: &str, machine: &str) -> Result<Bundle> {
-        if from.join("bundle.json").is_file() {
-            return Bundle::open(from);
-        }
-        let directory = from.canonicalize().map_err(io(from))?;
-        if !directory.join("safix.toml").is_file() {
-            return Err(fail("--from must contain bundle.json or safix.toml"));
-        }
-        let previous = std::env::current_dir().map_err(io(from))?;
-        std::env::set_current_dir(&directory).map_err(io(from))?;
-        let result = Workspace::discover()
-            .and_then(|workspace| Bundle::build(&workspace, subject, Some(machine), self.user));
-        std::env::set_current_dir(&previous).map_err(io(&previous))?;
-        result
+        let bundle = if from.join("bundle.json").is_file() {
+            Bundle::open(from)?
+        } else {
+            super::checkout::build(from, subject, machine, self.user)?
+        };
+        bundle.preview(self.progress);
+        Ok(bundle)
     }
 
     pub(super) fn apply(&self, config: &Config, action: Action) -> Result<()> {
