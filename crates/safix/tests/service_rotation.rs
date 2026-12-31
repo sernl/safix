@@ -1,6 +1,8 @@
 //! Exercise the service protocol against a loopback token issuer and disposable SQL servers.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod harness;
+#[path = "service_rotation/sql.rs"]
+mod sql;
 
 use harness::Fixture;
 use std::fs;
@@ -133,6 +135,9 @@ impl Api {
         }
         let mut data = vec![0; size.unwrap()];
         reader.read_exact(&mut data).unwrap();
+        if op == "/checkpoint" {
+            return "ok";
+        }
         let (old, new) = std::str::from_utf8(&data)
             .unwrap()
             .split_once('\n')
