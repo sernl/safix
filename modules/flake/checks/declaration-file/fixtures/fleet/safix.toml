@@ -62,4 +62,4 @@ OFFICE = { held_by = "alice", shared_with = ["office"] }
 [mirrors.backup]
 group = "ops"
 names = ["team"]
-pass = { path = "backup/{user}/{name}" }
+pass = { mode = "safix-to-pass", pass = { path = "backup/{user}/{name}" } }
