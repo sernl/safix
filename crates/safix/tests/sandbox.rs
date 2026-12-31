@@ -666,7 +666,7 @@ mod linux {
             .expect_success("a generator probing the operator's terminal");
 
         assert!(
-            run.stderr.contains("CANARY-typed-first"),
+            run.stderr.contains("CANARY-typed-first") && run.stderr.contains("CANARY-typed-second"),
             "the terminal never echoed the typed line, so it was not typed and the \
              test establishes nothing\n{}",
             run.shown()
