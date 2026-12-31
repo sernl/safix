@@ -280,7 +280,9 @@ const DARWIN: &str = r#"(version 1)
     (literal "/System/Library/CoreServices/SystemVersion.plist")
     (regex #"^/(opt/homebrew|usr/local)/(Cellar/[^/]+/[^/]+/)?lib(/|$)")
     (literal "/dev/random") (literal "/dev/urandom") (subpath "/dev/fd"))
-(allow file-read-metadata (literal "/") (literal "/usr") (literal "/dev") (literal "/private"))
+; The shell opens its working directory at startup, including / for probes.
+(allow file-read* (literal "/"))
+(allow file-read-metadata (literal "/usr") (literal "/dev") (literal "/private"))
 (allow file-read* file-write* (literal "/dev/null"))
 "#;
 
