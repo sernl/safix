@@ -1,0 +1,263 @@
+//! Keep the authenticated Git objects themselves until resolution has finished.
+use super::{
+    Author, BTreeSet, Result, Roster, Statement, Workspace, fail,
+    inventory::{Inventory, inventory},
+    session::{differences, subjects},
+    sha256_hex, statement_path,
+    trust::{self, CURRENT, Trust},
+};
+use crate::{
+    generate::Interaction,
+    merge::{Files, Index, Operation, Repo, Side},
+    progress::Progress,
+};
+
+pub(crate) struct Merging {
+    roster: Roster,
+    author: Author,
+    documents: Inventory,
+    base: Files,
+    ours: Files,
+    theirs: Files,
+    staged: Files,
+    changes: Files,
+}
+
+fn require<'a>(files: &'a Files, path: &str) -> Result<Option<&'a [u8]>> {
+    files.get(path).map(Option::as_deref).ok_or_else(|| {
+        fail(format!(
+            "Missing verified merge input for {path}. Restore the signed versions."
+        ))
+    })
+}
+
+fn merge_roster(
+    ws: &Workspace,
+    index: &Index,
+    repo: &Repo<'_>,
+    local: &Trust,
+    progress: &dyn Progress,
+    prompt: &mut dyn Interaction,
+) -> Result<(Roster, Files)> {
+    let declared = ws
+        .signing_declaration()?
+        .ok_or_else(super::malformed)?
+        .signers;
+    let Some(stages) = index.get(CURRENT).filter(|_| ws.root() == repo.root) else {
+        let roster = trust::verify_chain(ws, &trust::current(ws)?, Some(local), None)?;
+        let delta = differences(ws, &roster, &declared)?;
+        if !delta.is_empty() {
+            return Err(fail(format!(
+                "The roster differs from the declarations:\n{delta}Resolve the declarations and sign the roster before merging."
+            )));
+        }
+        return Ok((roster, Files::new()));
+    };
+    let blob = |oid: Option<&str>| {
+        repo.stage_blob(stages, oid)?
+            .ok_or_else(|| fail("Cannot merge a removed roster. Restore signing on both sides."))
+    };
+    let base = blob(stages.base.as_deref())?;
+    let ours = blob(stages.ours.as_deref())?;
+    let theirs = blob(stages.theirs.as_deref())?;
+    let ancestor = trust::verify_chain(ws, &base, None, None)?;
+    let mut anchor = Trust::default();
+    anchor.advance(&ancestor, &base);
+    let left = trust::verify_chain(ws, &ours, Some(&anchor), None)?;
+    let right = trust::verify_chain(ws, &theirs, Some(&anchor), None)?;
+    if trust::verify_chain(ws, &ours, Some(local), None).is_err()
+        && trust::verify_chain(ws, &theirs, Some(local), None).is_err()
+    {
+        return Err(fail(
+            "Neither side descends from this clone's trusted roster. Compare the fingerprints with safix trust.",
+        ));
+    }
+    let author = Author::local(ws.root(), ws.vault_root(), &left.signers)?;
+    for (name, prior) in [("ours", &left), ("theirs", &right)] {
+        progress.write(&format!(
+            "{name} to merged roster:\n{}",
+            differences(ws, prior, &declared)?
+        ));
+    }
+    if !prompt.confirm("Approve this merged roster? [y/N] ")? {
+        return Err(fail("Roster not approved. Review the merged declarations."));
+    }
+    let a = sha256_hex(&ours);
+    let b = sha256_hex(&theirs);
+    let next = Roster {
+        version: 1,
+        repository: left.repository,
+        serial: left
+            .serial
+            .max(right.serial)
+            .checked_add(1)
+            .ok_or_else(super::malformed)?,
+        parents: BTreeSet::from([a.clone(), b.clone()]),
+        signer: author.name().to_owned(),
+        signers: declared,
+        recipients: subjects(ws)?,
+    };
+    let signed = next.sign(&author, &left.signers)?;
+    Roster::verify(&signed, &right.signers)?;
+    Ok((
+        next,
+        Files::from([
+            (CURRENT.to_owned(), Some(signed)),
+            (trust::archive(&a), Some(ours)),
+            (trust::archive(&b), Some(theirs)),
+        ]),
+    ))
+}
+
+impl Merging {
+    pub(crate) fn open(
+        ws: &Workspace,
+        index: &Index,
+        repo: &Repo<'_>,
+        operation: &Operation,
+        progress: &dyn Progress,
+        prompt: &mut dyn Interaction,
+    ) -> Result<Option<Self>> {
+        let local = Trust::load(ws)?;
+        if ws.signing_declaration()?.is_none() {
+            if local.is_some() || trust::ci()?.is_some() {
+                return Err(fail("Restore the signing declaration before merging."));
+            }
+            return Ok(None);
+        }
+        let local =
+            local.ok_or_else(|| fail("Compare fingerprints with safix trust before merging."))?;
+        let (roster, changes) = merge_roster(ws, index, repo, &local, progress, prompt)?;
+        let author = Author::local(ws.root(), ws.vault_root(), &roster.signers)?;
+        let documents = inventory(ws)?;
+        let common = repo.text(&["merge-base", "HEAD", &operation.incoming])?;
+        let mut ours = Files::new();
+        let mut theirs = Files::new();
+        let mut base = Files::new();
+        let mut staged = Files::new();
+        for (file, doc) in &documents {
+            let statement = statement_path(file);
+            let touched =
+                index.contains_key(&statement) || doc.paths.iter().any(|p| index.contains_key(p));
+            if touched {
+                super::permitted(&roster.signers, author.name(), Some(&doc.directory))?;
+                if let Some(audience) = crate::fix::file_audience(ws.audiences()?, file) {
+                    super::session::require_known(&roster, file, &audience.recipients)?;
+                }
+            }
+            for member in doc.paths.iter().chain([&statement]) {
+                for (side, files) in [(Side::Ours, &mut ours), (Side::Theirs, &mut theirs)] {
+                    files.insert(member.clone(), repo.record(index, member, side, operation)?);
+                }
+                if touched {
+                    let bytes = if let Some(stages) = index.get(member) {
+                        repo.stage_blob(stages, stages.base.as_deref())?
+                    } else {
+                        repo.at(&common, member)?
+                    };
+                    base.insert(member.clone(), bytes);
+                }
+                if !index.contains_key(member) {
+                    let data = repo.staged(member)?;
+                    if data.as_deref() != require(&ours, member)?
+                        && data.as_deref() != require(&theirs, member)?
+                    {
+                        return Err(fail(format!(
+                            "Unverified staged version of {member}. Restore a signed side before merging."
+                        )));
+                    }
+                    staged.insert(member.clone(), data);
+                }
+            }
+            let mut highest = 0;
+            for side in [&ours, &theirs].into_iter().chain(touched.then_some(&base)) {
+                let Some(bytes) = require(side, &statement)? else {
+                    if doc
+                        .paths
+                        .iter()
+                        .any(|p| side.get(p).is_some_and(Option::is_some))
+                    {
+                        return Err(fail(format!(
+                            "Unsigned merge input for {file}. Restore its statement."
+                        )));
+                    }
+                    continue;
+                };
+                let record = Statement::verify(
+                    bytes,
+                    &roster.repository,
+                    &roster.signers,
+                    file,
+                    &doc.directory,
+                )?;
+                record.verify_members(doc.paths.iter().map(String::as_str))?;
+                for member in &doc.paths {
+                    record.verify_bytes(member, require(side, member)?)?;
+                }
+                highest = highest.max(record.serial);
+            }
+            if touched && highest < doc.history(ws, file, &roster)? {
+                return Err(fail(format!(
+                    "Older signed input for {file}. Restore the newer version before merging."
+                )));
+            }
+        }
+        Ok(Some(Self {
+            roster,
+            author,
+            documents,
+            ours,
+            theirs,
+            base,
+            staged,
+            changes,
+        }))
+    }
+    pub(crate) fn side(&self, path: &str, side: Side) -> Result<Option<&[u8]>> {
+        require(
+            match side {
+                Side::Ours => &self.ours,
+                Side::Theirs => &self.theirs,
+            },
+            path,
+        )
+    }
+    pub(crate) fn staged(&self, path: &str) -> Result<Option<&[u8]>> {
+        require(&self.staged, path)
+    }
+    pub(crate) fn versions(&self, path: &str) -> Result<[Option<&[u8]>; 3]> {
+        Ok([
+            require(&self.base, path)?,
+            require(&self.ours, path)?,
+            require(&self.theirs, path)?,
+        ])
+    }
+    pub(crate) fn finish(self, files: &mut Files, index: &Index) -> Result<()> {
+        for (file, doc) in self.documents {
+            let at = statement_path(&file);
+            if !index.contains_key(&at) && !doc.paths.iter().any(|p| files.contains_key(p)) {
+                continue;
+            }
+            let parents: Vec<_> = [require(&self.ours, &at)?, require(&self.theirs, &at)?]
+                .into_iter()
+                .flatten()
+                .collect();
+            let mut next = Statement::new(&self.roster.repository, &file, &self.author, &parents)?;
+            for member in doc.paths {
+                let data = files
+                    .get(&member)
+                    .or_else(|| self.staged.get(&member))
+                    .ok_or_else(|| fail(format!("Resolve {member} before signing the merge.")))?;
+                next.cover(&member, data.as_deref());
+            }
+            let signed = if next.files.values().any(Option::is_some) {
+                Some(next.sign(&self.author, &self.roster.signers, &doc.directory)?)
+            } else {
+                None
+            };
+            files.insert(at, signed);
+        }
+        files.extend(self.changes);
+        Ok(())
+    }
+}

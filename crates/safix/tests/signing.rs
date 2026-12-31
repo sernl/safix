@@ -158,3 +158,47 @@ fn unsigned_input_never_reaches_a_generator() {
     assert!(!run.succeeded());
     assert!(run.stderr.contains("Missing statement"), "{}", run.stderr);
 }
+
+#[test]
+fn conflicting_ciphertexts_have_two_authenticated_parents() {
+    let p = Project::new();
+    let branch = p.fixture.git(&["branch", "--show-current"]);
+    p.fixture.git(&["switch", "-qc", "incoming"]);
+    p.set("incoming").expect_success("incoming write");
+    p.fixture.git(&["switch", "-q", branch.trim()]);
+    p.set("ours").expect_success("our write");
+    let result = Command::new(harness::real_git())
+        .current_dir(&p.fixture.repo)
+        .env("HOME", &p.fixture.work)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .args([
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=test@example.org",
+            "merge",
+            "--no-edit",
+            "incoming",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(
+        result.status.code(),
+        Some(1),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    p.run(&["merge", "--theirs-all"], None)
+        .expect_success("signed merge");
+    let path = safix_core::signing::statement_path(&p.document());
+    let statement =
+        safix_core::signing::Statement::parse(&fs::read(p.fixture.repo.join(path)).unwrap())
+            .unwrap();
+    assert_eq!(statement.parents.len(), 2);
+    assert_eq!(statement.serial, 3);
+    assert_eq!(
+        p.run(&["get", "alice", "api_token"], None).stdout,
+        b"incoming"
+    );
+}
