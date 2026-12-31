@@ -212,17 +212,23 @@ impl Keyring {
         );
     }
 
+    /// The value two runs agree on: libsecret before 0.21.8 now and then opens
+    /// a session whose key the keyring does not share, and prints nothing then.
     fn lookup(&self, attributes: &[&str]) -> Vec<u8> {
         let mut arguments = vec!["lookup"];
         arguments.extend_from_slice(attributes);
-        let answer = self.tool(&arguments, None);
-        assert!(
-            answer.status.success(),
-            "secret-tool {arguments:?} answered {}: {}",
-            answer.status,
-            String::from_utf8_lossy(&answer.stderr)
-        );
-        answer.stdout
+        let mut previous = None;
+        for _ in 0..6 {
+            let answer = self.tool(&arguments, None);
+            if !answer.status.success() {
+                continue;
+            }
+            if previous.as_ref() == Some(&answer.stdout) {
+                return answer.stdout;
+            }
+            previous = Some(answer.stdout);
+        }
+        panic!("no two readings of {attributes:?} agreed");
     }
 
     /// How many items carry at least the attributes.
