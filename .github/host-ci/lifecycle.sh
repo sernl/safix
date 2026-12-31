@@ -84,9 +84,33 @@ if machine update --from "$work/first"; then exit 1; fi
 cp "$work/header" "$work/first/bundle.json"
 machine update --from "$work/first"
 verify
+if printf 'short' | machine receive; then exit 1; fi
+verify
+cp "$work/first/manifest.json" "$work/manifest"
+printf ' ' >>"$work/first/manifest.json"
+if machine update --from "$work/first"; then exit 1; fi
+cp "$work/manifest" "$work/first/manifest.json"
+verify
+sudo mv "$state/identity.txt" "$state/original"
+sudo "$(command -v age-keygen)" -o "$state/identity.txt"
+if machine update --from "$work/first"; then exit 1; fi
+sudo mv "$state/original" "$state/identity.txt"
+verify
 if machine update --from "$PWD"; then exit 1; fi
 verify
 if [[ $(uname) == Linux ]]; then
+    if sudo flock -x "$state" safix host update --from "$work/first"; then exit 1; fi
+    verify
+    sudo cp "$state/index.json" "$work/index"
+    sudo unshare --mount bash -eu -c '
+        mount -t tmpfs -o size=2M,mode=0700 tmpfs /mnt
+        cp -a "$1"/. /mnt/
+        mount --bind /mnt "$1"
+        dd if=/dev/zero of=/mnt/fill bs=1M count=3 2>/dev/null && exit 1
+        if safix host update --from "$2"; then exit 1; fi
+        cmp "$1/index.json" "$3"
+    ' _ "$state" "$work/first" "$work/index"
+    verify
     trusted=/root/safix-ci-checkout
     git config core.fsmonitor "$trusted/trap"
     printf '#!/bin/sh\ntouch /root/safix-ran-git\n' >./trap
@@ -136,6 +160,21 @@ machine rollback
 if safix get alice token | sudo cmp -s - "$store/token"; then exit 1; fi
 machine rollback
 verify
+if [[ $(uname) == Linux ]]; then
+    sudo cp "$state/index.json" "$work/selected"
+    machine rollback
+    sudo mv "$state/index.json" "$state/next.json"
+    sudo cp "$work/selected" "$state/index.json"
+    machine boot
+    sudo test ! -e "$state/next.json"
+    verify
+    rc=0
+    sudo journalctl -u safix.service --no-pager | grep -F -f <(safix get alice token) >/dev/null || rc=$?
+    [[ $rc == 1 ]]
+    rc=0
+    safix get alice token | sudo grep -rFl -f - "$state" /root/safix-ci-checkout /etc/systemd/system "$work" || rc=$?
+    [[ $rc == 1 ]]
+fi
 sudo cp "$unit" "$work/unit"
 printf '\n' | sudo tee -a "$unit" >/dev/null
 machine boot
