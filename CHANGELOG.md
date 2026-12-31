@@ -18,6 +18,12 @@ A change to it is a breaking change whether or not any rust changed.
 
 ## [Unreleased]
 
+### Changed
+
+- Help starts with everyday commands, and running `safix` alone suggests a next step.
+- [Store and share your first secret](docs/tutorials/start.md) covers Linux and macOS.
+- Creating a SOPS file without project rules now directs you to `safix fix` instead of searching a parent directory.
+
 ## [0.9.1] — 2027-01-01
 
 ### Added

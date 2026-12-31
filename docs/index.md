@@ -4,18 +4,13 @@ title: "safix documentation"
 
 ## Start here
 
-- **Linux without Nix:** [Give a service a secret at boot](guides/servers-without-nix.md) on Debian, Ubuntu, Fedora, Arch or Alpine.
-- **Mac without Nix:** [Install for the machine or one account](guides/macs-without-nix.md).
-- **NixOS:** [Give Grafana a password and a generated key](tutorials/first-secret.md).
-- **A project or CI job:** [Start with a `.env` file](tutorials/first-secret-without-nix.md) and give one program a token.
-- **Other Nix configurations:** [System Manager](guides/system-manager.md), [nix-darwin](guides/nix-darwin.md), [home-manager](../README.md#home-manager) or [Finix](reference/profile-options.md#finix).
-
-[Compare platforms](reference/platforms.md), [install the command](../README.md#install) or [upgrade from 0.8](guides/upgrading-to-0-9.md).
-[The model](concepts/model.md) explains who holds a value and how it reaches a reader.
+[Store and share your first secret](tutorials/start.md) on Linux or macOS.
+Start with [installation](../README.md#install) or [compare platforms](reference/platforms.md).
+If you already have a project, see [how safix decides who can read a secret](concepts/model.md).
 
 ## Samples
 
-Each is a complete tree under [`examples/`](../examples/README.md) that this repository evaluates or runs, and the [README](../README.md#four-ways-in) quotes them.
+Each [example](../examples/README.md) is a complete tree that this repository evaluates or runs.
 
 - [`examples/nixos/`](../examples/nixos): one NixOS host in a plain flake, with one secret read by one service.
 - [`examples/nixos-dendritic/`](../examples/nixos-dendritic): the same host in a flake-parts flake where every file is a module, loaded with import-tree.
@@ -27,7 +22,7 @@ Each is a complete tree under [`examples/`](../examples/README.md) that this rep
 ## Tutorials
 
 - [Your first secret](tutorials/first-secret.md): a plain NixOS flake to a grafana reading a password you typed and a key safix minted, then the same values in home-manager.
-- [Your first secret without Nix](tutorials/first-secret-without-nix.md): a `.env` file to values encrypted in git and handed to a process by `safix run`, with every command's output.
+- [Inspect an import](tutorials/first-secret-without-nix.md): read the commits, restrict a program to one entry and check its access log.
 
 ## Guides
 
@@ -51,14 +46,13 @@ Each is a complete tree under [`examples/`](../examples/README.md) that this rep
 - [Templates and services](guides/templates-and-services.md): handing values to a systemd service, templates, `restartUnits` and `reloadUnits`, and values needed before accounts exist.
 - [Migrating from sops-nix and agenix](guides/migrating-from-sops-nix-and-agenix.md): a plan walked end to end, with recovery.
 - [Hardware keys](guides/hardware-keys.md): enrolling a token, uploading it, and the proof it carries.
-- [Upgrading to 0.8](guides/upgrading-to-0-8.md): from 0.7.0 in order, and which steps most repositories can skip.
-- [Upgrading to 0.7](guides/upgrading-to-0-7.md): from 0.6.2 in order, with the edit or command of each step and what to expect.
 - [Runbooks](guides/runbooks/index.md): procedures for exercising the nix-darwin module and hardware enrollment on real hardware, with what to observe and when to stop.
 - [Verifying a release download](guides/verifying-a-release.md): the release archives, checking a checksum and a provenance attestation, and what the archives are not.
 - [Identity backup](guides/identity-backup.md): minting, backing up and restoring an identity, and the independence rule.
 - [Recovery keys](guides/recovery-keys.md): one more key that opens the secrets you name and nothing else, proved with that key alone.
 - [Vaults](guides/vault.md): opaque names, the two roots and the commit order.
-- [Syncing to password managers](guides/syncing-password-managers.md): mappings, modes, conflicts, one entry in several stores and mirrors, with a section each for clan, KeePassXC, pass, Bitwarden and 1Password and a table of the other targets.
+- [Sync targets and test coverage](reference/cli/password-managers.md#the-targets-at-a-glance): which services have been tried and which are experimental.
+- [Syncing to password managers](guides/syncing-password-managers.md): mappings, modes, conflicts and mirrors.
 - [Syncing with the desktop keyring](guides/secret-service.md): the Secret Service through `secret-tool`, and what it refuses.
 - [Syncing with LastPass](guides/lastpass.md): both directions through `lpass`, and what the two-way companion account gives away.
 - [Syncing with Proton Pass](guides/proton-pass.md): pulling an item and creating an absent one, never changing one that exists.
@@ -81,6 +75,10 @@ Each is a complete tree under [`examples/`](../examples/README.md) that this rep
 - [Syncing with Heroku config vars](guides/heroku-config-vars.md): both directions, and how a change is kept from replacing somebody else's.
 - [Coming from secretspec providers](guides/coming-from-secretspec-providers.md): what safix offers in place of each store secretspec reaches.
 - [flake-parts](guides/flake-parts.md): the flake module in a dendritic flake, built file by file from the worked example.
+
+## Older upgrades
+
+Follow each guide in order: [0.6.2 to 0.7](guides/upgrading-to-0-7.md), [0.7 to 0.8](guides/upgrading-to-0-8.md), [0.8 to 0.9](guides/upgrading-to-0-9.md).
 
 ## Concepts
 

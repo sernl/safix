@@ -5,10 +5,10 @@ The samples the documentation quotes sit alongside lesson trees and fixtures.
 
 | tree | for | quoted by | held by |
 |---|---|---|---|
-| `nixos/` | NixOS, a plain flake | `README.md` | `safix-examples-audiences`, `safix-example-walk-nixos`, `safix-readme-snippets` |
-| `nixos-dendritic/` | NixOS with flake-parts, every file a module, loaded with import-tree | `README.md`, `docs/guides/flake-parts.md` | `safix-examples-audiences`, `safix-example-walk-nixos-dendritic`, `safix-readme-snippets`, `safix-guide-flake-parts-snippets` |
-| `home-manager/` | home-manager, standalone on any Linux and as a NixOS module | `README.md` | `safix-examples-audiences`, `safix-example-walk-home-manager`, `safix-readme-snippets` |
-| `without-nix/` | the command alone, with `safix.toml` | `README.md`, `docs/tutorials/first-secret-without-nix.md`, `docs/guides/onboarding-an-existing-project.md` | `safix-example-without-nix`, `safix-examples-audiences`, `safix-readme-snippets`, `safix-tutorial-without-nix-snippets`, `safix-guide-onboarding-snippets` |
+| `nixos/` | NixOS, a plain flake | — | `safix-examples-audiences`, `safix-example-walk-nixos` |
+| `nixos-dendritic/` | NixOS with flake-parts, every file a module, loaded with import-tree | `docs/guides/flake-parts.md` | `safix-examples-audiences`, `safix-example-walk-nixos-dendritic`, `safix-guide-flake-parts-snippets` |
+| `home-manager/` | home-manager, standalone on any Linux and as a NixOS module | — | `safix-examples-audiences`, `safix-example-walk-home-manager` |
+| `without-nix/` | the command alone, with `safix.toml` | `README.md`, `docs/tutorials/start.md`, `docs/tutorials/first-secret-without-nix.md`, `docs/guides/onboarding-an-existing-project.md` | `safix-example-without-nix`, `safix-examples-audiences`, `safix-readme-snippets`, `safix-tutorial-start-snippets`, `safix-tutorial-without-nix-snippets`, `safix-guide-onboarding-snippets` |
 | `migrating-from-agenix/` | agenix's example repository, migrated into declared entries | `docs/guides/migrating-from-sops-nix-and-agenix.md` | `safix-example-walk-migrating-from-agenix`, `safix-guide-migrating-snippets` |
 | `nix-darwin/` | a Mac | `docs/guides/nix-darwin.md` | `safix-darwin-module`, `safix-nix-darwin-snippets`, `safix-example-walk-nix-darwin` |
 | `system-manager/` | a Linux host running System Manager | `docs/guides/system-manager.md` | `safix-guide-system-manager-snippets`, `modules/flake/checks/system-manager/ubuntu.sh` |
@@ -31,11 +31,12 @@ For that it gives each host a root file system and a boot loader, which a real h
 It also binds each profile to the same declarations under an empty root with `safix.installer.validate` off, because this repository commits no encrypted file for the installer to read.
 It compares the installed path, mode, owner, restart units and encrypted file of each entry, and what the service or `nix.conf` is given.
 
-Each of the three flakes also has a `walk.sh`, the commands its document shows from a fresh copy to an encrypted value.
+Each of the three flakes also has a `walk.sh` that takes a fresh copy to an encrypted value.
 `safix-example-walk-<sample>` copies the sample, points its `safix` input at this repository's source and locks every input to a copy the flake already holds.
 It then runs the walk with an identity minted in the sandbox, and evaluates the installer's manifest with `safix.installer.validate` on, which reads the file the walk encrypted.
 It also decrypts that file and compares the value with the one typed.
 
+`without-nix/first-steps.sh` runs the [start page](../docs/tutorials/start.md) with separate homes and a fresh clone.
 `without-nix/walk.sh` is the command sequence of the no-Nix tutorial and of the onboarding guide, whose project is `without-nix/shop/`.
 `safix-example-without-nix` runs it in the build sandbox against the built command with sops, age and git, answering each prompt on a pseudo-terminal, and fails when any command fails or any check between the quoted regions does.
 `safix-examples-audiences` evaluates `without-nix/shop/flake.nix`, the same project read by a plain flake.

@@ -11,7 +11,7 @@ The flake-parts route is fully supported.
 It produces the same `safix.lib` a plain flake gets from `mkVault`, so the declarations, the encrypted files and the generated policy are identical between the two.
 
 Every block below is a whole file of [`examples/nixos-dendritic/`](../../examples/nixos-dendritic), which this repository evaluates.
-It declares the same person, host and password as [`examples/nixos/`](../../examples/nixos), the plain flake the [README](../../README.md#nixos) walks.
+It declares the same person, host and password as the [plain flake](../../examples/nixos).
 
 ## Steps
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Single quotes keep `$` literal on purpose: the child shell expands it.
 # shellcheck disable=SC2016
-# The command sequences README.md, docs/tutorials/first-secret-without-nix.md
+# The command sequences docs/tutorials/first-secret-without-nix.md
 # and docs/guides/onboarding-an-existing-project.md show, in the order they
 # show them. Each region marked `# --8<-- [start:<name>]` is a block one of
 # those documents quotes; the lines between regions set up the scratch projects

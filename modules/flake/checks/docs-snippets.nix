@@ -19,6 +19,7 @@
     { lib, pkgs, ... }:
     let
       documents = {
+        safix-tutorial-start-snippets = "docs/tutorials/start.md";
         safix-tutorial-without-nix-snippets = "docs/tutorials/first-secret-without-nix.md";
         safix-guide-flake-parts-snippets = "docs/guides/flake-parts.md";
         safix-guide-system-manager-snippets = "docs/guides/system-manager.md";
