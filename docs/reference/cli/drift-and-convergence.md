@@ -2,7 +2,7 @@
 title: "Commands: drift and convergence"
 ---
 
-This page describes `check`, which reports where the repository disagrees with its declarations, `fix`, which converges what can be converged without a decision, and `prune`, which removes the generated files no declaration names.
+`check` reports drift, `fix` converges policy and ciphertext, `merge` resolves Git conflicts by entry and `prune` removes generated files no declaration names.
 What every subcommand shares is in [Command reference](../cli.md).
 
 ## check
@@ -159,6 +159,45 @@ It commits nothing: re-wrapping every governed file is a diff to read first, wit
 | `safix::vault_relocation_unclaimed` | A document to relocate holds a value no declaration claims; nothing changed |
 | `safix::vault_relocation_conflict` | A name to relocate holds another value at its destination; nothing changed |
 | `safix::mid_operation`, `safix::conflict_entries`, `safix::uncommitted_changes` | The repository is mid-operation, or a file `fix` would rewrite has unmerged entries or changes of yours |
+
+## merge
+
+```text
+safix merge [--ours <entry>...] [--theirs <entry>...]
+safix merge --ours-all
+safix merge --theirs-all
+safix merge --setup
+```
+
+Reads conflicting versions from the Git index in the storage repository.
+Resolves independent and identical edits automatically and asks on a terminal about competing edits.
+The result is encrypted for the current declarations, checked by decryption and staged without committing or continuing Git.
+See [Merging encrypted files](../../guides/merging.md) for the driver, examples and recovery.
+
+### Options
+
+```text
+--ours <entry>    keep stage two for a disputed entry; repeat for more entries
+--theirs <entry>  keep stage three for a disputed entry; repeat for more entries
+--ours-all        keep stage two for all disputed entries
+--theirs-all      keep stage three for all disputed entries
+--setup           install the clone-local Git driver and update .gitattributes
+```
+
+During rebase, stage two is the checkout onto which Git is replaying commits and stage three is the commit being replayed.
+Choices apply to the entire group of outputs of a generator.
+
+### Exit status
+
+Zero on success, nonzero on refusal.
+
+### Refusals
+
+| Code | When |
+| --- | --- |
+| `safix::merge` | A choice is missing, declarations are unresolved, a stage is unsafe or installation fails |
+| `safix::no_audience_for_file` | No declared audience covers the document |
+| `safix::storage_path_unwalkable` | A storage path crosses a symbolic link or `.git` |
 
 ## prune
 

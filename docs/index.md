@@ -28,6 +28,7 @@ Each is a complete tree under [`examples/`](../examples/README.md) that this rep
 ## Guides
 
 - [Onboarding an existing project](guides/onboarding-an-existing-project.md): from a plaintext `.env` to encrypted values and `safix run`, and what the dotenv reader refuses.
+- [Merging encrypted files](guides/merging.md): resolve Git conflicts by entry, keep generated files together and optionally install a merge driver.
 - [Handing secrets to a process](guides/process-delivery.md): scopes, `safix run`, `safix env` in each format, and what each way of delivering exposes.
 - [Certificates and keys](guides/certificates-and-keys.md): a leaf, a chain or a private key out of one stored bundle, as PEM or DER, for a process and on a host.
 - [Using safix in CI](guides/ci.md): a runner identity, a GitHub Actions job reading one scope, and a drift report with no identity.
