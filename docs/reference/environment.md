@@ -22,6 +22,8 @@ Use the public key file for a key held by an SSH agent.
 
 The SHA-256 digest of a signed roster that the checkout must contain in its roster history or use as its current roster.
 Copy the line from `safix trust --show` in a trusted clone into [protected CI settings](../guides/signing.md), never from the checkout under review.
+Update the pin after removing a signer or recipient or changing a key or directory limit.
+A clone with its own trust record checks both that record and the pin.
 
 ## Where a run is rooted
 

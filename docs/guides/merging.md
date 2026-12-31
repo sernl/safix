@@ -114,11 +114,13 @@ In a trusted checkout, before the next merge:
 
 ```sh
 safix merge --setup
-git diff -- .gitattributes
+git add -- .gitattributes
+git diff --cached -- .gitattributes
 git config --local --get merge.safix.driver
 ```
 
 Review and commit `.gitattributes` to share the patterns.
+For a signed project the driver leaves conflicts for `safix merge`: Git cannot approve or sign the result for you.
 Every clone must run setup separately: the `safix merge --driver %O %A %B %P` command and the file layouts live only in the storage repository's local Git configuration.
 For a vault, run setup from the declaration repository but review and commit `.gitattributes` in the vault and inspect the driver with `git -C vault config --local --get merge.safix.driver`.
 Keep `safix` on `PATH` and repeat setup after changing placements or generators.

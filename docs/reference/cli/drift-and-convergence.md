@@ -22,7 +22,7 @@ Each finding prints the command that resolves it, and carries one of these codes
 | `safix::check::recipient_drift` | A governed SOPS file's recipients differ from the audience declared for it; `fix` re-wraps it and gives it a new data key when a recipient leaves |
 | `safix::check::recipient_tag_drift` | A raw age file's SSH stanzas differ, by the four-byte tag age writes into each, from the SSH recipients its audience declares: a missing, extra or duplicated stanza |
 | `safix::check::signature_invalid` | The roster or a covered file failed verification; restore the signed files or [review the change](../../guides/signing.md) before relying on them |
-| `safix::check::recipient_roster_unverifiable` | A raw age file holds, or is declared to hold, a recipient whose stanza names nobody (X25519, plugin, `scrypt`), so its roster cannot be audited |
+| `safix::check::recipient_roster_unverifiable` | A raw age file has recipients that the stanzas cannot identify and no matching signed audience record to vouch for them |
 | `safix::check::recipient_roster_tag_matched` | A note: a raw age file's stanzas are all SSH and match its declared SSH recipients one for one by tag, which a collided tag could also produce |
 | `safix::check::age_audience_changed` | A raw age file's audience record names its current bytes and an audience that is no longer declared |
 | `safix::check::shared_stray_migration` | A shared name has a copy outside the file its audience reads, and every reader of the copy is still in the audience |
@@ -108,7 +108,7 @@ A file left out of it is not re-wrapped when an audience changes.
 A raw age file names its SSH recipients only by tag and its other recipients not at all, so for those files `--yes` authorizes replacing the roster with the declared audience; decryption verifies the bytes, not the previous roster.
 After each raw age re-wrap, `fix` writes the entry's audience record, a digest of the declared audience and the SHA-256 of the new bytes.
 A later run leaves a raw age file alone while its record names the declared audience and the file's current bytes, and that skip needs no `--yes`.
-A write by `set`, `edit`, `generate` or `sync` changes the bytes and so costs one re-wrap on the next `fix --yes`.
+An unsigned write by `set`, `edit`, `generate` or `sync` changes the bytes and so costs one re-wrap on the next `fix --yes`.
 A raw age file named only in `extraGovernedFiles` has no record and is re-wrapped on every run.
 
 `fix` is not revocation.
@@ -145,7 +145,9 @@ See [The vault](../../guides/vault.md).
 
 `.sops.yaml`, every governed file whose recipients change, with a new data key for each SOPS file that loses a recipient, and each raw age entry's audience record.
 With a vault declared, the relocated files.
-It commits nothing: re-wrapping every governed file is a diff to read first, with `git diff`.
+Without signing it commits nothing: review `git diff` before committing.
+With [signing](../../guides/signing.md), review grants before approval: `--yes` does not approve new access.
+`fix` commits the changed files, statements and `.sops.yaml` and reports the commits and any remaining changes.
 
 ### Exit status
 
@@ -204,6 +206,7 @@ For a conflicted `safix.toml` vault submodule pointer, it starts or resumes a me
 Run safix in the declaration repository, finish the merge in the vault and then [stage the new pointer](../../guides/merging.md#merge-a-vault).
 
 `--setup` writes the driver command and file layouts in the storage repository's local Git configuration and updates `.gitattributes` without staging it.
+For signed files it leaves the conflict for an explicit `safix merge` and review.
 `--driver` replaces only the temporary file Git supplies for the current side, and only after verification.
 
 ### Exit status

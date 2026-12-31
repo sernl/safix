@@ -16,6 +16,10 @@ Where they do not, every projection, file and output SHALL be byte for byte what
 
 Where signatures are required, every command that writes an encrypted file, or a public output or record of an entry in it, SHALL write a statement over all of them, signed by a declared signer, and commit it together with them.
 A command that cannot sign SHALL refuse before it asks for or mints a value, and SHALL change nothing.
+A statement SHALL name the entries the file holds, with opaque identities in a vault.
+A newly declared entry with no value or records of its own SHALL NOT block reads or writes of its neighbours.
+The first write of an entry to a file SHALL require approval for every reader other than the author, including readers of other entries in that file.
+The command SHALL group grants by holder, show their keys and affected files before a single decision, and refuse unattended grants.
 
 #### Scenario: A value is set
 
@@ -27,10 +31,17 @@ A command that cannot sign SHALL refuse before it asks for or mints a value, and
 - **WHEN** a person without a usable signing key runs `safix set`
 - **THEN** the run refuses before asking for the value, and the tree and history are unchanged
 
+#### Scenario: A second entry in a shared file
+
+- **WHEN** a signer writes a newly declared entry to a file already shared with a colleague
+- **THEN** the command names the entry, colleague and file before asking to grant access
+
 ### Requirement: A writer never vouches for what it did not verify
 
 A command that writes into an existing file SHALL verify its statement first, and SHALL refuse where it does not hold.
 Only `safix sign`, naming the file, SHALL sign a file that did not verify, after showing what it holds and what changed it.
+The review SHALL show readers, changes not committed, and differences from every signed tip, identifying any former signers and warning when it restores an older version.
+Adoption SHALL refuse missing or stale raw age audience records before signing anything.
 
 #### Scenario: A neighbour was replaced
 
@@ -40,6 +51,13 @@ Only `safix sign`, naming the file, SHALL sign a file that did not verify, after
 ### Requirement: Nothing is delivered from a file that does not verify
 
 Every command that decrypts a value to print, deliver, send, compare or derive from it, and every read of a public output, SHALL verify the statement first, and SHALL refuse a file that is unsigned, differs from its statement, is at another path than it names, or is signed by a key that is no signer's or not allowed for its directory.
+For a changed value pulled from a store file inside either repository, a signer SHALL confirm separately at a terminal after seeing its path and that its author is unverified.
+A fallback from such a file SHALL be refused.
+
+#### Scenario: A repository file supplies a changed value
+
+- **WHEN** a pull reads a changed value from a file inside the vault without a terminal
+- **THEN** the command refuses even if new recipients were approved
 
 #### Scenario: An encrypted file is replaced
 
@@ -58,7 +76,8 @@ Every command that decrypts a value to print, deliver, send, compare or derive f
 
 ### Requirement: The keys of signers and recipients are signed
 
-The signers, their keys and every subject's recipients SHALL be in a roster signed by a signer of the roster before it.
+Each roster SHALL bind the repository identifier, signing keys, directory limits and recipients.
+Its signer SHALL be unrestricted with the same key in that roster and in every parent.
 Where the declarations differ from the trusted roster, every write to an affected file SHALL refuse until a signer has been shown the difference and signed a new roster.
 
 #### Scenario: A recipient's key is changed by someone else
@@ -74,7 +93,9 @@ Where the declarations differ from the trusted roster, every write to an affecte
 ### Requirement: Trust does not come from the repository
 
 A clone SHALL keep the roster it trusts where a push cannot change it, SHALL establish it only by an explicit act of the person, and SHALL refuse a repository whose signing declaration has gone.
-A run without such a record SHALL refuse unless `SAFIX_TRUSTED_SIGNERS` names the signers it starts from.
+A run without such a record SHALL refuse unless `SAFIX_TRUSTED_ROSTER` names the digest of the current roster or a verified ancestor.
+This pin SHALL NOT override an existing record.
+`safix trust` SHALL show the identifier, digest, signing fingerprints, directory limits and recipients before asking for confirmation.
 
 #### Scenario: A new clone
 
@@ -88,12 +109,17 @@ A run without such a record SHALL refuse unless `SAFIX_TRUSTED_SIGNERS` names th
 
 ### Requirement: An older signed file is refused where a newer one was seen
 
-A clone SHALL refuse a statement with a lower serial than it has seen on this branch or can verify in reachable history for this file, unless given `--allow-older`, and SHALL then name each such file without lowering its record.
-The record SHALL be shared by linked worktrees, and a detached HEAD SHALL use the remote default branch, or `main` when unknown.
-A shallow clone SHALL warn that history is incomplete.
+A clone SHALL remember the digest and serial of each file's statement per branch and require the same statement or a descendant, unless `--allow-older` names a deliberate exception for one invocation without lowering the record.
+A historical statement SHALL count only when its parents are present and its serial is one above the highest parent, starting at one.
+The record SHALL be shared by linked worktrees.
+A detached checkout SHALL check its own remembered versions and refuse versions superseded on another branch unless at the exact tip of a local branch remembering that version.
+A vault submodule SHALL follow the branch of the repository that pins it.
+A shallow clone SHALL warn about missing history and parents.
 The clone SHALL require descent from the roster remembered for this branch and SHALL retain the newest roster across branches.
 A parallel line SHALL share an ancestor with that newest roster and every step outside their shared history SHALL be signed by a key still authorized to change the newest roster.
 Accepting an older roster on a new branch or rolling back a known branch SHALL require `--allow-older` and a known ancestor, without resetting either record.
+On an unfamiliar branch a parallel roster SHALL NOT restore a removed signing key or recipient.
+An entry returning to a file it left SHALL require a statement naming it there.
 
 #### Scenario: A branch predates a removal
 
@@ -152,8 +178,9 @@ A command that signs a changed plan SHALL show the difference and ask, and SHALL
 ### Requirement: check verifies signatures without an identity
 
 `safix check` SHALL verify every covered file and the roster without decrypting anything, and SHALL exit non-zero for any that does not hold.
+A valid signed raw age record matching the ciphertext and declared audience SHALL suffice for the recipient check.
 
 #### Scenario: CI guards a branch
 
-- **WHEN** CI without an identity runs `safix check` with `SAFIX_TRUSTED_SIGNERS` set on a branch that replaces a file
+- **WHEN** CI without an identity runs `safix check` with `SAFIX_TRUSTED_ROSTER` set on a branch that replaces a file
 - **THEN** the check fails and names the file

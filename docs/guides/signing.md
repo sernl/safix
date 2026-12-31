@@ -13,6 +13,20 @@ For a signed project install OpenSSH with `ssh-keygen -Y sign` and `-Y verify` o
 Run `safix check` before adoption and investigate unexpected values, recipients and commit history independently.
 The first signature cannot tell you which changes were legitimate.
 
+Before adding `[signing]`, run `safix fix --yes` with the decryption identities for your files.
+Check the recipients first: this re-encrypts raw age files that lack a current `.audience` record for the declared readers.
+Review and commit the result, including the records, before adoption.
+If adoption reports missing or stale records, take the signing declaration back out, do this step and put the declaration back.
+A valid signed record lets `safix check` confirm what the signer approved, not read recipient names from the age header.
+
+For a [vault](vault.md), start with a separate Git checkout and finish moving the files before adopting signing.
+In `safix.toml`, set `[vault]` with `root = "vault"` and `naming_key` set to at least 64 lowercase hexadecimal characters.
+Keep that value stable: it determines the opaque paths, not who can decrypt them.
+For a submodule, run `git submodule update --init --recursive` on each clone.
+Run safix from the declaration repository.
+Adoption and `safix sign <file>` commit statements in the vault and record the new submodule pointer in the declaration repository.
+Publish vault commits before publishing anything that points to them.
+
 ## Adopt signing
 
 Choose a dedicated SSH signing key, separate from an age decryption identity.
@@ -29,9 +43,16 @@ signing_key = "ssh-ed25519 REPLACE_WITH_ALICES_PUBLIC_KEY"
 ```
 
 In a Nix declaration set `flake.safix.signing.required = true;` and `flake.safix.users.alice.signingKey` to the same public line.
-Give a second person signing authority so that one lost key does not force everyone to start again.
-A separate key for a timer can be restricted to particular [directories](../reference/declaration-file.md#signing).
-Restricted signers cannot sign the roster.
+Give at least two people unrestricted signing authority so one lost key does not force everyone to start again.
+To limit Carol to the files Alice shares with the group `ops`, add the following to `[users.carol]` alongside her `signing_key`:
+
+```toml
+signing_directories = ["secrets/safix/shared/@ops,alice"]
+```
+
+Use the logical directory even in a vault, not the opaque path or the submodule name.
+This permits signing files under that directory, not changing the roster or signing Alice's private files.
+It does not grant decryption rights.
 
 Commit the declarations and start with clean checkouts, including the vault if there is one.
 Set `SAFIX_SIGNING_KEY` to an absolute path outside both repositories, or set `key` in `[signing]` in your own `config.toml`.
@@ -46,23 +67,51 @@ safix check
 
 Read the file and entry list before answering.
 Adoption signs the roster and each existing document, and records trust for this clone.
-Share the repository identifier and SSH fingerprints with your colleagues over a separate authenticated channel.
-On another clone, run `safix trust` at a terminal and compare them before accepting.
+Share the repository identifier, roster digest and SSH fingerprints with your colleagues over a separate authenticated channel.
+On another clone, run `safix trust` at a terminal and compare them, the directory limits and the recipients before accepting.
 Do not accept a new identifier just because a command refuses to proceed.
 
 ## Review a change
 
 Ordinary writes check the old document and sign the result automatically.
+When a new entry goes into a file, review everyone who can read it, even if they already read other entries in that file.
+The command lists the grants together and asks once, unless only the author gains access.
+An unattended run cannot grant access.
 For a file changed by hand, inspect the Git changes and verify the value independently before running `safix sign <file>` with its stored path relative to the document repository.
+A vault submodule path such as `vault/secrets/…` also works.
+Compare the declared entries with the stored entries and review changes against each signed version shown, including those from former signers.
+Signing can restore an older value as a new version.
 If the change was not intended, restore the file and its statement together instead.
-Resolve conflicting declarations first, then run `safix merge` to check both sides and sign the result.
+Resolve conflicting declarations first, then run [`safix merge`](merging.md) to check both sides and sign the result.
+Even with the optional driver installed, signed conflicts need `safix merge`.
 Review and commit the staged merge.
 
-To add or remove signers, change a recipient or update group membership, inspect the declarations and run `safix sign --roster`.
-Compare each changed key with its owner before accepting.
+## Rename an entry
+
+Declare the new name next to the old one, with the intended holder and readers.
+For example, to rename Alice's `api_token` to `service_token`, run this in a shell with `pipefail` enabled:
+
+```sh
+safix get alice api_token | safix set alice service_token
+```
+
+Only after the pipeline succeeds, change the consumers and remove the old declaration.
+Run `safix check` to find the old key or file and follow its removal instructions.
+Review any changed file before signing a manual edit, and use `safix prune` to remove obsolete records.
+Commit the declaration changes separately.
+
+## Change readers or signers
+
+When editing declarations by hand, compare each changed key with its owner, then run `safix sign --roster`.
+This commits the new roster and its history, not your edits to the declarations.
+Commit those too before sharing the change.
 `safix adduser`, `safix group` and `safix enroll` ask an unrestricted signer to review the change and commit the new roster alongside the declarations.
 For these commands, `--accept-recipients` approves the recipient changes in that edit, not a change of signing authority.
-Run `safix fix` and review who gains access to each file.
+For a lost key or a departure, have another unrestricted signer who will remain on the roster approve the replacement or removal.
+Review each file listed under the former key and run `safix sign <file>` for each before running `safix fix`.
+Run `safix fix` and review who gains access to which files.
+In a signed project it commits the files, statements and `.sops.yaml` together.
+Review the commits it names with `git show` in the indicated repository and check `git status` for anything left to commit.
 `--yes` does not approve those grants.
 Use `safix --accept-recipients fix` only when you have already reviewed the exact changes.
 A removed reader may have kept a previous copy: [rotate exposed values](../concepts/threat-model.md#taking-access-away).
@@ -70,24 +119,35 @@ A removed reader may have kept a previous copy: [rotate exposed values](../conce
 For `sync`, a pull or a two-way mapping can write a secret even if the two copies agreed last time.
 Have your signing key ready before opening the store.
 An export-only mapping needs no signing key.
+For each changed value pulled from a file inside either repository, a signer must confirm at a terminal: nothing vouches for the author of that file.
+`--accept-recipients` cannot make this decision and you cannot use such a file as a fallback.
 
-Before you leave, ask another unrestricted signer who will remain on the roster to sign your removal.
-If a signer loses a key, have another unrestricted signer approve the replacement.
-Review files attributed to the old key before signing them again.
 If no signing key remains, independently check every file, replace the declared keys and run `safix sign --new-roster` on a clean checkout.
 It starts a new repository identity, so each clone must compare the new identifier and fingerprints again.
-To leave signing deliberately, coordinate removal of the declarations and signatures, then run `safix trust --forget` at a terminal in each clone.
+## Stop requiring signatures
+
+Coordinate this change with everyone who uses the project, including CI and machines with a trusted roster.
+Remove the signing declaration, including each user's signing key and directory limits.
+Remove `.safix/roster` and, if present, `.safix/rosters/` from the declaration repository.
+Remove `.safix/statements/` from the repository holding the encrypted files, not the encrypted files or their records.
+With a vault, commit the vault change first, then commit the new submodule pointer with the declaration and roster removals.
+Otherwise commit the changes together.
+After reviewing that commit independently, remove the protected CI pin and run `safix trust --forget` at a terminal in each trusted clone.
+Do not forget trust just because a checkout no longer declares signing.
 
 ## Older versions
 
 A clone remembers each signed version by digest, separately for each branch and for detached checkouts, including across linked worktrees.
 A version must be the one last seen or descend from it through signed statements, even if another branch has a higher serial.
 A vault submodule follows the branch of the repository that pins it.
+A detached checkout must also respect versions seen on other branches unless it is at the tip of a local branch that remembers the checked-out version.
 Switching back from a newer feature branch works; a first encounter with an older version on a different branch prints a note.
 The roster is stricter because an old one can restore a removed signer.
 Each branch must keep its roster or advance it along a signed chain.
 You can return to a known branch with an earlier roster, or switch between parallel updates signed since their shared roster by keys the newest roster still authorizes.
-On an unfamiliar branch an older roster, or a parallel one that restores a removed signer or reader, needs `--allow-older` and must be a known ancestor.
+On an unfamiliar branch an earlier roster needs `--allow-older` and must be a known ancestor.
+A parallel roster that restores a removed signer or reader is not an ancestor: merge the trusted changes instead.
+The flag does not override a protected CI pin or authorize a new roster.
 A sibling version cannot replace the file on your branch, even with a higher serial.
 Merge both branches with `git merge`, then use `safix merge` to resolve signed files.
 Use `safix --allow-older get alice api_token` for a deliberate one-off read, not to reset the record.
