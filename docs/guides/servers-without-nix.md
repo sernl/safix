@@ -64,19 +64,24 @@ The store uses ramfs or tmpfs with `noswap`; encrypt the resume device or disabl
 
 On Fedora, keep SELinux enforcing.
 Run `sudo restorecon /usr/local/bin/safix /usr/local/bin/sops` if you installed standalone binaries there.
-Use a systemd drop-in to give a confined service just the token rather than access to the whole store:
+Order the consumer after safix and give only the file it reads the type its policy allows.
+For the system `nginx.service`, put the following in a systemd drop-in:
 
 ```ini
 [Unit]
 Requires=safix.service
 After=safix.service
-
-[Service]
-LoadCredential=token:/run/safix/token
 ```
 
-Point the service at `token` in its credentials directory, for example `/run/credentials/nginx.service/token` for the system `nginx.service`.
-Restart the service after an update or rollback: systemd takes a copy on start.
+For example, to use `/run/safix/token` as nginx's `ssl_password_file`, install `policycoreutils-python-utils` and register the type before deploying:
+
+```sh
+sudo semanage fcontext -a -t httpd_config_t '/var/run/safix\.d/[0-9]+/token'
+```
+
+The rule names the actual file in each numbered generation, not the `/run/safix` symlink.
+Safix applies the policy before switching generations.
+Restart the consumer after an update or rollback if it reads credentials only on start.
 Check the service's own SELinux policy and inspect `sudo ausearch -m avc -i` for denials rather than disabling enforcement.
 
 On Alpine, setup adds `safix` to OpenRC's `boot` runlevel.

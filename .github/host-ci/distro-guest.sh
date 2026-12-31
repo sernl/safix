@@ -4,8 +4,8 @@ set -euo pipefail
 export PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
 ID=$(grep '^ID=' /etc/os-release | cut -d= -f2)
 echo "$ID: $1"
-if [[ $ID == fedora ]]; then getenforce | grep -x Enforcing; fi
 if [[ $ID == fedora ]]; then
+    getenforce | grep -x Enforcing
     trap 'journalctl -b -u nginx -u safix --no-pager; dmesg | grep -F "safix:"; ausearch -m avc -i | grep -Ei "safix|httpd_t|nginx"' ERR
 fi
 check_avc() {
@@ -19,8 +19,11 @@ check_avc() {
 check_store() {
     test -s /run/safix/session
     if [[ $ID == fedora ]]; then
-        ls -Zd /etc/systemd/system/safix.service /var/lib/safix /run/safix /run/safix.d /run/safix/session
-        matchpathcon -V /etc/systemd/system/safix.service /var/lib/safix /run/safix /run/safix.d /run/safix/session
+        local value
+        value=$(realpath /run/safix/session)
+        ls -Zd /etc/systemd/system/safix.service /var/lib/safix /run/safix /run/safix.d "$value"
+        matchpathcon -V /etc/systemd/system/safix.service /var/lib/safix /run/safix /run/safix.d "$value"
+        stat -c %C "$value" | grep -F ':httpd_config_t:'
         findmnt /run/safix.d
         check_avc
     fi
@@ -30,7 +33,8 @@ case $1 in
         install -d /usr/local/bin
         install safix sops /usr/local/bin/
         if [[ $ID == fedora ]]; then
-            dnf -y install age nginx audit policycoreutils
+            dnf -y install age nginx audit policycoreutils-python-utils
+            semanage fcontext -a -t httpd_config_t '/var/run/safix\.d/[0-9]+/session'
             restorecon /usr/local/bin/{safix,sops}
             systemctl enable --now auditd
             mkdir -p /etc/systemd/system/nginx.service.d
@@ -38,10 +42,8 @@ case $1 in
 [Unit]
 Requires=safix.service
 After=safix.service
-[Service]
-LoadCredential=session:/run/safix/session
 EOF
-            echo 'ssl_password_file /run/credentials/nginx.service/session;' >/etc/nginx/conf.d/safix.conf
+            echo 'ssl_password_file /run/safix/session;' >/etc/nginx/conf.d/safix.conf
             systemctl enable nginx
         else
             cat >/etc/init.d/consumer <<'EOF'
@@ -76,10 +78,10 @@ EOF
     verify)
         if [[ $ID == fedora ]]; then
             dmesg | grep -F 'safix: initrd installation succeeded'
-            systemctl is-active safix nginx
+            systemctl is-active safix
+            systemctl is-active nginx
             pid=$(systemctl show -p MainPID --value nginx)
             grep -aF ':httpd_t:' "/proc/$pid/attr/current"
-            cmp -s "/proc/$pid/root/run/credentials/nginx.service/session" /run/safix/session
         else
             rc-service safix status
             rc-service consumer status
@@ -98,7 +100,7 @@ EOF
         if [[ $ID == fedora ]]; then
             systemctl restart nginx
             pid=$(systemctl show -p MainPID --value nginx)
-            cmp -s "/proc/$pid/root/run/credentials/nginx.service/session" /run/safix/session
+            grep -aF ':httpd_t:' "/proc/$pid/attr/current"
         else
             rc-service consumer restart
             sha256sum -c /run/safix.d/consumer

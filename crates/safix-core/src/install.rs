@@ -542,7 +542,7 @@ pub(crate) fn install(
     mut manifest: Manifest,
     options: Options,
     progress: &dyn Progress,
-    label_store: Option<fn(&Path) -> Result<()>>,
+    label_store: Option<fn(&Path, bool) -> Result<()>>,
     hooks: impl FnOnce(&BTreeSet<String>, &BTreeSet<String>, bool) -> Result<()>,
 ) -> Result<()> {
     let templates: Vec<_> = std::mem::take(&mut manifest.templates)
@@ -577,7 +577,7 @@ pub(crate) fn install(
     refuse_occupied_store(&symlink_path)?;
     mount_store(&manifest, &mount_point, keys_gid, progress)?;
     if let Some(label) = label_store {
-        label(&mount_point)?;
+        label(&mount_point, false)?;
     }
     let placed = CopyRecord::read(&mount_point)?;
     refuse_copy_destinations(&manifest, entries(), &mount_point, &placed)?;
@@ -619,6 +619,9 @@ pub(crate) fn install(
                 log(progress, &format!("safix: {} changed", entry.name));
             }
         }
+    }
+    if let Some(label) = label_store {
+        label(&directory, true)?;
     }
     if options.dry_run {
         return Ok(());

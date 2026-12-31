@@ -42,9 +42,13 @@ fn phase(manifest: &Manifest) -> Phase {
 
 // An administrator's mount otherwise gets a user temporary-file type on Fedora.
 // Set the policy's type before creating any identity or generation below it.
-fn label_store(path: &Path) -> Result<()> {
+fn label_store(path: &Path, recursive: bool) -> Result<()> {
     if Path::new("/sys/fs/selinux/enforce").exists() {
-        run(Command::new("restorecon").arg(path))?;
+        let mut command = Command::new("restorecon");
+        if recursive {
+            command.arg("-R");
+        }
+        run(command.arg(path))?;
     }
     Ok(())
 }
