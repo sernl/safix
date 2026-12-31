@@ -74,6 +74,47 @@ else
     systemctl --user restart safix.service
 fi
 safix get alice token | cmp - "$runtime/safix/token"
+if safix host trust --user --forget; then exit 1; fi
+approve host trust --user --forget
+safix host update --user --from "$work/first"
+if [[ $(uname) == Linux ]]; then
+    mkdir -p "$work/scale/repo"
+    cd "$work/scale/repo"
+    git init -q
+    git config user.name fixture
+    git config user.email test@example.invalid
+    age-keygen -y "$SAFIX_AGE_KEY_FILE" >../recipient
+    cat >safix.toml <<EOF
+[project]
+name = "scale"
+revision = "1.0"
+[users.alice]
+recipient = "$(<../recipient)"
+[profiles.default]
+EOF
+    mkdir -p secrets/safix/users/alice
+    for n in {1..200}; do
+        printf 'DOCUMENT%d = { held_by = "alice", format = "age" }\n' "$n" >>safix.toml
+        openssl rand -hex 16 | age -R ../recipient >"secrets/safix/users/alice/document$n.age"
+    done
+    git add -A
+    git commit -qm 'declare 200 documents'
+    sign_installation --user alice
+    safix bundle alice --user --output ../bundle
+    safix host trust --user --from ../bundle --trusted-roster "$roster"
+    safix host update --user --from ../bundle
+    python3 - <<'PY'
+import json, pathlib, subprocess, time
+
+assert len(json.loads(pathlib.Path('../bundle/bundle.json').read_bytes())['proof']['statements']) == 200
+# Status takes the boot path through the accepted bundle and stops before decryption.
+for verb in ('status', 'boot'):
+    start = time.monotonic()
+    subprocess.run(['safix', 'host', verb, '--user'], check=True)
+    print(f'200 signed documents: {verb} {time.monotonic() - start:.3f} s')
+PY
+    safix get alice document200 | cmp - "$runtime/safix/document200"
+fi
 safix host remove --user --yes
 [[ ! -L $runtime/safix && ! -d $runtime/safix.d && -f $SAFIX_AGE_KEY_FILE ]]
 if [[ $(uname) == Darwin ]]; then

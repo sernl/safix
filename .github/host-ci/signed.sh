@@ -4,9 +4,13 @@
 set -euo pipefail
 
 refuse_update() {
-    if machine update --from "${work:?}/$1"; then
+    local refusal
+    if refusal=$(machine update --from "${work:?}/$1" 2>&1); then
         echo "Unexpectedly installed $1" >&2
         exit 1
+    fi
+    if [[ $1 != blob ]]; then
+        grep -F 'safix::signing_refused' <<<"$refusal" || { printf '%s\n' "$refusal" >&2; exit 1; }
     fi
     verify
 }
@@ -74,9 +78,9 @@ for change in ("destination", "template", "unit", "command", "target", "document
     else:
         with (directory / token["sopsFile"]).open("ab") as out:
             out.write(b" ")
-    manifest.write_bytes(json.dumps(plan).encode())
+    manifest.write_bytes(json.dumps(plan, indent=2, ensure_ascii=False).encode())
     bundle["manifest_sha256"] = hashlib.sha256(manifest.read_bytes()).hexdigest()
-    header.write_bytes(json.dumps(bundle).encode())
+    header.write_bytes(json.dumps(bundle, indent=2, ensure_ascii=False).encode())
 PY
     for change in signed sibling unrelated destination template unit command target document blob; do
         refuse_update "$change"
