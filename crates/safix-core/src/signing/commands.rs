@@ -1,13 +1,17 @@
 //! Explicit trust changes and the only route for signing unverified input.
 use super::{
-    Author, BTreeSet, Result, Roster, Workspace, fail, fingerprint,
-    inventory::{inventory, put},
+    Author, BTreeMap, BTreeSet, Path, Result, Roster, Statement, Version, Workspace, fail,
+    fingerprint,
+    history::{Lineage, STATEMENTS, Scene},
+    holders::{self, Holders},
+    inventory::{Document, Inventory, inventory, put},
     read,
-    session::{differences, subjects},
+    session::{differences, roster_delta, subjects},
     sha256_hex, statement_path,
     trust::{self, CURRENT, Trust},
 };
 use crate::{generate::Interaction, nix::Nix, progress::Progress};
+use std::fmt::Write as _;
 
 /// The explicit operation selected by `safix sign` or `safix trust`.
 #[derive(Clone, Copy, Debug)]
@@ -28,27 +32,16 @@ pub enum Action<'a> {
     Forget,
 }
 
-fn confirm_trust(question: &str) -> Result<()> {
-    use std::io::{BufRead as _, Write as _};
-    let mut tty = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open("/dev/tty")
-        .map_err(|_| {
-            fail("Changing trust requires a terminal. Review the fingerprints interactively.")
-        })?;
-    let mut response = String::new();
-    if write!(tty, "{question}").is_ok()
-        && std::io::BufReader::new(tty)
-            .read_line(&mut response)
-            .is_ok()
-        && matches!(response.trim(), "yes" | "y")
-    {
-        return Ok(());
+fn confirm_trust(shown: &str, question: &str) -> Result<()> {
+    match crate::terminal::ask(shown, question) {
+        Some(true) => Ok(()),
+        Some(false) => Err(fail(
+            "Trust was not confirmed. Compare the fingerprints before retrying.",
+        )),
+        None => Err(fail(
+            "Changing trust requires a terminal. Review the fingerprints interactively.",
+        )),
     }
-    Err(fail(
-        "Trust was not confirmed. Compare the fingerprints before retrying.",
-    ))
 }
 
 fn confirm(prompt: &mut dyn Interaction, question: &str) -> Result<()> {
@@ -60,20 +53,59 @@ fn confirm(prompt: &mut dyn Interaction, question: &str) -> Result<()> {
         ))
     }
 }
-fn print_keys(roster: &Roster, progress: &dyn Progress) -> Result<()> {
-    progress.write(&format!(
-        "Repository {} (roster {})\n",
-        roster.repository, roster.serial
-    ));
+/// Everything a roster gives authority or access to. A signer or a colleague
+/// can only vouch for what this shows.
+fn describe(roster: &Roster, digest: Option<&str>) -> Result<String> {
+    let mut shown = format!(
+        "Repository {}\nRoster {}{}\nSigners:\n",
+        roster.repository,
+        roster.serial,
+        digest.map_or_else(String::new, |d| format!(", digest {d}"))
+    );
     for (name, signer) in &roster.signers {
-        progress.write(&format!(
-            "{name}: {} directories {:?}\n",
-            fingerprint(&signer.key)?,
-            signer.directories
-        ));
+        let limit = match &signer.directories {
+            None => String::from("every directory and the roster"),
+            Some(directories) => format!(
+                "only {}",
+                directories
+                    .iter()
+                    .map(|d| d.escape_debug().to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        };
+        let _ = writeln!(shown, "  {name}: {} for {limit}", fingerprint(&signer.key)?);
     }
-    Ok(())
+    shown.push_str("Recipients, who can be given access:\n");
+    for (name, keys) in &roster.recipients {
+        let _ = writeln!(
+            shown,
+            "  {}: {}",
+            name.escape_debug(),
+            if keys.is_empty() {
+                String::from("no key")
+            } else {
+                keys.iter()
+                    .map(|key| key.escape_debug().to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            }
+        );
+    }
+    Ok(shown)
 }
+
+/// The line that starts CI from this roster's unrestricted signers.
+fn ci_line(roster: &Roster) -> Result<String> {
+    Ok(format!(
+        "For CI, in protected settings:\nSAFIX_TRUSTED_SIGNERS={}\n",
+        trust::pins(&roster.signers)?
+            .into_iter()
+            .collect::<Vec<_>>()
+            .join(",")
+    ))
+}
+
 fn clean(ws: &Workspace) -> Result<()> {
     for root in BTreeSet::from([ws.root(), ws.vault_root()]) {
         if !trust::git(
@@ -92,9 +124,57 @@ fn clean(ws: &Workspace) -> Result<()> {
     Ok(())
 }
 
+fn listed(names: &BTreeSet<String>) -> String {
+    if names.is_empty() {
+        return String::from("none");
+    }
+    names
+        .iter()
+        .map(|name| name.escape_debug().to_string())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn some(report: String) -> String {
+    if report.is_empty() {
+        String::from("  none\n")
+    } else {
+        report
+    }
+}
+
+/// The files whose signatures under the roster being replaced do not hold.
+fn unvouched(ws: &Workspace, previous: &Roster, files: &Inventory) -> Result<Vec<String>> {
+    let mut found = Vec::new();
+    for (path, doc) in files {
+        let root = ws.vault_root();
+        let mut present = false;
+        let statement = read(root, &statement_path(path))?;
+        let record = match &statement {
+            Some(bytes) => trust::vouched(ws, previous, path, &doc.directory, bytes)?,
+            None => None,
+        };
+        let mut holds = record.is_some();
+        for member in &doc.paths {
+            let bytes = read(root, member)?;
+            present |= bytes.is_some();
+            holds &= record
+                .as_ref()
+                .is_some_and(|r| r.verify_bytes(member, bytes.as_deref()).is_ok());
+        }
+        if present && !holds {
+            found.push(format!(
+                "WARNING: {path} does not match a signature under the previous roster. Check where it came from before you sign it.\n"
+            ));
+        }
+    }
+    Ok(found)
+}
+
 fn start(
     ws: &Workspace,
     roster: &Roster,
+    previous: Option<&Roster>,
     author: &Author,
     prompt: &mut dyn Interaction,
     progress: &dyn Progress,
@@ -102,18 +182,33 @@ fn start(
     clean(ws)?;
     let files = inventory(ws)?;
     let directory = super::ssh::Directory::new()?;
+    let holders = Holders::declared(ws)?;
     for (path, doc) in &files {
-        progress.write(&format!("{path}: {:?}\n", doc.entries));
         for member in &doc.paths {
             if let Some(bytes) = read(ws.vault_root(), member)? {
                 put(&directory.0, member, &bytes)?;
             }
         }
+        if doc.paths.iter().any(|m| directory.0.join(m).exists()) {
+            progress.write(&format!("{path}: {}\n", listed(&doc.entries)));
+            progress.write(&holders::readers(ws, &directory.0, path, &holders)?);
+        }
     }
-    print_keys(roster, progress)?;
+    progress.write(&describe(roster, None)?);
+    if let Some(previous) = previous {
+        progress.write(&format!(
+            "Changes from the roster this replaces, repository {}, roster {}:\n{}",
+            previous.repository,
+            previous.serial,
+            some(roster_delta(previous, &roster.signers, &roster.recipients)?)
+        ));
+        for warning in unvouched(ws, previous, &files)? {
+            progress.write(&warning);
+        }
+    }
     confirm(
         prompt,
-        "Sign these files as they are today? Earlier replacements cannot be detected. [y/N] ",
+        "Sign these files, signers and recipients as they are today? A file replaced before now is signed with the rest. [y/N] ",
     )?;
     let signed = roster.sign(author, &roster.signers)?;
     let mut records = Vec::new();
@@ -158,7 +253,14 @@ fn start(
     }
     let mut trust = Trust::default();
     trust.accept(ws, &signed, None, false)?;
-    trust.save(ws)
+    trust.save(ws)?;
+    progress.write(&format!(
+        "Roster {}, digest {}\n{}",
+        roster.serial,
+        sha256_hex(&signed),
+        ci_line(roster)?
+    ));
+    Ok(())
 }
 
 fn update(
@@ -180,7 +282,7 @@ fn update(
     progress.write(&changes);
     for file in inventory(ws)?.keys() {
         if let Some(bytes) = read(ws.vault_root(), &statement_path(file))? {
-            let signer = super::Statement::parse(&bytes)?.signer;
+            let signer = Statement::parse(&bytes)?.signer;
             if roster.signers.get(&signer) != signers.get(&signer) {
                 progress.write(&format!(
                     "{file}: signed by {signer}; review and sign again with safix sign {file}.\n"
@@ -213,47 +315,216 @@ fn update(
     )?;
     let mut local = Trust::load(ws)?.ok_or_else(super::malformed)?;
     local.accept(ws, &bytes, None, false)?;
-    local.save(ws)
+    local.save(ws)?;
+    progress.write(&format!(
+        "Roster {}, digest {}\n",
+        next.serial,
+        sha256_hex(&bytes)
+    ));
+    Ok(())
 }
 
-// A revoked key can establish the serial of a predecessor for explicit
-// review, never authorize a read or an automatic write.
-fn predecessor(
-    ws: &Workspace,
-    roster: &Roster,
-    file: &str,
-    directory: &str,
-    bytes: &[u8],
-) -> Result<Option<super::Statement>> {
-    let verify = |keys: &super::Signers| {
-        super::Statement::verify(bytes, &roster.repository, keys, file, directory).ok()
-    };
-    if let Some(record) = verify(&roster.signers) {
-        return Ok(Some(record));
+/// What a signer must know about one file before vouching for it.
+struct Review<'a> {
+    scene: Scene<'a>,
+    lineage: &'a Lineage,
+    file: &'a str,
+    doc: &'a Document,
+    /// The file and its companions, read once.
+    copy: &'a Path,
+    commits: Vec<trust::Commit>,
+}
+
+impl Review<'_> {
+    fn blob(&self, commit: &str, member: &str) -> Option<Vec<u8>> {
+        let Scene { ws, root, .. } = self.scene;
+        trust::git(
+            ws,
+            root,
+            &["cat-file", "blob", &format!("{commit}:{member}")],
+        )
+        .ok()
     }
-    let mut ancestors = roster.parents.clone();
-    let mut seen = BTreeSet::new();
-    while let Some(hash) = ancestors.pop_first() {
-        if !seen.insert(hash.clone()) {
-            continue;
-        }
-        let archived = read(ws.root(), &trust::archive(&hash))?.ok_or_else(super::malformed)?;
-        if sha256_hex(&archived) != hash {
-            return Err(super::malformed());
-        }
-        let previous = Roster::parse(&archived)?;
-        if let Some(record) = verify(&previous.signers) {
-            return Ok(Some(record));
-        }
-        ancestors.extend(previous.parents);
+
+    /// Where a signed version first entered this branch.
+    fn introduced(&self, digest: &str) -> Option<&trust::Commit> {
+        self.commits.iter().rev().find(|commit| {
+            self.blob(&commit.hash, &statement_path(self.file))
+                .is_some_and(|bytes| sha256_hex(&bytes) == digest)
+        })
     }
-    Ok(None)
+
+    fn version(&self, digest: &str) -> Result<Option<Statement>> {
+        let bytes = match self.lineage.reachable(self.scene)?.get(self.file, digest) {
+            Some(past) => Some(&past.bytes),
+            None => self
+                .lineage
+                .elsewhere(self.scene)?
+                .get(self.file, digest)
+                .map(|past| &past.bytes),
+        };
+        bytes.map(|bytes| Statement::parse(bytes)).transpose()
+    }
+
+    /// Members whose bytes are those of an earlier signed version.
+    fn older(&self, newest: Option<&Statement>) -> Result<String> {
+        let mut found: BTreeMap<String, (Statement, BTreeSet<&str>)> = BTreeMap::new();
+        for member in &self.doc.paths {
+            let Some(now) = read(self.copy, member)?.as_deref().map(sha256_hex) else {
+                continue;
+            };
+            let holds = |record: &Statement| {
+                record.files.get(member).and_then(Option::as_deref) == Some(now.as_str())
+            };
+            if newest.is_some_and(holds) {
+                continue;
+            }
+            let mut last: Option<(&String, Statement)> = None;
+            for history in [
+                self.lineage.reachable(self.scene)?,
+                self.lineage.elsewhere(self.scene)?,
+            ] {
+                for (digest, past) in history.of(self.file) {
+                    if last
+                        .as_ref()
+                        .is_some_and(|(_, l)| l.serial >= past.node.serial)
+                    {
+                        continue;
+                    }
+                    let Scene { ws, roster, .. } = self.scene;
+                    if let Ok(record) = Statement::parse(&past.bytes)
+                        && holds(&record)
+                        && trust::vouched(ws, roster, self.file, &self.doc.directory, &past.bytes)?
+                            .is_some()
+                    {
+                        last = Some((digest, record));
+                    }
+                }
+            }
+            if let Some((digest, record)) = last {
+                found
+                    .entry(digest.clone())
+                    .or_insert_with(|| (record, BTreeSet::new()))
+                    .1
+                    .insert(member);
+            }
+        }
+        let mut shown = String::new();
+        for (digest, (record, members)) in found {
+            let from = match self.introduced(&digest) {
+                Some(commit) => format!("commit {} of {}", commit.hash, commit.date),
+                None => String::from("another branch"),
+            };
+            let _ = writeln!(
+                shown,
+                "  WARNING: signing brings back an older version of {}: serial {}, signed by {}, from {from}.",
+                members.into_iter().collect::<Vec<_>>().join(", "),
+                record.serial,
+                record.signer
+            );
+        }
+        Ok(shown)
+    }
+
+    fn entries(&self, newest: Option<&trust::Commit>) -> Result<String> {
+        let ws = self.scene.ws;
+        let mut shown = format!("  Declared entries: {}\n", listed(&self.doc.entries));
+        let now = holders::stored(ws, self.file, read(self.copy, self.file)?.as_deref())?;
+        let Some(now) = now else {
+            shown.push_str("  Stored entries: this format does not name them.\n");
+            return Ok(shown);
+        };
+        let _ = writeln!(shown, "  Stored entries: {}", listed(&now));
+        let before = newest.and_then(|commit| self.blob(&commit.hash, self.file));
+        if let Some(before) = holders::stored(ws, self.file, before.as_deref())?
+            && newest.is_some()
+        {
+            for (what, names) in [
+                ("Added", now.difference(&before).cloned().collect()),
+                (
+                    "Removed",
+                    before.difference(&now).cloned().collect::<BTreeSet<_>>(),
+                ),
+            ] {
+                if !names.is_empty() {
+                    let _ = writeln!(
+                        shown,
+                        "  {what} since the last signed version: {}",
+                        listed(&names)
+                    );
+                }
+            }
+        }
+        Ok(shown)
+    }
+
+    fn show(&self, tips: &[Version]) -> Result<String> {
+        let ws = self.scene.ws;
+        let newest = tips.first();
+        let commit = newest.and_then(|tip| self.introduced(&tip.digest));
+        let record = newest
+            .map(|tip| self.version(&tip.digest))
+            .transpose()?
+            .flatten();
+        let mut shown = format!("{}\n", self.file);
+        shown.push_str(&self.entries(commit)?);
+        shown.push_str(&holders::readers(
+            ws,
+            self.copy,
+            self.file,
+            &Holders::declared(ws)?,
+        )?);
+        match (newest, &record) {
+            (Some(tip), Some(record)) => {
+                let _ = writeln!(
+                    shown,
+                    "  Newest signed version: serial {}, by {}",
+                    tip.serial, record.signer
+                );
+            }
+            (Some(tip), None) => {
+                let _ = writeln!(
+                    shown,
+                    "  Newest signed version: serial {}, seen earlier in this clone and missing from its history",
+                    tip.serial
+                );
+            }
+            (None, _) => shown.push_str("  It was never signed in this repository.\n"),
+        }
+        shown.push_str(&self.older(record.as_ref())?);
+        let since: Vec<_> = self
+            .commits
+            .iter()
+            .take_while(|c| commit.is_none_or(|known| known.hash != c.hash))
+            .collect();
+        if since.is_empty() {
+            shown.push_str("  No commit changed it since then.\n");
+        } else {
+            shown.push_str("  Commits since then:\n");
+            for c in since {
+                let _ = writeln!(
+                    shown,
+                    "    {} {} {}: {}",
+                    c.hash, c.date, c.author, c.subject
+                );
+            }
+        }
+        let changes = trust::uncommitted(ws, self.scene.root, self.file, &self.doc.paths)?;
+        if !changes.is_empty() {
+            shown.push_str("  Not committed yet, and committed by signing:\n");
+            for change in changes {
+                let _ = writeln!(shown, "    {change}");
+            }
+        }
+        Ok(shown)
+    }
 }
 
 fn one(
     ws: &Workspace,
     file: &str,
     roster: &Roster,
+    local: &Trust,
     author: &Author,
     prompt: &mut dyn Interaction,
     progress: &dyn Progress,
@@ -263,33 +534,6 @@ fn one(
         .ok_or_else(|| fail("Name a declared ciphertext path, relative to the document root."))?;
     let root = ws.vault_root();
     let path = statement_path(file);
-    progress.write(&format!("{file}: {:?}\n", doc.entries));
-    let mut changes = Vec::new();
-    let mut parent = None;
-    for commit in trust::history(ws, root, &path, &doc.paths)? {
-        let blob = |member: &str| {
-            trust::git(
-                ws,
-                root,
-                &["cat-file", "blob", &format!("{commit}:{member}")],
-            )
-        };
-        if let Ok(bytes) = blob(&path)
-            && let Some(record) = predecessor(ws, roster, file, &doc.directory, &bytes)?
-            && record.files.keys().all(|member| {
-                record
-                    .verify_bytes(member, blob(member).ok().as_deref())
-                    .is_ok()
-            })
-        {
-            parent = Some(bytes);
-            break;
-        }
-        changes.push(commit);
-    }
-    progress.write(&format!(
-        "Commits since the last valid statement: {changes:?}\n"
-    ));
     let directory = super::ssh::Directory::new()?;
     let mut paths = vec![path.clone()];
     for member in &doc.paths {
@@ -300,14 +544,55 @@ fn one(
             paths.push(member.clone());
         }
     }
-    confirm(prompt, "Vouch for these files after review? [y/N] ")?;
-    let parents: Vec<_> = parent.as_deref().into_iter().collect();
+    let scene = Scene { ws, root, roster };
+    let lineage = Lineage::at(STATEMENTS, trust::head(ws, root)?);
+    let line = trust::line(ws, root)?;
+    let current = match read(root, &path)? {
+        Some(bytes) => trust::vouched(ws, roster, file, &doc.directory, &bytes)?
+            .map(|record| Version::of(&record, &bytes)),
+        None => None,
+    };
+    let mut known: Vec<_> = local.known(&line, file).cloned().into_iter().collect();
+    let mut moved = None;
+    if let Some(now) = &current {
+        moved = local.moved_back(&line, file, &doc.entries, Some(now));
+        if line.key.is_empty() {
+            known.extend(
+                local
+                    .superseding(scene, &lineage, file, now)?
+                    .map(|(_, v)| v),
+            );
+        }
+    }
+    known.extend(current);
+    let tips = lineage.tips(scene, file, &doc.directory, known)?;
+    let review = Review {
+        scene,
+        lineage: &lineage,
+        file,
+        doc: &doc,
+        copy: &directory.0,
+        commits: trust::history(ws, root, &path, &doc.paths)?,
+    };
+    progress.write(&review.show(&tips)?);
+    if let Some(moved) = moved {
+        progress.write(&format!("  WARNING: {moved}\n"));
+    }
+    confirm(
+        prompt,
+        "Sign the file as shown? Everyone who trusts this repository will accept it as its newest version. [y/N] ",
+    )?;
     let bytes = doc
-        .signed(&directory.0, file, roster, author, &parents)?
+        .signed(&directory.0, file, roster, author, &tips)?
         .ok_or_else(|| {
-            fail("No covered files exist. Restore the file or remove its declaration.")
+            fail("No covered files exist. Restore the file, remove its declaration, or write it again with --allow-older.")
         })?;
     put(root, &path, &bytes)?;
+    for member in &doc.paths {
+        if let Some(bytes) = read(&directory.0, member)? {
+            put(root, member, &bytes)?;
+        }
+    }
     let identity = ws.git().author_identity(ws.root())?;
     crate::git::commit_written_files(
         ws.git(),
@@ -335,18 +620,18 @@ pub fn manage(
     if matches!(action, Action::Forget | Action::Show) {
         let anchor =
             local.ok_or_else(|| fail("This clone has no trust record. Run safix trust."))?;
-        progress.write(&format!(
-            "Trusted repository {} roster {} {}\n",
-            anchor.repository, anchor.serial, anchor.roster
-        ));
+        let trusted = anchor.trusted.as_ref().ok_or_else(super::malformed)?;
+        let shown = format!(
+            "Trusted in this clone:\n{}",
+            describe(trusted, Some(&anchor.roster))?
+        );
+        progress.write(&shown);
         if matches!(action, Action::Forget) {
-            confirm_trust("Forget trust in this clone? [y/N] ")?;
+            confirm_trust(&shown, "Forget trust in this clone? [y/N] ")?;
             return Trust::forget(&ws);
         }
-        return print_keys(
-            anchor.trusted.as_ref().ok_or_else(super::malformed)?,
-            progress,
-        );
+        progress.write(&ci_line(trusted)?);
+        return Ok(());
     }
     let declared = ws
         .signing_declaration()?
@@ -369,26 +654,46 @@ pub fn manage(
             recipients: subjects(&ws)?,
             signer: author.name().to_owned(),
         };
-        return start(&ws, &roster, &author, prompt, progress);
+        let previous = match local.and_then(|t| t.trusted) {
+            Some(trusted) => Some(trusted),
+            None => match read(ws.root(), CURRENT)? {
+                Some(bytes) => {
+                    let previous = Roster::parse(&bytes).ok();
+                    if previous.is_none() {
+                        progress.write(
+                            "The roster this replaces cannot be read, so its changes are not shown.\n",
+                        );
+                    }
+                    previous
+                }
+                None => None,
+            },
+        };
+        return start(&ws, &roster, previous.as_ref(), &author, prompt, progress);
     }
     let bytes = trust::current(&ws)?;
     if matches!(action, Action::Trust) {
         let mut anchor = Trust::default();
         let roster = anchor.accept(&ws, &bytes, None, false)?;
+        let mut shown = String::new();
         if let Some(old) = local.as_ref().and_then(|t| t.trusted.as_ref()) {
-            progress.write(&format!(
+            let _ = write!(
+                shown,
                 "Previously trusted repository {}, roster {}. Changes:\n{}",
                 old.repository,
                 old.serial,
-                super::session::roster_delta(old, &roster.signers, &roster.recipients)?
-            ));
+                some(roster_delta(old, &roster.signers, &roster.recipients)?)
+            );
         }
-        print_keys(&roster, progress)?;
+        shown.push_str(&describe(&roster, Some(&sha256_hex(&bytes)))?);
+        progress.write(&shown);
         confirm_trust(
-            "Compared these fingerprints and repository identifier with a colleague? Trust them? [y/N] ",
+            &shown,
+            "Compared these repository identifier, digest and fingerprints with a colleague? Trust them? [y/N] ",
         )?;
         if let Some(old) = local.filter(|a| a.repository == roster.repository) {
             anchor.branches = old.branches;
+            anchor.placed = old.placed;
         }
         return anchor.save(&ws);
     }
@@ -406,5 +711,5 @@ pub fn manage(
     let Action::File(file) = action else {
         return Err(super::malformed());
     };
-    one(&ws, file, &roster, &author, prompt, progress)
+    one(&ws, file, &roster, &anchor, &author, prompt, progress)
 }

@@ -118,11 +118,10 @@ fn signature_binds_path_bytes_absence_and_directory_authority() -> Result<()> {
     let signed = record.sign(&author, &signers, directory)?;
     assert!(!String::from_utf8_lossy(&signed).contains("private"));
     let checked = verify_file(&signed, &repository, &signers, path, bytes, directory)?;
-    checked.verify_members([path, "records/stamp"])?;
-    assert!(checked.verify_members([path]).is_err());
+    checked.verify_bytes("records/declared-later", None)?;
     assert!(
         checked
-            .verify_members([path, "records/stamp", "unrelated"])
+            .verify_bytes("records/declared-later", Some(b"added"))
             .is_err()
     );
     assert_eq!(checked.serial, 1);
