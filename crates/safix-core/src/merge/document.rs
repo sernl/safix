@@ -62,6 +62,14 @@ impl Layout {
         );
         let mut entries = Entries::new();
         for key in &self.keys {
+            // YAML creation can seed an empty literal key before setting the nested path.
+            if self.format == Format::Yaml
+                && key.contains('/')
+                && let Some(seed) = document.0.get_mut(key)
+                && seed.as_str() == Some("")
+            {
+                *seed = Value::Null;
+            }
             let mut selected = &mut document.0;
             let mut parts = key.split('/');
             loop {

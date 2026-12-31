@@ -445,11 +445,13 @@ pub fn preflight() -> Result<()> {
         git: &git,
         root: &root,
     };
-    if repo
-        .conflicts()?
-        .keys()
-        .any(|p| p.ends_with(".nix") || p.ends_with(".toml") || p.ends_with("flake.lock"))
-    {
+    if repo.conflicts()?.keys().any(|p| {
+        let path = Path::new(p);
+        path.ends_with("flake.lock")
+            || path.extension().is_some_and(|ext| {
+                ext.eq_ignore_ascii_case("nix") || ext.eq_ignore_ascii_case("toml")
+            })
+    }) {
         return Err(declarations());
     }
     Ok(())

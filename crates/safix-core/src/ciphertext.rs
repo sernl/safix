@@ -519,6 +519,7 @@ fn decrypt_command<'a>(
     }
     let mut command = sops_command(identities, Some(attempt));
     command
+        .args(["--config", "/dev/null"])
         .arg("decrypt")
         .arg("--input-type")
         .arg(source.format.as_str())
