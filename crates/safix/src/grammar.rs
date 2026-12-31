@@ -186,7 +186,17 @@ pub(crate) const HELP: Flag = Flag::switch("--help");
 pub(crate) const VERSION: Flag = Flag::switch("--version");
 
 /// The options read before the verb.
-pub(crate) const GLOBALS: &[Flag] = &[ENTRY, NIXPKGS, PROFILE, HELP_SHORT, HELP, VERSION];
+pub(crate) const ALLOW_OLDER: Flag = Flag::switch("--allow-older");
+pub(crate) const GLOBALS: &[Flag] = &[
+    ENTRY,
+    NIXPKGS,
+    PROFILE,
+    ALLOW_OLDER,
+    ACCEPT_RECIPIENTS,
+    HELP_SHORT,
+    HELP,
+    VERSION,
+];
 
 /// The internal word that runs this executable as a card tool's session leader:
 /// `__card-session -- <absolute program> <arguments>`.
@@ -588,6 +598,29 @@ pub(crate) const CHECK: Grammar = Grammar {
     ],
 };
 
+pub(crate) const ADOPT: Flag = Flag::switch("--adopt");
+pub(crate) const ROSTER: Flag = Flag::switch("--roster");
+pub(crate) const NEW_ROSTER: Flag = Flag::switch("--new-roster");
+pub(crate) const TRUST_SHOW: Flag = Flag::switch("--show");
+pub(crate) const FORGET: Flag = Flag::switch("--forget");
+pub(crate) const SIGN: Grammar = Grammar {
+    name: "sign",
+    form: "sign <file> | sign --adopt | sign --roster | sign --new-roster",
+    summary: "review and sign files or the roster",
+    forms: &[
+        form(&[], &[Kind::Path]),
+        form(&[ADOPT], &[]),
+        form(&[ROSTER], &[]),
+        form(&[NEW_ROSTER], &[]),
+    ],
+};
+pub(crate) const TRUST: Grammar = Grammar {
+    name: "trust",
+    form: "trust [--show | --forget]",
+    summary: "compare and remember signer fingerprints",
+    forms: &[form(&[TRUST_SHOW], &[]), form(&[FORGET], &[])],
+};
+
 /// `safix fix`.
 pub(crate) const FIX: Grammar = Grammar {
     name: "fix",
@@ -906,6 +939,8 @@ pub(crate) const ALL: &[&Grammar] = &[
     &LOG,
     &GENERATE,
     &CHECK,
+    &SIGN,
+    &TRUST,
     &FIX,
     &MERGE,
     &PRUNE,

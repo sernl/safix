@@ -136,6 +136,9 @@ pub fn run(
     crate::set::refuse_bad_repository_state(workspace, &touches)?;
     let audiences = workspace.audiences()?;
     for relative in &managed {
+        if workspace.signed.is_some() && workspace.vault_exists(relative)? {
+            workspace.prepare_write(relative)?;
+        }
         if crate::ciphertext::Format::from_path(Path::new(relative))?
             == crate::ciphertext::Format::Age
             && let Some(audience) = file_audience(audiences, relative)
@@ -149,7 +152,9 @@ pub fn run(
         return Ok(status);
     }
 
-    write_policy(workspace, progress)?;
+    if workspace.signed.is_none() {
+        write_policy(workspace, progress)?;
+    }
 
     let noted = match relocate(workspace, progress, rollback, &moves.fresh)? {
         RelocateOutcome::Interrupted(status) => return Ok(status),
@@ -173,6 +178,15 @@ pub fn run(
     }
     if !noted && !moves.merging.is_empty() {
         progress.write(RELOCATION_NOTE);
+    }
+    if let Some(session) = &workspace.signed {
+        session.commit(
+            workspace,
+            progress,
+            "chore(safix): update signed recipients",
+            &[],
+        )?;
+        write_policy(workspace, progress)?;
     }
     Ok(0)
 }
@@ -234,7 +248,7 @@ fn refuse_unsupported_tags(workspace: &Workspace, relative: &str) -> Result<()> 
 }
 
 /// The audience a file is wrapped to: its own, or its directory's.
-fn file_audience<'a>(
+pub(crate) fn file_audience<'a>(
     audiences: &'a crate::model::Audiences,
     relative: &str,
 ) -> Option<&'a crate::model::Audience> {
@@ -1075,7 +1089,7 @@ fn rewrap_one_at_a_time(
         let before = recipients(workspace, relative)?;
         let code = each_kind_until_one_opens(workspace, progress, relative, offered, |attempt| {
             sops.update_keys_command(
-                workspace.vault_root(),
+                workspace.document_root(),
                 relative,
                 assume_yes,
                 config,
@@ -1088,7 +1102,7 @@ fn rewrap_one_at_a_time(
         if narrowed(workspace, progress, relative, &before)? {
             let code =
                 each_kind_until_one_opens(workspace, progress, relative, offered, |attempt| {
-                    sops.rotate_command(workspace.vault_root(), relative, config, attempt)
+                    sops.rotate_command(workspace.document_root(), relative, config, attempt)
                 })?;
             if code != 0 {
                 return Ok(code);
@@ -1142,7 +1156,7 @@ fn rewrap_together(
             let mut commands = Vec::with_capacity(attempts.len());
             for attempt in &attempts {
                 let mut command = tokio::process::Command::from(sops.update_keys_command(
-                    workspace.vault_root(),
+                    workspace.document_root(),
                     &relative,
                     true,
                     config,
@@ -1239,7 +1253,7 @@ fn rotate_replaying(
     let mut code = SOPS_NO_IDENTITY_OPENS;
     for (index, attempt) in offered.attempts.iter().enumerate() {
         let output = sops
-            .rotate_command(workspace.vault_root(), relative, config, attempt)?
+            .rotate_command(workspace.document_root(), relative, config, attempt)?
             .stdin(Stdio::null())
             .output()
             .map_err(|cause| sops.unavailable(cause))?;

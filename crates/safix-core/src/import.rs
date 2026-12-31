@@ -532,7 +532,7 @@ pub fn declare(
         .git()
         .stage(root, std::slice::from_ref(&relative))?;
 
-    let fresh = Workspace::at(
+    let mut fresh = Workspace::at(
         root.to_path_buf(),
         workspace.vault_root().to_path_buf(),
         workspace.git().clone(),
@@ -541,6 +541,9 @@ pub fn declare(
     )
     .with_source(workspace.declaration_source().clone())
     .with_profile(Some(workspace.profile().to_owned()));
+    if let Some(session) = &workspace.signed {
+        fresh.signed = crate::signing::Session::open(&fresh, session.options)?;
+    }
     let staging = workspace.absolute(".sops.yaml.new")?;
     fresh.write_policy_to(&staging)?;
     let policy = workspace.absolute(".sops.yaml")?;

@@ -37,6 +37,7 @@ pub struct Workspace {
     nix: Nix,
     git: Git,
     sops: Sops,
+    pub(crate) signed: Option<crate::signing::Session>,
     unmerged: OnceLock<crate::merge::Index>,
     placements: OnceLock<Placements>,
     audiences: OnceLock<Audiences>,
@@ -108,6 +109,24 @@ impl Workspace {
     ///
     /// [`Error::NotInsideRepository`] when git reports none.
     pub fn discover_with(nix: Nix) -> Result<Self> {
+        Self::discover_for(nix, crate::signing::Options::default())
+    }
+
+    /// Discover and authenticate a workspace before returning it to a command.
+    ///
+    /// # Errors
+    /// Refuses untrusted declarations, invalid signatures and unexpected rollbacks.
+    pub fn discover_for(nix: Nix, options: crate::signing::Options) -> Result<Self> {
+        let mut ws = Self::discover_roots(nix)?;
+        ws.signed = crate::signing::Session::open(&ws, options)?;
+        Ok(ws)
+    }
+
+    pub(crate) fn signing_declaration(&self) -> Result<Option<crate::signing::Declaration>> {
+        self.eval(Attribute::Signing)
+    }
+
+    pub(crate) fn discover_roots(nix: Nix) -> Result<Self> {
         let git = Git::from_environment();
         let root = git.repository_root()?;
         let source = declaration_source(&nix, &root)?;
@@ -362,6 +381,7 @@ impl Workspace {
             nix,
             git,
             sops,
+            signed: None,
             unmerged: OnceLock::new(),
             placements: OnceLock::new(),
             audiences: OnceLock::new(),
@@ -431,6 +451,39 @@ impl Workspace {
         &self.vault_root
     }
 
+    pub(crate) fn document_root(&self) -> &Path {
+        self.signed
+            .as_ref()
+            .map_or_else(|| self.vault_root(), crate::signing::Session::root)
+    }
+
+    pub(crate) fn prepare_write(&self, file: &str) -> Result<()> {
+        if let Some(session) = &self.signed {
+            session.approve(self, file)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn commit_documents(
+        &self,
+        progress: &dyn crate::progress::Progress,
+        message: &str,
+        paths: &[String],
+    ) -> Result<()> {
+        if let Some(session) = &self.signed {
+            return session.commit(self, progress, message, paths);
+        }
+        let identity = self.git.author_identity(self.root())?;
+        crate::git::commit_written_files(
+            &self.git,
+            self.vault_root(),
+            progress,
+            message,
+            paths,
+            Some(&identity),
+        )
+    }
+
     /// The message a commit at the vault root carries: `message` with no vault
     /// declared, and one naming nothing with one, because a commit message is
     /// as visible to the vault's host as a file name is.
@@ -456,6 +509,9 @@ impl Workspace {
             return Err(Error::ConflictEntries {
                 file: relative.to_owned(),
             });
+        }
+        if let Some(session) = &self.signed {
+            return session.path(self, relative);
         }
         beneath(&self.vault_root, relative, self.vault_root != self.root)
     }
@@ -932,6 +988,18 @@ impl Workspace {
     /// Whatever evaluating [`Attribute::VaultCreationRulesText`] failed with,
     /// and [`Error::FileUnwritable`] when the scratch file cannot be written.
     pub fn stage_vault_rules(&self) -> Result<Option<PathBuf>> {
+        if let Some(session) = &self.signed {
+            let config = session.root().join(VAULT_RULES_FILE);
+            if let Some(text) = self.vault_creation_rules_text()? {
+                std::fs::write(&config, text).map_err(|cause| Error::FileUnwritable {
+                    path: config.display().to_string(),
+                    cause,
+                })?;
+            } else {
+                self.write_policy_to(&config)?;
+            }
+            return Ok(Some(config));
+        }
         let Some(text) = self.vault_creation_rules_text()? else {
             return Ok(None);
         };

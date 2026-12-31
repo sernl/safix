@@ -1,4 +1,4 @@
-{"version":1,"repository":"1111111111111111111111111111111111111111111111111111111111111111","serial":1,"parents":[],"signers":{"alice":{"key":"invalid","directories":[]}},"recipients":{},"signer":"alice"}
+{"version":1,"repository":"1111111111111111111111111111111111111111111111111111111111111111","serial":1,"parents":[],"signers":{"alice":{"key":"invalid"}},"recipients":{},"signer":"alice"}
 -----BEGIN SSH SIGNATURE-----
 AAAA
 -----END SSH SIGNATURE-----

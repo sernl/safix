@@ -322,7 +322,7 @@ fn write_file(
             let config = workspace.stage_vault_rules()?;
             let _quiet = scratch::quiet();
             workspace.sops().create_empty_document(
-                workspace.vault_root(),
+                workspace.document_root(),
                 relative,
                 &first.placement.key,
                 &candidate,
@@ -443,6 +443,9 @@ pub(super) fn run(
         .map(|file| (workspace.vault_root(), *file))
         .collect();
     set::refuse_bad_repository_state(workspace, &touches)?;
+    for path in files.keys() {
+        workspace.prepare_write(path)?;
+    }
     let author = workspace.git().author_identity(workspace.root())?;
 
     identity::unlock(&source_identities, &target_identities)?;
@@ -558,25 +561,37 @@ pub(super) fn run(
     publish_receipt(&receipt_path, &receipt_bytes)?;
     restore.receipt = Some(receipt_path.clone());
     if !written.is_empty() {
-        restore.staged = Some((workspace.vault_root().to_owned(), written.clone()));
+        if workspace.signed.is_none() {
+            restore.staged = Some((workspace.vault_root().to_owned(), written.clone()));
+        }
         let migrated = outcomes
             .iter()
             .filter(|outcome| **outcome == Outcome::Migrated)
             .count();
-        git::commit_written_files(
-            workspace.git(),
-            workspace.vault_root(),
-            progress,
-            workspace.vault_message(&format!(
-                "chore(safix): migrate {migrated} entr{} from {}",
-                if migrated == 1 { "y" } else { "ies" },
-                read.canonical_plan
-                    .file_name()
-                    .map_or_else(String::new, |name| name.to_string_lossy().into_owned())
-            )),
-            &written,
-            Some(&author),
-        )?;
+        let message = format!(
+            "chore(safix): migrate {migrated} entr{} from {}",
+            if migrated == 1 { "y" } else { "ies" },
+            read.canonical_plan
+                .file_name()
+                .map_or_else(String::new, |name| name.to_string_lossy().into_owned())
+        );
+        if let Some(session) = &workspace.signed {
+            session.commit(
+                workspace,
+                progress,
+                workspace.vault_message(&message),
+                &written,
+            )?;
+        } else {
+            git::commit_written_files(
+                workspace.git(),
+                workspace.vault_root(),
+                progress,
+                workspace.vault_message(&message),
+                &written,
+                Some(&author),
+            )?;
+        }
     }
     restore.commit();
     scratch::keep_dirs();

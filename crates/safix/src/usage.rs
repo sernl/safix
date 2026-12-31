@@ -130,6 +130,9 @@ Use --setup to install this clone's merge driver and update .gitattributes.
 Only Git should invoke --driver with its three temporary files and the path.
 ";
 
+pub const SIGN: &str = "safix sign <file> | sign --adopt | sign --roster | sign --new-roster\n\nReview one ciphertext and its records, adopt signing in a clean tree, approve\na roster change, or replace the repository identity after losing the last key.\nChoose the key in your own config.toml under [signing] key or SAFIX_SIGNING_KEY.\n";
+pub const TRUST: &str = "safix trust [--show | --forget]\n\nCompare the repository identifier and SSH fingerprints with a colleague.\n--show prints this clone's record; --forget withdraws it after confirmation.\n";
+
 /// `safix prune -h`.
 pub const PRUNE: &str = "\
 safix prune [--yes]
@@ -2160,6 +2163,8 @@ safix \u{2014} secrets by declaration name, with explicit migration and key cust
   safix generate [--regenerate] [--yes] [<user>] [<name>]
                                                     mint values from generators
   safix check    [<user>]                           report drift, change nothing
+  safix sign     <file> | --adopt | --roster | --new-roster  review and sign files or the roster
+  safix trust    [--show | --forget]                compare and remember signer fingerprints
   safix fix      [--yes]                            converge policy and ciphertext
   safix merge    [--ours <entry>...] [--theirs <entry>...] [--accept-recipients]  resolve encrypted Git conflicts
   safix merge    --ours-all [--accept-recipients] | --theirs-all [--accept-recipients] | --setup
@@ -2195,6 +2200,8 @@ safix \u{2014} secrets by declaration name, with explicit migration and key cust
                           flake reference instead of the declaring one
   --profile <name>        read the names of a declaration file's <name>
                           profile rather than its default one
+  --allow-older           accept and report older signed files for this run
+  --accept-recipients     approve only a list of new recipients you just read
 
 SAFIX_ENTRY, SAFIX_NIXPKGS and SAFIX_PROFILE set the same three, and the flag
 wins when both a flag and its variable are given. An --entry ending in .toml

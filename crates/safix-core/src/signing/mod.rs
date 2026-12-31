@@ -1,6 +1,16 @@
 //! Repository-independent signed records. Callers supply the trust anchor,
 //! logical path and actual bytes, not a path for the verifier to reopen.
 
+mod commands;
+mod inventory;
+mod session;
+mod trust;
+use crate::Workspace;
+pub use commands::{Action, manage};
+pub use session::Options;
+pub(crate) use session::{Declaration, Session};
+mod machine;
+pub use machine::{MachinePlan, MachineScope, MachineTarget};
 mod ssh;
 #[cfg(test)]
 mod tests;
@@ -20,6 +30,21 @@ const END: &str = "-----END SSH SIGNATURE-----\n";
 fn fail(reason: impl Into<String>) -> Error {
     Error::SigningRefused {
         reason: reason.into(),
+    }
+}
+
+fn read(root: &Path, path: &str) -> Result<Option<Vec<u8>>> {
+    if !relative(path) {
+        return Err(malformed());
+    }
+    let absolute = crate::workspace::beneath(root, path, false)?;
+    match std::fs::read(absolute) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(cause) => Err(Error::FileUnreadable {
+            path: path.to_owned(),
+            cause,
+        }),
     }
 }
 
