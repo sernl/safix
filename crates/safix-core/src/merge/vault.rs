@@ -46,13 +46,21 @@ pub(crate) fn check_pointer(workspace: &Workspace) -> Result<()> {
     let Some(path) = workspace.portable_vault() else {
         return Ok(());
     };
+    let vault = Repo::vault(workspace);
+    let active = vault.git.operation_in_progress(vault.root)?;
     let Some((ours, theirs)) = pointer(workspace, path)? else {
+        if active.is_some_and(|op| op.state == "MERGE_HEAD") && vault.conflicts()?.is_empty() {
+            return Err(fail(format!(
+                "Unfinished vault merge. Review the staged changes, then run {}",
+                next(workspace, "git merge --continue")?
+            )));
+        }
         return Ok(());
     };
-    let vault = Repo::vault(workspace);
     let target = quoted(path);
-    let advice = if let Some(op) = vault.git.operation_in_progress(vault.root)? {
+    let advice = if let Some(op) = active {
         if op.state == "MERGE_HEAD"
+            && vault.git.head_oid(vault.root)? == ours
             && vault.text(&["rev-parse", "MERGE_HEAD"])? == theirs
             && vault.conflicts()?.is_empty()
         {
@@ -164,7 +172,7 @@ pub(super) fn next(workspace: &Workspace, command: &str) -> Result<String> {
         use std::fmt::Write as _;
         let _ = write!(
             next,
-            ". After the vault commit, run {} in the declaration repository, then finish the outer Git operation.",
+            ". After the vault commit, run {} in the declaration repository and commit the pointer as part of your changes.",
             record(path)
         );
     }

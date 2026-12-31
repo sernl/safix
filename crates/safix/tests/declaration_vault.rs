@@ -305,7 +305,7 @@ fn conflict(f: &Fixture, repo: &str) {
         .output()
         .unwrap();
     assert_eq!(result.status.code(), Some(1));
-    assert!(!f.git(&["-C", repo, "ls-files", "-u"]).is_empty());
+    assert_ne!(f.git(&["-C", repo, "ls-files", "-u"]), "");
 }
 
 fn invoke(f: &Fixture, args: &[&str], success: bool) -> String {
@@ -365,12 +365,22 @@ fn resolve_the_vault_index_from_the_declaration_checkout() {
         let ours = vault_head(&f);
         let result = invoke(&f, &["merge"], true);
         assert!(result.contains("merge --continue"));
+        assert_eq!(result.contains("git add"), submodule, "{result}");
         assert_eq!(f.head(), outer);
         assert_eq!(vault_head(&f), ours);
         assert_eq!(f.git(&["-C", "vault", "ls-files", "-u"]), "");
         assert_value(&f, "hidden_label", "local-edit");
         assert_value(&f, "second_label", "remote-edit");
+        let pending = invoke(&f, &["check"], false);
+        assert!(pending.contains("merge --continue"), "{pending}");
         f.git(&["-C", "vault", "commit", "--no-edit"]);
+        if submodule {
+            let reminder = invoke(&f, &["check"], false);
+            assert!(reminder.contains("git add"), "{reminder}");
+            f.git(&["add", "vault"]);
+            f.git(&["commit", "-qm", "record merged vault"]);
+        }
+        invoke(&f, &["check"], true);
         host_sees_opaque_names(&f);
     }
 }
@@ -403,6 +413,8 @@ fn merging_a_gitlink_preserves_both_parents_and_leaves_recording_to_git() {
         let pointer = f.git(&["ls-files", "-u"]);
         let ours = vault_head(&f);
         let theirs = f.git(&["rev-parse", ":3:vault"]);
+        let before = invoke(&f, &["check"], false);
+        assert!(before.contains("safix merge"), "{before}");
         if same {
             let refusal = invoke(&f, &["merge"], false);
             assert!(refusal.contains("hidden_label"), "{refusal}");
@@ -428,6 +440,8 @@ fn merging_a_gitlink_preserves_both_parents_and_leaves_recording_to_git() {
         let reminder = invoke(&f, &["check"], false);
         assert!(reminder.contains("git add"), "{reminder}");
         f.git(&["add", "--", "vault"]);
+        let staged = invoke(&f, &["check"], false);
+        assert!(staged.contains("commit"), "{staged}");
         f.git(&["commit", "--no-edit"]);
         invoke(&f, &["check"], true);
         if same {

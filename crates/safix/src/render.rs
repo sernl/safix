@@ -417,7 +417,10 @@ fn push_policy(out: &mut String, finding: &Finding, declared: &Declared) {
             );
             remedy(
                 out,
-                "review the vault commit, then commit the submodule path or restore the recorded checkout with git submodule update",
+                &format!(
+                    "review the vault commit, then stage it with git add -- {} and commit the pointer, or restore the recorded checkout with git submodule update",
+                    quoted(&format!(":(literal){file}"))
+                ),
             );
         }
 
