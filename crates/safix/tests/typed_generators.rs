@@ -1095,7 +1095,7 @@ fn native_fragments_mint_a_command_and_an_identity_without_nix() {
     declared(
         &fixture,
         "STAMP = { type = \"command\", generate = { command = \"date +%s\" } }\n\
-         TLS = { type = \"x509_identity\", generate = { san = [\"dns:a.example.org\"], files = { CERT = { output = \"certificate\", secret = false } } } }\n\
+         TLS = { type = \"x509_identity\", generate = { san = [\"dns:example.org\"], files = { CERT = { output = \"certificate\", secret = false } } } }\n\
          CERT = {}\n",
     );
     fixture
@@ -1113,13 +1113,18 @@ fn native_fragments_mint_a_command_and_an_identity_without_nix() {
     fixture
         .run_env(&["generate", "alice", "tls"], None, &[NO_NIX])
         .expect_success("an identity with the machine's openssl");
+    let definition = fixture.repo.join("state/safix/definitions/alice/tls");
+    assert_eq!(
+        std::fs::read_to_string(definition).unwrap(),
+        "safix-definition-v2 ed4fd844e263cf11efa90bee54eb4b55ae935bdeacb9a534a4e49f30ea569458\n"
+    );
     let certificate = fixture.public_value(&public_path("cert"));
     let shown = piped(
         "openssl",
         &["x509", "-noout", "-ext", "subjectAltName"],
         certificate.as_bytes(),
     );
-    assert!(shown.contains("DNS:a.example.org"));
+    assert!(shown.contains("DNS:example.org"));
 }
 
 #[test]

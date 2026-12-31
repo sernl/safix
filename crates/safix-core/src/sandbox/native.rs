@@ -173,7 +173,7 @@ impl NativeShell {
             return Err(unavailable(
                 generator,
                 "openssl",
-                "x509_identity requires OpenSSL 3",
+                "install OpenSSL 3 (brew install openssl@3 on macOS) and put its bin directory first on PATH",
             ));
         }
         Ok(this)
