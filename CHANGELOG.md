@@ -24,6 +24,9 @@ A change to it is a breaking change whether or not any rust changed.
   It names new SOPS recipients and asks for approval before granting access.
   `safix merge --setup` installs an optional merge driver for the current clone.
 
+- `systemManagerModules.safix` installs secrets for systemd services and user creation on Debian, Ubuntu and other Linux distributions managed by System Manager.
+  See the [System Manager guide](docs/guides/system-manager.md).
+
 ### Fixed
 
 - `safix check` and commands that read an unmerged document now name the file and point to `safix merge`.
