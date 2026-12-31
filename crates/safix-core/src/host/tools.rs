@@ -136,11 +136,13 @@ pub fn secure_cli(user: bool, action: &Action) -> Result<()> {
     let exe = env::current_exe().map_err(io(Path::new("safix")))?;
     let program = trusted(&exe, "safix")?;
     let image = matches!(action, Action::Image(_));
+    let early = matches!(action, Action::Early);
     let trusting = matches!(action, Action::Setup(_) | Action::Trust { .. });
     if env::var_os("PATH").as_deref() == Some(PATH.as_ref())
-        && env::vars_os().all(|(key, _)| {
+        && env::vars_os().all(|(key, value)| {
             matches!(key.to_str(), Some("PATH" | "__CF_USER_TEXT_ENCODING"))
                 || (image && key == "SAFIX_IMAGE_SOURCE")
+                || (early && key == "TMPDIR" && value == "/run")
                 || (trusting && key == "SAFIX_TRUSTED_ROSTER")
         })
     {
@@ -166,6 +168,9 @@ pub fn secure_cli(user: bool, action: &Action) -> Result<()> {
         .args(env::args_os().skip(1))
         .env_clear()
         .env("PATH", PATH);
+    if early {
+        command.env("TMPDIR", "/run");
+    }
     if trusting && let Some(pin) = env::var_os("SAFIX_TRUSTED_ROSTER") {
         command.env("SAFIX_TRUSTED_ROSTER", pin);
     }
