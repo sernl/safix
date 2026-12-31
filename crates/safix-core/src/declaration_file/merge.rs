@@ -225,6 +225,14 @@ impl Declarations {
 
 /// Read a declaration file and every file it extends.
 pub(crate) fn load(path: &Path, repository_root: &Path) -> Result<Declarations> {
+    merge(read_files(path, repository_root, &|_| Ok(()))?)
+}
+
+pub(crate) fn read_files(
+    path: &Path,
+    repository_root: &Path,
+    check: &impl Fn(&str) -> Result<()>,
+) -> Result<Vec<DeclarationFile>> {
     let root = fs::canonicalize(repository_root).map_err(|_| Error::NotInsideRepository)?;
     let mut order = Vec::new();
     let mut stack = Vec::new();
@@ -233,8 +241,8 @@ pub(crate) fn load(path: &Path, repository_root: &Path) -> Result<Declarations> 
         target: path.display().to_string(),
         reason: "does not exist",
     })?;
-    visit(&start, &root, &mut stack, &mut order)?;
-    merge(order)
+    visit(&start, &root, &mut stack, &mut order, check)?;
+    Ok(order)
 }
 
 fn label(path: &Path, root: &Path) -> String {
@@ -249,11 +257,13 @@ fn visit(
     root: &Path,
     stack: &mut Vec<PathBuf>,
     order: &mut Vec<DeclarationFile>,
+    check: &impl Fn(&str) -> Result<()>,
 ) -> Result<()> {
     let name = label(path, root);
     if order.iter().any(|file| file.file == name) {
         return Ok(());
     }
+    check(&name)?;
     let text = fs::read_to_string(path).map_err(|_| Error::DeclarationExtendsUnresolvable {
         file: name.clone(),
         target: name.clone(),
@@ -281,7 +291,7 @@ fn visit(
         if stack.contains(&resolved) {
             return Err(refuse("extends this file again, which is a cycle"));
         }
-        visit(&resolved, root, stack, order)?;
+        visit(&resolved, root, stack, order, check)?;
     }
     stack.pop();
     order.push(file);

@@ -49,6 +49,7 @@ mod credential;
 mod delivery;
 mod grammar;
 mod json;
+mod merge;
 mod onboarding;
 mod output;
 mod picker;
@@ -257,6 +258,11 @@ const VERBS: &[Verb] = &[
         run: fix_command,
     },
     Verb {
+        grammar: &grammar::MERGE,
+        help: usage::MERGE,
+        run: merge::command,
+    },
+    Verb {
         grammar: &grammar::PRUNE,
         help: usage::PRUNE,
         run: prune_command,
@@ -362,6 +368,13 @@ pub(crate) fn expected_verbs() -> String {
 }
 
 fn run(arguments: &[String]) -> Result<ExitCode, Refusal> {
+    if let [verb, mode, base, ours, theirs, path] = arguments
+        && verb == grammar::MERGE.name
+        && mode == grammar::DRIVER.spelling
+    {
+        safix_core::merge::drive(base.as_ref(), ours.as_ref(), theirs.as_ref(), path)?;
+        return Ok(ExitCode::SUCCESS);
+    }
     // Recorded before anything can refuse, so a refusal of a `--json` command
     // line, a usage error included, is still a document.
     json::record(

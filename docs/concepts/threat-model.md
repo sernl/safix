@@ -138,6 +138,10 @@ Evaluation refuses a destination under `/run` for a bootloader-phase value, and 
 
 ### Hibernation and copies of memory
 
+While a command decrypts a value, safix and the tools it calls hold that value in process memory.
+The operating system can page this memory out even when the installed store cannot be swapped.
+Encrypted swap or no swap keeps those pages off disk in plaintext.
+
 Hibernating a machine writes its memory to the resume device, and the kernel makes no exception for ramfs or for tmpfs mounted `noswap`: every installed value, and the identity in the store, is in the image in plaintext, unless the device is encrypted.
 The image is not erased when the machine resumes, so the values can stay readable on that device until something overwrites them.
 
