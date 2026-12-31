@@ -62,12 +62,11 @@ fn available(programs: &[&str]) -> bool {
         std::env::var_os("SAFIX_TEST_REQUIRE_SHELLS").is_none(),
         "{missing:?} not on PATH (or a bash without `complete`), and this run requires them"
     );
-    writeln!(
+    let _ = writeln!(
         std::io::stderr(),
         "skipped {}: {missing:?} missing from PATH or non-interactive bash without `complete`",
         std::thread::current().name().unwrap_or("shell test")
-    )
-    .expect("cannot report a skipped shell test");
+    );
     false
 }
 
@@ -153,8 +152,8 @@ fn bash_completes_entry_names() {
     );
 }
 
-fn literal_file_candidates(shell: &str, fixture: &str) {
-    let project = Project::new(fixture).expect("the project cannot be made");
+fn literal_file_candidates(shell: &str, fixture: &str) -> std::io::Result<()> {
+    let project = Project::new(fixture)?;
     let names = [
         "input $(touch pwned)",
         "input 'quoted'",
@@ -163,7 +162,7 @@ fn literal_file_candidates(shell: &str, fixture: &str) {
         "input two words",
     ];
     for name in names {
-        std::fs::write(project.repository.join(name), "").expect("cannot create a candidate");
+        std::fs::write(project.repository.join(name), "")?;
     }
     let script = project.script_for("bash");
     let program = r#"
@@ -175,16 +174,10 @@ fn literal_file_candidates(shell: &str, fixture: &str) {
         _safix || exit 2
         printf '%s\n' "${COMPREPLY[@]}"
     "#;
+    let path = script.to_string_lossy();
     let ran = project.shell(
         shell,
-        &[
-            "--norc",
-            "--noprofile",
-            "-c",
-            program,
-            "completion",
-            script.to_str().expect("the script path is UTF-8"),
-        ],
+        &["--norc", "--noprofile", "-c", program, "completion", &path],
     );
     assert_eq!(ran.code, Some(0), "{}", ran.stderr);
     let mut offered: Vec<_> = ran.stdout.lines().collect();
@@ -192,20 +185,25 @@ fn literal_file_candidates(shell: &str, fixture: &str) {
     let mut expected = names;
     expected.sort_unstable();
     assert_eq!(offered, expected, "{}", ran.stderr);
-    assert!(found(&project.directory, "pwned").is_empty());
+    assert_eq!(
+        found(&project.directory, "pwned"),
+        Vec::<std::path::PathBuf>::new()
+    );
+    Ok(())
 }
 
 #[test]
-fn bash_keeps_file_candidates_literal_without_bash_completion() {
+fn bash_keeps_file_candidates_literal_without_bash_completion() -> std::io::Result<()> {
     if available(&["bash"]) {
-        literal_file_candidates("bash", "literal-files");
+        literal_file_candidates("bash", "literal-files")?;
     }
+    Ok(())
 }
 
 #[cfg(target_os = "macos")]
 #[test]
-fn bash_on_macos_keeps_file_candidates_literal() {
-    literal_file_candidates("/bin/bash", "literal-files-system");
+fn bash_on_macos_keeps_file_candidates_literal() -> std::io::Result<()> {
+    literal_file_candidates("/bin/bash", "literal-files-system")
 }
 
 #[test]
