@@ -578,7 +578,11 @@ fn a_signal_during_a_generator_does_not_sweep_the_root_the_script_is_using() {
 /// Whether the run's fragment is holding in its `sleep`, noting that `sleep`
 /// so the test can end it once the signal is pending.
 fn holding(pid: u32, held: &std::cell::RefCell<Vec<u32>>) -> bool {
-    let sleeping = descendants_named(pid, "sleep");
+    let mut sleeping = descendants_named(pid, "sleep");
+    // Darwin reports the executable behind the sleep symlink.
+    if cfg!(target_os = "macos") && sleeping.is_empty() {
+        sleeping = descendants_named(pid, "coreutils");
+    }
     let reached = !sleeping.is_empty();
     *held.borrow_mut() = sleeping;
     reached
