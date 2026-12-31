@@ -261,7 +261,7 @@ fn visit(
     let text = source.read(&name)?;
     let path = &source.path;
     let file = parse::parse_named(&text, &name)?;
-    stack.push(path.to_path_buf());
+    stack.push(path.clone());
     let directory = path
         .parent()
         .and_then(|p| p.strip_prefix(root).ok())
@@ -341,20 +341,7 @@ fn merge(files: Vec<DeclarationFile>) -> Result<Declarations> {
         users: &users,
         recovery_keys: &recovery_keys,
     };
-    for (name, user) in &users {
-        for scope in user.per_host.values().chain(user.per_tag.values()) {
-            for update in scope.add.values().chain(scope.force.values()) {
-                if let Some(policy) = &update.rotation
-                    && !rotation.contains_key(policy)
-                {
-                    return Err(judge.invalid(
-                        &format!("[users.{name}]"),
-                        format!("override names undeclared rotation policy '{policy}'"),
-                    ));
-                }
-            }
-        }
-    }
+    judge.override_policies(&rotation)?;
     let mut effective = BTreeMap::new();
     for (name, profile) in &profiles {
         let base = (name != DEFAULT_PROFILE && profile.defaults.inherit != Some(false))
@@ -467,6 +454,24 @@ struct Judge<'a> {
 }
 
 impl Judge<'_> {
+    fn override_policies(&self, rotation: &BTreeMap<String, String>) -> Result<()> {
+        for (name, user) in self.users {
+            for scope in user.per_host.values().chain(user.per_tag.values()) {
+                for update in scope.add.values().chain(scope.force.values()) {
+                    if let Some(policy) = &update.rotation
+                        && !rotation.contains_key(policy)
+                    {
+                        return Err(self.invalid(
+                            &format!("[users.{name}]"),
+                            format!("override names undeclared rotation policy '{policy}'"),
+                        ));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn invalid(&self, table: &str, rule: impl Into<String>) -> Error {
         Error::DeclarationInvalid {
             file: self.file.to_owned(),
