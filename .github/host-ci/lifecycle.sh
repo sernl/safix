@@ -110,6 +110,9 @@ machine rollback
 verify
 sudo cp "$unit" "$work/unit"
 printf '\n' | sudo tee -a "$unit" >/dev/null
+machine boot
+verify
+if machine update --from "$work/first"; then exit 1; fi
 if machine remove --yes; then exit 1; fi
 sudo cp "$work/unit" "$unit"
 machine remove --yes

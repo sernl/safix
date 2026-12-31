@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+[[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted && ${SAFIX_HOST_CI:-} == disposable ]]
 for image in debian:stable ubuntu:24.04 fedora:latest archlinux:latest alpine:latest; do
     echo "::group::$image"
     docker run --rm -i --mount "type=bind,src=$(realpath "$1"),dst=/usr/local/bin/safix,readonly" "$image" sh -eu <<'SH'
@@ -9,7 +10,7 @@ case "$(. /etc/os-release; echo "$ID")" in
     fedora) dnf -y install git-core age ;;
     *) apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git age ;;
 esac
-! command -v nix
+if command -v nix; then exit 1; fi
 work=$(mktemp -d)
 export SAFIX_AGE_KEY_FILE=$work/operator.txt
 age-keygen -o "$SAFIX_AGE_KEY_FILE"

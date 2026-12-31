@@ -99,7 +99,7 @@ pub(super) fn capture(user: bool) -> Result<Programs> {
     if !user {
         for directory in env::split_paths(PATH) {
             if directory.try_exists().map_err(io(&directory))? {
-                resolve(&directory, "safix")?;
+                resolve(&directory, "safix", 0)?;
             }
         }
         let exe = env::current_exe().map_err(io(Path::new("safix")))?;
