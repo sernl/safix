@@ -12,10 +12,11 @@ mod session;
 mod trust;
 use crate::Workspace;
 pub use commands::{Action, manage};
-pub(crate) use session::{Declaration, Session};
+pub(crate) use session::{Declaration, Losses, Session, Write, admit_foreign};
 pub use session::{Options, Scope};
 mod machine;
 pub use machine::{MachinePlan, MachineScope, MachineTarget};
+pub(crate) use trust::{place, uncommitted};
 mod ssh;
 #[cfg(test)]
 mod tests;
@@ -204,6 +205,10 @@ pub struct Statement {
     pub parents: BTreeSet<String>,
     /// Each path holds either a ciphertext or public digest, or explicit absence.
     pub files: BTreeMap<String, Option<String>>,
+    /// The entries whose values the file holds, each named by the path of its
+    /// definition record, which is opaque in a vault. Declaring another entry
+    /// does not add it here; only a write does.
+    pub entries: BTreeSet<String>,
     /// Principal in the trusted roster.
     pub signer: String,
 }
@@ -236,6 +241,7 @@ impl Statement {
             serial: serial.checked_add(1).ok_or_else(malformed)?,
             parents: parents.iter().map(|p| p.digest.clone()).collect(),
             files: BTreeMap::new(),
+            entries: BTreeSet::new(),
             signer: author.name().to_owned(),
         })
     }
@@ -268,6 +274,7 @@ impl Statement {
                 .files
                 .iter()
                 .all(|(p, h)| relative(p) && h.as_deref().is_none_or(digest))
+            || !v.entries.iter().all(|e| relative(e))
         {
             return Err(malformed());
         }

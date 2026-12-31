@@ -121,7 +121,7 @@ pub fn run_committing(
 
     workspace.refuse_unwalkable_storage()?;
     refuse_bad_repository_state(workspace, &[(workspace.vault_root(), relative.as_str())])?;
-    workspace.prepare_write(&relative)?;
+    workspace.prepare_write(placement)?;
 
     let absolute = workspace.vault_absolute(&relative)?;
     let candidate = candidate_path(&absolute);
@@ -342,9 +342,11 @@ pub fn run_missing_among(
         .map(|file| (workspace.vault_root(), file.as_str()))
         .collect();
     refuse_bad_repository_state(workspace, &touches)?;
-    for file in &files {
-        workspace.prepare_write(file)?;
-    }
+    let writes = wanted
+        .iter()
+        .map(|(_, placement)| workspace.resolve(user, placement))
+        .collect::<Result<Vec<_>>>()?;
+    workspace.prepare_writes(&writes)?;
     if wanted.is_empty() {
         progress.write(&format!(
             "safix: every required entry {user} holds has a value or a generator\n"

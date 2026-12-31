@@ -310,7 +310,7 @@ impl Merging {
                     path: file,
                     directory: &doc.directory,
                     bytes: require(&ours, &statement)?,
-                    entries: Some(&doc.entries),
+                    entries: Some(&doc.names()),
                 },
                 false,
             )?;
@@ -362,12 +362,27 @@ impl Merging {
                 .flatten()
                 .collect();
             let mut next = Statement::new(&self.roster.repository, &file, &self.author, &parents)?;
-            for member in doc.paths {
-                let data = files
-                    .get(&member)
-                    .or_else(|| self.staged.get(&member))
-                    .ok_or_else(|| fail(format!("Resolve {member} before signing the merge.")))?;
-                next.cover(&member, data.as_deref());
+            let resolved = |member: &str| {
+                files
+                    .get(member)
+                    .or_else(|| self.staged.get(member))
+                    .cloned()
+                    .ok_or_else(|| fail(format!("Resolve {member} before signing the merge.")))
+            };
+            for member in &doc.paths {
+                next.cover(member, resolved(member)?.as_deref());
+            }
+            next.entries = doc.held(&file, resolved)?;
+            let mut named = BTreeSet::new();
+            for side in [&self.ours, &self.theirs] {
+                if let Some(bytes) = require(side, &at)? {
+                    named.extend(Statement::parse(bytes)?.entries);
+                }
+            }
+            if let Some(id) = next.entries.iter().find(|id| !named.contains(*id)) {
+                return Err(fail(format!(
+                    "The merged {file} holds an entry neither side signed ({id}). Restore the declarations of one side, then merge again."
+                )));
             }
             let signed = if next.files.values().any(Option::is_some) {
                 Some(next.sign(&self.author, &self.roster.signers, &doc.directory)?)

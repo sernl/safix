@@ -134,7 +134,12 @@ pub fn run(
         session.roster_author(workspace)?;
     }
     progress.write(&plan(&relative, request));
-    if !request.assume_yes && !confirm.scaffold("  scaffold this? [y/N] ")? {
+    // A signed project asks once, about the roster the edit implies, and takes
+    // the edit back when the answer is no.
+    if workspace.signed.is_none()
+        && !request.assume_yes
+        && !confirm.scaffold("  scaffold this? [y/N] ")?
+    {
         return Err(Error::ScaffoldDeclined);
     }
 

@@ -350,10 +350,11 @@ impl<'a> Selection<'a> {
         if self.workspace.signed.is_none() {
             return Ok(());
         }
-        let approve = |flow, side: &crate::model::SafixSide| {
+        let mut writes = Vec::new();
+        let mut approve = |flow, side: &crate::model::SafixSide| -> Result<()> {
             if matches!(flow, Flow::ToSafix | Flow::TwoWay) {
                 let entry = self.workspace.resolve(&side.user, &side.name)?;
-                self.workspace.prepare_write(&entry.file)?;
+                writes.push(entry);
             }
             Ok(())
         };
@@ -382,7 +383,7 @@ impl<'a> Selection<'a> {
                 approve(flow(&m.mode, store.word()), &m.safix)?;
             }
         }
-        Ok(())
+        self.workspace.prepare_writes(&writes)
     }
 }
 

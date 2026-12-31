@@ -388,12 +388,14 @@ pub fn sync(
 
     let mappings = selected(workspace, direction, only)?;
     if workspace.signed.is_some() {
+        let mut writes = Vec::new();
         for mapping in &mappings {
             if mapping.direction == Direction::ClanToSafix {
                 let side = &mapping.safix;
-                workspace.prepare_write(&workspace.resolve(&side.user, &side.name)?.file)?;
+                writes.push(workspace.resolve(&side.user, &side.name)?);
             }
         }
+        workspace.prepare_writes(&writes)?;
     }
     if mappings.iter().all(|m| m.direction == Direction::TwoWay) {
         return Ok(Run {
@@ -492,6 +494,20 @@ pub(crate) fn selected<'a>(
 }
 
 /// clan holds the value; safix receives it through the hand-set write path.
+/// Where the clan's flake is on this machine, when it is a local one.
+fn clan_directory(workspace: &Workspace) -> Result<Option<std::path::PathBuf>> {
+    let Some(flake) = workspace.bridge()?.clan_flake.as_deref() else {
+        return Ok(None);
+    };
+    let place = flake.split(['#', '?']).next().unwrap_or(flake);
+    let place = ["git+file://", "path:", "file://"]
+        .iter()
+        .find_map(|scheme| place.strip_prefix(scheme))
+        .unwrap_or(place);
+    let path = workspace.root().join(place);
+    Ok(path.exists().then_some(path))
+}
+
 fn one_import(
     workspace: &Workspace,
     progress: &dyn Progress,
@@ -514,6 +530,7 @@ fn one_import(
         progress,
         &format!("safix: {clan_address} -> {safix_address}"),
     );
+    workspace.admit_foreign(clan_directory(workspace)?.as_deref(), &safix_address)?;
 
     let status = set::run_committing(
         workspace,
@@ -1068,6 +1085,12 @@ pub mod bridge_sync {
             &format!("safix: {clan_address} -> {safix_address}"),
         );
 
+        let admitted = super::clan_directory(workspace)
+            .and_then(|from| workspace.admit_foreign(from.as_deref(), &safix_address));
+        if let Err(reason) = admitted {
+            return Outcome::Refused(reason);
+        }
+
         // Computed from a second reading before the write below consumes it.
         let line = memory_of(&value);
 
@@ -1175,12 +1198,14 @@ pub mod bridge_sync {
             });
         }
         if workspace.signed.is_some() {
+            let mut writes = Vec::new();
             for mapping in &mappings {
                 let side = &mapping.safix;
                 for name in [&side.name, &companion_name(mapping)] {
-                    workspace.prepare_write(&workspace.resolve(&side.user, name)?.file)?;
+                    writes.push(workspace.resolve(&side.user, name)?);
                 }
             }
+            workspace.prepare_writes(&writes)?;
         }
 
         let flake = workspace

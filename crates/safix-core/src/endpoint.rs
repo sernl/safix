@@ -449,6 +449,13 @@ pub trait Endpoint {
     /// The far side's own refusal over that address.
     fn remember(&mut self, address: &str, memory: &Secret, declared: ResolvedFields) -> Result<()>;
 
+    /// The file or directory one address is read from, for a store that
+    /// encrypts to public keys on this machine. Whoever can write there can
+    /// replace a value without holding a key.
+    fn unauthenticated(&self, _address: &str) -> Option<&std::path::Path> {
+        None
+    }
+
     /// Every address the far side holds under the declared namespace.
     ///
     /// # Errors

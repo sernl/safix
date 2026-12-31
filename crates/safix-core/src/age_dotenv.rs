@@ -372,6 +372,10 @@ fn state_span(
 }
 
 impl Endpoint for AgeDotenv {
+    fn unauthenticated(&self, address: &str) -> Option<&std::path::Path> {
+        Some(&self.declared(address).ok()?.1.path)
+    }
+
     fn target(&self) -> &'static str {
         TARGET
     }

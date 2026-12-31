@@ -521,11 +521,36 @@ impl Workspace {
         Ok(())
     }
 
-    pub(crate) fn prepare_write(&self, file: &str) -> Result<()> {
+    pub(crate) fn prepare_write(&self, entry: &Placement) -> Result<()> {
+        self.prepare_writes(&[entry])
+    }
+
+    /// Everything one command writes, so that it asks about access once.
+    pub(crate) fn prepare_writes(&self, entries: &[&Placement]) -> Result<()> {
         if let Some(session) = &self.signed {
-            session.approve(self, file)?;
+            let writes: Vec<_> = entries.iter().map(|p| (*p).into()).collect();
+            session.approve(self, &writes, crate::signing::Losses::Ignore)?;
         }
         Ok(())
+    }
+
+    /// Ask before a value from outside safix's own files is signed, when it
+    /// comes from a file that anyone who can push may have replaced.
+    pub(crate) fn admit_foreign(&self, from: Option<&Path>, entry: &str) -> Result<()> {
+        match (&self.signed, from) {
+            (Some(_), Some(path)) if self.shares(path) => {
+                crate::signing::admit_foreign(path, entry)
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Whether a path lies in the declaration repository or the vault.
+    pub(crate) fn shares(&self, path: &Path) -> bool {
+        let path = crate::foreign::canonical(path);
+        [self.root(), self.vault_root()]
+            .into_iter()
+            .any(|root| path.starts_with(crate::foreign::canonical(root)))
     }
 
     pub(crate) fn commit_documents(

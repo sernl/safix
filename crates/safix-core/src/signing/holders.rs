@@ -13,35 +13,44 @@ impl Holders {
         let recovery = &ws.governed_files()?.recovery_keys;
         let machines = &ws.subjects()?.machines;
         let people = &ws.placements()?.0;
-        let mut holders = BTreeMap::new();
+        let policy = ws.policy_text()?;
+        let anchors: BTreeMap<&str, &str> = policy
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("- &")?.split_once(' '))
+            .map(|(anchor, key)| (key.trim_matches('"'), anchor))
+            .collect();
+        let mut holders = BTreeMap::<&str, (u8, String)>::new();
         for (name, keys) in &ws.recipients()?.0 {
-            let (rank, kind) = if recovery.contains_key(name) {
-                (0, "recovery key ")
-            } else if machines.contains_key(name) {
-                (1, "machine ")
-            } else if people.contains_key(name) {
-                (2, "")
-            } else {
-                (3, "")
-            };
-            for key in keys {
-                // A person's own list repeats the recovery keys they can use,
-                // so the more particular holder names the key.
-                let holder = (rank, format!("{kind}{}", name.escape_debug()));
-                holders
-                    .entry(key.clone())
-                    .and_modify(|known: &mut (u8, String)| {
-                        if holder.0 < known.0 {
-                            known.clone_from(&holder);
-                        }
-                    })
-                    .or_insert(holder);
+            let shown = name.escape_debug();
+            for (at, key) in keys.iter().enumerate() {
+                let anchor = anchors.get(key.as_str());
+                let last = at.saturating_add(1) == keys.len();
+                // One key can be several subjects'. The most particular names it.
+                let holder = if recovery.contains_key(name) {
+                    (0, format!("recovery key {shown}"))
+                } else if machines.contains_key(name) {
+                    (1, format!("machine {shown}"))
+                } else if !people.contains_key(name) {
+                    (4, format!("{shown}"))
+                } else if anchor.map_or(last, |a| *a == format!("{name}-safix")) {
+                    (3, format!("{shown}"))
+                } else {
+                    let which =
+                        anchor.map_or_else(String::new, |a| format!(" {}", a.escape_debug()));
+                    (2, format!("{shown}'s recovery key{which}"))
+                };
+                match holders.get(key.as_str()) {
+                    Some(known) if known.0 <= holder.0 => {}
+                    _ => {
+                        holders.insert(key, holder);
+                    }
+                }
             }
         }
         Ok(Self(
             holders
                 .into_iter()
-                .map(|(key, (_, name))| (key, name))
+                .map(|(key, (_, name))| (key.to_owned(), name))
                 .collect(),
         ))
     }
@@ -130,15 +139,12 @@ pub(super) fn readers(
         });
         return Ok(shown);
     }
-    let actual = match std::str::from_utf8(&bytes)
+    let Some(Ok(actual)) = std::str::from_utf8(&bytes)
         .ok()
         .map(crate::sops::document::recipients_of)
-    {
-        Some(Ok(keys)) => keys,
-        _ => {
-            shown.push_str("  WARNING: its recipients cannot be read.\n");
-            return Ok(shown);
-        }
+    else {
+        shown.push_str("  WARNING: its recipients cannot be read.\n");
+        return Ok(shown);
     };
     let actual: BTreeSet<&str> = actual.iter().map(String::as_str).collect();
     let _ = writeln!(
@@ -165,8 +171,87 @@ pub(super) fn readers(
     Ok(shown)
 }
 
-/// The entries of `file` by whether they are declared and stored, or `None`
-/// where the document does not name them.
+/// What signing would change about who reads a set of files.
+#[derive(Default)]
+pub(super) struct Access {
+    gains: BTreeMap<String, BTreeSet<String>>,
+    losses: BTreeMap<String, BTreeSet<String>>,
+    /// Raw age files, whose earlier readers nothing shows.
+    hidden: BTreeSet<String>,
+}
+
+impl Access {
+    pub fn gain(&mut self, file: &str, keys: &[String], hidden: bool) {
+        if hidden {
+            self.hidden.insert(file.to_owned());
+        }
+        for key in keys {
+            let files = self.gains.entry(key.clone()).or_default();
+            files.insert(file.to_owned());
+        }
+    }
+
+    pub fn lose(&mut self, file: &str, keys: &[String]) {
+        for key in keys {
+            let files = self.losses.entry(key.clone()).or_default();
+            files.insert(file.to_owned());
+        }
+    }
+
+    pub fn grants(&self) -> bool {
+        !self.gains.is_empty()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.gains.is_empty() && self.losses.is_empty()
+    }
+
+    /// Holders with the same files share one list, so fifty files that change
+    /// alike are read once.
+    pub fn show(&self, holders: &Holders) -> String {
+        let mut shown = String::new();
+        for (heading, changes) in [
+            ("Who gains access:", &self.gains),
+            ("Who loses access from now on:", &self.losses),
+        ] {
+            if changes.is_empty() {
+                continue;
+            }
+            let mut groups = BTreeMap::<&BTreeSet<String>, Vec<String>>::new();
+            for (key, files) in changes {
+                groups.entry(files).or_default().push(holders.name(key));
+            }
+            let _ = writeln!(shown, "{heading}");
+            for (files, names) in groups {
+                for name in names {
+                    let _ = writeln!(shown, "  {name}");
+                }
+                let _ = writeln!(
+                    shown,
+                    "    {} file{}:",
+                    files.len(),
+                    if files.len() == 1 { "" } else { "s" }
+                );
+                for file in files {
+                    let _ = writeln!(
+                        shown,
+                        "      {}{}",
+                        file.escape_debug(),
+                        if self.hidden.contains(file) {
+                            " (raw age does not show who could read it before)"
+                        } else {
+                            ""
+                        }
+                    );
+                }
+            }
+        }
+        shown
+    }
+}
+
+/// The entries `file` stores, marking the undeclared, or `None` where the
+/// document does not name them.
 pub(super) fn stored(
     ws: &Workspace,
     file: &str,

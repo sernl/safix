@@ -114,21 +114,27 @@ Leave `.safix/declarations` for `safix merge`, which combines independent approv
 
 ## Older versions
 
-A clone remembers the highest serial seen for each file on each branch, including across linked worktrees.
-A detached checkout uses the default branch of `origin`, or `main` if unknown.
+A clone remembers each signed version by digest, separately for each branch and for detached checkouts, including across linked worktrees.
+A version must be the one last seen or descend from it through signed statements, even if another branch has a higher serial.
+A vault submodule follows the branch of the repository that pins it.
 Switching back from a newer feature branch works; a first encounter with an older version on a different branch prints a note.
 The roster is stricter because an old one can restore a removed signer.
 Each branch must keep its roster or advance it along a signed chain.
 You can return to a known branch with an earlier roster, or switch between parallel updates signed since their shared roster by keys the newest roster still authorizes.
-On an unfamiliar branch, an older roster needs `--allow-older` even on the first visit and must be a known ancestor.
-Restoring a version older than a signed version reachable from HEAD, or older than this branch's record even after a force push, is refused.
+On an unfamiliar branch an older roster, or a parallel one that restores a removed signer or reader, needs `--allow-older` and must be a known ancestor.
+A sibling version cannot replace the file on your branch, even with a higher serial.
+Merge both branches with `git merge`, then use `safix merge` to resolve signed files.
 Use `safix --allow-older get alice api_token` for a deliberate one-off read, not to reset the record.
-Shallow clones warn that they cannot check complete history.
+A shallow clone cannot count missing versions or historical statements whose parents it lacks.
+Fetch the complete history with `git fetch --unshallow` before relying on this check.
 
 ## Check in CI without a decryption identity
 
 Use a trusted binary and a full checkout.
-Set `SAFIX_TRUSTED_SIGNERS` in protected runner settings to the complete comma-separated list of `SHA256:` fingerprints from a trusted roster, not a value read from the pull request.
+Run `safix trust --show` in a trusted clone.
+Copy its `SAFIX_TRUSTED_ROSTER` line into protected runner settings, never from the pull request.
+This digest pins the repository and the exact roster, including each signer's directory limits.
+The checked roster must be this one or descend from it.
 Require this command to succeed:
 
 ```sh
@@ -138,4 +144,5 @@ safix check --json
 Keep the job definition outside the contributor's control and never give it a signing key.
 The check verifies every declared file and the roster without decrypting a value.
 A stateless job cannot remember a later roster: a fork or an older chain starting at a still-pinned roster may pass even after a signer is removed.
-Review roster changes separately, update the pins and retain trusted clone state when you need to detect rewritten history.
+Update `SAFIX_TRUSTED_ROSTER` after removing anyone, including a limited signer, or replacing a key.
+Retain trusted clone state to detect rewritten history.

@@ -443,9 +443,7 @@ pub(super) fn run(
         .map(|file| (workspace.vault_root(), *file))
         .collect();
     set::refuse_bad_repository_state(workspace, &touches)?;
-    for path in files.keys() {
-        workspace.prepare_write(path)?;
-    }
+    workspace.prepare_writes(&entries.iter().map(|e| e.placement).collect::<Vec<_>>())?;
     let author = workspace.git().author_identity(workspace.root())?;
 
     identity::unlock(&source_identities, &target_identities)?;

@@ -2,7 +2,7 @@
 
 use super::{
     BTreeMap, BTreeSet, Deserialize, Result, Roster, Serialize, Signers, Statement, Workspace,
-    fail, fingerprint,
+    fail,
     history::{Lineage, Node, Scene, Version},
     read, sha256_hex,
 };
@@ -114,7 +114,7 @@ impl Trust {
         &mut self,
         ws: &Workspace,
         bytes: &[u8],
-        pins: Option<&BTreeSet<String>>,
+        pins: Option<&str>,
         allow: bool,
     ) -> Result<Roster> {
         let name = branch(ws, ws.root())?;
@@ -149,7 +149,7 @@ impl Trust {
                     )));
                 }
                 say!(
-                    "safix: --allow-older: roster {} on {name} may restore removed signers.",
+                    "safix: --allow-older: roster {} on {name} may restore removed signers or readers.",
                     tip.serial
                 );
                 remember = false;
@@ -180,15 +180,28 @@ impl Trust {
         }
     }
 
-    /// Whether a parallel roster still lists a signer the trusted one removed.
+    /// A parallel branch may add readers, but it must not restore one the
+    /// trusted roster removed from their shared history.
     fn restores(&self, records: &BTreeMap<String, Roster>, tip: &Roster, newest: &Roster) -> bool {
-        !records.contains_key(&self.roster)
-            && tip.signers.iter().any(|(name, signer)| {
-                newest.signers.get(name) != Some(signer)
-                    && records.iter().any(|(hash, record)| {
-                        self.lineage.contains(hash) && record.signers.get(name) == Some(signer)
+        if records.contains_key(&self.roster) {
+            return false;
+        }
+        records.iter().any(|(hash, shared)| {
+            self.lineage.contains(hash)
+                && (tip.signers.iter().any(|(name, signer)| {
+                    newest.signers.get(name) != Some(signer)
+                        && shared.signers.get(name) == Some(signer)
+                }) || tip.recipients.iter().any(|(name, keys)| {
+                    shared.recipients.get(name).is_some_and(|before| {
+                        keys.intersection(before).any(|key| {
+                            !newest
+                                .recipients
+                                .get(name)
+                                .is_some_and(|now| now.contains(key))
+                        })
                     })
-            })
+                }))
+        })
     }
 
     fn check_fork(&self, records: &BTreeMap<String, Roster>, newest: &Roster) -> Result<()> {
@@ -275,16 +288,7 @@ impl Trust {
         if known.is_none() && !line.key.is_empty() {
             self.note_other_branches(scene, lineage, line, &now, &node)?;
         }
-        // Looking at an older version that a branch still holds must not lower
-        // what a detached checkout remembers.
-        let lower = line.key.is_empty()
-            && match &known {
-                Some(known) => lineage.precedes(scene, path, &now, known)? == Some(true),
-                None => false,
-            };
-        if !lower {
-            self.remember(line, path, now, subject.entries);
-        }
+        self.remember(line, path, now, subject.entries);
         self.checked.insert(id, lineage.head().to_owned());
         Ok(false)
     }
@@ -305,7 +309,6 @@ impl Trust {
         let now = current.map(|(now, node)| (now, node));
         let mut other = lineage.passed_over(scene, path, subject.directory, now)?;
         if other.is_none()
-            && !line.key.is_empty()
             && let Some(known) = self.known(line, path)
             && match current {
                 None => true,
@@ -336,7 +339,7 @@ impl Trust {
     }
 
     /// A detached checkout has no branch to remember for, so a version that a
-    /// remembered one replaced is refused unless a local branch still holds it.
+    /// remembered one replaced needs a local branch at exactly this commit.
     fn superseded(
         &self,
         scene: Scene<'_>,
@@ -352,7 +355,7 @@ impl Trust {
         };
         let root = governing(scene.ws, scene.root)?;
         for (name, files) in &self.branches {
-            if !name.is_empty() && files.get(path) == Some(now) && exists(scene.ws, root, name)? {
+            if !name.is_empty() && files.get(path) == Some(now) && at_tip(scene.ws, root, name)? {
                 return Ok(None);
             }
         }
@@ -523,9 +526,20 @@ pub(super) fn line(ws: &Workspace, root: &Path) -> Result<Line> {
     })
 }
 
-fn exists(ws: &Workspace, root: &Path, branch: &str) -> Result<bool> {
+fn at_tip(ws: &Workspace, root: &Path, branch: &str) -> Result<bool> {
     let name = format!("refs/heads/{branch}");
-    Ok(!text(ws, root, &["for-each-ref", "--format=%(refname)", &name])?.is_empty())
+    Ok(text(
+        ws,
+        root,
+        &[
+            "for-each-ref",
+            "--points-at=HEAD",
+            "--format=%(refname)",
+            &name,
+        ],
+    )?
+    .lines()
+    .any(|found| found == name))
 }
 
 /// The statement in `bytes`, if a signer of this roster or of one before it
@@ -622,14 +636,14 @@ fn shallow_notice(ws: &Workspace, root: &Path) {
         return;
     }
     say!(
-        "safix: {} is a shallow clone. Among the versions it holds, an older or separate one is still refused, but safix cannot tell whether the missing history holds a newer one. Run git -C {} fetch --unshallow for the complete check.",
+        "safix: {} is a shallow clone. Missing versions and statements whose parents cannot be found do not count in the history check. Run git -C {} fetch --unshallow for the complete check.",
         place(ws, root),
         root.display()
     );
 }
 
 /// How a message names one of the two repositories.
-pub(super) fn place(ws: &Workspace, root: &Path) -> String {
+pub(crate) fn place(ws: &Workspace, root: &Path) -> String {
     if ws.root() == ws.vault_root() {
         String::from("this repository")
     } else if root == ws.root() {
@@ -686,8 +700,48 @@ pub(super) fn history(
         .collect())
 }
 
+/// The tracked changes a command left for the operator, one line for each
+/// repository that has any. A submodule's own changes are its own line.
+pub(crate) fn uncommitted(ws: &Workspace) -> Result<Vec<String>> {
+    let mut lines = Vec::new();
+    for root in BTreeSet::from([ws.root(), ws.vault_root()]) {
+        let status = git(
+            ws,
+            root,
+            &[
+                "status",
+                "--porcelain",
+                "--untracked-files=no",
+                "--ignore-submodules=dirty",
+            ],
+        )?;
+        let paths: Vec<_> = String::from_utf8_lossy(&status)
+            .lines()
+            .filter_map(|line| line.get(3..).map(str::to_owned))
+            .collect();
+        if !paths.is_empty() {
+            lines.push(format!(
+                "safix: still uncommitted in {}: {}. Review and commit it yourself.",
+                place(ws, root),
+                paths.join(", ")
+            ));
+        }
+    }
+    Ok(lines)
+}
+
+/// Whether a path differs from HEAD, untracked included.
+pub(super) fn changed(ws: &Workspace, root: &Path, path: &str) -> Result<bool> {
+    Ok(!git(
+        ws,
+        root,
+        &["status", "--porcelain", "--untracked-files=all", "--", path],
+    )?
+    .is_empty())
+}
+
 /// What git status says of a file and its companions, one line for each.
-pub(super) fn uncommitted(
+pub(super) fn changes(
     ws: &Workspace,
     root: &Path,
     file: &str,
@@ -709,32 +763,14 @@ pub(super) fn uncommitted(
         .collect())
 }
 
-/// The fingerprints `SAFIX_TRUSTED_SIGNERS` names for these signers. A key with
-/// a directory limit is left out: it must not be able to start a roster.
-pub(super) fn pins(signers: &Signers) -> Result<BTreeSet<String>> {
-    signers
-        .values()
-        .filter(|s| s.directories.is_none())
-        .map(|s| fingerprint(&s.key))
-        .collect()
-}
-
-pub(super) fn ci() -> Result<Option<BTreeSet<String>>> {
-    let Some(value) = std::env::var_os("SAFIX_TRUSTED_SIGNERS") else {
+pub(super) fn ci() -> Result<Option<String>> {
+    let Some(value) = std::env::var_os("SAFIX_TRUSTED_ROSTER") else {
         return Ok(None);
     };
-    let list: BTreeSet<_> = value
-        .to_string_lossy()
-        .split(|c: char| c == ',' || c.is_ascii_whitespace())
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
-        .collect();
-    if list.is_empty() || !list.iter().all(|s| s.starts_with("SHA256:")) {
-        return Err(fail(
-            "Set SAFIX_TRUSTED_SIGNERS to the SSH SHA256 fingerprints that safix trust --show prints in a clone you trust.",
-        ));
-    }
-    Ok(Some(list))
+    let digest = value.into_string().ok().filter(|value| super::digest(value)).ok_or_else(|| {
+        fail("Set SAFIX_TRUSTED_ROSTER to the roster digest printed by safix trust --show in a clone you trust.")
+    })?;
+    Ok(Some(digest))
 }
 
 pub(super) fn current(ws: &Workspace) -> Result<Vec<u8>> {
@@ -749,11 +785,7 @@ pub(crate) struct Chain {
 }
 
 impl Chain {
-    pub(super) fn load(
-        ws: &Workspace,
-        bytes: &[u8],
-        pins: Option<&BTreeSet<String>>,
-    ) -> Result<Self> {
+    pub(super) fn load(ws: &Workspace, bytes: &[u8], pins: Option<&str>) -> Result<Self> {
         Self::verify(bytes, pins, |hash| {
             read(ws.root(), &archive(hash))?.ok_or_else(|| {
                 fail("A previous roster is missing. Restore .safix/rosters from history.")
@@ -763,7 +795,7 @@ impl Chain {
 
     pub(crate) fn verify(
         bytes: &[u8],
-        pins: Option<&BTreeSet<String>>,
+        pins: Option<&str>,
         mut fetch: impl FnMut(&str) -> Result<Vec<u8>>,
     ) -> Result<Self> {
         let tip = Roster::parse(bytes)?;
@@ -790,7 +822,6 @@ impl Chain {
             }
             chain.insert(hash, record);
         }
-        let mut pinned = false;
         for (hash, record) in &chain {
             let raw = archive.get(hash).map_or(bytes, Vec::as_slice);
             let mut highest = 0;
@@ -807,15 +838,10 @@ impl Chain {
             if highest.checked_add(1) != Some(record.serial) {
                 return Err(super::malformed());
             }
-            if let Some(expected) = pins
-                && self::pins(&record.signers)? == *expected
-            {
-                pinned = true;
-            }
         }
-        if pins.is_some() && !pinned {
+        if pins.is_some_and(|expected| !chain.contains_key(expected)) {
             return Err(fail(
-                "No signed roster matches SAFIX_TRUSTED_SIGNERS. It must name every signer without a directory limit and no other key; safix trust --show prints it in a clone you trust.",
+                "This roster neither matches nor descends from SAFIX_TRUSTED_ROSTER. Compare it with safix trust --show in a trusted clone.",
             ));
         }
         Ok(Self {

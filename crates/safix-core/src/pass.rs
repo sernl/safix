@@ -611,6 +611,10 @@ impl Store {
 /// would defeat a hardware-backed key and would mean holding a passphrase safix
 /// has no use for.
 impl Endpoint for Store {
+    fn unauthenticated(&self, _address: &str) -> Option<&Path> {
+        Some(&self.root)
+    }
+
     fn target(&self) -> &'static str {
         "pass"
     }

@@ -3,6 +3,7 @@ use super::{
     Author, BTreeMap, BTreeSet, Deserialize, Path, Result, Roster, Signers, Statement, Workspace,
     fail,
     history::{Lineage, Node, STATEMENTS, Scene, Version},
+    holders::{Access, Holders},
     inventory::{self, Document, Inventory, Layout, put, remove},
     read, ssh, statement_path,
     trust::{self, Line, Subject, Trust},
@@ -69,6 +70,7 @@ pub(super) fn roster_delta(
 ) -> Result<String> {
     use std::fmt::Write as _;
     let mut report = String::new();
+    let none = BTreeSet::new();
     for name in roster
         .recipients
         .keys()
@@ -77,33 +79,70 @@ pub(super) fn roster_delta(
     {
         let before = roster.recipients.get(name);
         let after = current.get(name);
-        if before != after {
-            let _ = writeln!(report, "{}: {before:?} -> {after:?}", name.escape_debug());
+        if before == after {
+            continue;
+        }
+        let (what, item) = match name.split_once(':') {
+            Some(("group", group)) => (format!("group {}", group.escape_debug()), "member"),
+            Some(("recovery", key)) => (format!("recovery key {}", key.escape_debug()), "key"),
+            _ => (name.escape_debug().to_string(), "key"),
+        };
+        match (before, after) {
+            (None, Some(_)) => {
+                let _ = writeln!(report, "  {what} is added");
+            }
+            (Some(_), None) => {
+                let _ = writeln!(report, "  {what} is removed");
+            }
+            _ => {
+                let _ = writeln!(report, "  {what} changes");
+            }
+        }
+        let (before, after) = (before.unwrap_or(&none), after.unwrap_or(&none));
+        for (verb, values) in [
+            ("gains", after.difference(before)),
+            ("loses", before.difference(after)),
+        ] {
+            for value in values {
+                let _ = writeln!(report, "    {verb} {item} {}", value.escape_debug());
+            }
         }
     }
+    let render = |s: &super::Signer| -> Result<String> {
+        Ok(format!(
+            "{} for {}",
+            super::fingerprint(&s.key)?,
+            super::commands::reach(s)
+        ))
+    };
     for name in roster
         .signers
         .keys()
         .chain(declared.keys())
         .collect::<BTreeSet<_>>()
     {
-        let before = roster.signers.get(name);
-        let after = declared.get(name);
-        let render = |s: &super::Signer| -> Result<String> {
-            Ok(format!(
-                "{} directories {:?}",
-                super::fingerprint(&s.key)?,
-                s.directories
-            ))
-        };
-        if before != after {
-            let _ = writeln!(
-                report,
-                "signer {}: {:?} -> {:?}",
-                name.escape_debug(),
-                before.map(render).transpose()?,
-                after.map(render).transpose()?
-            );
+        let what = name.escape_debug();
+        match (roster.signers.get(name), declared.get(name)) {
+            (before, after) if before == after => {}
+            (Some(before), Some(after)) => {
+                let _ = writeln!(
+                    report,
+                    "  signer {what} changes\n    from {}\n    to {}",
+                    render(before)?,
+                    render(after)?
+                );
+            }
+            (Some(before), None) => {
+                let _ = writeln!(
+                    report,
+                    "  signer {what} is removed\n    was {}",
+                    render(before)?
+                );
+            }
+            (_, Some(after)) => {
+                let _ = writeln!(report, "  signer {what} is added\n    {}", render(after)?);
+            }
+            _ => {}
         }
     }
     Ok(report)
@@ -134,6 +173,77 @@ pub struct Options {
     pub scope: Scope,
 }
 
+/// One value about to be written.
+#[derive(Clone, Copy)]
+pub(crate) struct Write<'a> {
+    /// The document it goes into.
+    pub file: &'a str,
+    /// The entry, as a statement names it, unless only the file's readers
+    /// change or everyone may read the value.
+    pub entry: Option<&'a str>,
+}
+
+impl<'a> From<&'a crate::model::Placement> for Write<'a> {
+    fn from(placement: &'a crate::model::Placement) -> Self {
+        Self {
+            file: &placement.file,
+            entry: placement
+                .public
+                .is_none()
+                .then_some(placement.definition_record.as_str()),
+        }
+    }
+}
+
+/// The keys that belong to anyone but the author. Who owns an entry comes from
+/// the unsigned declarations, so it does not count.
+fn others<'a>(
+    ws: &Workspace,
+    author: &Author,
+    keys: impl IntoIterator<Item = &'a String>,
+) -> Result<Vec<String>> {
+    let recipients = ws.recipients()?;
+    Ok(keys
+        .into_iter()
+        .filter(|key| {
+            let holders = recipients.holders_of(std::slice::from_ref(key));
+            holders.named.is_empty() || holders.named.iter().any(|name| name != author.name())
+        })
+        .cloned()
+        .collect())
+}
+
+/// Ask whether to sign a value read from a file that anyone who can push to a
+/// repository can replace.
+pub(crate) fn admit_foreign(path: &Path, entry: &str) -> Result<()> {
+    let shown = format!(
+        "{entry} would take the value in {}.\nThat file is in a repository others can push to. Encrypting it needs only public keys, so nothing says who wrote this value.",
+        path.display()
+    );
+    say!("{shown}");
+    match ask(
+        &format!("{shown}\n"),
+        "Have you checked where it came from? Yes signs it as genuine. [y/N] ",
+    ) {
+        Some(true) => Ok(()),
+        Some(false) => Err(fail("Not approved. The value was not taken.")),
+        None => Err(fail(
+            "A value from a file inside a repository needs a signer at a terminal. Run this command in one.",
+        )),
+    }
+}
+
+/// What an approval does about readers a file would lose.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Losses {
+    /// The command does not change them.
+    Ignore,
+    /// Say who they are.
+    Show,
+    /// Say who they are, and ask if nothing else does.
+    Ask,
+}
+
 pub(crate) struct Session {
     pub(super) roster: Roster,
     documents: Snapshot,
@@ -144,6 +254,8 @@ pub(crate) struct Session {
     enrollment: Option<(Vec<u8>, Vec<u8>)>,
     pub(super) persist: bool,
     pub(super) declarations: Mutex<super::declarations::Snapshot>,
+    /// A roster change shown with the next approval rather than on its own.
+    unanswered: Mutex<Option<String>>,
 }
 
 struct Snapshot {
@@ -193,6 +305,7 @@ impl Snapshot {
             )?;
             let placed = root == ws.vault_root();
             if placed || doc.statement.is_some() {
+                let names = placed.then(|| doc.names());
                 doc.admitted = trust.observe(
                     Scene {
                         ws,
@@ -205,7 +318,7 @@ impl Snapshot {
                         path,
                         directory: &doc.directory,
                         bytes: doc.statement.as_deref(),
-                        entries: placed.then_some(&doc.entries),
+                        entries: names.as_ref(),
                     },
                     session.options.allow_older,
                 )?;
@@ -303,7 +416,7 @@ impl Session {
         }
         let bytes = trust::current(ws)?;
         let mut trust = local.unwrap_or_default();
-        let roster = trust.accept(ws, &bytes, pins.as_ref(), options.allow_older)?;
+        let roster = trust.accept(ws, &bytes, pins.as_deref(), options.allow_older)?;
         let changes = differences(ws, &roster, &declared.signers)?;
         if !changes.is_empty() {
             return Err(fail(format!(
@@ -323,7 +436,10 @@ impl Session {
         Ok(())
     }
 
-    pub(crate) fn enrolling(&self, ws: &Workspace) -> Result<Self> {
+    /// A session over edited declarations, with the roster they imply signed
+    /// but not yet published. With `rewraps`, the caller goes on to change the
+    /// files, and one question covers both.
+    pub(crate) fn enrolling(&self, ws: &Workspace, rewraps: bool) -> Result<Self> {
         let mut trust = Trust::load(ws)?.ok_or_else(super::malformed)?;
         let previous = trust::current(ws)?;
         let roster = trust.accept(ws, &previous, None, false)?;
@@ -336,12 +452,21 @@ impl Session {
         let delta = differences(ws, &roster, &declared.signers)?;
         let mut session = Self::snapshot(ws, self.options, roster, &mut trust, self.persist)?;
         if !delta.is_empty() {
-            let shown = format!("safix: this edit changes the roster:\n{delta}");
-            say!("{shown}");
-            if !self.options.accept_recipients && !approved(&shown) {
-                return Err(fail(
-                    "Roster not approved. Review the recipient changes before retrying with --accept-recipients.",
-                ));
+            let shown = format!("This edit changes who can be given access:\n{delta}");
+            if rewraps {
+                session.unanswered = Mutex::new(Some(shown));
+            } else {
+                say!("{}", shown.trim_end());
+                if !self.options.accept_recipients
+                    && ask(
+                        &shown,
+                        "Allow this? Yes commits the edit and signs the new roster. No file changes yet. [y/N] ",
+                    ) != Some(true)
+                {
+                    return Err(fail(
+                        "The roster was not approved. Review the recipient changes before retrying with --accept-recipients.",
+                    ));
+                }
             }
             let author = self.author(ws)?;
             session.roster.serial = self
@@ -359,6 +484,16 @@ impl Session {
     }
 
     pub(crate) fn publish_enrollment(&self, ws: &Workspace, paths: &mut Vec<String>) -> Result<()> {
+        if self
+            .unanswered
+            .lock()
+            .map_err(|_| super::malformed())?
+            .is_some()
+        {
+            return Err(fail(
+                "The roster change was not reviewed. Retry the command.",
+            ));
+        }
         if let Some((previous, signed)) = &self.enrollment {
             let archive = trust::archive(&super::sha256_hex(previous));
             put(ws.root(), &archive, previous)?;
@@ -416,6 +551,7 @@ impl Session {
             options,
             persist,
             enrollment: None,
+            unanswered: Mutex::new(None),
         };
         if options.scope != Scope::OnDemand {
             session.documents.load(ws, root, &session, trust, None)?;
@@ -436,7 +572,7 @@ impl Session {
         let _lock = self.persist.then(|| trust::lock(ws)).transpose()?;
         let bytes = trust::current(ws)?;
         let local = Trust::load(ws)?;
-        // SAFIX_TRUSTED_SIGNERS decides who may sign. What this clone has seen
+        // SAFIX_TRUSTED_ROSTER pins the chain. What this clone has seen
         // still decides what is old, and is not changed by such a run.
         let (mut trust, roster) = if self.persist {
             let mut local = local.ok_or_else(super::malformed)?;
@@ -499,97 +635,195 @@ impl Session {
             .diff(self.root())?
             .is_empty())
     }
-    pub(crate) fn approve(&self, ws: &Workspace, file: &str) -> Result<()> {
-        self.ensure(ws, file)?;
-        let author = self.author(ws)?;
-        let mut files = self.files()?;
-        let doc = files.get_mut(file).ok_or_else(|| {
-            fail(format!(
-                "No signed placement for {file}. Check the declaration."
-            ))
-        })?;
-        if doc.approved {
-            return Ok(());
+    /// Have the signer approve who gains access to any of `writes`, in one
+    /// question however many there are.
+    pub(crate) fn approve(
+        &self,
+        ws: &Workspace,
+        writes: &[Write<'_>],
+        losses: Losses,
+    ) -> Result<()> {
+        for write in writes {
+            self.ensure(ws, write.file)?;
         }
-        self.approve_audience(ws, file, author, doc)?;
-        doc.approved = true;
+        let author = self.author(ws)?;
+        let mut inventory = self.files()?;
+        let mut access = Access::default();
+        for write in writes {
+            let doc = inventory.get(write.file).ok_or_else(|| {
+                fail(format!(
+                    "No signed placement for {}. Check the declaration.",
+                    write.file
+                ))
+            })?;
+            self.changed_access(ws, *write, author, doc, losses, &mut access)?;
+        }
+        let roster = self
+            .unanswered
+            .lock()
+            .map_err(|_| super::malformed())?
+            .clone();
+        let mut shown = roster.clone().unwrap_or_default();
+        if !access.is_empty() {
+            shown.push_str(&access.show(&Holders::declared(ws)?));
+        }
+        if !shown.is_empty() {
+            say!("{}", shown.trim_end());
+        }
+        let grants = access.grants() || roster.is_some();
+        if grants || (losses == Losses::Ask && !access.is_empty()) {
+            self.consent(&shown, grants)?;
+        }
+        *self.unanswered.lock().map_err(|_| super::malformed())? = None;
+        for write in writes {
+            if let Some(doc) = inventory.get_mut(write.file) {
+                doc.approved = true;
+                doc.admits.extend(write.entry.map(str::to_owned));
+            }
+        }
         Ok(())
     }
 
-    fn approve_audience(
+    fn consent(&self, shown: &str, grants: bool) -> Result<()> {
+        const QUESTION: &str =
+            "Allow this? Yes lets them read what is listed, and signs it. [y/N] ";
+        if grants && self.options.unattended {
+            return Err(fail(
+                "An unattended run does not give access. Run safix fix in a terminal and review the list above.",
+            ));
+        }
+        if grants && self.options.accept_recipients {
+            return Ok(());
+        }
+        match ask(shown, QUESTION) {
+            Some(true) => Ok(()),
+            Some(false) => Err(fail("Not approved. Nothing was written or signed.")),
+            None if grants => Err(fail(
+                "Review the complete list above. Run this in a terminal to answer, or put --accept-recipients after safix if you approve exactly that list.",
+            )),
+            None => Err(fail(
+                "Review the complete list above, then run this in a terminal or with --yes.",
+            )),
+        }
+    }
+
+    fn changed_access(
         &self,
         ws: &Workspace,
-        file: &str,
+        write: Write<'_>,
         author: &Author,
         doc: &Document,
+        losses: Losses,
+        access: &mut Access,
     ) -> Result<()> {
+        let file = write.file;
         super::permitted(&self.roster.signers, author.name(), Some(&doc.directory))?;
         let audience = crate::fix::file_audience(ws.audiences()?, file).ok_or_else(|| {
             crate::Error::NoAudienceForFile {
                 file: file.to_owned(),
             }
         })?;
-        require_known(&self.roster, file, &audience.recipients)?;
-        let bytes = read(self.root(), file)?;
-        let before = if let Some(data) = &bytes {
-            if audience.format == crate::ciphertext::Format::Age {
-                let record = age_audience::record_for(ws.placements()?, file)
-                    .ok_or_else(super::malformed)?;
-                let value = read(self.root(), record)?.ok_or_else(|| {
-                    fail(format!(
-                        "Missing signed age audience for {file}. Restore {record}."
-                    ))
-                })?;
-                let (keys, cipher) = age_audience::recorded(
-                    std::str::from_utf8(&value).map_err(|_| super::malformed())?,
-                )
-                .ok_or_else(super::malformed)?;
-                if cipher != age_audience::ciphertext_digest(data) {
-                    return Err(fail(format!(
-                        "Stale age audience for {file}. Restore {record}."
-                    )));
-                }
-                if keys == age_audience::audience_digest(&audience.recipients) {
-                    return Ok(());
-                }
-                Vec::new()
-            } else {
+        let declared = &audience.recipients;
+        require_known(&self.roster, file, declared)?;
+        let data = read(self.root(), file)?;
+        let before = match &data {
+            Some(bytes) if audience.format != crate::ciphertext::Format::Age => {
                 crate::sops::document::recipients_of(
-                    std::str::from_utf8(data).map_err(|_| super::malformed())?,
+                    std::str::from_utf8(bytes).map_err(|_| super::malformed())?,
                 )?
             }
-        } else {
-            Vec::new()
+            _ => Vec::new(),
         };
-        let gains: Vec<_> = audience
-            .recipients
-            .iter()
-            .filter(|k| !before.contains(k))
-            .cloned()
-            .collect();
-        if gains.is_empty() {
-            return Ok(());
-        }
-        let holders = ws.recipients()?.holders_of(&gains);
-        let shown = format!(
-            "safix: {file}: gains access: {:?} {:?}",
-            holders.named, holders.orphaned
-        );
-        say!("{shown}");
-        // Who owns an entry comes from the unsigned declarations, so it cannot
-        // answer for anyone but the author.
-        if bytes.is_none()
-            && holders.orphaned.is_empty()
-            && holders.named.iter().all(|n| n == author.name())
+        // The file's readers are who a value new to it reaches, however long
+        // they have read the rest.
+        if let Some(id) = write.entry
+            && !doc.admits.contains(id)
+            && !doc.names_entry(id)?
         {
+            let readers: BTreeSet<&String> = declared.iter().chain(&before).collect();
+            let others = others(ws, author, readers)?;
+            let names = doc
+                .entries
+                .get(id)
+                .map(|entry| {
+                    entry
+                        .names
+                        .iter()
+                        .cloned()
+                        .collect::<Vec<_>>()
+                        .join(" and ")
+                })
+                .unwrap_or_default();
+            access.gain(&format!("{names}, new in {file}"), &others, false);
+        }
+        let Some(data) = data else {
+            if write.entry.is_none() && !doc.approved {
+                access.gain(file, &others(ws, author, declared)?, false);
+            }
+            return Ok(());
+        };
+        if doc.approved {
             return Ok(());
         }
-        if !self.options.unattended && (self.options.accept_recipients || approved(&shown)) {
+        if audience.format == crate::ciphertext::Format::Age {
+            let record =
+                age_audience::record_for(ws.placements()?, file).ok_or_else(super::malformed)?;
+            let value = read(self.root(), record)?.ok_or_else(|| {
+                fail(format!(
+                    "Missing signed age audience for {file}. Restore {record}."
+                ))
+            })?;
+            let (keys, cipher) = age_audience::recorded(
+                std::str::from_utf8(&value).map_err(|_| super::malformed())?,
+            )
+            .ok_or_else(super::malformed)?;
+            if cipher != age_audience::ciphertext_digest(&data) {
+                return Err(fail(format!(
+                    "Stale age audience for {file}. Restore {record}."
+                )));
+            }
+            if keys != age_audience::audience_digest(declared) {
+                access.gain(file, declared, true);
+            }
             return Ok(());
         }
-        Err(fail(format!(
-            "Review who gains access to {file}. Retry interactively or give --accept-recipients only for the list you just reviewed."
-        )))
+        let beyond = |keys: &[String], others: &[String]| -> Vec<String> {
+            keys.iter()
+                .filter(|key| !others.contains(key))
+                .cloned()
+                .collect()
+        };
+        access.gain(file, &beyond(declared, &before), false);
+        if losses != Losses::Ignore {
+            access.lose(file, &beyond(&before, declared));
+        }
+        Ok(())
+    }
+
+    /// Refuse to sign an entry into a file whose readers no signer was shown.
+    fn require_admitted(
+        ws: &Workspace,
+        author: &Author,
+        file: &str,
+        doc: &Document,
+        next: &[u8],
+    ) -> Result<()> {
+        for id in Statement::parse(next)?.entries {
+            if doc.admits.contains(&id)
+                || doc.names_entry(&id)?
+                || doc.entries.get(&id).is_none_or(|e| e.public.is_some())
+            {
+                continue;
+            }
+            let audience =
+                crate::fix::file_audience(ws.audiences()?, file).ok_or_else(super::malformed)?;
+            if !others(ws, author, &audience.recipients)?.is_empty() {
+                return Err(fail(format!(
+                    "{file} would hold an entry whose readers were not reviewed ({id}). Set that entry with safix set first."
+                )));
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn commit(
@@ -598,6 +832,24 @@ impl Session {
         progress: &dyn Progress,
         message: &str,
         paths: &[String],
+    ) -> Result<()> {
+        self.commit_with(ws, progress, message, paths, &[], &[])
+    }
+
+    /// Commit `paths`, or every changed file when there are none, with other
+    /// files already written in the vault and in the declaration repository.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the two lists differ by repository, and each has one caller"
+    )]
+    pub(crate) fn commit_with(
+        &self,
+        ws: &Workspace,
+        progress: &dyn Progress,
+        message: &str,
+        paths: &[String],
+        vault_files: &[&str],
+        declaration_files: &[&str],
     ) -> Result<()> {
         let mut vault = self.files()?;
         let mut pending = self.prepare(ws, &self.documents, &vault, ws.vault_root(), paths)?;
@@ -618,13 +870,17 @@ impl Session {
             .as_ref()
             .map(|r| r.files.lock().map_err(|_| super::malformed()))
             .transpose()?;
-        let moved = if let (Some(files), Some(snapshot)) = (&readable, &self.readable) {
+        let mut moved = if let (Some(files), Some(snapshot)) = (&readable, &self.readable) {
             self.prepare(ws, snapshot, files, ws.root(), paths)?
         } else {
             Changes::default()
         };
         if crate::scratch::interrupted().is_some() {
             return Err(fail("Signing was interrupted. Retry the command."));
+        }
+        pending.others(ws, ws.vault_root(), vault_files)?;
+        if self.readable.is_none() {
+            pending.others(ws, ws.root(), declaration_files)?;
         }
         pending.publish(
             ws,
@@ -635,6 +891,12 @@ impl Session {
             message,
         )?;
         if let (Some(files), Some(snapshot)) = (&mut readable, &self.readable) {
+            moved.others(ws, ws.root(), declaration_files)?;
+            if !declaration_files.is_empty()
+                && let Some(pointer) = ws.changed_gitlink()?
+            {
+                moved.others.insert(pointer);
+            }
             moved.publish(ws, ws.root(), snapshot, files, progress, message)?;
         }
         Ok(())
@@ -685,6 +947,11 @@ impl Session {
             super::permitted(&self.roster.signers, author.name(), Some(&doc.directory))?;
             let parents = snapshot.parents(scene, path, doc)?;
             let next = doc.signed(root, path, &self.roster, author, &parents)?;
+            if root == self.root()
+                && let Some(next) = &next
+            {
+                Self::require_admitted(ws, author, path, doc, next)?;
+            }
             changes.prepared.insert(path.clone(), next);
             changes.changed.extend(diff);
         }
@@ -696,9 +963,20 @@ impl Session {
 struct Changes {
     prepared: BTreeMap<String, Option<Vec<u8>>>,
     changed: BTreeSet<String>,
+    /// Paths already in the checkout, committed with the rest.
+    others: BTreeSet<String>,
 }
 
 impl Changes {
+    fn others(&mut self, ws: &Workspace, root: &Path, files: &[&str]) -> Result<()> {
+        for file in files {
+            if trust::changed(ws, root, file)? {
+                self.others.insert((*file).to_owned());
+            }
+        }
+        Ok(())
+    }
+
     fn publish(
         self,
         ws: &Workspace,
@@ -711,8 +989,9 @@ impl Changes {
         let Self {
             prepared,
             mut changed,
+            others,
         } = self;
-        if changed.is_empty() {
+        if changed.is_empty() && others.is_empty() {
             return Ok(());
         }
         let source = snapshot.directory.0.as_path();
@@ -735,7 +1014,7 @@ impl Changes {
                         &snapshot.line,
                         &path,
                         Version::of(&Statement::parse(bytes)?, bytes),
-                        (root == ws.vault_root()).then_some(&doc.entries),
+                        (root == ws.vault_root()).then(|| doc.names()).as_ref(),
                     );
                 }
             } else {
@@ -745,6 +1024,7 @@ impl Changes {
             doc.statement = next;
             doc.admitted = false;
         }
+        changed.extend(others);
         let identity = ws.git().author_identity(ws.root())?;
         crate::git::commit_written_files(
             ws.git(),
@@ -759,8 +1039,4 @@ impl Changes {
         }
         Ok(())
     }
-}
-
-fn approved(shown: &str) -> bool {
-    ask(shown, "Allow this change? [y/N] ") == Some(true)
 }

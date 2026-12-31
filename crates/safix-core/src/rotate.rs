@@ -278,6 +278,23 @@ pub fn all(
         return Ok(0);
     }
 
+    if workspace.signed.is_some() {
+        let mut files = Vec::new();
+        for run in &plan.runs {
+            let regenerating = generate::Options {
+                regenerate: true,
+                ..options
+            };
+            files.extend(generate::writes(
+                workspace,
+                &run.user,
+                &run.order,
+                regenerating,
+            )?);
+        }
+        workspace.prepare_writes(&files)?;
+    }
+
     let mut status = 0;
     for run in &plan.runs {
         generate::confirm_rotation(progress, interaction, &run.order, options.assume_yes)?;

@@ -747,6 +747,13 @@ fn duplicate(value: &Secret) -> Result<Secret> {
 /// Every refusal [`set::run_committing`] raises.
 pub fn write(workspace: &Workspace, progress: &dyn Progress, plan: &mut Plan) -> Result<i32> {
     let label = plan.source.label();
+    let writes = plan
+        .items
+        .iter()
+        .filter(|item| item.outcome == Outcome::Import)
+        .map(|item| workspace.resolve(&plan.user, &item.placement))
+        .collect::<Result<Vec<_>>>()?;
+    workspace.prepare_writes(&writes)?;
     let mut imported = Vec::new();
     let mut status = 0;
     for (position, item) in plan.items.iter().enumerate() {
