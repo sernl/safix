@@ -90,7 +90,7 @@ macOS may page memory to encrypted swap.
 | Phase | Linux without Nix | macOS |
 | --- | --- | --- |
 | `services` | the boot unit | the boot daemon |
-| `users`, `activation` | installed at setup, deploy and boot, ahead of `services`, in stores of their own | refused, as under nix-darwin |
+| `users`, `activation` | installed at deploy, update and boot, ahead of `services`, in stores of their own | refused, as under nix-darwin |
 | `initrd` | a hook for dracut and for initramfs-tools, whichever the machine has | refused: macOS has no such stage |
 | `bootloader` | installed before the hook runs `update-initramfs`, `dracut` or `update-grub` | refused |
 

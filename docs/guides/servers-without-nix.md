@@ -65,7 +65,9 @@ The store uses ramfs or tmpfs with `noswap`; encrypt the resume device or disabl
 On the operator's machine, `safix bundle web --output ./web-bundle` creates a new directory containing the manifest and encrypted documents, not your private key.
 Transport the whole directory over an authenticated channel.
 On the server run `sudo safix host update --from /root/web-bundle`.
-To pull from a trusted local clone instead, run `sudo safix host update web --from /srv/declarations` with git installed.
+To pull from a local clone instead, run `sudo safix host update web --from /srv/declarations`.
+Root must own the clone, its ancestors, any nested vault and every file read, with no group or other write access or symbolic links.
+Safix reads the checkout without running git, filters, hooks or Nix.
 Use `sudo safix host status` to inspect the selection, and `sudo safix host rollback` to reinstall the previous bundle.
 After an interrupted switch restart the safix service to reinstall the selected bundle before starting consumers.
 If a host key changed, verify the new public key, update the declaration and run `safix fix` before redeploying.
