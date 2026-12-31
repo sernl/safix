@@ -12,8 +12,9 @@ current=/usr/local/bin/safix
 if [[ $(uname) == Darwin ]]; then current=/private/var/db/safix-tools/bin/safix; fi
 machine() { sudo "PATH=$host_path" "$current" host "$@"; }
 source_tree=$(nix eval --raw --impure --expr '(builtins.getFlake (toString ./.)).outPath')
-nixpkgs=$(nix eval --raw --impure --expr '(builtins.getFlake (toString ./.)).inputs.nixpkgs.rev')
+nixlib=$(nix eval --raw --impure --expr '(builtins.getFlake (toString ./.)).inputs.nixpkgs.outPath + "/lib"')
 work=$(mktemp -d)
+work=$(cd "$work" && pwd -P)
 if [[ $(uname) == Darwin ]]; then
     account=$(id -un)
     machine setup --user-store "$account" --yes
@@ -159,12 +160,14 @@ EOF
             printf '\n[vault]\nroot = "vault"\nnaming_key = "%064d"\n' 1 >>safix.toml
         fi
     else
+        write_flake() {
+            local resolver=$1
         cat >flake.nix <<EOF
 {
-  inputs.nixpkgs.url = "github:nixos/nixpkgs/$nixpkgs";
-  inputs.safix = { url = "path:$source_tree"; flake = false; };
-  outputs = { self, nixpkgs, safix }: {
-    safix.lib = (import (safix + "/lib") { inherit (nixpkgs) lib; }).mkVault {
+  inputs.library = { url = "path:$nixlib"; flake = false; };
+  inputs.safix = { url = "path:$resolver"; flake = false; };
+  outputs = { self, library, safix }: {
+    safix.lib = (import (safix + "/lib") { lib = import library; }).mkVault {
       root = ./.;
       modules = [ ./layout.nix ./signing.nix { flake.safix.users.alice = {
         recipient = "$alice";
@@ -183,6 +186,8 @@ EOF
   };
 }
 EOF
+        }
+        write_flake "$released_tree"
         echo '{}' >signing.nix
         echo '{}' >layout.nix
         if [[ $layout == vault ]]; then
@@ -220,9 +225,22 @@ EOF
         PATH="${old%/*}:$PATH" approve sign --user alice
     fi
     check_project "$old" "$trust"
+    git -C "$storage" grep -q '^safix-definition-v2 ' HEAD -- state/
+    git -C "$storage" grep -q '^safix-age-audience-v1 ' HEAD -- state/
+    git -C "$storage" grep -q '^v1 created=' HEAD -- state/
+    if [[ $kind == flake ]]; then
+        project_head=$(git rev-parse HEAD)
+        storage_head=$(git -C "$storage" rev-parse HEAD)
+        check_project "$current" "$trust"
+        clean
+        write_flake "$source_tree"
+        nix flake lock
+        commit_all .
+    fi
     project_head=$(git rev-parse HEAD)
     storage_head=$(git -C "$storage" rev-parse HEAD)
     check_project "$current" "$trust"
+    "$current" fix --yes
     for name in token raw password deploy peer; do
         before=$(digest "$old" "$name")
         after=$(digest "$current" "$name")
@@ -259,6 +277,12 @@ EOF
     for name in token raw password deploy; do
         value "$current" "$name" | cmp -s - "$memory/safix/$name"
     done
+    if [[ $version == 0.8.0 && $kind == flake && $layout == plain ]]; then
+        printf '{ flake.safix = { signing.required = true; users.alice.signingKey = "%s"; }; }\n' "$(cat "$keys/signer.pub")" >signing.nix
+        commit_all .
+        refuses safix::nix_schema_mismatch "$old" check --json
+        jq -e '.message | contains("statement")' "$work/refusal" >/dev/null
+    fi
 )
 
 upgrade_host() (
@@ -323,6 +347,11 @@ release() {
     tar -xzf "$work/$stem.tar.gz" -C "$work" "$stem/safix"
     old=$work/$stem/safix
     "$old" --version | grep -F "$version"
+    released_tree=$work/$version-resolver
+    git init -q --bare "$work/$version.git"
+    git -C "$work/$version.git" fetch -q --depth=1 https://github.com/sernl/safix.git "$4"
+    mkdir "$released_tree"
+    git -C "$work/$version.git" archive "$4" lib modules/flake/safix modules/consume | tar -x -C "$released_tree"
     declarations
     migration "$old" "$current" forward
     migration "$current" "$old" reverse
@@ -336,9 +365,9 @@ release() {
     if [[ $version != 0.8.0 ]]; then upgrade_host; fi
 }
 
-# Version, Linux x86_64 and macOS arm64 archive SHA-256, respectively.
-release 0.8.0 d3333496ca4e9648ca7fb1512276ea3aee33e64bb40ebc7d4548d3f4b7ae9b26 f115d4431e3a4b6252f5dbdb9041bac27f32ea48458f8f2df0b090af0a3cacad
-release 0.9.0 72d6e475b8d69551569f4fdeb7c01d4f656893303a9edeaecfc347dd42856aa5 fd81ead7ad6a73c236ff662e9a64c85560844bb7b1fa90ee93e7116c9d4af6c3
+# Version, Linux x86_64 and macOS arm64 archive SHA-256, and tagged resolver commit.
+release 0.8.0 d3333496ca4e9648ca7fb1512276ea3aee33e64bb40ebc7d4548d3f4b7ae9b26 f115d4431e3a4b6252f5dbdb9041bac27f32ea48458f8f2df0b090af0a3cacad 322e31533873dce81e432446041bf84a0d72cbbe
+release 0.9.0 72d6e475b8d69551569f4fdeb7c01d4f656893303a9edeaecfc347dd42856aa5 fd81ead7ad6a73c236ff662e9a64c85560844bb7b1fa90ee93e7116c9d4af6c3 99fae12f87fcd4724e5283a781b8c5dcb4918242
 rm -rf "$keys" "$work"
 if [[ $(uname) == Darwin ]]; then
     machine remove --user-store "$account" --yes

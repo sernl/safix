@@ -268,7 +268,7 @@ git diff -- crates/safix/tests/support/compatibility.json modules/flake/checks/c
 
 The hosted machine workflow also runs `.github/host-ci/upgrade.sh` on Linux and macOS.
 Never run it on your own machine: it replaces a system executable and registers boot services.
-After verifying a published release, append one `release` line beside the existing ones, with the version and the Linux x86_64 and macOS arm64 archive digests from `SHA256SUMS`.
+After verifying a published release, append one `release` line beside the existing ones with the version, Linux x86_64 and macOS arm64 archive digests from `SHA256SUMS`, and the commit named by the verified tag.
 Use the first release that can write each format.
 
 ## Commits and changes

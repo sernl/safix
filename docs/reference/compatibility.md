@@ -36,7 +36,8 @@ Upgrade the reader or use a compatible project revision or bundle.
 Never strip a version, signature or unknown field to get past the refusal.
 
 Do not assume this protection in 0.x.
-For example, 0.8 does not enforce a flake's signing rules, and an unfamiliar generator record can look like no record at all.
+For example, an unfamiliar generator record can look like no record at all, and `fix` can rewrap a raw age file if it cannot read the audience record.
+The 0.8 command does not verify signatures: it rejects a flake placement with a `statement` field rather than checking the signature.
 Upgrade everyone before [requiring signatures](../guides/signing.md).
 
 ## Deprecation and exceptions
