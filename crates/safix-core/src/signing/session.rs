@@ -643,6 +643,16 @@ impl Session {
         writes: &[Write<'_>],
         losses: Losses,
     ) -> Result<()> {
+        self.approve_changes(ws, writes, losses, "")
+    }
+
+    pub(super) fn approve_changes(
+        &self,
+        ws: &Workspace,
+        writes: &[Write<'_>],
+        losses: Losses,
+        rules: &str,
+    ) -> Result<()> {
         for write in writes {
             self.ensure(ws, write.file)?;
         }
@@ -671,7 +681,9 @@ impl Session {
             say!("{}", shown.trim_end());
         }
         let grants = access.grants() || roster.is_some();
-        if grants || (losses == Losses::Ask && !access.is_empty()) {
+        if !rules.is_empty() {
+            super::declarations::confirm_changes(rules, &shown)?;
+        } else if grants || (losses == Losses::Ask && !access.is_empty()) {
             self.consent(&shown, grants)?;
         }
         *self.unanswered.lock().map_err(|_| super::malformed())? = None;
@@ -838,10 +850,6 @@ impl Session {
 
     /// Commit `paths`, or every changed file when there are none, with other
     /// files already written in the vault and in the declaration repository.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the two lists differ by repository, and each has one caller"
-    )]
     pub(crate) fn commit_with(
         &self,
         ws: &Workspace,

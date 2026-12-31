@@ -311,14 +311,13 @@ impl Lineage {
         while let Some(child) = pending.pop() {
             let mut highest = 0;
             for digest in &child.parents {
-                let parent = match reachable.get(&child.path, digest) {
-                    Some(past) => past,
-                    None => {
-                        let Some(past) = self.elsewhere(scene)?.get(&child.path, digest) else {
-                            return Ok(false);
-                        };
-                        past
-                    }
+                let parent = if let Some(past) = reachable.get(&child.path, digest) {
+                    past
+                } else {
+                    let Some(past) = self.elsewhere(scene)?.get(&child.path, digest) else {
+                        return Ok(false);
+                    };
+                    past
                 };
                 highest = highest.max(parent.node.serial);
                 if seen.insert(digest) {

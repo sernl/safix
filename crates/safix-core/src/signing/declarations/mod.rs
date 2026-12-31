@@ -221,8 +221,17 @@ pub(super) fn approve(
 }
 
 fn confirm(diff: &str) -> Result<()> {
-    let question = format!("{diff}Sign these declaration changes? [y/N] ");
-    match crate::terminal::ask("", &question) {
+    confirm_changes(diff, "")
+}
+
+pub(super) fn confirm_changes(diff: &str, readers: &str) -> Result<()> {
+    let action = if readers.is_empty() {
+        "Sign these declaration changes?"
+    } else {
+        "Allow these readers and sign these declaration changes?"
+    };
+    let question = format!("{diff}{action} [y/N] ");
+    match crate::terminal::ask(readers, &question) {
         Some(true) => Ok(()),
         Some(false) => Err(fail(format!("{PATH}: changes not approved. {REMEDY}"))),
         None => Err(fail(format!(
@@ -234,7 +243,19 @@ fn confirm(diff: &str) -> Result<()> {
 impl Workspace {
     pub(crate) fn verify_rules(&self, select: impl FnOnce() -> Selection) -> Result<()> {
         if let Some(session) = &self.signed {
-            session.review(self, &select(), false)?;
+            session.review(self, &select(), Some(&[]))?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn review_writes(
+        &self,
+        selection: &Selection,
+        entries: &[&crate::model::Placement],
+    ) -> Result<()> {
+        if let Some(session) = &self.signed {
+            let writes: Vec<_> = entries.iter().map(|p| (*p).into()).collect();
+            session.review(self, selection, Some(&writes))?;
         }
         Ok(())
     }
@@ -287,16 +308,26 @@ impl Session {
     }
 
     pub(crate) fn check_rules(&self, ws: &Workspace) -> Result<()> {
-        self.review(ws, &Selection::prefix(""), true)
+        self.review(ws, &Selection::prefix(""), None)
     }
 
-    fn review(&self, ws: &Workspace, selection: &Selection, check_only: bool) -> Result<()> {
+    fn review(
+        &self,
+        ws: &Workspace,
+        selection: &Selection,
+        writes: Option<&[super::Write<'_>]>,
+    ) -> Result<()> {
         let mut current = self.declarations.lock().map_err(|_| malformed())?;
         let (after, diff) = current.compare(ws, selection)?;
         if diff.is_empty() {
-            return Ok(());
+            return match writes {
+                Some(entries) if !entries.is_empty() => {
+                    self.approve(ws, entries, super::Losses::Ignore)
+                }
+                _ => Ok(()),
+            };
         }
-        if check_only || self.options.unattended || !self.persist {
+        if writes.is_none() || self.options.unattended || !self.persist {
             return Err(fail(format!(
                 "{PATH}: declarations differ.\n{diff}{REMEDY}"
             )));
@@ -308,7 +339,12 @@ impl Session {
                 Ok(author)
             })
             .map_err(|err| fail(format!("{PATH}: {err}\n{diff}{REMEDY}")))?;
-        confirm(&diff)?;
+        match writes {
+            Some(entries) if !entries.is_empty() => {
+                self.approve_changes(ws, entries, super::Losses::Ignore, &diff)?;
+            }
+            _ => confirm(&diff)?,
+        }
         let _lock = trust::lock(ws)?;
         let mut parts = current.record.parts.clone();
         parts.retain(|path, _| !selection.includes(path));

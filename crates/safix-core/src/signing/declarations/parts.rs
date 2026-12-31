@@ -40,6 +40,21 @@ impl Selection {
         }
     }
 
+    pub(crate) fn rotation(only: Option<&str>, runs: &[crate::rotate::Run]) -> Self {
+        let mut rules = Self::prefix(only.map_or_else(
+            || "rotation/".to_owned(),
+            |user| format!("rotation/{}/", segment(user)),
+        ));
+        for run in runs {
+            rules.exact.extend(
+                run.order
+                    .iter()
+                    .map(|name| key("generator", &run.user, name)),
+            );
+        }
+        rules
+    }
+
     pub(crate) fn delivery(
         profile: &str,
         user: &str,
@@ -202,7 +217,10 @@ impl Selection {
                 }
                 let path = key("prompt", user, name);
                 if self.includes(&path)
-                    && let Some(prompt) = entry["generator"]["prompts"].get(name)
+                    && let Some(prompt) = entry
+                        .get("generator")
+                        .and_then(|g| g.get("prompts"))
+                        .and_then(|p| p.get(name))
                     && prompt["persist"] == true
                 {
                     parts.insert(path, prompt.clone());
