@@ -75,7 +75,10 @@ pass = {{ path = "alice/api" }}
         project
     }
     fn run(&self, args: &[&str], input: Option<&str>) -> Run {
-        let store = self.fixture.pass_env();
+        let mut store = self.fixture.pass_env();
+        if args.first() == Some(&"enroll") {
+            store.extend(self.fixture.card_env());
+        }
         let mut env: Vec<(&str, &str)> = store
             .iter()
             .map(|(k, v)| (k.as_str(), v.as_str()))
@@ -746,4 +749,64 @@ fn vault_relocation_authenticates_the_source_and_signs_the_destination() {
     let staged = f.git(&["-C", "vault", "ls-files"]);
     assert!(staged.contains(".safix/statements/"));
     assert!(!staged.contains("alice"));
+}
+
+#[test]
+fn recipient_edits_require_review_and_commit_the_signed_roster() {
+    let p =
+        Project::with_entries("[groups.ops]\nmembers = ['alice']\n[rotation.weekly]\nevery = '7d'");
+    let f = &p.fixture;
+    let add = ["adduser", "bob", &f.bob, "--yes"];
+    let before = f.git(&["rev-parse", "HEAD"]);
+    let refused = p.run(&add, None);
+    assert!(
+        !refused.succeeded() && refused.stderr.contains("roster"),
+        "{}",
+        refused.stderr
+    );
+    assert_eq!(before, f.git(&["rev-parse", "HEAD"]));
+    assert!(f.git(&["status", "--porcelain"]).is_empty());
+    for args in [
+        add.as_slice(),
+        &["group", "add", "ops", "bob"],
+        &["group", "remove", "ops", "bob"],
+    ] {
+        let mut approved = vec!["--accept-recipients"];
+        approved.extend_from_slice(args);
+        p.run(&approved, None).expect_success("recipient change");
+        let paths = f.paths_in("HEAD");
+        for path in ["safix.toml", ".safix/roster"] {
+            assert!(paths.iter().any(|p| p == path), "{paths:?}");
+        }
+        assert_eq!(
+            p.run(&["get", "alice", "api_token"], None)
+                .expect_success("read after edit")
+                .stdout,
+            b"original"
+        );
+    }
+    p.run(&["rotation", "set", "alice", "api_token", "weekly"], None)
+        .expect_success("rotation");
+    assert!(!f.paths_in("HEAD").iter().any(|p| p == ".safix/roster"));
+    p.run(&["get", "alice", "api_token"], None)
+        .expect_success("read after policy edit");
+}
+
+#[test]
+fn missing_roster_key_refuses_before_scaffolding_or_enrollment() {
+    let p = Project::new();
+    let f = &p.fixture;
+    fs::remove_file(&p.key).unwrap();
+    for args in [
+        &["adduser", "bob", &f.bob, "--yes"][..],
+        &["enroll", "alice"],
+    ] {
+        let run = p.run(args, None);
+        assert!(
+            !run.succeeded() && run.stderr.contains("SAFIX_SIGNING_KEY"),
+            "{}",
+            run.stderr
+        );
+        assert!(f.git(&["status", "--porcelain"]).is_empty());
+    }
 }

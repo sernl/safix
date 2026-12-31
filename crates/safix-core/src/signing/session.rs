@@ -287,6 +287,12 @@ impl Session {
         Ok(Some(session))
     }
 
+    pub(crate) fn roster_author(&self, ws: &Workspace) -> Result<()> {
+        let author = self.author(ws)?;
+        super::permitted(&self.roster.signers, author.name(), None)?;
+        Ok(())
+    }
+
     pub(crate) fn enrolling(&self, ws: &Workspace) -> Result<Self> {
         let mut trust = Trust::load(ws)?.ok_or_else(super::malformed)?;
         let previous = trust::current(ws)?;
@@ -298,20 +304,13 @@ impl Session {
             ));
         }
         let delta = differences(ws, &roster, &declared.signers)?;
-        let mut session = Self::snapshot(
-            ws,
-            Options {
-                scope: Scope::All,
-                ..self.options
-            },
-            roster,
-            &mut trust,
-            self.persist,
-        )?;
+        let mut session = Self::snapshot(ws, self.options, roster, &mut trust, self.persist)?;
         if !delta.is_empty() {
-            eprintln!("safix: enrollment changes the roster:\n{delta}");
-            if !confirm_access() {
-                return Err(fail("Enrollment not approved. No recipients changed."));
+            eprintln!("safix: this edit changes the roster:\n{delta}");
+            if !self.options.accept_recipients && !confirm_access() {
+                return Err(fail(
+                    "Roster not approved. Review the recipient changes before retrying with --accept-recipients.",
+                ));
             }
             let author = self.author(ws)?;
             session.roster.serial = self

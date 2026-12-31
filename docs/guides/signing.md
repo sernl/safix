@@ -60,6 +60,8 @@ Review and commit the staged merge.
 
 To add or remove signers, change a recipient or update group membership, inspect the declarations and run `safix sign --roster`.
 Compare each changed key with its owner before accepting.
+`safix adduser`, `safix group` and `safix enroll` ask an unrestricted signer to review the change and commit the new roster alongside the declarations.
+For these commands, `--accept-recipients` approves the recipient changes in that edit, not a change of signing authority.
 Run `safix fix` and review who gains access to each file.
 `--yes` does not approve those grants.
 Use `safix --accept-recipients fix` only when you have already reviewed the exact changes.

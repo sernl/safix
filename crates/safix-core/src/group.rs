@@ -148,15 +148,12 @@ pub fn run(
             Act::Remove => format!("safix: removing {subject} from {relative}"),
         },
     );
+    if let Some(session) = &workspace.signed {
+        session.roster_author(workspace)?;
+    }
     target.write(workspace, &original, &edited)?;
 
-    // Staged before the policy is regenerated, for the reason `adduser` states at
-    // length: an evaluation reads the files git tracks, so regenerating first
-    // would write the policy of the membership as it stood before this edit.
-    workspace
-        .git()
-        .stage(workspace.root(), std::slice::from_ref(&relative))?;
-    regenerate_policy(&edit::fresh(workspace))?;
+    let paths = stage_membership(workspace, &relative, Some(&original))?;
 
     let mut message = format!(
         "feat(safix): {} {subject} {} the {group} group",
@@ -179,12 +176,48 @@ pub fn run(
         "",
         &message,
         &[],
-        &[relative.clone(), String::from(".sops.yaml")],
+        &paths,
         &identity,
     )?;
 
     progress.write(&report(act, group, subject, &relative));
     Ok(())
+}
+
+pub(crate) fn stage_membership(
+    workspace: &Workspace,
+    relative: &str,
+    original: Option<&str>,
+) -> Result<Vec<String>> {
+    let root = workspace.root();
+    let declaration = relative.to_owned();
+    let staged = std::slice::from_ref(&declaration);
+    // A new Nix declaration must be tracked before evaluation can see it.
+    workspace.git().stage(root, staged)?;
+    let fresh = edit::fresh(workspace);
+    let mut paths = Vec::new();
+    if let Some(session) = &workspace.signed {
+        let signed = match session.enrolling(&fresh) {
+            Ok(signed) => signed,
+            Err(error) => {
+                let path = workspace.absolute(relative)?;
+                match original {
+                    Some(text) => std::fs::write(path, text),
+                    None => std::fs::remove_file(path),
+                }
+                .map_err(|cause| Error::FileUnwritable {
+                    path: relative.to_owned(),
+                    cause,
+                })?;
+                workspace.git().unstage(root, staged)?;
+                return Err(error);
+            }
+        };
+        signed.publish_enrollment(&fresh, &mut paths)?;
+    }
+    paths.extend([declaration, String::from(".sops.yaml")]);
+    regenerate_policy(&fresh)?;
+    Ok(paths)
 }
 
 /// Refuse a group or a subject the fleet does not declare.

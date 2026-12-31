@@ -130,12 +130,15 @@ pub fn run(
         return Err(Error::HostWithoutHook);
     }
 
+    if let Some(session) = &workspace.signed {
+        session.roster_author(workspace)?;
+    }
     progress.write(&plan(&relative, request));
     if !request.assume_yes && !confirm.scaffold("  scaffold this? [y/N] ")? {
         return Err(Error::ScaffoldDeclined);
     }
 
-    if target.toml() {
+    let original = if target.toml() {
         let original =
             workspace
                 .read_relative(&relative)?
@@ -145,23 +148,14 @@ pub fn run(
                 })?;
         let edited = edit::add_user(&original, &request.name, &request.recipient)?;
         target.write(workspace, &original, &edited)?;
+        Some(original)
     } else {
         write_scaffold(workspace, request, &relative)?;
-    }
-
-    // Staged before the policy is regenerated rather than after, because a flake
-    // evaluation reads the files git knows about and nothing else. An untracked
-    // scaffold is invisible to `flake.safix.lib.policyText`, so regenerating
-    // first would write the policy of the declarations as they stood WITHOUT
-    // this person — a .sops.yaml that looks freshly generated, carries no anchor
-    // for them, and disagrees with the tree it was committed beside.
-    let written_declaration = vec![relative.clone(), String::from(".sops.yaml")];
-    workspace
-        .git()
-        .stage(workspace.root(), std::slice::from_ref(&relative))?;
-
+        None
+    };
+    let written_declaration =
+        crate::group::stage_membership(workspace, &relative, original.as_deref())?;
     let root = workspace.root();
-    crate::group::regenerate_policy(&edit::fresh(workspace))?;
 
     let identity = workspace.git().author_identity(root)?;
     git::commit_two_roots(

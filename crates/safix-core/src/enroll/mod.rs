@@ -206,7 +206,7 @@ pub fn run(
     options: &Options,
 ) -> Result<Run> {
     if let Some(session) = &workspace.signed {
-        session.author(workspace)?;
+        session.roster_author(workspace)?;
     }
     if let Some(request) = &options.plugin {
         return plugin::run(workspace, progress, user, request, options);
