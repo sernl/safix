@@ -196,7 +196,7 @@ impl Merging {
                 }
                 highest = highest.max(record.serial);
             }
-            if touched && highest < doc.history(ws, file, &roster)? {
+            if touched && highest < doc.history(ws, ws.vault_root(), file, &roster)? {
                 return Err(fail(format!(
                     "Older signed input for {file}. Restore the newer version before merging."
                 )));

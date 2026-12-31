@@ -71,6 +71,35 @@ pub(super) fn inventory(ws: &Workspace) -> Result<Inventory> {
     Ok(files)
 }
 
+pub(super) fn readable(ws: &Workspace) -> Result<Inventory> {
+    let mut files = Inventory::new();
+    for (user, entries) in &ws.placements()?.0 {
+        for (name, p) in entries {
+            let Some(file) = &p.logical_file else {
+                continue;
+            };
+            let doc = files.entry(file.clone()).or_default();
+            doc.directory = directory(file)?;
+            doc.owners.insert(p.owner.clone());
+            doc.entries.insert(format!("{user}/{name}"));
+            doc.paths.extend(
+                [
+                    Some(file),
+                    p.logical_public.as_ref(),
+                    p.logical_record.as_ref(),
+                    p.logical_stamp.as_ref(),
+                    p.logical_audience.as_ref(),
+                ]
+                .into_iter()
+                .flatten()
+                .filter(|p| !p.is_empty())
+                .cloned(),
+            );
+        }
+    }
+    Ok(files)
+}
+
 pub(super) fn put(root: &Path, path: &str, bytes: &[u8]) -> Result<()> {
     if !super::relative(path) {
         return Err(super::malformed());
@@ -123,14 +152,7 @@ impl Document {
             .map(Some)
     }
 
-    pub fn load(
-        &mut self,
-        ws: &Workspace,
-        path: &str,
-        roster: &Roster,
-        store: &Path,
-    ) -> Result<u64> {
-        let root = ws.vault_root();
+    pub fn load(&mut self, root: &Path, path: &str, roster: &Roster, store: &Path) -> Result<u64> {
         let statement = read(root, &statement_path(path))?;
         let Some(bytes) = statement else {
             for member in &self.paths {
@@ -166,8 +188,7 @@ impl Document {
         Ok(record.serial)
     }
 
-    pub fn history(&self, ws: &Workspace, path: &str, roster: &Roster) -> Result<u64> {
-        let root = ws.vault_root();
+    pub fn history(&self, ws: &Workspace, root: &Path, path: &str, roster: &Roster) -> Result<u64> {
         let statement = statement_path(path);
         let mut highest = 0;
         let raw = trust::git(

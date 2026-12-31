@@ -202,3 +202,52 @@ fn conflicting_ciphertexts_have_two_authenticated_parents() {
         b"incoming"
     );
 }
+
+#[test]
+fn vault_relocation_authenticates_the_source_and_signs_the_destination() {
+    let p = Project::new();
+    let old = p.document();
+    let f = &p.fixture;
+    f.git(&["init", "-q", "vault"]);
+    fs::write(f.repo.join("vault/.gitignore"), ".sops-vault-rules.yaml\n").unwrap();
+    f.git(&["-C", "vault", "add", ".gitignore"]);
+    f.git(&[
+        "-C",
+        "vault",
+        "-c",
+        "user.name=fixture",
+        "-c",
+        "user.email=test@example.com",
+        "commit",
+        "-qm",
+        "initialize",
+    ]);
+    let toml = f.repo.join("safix.toml");
+    let mut declaration = fs::read_to_string(&toml).unwrap();
+    declaration.push_str(&format!(
+        "\n[vault]\nroot = 'vault'\nnaming_key = '{}'\n",
+        "a".repeat(64)
+    ));
+    fs::write(toml, declaration).unwrap();
+    let value = fs::read(f.repo.join(&old)).unwrap();
+    f.make_sops_file(&old, &["api_token"]);
+    assert!(!p.run(&["fix", "--yes"], None).succeeded());
+    fs::write(f.repo.join(&old), value).unwrap();
+    p.run(&["fix", "--yes"], None)
+        .expect_success("vault relocation");
+    assert!(!f.repo.join(&old).exists());
+    assert!(
+        !f.repo
+            .join(safix_core::signing::statement_path(&old))
+            .exists()
+    );
+    assert_eq!(
+        p.run(&["get", "alice", "api_token"], None)
+            .expect_success("read moved value")
+            .stdout,
+        b"original"
+    );
+    let staged = f.git(&["-C", "vault", "ls-files"]);
+    assert!(staged.contains(".safix/statements/"));
+    assert!(!staged.contains("alice"));
+}

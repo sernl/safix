@@ -544,6 +544,10 @@ static UNATTENDED: OnceLock<bool> = OnceLock::new();
 /// directly, so `--entry`'s precedence over `SAFIX_ENTRY` is applied
 /// uniformly rather than by each subcommand remembering to read it.
 fn workspace() -> Result<Workspace, Refusal> {
+    open_workspace(false)
+}
+
+fn open_workspace(pruning: bool) -> Result<Workspace, Refusal> {
     static NOTICE: std::sync::Once = std::sync::Once::new();
     let workspace = Workspace::discover_for(
         NIX.get().cloned().unwrap_or_default(),
@@ -551,6 +555,7 @@ fn workspace() -> Result<Workspace, Refusal> {
             allow_older: ALLOW_OLDER.get().is_some(),
             accept_recipients: ACCEPT_RECIPIENTS.get().is_some(),
             unattended: UNATTENDED.get().copied().unwrap_or_default(),
+            pruning,
         },
     )?
     .with_profile(PROFILE.get().cloned().flatten());
@@ -1226,7 +1231,7 @@ fn prune_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
             }
         }
     }
-    let workspace = workspace()?;
+    let workspace = open_workspace(true)?;
     safix_core::prune::run(&workspace, &Terminal, &mut prompt::Prompted, assume_yes)?;
     Ok(ExitCode::SUCCESS)
 }

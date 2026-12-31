@@ -106,15 +106,55 @@ pub struct Options {
     pub accept_recipients: bool,
     /// Do not ask for approval in unattended jobs.
     pub unattended: bool,
+    /// List obsolete statements for a confirmed prune instead of stopping at the first.
+    pub pruning: bool,
 }
 
 pub(crate) struct Session {
     pub(super) roster: Roster,
-    files: Mutex<Inventory>,
-    directory: ssh::Directory,
+    documents: Snapshot,
+    readable: Option<Snapshot>,
+    pub(crate) orphans: Vec<String>,
     author: OnceLock<Author>,
     pub(crate) options: Options,
 }
+
+struct Snapshot {
+    files: Mutex<Inventory>,
+    directory: ssh::Directory,
+}
+
+impl Snapshot {
+    fn load(
+        ws: &Workspace,
+        root: &Path,
+        mut files: Inventory,
+        roster: &Roster,
+        trust: &mut Trust,
+        allow: bool,
+    ) -> Result<Self> {
+        let branch = trust::branch(ws, root)?;
+        let shallow = trust::shallow(ws, root)?;
+        let directory = ssh::Directory::new()?;
+        for (path, doc) in &mut files {
+            let serial = doc.load(root, path, roster, &directory.0)?;
+            if root != ws.vault_root() && serial == 0 {
+                continue;
+            }
+            let highest = if shallow {
+                0
+            } else {
+                doc.history(ws, root, path, roster)?
+            };
+            trust.observe(&branch, path, serial, highest, allow)?;
+        }
+        Ok(Self {
+            files: Mutex::new(files),
+            directory,
+        })
+    }
+}
+
 impl std::fmt::Debug for Session {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Session").finish_non_exhaustive()
@@ -147,46 +187,58 @@ impl Session {
             )));
         }
         let root = ws.vault_root();
-        let branch = trust::branch(ws, root)?;
-        let shallow = trust::shallow(ws, root)?;
+        let files = inventory::inventory(ws)?;
         let mut trust = local.unwrap_or_default();
         trust.advance(&roster, &bytes);
-        let directory = ssh::Directory::new()?;
-        let mut files = inventory::inventory(ws)?;
-        for (path, doc) in &mut files {
-            let serial = doc.load(ws, path, &roster, &directory.0)?;
-            let highest = if shallow {
-                0
-            } else {
-                doc.history(ws, path, &roster)?
-            };
-            trust.observe(&branch, path, serial, highest, options.allow_older)?;
-        }
+        let mut orphans = Vec::new();
         for path in crate::check::files_under(root, ".safix/statements")? {
             if !path
                 .strip_prefix(".safix/statements/")
                 .and_then(|p| p.strip_suffix(".sig"))
                 .is_some_and(|f| files.contains_key(f))
             {
+                if options.pruning {
+                    orphans.push(path);
+                    continue;
+                }
                 return Err(fail(format!(
                     "Statement without a declared file: {path}. Review the removal with safix prune."
                 )));
             }
         }
+        let documents = Snapshot::load(ws, root, files, &roster, &mut trust, options.allow_older)?;
+        let readable = if root == ws.root() {
+            None
+        } else {
+            Some(Snapshot::load(
+                ws,
+                ws.root(),
+                inventory::readable(ws)?,
+                &roster,
+                &mut trust,
+                options.allow_older,
+            )?)
+        };
         if pins.is_none() {
             trust.save(ws)?;
         }
         Ok(Some(Self {
             roster,
-            files: Mutex::new(files),
-            directory,
+            documents,
+            readable,
+            orphans,
             author: OnceLock::new(),
             options,
         }))
     }
 
     pub(crate) fn root(&self) -> &Path {
-        &self.directory.0
+        &self.documents.directory.0
+    }
+    pub(crate) fn readable_root(&self) -> &Path {
+        self.readable
+            .as_ref()
+            .map_or_else(|| self.root(), |r| &r.directory.0)
     }
     pub(crate) fn path(&self, ws: &Workspace, path: &str) -> Result<PathBuf> {
         if matches!(path, ".gitignore" | ".gitattributes") {
@@ -198,7 +250,8 @@ impl Session {
         crate::workspace::beneath(self.root(), path, true)
     }
     fn files(&self) -> Result<std::sync::MutexGuard<'_, Inventory>> {
-        self.files
+        self.documents
+            .files
             .lock()
             .map_err(|_| fail("Signing was interrupted. Retry the command."))
     }
@@ -286,26 +339,8 @@ impl Session {
         {
             return Ok(());
         }
-        if !self.options.unattended {
-            if self.options.accept_recipients {
-                return Ok(());
-            }
-            if let Ok(mut tty) = std::fs::OpenOptions::new()
-                .read(true)
-                .write(true)
-                .open("/dev/tty")
-            {
-                use std::io::{BufRead as _, Write as _};
-                let mut response = String::new();
-                if write!(tty, "Allow this change? [y/N] ").is_ok()
-                    && std::io::BufReader::new(tty)
-                        .read_line(&mut response)
-                        .is_ok()
-                    && matches!(response.trim(), "y" | "yes")
-                {
-                    return Ok(());
-                }
-            }
+        if !self.options.unattended && (self.options.accept_recipients || confirm_access()) {
+            return Ok(());
         }
         Err(fail(format!(
             "Review who gains access to {file}. Retry interactively or give --accept-recipients only for the list you just reviewed."
@@ -319,41 +354,114 @@ impl Session {
         message: &str,
         paths: &[String],
     ) -> Result<()> {
-        let mut files = self.files()?;
-        let author = self.author(ws)?;
-        let mut prepared = BTreeMap::new();
-        let mut changed = BTreeSet::new();
-        for (path, doc) in &*files {
-            if !paths.is_empty() && !paths.iter().any(|p| doc.paths.contains(p)) {
-                continue;
-            }
-            let diff = doc.diff(self.root())?;
-            if diff.is_empty() {
-                continue;
-            }
-            let parents: Vec<_> = doc.statement.as_deref().into_iter().collect();
-            let next = doc.signed(self.root(), path, &self.roster, author, &parents)?;
-            prepared.insert(path.clone(), next);
-            changed.extend(diff);
-        }
-        if changed.is_empty() {
-            return Ok(());
-        }
+        let mut vault = self.files()?;
+        let pending = self.prepare(ws, &vault, self.root(), paths)?;
+        let mut readable = self
+            .readable
+            .as_ref()
+            .map(|r| r.files.lock().map_err(|_| super::malformed()))
+            .transpose()?;
+        let moved = if let Some(files) = &readable {
+            self.prepare(ws, files, self.readable_root(), paths)?
+        } else {
+            Changes::default()
+        };
         if crate::scratch::interrupted().is_some() {
             return Err(fail("Signing was interrupted. Retry the command."));
         }
-        let root = ws.vault_root();
+        pending.publish(
+            ws,
+            ws.vault_root(),
+            self.root(),
+            &mut vault,
+            progress,
+            message,
+        )?;
+        if let Some(files) = &mut readable {
+            moved.publish(
+                ws,
+                ws.root(),
+                self.readable_root(),
+                files,
+                progress,
+                message,
+            )?;
+        }
+        Ok(())
+    }
+
+    fn prepare(
+        &self,
+        ws: &Workspace,
+        files: &Inventory,
+        root: &Path,
+        paths: &[String],
+    ) -> Result<Changes> {
+        let mut changes = Changes::default();
+        for (path, doc) in files {
+            if !paths.is_empty() && !paths.iter().any(|p| doc.paths.contains(p)) {
+                continue;
+            }
+            let diff = doc.diff(root)?;
+            if diff.is_empty() {
+                continue;
+            }
+            let author = self.author(ws)?;
+            super::permitted(&self.roster.signers, author.name(), Some(&doc.directory))?;
+            let parents: Vec<_> = doc.statement.as_deref().into_iter().collect();
+            let next = doc.signed(root, path, &self.roster, author, &parents)?;
+            changes.prepared.insert(path.clone(), next);
+            changes.changed.extend(diff);
+        }
+        Ok(changes)
+    }
+}
+
+#[derive(Default)]
+struct Changes {
+    prepared: BTreeMap<String, Option<Vec<u8>>>,
+    changed: BTreeSet<String>,
+}
+
+impl Changes {
+    fn publish(
+        self,
+        ws: &Workspace,
+        root: &Path,
+        source: &Path,
+        files: &mut Inventory,
+        progress: &dyn Progress,
+        message: &str,
+    ) -> Result<()> {
+        let Self {
+            prepared,
+            mut changed,
+        } = self;
+        if changed.is_empty() {
+            return Ok(());
+        }
         for member in &changed {
-            if let Some(bytes) = read(self.root(), member)? {
+            if let Some(bytes) = read(source, member)? {
                 put(root, member, &bytes)?;
             } else {
                 remove(root, member)?;
             }
         }
+        let mut local = Trust::load(ws)?;
+        let branch = trust::branch(ws, root)?;
         for (path, next) in prepared {
             let at = statement_path(&path);
             if let Some(bytes) = &next {
                 put(root, &at, bytes)?;
+                if let Some(trust) = &mut local {
+                    trust.observe(
+                        &branch,
+                        &path,
+                        super::Statement::parse(bytes)?.serial,
+                        0,
+                        true,
+                    )?;
+                }
             } else {
                 remove(root, &at)?;
             }
@@ -368,6 +476,27 @@ impl Session {
             message,
             &changed.into_iter().collect::<Vec<_>>(),
             Some(&identity),
-        )
+        )?;
+        if let Some(trust) = local {
+            trust.save(ws)?;
+        }
+        Ok(())
     }
+}
+
+fn confirm_access() -> bool {
+    use std::io::{BufRead as _, Write as _};
+    let Ok(mut tty) = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open("/dev/tty")
+    else {
+        return false;
+    };
+    let mut response = String::new();
+    write!(tty, "Allow this change? [y/N] ").is_ok()
+        && std::io::BufReader::new(tty)
+            .read_line(&mut response)
+            .is_ok()
+        && matches!(response.trim(), "y" | "yes")
 }

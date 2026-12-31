@@ -148,6 +148,11 @@ pub fn run(
     }
 
     let moves = planned_moves(workspace, rollback)?;
+    if workspace.signed.is_some() {
+        for document in &moves.fresh {
+            workspace.prepare_write(&document.opaque_file)?;
+        }
+    }
     if let Some(status) = scratch::interrupted() {
         return Ok(status);
     }
@@ -191,6 +196,10 @@ pub fn run(
             &[],
         )?;
         write_policy(workspace, progress)?;
+        if workspace.vault_root() != workspace.root() {
+            ensure_vault_gitignore(workspace)?;
+            workspace.record_vault_commit(progress)?;
+        }
     }
     Ok(0)
 }
@@ -491,7 +500,9 @@ fn relocate(
         moved |= relocate_leaf(workspace, rollback, &leaf)?;
     }
 
-    ensure_vault_gitignore(workspace)?;
+    if workspace.signed.is_none() {
+        ensure_vault_gitignore(workspace)?;
+    }
 
     Ok(if moved {
         RelocateOutcome::Moved
@@ -748,10 +759,14 @@ fn named_move<'a>(
     opaque: &'a str,
     logical: &'a str,
 ) -> Option<(&'a Path, &'a str, &'a Path, &'a str)> {
+    let readable = workspace
+        .signed
+        .as_ref()
+        .map_or_else(|| workspace.root(), crate::signing::Session::readable_root);
     let (source_root, source_relative, dest_root, dest_relative) = if rollback {
-        (workspace.vault_root(), opaque, workspace.root(), logical)
+        (workspace.document_root(), opaque, readable, logical)
     } else {
-        (workspace.root(), logical, workspace.vault_root(), opaque)
+        (readable, logical, workspace.document_root(), opaque)
     };
     if !source_root.join(source_relative).exists() {
         return None;
@@ -820,7 +835,7 @@ fn relocate_document(
                 if rollback {
                     workspace.root()
                 } else {
-                    workspace.vault_root()
+                    workspace.document_root()
                 },
                 &dest.relative,
                 first,

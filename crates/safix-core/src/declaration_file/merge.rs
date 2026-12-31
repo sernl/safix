@@ -355,27 +355,7 @@ fn merge(files: Vec<DeclarationFile>) -> Result<Declarations> {
         users: &users,
         recovery_keys: &recovery_keys,
     };
-    for (name, user) in &users {
-        if let Some(key) = &user.signing_key {
-            let signer = crate::signing::Signer {
-                key: key.clone(),
-                directories: user.signing_directories.clone(),
-            };
-            if signing.signers.insert(name.clone(), signer).is_some() {
-                return Err(Error::DeclarationInvalid {
-                    file: file.clone(),
-                    table: format!("[users.{name}]"),
-                    rule: "signer declared twice".into(),
-                });
-            }
-        } else if user.signing_directories.is_some() {
-            return Err(Error::DeclarationInvalid {
-                file: file.clone(),
-                table: format!("[users.{name}]"),
-                rule: "signing_directories requires signing_key".into(),
-            });
-        }
-    }
+    signing_keys(&file, &mut signing, &users)?;
     judge.override_policies(&rotation)?;
     let mut effective = BTreeMap::new();
     for (name, profile) in &profiles {
@@ -412,6 +392,35 @@ fn merge(files: Vec<DeclarationFile>) -> Result<Declarations> {
         stores,
         redacted_scopes,
     })
+}
+
+fn signing_keys(
+    file: &str,
+    signing: &mut parse::Signing,
+    users: &BTreeMap<String, User>,
+) -> Result<()> {
+    for (name, user) in users {
+        if let Some(key) = &user.signing_key {
+            let signer = crate::signing::Signer {
+                key: key.clone(),
+                directories: user.signing_directories.clone(),
+            };
+            if signing.signers.insert(name.clone(), signer).is_some() {
+                return Err(Error::DeclarationInvalid {
+                    file: file.to_owned(),
+                    table: format!("[users.{name}]"),
+                    rule: "signer declared twice".into(),
+                });
+            }
+        } else if user.signing_directories.is_some() {
+            return Err(Error::DeclarationInvalid {
+                file: file.to_owned(),
+                table: format!("[users.{name}]"),
+                rule: "signing_directories requires signing_key".into(),
+            });
+        }
+    }
+    Ok(())
 }
 
 fn overlay_defaults(own: Defaults, base: &Defaults) -> Defaults {

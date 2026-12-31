@@ -34,7 +34,13 @@ pub fn run(
     interaction: &mut dyn Interaction,
     assume_yes: bool,
 ) -> Result<usize> {
-    let orphans = crate::check::orphaned_files(workspace)?;
+    let mut orphans = crate::check::orphaned_files(workspace)?;
+    if let Some(session) = &workspace.signed {
+        orphans.extend_from_slice(&session.orphans);
+        if !orphans.is_empty() {
+            session.author(workspace)?;
+        }
+    }
     if orphans.is_empty() {
         log(
             progress,
@@ -53,7 +59,7 @@ pub fn run(
         listing.push('\n');
     }
     listing.push_str(
-        "\nEach is a public output or a generator's record, and none holds a secret.\n\
+        "\nEach is a public output, a record or a statement, and none holds a secret.\n\
         A ciphertext document is never among them.\n\n",
     );
     progress.write(&listing);
@@ -71,7 +77,7 @@ pub fn run(
     let git = workspace.git();
     let mut tracked = Vec::new();
     for file in &orphans {
-        let absolute = workspace.vault_absolute(file)?;
+        let absolute = crate::workspace::beneath(root, file, true)?;
         if git.committed_text(root, file).is_some() {
             tracked.push(file.clone());
         } else {
