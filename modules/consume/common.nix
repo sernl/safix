@@ -1022,6 +1022,7 @@ in
     machineDefaults
     resolvedFor
     assertionsFor
+    entryManifest
     templateManifests
     deploymentErrors
     identityPreflight
