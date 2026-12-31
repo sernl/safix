@@ -242,6 +242,8 @@ At home scope on macOS the default store is on disk in the user's temporary dire
 On NixOS and home-manager, switch with `safix.enable = false` before removing the import.
 Safix removes the links, copies and generations it recorded, not a file someone replaced or the original identity.
 Stop consumers before the switch: an open file can stay readable after removal.
+On Linux this uses home-manager's systemd unit switching.
+If you disabled that, run `safix install --retire --user` as the account owner after switching.
 The nix-darwin module's removal deletes every copy the record lists before it empties the store.
 
 ## Templates
