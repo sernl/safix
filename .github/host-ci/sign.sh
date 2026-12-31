@@ -33,6 +33,9 @@ PY
 }
 
 sign_installation() {
+    safix fix --yes
+    git add -A
+    git commit -qm 'record age recipients' --allow-empty
     export SAFIX_SIGNING_KEY="$PWD/../ci-signer"
     ssh-keygen -t ed25519 -q -N '' -f "$SAFIX_SIGNING_KEY"
     python3 - "$SAFIX_SIGNING_KEY.pub" <<'PY'
