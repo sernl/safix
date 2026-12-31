@@ -188,18 +188,293 @@ fn rebase_prompt_labels_both_commits_without_revealing_either_value() {
 fn vault_conflicts_are_resolved_in_the_storage_repository() {
     let mut f = Fixture::new();
     let vault = f.declare_vault();
-    set(&f, API, "initial");
+    let env = [("SAFIX_VAULT_ROOT", vault.to_str().unwrap())];
+    let edit = |name, value| {
+        f.run_env(&["set", "alice", name], Some(value), &env)
+            .expect_success("vault edit")
+    };
+    edit(API, "initial");
     f.vault_git(&["switch", "-c", "incoming"]);
-    set(&f, MAIL, "remote-edit");
+    edit(MAIL, "remote-edit");
     f.vault_git(&["switch", "-c", "local", "HEAD^"]);
-    set(&f, API, "local-edit");
+    edit(API, "local-edit");
     assert!(!git(&f, &vault, &["merge", "incoming"]));
-    f.run(&["merge"]).expect_success("merging vault entries");
+    f.run_env(&["merge"], None, &env)
+        .expect_success("merging vault entries");
     assert!(f.vault_git(&["ls-files", "-u"]).is_empty());
     assert!(
-        f.run(&["get", "alice", MAIL])
+        f.run_env(&["get", "alice", MAIL], None, &env)
             .expect_success("reading vault")
             .stdout
             .starts_with(b"remote-edit")
     );
+}
+
+#[test]
+fn toml_driver_and_manual_resolution_need_only_path_tools() {
+    let f = Fixture::new();
+    let bin = f.work.join("bin-without-nix");
+    std::fs::create_dir(&bin).unwrap();
+    for tool in ["git", "sops", "age", "age-keygen"] {
+        let executable = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+            .map(|dir| dir.join(tool))
+            .find(|path| path.is_file())
+            .unwrap();
+        std::os::unix::fs::symlink(executable, bin.join(tool)).unwrap();
+    }
+    std::os::unix::fs::symlink(harness::safix(), bin.join("safix")).unwrap();
+    let env = [
+        ("PATH", bin.to_str().unwrap()),
+        ("SAFIX_NIX", "/nonexistent/nix"),
+    ];
+    let run = |args: &[&str], input| f.run_env(args, input, &env).expect_success("without Nix");
+    std::fs::write(f.repo.join("safix.toml"),format!(
+        "[project]\nname = \"demo\"\nrevision = \"1.0\"\n[users.alice]\nrecipient = \"{}\"\n[profiles.default]\nAPI_TOKEN = {{}}\nMAIL_PASSWORD = {{}}\n", f.alice
+    )).unwrap();
+    f.git(&["add", "safix.toml"]);
+    f.git(&["commit", "-m", "declare two entries"]);
+    run(&["fix", "--yes"], None);
+    run(&["merge", "--setup"], None);
+    assert_eq!(
+        f.git(&["config", "--local", "--get", "merge.safix.driver"])
+            .trim(),
+        "safix merge --driver %O %A %B %P"
+    );
+    f.git(&["add", "-A"]);
+    f.git(&["commit", "-m", "register a driver"]);
+    let merge = |branch| {
+        harness::confined("git")
+            .current_dir(&f.repo)
+            .env("PATH", &bin)
+            .env("HOME", &f.work)
+            .env("SOPS_AGE_KEY_FILE", f.work.join("age-key.txt"))
+            .args(["merge", branch])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    };
+    let edit = |entry, value| run(&["set", "alice", entry], Some(value));
+    edit("api_token", "initial");
+    f.git(&["switch", "-c", "independent"]);
+    edit("mail_password", "remote-edit");
+    f.git(&["switch", "-c", "local", "HEAD^"]);
+    edit("api_token", "local-edit");
+    assert!(merge("independent"));
+    assert!(
+        run(&["get", "alice", "mail_password"], None)
+            .stdout
+            .starts_with(b"remote-edit")
+    );
+    f.git(&["switch", "-c", "disputed"]);
+    edit("api_token", "remote-edit");
+    f.git(&["switch", "local"]);
+    edit("api_token", "further-edit");
+    assert!(!merge("disputed"));
+    run(&["merge", "--theirs", "api_token"], None);
+    assert!(
+        run(&["get", "alice", "api_token"], None)
+            .stdout
+            .starts_with(b"remote-edit")
+    );
+}
+
+#[test]
+fn interrupted_decryption_leaves_no_candidates_or_staged_paths() {
+    let f = Fixture::new();
+    diverge(&f, MAIL, true);
+    assert!(!git(&f, &f.repo, &["merge", "incoming"]));
+    let before = f.git(&["ls-files", "-u"]);
+    let pending = || {
+        std::fs::read_dir(&f.repo).unwrap().flatten().any(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".safix-merge-")
+        })
+    };
+    let interrupted = f.interrupt_when(
+        &|_| pending(),
+        rustix::process::Signal::INT,
+        harness::Addressee::Group,
+        &["merge"],
+        "",
+        &[],
+    );
+    assert_eq!(interrupted.code, Some(130));
+    assert!(!pending());
+    assert_eq!(f.git(&["ls-files", "-u"]), before);
+}
+
+#[test]
+fn generated_private_and_public_keys_move_together() {
+    if !harness::envelope_or_skip() {
+        return;
+    }
+    let mut f = Fixture::new();
+    let public = "public/safix/paired-pub";
+    f.seed_generator("paired", ALICE_FILE, &["paired-pub"], &serde_json::json!({
+        "script": "head -c 24 /dev/urandom | base64 > \"$out/paired\"; sha256sum < \"$out/paired\" > \"$out/paired-pub\"",
+        "network": false, "runtimeInputs": ["coreutils"], "prompts": {}, "dependencies": [],
+        "files": { "paired-pub": { "secret": false } }, "share": false, "validation": null, "description": null,
+    }));
+    f.seed_public_output("paired-pub", public);
+    let generate = || {
+        f.run(&["generate", "alice", "paired"])
+            .expect_success("minting a pair")
+    };
+    f.git(&["switch", "-c", "incoming"]);
+    generate();
+    let pair = (f.value(ALICE_FILE, "paired"), f.public_value(public));
+    f.git(&["switch", "-c", "local", "HEAD^"]);
+    generate();
+    assert!(!git(&f, &f.repo, &["merge", "incoming"]));
+    f.run(&["merge", "--ours", "paired", "--theirs", "paired-pub"])
+        .expect_refusal("splitting a pair");
+    f.run(&["merge", "--theirs", "paired"])
+        .expect_success("take a pair");
+    assert!(f.value(ALICE_FILE, "paired") == pair.0);
+    assert!(f.public_value(public) == pair.1);
+    assert!(f.git(&["ls-files", "-u"]).is_empty());
+}
+
+#[test]
+fn conflicting_declarations_block_decryption_and_policy_is_regenerated() {
+    let f = Fixture::new();
+    diverge(&f, MAIL, true);
+    let policy = std::fs::read(f.repo.join(".sops.yaml")).unwrap();
+    for branch in ["local", "incoming"] {
+        f.git(&["switch", branch]);
+        std::fs::write(f.repo.join("policy.nix"), format!("# {branch}\n")).unwrap();
+        std::fs::write(f.repo.join(".sops.yaml"), format!("# {branch}\n")).unwrap();
+        f.git(&["add", "policy.nix", ".sops.yaml"]);
+        f.git(&["commit", "-m", "change policy"]);
+    }
+    f.git(&["switch", "local"]);
+    assert!(!git(&f, &f.repo, &["merge", "incoming"]));
+    let refused = f
+        .run(&["merge"])
+        .expect_refusal("resolve declarations first");
+    assert!(refused.stderr.contains("declarations first"));
+    f.git(&["checkout", "--ours", "policy.nix"]);
+    f.git(&["add", "policy.nix"]);
+    f.run(&["merge"]).expect_success("regenerate policy");
+    assert_eq!(std::fs::read(f.repo.join(".sops.yaml")).unwrap(), policy);
+    assert_both(&f);
+}
+
+#[test]
+fn a_driver_may_not_grant_access_from_either_incoming_file_or_policy() {
+    let f = Fixture::new();
+    f.run(&["merge", "--setup"])
+        .expect_success("installing driver");
+    f.git(&["add", ".gitattributes"]);
+    f.git(&["commit", "-m", "enable driver"]);
+    diverge(&f, MAIL, true);
+    f.git(&["switch", "incoming"]);
+    std::fs::write(
+        f.repo.join(".sops.yaml"),
+        format!("creation_rules:\n  - age: {},{}\n", f.alice, f.bob),
+    )
+    .unwrap();
+    f.updatekeys(ALICE_FILE);
+    f.git(&["add", ".sops.yaml", ALICE_FILE]);
+    f.git(&["commit", "-m", "broaden the other branch"]);
+    f.git(&["switch", "local"]);
+    let ours = std::fs::read(f.repo.join(ALICE_FILE)).unwrap();
+    assert!(!git(&f, &f.repo, &["merge", "incoming"]));
+    assert_eq!(ours, std::fs::read(f.repo.join(ALICE_FILE)).unwrap());
+    f.run(&["merge"]).expect_success("declared audience only");
+    assert_both(&f);
+    assert!(
+        !std::fs::read_to_string(f.repo.join(ALICE_FILE))
+            .unwrap()
+            .contains(&f.bob)
+    );
+}
+
+#[test]
+fn revoked_access_requires_narrow_declarations_and_a_fresh_encryption() {
+    let mut f = Fixture::new();
+    set(&f, API, "initial");
+    let narrow = std::fs::read(f.repo.join(".sops.yaml")).unwrap();
+    std::fs::write(
+        f.repo.join(".sops.yaml"),
+        format!("creation_rules:\n  - age: {},{}\n", f.alice, f.bob),
+    )
+    .unwrap();
+    f.updatekeys(ALICE_FILE);
+    std::fs::write(f.repo.join(".sops.yaml"), narrow).unwrap();
+    f.git(&["add", ALICE_FILE]);
+    f.git(&["commit", "-m", "share the document"]);
+    f.git(&["switch", "-c", "incoming"]);
+    f.updatekeys(ALICE_FILE);
+    f.git(&["add", ALICE_FILE]);
+    f.git(&["commit", "-m", "remove recipient"]);
+    f.git(&["switch", "-c", "local", "HEAD^"]);
+    let (alice, bob) = (f.alice.clone(), f.bob.clone());
+    f.set_audience(ALICE_FILE, &["alice", "bob"], &[&alice, &bob]);
+    std::fs::write(
+        f.repo.join(".sops.yaml"),
+        format!("creation_rules:\n  - age: {},{}\n", f.alice, f.bob),
+    )
+    .unwrap();
+    f.git(&["add", ".sops.yaml"]);
+    f.git(&["commit", "-m", "keep both recipients"]);
+    set(&f, MAIL, "new");
+    let before = f.ciphertext_lines(ALICE_FILE);
+    assert!(!git(&f, &f.repo, &["merge", "incoming"]));
+    let refusal = f.run(&["merge"]).expect_refusal("recipient removed");
+    assert!(refusal.stderr.contains("removed"));
+    f.set_audience(ALICE_FILE, &["alice"], &[&alice]);
+    f.run(&["merge"]).expect_success("narrowed declarations");
+    assert!(f.value(ALICE_FILE, MAIL) == "new");
+    assert!(
+        !std::fs::read_to_string(f.repo.join(ALICE_FILE))
+            .unwrap()
+            .contains(&bob)
+    );
+    assert_ne!(before.get(API), f.ciphertext_lines(ALICE_FILE).get(API));
+}
+
+#[test]
+fn whole_files_and_nested_text_keys_round_trip() {
+    for (format, key) in [
+        ("age", ""),
+        ("binary", ""),
+        ("yaml", "nested/key"),
+        ("json", "nested/key"),
+        ("ini", "section/key"),
+        ("dotenv", "KEY"),
+    ] {
+        let mut f = Fixture::new();
+        let file = format!("secrets/safix/users/alice/document.{format}");
+        let alice = f.alice.clone();
+        if format == "age" {
+            f.place_raw_age("alice", "document");
+            f.set_raw_age_audience(&file, &["alice"], &[&alice]);
+        } else {
+            f.seed_vault_placement("alice","document",serde_json::json!({
+                "file": file, "format":format,"key":key,"origin":"private","owner":"alice","shared":false,
+                "generator":null,"public":null,"definitionRecord":"state/safix/definitions/alice/document",
+                "stampRecord":"state/safix/definitions/alice/document.stamps",
+                "logicalFile":null,"logicalKey":null,"logicalPublic":null,"logicalRecord":null,
+                "logicalStamp":null,"rotation":null,
+            }));
+            f.set_audience(&file, &["alice"], &[&alice]);
+        }
+        set(&f, "document", "initial");
+        f.git(&["switch", "-c", "incoming"]);
+        set(&f, "document", "remote-edit");
+        f.git(&["switch", "-c", "local", "HEAD^"]);
+        set(&f, "document", "local-edit");
+        assert!(!git(&f, &f.repo, &["merge", "incoming"]));
+        f.run(&["merge", "--theirs-all"]).expect_success(format);
+        assert!(
+            f.run(&["get", "alice", "document"])
+                .expect_success(format)
+                .stdout
+                .starts_with(b"remote-edit")
+        );
+    }
 }
