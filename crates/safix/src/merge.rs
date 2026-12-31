@@ -108,24 +108,23 @@ pub(super) fn command(arguments: &[String]) -> Result<ExitCode, Refusal> {
         }
     }
     merge::preflight(&crate::NIX.get().cloned().unwrap_or_default())?;
-    let workspace = crate::workspace().map_err(|_| safix_core::Error::Merge {
-        reason: "Cannot evaluate declarations. Resolve safix.toml or Nix declarations first."
-            .into(),
-    })?;
     if setup {
+        let workspace = crate::workspace()?;
         merge::setup(&workspace)?;
         output::err!(
             "Installed this clone's driver. Review .gitattributes in {}.\n",
             workspace.vault_root().display()
         );
     } else {
-        let next = merge::run(&workspace, &choices, &crate::Terminal, ask, || {
-            accept || confirm_recipients()
-        })?;
-        output::err!(
-            "Review staged files in {}. Next: {next}\n",
-            workspace.vault_root().display()
-        );
+        let (root, next) = merge::run(
+            crate::NIX.get().cloned().unwrap_or_default(),
+            &mut crate::prompt::Prompted,
+            &choices,
+            &crate::Terminal,
+            ask,
+            || accept || crate::ACCEPT_RECIPIENTS.get().is_some() || confirm_recipients(),
+        )?;
+        output::err!("Review staged files in {}. Next: {next}\n", root.display());
     }
     Ok(ExitCode::SUCCESS)
 }

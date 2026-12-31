@@ -41,6 +41,13 @@ use prose::{
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum Error {
+    /// A statement, roster or trust anchor failed verification.
+    #[error("signing refused: {reason}")]
+    SigningRefused {
+        /// The public failure and its remedy.
+        reason: String,
+    },
+
     /// A ciphertext format or cryptographic subprocess operation failed.
     #[error("{operation} failed for {path}: {cause}")]
     DocumentOperation {

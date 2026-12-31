@@ -87,6 +87,25 @@ in
       '';
     };
 
+    signing.required = lib.mkEnableOption "mandatory SSH signatures on secret files";
+    signing.signers = lib.mkOption {
+      default = { };
+      description = "Named signers independent of people, for example a rotation service.";
+      type = lib.types.attrsOf (
+        lib.types.submodule {
+          options.key = lib.mkOption {
+            type = lib.types.str;
+            description = "OpenSSH public key.";
+          };
+          options.directories = lib.mkOption {
+            type = lib.types.nullOr (lib.types.nonEmptyListOf lib.types.str);
+            default = null;
+            description = "Logical directories the key may sign under. Omit to authorize repository-wide changes.";
+          };
+        }
+      );
+    };
+
     users = lib.mkOption {
       default = { };
       type = lib.types.attrsOf types.profile;

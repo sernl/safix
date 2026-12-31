@@ -497,6 +497,9 @@ pub struct Placement {
     /// [`Placement::key`] describe a document that is never written: a public
     /// value has no ciphertext, no recipients and no creation rule.
     pub public: Option<String>,
+    /// The detached statement in the same root as the ciphertext, when required.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub statement: Option<String>,
     /// Where this entry's definition record lives: repository-relative under
     /// `flake.safix.storage.generatorRecords` with no vault declared,
     /// vault-rooted-relative and opaque when one is.

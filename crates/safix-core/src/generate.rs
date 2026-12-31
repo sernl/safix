@@ -633,6 +633,9 @@ fn preflight(
         .map(|file| (workspace.vault_root(), file.as_str()))
         .collect();
     set::refuse_bad_repository_state(workspace, &touches)?;
+    for placement in &records.stamps {
+        workspace.prepare_write(&placement.file)?;
+    }
     Ok(distinct)
 }
 
@@ -1466,7 +1469,7 @@ fn write(
                 })?;
             if matches!(placement.format, crate::ciphertext::Format::Yaml) && !first.is_empty() {
                 workspace.sops().create_empty_document(
-                    workspace.vault_root(),
+                    workspace.document_root(),
                     relative,
                     &first,
                     &candidate,
@@ -1534,13 +1537,7 @@ fn write(
         committed.push(stamp.stamp_record.clone());
     }
 
-    let identity = workspace.git().author_identity(workspace.root())?;
-    workspace.commit_vault_files(
-        progress,
-        workspace.vault_message(message),
-        &committed,
-        &identity,
-    )?;
+    workspace.commit_documents(progress, workspace.vault_message(message), &committed)?;
     crate::pending::disclose(workspace, progress, distinct)?;
     if workspace.vault_root() != workspace.root() {
         workspace.record_vault_commit(progress)?;

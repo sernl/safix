@@ -33,6 +33,7 @@
 
 mod harness;
 
+use std::fmt::Write as _;
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Stdio};
@@ -350,6 +351,46 @@ fn an_unknown_provider_subcommand_names_the_three() {
             refused.stderr
         );
     }
+}
+
+#[test]
+fn neither_presence_nor_delivery_accepts_a_substituted_document() {
+    let fixture = declared();
+    let (key, public) = fixture.signing_key("signer");
+    let config = fixture.repo.join("safix.toml");
+    let mut declarations = std::fs::read_to_string(&config).unwrap();
+    writeln!(
+        declarations,
+        "\n[signing]\nrequired = true\n[signing.signers.alice]\nkey = '{}'",
+        public.trim()
+    )
+    .unwrap();
+    std::fs::write(config, declarations).unwrap();
+    commit(&fixture, "require signatures");
+    fixture
+        .run_env(
+            &["sign", "--adopt"],
+            Some("yes\n"),
+            &[NO_NIX, ("SAFIX_SIGNING_KEY", key.to_str().unwrap())],
+        )
+        .expect_success("adopt");
+    allow(&fixture);
+    let mut session = ready(&fixture, &[]);
+    assert_eq!(
+        session.call("provider.get", &convention("API_TOKEN"))["result"]["status"],
+        "found"
+    );
+    session.finish();
+    fixture.make_sops_file(harness::ALICE_FILE, &["api_token"]);
+    let mut session = ready(&fixture, &[]);
+    for method in ["provider.get", "provider.exists"] {
+        let reply = session.call(method, &convention("API_TOKEN"));
+        assert_eq!(
+            reply["error"]["message"], "safix::signing_refused",
+            "{reply}"
+        );
+    }
+    session.finish();
 }
 
 #[test]

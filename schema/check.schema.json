@@ -37,6 +37,7 @@
           { "$ref": "#/$defs/definitionDrift" },
           { "$ref": "#/$defs/derivedValueStale" },
           { "$ref": "#/$defs/rotationDue" },
+          { "$ref": "#/$defs/signatureInvalid" },
           { "$ref": "#/$defs/vaultGitignoreMissing" },
           { "$ref": "#/$defs/vaultCommitDiffers" },
           { "$ref": "#/$defs/vaultRelocationPending" },
@@ -522,6 +523,17 @@
         "generator": { "type": "boolean", "description": "Whether a generator can re-mint it." }
       }
     },
+    "signatureInvalid": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "fails", "remedies", "reason"],
+      "properties": {
+        "code": { "const": "safix::check::signature_invalid" },
+        "fails": { "const": true },
+        "remedies": { "$ref": "#/$defs/remedies" },
+        "reason": { "type": "string" }
+      }
+    },
     "vaultGitignoreMissing": {
       "type": "object",
       "additionalProperties": false,
@@ -583,6 +595,7 @@
               "safix::check::definition_drift",
               "safix::check::derived_value_stale",
               "safix::check::rotation_due",
+              "safix::check::signature_invalid",
               "safix::check::vault_gitignore_missing",
     "safix::check::vault_commit_differs",
               "safix::check::vault_relocation_pending",

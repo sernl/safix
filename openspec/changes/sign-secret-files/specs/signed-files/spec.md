@@ -88,7 +88,14 @@ A run without such a record SHALL refuse unless `SAFIX_TRUSTED_SIGNERS` names th
 
 ### Requirement: An older signed file is refused where a newer one was seen
 
-A clone SHALL refuse a statement with a lower serial number than it has seen for that file, unless the run is given `--allow-older`, and SHALL then name each such file.
+A clone SHALL refuse a statement with a lower serial than it has seen on this branch or can verify in reachable history for this file, unless given `--allow-older`, and SHALL then name each such file without lowering its record.
+The record SHALL be shared by linked worktrees, and a detached HEAD SHALL use the remote default branch, or `main` when unknown.
+A shallow clone SHALL warn that history is incomplete.
+
+#### Scenario: Returning to a branch
+
+- **WHEN** a feature branch has a newer statement than the default branch and the person switches back
+- **THEN** the earlier version is accepted on the default branch unless that branch itself has seen a newer version, and a first encounter with the older version there prints a note
 
 #### Scenario: An old version is restored
 

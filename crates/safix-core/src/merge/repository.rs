@@ -22,7 +22,7 @@ pub(crate) struct Stages {
 
 pub(crate) type Index = BTreeMap<String, Stages>;
 
-pub(super) struct Repo<'a> {
+pub(crate) struct Repo<'a> {
     pub git: &'a Git,
     pub root: &'a Path,
 }
@@ -123,6 +123,10 @@ impl<'a> Repo<'a> {
             Side::Ours => "HEAD",
             Side::Theirs => operation.incoming.as_str(),
         };
+        self.at(rev, path)
+    }
+
+    pub(crate) fn at(&self, rev: &str, path: &str) -> Result<Option<Vec<u8>>> {
         let entry = self.run(&["ls-tree", "-z", rev, "--", path])?;
         if entry.is_empty() {
             return Ok(None);
@@ -200,7 +204,7 @@ impl<'a> Repo<'a> {
     }
 }
 
-pub(super) struct Operation {
+pub(crate) struct Operation {
     pub incoming: String,
     pub next: &'static str,
 }

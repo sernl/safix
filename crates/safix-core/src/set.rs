@@ -121,6 +121,7 @@ pub fn run_committing(
 
     workspace.refuse_unwalkable_storage()?;
     refuse_bad_repository_state(workspace, &[(workspace.vault_root(), relative.as_str())])?;
+    workspace.prepare_write(&relative)?;
 
     let absolute = workspace.vault_absolute(&relative)?;
     let candidate = candidate_path(&absolute);
@@ -160,7 +161,7 @@ pub fn run_committing(
             let config = workspace.stage_vault_rules()?;
             let _quiet = scratch::quiet();
             workspace.sops().create_empty_document(
-                workspace.vault_root(),
+                workspace.document_root(),
                 &relative,
                 &key,
                 &candidate,
@@ -200,7 +201,11 @@ pub fn run_committing(
     })?;
     scratch::keep_dirs();
 
-    let changed = value_changed(workspace, std::slice::from_ref(&relative))?;
+    let changed = if let Some(session) = &workspace.signed {
+        session.changed(&relative)?
+    } else {
+        value_changed(workspace, std::slice::from_ref(&relative))?
+    };
     let mut written = vec![relative.clone()];
     if changed {
         // After the value is in place and before the commit that names both, so
@@ -209,13 +214,7 @@ pub fn run_committing(
         written.push(placement.stamp_record.clone());
     }
 
-    let identity = workspace.git().author_identity(workspace.root())?;
-    workspace.commit_vault_files(
-        progress,
-        workspace.vault_message(subject),
-        &written,
-        &identity,
-    )?;
+    workspace.commit_documents(progress, workspace.vault_message(subject), &written)?;
     crate::pending::disclose(workspace, progress, std::slice::from_ref(&relative))?;
     if workspace.vault_root() != workspace.root() {
         workspace.record_vault_commit(progress)?;
@@ -343,6 +342,9 @@ pub fn run_missing_among(
         .map(|file| (workspace.vault_root(), file.as_str()))
         .collect();
     refuse_bad_repository_state(workspace, &touches)?;
+    for file in &files {
+        workspace.prepare_write(file)?;
+    }
     if wanted.is_empty() {
         progress.write(&format!(
             "safix: every required entry {user} holds has a value or a generator\n"

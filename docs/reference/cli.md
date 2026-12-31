@@ -53,6 +53,8 @@ The table follows the order `safix -h` lists them in.
 | [`group`](cli/people-and-identities.md#group) | Edits one group's declared membership | No |
 | [`rotate`](cli/generating-and-rotating.md#rotate) | Re-mints a value whose rotation deadline has passed | Only for the cascade confirmation, which `--yes` answers |
 | [`rotation`](cli/generating-and-rotating.md#rotation) | Edits the rotation policy an entry names | No |
+| [`sign`](../guides/signing.md) | Adopts signing, reviews a file or updates the roster | Asks for confirmation |
+| [`trust`](../guides/signing.md) | Compares signers, shows the clone's trust or forgets it | Yes, except `--show` |
 | [`upload`](cli/people-and-identities.md#upload) | Seeds a machine's own host identity | No |
 | [`bundle`](cli/hosts.md#bundle) | Prepares a machine's encrypted files for offline delivery | No |
 | [`deploy`](cli/hosts.md#deploy) | Installs a bundle over SSH | Only if SSH prompts |
@@ -72,6 +74,8 @@ These are read before the subcommand.
                         flake reference instead of the declaring one
 --profile <name>        read a declaration file's <name> profile rather than
                         its default one
+--allow-older           accept older signed files for this command and name them
+--accept-recipients     approve new access after reviewing the named recipients
 -h, --help              print the help of safix, or of the subcommand after it
 --version               print the version
 ```

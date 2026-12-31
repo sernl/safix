@@ -44,7 +44,8 @@ use std::process::Command;
 /// The read mode is part of the assertion: `--raw` is a string taken verbatim
 /// and `--json` is a document, and a runtime that swapped them would be reading
 /// a quoted string as a pattern.
-const ATTRIBUTES: [(&str, Mode, Source); 23] = [
+const ATTRIBUTES: [(&str, Mode, Source); 24] = [
+    ("safix.lib.signing", Mode::Json, Source::Signing),
     (
         "safix.lib.placements",
         Mode::Json,
@@ -184,6 +185,7 @@ enum Source {
     /// The repository's reason level: `SAFIX_FIXTURE_REQUIRE_REASON` when the
     /// harness set it, and otherwise the default of a flake that declares none.
     RequireReason,
+    Signing,
 }
 
 fn main() {
@@ -290,6 +292,10 @@ fn eval(arguments: &[String]) -> ! {
     }
 
     match source {
+        Source::Signing => match std::env::var("SAFIX_FIXTURE_SIGNING") {
+            Ok(file) => print!("{}", read(Path::new(&file))),
+            Err(_) => print!("null"),
+        },
         // An optional attribute whose fixture is absent is one the flake does
         // not declare, which `or null` answers; a fixture opening with `!` is
         // one that is declared and fails to evaluate.

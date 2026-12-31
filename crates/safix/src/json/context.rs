@@ -33,13 +33,17 @@ impl Declaration {
 /// The declaration source a workspace evaluates.
 #[must_use]
 pub fn declaration(workspace: &Workspace) -> Declaration {
+    origin(workspace.root(), workspace.declaration_source())
+}
+
+pub fn origin(root: &std::path::Path, source: &DeclarationSource) -> Declaration {
     let relative = |path: &std::path::Path| {
-        path.strip_prefix(workspace.root())
+        path.strip_prefix(root)
             .unwrap_or(path)
             .to_string_lossy()
             .into_owned()
     };
-    match workspace.declaration_source() {
+    match source {
         DeclarationSource::Flake { .. } => Declaration {
             source: "flake",
             path: String::from("."),

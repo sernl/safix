@@ -63,7 +63,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use crate::declaration_file::edit::{self, Target, fresh as reload};
+use crate::declaration_file::edit::{self, Target, fresh as declarations};
 use crate::error::{Error, Result};
 use crate::progress::{Progress, log, note};
 use crate::secret::Secret;
@@ -205,6 +205,9 @@ pub fn run(
     user: &str,
     options: &Options,
 ) -> Result<Run> {
+    if let Some(session) = &workspace.signed {
+        session.roster_author(workspace)?;
+    }
     if let Some(request) = &options.plugin {
         return plugin::run(workspace, progress, user, request, options);
     }
@@ -235,7 +238,7 @@ pub fn run(
     let ykman = card::Ykman::from_environment().led_by(options.session_leader.clone());
     let mut ceremony = Ceremony {
         target: Target::user(workspace, user)?,
-        workspace: reload(workspace),
+        workspace: reload(workspace)?,
         progress,
         user,
         serial: ykman.select(options.serial.as_deref())?,
@@ -259,7 +262,7 @@ pub fn run(
     // declaration changed, which is exactly the state the edit invalidated: the
     // name just declared does not resolve against the old cache, and the audience
     // the card just joined is not in it either.
-    ceremony.workspace = reload(&ceremony.workspace);
+    ceremony.workspace = reload(&ceremony.workspace)?;
 
     ceremony.register_with_clan(&captured.recipient)?;
     ceremony.run_hook(&captured.recipient)?;
@@ -282,6 +285,15 @@ pub fn run(
     Ok(Run {
         proven: outcome.proven(),
     })
+}
+
+/// A second view of the same repository, with nothing evaluated yet.
+fn reload(workspace: &Workspace) -> Result<Workspace> {
+    let mut fresh = declarations(workspace);
+    if let Some(session) = &workspace.signed {
+        fresh.signed = crate::signing::Session::open(&fresh, session.options)?;
+    }
+    Ok(fresh)
 }
 
 /// What the checks found, and so what the run will do.
@@ -1116,12 +1128,18 @@ impl Ceremony<'_> {
                 .stage(self.workspace.root(), &[relative.to_owned()])?;
         }
 
-        self.workspace = reload(&self.workspace);
-        let status = fix::run(&self.workspace, self.progress, true, false)?;
-        if status != 0 {
-            return Err(Error::RewrapUnschedulable {
-                cause: format!("a governed file's re-wrap exited {status}; nothing was committed"),
-            });
+        if let Err(error) = self.rewrap() {
+            if self.workspace.signed.is_some() && edited != original {
+                let absolute = self.workspace.absolute(relative)?;
+                std::fs::write(&absolute, original).map_err(|cause| Error::FileUnwritable {
+                    path: absolute.display().to_string(),
+                    cause,
+                })?;
+                self.workspace
+                    .git()
+                    .unstage(self.workspace.root(), &[relative.to_owned()])?;
+            }
+            return Err(error);
         }
         refuse_lost_recipients(&self.workspace, &self.before)?;
 
@@ -1142,7 +1160,11 @@ impl Ceremony<'_> {
                 written_vault.push(written.to_owned());
             }
         }
-        let written_declaration = vec![relative.to_owned(), String::from(".sops.yaml")];
+        let mut written_declaration = vec![relative.to_owned(), String::from(".sops.yaml")];
+        if let Some(session) = &self.workspace.signed {
+            session.publish_enrollment(&self.workspace, &mut written_declaration)?;
+            written_vault.clear();
+        }
         let identity = self
             .workspace
             .git()
@@ -1174,7 +1196,22 @@ impl Ceremony<'_> {
         if self.workspace.vault_root() != self.workspace.root() && !written_vault.is_empty() {
             self.workspace.record_vault_commit(self.progress)?;
         }
-        self.workspace = reload(&self.workspace);
+        self.workspace = reload(&self.workspace)?;
+        Ok(())
+    }
+
+    fn rewrap(&mut self) -> Result<()> {
+        let mut fresh = declarations(&self.workspace);
+        if let Some(session) = &self.workspace.signed {
+            fresh.signed = Some(session.enrolling(&fresh)?);
+        }
+        let status = fix::run(&fresh, self.progress, true, false)?;
+        if status != 0 {
+            return Err(Error::RewrapUnschedulable {
+                cause: format!("a governed file's re-wrap exited {status}; nothing was committed"),
+            });
+        }
+        self.workspace = fresh;
         Ok(())
     }
 

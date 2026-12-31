@@ -195,6 +195,7 @@
         ./modules/flake/checks/process-delivery.nix
         ./modules/flake/checks/secretspec-provider.nix
         ./modules/flake/checks/secretspec-walk.nix
+        ./modules/flake/checks/signed-builds.nix
         ./modules/flake/checks/guide-ci-blocks.nix
         ./modules/flake/checks/import.nix
         ./modules/flake/checks/readme-snippets.nix

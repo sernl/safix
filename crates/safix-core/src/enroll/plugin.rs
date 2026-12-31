@@ -111,7 +111,7 @@ pub(super) fn run(
 
     let mut ceremony = Ceremony {
         target,
-        workspace: reload(workspace),
+        workspace: reload(workspace)?,
         progress,
         user,
         serial: anchor.clone(),
@@ -147,7 +147,7 @@ pub(super) fn run(
 
     append_block(progress, name, user, &anchor, &obtained)?;
     wire(&mut ceremony, name, &relative, &anchor, &obtained.recipient)?;
-    ceremony.workspace = reload(&ceremony.workspace);
+    ceremony.workspace = reload(&ceremony.workspace)?;
     ceremony.register_with_clan(&obtained.recipient)?;
     ceremony.run_hook(&obtained.recipient)?;
     prove(&ceremony, &staging, name, &anchor, &obtained)

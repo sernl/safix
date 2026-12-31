@@ -69,6 +69,7 @@ use std::sync::OnceLock;
 
 use safix_core::access::{self, Access, Supplied};
 use safix_core::deliver::fallback;
+use safix_core::signing::Scope;
 use safix_core::{
     Error, Progress, Workspace, adduser, audit, bridge, check, edit, enroll, fix, generate, group,
     install, keygen, model::Direction, nix::Nix, rotate, set, sync, upload,
@@ -252,6 +253,16 @@ const VERBS: &[Verb] = &[
         grammar: &grammar::CHECK,
         help: usage::CHECK,
         run: check_command,
+    },
+    Verb {
+        grammar: &grammar::SIGN,
+        help: usage::SIGN,
+        run: sign_command,
+    },
+    Verb {
+        grammar: &grammar::TRUST,
+        help: usage::TRUST,
+        run: trust_command,
     },
     Verb {
         grammar: &grammar::FIX,
@@ -447,6 +458,13 @@ fn run(arguments: &[String]) -> Result<ExitCode, Refusal> {
             subcommand: subcommand.clone(),
         });
     };
+    let _ =
+        UNATTENDED.set(subcommand == "rotate" && rest.iter().any(|s| s == grammar::DUE.spelling));
+    let _ = VERIFY.set(match subcommand.as_str() {
+        "prune" => Scope::Prune,
+        "check" | "fix" | "enroll" => Scope::All,
+        _ => Scope::OnDemand,
+    });
     if !json::requested() {
         return (verb.run)(rest);
     }
@@ -487,6 +505,14 @@ fn parse_globals(arguments: &[String]) -> Result<(Nix, Option<String>, &[String]
     let mut rest = arguments;
     loop {
         match rest {
+            [option, tail @ ..] if option == grammar::ALLOW_OLDER.spelling => {
+                let _ = ALLOW_OLDER.set(true);
+                rest = tail;
+            }
+            [option, tail @ ..] if option == grammar::ACCEPT_RECIPIENTS.spelling => {
+                let _ = ACCEPT_RECIPIENTS.set(true);
+                rest = tail;
+            }
             [option, value, tail @ ..] if option == grammar::PROFILE.spelling => {
                 profile = Some(value.clone());
                 rest = tail;
@@ -530,6 +556,10 @@ static NIX: OnceLock<Nix> = OnceLock::new();
 /// The profile `--profile` selected, read by [`workspace`] over whatever
 /// `SAFIX_PROFILE` selected.
 static PROFILE: OnceLock<Option<String>> = OnceLock::new();
+static ALLOW_OLDER: OnceLock<bool> = OnceLock::new();
+static ACCEPT_RECIPIENTS: OnceLock<bool> = OnceLock::new();
+static UNATTENDED: OnceLock<bool> = OnceLock::new();
+static VERIFY: OnceLock<Scope> = OnceLock::new();
 
 /// The workspace `--entry`, `SAFIX_ENTRY`, `--nixpkgs` and `SAFIX_NIXPKGS`
 /// name, in place of [`Workspace::discover`]'s environment-only form.
@@ -539,12 +569,59 @@ static PROFILE: OnceLock<Option<String>> = OnceLock::new();
 /// uniformly rather than by each subcommand remembering to read it.
 fn workspace() -> Result<Workspace, Refusal> {
     static NOTICE: std::sync::Once = std::sync::Once::new();
-    let workspace = Workspace::discover_with(NIX.get().cloned().unwrap_or_default())?
-        .with_profile(PROFILE.get().cloned().flatten());
+    let workspace = Workspace::discover_for(
+        NIX.get().cloned().unwrap_or_default(),
+        safix_core::signing::Options {
+            allow_older: ALLOW_OLDER.get().is_some(),
+            accept_recipients: ACCEPT_RECIPIENTS.get().is_some(),
+            unattended: UNATTENDED.get().copied().unwrap_or_default(),
+            scope: VERIFY.get().copied().unwrap_or_default(),
+        },
+    )?
+    .with_profile(PROFILE.get().cloned().flatten());
     if workspace.unpinned_vault()? {
         NOTICE.call_once(|| Terminal.write("safix: this nested clone has no gitlink; the declaration repository does not record the vault commit.\n"));
     }
     Ok(workspace)
+}
+
+fn manage(action: safix_core::signing::Action<'_>) -> Result<ExitCode, Refusal> {
+    safix_core::signing::manage(
+        NIX.get().cloned().unwrap_or_default(),
+        action,
+        &Terminal,
+        &mut prompt::Prompted,
+    )?;
+    Ok(ExitCode::SUCCESS)
+}
+
+fn sign_command(args: &[String]) -> Result<ExitCode, Refusal> {
+    use safix_core::signing::Action;
+    manage(match args {
+        [arg] if arg == grammar::ADOPT.spelling => Action::Adopt,
+        [arg] if arg == grammar::ROSTER.spelling => Action::Roster,
+        [arg] if arg == grammar::NEW_ROSTER.spelling => Action::NewRoster,
+        [path] if !path.starts_with('-') => Action::File(path),
+        _ => {
+            return Err(Refusal::Usage {
+                form: grammar::SIGN.form,
+            });
+        }
+    })
+}
+
+fn trust_command(args: &[String]) -> Result<ExitCode, Refusal> {
+    use safix_core::signing::Action;
+    manage(match args {
+        [] => Action::Trust,
+        [arg] if arg == grammar::TRUST_SHOW.spelling => Action::Show,
+        [arg] if arg == grammar::FORGET.spelling => Action::Forget,
+        _ => {
+            return Err(Refusal::Usage {
+                form: grammar::TRUST.form,
+            });
+        }
+    })
 }
 
 /// Which help text an invocation asks for, if any.
@@ -1209,7 +1286,32 @@ fn check_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
             form: grammar::CHECK.form,
         });
     }
-    let workspace = workspace()?;
+    let workspace = match workspace() {
+        Ok(ws) => ws,
+        Err(Refusal::Runtime(safix_core::Error::SigningRefused { reason })) => {
+            let (root, source) = Workspace::origin(&NIX.get().cloned().unwrap_or_default())?;
+            let declaration = json::context::origin(&root, &source);
+            let findings = [check::Finding::SignatureInvalid { reason }];
+            if json::requested() {
+                let profile = PROFILE
+                    .get()
+                    .cloned()
+                    .flatten()
+                    .unwrap_or_else(|| String::from("default"));
+                json::emit(&json::check::Document::new(
+                    only,
+                    declaration,
+                    profile,
+                    &findings,
+                    Vec::new(),
+                ));
+            } else {
+                crate::output::err!("{}", render::report(&findings, &declaration.declared()));
+            }
+            return Ok(ExitCode::from(1));
+        }
+        Err(other) => return Err(other),
+    };
     if let Some(user) = &only {
         workspace.require_user(user)?;
     }
@@ -2418,11 +2520,11 @@ fn install_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
                 if let Some(named) = other.strip_prefix(grammar::CHECK_MODE.spelling) {
                     // The usage form rather than an unknown-option refusal:
                     // the option is known and its value is not, and the form
-                    // is where the three accepted spellings are written down
+                    // is where the accepted spellings are written down
                     // once.
                     options.check_mode =
                         install::CheckMode::parse(named).ok_or(Refusal::Usage { form: FORM })?;
-                } else if other.starts_with('-') || manifest.is_some() {
+                } else if (other.starts_with('-') && other != "-") || manifest.is_some() {
                     return Err(Refusal::Usage { form: FORM });
                 } else {
                     manifest = Some(other.to_owned());
@@ -2434,6 +2536,9 @@ fn install_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     let Some(manifest) = manifest else {
         return Err(Refusal::Usage { form: FORM });
     };
+    if manifest == "-" && options.check_mode != install::CheckMode::Signed {
+        return Err(Refusal::Usage { form: FORM });
+    }
 
     if install::dry_activation_requested() {
         options.dry_run = true;
@@ -2474,6 +2579,7 @@ mod tests {
             shared: false,
             generator: None,
             public: None,
+            statement: None,
             definition_record: "records/alice/one".to_owned(),
             stamp_record: "records/alice/one.stamps".to_owned(),
             logical_file: None,

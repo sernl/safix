@@ -19,6 +19,18 @@ An unlocked `gpg-agent` is session state.
 It is gone after a reboot, and the machine's first activation after a power cut then has no way to decrypt.
 A GnuPG identity is usable at system scope only when it is unlockable without a person present — see [`safix.identity.gnupgHome`](../reference/profile-options.md#safixidentitygnupghome).
 
+## What the build proves
+
+If the repository requires signatures, the build checks every encrypted file in each installation phase against the signers in the host configuration.
+It also checks every present public output in that repository, including outputs for other people.
+A missing statement or a changed file stops the build before activation, leaving the running host alone.
+Someone who can edit the host configuration controls the host, including which signatures it accepts.
+The build cannot detect a rollback to an older signed generation.
+
+A pending machine can boot before its recipient is known.
+Its build checks the public outputs and lists the documents by name, but its installer refuses to install anything.
+Once you declare the recipient and remove `pending`, the next build checks every document the machine will install.
+
 ## Steps
 
 1. Take the age form of the host's own ed25519 key.

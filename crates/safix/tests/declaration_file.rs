@@ -172,6 +172,8 @@ fn every_command_accepts_a_project_without_nix() {
         &["log"],
         &["generate", "alice", "absent"],
         &["check"],
+        &["sign", "--roster"],
+        &["trust", "--show"],
         &["fix", "--yes"],
         &["prune"],
         &["audit", "keepassxc"],
@@ -994,6 +996,8 @@ fn each(base: &str, fields: &[(&'static str, &str)]) -> Vec<(&'static str, Strin
 #[allow(clippy::too_many_lines)]
 fn levels() -> Vec<Level> {
     let users = format!("{PROJECT}[users.alice]\n");
+    let signing = format!("{PROJECT}[signing]\nrequired = true\n");
+    let signer = format!("{signing}[signing.signers.release]\nkey = 'k'\n");
     let recovery = format!("{PROJECT}[users.alice.recovery_recipients.paper]\nkey = \"k\"\n");
     let storage = format!("{PROJECT}[storage]\n");
     let plugin = format!("{PROJECT}[age_plugins.tpm]\n");
@@ -1010,6 +1014,7 @@ fn levels() -> Vec<Level> {
             read: vec![
                 ("project", PROJECT.to_owned()),
                 ("users", users.clone()),
+                ("signing", signing.clone()),
                 ("age_plugins", plugin.clone()),
                 ("recovery_keys", recovery_key.clone()),
                 ("storage", storage.clone()),
@@ -1111,6 +1116,26 @@ fn levels() -> Vec<Level> {
             unknown: format!("{PROJECT}nonesuch = \"x\"\n"),
         },
         Level {
+            name: "signing",
+            properties: "/properties/signing/properties",
+            read: vec![("required", signing.clone()), ("signers", signer.clone())],
+            refused: Vec::new(),
+            unknown: format!("{signing}nonesuch = 'x'\n"),
+        },
+        Level {
+            name: "signer",
+            properties: "/properties/signing/properties/signers/additionalProperties/properties",
+            read: vec![
+                ("key", signer.clone()),
+                (
+                    "directories",
+                    format!("{signer}directories = ['secrets']\n"),
+                ),
+            ],
+            refused: Vec::new(),
+            unknown: format!("{signer}nonesuch = 'x'\n"),
+        },
+        Level {
             name: "user",
             properties: "/$defs/user/properties",
             read: each(
@@ -1118,6 +1143,11 @@ fn levels() -> Vec<Level> {
                 &[
                     ("recipient", "recipient = \"age1x\""),
                     ("recipient_note", "recipient_note = \"n\""),
+                    ("signing_key", "signing_key = 'k'"),
+                    (
+                        "signing_directories",
+                        "signing_key = 'k'\nsigning_directories = ['secrets']",
+                    ),
                     (
                         "recovery_recipients",
                         "recovery_recipients = { paper = { key = \"k\" } }",

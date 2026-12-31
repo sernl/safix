@@ -21,6 +21,7 @@ Each finding prints the command that resolves it, and carries one of these codes
 | `safix::check::ungovernable_extra` | A file named in `extraGovernedFiles` that no rule's directory covers |
 | `safix::check::recipient_drift` | A governed SOPS file's recipients differ from the audience declared for it; `fix` re-wraps it and gives it a new data key when a recipient leaves |
 | `safix::check::recipient_tag_drift` | A raw age file's SSH stanzas differ, by the four-byte tag age writes into each, from the SSH recipients its audience declares: a missing, extra or duplicated stanza |
+| `safix::check::signature_invalid` | The roster or a covered file failed verification; restore the signed files or [review the change](../../guides/signing.md) before relying on them |
 | `safix::check::recipient_roster_unverifiable` | A raw age file holds, or is declared to hold, a recipient whose stanza names nobody (X25519, plugin, `scrypt`), so its roster cannot be audited |
 | `safix::check::recipient_roster_tag_matched` | A note: a raw age file's stanzas are all SSH and match its declared SSH recipients one for one by tag, which a collided tag could also produce |
 | `safix::check::age_audience_changed` | A raw age file's audience record names its current bytes and an audience that is no longer declared |

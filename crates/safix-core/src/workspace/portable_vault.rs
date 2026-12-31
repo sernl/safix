@@ -57,6 +57,11 @@ impl Workspace {
         paths: &[String],
         identity: &crate::git::Identity,
     ) -> Result<()> {
+        if let Some(session) = &self.signed {
+            return session
+                .commit(self, progress, message, paths)
+                .map_err(|error| self.vault_commit_error(error));
+        }
         crate::git::commit_written_files(
             &self.git,
             &self.vault_root,

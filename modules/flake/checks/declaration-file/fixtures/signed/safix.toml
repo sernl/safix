@@ -1,0 +1,17 @@
+[project]
+name = "signed"
+revision = "1.0"
+
+[signing]
+required = true
+
+[signing.signers.rotate]
+key = "ssh-ed25519 fixture-rotate"
+directories = ["encrypted/users/alice"]
+
+[users.alice]
+recipient = "age1fixturedeclaaa0000000000000000000000000000000000000000000000"
+signing_key = "ssh-ed25519 fixture-alice"
+
+[profiles.default]
+API_TOKEN = { description = "The API token" }

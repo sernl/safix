@@ -17,12 +17,13 @@ use crate::git::Git;
 use crate::model::{Placement, Placements};
 use crate::progress::{Progress, note};
 use crate::secret::Secret;
+use crate::signing::Merging;
 use crate::workspace::{DeclarationSource, beneath, declaration_source};
 use crate::{Error, Result, Workspace, age_audience, stamps};
 use document::{Entries, Layout};
 pub use driver::{drive, setup};
-pub(crate) use repository::{Index, index};
-use repository::{Operation, Repo, Scratch, Stages};
+pub(crate) use repository::{Index, Operation, Repo, index};
+use repository::{Scratch, Stages};
 
 fn fail(reason: impl Into<String>) -> Error {
     Error::Merge {
@@ -164,7 +165,7 @@ impl Versions {
 }
 
 type Documents = BTreeMap<String, BTreeMap<String, Versions>>;
-type Files = BTreeMap<String, Option<Vec<u8>>>;
+pub(crate) type Files = BTreeMap<String, Option<Vec<u8>>>;
 
 fn layouts(placements: &Placements) -> Result<BTreeMap<String, Layout>> {
     let mut layouts = BTreeMap::new();
@@ -237,7 +238,17 @@ fn load(
     scratch: &Scratch,
     stages: &Stages,
     serial: usize,
+    signed: Option<&Merging>,
+    path: &str,
 ) -> Result<[Option<PathBuf>; 3]> {
+    if let Some(inputs) = signed {
+        let [base, ours, theirs] = inputs.versions(path)?;
+        let copy = |data: Option<&[u8]>, n| {
+            data.map(|b| scratch.file(&format!("{serial}-{n}"), b))
+                .transpose()
+        };
+        return Ok([copy(base, 1)?, copy(ours, 2)?, copy(theirs, 3)?]);
+    }
     let blob = |id: &Option<String>, n: u8| -> Result<Option<PathBuf>> {
         repo.stage_blob(stages, id.as_deref())?
             .map(|bytes| scratch.file(&format!("{serial}-{n}"), &bytes))
@@ -300,9 +311,22 @@ struct Resolution<'a> {
     ids: &'a Identities,
     layouts: &'a BTreeMap<String, Layout>,
     opened: BTreeMap<(String, u8), Entries>,
+    signed: Option<Merging>,
 }
 
 impl Resolution<'_> {
+    fn record(&self, path: &str, side: Side) -> Result<Option<Vec<u8>>> {
+        if let Some(inputs) = &self.signed {
+            return Ok(inputs.side(path, side)?.map(<[u8]>::to_vec));
+        }
+        self.repo.record(&self.index, path, side, &self.operation)
+    }
+    fn staged(&self, path: &str) -> Result<Option<Vec<u8>>> {
+        if let Some(inputs) = &self.signed {
+            return Ok(inputs.staged(path)?.map(<[u8]>::to_vec));
+        }
+        self.repo.staged(path)
+    }
     fn label(&self, side: Side, stamp: &str) -> Result<String> {
         let rev = match side {
             Side::Ours => "HEAD",
@@ -312,8 +336,7 @@ impl Resolution<'_> {
         let record = if stamp.is_empty() {
             None
         } else {
-            self.repo
-                .record(&self.index, stamp, side, &self.operation)?
+            self.record(stamp, side)?
         };
         let when = record
             .as_deref()
@@ -332,14 +355,13 @@ impl Resolution<'_> {
         sides: &[Option<PathBuf>; 3],
         recipients: &[String],
         progress: &dyn Progress,
-    ) -> Result<bool> {
+    ) -> Result<(bool, bool)> {
         let digest = age_audience::audience_digest(recipients);
         let mut existed = false;
+        let mut changed = false;
         let [_, ours, theirs] = sides;
         for (label, side, path) in [("ours", Side::Ours, ours), ("theirs", Side::Theirs, theirs)] {
-            let bytes = self
-                .repo
-                .record(&self.index, record, side, &self.operation)?;
+            let bytes = self.record(record, side)?;
             existed |= bytes.is_some();
             let recorded = bytes
                 .as_deref()
@@ -356,13 +378,21 @@ impl Resolution<'_> {
                     };
                 }
             }
+            if self.signed.is_some() && path.is_some() {
+                if status == "no usable record" {
+                    return Err(fail(format!(
+                        "Restore the signed age audience {record} before merging."
+                    )));
+                }
+                changed |= status == "a different audience";
+            }
             note(progress, &format!("{record} ({label}): {status}."));
         }
         note(
             progress,
             &format!("Declared raw age recipients: {}", recipients.join(", ")),
         );
-        Ok(existed)
+        Ok((existed, changed))
     }
 
     fn choose(
@@ -413,12 +443,12 @@ impl Resolution<'_> {
 
     fn companion(&self, path: &str, side: Side, present: bool, files: &mut Files) -> Result<()> {
         let record = if present {
-            self.repo.record(&self.index, path, side, &self.operation)?
+            self.record(path, side)?
         } else {
             None
         };
         if !self.index.contains_key(path) {
-            let staged = self.repo.staged(path)?;
+            let staged = self.staged(path)?;
             if staged == record {
                 return Ok(());
             }
@@ -452,10 +482,8 @@ impl Resolution<'_> {
             if p.public.is_some() || self.docs.contains_key(&p.file) {
                 continue;
             }
-            let staged = self.repo.staged(&p.file)?;
-            let other = self
-                .repo
-                .record(&self.index, &p.file, side, &self.operation)?;
+            let staged = self.staged(&p.file)?;
+            let other = self.record(&p.file, side)?;
             if staged == other {
                 continue;
             }
@@ -517,6 +545,40 @@ impl Resolution<'_> {
                         .insert(key, value);
                 }
             }
+        }
+        Ok(())
+    }
+
+    fn seal(
+        &self,
+        workspace: &Workspace,
+        documents: BTreeMap<String, Entries>,
+        age_records: &BTreeSet<&str>,
+        files: &mut Files,
+    ) -> Result<()> {
+        for (n, (path, entries)) in documents.into_iter().enumerate() {
+            let layout = self.layouts.get(&path).ok_or_else(declarations)?;
+            let recipients = audience(workspace, &path)?;
+            let candidate = self.scratch.0.join(format!("sealed-{n}"));
+            let bytes = if entries.is_empty() {
+                None
+            } else {
+                layout.seal(&candidate, &entries, recipients, self.ids)?;
+                Some(fs::read(candidate).map_err(|_| fail("Cannot read verified document."))?)
+            };
+            if layout.format == Format::Age
+                && let Some(record) = age_audience::record_for(workspace.placements()?, &path)
+                && (self.signed.is_some() || age_records.contains(record))
+            {
+                files.insert(
+                    record.to_owned(),
+                    bytes.as_deref().map(|data| {
+                        age_audience::line(&age_audience::audience_digest(recipients), data)
+                            .into_bytes()
+                    }),
+                );
+            }
+            files.insert(path, bytes);
         }
         Ok(())
     }
@@ -744,19 +806,24 @@ fn review_recipients(
 /// # Errors
 /// Refuses ambiguous choices, unreadable stages and unverifiable writes.
 pub fn run(
-    workspace: &Workspace,
+    nix: crate::nix::Nix,
+    prompt: &mut dyn crate::generate::Interaction,
     choices: &Choices,
     progress: &dyn Progress,
     mut ask: impl FnMut(&Conflict<'_>) -> Option<Side>,
     confirm: impl FnOnce() -> bool,
-) -> Result<String> {
+) -> Result<(PathBuf, String)> {
+    let workspace = &Workspace::discover_roots(nix).map_err(|_| declarations())?;
     let placements = workspace.placements().map_err(|_| declarations())?;
     workspace.audiences().map_err(|_| declarations())?;
     let layouts = layouts(placements)?;
     let repo = Repo::vault(workspace);
-    let merging_pointer = vault::start(workspace, &repo)?;
+    let (merging_pointer, author) = vault::start(workspace, &repo)?;
     let index = repo.conflicts()?;
     let operation = repo.operation(&index)?;
+    let signed = Merging::open(
+        workspace, &index, &repo, &operation, progress, prompt, author,
+    )?;
     let scratch = Scratch::new(repo.root)?;
     let ids = Identities::from_environment()?;
     let mut resolution = Resolution {
@@ -768,15 +835,27 @@ pub fn run(
         ids: &ids,
         layouts: &layouts,
         opened: BTreeMap::new(),
+        signed,
     };
     let mut current = BTreeMap::new();
     let mut age_records = BTreeSet::new();
+    let mut additions = false;
     for (n, (path, layout)) in layouts.iter().enumerate() {
         if let Some(stages) = resolution.index.get(path) {
-            let paths = load(&resolution.repo, &scratch, stages, n)?;
+            let paths = load(
+                &resolution.repo,
+                &scratch,
+                stages,
+                n,
+                resolution.signed.as_ref(),
+                path,
+            )?;
             if layout.format == Format::Age {
                 let record = age_audience::record_for(placements, path).ok_or_else(declarations)?;
-                if resolution.review_age(record, &paths, audience(workspace, path)?, progress)? {
+                let (existed, changed) =
+                    resolution.review_age(record, &paths, audience(workspace, path)?, progress)?;
+                additions |= changed;
+                if existed {
                     age_records.insert(record);
                 }
             }
@@ -787,15 +866,14 @@ pub fn run(
                 audience(workspace, path)?,
             )?;
             if layout.format != Format::Age {
-                let [_, ours, _] = paths;
-                current.insert(path, ours);
+                let [_, ours, theirs] = paths;
+                current.insert(path, (ours, theirs));
             }
             resolution.docs.insert(path.clone(), values);
         }
     }
     let (documents, mut files) = resolution.resolve(placements, choices, &mut ask)?;
-    let mut additions = false;
-    for (path, ours) in current {
+    for (path, (ours, theirs)) in current {
         if documents.get(path).is_some_and(|d| !d.is_empty()) {
             additions |= review_recipients(
                 workspace,
@@ -804,6 +882,15 @@ pub fn run(
                 audience(workspace, path)?,
                 progress,
             )?;
+            if resolution.signed.is_some() && theirs.is_some() {
+                additions |= review_recipients(
+                    workspace,
+                    path,
+                    theirs.as_deref(),
+                    audience(workspace, path)?,
+                    progress,
+                )?;
+            }
         }
     }
     if additions && !confirm() {
@@ -811,32 +898,13 @@ pub fn run(
             "Review new recipients first. Use --accept-recipients only if you approve the listed access.",
         ));
     }
-    for (n, (path, entries)) in documents.into_iter().enumerate() {
-        let layout = layouts.get(&path).ok_or_else(declarations)?;
-        let recipients = audience(workspace, &path)?;
-        let candidate = scratch.0.join(format!("sealed-{n}"));
-        let bytes = if entries.is_empty() {
-            None
-        } else {
-            layout.seal(&candidate, &entries, recipients, &ids)?;
-            Some(fs::read(candidate).map_err(|_| fail("Cannot read verified document."))?)
-        };
-        if layout.format == Format::Age
-            && let Some(record) = age_audience::record_for(placements, &path)
-            && age_records.contains(record)
-        {
-            files.insert(
-                record.to_owned(),
-                bytes.as_deref().map(|data| {
-                    age_audience::line(&age_audience::audience_digest(recipients), data)
-                        .into_bytes()
-                }),
-            );
-        }
-        files.insert(path, bytes);
+    resolution.seal(workspace, documents, &age_records, &mut files)?;
+    if let Some(verified) = resolution.signed.take() {
+        verified.finish(&mut files, &resolution.index)?;
     }
     publish_with_policy(workspace, &resolution, files, merging_pointer)?;
-    vault::next(workspace, resolution.operation.next)
+    let next = vault::next(workspace, resolution.operation.next)?;
+    Ok((workspace.vault_root().to_owned(), next))
 }
 
 fn publish_with_policy(

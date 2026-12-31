@@ -229,6 +229,9 @@ in
   config = lib.mkMerge [
     {
       home.sessionVariables = sessionIdentity;
+      home.activation.safixVerifyPublic = lib.mkIf (common.signed cfg && !(cfg.enable && hasWork)) (
+        lib.hm.dag.entryBefore [ "writeBoundary" ] (common.publicDependency { inherit cfg pkgs; })
+      );
       assertions = [
         {
           assertion =

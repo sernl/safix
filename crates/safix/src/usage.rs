@@ -130,6 +130,18 @@ Use --setup to install this clone's merge driver and update .gitattributes.
 Only Git should invoke --driver with its three temporary files and the path.
 ";
 
+pub const SIGN: &str = "\
+safix sign <file>
+safix sign --adopt
+safix sign --roster
+safix sign --new-roster
+
+Review one ciphertext and its records, adopt signing in a clean tree, approve
+a roster change, or replace the repository identity after losing the last key.
+Choose the key in your own config.toml under [signing] key or SAFIX_SIGNING_KEY.
+";
+pub const TRUST: &str = "safix trust [--show | --forget]\n\nCompare the repository identifier and SSH fingerprints with a colleague.\n--show prints this clone's record; --forget withdraws it after confirmation.\n";
+
 /// `safix prune -h`.
 pub const PRUNE: &str = "\
 safix prune [--yes]
@@ -2126,8 +2138,8 @@ log, with the reason secretspec passes.
 
 /// `safix install -h`.
 pub const INSTALL: &str = "\
-safix install <manifest> [--check-mode=off|manifest|document] [--ignore-passwd]
-                         [--dry-run]
+safix install <manifest> [--check-mode=off|manifest|document|signed]
+                         [--ignore-passwd] [--dry-run]
 
 Install a manifest using raw age or SOPS YAML, JSON, dotenv, INI or binary.
 Decrypt with configured age, SSH or GnuPG identities, render templates in a
@@ -2145,8 +2157,11 @@ user-scope install, which is a field of the manifest rather than a flag here.
              every owner and group, then stop. Opens no document at all
   document   everything manifest does, and additionally open each distinct
              document and verify that every declared key is in it
+  signed     check the signatures against the build's verification plan
+             on stdin and perform the document checks. Use - instead of a
+             manifest to check public outputs alone
 
-Neither check mode decrypts anything, and neither needs a key. The document
+No check mode decrypts anything or needs a private key. The document
 mode inspects public ciphertext structure. SOPS keeps mapping keys in the
 clear; raw age supports only a whole document, whose header is inspected.
 This build-time validation needs no identity. It does not prove that runtime
@@ -2195,6 +2210,8 @@ safix \u{2014} secrets by declaration name, with explicit migration and key cust
   safix generate [--regenerate] [--yes] [<user>] [<name>]
                                                     mint values from generators
   safix check    [<user>]                           report drift, change nothing
+  safix sign     <file> | --adopt | --roster | --new-roster  review and sign files or the roster
+  safix trust    [--show | --forget]                compare and remember signer fingerprints
   safix fix      [--yes]                            converge policy and ciphertext
   safix merge    [--ours <entry>...] [--theirs <entry>...] [--accept-recipients]  resolve encrypted Git conflicts
   safix merge    --ours-all [--accept-recipients] | --theirs-all [--accept-recipients] | --setup
@@ -2233,6 +2250,8 @@ safix \u{2014} secrets by declaration name, with explicit migration and key cust
                           flake reference instead of the declaring one
   --profile <name>        read the names of a declaration file's <name>
                           profile rather than its default one
+  --allow-older           accept and report older signed files for this run
+  --accept-recipients     approve only a list of new recipients you just read
 
 SAFIX_ENTRY, SAFIX_NIXPKGS and SAFIX_PROFILE set the same three, and the flag
 wins when both a flag and its variable are given. An --entry ending in .toml
