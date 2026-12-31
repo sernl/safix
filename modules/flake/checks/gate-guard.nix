@@ -112,6 +112,8 @@
         # A NixOS VM, as the provider's own end-to-end run is.
         "safix-secretspec-walk"
         "safix-signed-builds-vm"
+        # Only NixOS publishes all four early manifests.
+        "safix-signed-phases"
         # System Manager evaluates a Linux systemd configuration.
         "safix-system-manager"
         # Declared linux-only in typed-generator-tools.nix: `wireguard-tools`

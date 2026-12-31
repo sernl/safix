@@ -1,7 +1,7 @@
 use super::{BTreeSet, Parts, Value};
 use std::fmt::Write as _;
 
-pub(super) fn difference(before: &Parts, after: &Parts) -> String {
+pub(in crate::signing) fn difference(before: &Parts, after: &Parts) -> String {
     let mut text = String::new();
     for path in before.keys().chain(after.keys()).collect::<BTreeSet<_>>() {
         let old = before.get(path);

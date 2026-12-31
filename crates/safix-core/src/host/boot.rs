@@ -122,10 +122,14 @@ impl Image {
     pub(super) fn files(&self, files: &mut BTreeMap<PathBuf, String>) -> Result<()> {
         let exe = units::program()?;
         let search = super::tools::PATH;
+        // OpenSSH looks up the invoking uid even for public verification.
+        let account = r#"if [ ! -e "$tree/etc/passwd" ]; then
+    echo 'root:x:0:0:root:/root:/bin/sh' >"$tree/etc/passwd" || exit 1
+fi"#;
         // Dracut sources these hooks. Failure must not exit its init or trip errexit.
         let start = r#"#!/bin/sh
 if [ "${1:-}" != prereqs ]; then
-    if /usr/bin/safix install --ignore-passwd /etc/safix-initrd/manifest.json >/dev/null 2>&1; then
+    if TMPDIR=/run /usr/bin/safix host early >/dev/null 2>&1; then
         echo 'safix: initrd installation succeeded' >/dev/kmsg || :
     else
         echo 'safix: initrd installation failed; continuing without early values' >/dev/kmsg ||
@@ -149,7 +153,7 @@ fi
                     "/etc/initramfs-tools/conf.d/safix".into(),
                     format!("export TMPDIR={BUILD}\nUMASK=0077\numask 077\n"),
                 );
-                files.insert("/etc/initramfs-tools/hooks/safix".into(), format!("#!/bin/sh\nset -e\ncase ${{1:-}} in prereqs) exit 0;; esac\n. /usr/share/initramfs-tools/hook-functions\nexport PATH={search}\n'{exe}' host image \"$DESTDIR\"\ncopy_exec '{exe}' /usr/bin/safix\nfor tool in age sops; do copy_exec \"$(command -v \"$tool\")\" /usr/bin/$tool; done\n"));
+                files.insert("/etc/initramfs-tools/hooks/safix".into(), format!("#!/bin/sh\nset -e\ncase \x24{{1:-}} in prereqs) exit 0;; esac\n. /usr/share/initramfs-tools/hook-functions\nexport PATH={search}\n'{exe}' host image \"$DESTDIR\"\ncopy_exec '{exe}' /usr/bin/safix\nfor tool in age sops; do copy_exec \"$(command -v \"$tool\")\" /usr/bin/$tool; done\nif [ -f \"$DESTDIR/etc/safix-initrd/accepted\" ]; then\n    copy_exec \"$(command -v ssh-keygen)\" /usr/bin/ssh-keygen\n    tree=$DESTDIR\n    {account}\nfi\n"));
                 files.insert(
                     "/etc/initramfs-tools/scripts/init-premount/safix".into(),
                     start.into(),
@@ -161,7 +165,7 @@ fi
             }
             Builder::Dracut => {
                 files.insert(DRACUT.into(), include_str!("dracut.conf").into());
-                files.insert(MODULE.into(), format!("#!/bin/bash\ncheck() {{ return 0; }}\ndepends() {{ echo base; }}\ninstall() {{\n    local PATH={search}\n    '{exe}' host image \"$initdir\" || exit 1\n    inst '{exe}' /usr/bin/safix || exit 1\n    inst_multiple age sops || exit 1\n    inst_hook pre-udev 01 /etc/safix-dracut/start.sh || exit 1\n    inst_hook pre-pivot 99 /etc/safix-dracut/end.sh || exit 1\n}}\n"));
+                files.insert(MODULE.into(), format!("#!/bin/bash\ncheck() {{ return 0; }}\ndepends() {{ echo base; }}\ninstall() {{\n    local PATH={search}\n    '{exe}' host image \"$initdir\" || exit 1\n    inst '{exe}' /usr/bin/safix || exit 1\n    inst_multiple age sops || exit 1\n    if [ -f \"$initdir/etc/safix-initrd/accepted\" ]; then\n        inst_multiple ssh-keygen || exit 1\n        local tree=$initdir\n        {account}\n    fi\n    inst_hook pre-udev 01 /etc/safix-dracut/start.sh || exit 1\n    inst_hook pre-pivot 99 /etc/safix-dracut/end.sh || exit 1\n}}\n"));
                 files.insert("/etc/safix-dracut/start.sh".into(), start.into());
                 files.insert("/etc/safix-dracut/end.sh".into(), end.into());
             }
@@ -383,8 +387,10 @@ pub(super) fn populate(host: &Host<'_>, tree: &Path) -> Result<()> {
     };
     let bundle = Bundle::open(&source)?;
     config.check_target(&bundle, false)?;
+    host.image_source(&source, &bundle)?;
+    let snapshot = bundle.snapshot()?;
     let mut manifest = bundle
-        .phases(&source)
+        .phases(snapshot.as_ref().map_or(&source, |dir| &dir.0))
         .into_iter()
         .find(|manifest| {
             manifest
@@ -410,14 +416,22 @@ pub(super) fn populate(host: &Host<'_>, tree: &Path) -> Result<()> {
         if !path.exists() {
             write_new(
                 &path,
-                &fs::read(&entry.sops_file).map_err(io(&entry.sops_file))?,
+                bundle.blob(
+                    name.to_str()
+                        .ok_or_else(|| fail("invalid ciphertext name"))?,
+                )?,
                 0o600,
             )?;
         }
         entry.sops_file = target;
     }
     manifest.age_key_file = Some(IDENTITY.to_owned());
-    write_new(&directory.join("manifest.json"), &json(&manifest)?, 0o600)?;
+    if bundle.verified.is_some() {
+        bundle.save_early(&directory)?;
+    } else {
+        write_new(&directory.join("manifest.json"), &json(&manifest)?, 0o600)?;
+        write_new(&directory.join("unsigned"), b"", 0o600)?;
+    }
     let key =
         crate::Secret::read_from(&mut File::open(&image.identity).map_err(io(&image.identity))?)?;
     write_new(&directory.join("identity.txt"), key.expose(), 0o600)?;
@@ -427,4 +441,41 @@ pub(super) fn populate(host: &Host<'_>, tree: &Path) -> Result<()> {
         "Included the accepted identity in the boot image.",
     );
     Ok(())
+}
+
+pub(super) fn early(progress: &dyn crate::progress::Progress) -> Result<()> {
+    let directory = Path::new(EARLY);
+    let options = install::Options {
+        ignore_passwd: true,
+        ..install::Options::default()
+    };
+    if directory
+        .join("unsigned")
+        .try_exists()
+        .map_err(io(directory))?
+        && !directory
+            .join("bundle.json")
+            .try_exists()
+            .map_err(io(directory))?
+    {
+        return install::run(&directory.join("manifest.json"), &options, progress);
+    }
+    let bundle = Bundle::open_early(directory)?;
+    let snapshot = bundle
+        .snapshot()?
+        .ok_or_else(|| fail("missing signed initrd documents"))?;
+    let mut manifest = bundle
+        .phases(&snapshot.0)
+        .into_iter()
+        .find(|m| {
+            m.secrets
+                .first()
+                .is_some_and(|s| s.needed_for == Phase::Initrd)
+        })
+        .ok_or_else(|| fail("missing initrd phase"))?;
+    manifest.age_key_file = Some(IDENTITY.to_owned());
+    manifest.age_ssh_key_paths.clear();
+    manifest.age_ssh_key_command = None;
+    manifest.gnupg_home = None;
+    install::install(manifest, options, progress, None, |_, _, _| Ok(()))
 }

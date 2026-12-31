@@ -582,6 +582,7 @@ pub fn run(workspace: &Workspace, only: Option<&str>) -> Result<Vec<Finding>> {
     crate::merge::check_pointer(workspace)?;
     if let Some(session) = &workspace.signed {
         session.check_rules(workspace)?;
+        crate::signing::plans::check(workspace, session)?;
     }
     let mut findings = Vec::new();
     let mut documents = Documents::default();

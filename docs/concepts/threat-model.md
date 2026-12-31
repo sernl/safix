@@ -93,6 +93,24 @@ In a Nix project, safix compares the result of evaluation, not the code it had t
 An approved command also cannot prove that the program it names, the remote service it contacts or the account you chose is trustworthy.
 Review those separately.
 
+## Who can change a machine without Nix
+
+An unsigned bundle grants the sender the installation account's authority.
+A [signed installation](../guides/signing.md#sign-an-installation-plan) requires an unrestricted signer to approve the effective plan for that machine or person.
+A directory signer can supply a document in that directory, not redirect it or choose another program to run.
+The machine verifies signatures against its own record before installation and at boot, without consulting the network.
+The signed records disclose file names, installation rules, signer and recipient information, not decrypted values.
+
+A machine learns about a removed signer only when it accepts a newer roster.
+Until then, that signer can still use their former authority.
+Afterwards an old bundle cannot be sent as an update, even if the administrator rolls back locally.
+Rollback can deliberately restore the retained, previously accepted generation, including the values of a since-retired signer.
+It does not undo disclosure or lower the newest versions the machine remembers.
+
+Protect the host state directory and the boot image independently of the repository.
+Someone able to replace both a local record and the files it authenticates, or to restore a whole machine snapshot, can replace its history.
+A checksum detects damage, not a privileged local attacker.
+
 ## Taking access away
 
 One SOPS document has one data key, so whoever can open the file has read every value in it.

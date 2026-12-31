@@ -37,12 +37,15 @@ struct Header {
     accept_unencrypted_identity: bool,
     accept_hibernation: bool,
     manifest_sha256: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    proof: Option<Box<super::proof::Proof>>,
 }
 
 pub(super) struct Bundle {
     header: Header,
     pub manifest: Manifest,
     documents: BTreeMap<String, Vec<u8>>,
+    pub(super) verified: Option<super::proof::Verified>,
 }
 
 fn document(bytes: &[u8], format: Format) -> Result<()> {
@@ -82,32 +85,17 @@ pub(super) fn roots(phase: Phase, user: bool) -> (String, String) {
 }
 
 impl Bundle {
-    pub(super) fn build(
+    pub(super) fn resolve(
         mut resolved: MachineInstall,
         subject: &str,
         machine: Option<&str>,
         user: bool,
-        read: impl Fn(&str) -> Result<Vec<u8>>,
     ) -> Result<Self> {
         let host = machine.unwrap_or(subject);
-        let mut documents = BTreeMap::new();
-        let mut names = BTreeMap::<String, String>::new();
         for entry in &mut resolved.secrets {
-            let path = &mut entry.sops_file;
-            let relative = path
-                .to_str()
-                .ok_or_else(|| fail("invalid ciphertext path"))?;
-            *path = if let Some(hash) = names.get(relative) {
-                PathBuf::from(hash)
-            } else {
-                let bytes = read(relative)?;
-                document(&bytes, entry.format)?;
-                let hash = sha256_hex(&bytes);
-                names.insert(relative.to_owned(), hash.clone());
-                let name = PathBuf::from(&hash);
-                documents.insert(hash, bytes);
-                name
-            };
+            if entry.sops_file.to_str().is_none() {
+                return Err(fail("invalid ciphertext path"));
+            }
             if entry.path.is_empty() {
                 entry.path = destination(&entry.name, entry.delivery, entry.needed_for, user);
             }
@@ -146,13 +134,71 @@ impl Bundle {
             accept_unencrypted_boot: resolved.accept_unencrypted_boot,
             accept_unencrypted_identity: resolved.accept_unencrypted_identity,
             accept_hibernation: resolved.accept_hibernation,
-            manifest_sha256: sha256_hex(&json(&manifest)?),
+            manifest_sha256: String::new(),
+            proof: None,
         };
-        let bundle = Self {
+        Ok(Self {
             header,
             manifest,
-            documents,
-        };
+            documents: BTreeMap::new(),
+            verified: None,
+        })
+    }
+
+    pub(super) fn target(&self) -> crate::signing::MachineTarget {
+        use crate::signing::{MachineScope, MachineTarget};
+        MachineTarget {
+            subject: self.subject().into(),
+            machine: self.machine().into(),
+            scope: if self.manifest.user_mode {
+                MachineScope::User
+            } else {
+                MachineScope::System
+            },
+        }
+    }
+
+    pub(super) fn policy(&self, directories: BTreeMap<String, String>) -> super::proof::Policy {
+        super::proof::Policy {
+            manifest: self.manifest.clone(),
+            directories,
+            default_ssh: self.default_ssh(),
+            accept_unencrypted_boot: self.accepts_boot(),
+            accept_unencrypted_identity: self.accepts_identity(),
+            accept_hibernation: self.header.accept_hibernation,
+        }
+    }
+
+    pub(super) fn proof(&self) -> Option<&super::proof::Proof> {
+        self.header.proof.as_deref()
+    }
+
+    pub(super) fn pack(
+        mut self,
+        proof: Option<super::proof::Proof>,
+        read: impl Fn(&str) -> Result<Vec<u8>>,
+    ) -> Result<Self> {
+        self.header.proof = proof.map(Box::new);
+        let mut names = BTreeMap::<String, String>::new();
+        for entry in &mut self.manifest.secrets {
+            let path = &mut entry.sops_file;
+            let relative = path
+                .to_str()
+                .ok_or_else(|| fail("invalid ciphertext path"))?;
+            *path = if let Some(hash) = names.get(relative) {
+                PathBuf::from(hash)
+            } else {
+                let bytes = read(relative)?;
+                document(&bytes, entry.format)?;
+                let hash = sha256_hex(&bytes);
+                names.insert(relative.to_owned(), hash.clone());
+                let name = PathBuf::from(&hash);
+                self.documents.insert(hash, bytes);
+                name
+            };
+        }
+        self.header.manifest_sha256 = sha256_hex(&json(&self.manifest)?);
+        let mut bundle = self;
         bundle.validate()?;
         if bundle.manifest.age_ssh_key_command.is_some()
             || (!bundle.manifest.age_ssh_key_paths.is_empty()
@@ -209,7 +255,14 @@ impl Bundle {
         }
     }
 
-    fn validate(&self) -> Result<()> {
+    fn validate(&mut self) -> Result<()> {
+        self.validate_stage(false)
+    }
+
+    fn validate_stage(&mut self, early: bool) -> Result<()> {
+        if let Some(proof) = self.proof() {
+            self.verified = Some(proof.verify(self, &self.documents, early)?);
+        }
         if self.subject().is_empty()
             || self.machine().is_empty()
             || (!self.manifest.user_mode && self.subject() != self.machine())
@@ -229,6 +282,9 @@ impl Bundle {
             }
         }
         for entry in &self.manifest.secrets {
+            if early && entry.needed_for != Phase::Initrd {
+                continue;
+            }
             let bytes = self
                 .documents
                 .get(entry.sops_file.to_str().unwrap_or_default())
@@ -249,7 +305,7 @@ impl Bundle {
             dry_run: false,
         };
         for manifest in self.phases(Path::new("")) {
-            install::install(manifest, options, &Silent, |_, _, _| Ok(()))?;
+            install::install(manifest, options, &Silent, None, |_, _, _| Ok(()))?;
         }
         Ok(())
     }
@@ -393,11 +449,61 @@ impl Bundle {
         result
     }
 
+    pub(super) fn snapshot(&self) -> Result<Option<crate::signing::Directory>> {
+        if self.verified.is_none() {
+            return Ok(None);
+        }
+        // Never reopen externally supplied names between validation and decryption.
+        let directory = crate::signing::Directory::new()?;
+        for (name, bytes) in &self.documents {
+            fs::write(directory.0.join(name), bytes).map_err(io(&directory.0))?;
+        }
+        Ok(Some(directory))
+    }
+
+    pub(super) fn save_early(&self, directory: &Path) -> Result<()> {
+        write_new(&directory.join(HEADER), &json(&self.header)?, 0o600)?;
+        write_new(&directory.join(MANIFEST), &json(&self.manifest)?, 0o600)?;
+        write_new(
+            &directory.join("accepted"),
+            self.fingerprint()?.as_bytes(),
+            0o600,
+        )
+    }
+
+    pub(super) fn open_early(directory: &Path) -> Result<Self> {
+        let mut bundle = Self::decode(true, |name| {
+            let path = directory.join(name);
+            read_bounded(File::open(&path).map_err(io(&path))?, &path, LIMIT)
+        })?;
+        let pin = directory.join("accepted");
+        if bundle.fingerprint()? != fs::read_to_string(&pin).map_err(io(&pin))?
+            || bundle.proof().is_none()
+        {
+            return Err(super::proof::refuse(
+                "The initrd bundle was not accepted by this machine. Rebuild the image.",
+            ));
+        }
+        bundle.validate_stage(true)?;
+        Ok(bundle)
+    }
+
+    pub(super) fn fingerprint(&self) -> Result<String> {
+        Ok(sha256_hex(&json(&self.header)?))
+    }
+
+    pub(super) fn blob(&self, name: &str) -> Result<&[u8]> {
+        self.documents
+            .get(name)
+            .map(Vec::as_slice)
+            .ok_or_else(|| fail("missing encrypted document"))
+    }
+
     pub(super) fn open(directory: &Path) -> Result<Self> {
         let dir = open(directory, READ_FLAGS | OFlags::DIRECTORY, Mode::empty())
             .map_err(|cause| io(directory)(cause.into()))?;
         let mut remaining = LIMIT;
-        let bundle = Self::decode(|name| {
+        let mut bundle = Self::decode(false, |name| {
             let path = directory.join(name);
             let file = openat(&dir, name, READ_FLAGS, Mode::empty())
                 .map_err(|cause| io(&path)(cause.into()))?;
@@ -417,7 +523,7 @@ impl Bundle {
         Ok(bundle)
     }
 
-    fn decode(mut read: impl FnMut(&str) -> Result<Vec<u8>>) -> Result<Self> {
+    fn decode(early: bool, mut read: impl FnMut(&str) -> Result<Vec<u8>>) -> Result<Self> {
         let header_bytes = read(HEADER)?;
         let header: Header = serde_json::from_slice(&header_bytes)
             .map_err(|_| fail("unrecognized bundle header; check the safix version"))?;
@@ -444,6 +550,9 @@ impl Bundle {
                 .to_str()
                 .filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
                 .ok_or_else(|| fail("invalid bundle file name"))?;
+            if early && entry.needed_for != Phase::Initrd {
+                continue;
+            }
             if !documents.contains_key(name) {
                 let bytes = read(name)?;
                 if sha256_hex(&bytes) != name {
@@ -457,13 +566,14 @@ impl Bundle {
             header,
             manifest,
             documents,
+            verified: None,
         })
     }
 
     pub(super) fn receive(mut input: impl Read) -> Result<Self> {
         let mut remaining = LIMIT;
-        let broken = |_| fail("interrupted or incomplete bundle transfer");
-        let bundle = Self::decode(|_| {
+        let broken = |_| fail("incomplete bundle transfer");
+        let mut bundle = Self::decode(false, |_| {
             let mut size = [0; 8];
             input.read_exact(&mut size).map_err(broken)?;
             let size = u64::from_be_bytes(size);

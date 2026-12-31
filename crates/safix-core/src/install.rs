@@ -539,7 +539,7 @@ pub fn run(manifest_path: &Path, options: &Options, progress: &dyn Progress) -> 
             if manifest.user_mode && options.check_mode == CheckMode::Off {
                 expand_user_paths(&mut manifest, &runtime_directory()?);
             }
-            install(manifest, *options, progress, propagate)
+            install(manifest, *options, progress, None, propagate)
         }
     }
 }
@@ -550,6 +550,7 @@ pub(crate) fn install(
     mut manifest: Manifest,
     options: Options,
     progress: &dyn Progress,
+    label_store: Option<fn(&Path, bool) -> Result<()>>,
     hooks: impl FnOnce(&BTreeSet<String>, &BTreeSet<String>, bool) -> Result<()>,
 ) -> Result<()> {
     let templates: Vec<_> = std::mem::take(&mut manifest.templates)
@@ -571,9 +572,6 @@ pub(crate) fn install(
         templates.iter().map(|(entry, _)| entry),
         options.ignore_passwd,
     )?);
-    if options.check_mode == CheckMode::Signed && manifest.pending_machine.is_some() {
-        return verify::check(&BTreeMap::new());
-    }
     if matches!(options.check_mode, CheckMode::Document | CheckMode::Signed) {
         check_documents(&manifest, options.check_mode)?;
     }
@@ -586,6 +584,9 @@ pub(crate) fn install(
     let symlink_path = PathBuf::from(&manifest.symlink_path);
     refuse_occupied_store(&symlink_path)?;
     mount_store(&manifest, &mount_point, keys_gid, progress)?;
+    if let Some(label) = label_store {
+        label(&mount_point, false)?;
+    }
     let placed = CopyRecord::read(&mount_point)?;
     refuse_copy_destinations(&manifest, entries(), &mount_point, &placed)?;
     let identity = assemble_identity(&manifest, &mount_point, progress)?;
@@ -626,6 +627,9 @@ pub(crate) fn install(
                 log(progress, &format!("safix: {} changed", entry.name));
             }
         }
+    }
+    if let Some(label) = label_store {
+        label(&directory, true)?;
     }
     if options.dry_run {
         return Ok(());
@@ -1880,6 +1884,9 @@ fn assemble_identity_with(
 /// [`Error::SopsDocumentUnreadable`] when it is not YAML, and
 /// [`Error::ManifestKeyMissing`] when a declared key is not in it.
 fn check_documents(manifest: &Manifest, mode: CheckMode) -> Result<()> {
+    if mode == CheckMode::Signed && manifest.pending_machine.is_some() {
+        return verify::check(&BTreeMap::new());
+    }
     let distinct: BTreeSet<_> = manifest
         .secrets
         .iter()

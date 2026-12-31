@@ -316,7 +316,23 @@
     }
   },
   "$defs": {
+    "identityPath": {
+      "description": "An absolute path on the target, outside the Nix store. Never include key material.",
+      "type": "string",
+      "pattern": "^/(?!nix/store(?:/|$))"
+    },
+    "deploymentPath": {
+      "description": "An absolute target path with no empty, dot or parent components.",
+      "type": "string",
+      "pattern": "^(?:/(?![.]{1,2}(?:/|$))[^/]+)+$"
+    },
+    "deploymentMode": {
+      "type": "string",
+      "pattern": "^[0-7]{3,4}$",
+      "default": "0400"
+    },
     "machine": {
+      "description": "The machine recipient and installation settings. In Nix, declare the same fields in camel case under flake.safix.machines.<name>.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -340,16 +356,25 @@
           "additionalProperties": false,
           "properties": {
             "key_file": {
-              "type": "string"
+              "$ref": "#/$defs/identityPath"
             },
             "ssh_key_paths": {
-              "$ref": "#/$defs/strings"
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/identityPath"
+              }
             },
             "ssh_key_command": {
-              "$ref": "#/$defs/strings"
+              "$ref": "#/$defs/strings",
+              "minItems": 1,
+              "prefixItems": [
+                {
+                  "pattern": "^/"
+                }
+              ]
             },
             "gnupg_home": {
-              "type": "string"
+              "$ref": "#/$defs/identityPath"
             }
           }
         },
@@ -394,7 +419,7 @@
                 "type": "string"
               },
               "path": {
-                "type": "string"
+                "$ref": "#/$defs/deploymentPath"
               },
               "owner": {
                 "type": "string"
@@ -403,15 +428,17 @@
                 "type": "string"
               },
               "mode": {
-                "type": "string"
+                "$ref": "#/$defs/deploymentMode"
               },
               "uid": {
                 "type": "integer",
-                "minimum": 0
+                "minimum": 0,
+                "maximum": 4294967295
               },
               "gid": {
                 "type": "integer",
-                "minimum": 0
+                "minimum": 0,
+                "maximum": 4294967295
               },
               "delivery": {
                 "enum": [
@@ -468,7 +495,7 @@
                 "type": "boolean"
               },
               "path": {
-                "type": "string"
+                "$ref": "#/$defs/deploymentPath"
               },
               "owner": {
                 "type": "string"
@@ -477,15 +504,17 @@
                 "type": "string"
               },
               "mode": {
-                "type": "string"
+                "$ref": "#/$defs/deploymentMode"
               },
               "uid": {
                 "type": "integer",
-                "minimum": 0
+                "minimum": 0,
+                "maximum": 4294967295
               },
               "gid": {
                 "type": "integer",
-                "minimum": 0
+                "minimum": 0,
+                "maximum": 4294967295
               },
               "delivery": {
                 "enum": [

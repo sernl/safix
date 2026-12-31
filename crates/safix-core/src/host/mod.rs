@@ -3,6 +3,8 @@
 mod boot;
 mod bundle;
 mod checkout;
+mod proof;
+pub(crate) use proof::Policy;
 #[cfg(target_os = "macos")]
 pub(crate) mod darwin;
 mod runtime;
@@ -39,7 +41,7 @@ fn io(path: &Path) -> impl FnOnce(io::Error) -> Error + '_ {
     move |cause| fail(format!("{}: {cause}", path.display()))
 }
 
-fn json(value: &impl Serialize) -> Result<Vec<u8>> {
+pub(crate) fn json(value: &impl Serialize) -> Result<Vec<u8>> {
     serde_json::to_vec_pretty(value).map_err(|_| fail("cannot encode host state"))
 }
 
@@ -136,6 +138,47 @@ fn mkdir(path: &Path) -> Result<()> {
     private(path)
 }
 
+pub(crate) fn policy(
+    workspace: &Workspace,
+    target: &crate::signing::MachineTarget,
+) -> Result<Policy> {
+    let user = target.scope == crate::signing::MachineScope::User;
+    let install =
+        workspace.machine_install(&target.machine, user.then_some(target.subject.as_str()))?;
+    let bundle = Bundle::resolve(install, &target.subject, Some(&target.machine), user)?;
+    proof::project(workspace, &bundle)
+}
+
+/// Review the installation rules for one machine or one user.
+///
+/// # Errors
+/// Refuses unsigned projects, stale plans and changes not approved at a terminal.
+pub fn sign(
+    workspace: &Workspace,
+    subject: &str,
+    machine: Option<&str>,
+    user: bool,
+    full: bool,
+    progress: &dyn Progress,
+) -> Result<()> {
+    let target = crate::signing::MachineTarget {
+        machine: machine.unwrap_or(subject).into(),
+        subject: subject.into(),
+        scope: if user {
+            crate::signing::MachineScope::User
+        } else {
+            crate::signing::MachineScope::System
+        },
+    };
+    crate::signing::plans::approve(
+        workspace,
+        &target,
+        &policy(workspace, &target)?,
+        full,
+        progress,
+    )
+}
+
 /// Write an offline bundle, or send it directly over a verified SSH connection.
 ///
 /// # Errors
@@ -148,12 +191,14 @@ pub fn deliver(
     destination: Destination<'_>,
     progress: &dyn Progress,
 ) -> Result<()> {
-    let install = crate::declaration_file::resolve_machine(
-        workspace.root(),
-        machine.unwrap_or(subject),
-        user.then_some(subject),
-    )?;
-    let bundle = Bundle::build(install, subject, machine, user, |name| {
+    let install = workspace.machine_install(machine.unwrap_or(subject), user.then_some(subject))?;
+    let bundle = Bundle::resolve(install, subject, machine, user)?;
+    let proof = workspace
+        .signed
+        .as_ref()
+        .map(|session| proof::prepare(workspace, session, &bundle, progress))
+        .transpose()?;
+    let bundle = bundle.pack(proof, |name| {
         bundle::read_file(&workspace.vault_absolute(name)?)
     })?;
     match destination {
@@ -183,6 +228,8 @@ pub struct Setup {
     pub machine: Option<String>,
     /// Check a local bundle or repository before registering services.
     pub from: Option<PathBuf>,
+    /// Initial roster digest obtained independently of the source.
+    pub trusted_roster: Option<String>,
     /// Mint an age identity rather than use the SSH host key.
     pub generate_key: bool,
     /// Separate identity explicitly accepted for inclusion in boot images.
@@ -209,6 +256,17 @@ pub enum Action {
     UserStore(String, UserStore),
     /// Register the host with its service manager.
     Setup(Setup),
+    /// Establish a local signing requirement independently of future bundles.
+    Trust {
+        /// Signed bundle or local checkout.
+        from: PathBuf,
+        /// Roster digest compared independently.
+        trusted_roster: Option<String>,
+    },
+    /// Deliberately return to unsigned updates.
+    Forget,
+    /// Verify and install the initrd projection of an accepted bundle.
+    Early,
     /// Install a local bundle or build one from a local clone.
     Update {
         /// Directory containing a bundle or safix.toml.
@@ -315,13 +373,18 @@ impl Host<'_> {
         Ok(())
     }
 
-    fn check_source(&self, options: &Setup) -> Result<()> {
+    fn check_source(&self, options: &Setup) -> Result<Option<proof::Trust>> {
         let Some(path) = &options.from else {
+            if options.trusted_roster.is_some()
+                || std::env::var_os("SAFIX_TRUSTED_ROSTER").is_some()
+            {
+                return Err(fail("pass --from DIR with a trusted roster"));
+            }
             log(
                 self.progress,
                 "No declarations checked; pass --from DIR to check a bundle or repository.",
             );
-            return Ok(());
+            return Ok(None);
         };
         let machine = options.machine.as_deref().unwrap_or(&options.subject);
         let bundle = self.pull(path, &options.subject, machine)?;
@@ -331,6 +394,8 @@ impl Host<'_> {
         {
             return Err(fail("bundle subject or user scope differs from setup"));
         }
+        let trust = self.establish(&bundle, options.trusted_roster.as_deref(), "")?;
+        bundle.preview(self.progress);
         if !options.generate_key || self.key().exists() {
             runtime::identity(self, options.generate_key, &bundle)?;
         } else if bundle.manifest.pending_machine.is_none() {
@@ -338,7 +403,7 @@ impl Host<'_> {
                 "a new identity cannot open an existing bundle; run setup without --from, declare its recipient, then run safix fix",
             ));
         }
-        Ok(())
+        Ok(trust)
     }
 
     fn preview_setup(&self, files: &units::Files, generate: bool, early: bool) -> Result<()> {
@@ -397,7 +462,7 @@ impl Host<'_> {
         if self.user && !options.allow_disk_store {
             darwin::directory()?;
         }
-        self.check_source(&options)?;
+        let trust = self.check_source(&options)?;
         if options.generate_key {
             require("age-keygen")?;
         }
@@ -449,6 +514,9 @@ impl Host<'_> {
         let pending = self.root.join("setup.pending");
         unlink(&pending)?;
         write_new(&pending, &json(&config)?, 0o600)?;
+        if let Some(trust) = trust {
+            self.pin(trust, None)?;
+        }
         fs::rename(&pending, &record).map_err(io(&record))?;
         sync(&self.root)?;
         runtime::prepare(self, &config)?;
@@ -461,6 +529,9 @@ impl Host<'_> {
         let mut preview = format!(
             "Unregister safix and remove its bundles and runtime values. Running consumers are not stopped; they may retain old values.{}",
             self.retained()
+        );
+        preview.push_str(
+            "\nAfter unregistration, removal cannot be undone. If interrupted, run host remove again.",
         );
         if config.initrd.is_some() {
             preview.push_str(
@@ -507,10 +578,13 @@ pub fn execute(
     progress: &dyn Progress,
     confirm: impl FnOnce(&str) -> Result<bool>,
 ) -> Result<()> {
+    if matches!(action, Action::Early) {
+        return boot::early(progress);
+    }
     if let Action::UserStore(name, operation) = action {
         #[cfg(target_os = "macos")]
         if !user {
-            return darwin::manage(&name, operation, progress, confirm);
+            return darwin::manage(&name, &operation, progress, confirm);
         }
         #[cfg(not(target_os = "macos"))]
         let _ = (name, operation);
@@ -553,6 +627,18 @@ pub fn execute(
         ));
     }
     private(&host.root)?;
+    // launchd runs the new job while setup may still own the lock. Until
+    // the first deployment there is nothing to install or recover.
+    #[cfg(target_os = "macos")]
+    if matches!(action, Action::Boot) {
+        let pending = host.root.join("next.json");
+        let current = host.root.join("index.json");
+        if !pending.try_exists().map_err(io(&pending))?
+            && !current.try_exists().map_err(io(&current))?
+        {
+            return Ok(());
+        }
+    }
     let lock = File::open(&host.root).map_err(io(&host.root))?;
     lock.try_lock().map_err(|cause| {
         fail(format!(
@@ -574,6 +660,16 @@ pub fn execute(
     }
     if matches!(action, Action::Remove) {
         return host.remove(&config, confirm);
+    }
+    if let Action::Trust {
+        from,
+        trusted_roster,
+    } = action
+    {
+        return host.trust(&config, &from, trusted_roster.as_deref());
+    }
+    if matches!(action, Action::Forget) {
+        return host.forget();
     }
     host.apply(&config, action)
 }

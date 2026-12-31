@@ -249,7 +249,15 @@ pub(crate) fn stage_membership(
         }) {
             Ok(signed) => signed,
             Err(error) => {
-                edit::restore(workspace, relative, original)?;
+                let path = workspace.absolute(relative)?;
+                match original {
+                    Some(text) => std::fs::write(path, text),
+                    None => std::fs::remove_file(path),
+                }
+                .map_err(|cause| Error::FileUnwritable {
+                    path: relative.to_owned(),
+                    cause,
+                })?;
                 workspace.git().unstage(root, staged)?;
                 return Err(error);
             }

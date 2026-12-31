@@ -27,10 +27,14 @@ A change to it is a breaking change whether or not any rust changed.
 
 ### Added
 
+- `safix bundle` and `safix deploy` now take [machine settings](docs/reference/declarations.md#machine-installation) from a flake as well as `safix.toml`.
+  Evaluate the flake on your workstation and send a machine or user bundle to Linux or macOS without Nix.
 - [Require signatures on secret files](docs/guides/signing.md) with `signing.required` in Nix or `safix.toml`.
   `safix sign --adopt` signs existing files, `safix trust` records who can sign and `safix check` verifies without a decryption identity.
   Signed projects ask before giving another reader a new entry and commit `safix fix` changes with the policy.
   Use `SAFIX_TRUSTED_ROSTER` from `safix trust --show` to pin a roster in CI.
+- [Sign installation plans](docs/guides/signing.md#sign-an-installation-plan) with `safix sign --machine` or `safix sign --user`.
+  On Linux and macOS without Nix, `safix host trust --from` pins the project so updates and boots verify the plan and encrypted files offline.
 - [`safix merge`](docs/guides/merging.md) resolves Git conflicts by entry, verifies fresh encryption and stages the result without committing.
   It names new SOPS recipients and asks for approval before granting access.
   For a conflicted vault submodule pointer it prepares the vault merge and tells you how to record the result.
@@ -47,6 +51,7 @@ A change to it is a breaking change whether or not any rust changed.
   `upload` reads the machine's recipient from either form of declaration.
 - Flakes and `mkVault` projects that set `declarationFile` expose `safix.lib.declarationSources` so the editing commands can distinguish a file declaration from a nix definition.
 - `safix bundle`, `safix deploy` and `safix host` install encrypted bundles without Nix, at boot or login, with rollback.
+  On SELinux systems, the machine installer applies the local file-context policy before making a new generation available.
   See [Linux servers](docs/guides/servers-without-nix.md) and [Macs](docs/guides/macs-without-nix.md).
 - Without Nix, use a Git submodule or a nested clone for the vault.
   Safix records changes to a submodule separately and `safix check` reports a different checkout.

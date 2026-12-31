@@ -219,26 +219,21 @@ impl Manager {
         reload: &BTreeSet<String>,
         user: bool,
     ) -> Result<()> {
+        if self == Self::OpenRc {
+            for (verb, units) in [("restart", restart), ("reload", reload)] {
+                for unit in units {
+                    run(Command::new("rc-service").args([unit, verb]))?;
+                }
+            }
+            return Ok(());
+        }
         #[cfg(target_os = "macos")]
         {
             crate::install::propagate(restart, reload, user)
         }
         #[cfg(not(target_os = "macos"))]
         {
-            if self != Self::OpenRc {
-                return crate::install::systemctl_hooks(
-                    Path::new("systemctl"),
-                    restart,
-                    reload,
-                    user,
-                );
-            }
-            for (verb, units) in [("restart", restart), ("reload", reload)] {
-                for unit in units {
-                    run(Command::new("rc-service").args([unit, verb]))?;
-                }
-            }
-            Ok(())
+            crate::install::systemctl_hooks(Path::new("systemctl"), restart, reload, user)
         }
     }
 }

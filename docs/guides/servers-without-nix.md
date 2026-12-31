@@ -43,6 +43,18 @@ Commit the declaration, run `safix fix --yes` and commit any resulting policy ch
 If the value is new, run `safix set alice token` and enter it at the prompt.
 If a machine has `pending = true`, declare the recipient and remove `pending` before deploying.
 
+## Trust a signed project
+
+For [signed projects](signing.md#sign-an-installation-plan), install OpenSSH with `ssh-keygen -Y verify` on the server before setup.
+On your workstation, approve the new machine recipient with `safix sign --roster` before running `safix fix`.
+Review `safix sign --machine web`, run `safix bundle web --output ./web-bundle` and copy the directory to the server.
+On the server run `sudo safix host trust --from ./web-bundle` and compare the details with `safix trust --show` on the workstation before accepting.
+You can install the bundle at the next prompt or deploy separately.
+For a fresh setup with an existing identity, `sudo safix host setup web --from ./web-bundle` establishes the same trust without installing values.
+The machine verifies the selected bundle offline at boot, including the early documents in a signed initrd installation.
+
+## Deploy to the server
+
 Verify the server's SSH host key independently and add it to your known hosts before deploying.
 Use a trusted administrative account with noninteractive sudo, or `root@web`.
 Treat permission to send a system bundle as root access: it controls file destinations, service actions and identity commands.
@@ -60,12 +72,63 @@ A consumer opening multiple files should open the generation directory once and 
 A generation switch is atomic, but two independent opens can straddle a switch.
 The store uses ramfs or tmpfs with `noswap`; encrypt the resume device or disable hibernation even with ramfs.
 
+## Deploy from a flake
+
+If your project already declares Alice in Nix, use the following instead of the TOML above.
+In the module that declares `flake.safix`, set the recipient to the public key from setup.
+
+```nix
+{
+  flake.safix.machines.web = {
+    recipient = "ssh-ed25519…";
+    templates.env.content = "TOKEN=<safix:token>";
+  };
+  flake.safix.users.alice.private.token = { };
+  flake.safix.users.alice.sharedWith.web.token = { };
+}
+```
+
+Run the same commands from the flake on the operator's machine.
+Only that machine needs Nix; send a bundle, not a flake checkout.
+Use [machine settings](../reference/declarations.md#machine-installation) for the target, not local profile options.
+Do not run the host installer and a Nix module against the same system store.
+
+## Service access on Fedora and Alpine
+
+On Fedora, keep SELinux enforcing.
+Run `sudo restorecon /usr/local/bin/safix /usr/local/bin/sops` if you installed standalone binaries there.
+Order the consumer after safix and give only the file it reads the type its policy allows.
+For the system `nginx.service`, put the following in a systemd drop-in:
+
+```ini
+[Unit]
+Requires=safix.service
+After=safix.service
+```
+
+For example, to use `/run/safix/token` as nginx's `ssl_password_file`, install `policycoreutils-python-utils` and register the type before deploying:
+
+```sh
+sudo semanage fcontext -a -t httpd_config_t '/run/safix\.d/[0-9]+/token'
+```
+
+The rule names the actual file in each numbered generation, not the `/run/safix` symlink.
+Safix applies the policy before switching generations.
+Set `restart_units = ["nginx.service"]` on the entry so that updates and rollbacks ask systemd to restart nginx.
+The restart is asynchronous; check `systemctl status nginx` before relying on the new value.
+Check the service's own SELinux policy and inspect `sudo ausearch -m avc -i` for denials rather than disabling enforcement.
+
+On Alpine, setup adds `safix` to OpenRC's `boot` runlevel.
+Put the consumer in `default` and declare `need safix` in its `depend()` function.
+Use the OpenRC service name, without a `.service` suffix, in `restart_units`.
+Alpine's usual `mkinitfs` is not an initrd builder that safix supports.
+
 ## Deliver offline or pull locally
 
 On the operator's machine, `safix bundle web --output ./web-bundle` creates a new directory containing the manifest and encrypted documents, not your private key.
 Transport the whole directory over an authenticated channel.
 On the server run `sudo safix host update --from /root/web-bundle`.
-To pull from a local clone instead, run `sudo safix host update web --from /srv/declarations`.
+Only projects using the built-in `safix.toml` resolver can pull from a local clone with `sudo safix host update web --from /srv/declarations`.
 Root must own the clone, its ancestors, any nested vault and every file read, with no group or other write access or symbolic links.
 Safix reads the checkout without running git, filters, hooks or Nix.
 Use `sudo safix host status` to inspect the selection, and `sudo safix host rollback` to reinstall the previous bundle.

@@ -331,6 +331,21 @@ impl Target {
         }
         Ok(())
     }
+
+    pub(crate) fn restore(
+        &self,
+        workspace: &Workspace,
+        edited: &str,
+        original: &str,
+    ) -> Result<()> {
+        if workspace.read_relative(&self.relative)?.as_deref() != Some(edited) {
+            return Err(invalid(
+                &self.relative,
+                "changed while signing; restore the original by hand",
+            ));
+        }
+        atomic_write(&workspace.absolute(&self.relative)?, original)
+    }
 }
 
 fn atomic_write(path: &Path, text: &str) -> Result<()> {
@@ -348,19 +363,6 @@ fn atomic_write(path: &Path, text: &str) -> Result<()> {
         let _ = std::fs::remove_file(&proposed);
     }
     written.map_err(error)
-}
-
-/// Put a declaration back as it was before an edit that was then refused.
-pub(crate) fn restore(workspace: &Workspace, relative: &str, original: Option<&str>) -> Result<()> {
-    let path = workspace.absolute(relative)?;
-    match original {
-        Some(text) => std::fs::write(path, text),
-        None => std::fs::remove_file(path),
-    }
-    .map_err(|cause| Error::FileUnwritable {
-        path: relative.to_owned(),
-        cause,
-    })
 }
 
 pub(crate) fn fresh(workspace: &Workspace) -> Workspace {

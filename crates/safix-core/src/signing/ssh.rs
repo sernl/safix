@@ -9,10 +9,10 @@ use std::process::{Command, Output, Stdio};
 use super::{Result, Signers, fail, repository_id};
 use crate::base64;
 
-pub(super) struct Directory(pub(super) PathBuf);
+pub(crate) struct Directory(pub(crate) PathBuf);
 
 impl Directory {
-    pub(super) fn new() -> Result<Self> {
+    pub(crate) fn new() -> Result<Self> {
         let path = std::env::temp_dir().join(format!("safix-verify-{}", repository_id()?));
         fs::DirBuilder::new()
             .mode(0o700)

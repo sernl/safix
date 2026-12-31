@@ -51,20 +51,27 @@ my %reviewed = (
     'check.rs:fenced' => 2, 'check.rs:findings' => 3,
     'check.rs:orphaned_files' => 1, 'check.rs:policy' => 1,
     'check.rs:recovery' => 1, 'check.rs:vault_relocation' => 2,
-    'prune.rs:run' => 1, # deletion of undeclared companions only
+    # Inspect vault and declaration roots for unreferenced generated records;
+    # only remove listed paths and commit their deletion.
+    'prune.rs:run' => 4, 'prune.rs:remove' => 3,
     # Declaration files, policy, tracked paths and fresh projections.
     'declaration_file/edit/target.rs:checked_path' => 2,
     'declaration_file/edit/target.rs:fresh' => 2,
     'declaration_file/edit/target.rs:load' => 5,
     'declaration_file/edit/target.rs:require_tracked' => 1,
-    'declaration_file/edit/target.rs:restore' => 1,
     'declaration_file/edit/target.rs:target' => 1,
     'declaration_file/edit/target.rs:write' => 3,
-    'host/mod.rs:deliver' => 1, 'init.rs:run' => 3, 'import.rs:declare' => 5,
+    # Restore only the declaration text an unsuccessful approval changed.
+    'declaration_file/edit/target.rs:restore' => 2,
+    # Proof reads signed roster, plan and statement records; Bundle verifies
+    # their signatures and binds them to the actual document bytes.
+    'host/proof.rs:prepare' => 2,
+    'init.rs:run' => 3, 'import.rs:declare' => 5,
     'adduser.rs:refuse_existing' => 1, 'adduser.rs:run' => 6,
     'adduser.rs:write_scaffold' => 1, 'rotate.rs:scaffold' => 6,
-    'group.rs:regenerate_policy' => 3, 'group.rs:run' => 3, 'group.rs:commit' => 3,
-    'group.rs:stage_membership' => 1, 'fix.rs:write_policy' => 3,
+    'group.rs:regenerate_policy' => 3, 'group.rs:run' => 3,
+    'group.rs:commit' => 3, # the staged membership and regenerated policy
+    'group.rs:stage_membership' => 2, 'fix.rs:write_policy' => 3,
     # Enrollment reads the declaration and stages the already signed rewrap.
     'enroll/mod.rs:checked_hook' => 1, 'enroll/mod.rs:commit_declaration' => 7,
     'enroll/mod.rs:declaration' => 1, 'enroll/mod.rs:preflight' => 1,

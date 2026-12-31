@@ -1047,6 +1047,90 @@ fn a_stray_ciphertext_has_no_statement_to_consult() {
 }
 
 #[test]
+fn only_projects_with_plans_archive_history_and_prune_keeps_reachable_versions() {
+    let p = Project::new();
+    let f = &p.fixture;
+    let statement = f
+        .repo
+        .join(safix_core::signing::statement_path(&p.document()));
+    let archive = f.repo.join(".safix/ancestors");
+    let archived = || {
+        archive.join(safix_core::digest::sha256_hex(
+            &fs::read(&statement).unwrap(),
+        ))
+    };
+    let first = archived();
+    p.set("before plan").expect_success("first rotation");
+    assert!(!archive.exists());
+    p.approve(&["sign", "--user", "alice"]);
+    assert!(first.exists());
+    let second = archived();
+    p.set("after plan").expect_success("second rotation");
+    let unused = archived();
+    fs::copy(&statement, &unused).unwrap();
+    p.run(&["prune", "--yes"], None).expect_success("prune");
+    assert!(!unused.exists());
+    assert!(first.exists() && second.exists());
+    fs::remove_file(first).unwrap();
+    let out = f.work.join("gap");
+    p.run(
+        &[
+            "bundle",
+            "alice",
+            "--user",
+            "--output",
+            out.to_str().unwrap(),
+        ],
+        None,
+    )
+    .expect_success("a new installation needs no history");
+}
+
+#[test]
+fn personal_plan_survives_rotation_but_not_relocation_or_deletion() {
+    let p = Project::new();
+    let f = &p.fixture;
+    let first = p.approve(&["sign", "--user", "alice"]);
+    assert!(first.stderr.contains("api_token"));
+    let plan = f.repo.join(f.git(&["ls-files", ".safix/plans"]).trim());
+    let signed = fs::read(&plan).unwrap();
+    p.set("replacement").expect_success("rotate");
+    let out = f.work.join("personal");
+    let build = [
+        "bundle",
+        "alice",
+        "--user",
+        "--output",
+        out.to_str().unwrap(),
+    ];
+    p.run(&build, None).expect_success("same plan");
+    assert_eq!(fs::read(&plan).unwrap(), signed);
+    fs::remove_dir_all(&out).unwrap();
+    let path = f.repo.join("safix.toml");
+    let original = fs::read_to_string(&path).unwrap();
+    fs::write(
+        &path,
+        original.replace("description = \"token\"", "path = '/tmp/moved'"),
+    )
+    .unwrap();
+    assert!(!p.run(&["check"], None).succeeded());
+    assert!(!p.run(&build, None).succeeded());
+    assert!(!out.exists());
+    let review = p.approve(&build);
+    assert!(review.stderr.contains("/tmp/moved") && review.stderr.contains("%r/safix/api_token"));
+    assert!(
+        review.stderr.contains("entries unchanged")
+            && !review.stderr.contains("Identity: age file")
+    );
+    let full = p
+        .run(&["sign", "--user", "alice", "--full"], None)
+        .expect_success("inspect approved plan");
+    assert!(full.stderr.contains("/tmp/moved") && full.stderr.contains("Identity: age file"));
+    fs::remove_file(plan).unwrap();
+    assert!(!p.run(&["check"], None).succeeded());
+}
+
+#[test]
 fn a_changed_machine_input_never_reaches_a_bundle_or_transport() {
     let p = Project::new();
     let f = &p.fixture;
@@ -1075,6 +1159,10 @@ fn a_changed_machine_input_never_reaches_a_bundle_or_transport() {
         .unwrap();
     let out = f.work.join("offline");
     let build = ["bundle", "web", "--output", out.to_str().unwrap()];
+    assert!(!p.run(&build, None).succeeded());
+    assert!(!out.exists());
+    let review = p.approve(&["sign", "--machine", "web"]);
+    assert!(review.stderr.contains("/run/safix/shared"));
     p.run(&build, None).expect_success("verified bundle");
     fs::remove_dir_all(&out).unwrap();
     f.make_sops_file(&file, &["shared"]);

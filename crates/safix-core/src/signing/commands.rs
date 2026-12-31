@@ -65,7 +65,7 @@ pub(super) fn reach(signer: &super::Signer) -> String {
 
 /// Everything a roster gives authority or access to. A signer or a colleague
 /// can only vouch for what this shows.
-fn describe(roster: &Roster, digest: Option<&str>) -> Result<String> {
+pub(crate) fn describe(roster: &Roster, digest: Option<&str>) -> Result<String> {
     let mut shown = format!(
         "Repository {}\nRoster {}{}\nSigners:\n",
         roster.repository,
@@ -647,6 +647,12 @@ fn one(
         .ok_or_else(|| {
             fail("No covered files exist. Restore the file, remove its declaration, or write it again with --allow-older.")
         })?;
+    if super::plans::ancestors::enabled(ws)?
+        && let Some(old) = read(root, &path)?
+        && tips.iter().any(|tip| tip.digest == sha256_hex(&old))
+    {
+        paths.push(super::plans::retain(root, &old)?);
+    }
     put(root, &path, &bytes)?;
     for member in &doc.paths {
         if let Some(bytes) = read(&directory.0, member)? {

@@ -3,6 +3,8 @@
 set -euo pipefail
 [[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted ]]
 [[ ${SAFIX_HOST_CI:-} == disposable ]]
+source .github/host-ci/sign.sh
+source .github/host-ci/signed.sh
 work=$(mktemp -d)
 cd "$work"
 export PATH=/private/var/db/safix-tools/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
@@ -33,7 +35,12 @@ if [[ $(uname) == Darwin ]]; then
     machine setup --user-store "$account" --yes
     [[ $(stat -f '%u:%OLp' "$vol") == "$(id -u):700" ]]
     safix host setup alice --user --yes
-    launchctl print "gui/$(id -u)/org.safix.install" >/dev/null
+    agent="gui/$(id -u)/org.safix.install"
+    for _ in {1..30}; do
+        launchctl print "$agent" | grep -F 'last exit code = 0' && break
+        sleep 1
+    done
+    launchctl print "$agent" | grep -F 'last exit code = 0'
     safix host remove --user --yes
     machine remove --user-store "$account" --yes
     [[ ! -d $vol ]]
@@ -224,13 +231,19 @@ if [[ $(uname) == Linux ]]; then
     safix get alice token | sudo grep -rFl -f - "$state" /root/safix-ci-checkout /etc/systemd/system "$work" || rc=$?
     [[ $rc == 1 ]]
 fi
-sudo cp "$unit" "$work/unit"
+signed_lifecycle "$work" "$state" "$store"
+sudo cp "$unit" "$work/service-backup"
 printf '\n' | sudo tee -a "$unit" >/dev/null
 machine boot
 verify
 if machine update --from "$work/first"; then exit 1; fi
 if machine remove --yes; then exit 1; fi
-sudo cp "$work/unit" "$unit"
+sudo cp "$work/service-backup" "$unit"
+sudo sh -c 'printf "{" >"$1/journal.tmp"' _ "$state"
+machine boot
+verify
+if [[ $(uname) == Linux ]]; then sudo systemctl disable safix.service; fi
+sudo rm "$unit"
 machine remove --yes
 sudo test -f "$state/identity.txt"
 [[ ! -e $unit && ! -L $store ]]

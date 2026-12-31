@@ -137,10 +137,14 @@ safix sign --adopt
 safix sign --roster
 safix sign --declarations
 safix sign --new-roster
+safix sign --machine NAME [--full]
+safix sign --user PERSON [--machine NAME] [--full]
 
 Review one ciphertext and its records, adopt signing in a clean tree, approve
 a roster or declaration change, or replace the repository identity after losing
 the last key. --declarations shows the old and new rules before signing them.
+Review a system or personal installation plan before bundling or deploying.
+After the first approval, only changes are shown. Use --full for both plans.
 Choose the key in your own config.toml under [signing] key or SAFIX_SIGNING_KEY.
 ";
 pub const TRUST: &str = "safix trust [--show | --forget]\n\nCompare the repository identifier and SSH fingerprints with a colleague.\n--show prints this clone's record; --forget withdraws it after confirmation.\n";
@@ -153,11 +157,12 @@ Remove every generated file no declaration names: a public output, a
 definition record, a .stamps record or an .audience record under the
 public-output root or the generator-records root, left behind when a
 declaration was removed or renamed. `safix check` reports each one.
+In signed projects this also removes unreachable installation history.
 
 The files are listed first and the removal is asked once; --yes answers in
 advance. Without a terminal the answer is read from standard input, and
 anything but yes, including end of input, declines and removes nothing. The
-removal is one commit. A file git does not track is removed and named, with
+removal is one commit per repository. An untracked file is removed and named,
 nothing to commit for it.
 
 None of these files holds a secret. A ciphertext document is never removed
@@ -1980,9 +1985,10 @@ value staged and one for each preview decryption. See `safix log`.
 pub const BUNDLE: &str = "\
 safix bundle <name> --output DIR [--user [--machine NAME]]
 
-Read safix.toml and write a new directory containing the manifest and
-encrypted documents for one machine or, with --user, one person.
+Resolve safix.toml or a flake here and write a new directory containing the
+manifest and encrypted documents for one machine or, with --user, one person.
 Use --machine with --user for per-host and per-tag overrides.
+Signed projects ask for approval at a terminal if the installation plan changes.
 ";
 
 /// `safix deploy -h`.
@@ -1991,21 +1997,28 @@ safix deploy <name> --to ADDRESS [--user [--machine NAME]]
 
 Build a bundle and send it over SSH to a known host after host setup.
 Unless using --user or root@host, the remote account needs sudo -n.
+For signed projects, establish host trust on the receiving machine first.
 ";
 
 /// `safix host -h`.
 pub const HOST: &str = "\
-safix host setup <name> [--from DIR] [--user [--machine NAME]] [--generate-key] [--yes]
+safix host setup <name> [--from DIR [--trusted-roster DIGEST]]
+                 [--user [--machine NAME]] [--generate-key] [--yes]
                  [--initrd-identity PATH --accept-unencrypted-identity]
                  [--rotate DIR] [--allow-disk-store]
 safix host setup|remove --user-store NAME [--yes]
+safix host trust --from DIR [--trusted-roster DIGEST] [--user]
+safix host trust --forget [--user]
 safix host update [name] --from DIR [--user [--machine NAME]]
 safix host rollback|status [--user]
 safix host remove [--user] [--yes]
 
 Register installation before services start, or at login with --user.
 Setup checks the identity against a local bundle or clone with --from.
-Update from a bundle directory or a clone with safix.toml.
+For signed projects compare signer fingerprints locally or pin the digest
+from safix trust --show with --trusted-roster or SAFIX_TRUSTED_ROSTER.
+Trust offers to install the bundle. Forgetting allows unsigned updates.
+Update from a bundle or a built-in safix.toml checkout. Bundle flakes first.
 Rollback exchanges the active and previous bundles.
 Remove leaves a generated identity and does not stop consumers.
 Use --rotate for a daily user rotation from a clone.
@@ -2216,6 +2229,7 @@ safix \u{2014} secrets by declaration name, with explicit migration and key cust
                                                     mint values from generators
   safix check    [<user>]                           report drift, change nothing
   safix sign     <file> | --adopt | --roster | --declarations | --new-roster  review and sign files, declarations or the roster
+                 --machine NAME | --user PERSON [--machine NAME]  review an installation plan
   safix trust    [--show | --forget]                compare and remember signer fingerprints
   safix fix      [--yes]                            converge policy and ciphertext
   safix merge    [--ours <entry>...] [--theirs <entry>...] [--accept-recipients]  resolve encrypted Git conflicts
@@ -2240,7 +2254,7 @@ safix \u{2014} secrets by declaration name, with explicit migration and key cust
                                                     seed a machine's host identity
   safix bundle   <name> --output DIR                write a ciphertext-only installation bundle
   safix deploy   <name> --to ADDRESS                install a bundle over SSH
-  safix host     setup|update|rollback|status|remove manage local installation at boot or login
+  safix host     setup|trust|update|rollback|status|remove manage local installation at boot or login
   safix completions bash|zsh|fish|nushell
                                                     print a shell's completion script
   safix schema   [<name>]                           print a published JSON Schema

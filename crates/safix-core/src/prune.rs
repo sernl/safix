@@ -35,13 +35,19 @@ pub fn run(
     assume_yes: bool,
 ) -> Result<usize> {
     let mut orphans = crate::check::orphaned_files(workspace)?;
+    let mut separate = Vec::new();
     if let Some(session) = &workspace.signed {
         orphans.extend_from_slice(&session.orphans);
-        if !orphans.is_empty() {
+        let stale = crate::signing::plans::ancestors::obsolete(workspace.vault_root(), &orphans)?;
+        orphans.extend(stale);
+        if workspace.vault_root() != workspace.root() {
+            separate = crate::signing::plans::ancestors::obsolete(workspace.root(), &[])?;
+        }
+        if !orphans.is_empty() || !separate.is_empty() {
             session.author(workspace)?;
         }
     }
-    if orphans.is_empty() {
+    if orphans.is_empty() && separate.is_empty() {
         log(
             progress,
             "safix: no generated file is left without a declaration.",
@@ -49,10 +55,17 @@ pub fn run(
         return Ok(0);
     }
 
-    let count = orphans.len();
-    let mut listing = format!(
-        "\nsafix: {count} generated file(s) no declaration names, which this removes in one commit:\n\n"
-    );
+    let count = orphans.len().saturating_add(separate.len());
+    let mut listing = if separate.is_empty() {
+        format!(
+            "\nsafix: {count} generated file(s) no declaration names, which this removes in one commit:\n\n"
+        )
+    } else {
+        format!(
+            "\nsafix: {count} unused generated files. In the declaration repository:\n\n    {}\n\nIn the vault:\n",
+            separate.join("\n    ")
+        )
+    };
     for file in &orphans {
         listing.push_str("    ");
         listing.push_str(file);
@@ -73,11 +86,23 @@ pub fn run(
         return Err(Error::PruneDeclined);
     }
 
-    let root = workspace.vault_root();
+    remove(workspace, progress, workspace.vault_root(), &orphans)?;
+    if !separate.is_empty() {
+        remove(workspace, progress, workspace.root(), &separate)?;
+    }
+    Ok(count)
+}
+
+fn remove(
+    workspace: &Workspace,
+    progress: &dyn Progress,
+    root: &std::path::Path,
+    orphans: &[String],
+) -> Result<()> {
     let git = workspace.git();
     let mut tracked = Vec::new();
-    for file in &orphans {
-        let absolute = crate::workspace::beneath(root, file, true)?;
+    for file in orphans {
+        let absolute = crate::workspace::beneath(root, file, root == workspace.vault_root())?;
         if git.committed_text(root, file).is_some() {
             tracked.push(file.clone());
         } else {
@@ -97,6 +122,16 @@ pub fn run(
             "chore(safix): prune {} generated file(s) no declaration names",
             tracked.len()
         );
+        if root != workspace.vault_root() {
+            return crate::git::commit_written_files(
+                git,
+                root,
+                progress,
+                &message,
+                &tracked,
+                Some(&identity),
+            );
+        }
         workspace.commit_vault_files(
             progress,
             if workspace.resolved_without_nix() {
@@ -111,5 +146,5 @@ pub fn run(
             workspace.record_vault_commit(progress)?;
         }
     }
-    Ok(count)
+    Ok(())
 }

@@ -173,6 +173,10 @@ impl History {
         Ok(history)
     }
 
+    pub fn paths(&self) -> impl Iterator<Item = &String> {
+        self.0.keys()
+    }
+
     pub fn of(&self, path: &str) -> impl Iterator<Item = (&String, &Past)> {
         self.0.get(path).into_iter().flatten()
     }

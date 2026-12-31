@@ -888,6 +888,65 @@ The person or organization this machine belongs to: a record that confers no pow
 
 The tags this machine carries, against which a person's `perTag` adds, omits and forces entries.
 
+## Machine installation
+
+These settings belong to the declaration, whether the target runs Nix or not.
+In [`safix.toml`](declaration-file.md#machine-settings) use snake case for each option and log class.
+A Nix profile selecting this machine takes these settings as defaults; its local options win.
+A [bundle](cli/hosts.md#bundle) uses the declaration alone, never the configuration of a NixOS, nix-darwin or System Manager host.
+Choose one installer per system: running both would give two writers control of the same store, destinations and service actions.
+
+#### `flake.safix.machines.<name>.identity`
+
+*Type:* set of optional fields. *Default:* all `null`.
+
+- `keyFile` names the age identity file and `gnupgHome` the OpenPGP keyring directory.
+- `sshKeyPaths` lists SSH identity files; `null` uses platform defaults, while `[ ]` disables them.
+- `sshKeyCommand` is an argument list starting with an absolute program path.
+  Its arguments are public.
+
+Use absolute paths on the target, outside the Nix store, and never include private keys.
+
+#### `flake.safix.machines.<name>.installer`
+
+*Type:* set of optional fields. *Default:* all `null`.
+
+- `keepGenerations` keeps one generation by default; zero keeps all.
+- `log` lists `"keyImport"` and/or `"secretChanges"`; the default is an empty list.
+- `useTmpfs` requests tmpfs with swap disabled instead of ramfs on Linux.
+- `acceptHibernation` acknowledges exposure of installed values on the resume device.
+- `acceptUnencryptedIdentity` acknowledges exposure of the early boot identity in the initrd.
+
+The three switches default to false for bundles.
+Leave unsupported settings unset, including Linux boot settings on macOS.
+
+#### `flake.safix.machines.<name>.templates`
+
+*Type:* attribute set of templates. *Default:* `{ }`.
+
+Each template needs public `content`, with `<safix:token>` for a secret named `token`.
+The target substitutes values in memory.
+
+#### `flake.safix.machines.<name>.convertedSecrets`
+
+*Type:* attribute set of conversions. *Default:* `{ }`.
+
+Set `from` to the name of an installed secret, not another conversion.
+Set `type` to `"x509_certificate"`, `"x509_certificate_chain"`, `"x509_issuer_chain"` or `"pkcs8_private_key"`.
+The default `format` is `"pem"`; `"der"` is for single certificates or keys only.
+A conversion takes its own `neededFor` (default `"services"`) and `acceptUnencryptedBoot` (default `false`).
+
+Both templates and conversions accept these destination options:
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `path` | `null` | Absolute path, otherwise the output name under the target store |
+| `delivery` | `"link"` | Symbolic link or `"copy"` for a program requiring a regular file |
+| `mode` | `"0400"` | Three or four octal digits |
+| `owner`, `group` | `null` | Account and group on the target |
+| `uid`, `gid` | `0` | Numeric IDs used when the names are unset |
+| `restartUnits`, `reloadUnits` | `[ ]` | Units to restart or reload when the result changes |
+
 ## A service
 
 #### `flake.safix.services.<name>.machines`

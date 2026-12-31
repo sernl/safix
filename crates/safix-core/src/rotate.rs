@@ -480,7 +480,7 @@ pub fn scaffold(
     if let Some(session) = &workspace.signed
         && let Err(error) = session.sign_edit(workspace, &fresh, &mut paths)
     {
-        edit::restore(workspace, &relative, Some(&original))?;
+        target.restore(workspace, &edited, &original)?;
         return Err(error);
     }
 

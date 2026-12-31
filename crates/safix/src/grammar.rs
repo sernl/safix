@@ -602,17 +602,20 @@ pub(crate) const ADOPT: Flag = Flag::switch("--adopt");
 pub(crate) const ROSTER: Flag = Flag::switch("--roster");
 pub(crate) const DECLARATIONS: Flag = Flag::switch("--declarations");
 pub(crate) const NEW_ROSTER: Flag = Flag::switch("--new-roster");
+pub(crate) const FULL: Flag = Flag::switch("--full");
 pub(crate) const TRUST_SHOW: Flag = Flag::switch("--show");
 pub(crate) const FORGET: Flag = Flag::switch("--forget");
 pub(crate) const SIGN: Grammar = Grammar {
     name: "sign",
-    form: "sign <file> | sign --adopt | sign --roster | sign --declarations | sign --new-roster",
+    form: "sign <file> | sign --adopt | sign --roster | sign --declarations | sign --new-roster | sign --machine NAME [--full] | sign --user PERSON [--machine NAME] [--full]",
     summary: "review and sign files, declarations or the roster",
     forms: &[
         form(&[], &[Kind::Path]),
         form(&[ADOPT], &[]),
         form(&[ROSTER], &[]),
         form(&[DECLARATIONS], &[]),
+        form(&[MACHINE, FULL], &[]),
+        form(&[USER, MACHINE, FULL], &[]),
         form(&[NEW_ROSTER], &[]),
     ],
 };
@@ -877,7 +880,7 @@ pub(crate) const UPLOAD: Grammar = Grammar {
 };
 
 const USER_SCOPE: Flag = Flag::switch("--user");
-const MACHINE: Flag = Flag::valued("--machine", Kind::Machine);
+pub(crate) const MACHINE: Flag = Flag::valued("--machine", Kind::Machine);
 const OUTPUT: Flag = Flag::valued("--output", Kind::Path);
 const GENERATE_KEY: Flag = Flag::switch("--generate-key");
 const INITRD_KEY: Flag = Flag::valued("--initrd-identity", Kind::Path);
@@ -885,6 +888,7 @@ const ACCEPT_KEY: Flag = Flag::switch("--accept-unencrypted-identity");
 const DISK_STORE: Flag = Flag::switch("--allow-disk-store");
 const USER_STORE: Flag = Flag::valued("--user-store", Kind::User);
 const ROTATE_REPO: Flag = Flag::valued("--rotate", Kind::Path);
+const TRUSTED_ROSTER: Flag = Flag::valued("--trusted-roster", Kind::Free);
 
 pub(crate) const BUNDLE: Grammar = Grammar {
     name: "bundle",
@@ -900,9 +904,10 @@ pub(crate) const DEPLOY: Grammar = Grammar {
 };
 pub(crate) const HOST_VERB: Grammar = Grammar {
     name: "host",
-    form: "host setup <name> [--from DIR] [--user [--machine NAME]] [--generate-key] [--yes] \
+    form: "host setup <name> [--from DIR [--trusted-roster DIGEST]] [--user [--machine NAME]] [--generate-key] [--yes] \
            [--initrd-identity PATH --accept-unencrypted-identity] [--rotate DIR] [--allow-disk-store] \
            | host setup|remove --user-store NAME [--yes] \
+           | host trust --from DIR [--trusted-roster DIGEST] [--user] | host trust --forget [--user] \
            | host update [name] --from DIR [--user [--machine NAME]] \
            | host rollback|status [--user] | host remove [--user] [--yes]",
     summary: "manage local installation at boot or login",
@@ -914,6 +919,7 @@ pub(crate) const HOST_VERB: Grammar = Grammar {
                 MACHINE,
                 YES,
                 FROM,
+                TRUSTED_ROSTER,
                 GENERATE_KEY,
                 INITRD_KEY,
                 ACCEPT_KEY,
@@ -926,6 +932,11 @@ pub(crate) const HOST_VERB: Grammar = Grammar {
             &[USER_SCOPE, FROM, MACHINE],
             &[Kind::Words(&["update"]), Kind::Machine],
         ),
+        form(
+            &[USER_SCOPE, FROM, TRUSTED_ROSTER],
+            &[Kind::Words(&["trust"])],
+        ),
+        form(&[USER_SCOPE, FORGET], &[Kind::Words(&["trust"])]),
         form(&[USER_SCOPE, YES], &[Kind::Words(&["remove"])]),
         form(&[USER_SCOPE], &[Kind::Words(&["rollback", "status"])]),
     ],
