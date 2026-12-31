@@ -1155,7 +1155,7 @@ fn convert(
     }
 }
 
-enum Fragments<'a> {
+pub(crate) enum Fragments<'a> {
     Nix(Envelope),
     Native {
         shells: std::collections::BTreeMap<&'a str, NativeShell>,
@@ -1163,7 +1163,7 @@ enum Fragments<'a> {
     },
 }
 
-fn prepare_fragments<'a>(
+pub(crate) fn prepare_fragments<'a>(
     workspace: &Workspace,
     user: &str,
     order: &'a [String],

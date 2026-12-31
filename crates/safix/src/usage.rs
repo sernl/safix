@@ -1997,7 +1997,7 @@ Unless using --user or root@host, the remote account needs sudo -n.
 pub const HOST: &str = "\
 safix host setup <name> [--from DIR] [--user [--machine NAME]] [--generate-key] [--yes]
                  [--initrd-identity PATH --accept-unencrypted-identity]
-                 [--rotate DIR] [--allow-disk-store]
+                 [--rotate DIR [--allow-disk-staging]] [--allow-disk-store]
 safix host setup|remove --user-store NAME [--yes]
 safix host update [name] --from DIR [--user [--machine NAME]]
 safix host rollback|status [--user]
@@ -2009,6 +2009,7 @@ Update from a bundle directory or a clone with safix.toml.
 Rollback exchanges the active and previous bundles.
 Remove leaves a generated identity and does not stop consumers.
 Use --rotate for a daily user rotation from a clone.
+Only --allow-disk-staging permits rotation to stage plaintext on disk.
 On macOS an administrator sets up the user's tmpfs with --user-store NAME.
 On macOS --allow-disk-store explicitly selects disk for a user store.
 An initrd identity is embedded in the boot images, not encrypted.

@@ -901,7 +901,7 @@ pub(crate) const DEPLOY: Grammar = Grammar {
 pub(crate) const HOST_VERB: Grammar = Grammar {
     name: "host",
     form: "host setup <name> [--from DIR] [--user [--machine NAME]] [--generate-key] [--yes] \
-           [--initrd-identity PATH --accept-unencrypted-identity] [--rotate DIR] [--allow-disk-store] \
+           [--initrd-identity PATH --accept-unencrypted-identity] [--rotate DIR [--allow-disk-staging]] [--allow-disk-store] \
            | host setup|remove --user-store NAME [--yes] \
            | host update [name] --from DIR [--user [--machine NAME]] \
            | host rollback|status [--user] | host remove [--user] [--yes]",
@@ -919,6 +919,7 @@ pub(crate) const HOST_VERB: Grammar = Grammar {
                 ACCEPT_KEY,
                 DISK_STORE,
                 ROTATE_REPO,
+                ALLOW_DISK_STAGING,
             ],
             &[Kind::Words(&["setup"]), Kind::Machine],
         ),

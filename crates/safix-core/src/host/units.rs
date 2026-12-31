@@ -43,7 +43,7 @@ fn plist(user: bool, label: &str) -> Result<PathBuf> {
     Ok(base.join(format!("{label}.plist")))
 }
 
-fn launchd(user: bool, rotation: Option<&Path>) -> Result<Files> {
+fn launchd(user: bool, rotation: Option<&Path>, disk: bool) -> Result<Files> {
     let exe = program()?;
     let search = if user {
         "/opt/homebrew/bin:/private/var/db/safix-tools/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
@@ -56,8 +56,15 @@ fn launchd(user: bool, rotation: Option<&Path>) -> Result<Files> {
             continue;
         }
         let (arguments, schedule) = if let Some(path) = repo {
+            let flag = if disk {
+                "<string>--allow-disk-staging</string>"
+            } else {
+                ""
+            };
             (
-                "<string>rotate</string><string>--due</string><string>--yes</string>".to_owned(),
+                format!(
+                    "<string>rotate</string><string>--due</string><string>--yes</string>{flag}"
+                ),
                 format!(
                     "<key>WorkingDirectory</key><string>{}</string><key>StartInterval</key><integer>86400</integer>",
                     safe(path)?
@@ -87,7 +94,7 @@ fn launchd(user: bool, rotation: Option<&Path>) -> Result<Files> {
     Ok(files)
 }
 
-fn systemd(user: bool, rotation: Option<&Path>) -> Result<Files> {
+fn systemd(user: bool, rotation: Option<&Path>, disk: bool) -> Result<Files> {
     let exe = program()?;
     let dir = if user {
         home()?.join(".config/systemd/user")
@@ -106,7 +113,8 @@ fn systemd(user: bool, rotation: Option<&Path>) -> Result<Files> {
     let mut files = Files::new();
     files.insert(dir.join("safix.service"), format!("[Unit]\nDescription=Install safix values\n{ordering}\n\n[Service]\nType=oneshot\nRemainAfterExit=yes\nExecStart=\"{exe}\" host boot{flag}\nLimitCORE=0\nUMask=0077\n\n[Install]\nWantedBy={target}\n"));
     if let Some(repo) = rotation {
-        files.insert(dir.join("safix-rotate.service"), format!("[Unit]\nDescription=Rotate due safix values\n\n[Service]\nType=oneshot\nWorkingDirectory={}\nExecStart=\"{exe}\" rotate --due --yes\nLimitCORE=0\n", safe(repo)?));
+        let flag = if disk { " --allow-disk-staging" } else { "" };
+        files.insert(dir.join("safix-rotate.service"), format!("[Unit]\nDescription=Rotate due safix values\n\n[Service]\nType=oneshot\nWorkingDirectory={}\nExecStart=\"{exe}\" rotate --due --yes{flag}\nLimitCORE=0\n", safe(repo)?));
         files.insert(dir.join("safix-rotate.timer"), "[Unit]\nDescription=Check safix rotation each day\n\n[Timer]\nOnCalendar=daily\nPersistent=true\n\n[Install]\nWantedBy=timers.target\n".into());
     }
     Ok(files)
@@ -145,10 +153,10 @@ impl Manager {
         Err(fail("this machine has neither systemd, OpenRC nor launchd"))
     }
 
-    pub(super) fn files(self, user: bool, rotation: Option<&Path>) -> Result<Files> {
+    pub(super) fn files(self, user: bool, rotation: Option<&Path>, disk: bool) -> Result<Files> {
         match self {
-            Self::Systemd => systemd(user, rotation),
-            Self::Launchd => launchd(user, rotation),
+            Self::Systemd => systemd(user, rotation, disk),
+            Self::Launchd => launchd(user, rotation, disk),
             Self::OpenRc => Ok(Files::from([(
                 PathBuf::from("/etc/init.d/safix"),
                 format!(

@@ -20,7 +20,8 @@ cd "$work/repo"
 git init -q
 git config user.name fixture
 git config user.email fixture@example.invalid
-safix host setup alice --user --generate-key --rotate "$PWD" --yes
+safix host setup alice --user --generate-key --yes
+safix host remove --user --yes
 export SAFIX_AGE_KEY_FILE=$HOME/.local/state/safix/host/identity.txt
 cat >safix.toml <<EOF
 [project]
@@ -36,6 +37,7 @@ git commit -qm declare
 safix fix --yes
 git add -A
 git commit --allow-empty -qm policy
+safix host setup alice --user --generate-key --rotate "$PWD" --yes
 for attempt in first second; do
     openssl rand -hex 32 | tr -d '\n' | safix set alice token
     safix bundle alice --user --output "$work/$attempt"

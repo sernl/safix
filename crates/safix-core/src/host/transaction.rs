@@ -125,6 +125,12 @@ impl Host<'_> {
                     config.subject, index.current, index.previous
                 ),
             );
+            if config.rotation.is_some() {
+                log(
+                    self.progress,
+                    super::rotation_policy(config.allow_disk_staging),
+                );
+            }
             if self.root.join("next.json").exists() {
                 log(
                     self.progress,
