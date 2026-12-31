@@ -35,8 +35,8 @@ let
     root = self;
   };
   signingRoots = {
-    declarations = self.outPath;
-    documents = if cfg.vault != null then cfg.vault.root else self.outPath;
+    declarations = self.outPath or self;
+    documents = if cfg.vault != null then cfg.vault.root else self.outPath or self;
   };
   signingKeys =
     let
@@ -216,7 +216,8 @@ in
     {
       config.flake.safix = {
         users = lib.mkIf declared declarationFile.users;
-        signing = lib.mkIf declared declarationFile.signing;
+        signing.required = lib.mkIf declared declarationFile.signing.required;
+        signing.signers = lib.mkIf declared declarationFile.signing.signers;
         catalogue = lib.mkIf declared declarationFile.catalogue;
         storage = lib.mkIf declared declarationFile.storage;
         rotation = lib.mkIf declared declarationFile.rotation;
