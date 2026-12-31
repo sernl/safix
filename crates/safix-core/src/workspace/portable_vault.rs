@@ -3,7 +3,7 @@ use super::{Workspace, beneath, verify_vault_repository};
 use crate::{Error, Result, git::Git, progress::Progress};
 use std::path::{Path, PathBuf};
 
-fn quoted(path: &str) -> String {
+pub(crate) fn quoted(path: &str) -> String {
     format!("'{}'", path.replace('\'', "'\\''"))
 }
 
@@ -32,7 +32,7 @@ pub(crate) fn checkout(git: &Git, root: &Path, relative: &str) -> Result<PathBuf
 }
 
 impl Workspace {
-    fn portable_vault(&self) -> Option<&str> {
+    pub(crate) fn portable_vault(&self) -> Option<&str> {
         if self.resolved_without_nix() && self.vault_root != self.root {
             self.vault_root.strip_prefix(&self.root).ok()?.to_str()
         } else {
