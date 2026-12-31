@@ -1,12 +1,15 @@
 //! The working paths contain verified copies, not another read of the checkout.
 use super::{
-    Author, BTreeMap, BTreeSet, Deserialize, Path, Result, Roster, Signers, Workspace, fail,
-    inventory::{self, Inventory, put, remove},
+    Author, BTreeMap, BTreeSet, Deserialize, Path, Result, Roster, Signers, Statement, Workspace,
+    fail,
+    history::{Lineage, Node, STATEMENTS, Scene, Version},
+    inventory::{self, Document, Inventory, Layout, put, remove},
     read, ssh, statement_path,
-    trust::{self, Trust},
+    trust::{self, Line, Subject, Trust},
 };
 use crate::age_audience;
 use crate::progress::Progress;
+use crate::terminal::{ask, say};
 use std::{
     path::PathBuf,
     sync::{Mutex, OnceLock},
@@ -25,8 +28,9 @@ pub(super) fn subjects(ws: &Workspace) -> Result<BTreeMap<String, BTreeSet<Strin
         .iter()
         .map(|(name, keys)| (name.clone(), keys.iter().cloned().collect::<BTreeSet<_>>()))
         .collect();
-    for (name, key) in &ws.governed_files()?.recovery_keys {
-        subjects.insert(format!("recovery:{name}"), BTreeSet::from([key.clone()]));
+    for name in ws.governed_files()?.recovery_keys.keys() {
+        let keys = subjects.remove(name).unwrap_or_default();
+        subjects.insert(format!("recovery:{name}"), keys);
     }
     for (name, group) in &ws.subjects()?.groups {
         subjects.insert(
@@ -74,7 +78,7 @@ pub(super) fn roster_delta(
         let before = roster.recipients.get(name);
         let after = current.get(name);
         if before != after {
-            let _ = writeln!(report, "{name}: {before:?} -> {after:?}");
+            let _ = writeln!(report, "{}: {before:?} -> {after:?}", name.escape_debug());
         }
     }
     for name in roster
@@ -95,7 +99,8 @@ pub(super) fn roster_delta(
         if before != after {
             let _ = writeln!(
                 report,
-                "signer {name}: {:?} -> {:?}",
+                "signer {}: {:?} -> {:?}",
+                name.escape_debug(),
                 before.map(render).transpose()?,
                 after.map(render).transpose()?
             );
@@ -144,35 +149,24 @@ pub(crate) struct Session {
 struct Snapshot {
     files: Mutex<Inventory>,
     directory: ssh::Directory,
-    members: BTreeMap<String, String>,
-    branch: String,
-    head: Option<String>,
-    history: OnceLock<super::history::History>,
+    layout: Layout,
+    line: Line,
+    lineage: Lineage,
+    /// The commit this branch left the shared one at.
+    fork: OnceLock<Option<String>>,
 }
 
 impl Snapshot {
     fn new(ws: &Workspace, root: &Path, files: Inventory) -> Result<Self> {
-        let mut members = BTreeMap::new();
-        for (file, doc) in &files {
-            for path in &doc.paths {
-                if members.insert(path.clone(), file.clone()).is_some() {
-                    return Err(fail(format!(
-                        "More than one statement covers {path}. Check the declarations."
-                    )));
-                }
-            }
-        }
+        let layout = Layout::of(&files)?;
+        trust::warn_if_shallow(ws, root)?;
         Ok(Self {
             files: Mutex::new(files),
-            members,
-            branch: trust::branch(ws, root)?,
-            head: if trust::shallow(ws, root)? {
-                None
-            } else {
-                Some(trust::head(ws, root)?)
-            },
+            layout,
+            line: trust::line(ws, root)?,
+            lineage: Lineage::at(STATEMENTS, trust::head(ws, root)?),
             directory: ssh::Directory::new()?,
-            history: OnceLock::new(),
+            fork: OnceLock::new(),
         })
     }
 
@@ -185,25 +179,34 @@ impl Snapshot {
         member: Option<&str>,
     ) -> Result<()> {
         let mut files = self.files.lock().map_err(|_| super::malformed())?;
-        let mut verify = |path: &str, doc: &mut inventory::Document| -> Result<()> {
+        let mut verify = |path: &str, doc: &mut Document| -> Result<()> {
             if doc.loaded {
                 return Ok(());
             }
-            let serial = doc.load(root, path, &session.roster, &self.directory.0, trust)?;
-            if root == ws.vault_root() || serial != 0 {
-                let highest = self.reachable(
-                    ws,
-                    root,
-                    (&session.roster, trust),
-                    path,
-                    &doc.directory,
-                    serial,
-                )?;
-                trust.observe(
-                    &self.branch,
-                    path,
-                    serial,
-                    highest,
+            doc.load(
+                root,
+                path,
+                &session.roster,
+                &self.directory.0,
+                trust,
+                &self.layout,
+            )?;
+            let placed = root == ws.vault_root();
+            if placed || doc.statement.is_some() {
+                doc.admitted = trust.observe(
+                    Scene {
+                        ws,
+                        root,
+                        roster: &session.roster,
+                    },
+                    &self.lineage,
+                    &self.line,
+                    Subject {
+                        path,
+                        directory: &doc.directory,
+                        bytes: doc.statement.as_deref(),
+                        entries: placed.then_some(&doc.entries),
+                    },
                     session.options.allow_older,
                 )?;
             }
@@ -220,29 +223,56 @@ impl Snapshot {
         Ok(())
     }
 
-    fn reachable(
+    /// The versions the next statement for this file replaces.
+    fn parents(&self, scene: Scene<'_>, path: &str, doc: &Document) -> Result<Vec<Version>> {
+        let current = doc
+            .statement
+            .as_deref()
+            .map(|bytes| {
+                let node = self.lineage.read(bytes)?;
+                let digest = super::sha256_hex(bytes);
+                let serial = node.serial;
+                Ok::<_, crate::Error>((Version { serial, digest }, node))
+            })
+            .transpose()?;
+        if let Some((now, node)) = &current
+            && !doc.admitted
+        {
+            let mut parents = vec![now.clone()];
+            parents.extend(self.fork_version(scene, now, node)?);
+            return Ok(parents);
+        }
+        let mut known: Vec<_> = current.into_iter().map(|(now, _)| now).collect();
+        if let Some(trust) = Trust::load(scene.ws)? {
+            known.extend(trust.known(&self.line, path).cloned());
+        }
+        self.lineage.tips(scene, path, &doc.directory, known)
+    }
+
+    /// The version this branch started from, when more than one write lies
+    /// between. Naming it as well keeps the line provable after the branch's
+    /// commits are squashed into one and the versions between are gone.
+    fn fork_version(
         &self,
-        ws: &Workspace,
-        root: &Path,
-        authority: (&Roster, &mut Trust),
-        path: &str,
-        directory: &str,
-        serial: u64,
-    ) -> Result<u64> {
-        let Some(head) = &self.head else { return Ok(0) };
-        let (roster, trust) = authority;
-        let id = format!("{}\0{directory}\0{path}", self.branch);
-        if trust.checked.get(&id) == Some(head) {
-            return Ok(0);
-        }
-        if self.history.get().is_none() {
-            let _ = self
-                .history
-                .set(super::history::History::load(ws, root, head)?);
-        }
-        let history = self.history.get().ok_or_else(super::malformed)?;
-        trust.checked.insert(id, head.clone());
-        Ok(history.highest(path, directory, roster, serial))
+        scene: Scene<'_>,
+        now: &Version,
+        node: &Node,
+    ) -> Result<Option<Version>> {
+        let fork = self
+            .fork
+            .get_or_init(|| trust::fork(scene.ws, scene.root, self.lineage.head()));
+        let Some(bytes) = fork.as_ref().and_then(|commit| {
+            let at = format!("{commit}:{}", statement_path(&node.path));
+            trust::git(scene.ws, scene.root, &["cat-file", "blob", &at]).ok()
+        }) else {
+            return Ok(None);
+        };
+        let Ok(base) = Statement::parse(&bytes) else {
+            return Ok(None);
+        };
+        let base = Version::of(&base, &bytes);
+        let link = base != *now && self.lineage.builds_on(scene, node, &base)? == Some(true);
+        Ok(link.then_some(base))
     }
 }
 
@@ -306,8 +336,9 @@ impl Session {
         let delta = differences(ws, &roster, &declared.signers)?;
         let mut session = Self::snapshot(ws, self.options, roster, &mut trust, self.persist)?;
         if !delta.is_empty() {
-            eprintln!("safix: this edit changes the roster:\n{delta}");
-            if !self.options.accept_recipients && !confirm_access() {
+            let shown = format!("safix: this edit changes the roster:\n{delta}");
+            say!("{shown}");
+            if !self.options.accept_recipients && !approved(&shown) {
                 return Err(fail(
                     "Roster not approved. Review the recipient changes before retrying with --accept-recipients.",
                 ));
@@ -396,26 +427,31 @@ impl Session {
     }
 
     fn ensure(&self, ws: &Workspace, member: &str) -> Result<()> {
-        let Some(path) = self.documents.members.get(member) else {
+        let Some(path) = self.documents.layout.members.get(member) else {
             return Ok(());
         };
         if self.files()?.get(path).is_some_and(|doc| doc.loaded) {
             return Ok(());
         }
         let _lock = self.persist.then(|| trust::lock(ws)).transpose()?;
-        let mut trust = if self.persist {
-            let mut local = Trust::load(ws)?.ok_or_else(super::malformed)?;
-            if local.accept(ws, &trust::current(ws)?, None, self.options.allow_older)?
-                != self.roster
-            {
-                return Err(fail(
-                    "Trust changed while reading files. Review safix trust --show and retry.",
-                ));
-            }
-            local
+        let bytes = trust::current(ws)?;
+        let local = Trust::load(ws)?;
+        // SAFIX_TRUSTED_SIGNERS decides who may sign. What this clone has seen
+        // still decides what is old, and is not changed by such a run.
+        let (mut trust, roster) = if self.persist {
+            let mut local = local.ok_or_else(super::malformed)?;
+            let roster = local.accept(ws, &bytes, None, self.options.allow_older)?;
+            (local, roster)
         } else {
-            Trust::default()
+            let mut local = local.unwrap_or_default();
+            local.activate(&super::sha256_hex(&bytes));
+            (local, Roster::parse(&bytes)?)
         };
+        if roster != self.roster {
+            return Err(fail(
+                "Trust changed while reading files. Review safix trust --show and retry.",
+            ));
+        }
         self.documents
             .load(ws, ws.vault_root(), self, &mut trust, Some(path))?;
         if self.persist {
@@ -485,7 +521,7 @@ impl Session {
         ws: &Workspace,
         file: &str,
         author: &Author,
-        doc: &super::inventory::Document,
+        doc: &Document,
     ) -> Result<()> {
         super::permitted(&self.roster.signers, author.name(), Some(&doc.directory))?;
         let audience = crate::fix::file_audience(ws.audiences()?, file).ok_or_else(|| {
@@ -535,20 +571,20 @@ impl Session {
             return Ok(());
         }
         let holders = ws.recipients()?.holders_of(&gains);
-        eprintln!(
+        let shown = format!(
             "safix: {file}: gains access: {:?} {:?}",
             holders.named, holders.orphaned
         );
+        say!("{shown}");
+        // Who owns an entry comes from the unsigned declarations, so it cannot
+        // answer for anyone but the author.
         if bytes.is_none()
             && holders.orphaned.is_empty()
-            && holders
-                .named
-                .iter()
-                .all(|n| n == author.name() || doc.owners.contains(n))
+            && holders.named.iter().all(|n| n == author.name())
         {
             return Ok(());
         }
-        if !self.options.unattended && (self.options.accept_recipients || confirm_access()) {
+        if !self.options.unattended && (self.options.accept_recipients || approved(&shown)) {
             return Ok(());
         }
         Err(fail(format!(
@@ -564,10 +600,10 @@ impl Session {
         paths: &[String],
     ) -> Result<()> {
         let mut vault = self.files()?;
-        let mut pending = self.prepare(ws, &vault, self.root(), paths)?;
+        let mut pending = self.prepare(ws, &self.documents, &vault, ws.vault_root(), paths)?;
         if self.options.scope == Scope::Prune {
             for path in paths {
-                if self.documents.members.contains_key(path)
+                if self.documents.layout.members.contains_key(path)
                     || read(ws.vault_root(), path)?.is_some()
                 {
                     return Err(fail(format!(
@@ -582,8 +618,8 @@ impl Session {
             .as_ref()
             .map(|r| r.files.lock().map_err(|_| super::malformed()))
             .transpose()?;
-        let moved = if let Some(files) = &readable {
-            self.prepare(ws, files, self.readable_root(), paths)?
+        let moved = if let (Some(files), Some(snapshot)) = (&readable, &self.readable) {
+            self.prepare(ws, snapshot, files, ws.root(), paths)?
         } else {
             Changes::default()
         };
@@ -593,20 +629,13 @@ impl Session {
         pending.publish(
             ws,
             ws.vault_root(),
-            self.root(),
+            &self.documents,
             &mut vault,
             progress,
             message,
         )?;
-        if let Some(files) = &mut readable {
-            moved.publish(
-                ws,
-                ws.root(),
-                self.readable_root(),
-                files,
-                progress,
-                message,
-            )?;
+        if let (Some(files), Some(snapshot)) = (&mut readable, &self.readable) {
+            moved.publish(ws, ws.root(), snapshot, files, progress, message)?;
         }
         Ok(())
     }
@@ -614,10 +643,17 @@ impl Session {
     fn prepare(
         &self,
         ws: &Workspace,
+        snapshot: &Snapshot,
         files: &Inventory,
-        root: &Path,
+        checkout: &Path,
         paths: &[String],
     ) -> Result<Changes> {
+        let root = snapshot.directory.0.as_path();
+        let scene = Scene {
+            ws,
+            root: checkout,
+            roster: &self.roster,
+        };
         let mut changes = Changes::default();
         for (path, doc) in files {
             if !paths.is_empty() && !paths.iter().any(|p| doc.paths.contains(p)) {
@@ -647,7 +683,7 @@ impl Session {
             }
             let author = self.author(ws)?;
             super::permitted(&self.roster.signers, author.name(), Some(&doc.directory))?;
-            let parents: Vec<_> = doc.statement.as_deref().into_iter().collect();
+            let parents = snapshot.parents(scene, path, doc)?;
             let next = doc.signed(root, path, &self.roster, author, &parents)?;
             changes.prepared.insert(path.clone(), next);
             changes.changed.extend(diff);
@@ -667,7 +703,7 @@ impl Changes {
         self,
         ws: &Workspace,
         root: &Path,
-        source: &Path,
+        snapshot: &Snapshot,
         files: &mut Inventory,
         progress: &dyn Progress,
         message: &str,
@@ -679,6 +715,7 @@ impl Changes {
         if changed.is_empty() {
             return Ok(());
         }
+        let source = snapshot.directory.0.as_path();
         for member in &changed {
             if let Some(bytes) = read(source, member)? {
                 put(root, member, &bytes)?;
@@ -688,25 +725,25 @@ impl Changes {
         }
         let _lock = trust::lock(ws)?;
         let mut local = Trust::load(ws)?;
-        let branch = trust::branch(ws, root)?;
         for (path, next) in prepared {
             let at = statement_path(&path);
+            let doc = files.get_mut(&path).ok_or_else(super::malformed)?;
             if let Some(bytes) = &next {
                 put(root, &at, bytes)?;
                 if let Some(trust) = &mut local {
-                    trust.observe(
-                        &branch,
+                    trust.remember(
+                        &snapshot.line,
                         &path,
-                        super::Statement::parse(bytes)?.serial,
-                        0,
-                        true,
-                    )?;
+                        Version::of(&Statement::parse(bytes)?, bytes),
+                        (root == ws.vault_root()).then_some(&doc.entries),
+                    );
                 }
             } else {
                 remove(root, &at)?;
             }
             changed.insert(at);
-            files.get_mut(&path).ok_or_else(super::malformed)?.statement = next;
+            doc.statement = next;
+            doc.admitted = false;
         }
         let identity = ws.git().author_identity(ws.root())?;
         crate::git::commit_written_files(
@@ -724,19 +761,6 @@ impl Changes {
     }
 }
 
-fn confirm_access() -> bool {
-    use std::io::{BufRead as _, Write as _};
-    let Ok(mut tty) = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open("/dev/tty")
-    else {
-        return false;
-    };
-    let mut response = String::new();
-    write!(tty, "Allow this change? [y/N] ").is_ok()
-        && std::io::BufReader::new(tty)
-            .read_line(&mut response)
-            .is_ok()
-        && matches!(response.trim(), "y" | "yes")
+fn approved(shown: &str) -> bool {
+    ask(shown, "Allow this change? [y/N] ") == Some(true)
 }

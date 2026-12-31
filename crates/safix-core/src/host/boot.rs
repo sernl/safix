@@ -351,7 +351,7 @@ fn kernels(builder: Builder, removing: bool) -> Result<Vec<(String, PathBuf)>> {
             } else {
                 "not managed by safix"
             };
-            eprintln!("safix: skipping {}: {note}", path.display());
+            crate::terminal::say!("safix: skipping {}: {note}", path.display());
         }
     }
     if images.is_empty() {

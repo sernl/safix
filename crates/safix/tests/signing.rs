@@ -134,6 +134,267 @@ pass = {{ path = "alice/api" }}
     }
 }
 
+fn pin(p: &Project) -> String {
+    let public = fs::read_to_string(format!("{}.pub", p.key)).unwrap();
+    safix_core::signing::fingerprint(public.trim()).unwrap()
+}
+
+#[test]
+fn security_review_shows_recipients_before_adopting_or_replacing_trust() {
+    let p = Project::new();
+    let f = &p.fixture;
+    let show = p.run(&["trust", "--show"], None).expect_success("trust");
+    assert!(
+        show.stderr.contains(&f.alice)
+            && show
+                .stderr
+                .contains(&format!("SAFIX_TRUSTED_SIGNERS={}", pin(&p)))
+    );
+    let path = f.repo.join("safix.toml");
+    let original = fs::read_to_string(&path).unwrap();
+    fs::write(&path, original.replace(&f.alice, &f.bob)).unwrap();
+    f.git(&["commit", "-qam", "replace a recipient"]);
+    let refuse = p.run(&["sign", "--new-roster"], Some("no\n"));
+    assert!(
+        !refuse.succeeded() && refuse.stderr.contains(&f.alice) && refuse.stderr.contains(&f.bob),
+        "{}",
+        refuse.stderr
+    );
+}
+
+#[test]
+fn security_review_pins_all_and_only_unrestricted_keys() {
+    let p = Project::new();
+    let f = &p.fixture;
+    let (_, public) = f.signing_key("restricted");
+    let path = f.repo.join("safix.toml");
+    let original = fs::read_to_string(&path).unwrap();
+    fs::write(
+        &path,
+        format!(
+            "{original}\n[signing.signers.bob]\nkey = '{}'\ndirectories = ['internal']\n",
+            public.trim()
+        ),
+    )
+    .unwrap();
+    f.git(&["commit", "-qam", "scope a signer"]);
+    p.run(&["sign", "--new-roster"], Some("yes\n"))
+        .expect_success("new roster");
+    fs::remove_file(f.repo.join(".git/safix-trust")).unwrap();
+    let check = |pins: &str| {
+        f.run_env(
+            &["get", "alice", "api_token"],
+            None,
+            &[("SAFIX_TRUSTED_SIGNERS", pins)],
+        )
+    };
+    let all = format!(
+        "{},{}",
+        pin(&p),
+        safix_core::signing::fingerprint(public.trim()).unwrap()
+    );
+    assert!(!check(&all).succeeded());
+    assert_eq!(
+        check(&pin(&p)).expect_success("unrestricted pins").stdout,
+        b"original"
+    );
+}
+
+#[test]
+fn security_review_a_forced_reset_cannot_hide_behind_ci_pins() {
+    let p = Project::new();
+    let f = &p.fixture;
+    p.set("later").expect_success("rotate");
+    f.git(&["reset", "--hard", "HEAD^"]);
+    let read = ["get", "alice", "api_token"];
+    assert!(!p.run(&read, None).succeeded());
+    let replay = f.run_env(&read, None, &[("SAFIX_TRUSTED_SIGNERS", &pin(&p))]);
+    assert!(
+        !replay.succeeded() && replay.stderr.contains("newer version"),
+        "{}",
+        replay.stderr
+    );
+}
+
+#[test]
+fn security_review_a_detached_checkout_cannot_change_its_replay_anchor() {
+    let p = Project::new();
+    let f = &p.fixture;
+    f.git(&["branch", "-M", "main"]);
+    p.set("later").expect_success("rotate");
+    f.git(&["switch", "--detach", "HEAD^"]);
+    f.git(&["update-ref", "refs/remotes/origin/other", "HEAD"]);
+    f.git(&[
+        "symbolic-ref",
+        "refs/remotes/origin/HEAD",
+        "refs/remotes/origin/other",
+    ]);
+    let replay = p.run(&["get", "alice", "api_token"], None);
+    assert!(
+        !replay.succeeded() && replay.stderr.contains("newer version"),
+        "{}",
+        replay.stderr
+    );
+}
+
+#[test]
+fn security_review_siblings_are_not_successors_even_at_a_higher_serial() {
+    let p = Project::new();
+    let f = &p.fixture;
+    let initial = f.git(&["branch", "--show-current"]);
+    f.git(&["switch", "-qc", "sibling"]);
+    p.set("different").expect_success("other write");
+    p.set("unrelated").expect_success("advance sibling");
+    f.git(&["switch", "-q", initial.trim()]);
+    p.set("rotated").expect_success("rotate");
+    f.git(&["restore", "--source=sibling", "--", "."]);
+    f.git(&["commit", "-qam", "transplant sibling"]);
+    let read = ["get", "alice", "api_token"];
+    assert!(!p.run(&read, None).succeeded());
+    fs::remove_file(f.repo.join(".git/safix-trust")).unwrap();
+    let replay = f.run_env(&read, None, &[("SAFIX_TRUSTED_SIGNERS", &pin(&p))]);
+    assert!(
+        !replay.succeeded() && replay.stderr.contains("merge"),
+        "{}",
+        replay.stderr
+    );
+}
+
+#[test]
+fn security_review_removed_signers_still_count_in_history() {
+    let p = Project::new();
+    let f = &p.fixture;
+    let (bob, public) = f.signing_key("bob");
+    let path = f.repo.join("safix.toml");
+    let original = fs::read_to_string(&path).unwrap();
+    fs::write(
+        &path,
+        format!(
+            "{original}\n[signing.signers.bob]\nkey = '{}'\n",
+            public.trim()
+        ),
+    )
+    .unwrap();
+    f.git(&["commit", "-qam", "add bob"]);
+    p.run(&["sign", "--roster"], Some("yes\n"))
+        .expect_success("add");
+    let before = f.git(&["rev-parse", "HEAD"]);
+    f.run_env(
+        &["set", "alice", "api_token"],
+        Some("rotated"),
+        &[("SAFIX_SIGNING_KEY", bob.to_str().unwrap())],
+    )
+    .expect_success("write as bob");
+    fs::write(&path, original).unwrap();
+    f.git(&["commit", "-qam", "remove bob"]);
+    p.run(&["sign", "--roster"], Some("yes\n"))
+        .expect_success("remove");
+    f.git(&[
+        "restore",
+        "--source",
+        before.trim(),
+        "--",
+        ".",
+        ":!.safix/roster",
+        ":!.safix/rosters",
+        ":!safix.toml",
+    ]);
+    f.git(&["commit", "-qam", "restore old statement"]);
+    fs::remove_file(f.repo.join(".git/safix-trust")).unwrap();
+    let replay = f.run_env(
+        &["get", "alice", "api_token"],
+        None,
+        &[("SAFIX_TRUSTED_SIGNERS", &pin(&p))],
+    );
+    assert!(
+        !replay.succeeded() && replay.stderr.contains("newer version"),
+        "{}",
+        replay.stderr
+    );
+}
+
+#[test]
+fn security_review_signing_an_older_version_identifies_it_and_extends_the_newer_tip() {
+    let p = Project::new();
+    let f = &p.fixture;
+    let file = p.document();
+    let original = f.git(&["rev-parse", "HEAD"]);
+    p.set("later").expect_success("rotate");
+    f.git(&["restore", "--source=HEAD^", "--", "."]);
+    f.git(&["commit", "-qam", "restore an old revision"]);
+    let sign = p
+        .run(&["sign", &file], Some("yes\n"))
+        .expect_success("deliberate rollback");
+    assert!(
+        sign.stderr.contains("older version")
+            && sign.stderr.contains(original.trim())
+            && sign.stderr.contains("serial 1")
+            && sign.stderr.contains(&f.alice),
+        "{}",
+        sign.stderr
+    );
+    let record = fs::read(f.repo.join(safix_core::signing::statement_path(&file))).unwrap();
+    assert_eq!(
+        safix_core::signing::Statement::parse(&record)
+            .unwrap()
+            .serial,
+        3
+    );
+    assert_eq!(
+        p.run(&["get", "alice", "api_token"], None)
+            .expect_success("reviewed")
+            .stdout,
+        b"original"
+    );
+}
+
+#[test]
+fn security_review_a_retired_file_requires_a_fresh_signature() {
+    let p = Project::new();
+    let f = &p.fixture;
+    let file = p.document();
+    let path = f.repo.join("safix.toml");
+    let original = fs::read_to_string(&path).unwrap();
+    let original = format!("{original}\n[users.bob]\nrecipient = '{}'\n", f.bob);
+    fs::write(&path, &original).unwrap();
+    f.git(&["commit", "-qam", "declare bob"]);
+    p.run(&["sign", "--roster"], Some("yes\n"))
+        .expect_success("roster");
+    fs::write(
+        &path,
+        original.replace(
+            "held_by = \"alice\"",
+            "held_by = \"alice\", shared_with = ['bob']",
+        ),
+    )
+    .unwrap();
+    f.git(&["commit", "-qam", "move token"]);
+    p.run(
+        &["--accept-recipients", "set", "alice", "api_token"],
+        Some("rotated"),
+    )
+    .expect_success("move");
+    let read = ["get", "alice", "api_token"];
+    assert_eq!(
+        p.run(&read, None).expect_success("rotated").stdout,
+        b"rotated"
+    );
+    fs::write(&path, original).unwrap();
+    f.git(&["commit", "-qam", "restore former placement"]);
+    let replay = p.run(&read, None);
+    assert!(
+        !replay.succeeded() && replay.stderr.contains("retired"),
+        "{}",
+        replay.stderr
+    );
+    p.run(&["sign", &file], Some("yes\n"))
+        .expect_success("review move back");
+    assert_eq!(
+        p.run(&read, None).expect_success("reviewed move").stdout,
+        b"original"
+    );
+}
+
 #[test]
 fn revoked_signatures_need_review_without_resetting_serials() {
     let mut p = Project::new();
@@ -1039,6 +1300,15 @@ fn independent_roster_updates_need_both_parents_and_approval() {
 
 #[test]
 fn sharing_with_an_existing_reader_needs_explicit_approval() {
+    sharing_needs_approval("held_by = 'alice', shared_with = ['bob']");
+}
+
+#[test]
+fn security_review_a_new_carrier_needs_approval() {
+    sharing_needs_approval("carried_by = ['alice', 'bob'], shared = true");
+}
+
+fn sharing_needs_approval(grant: &str) {
     let p = Project::new();
     let path = p.fixture.repo.join("safix.toml");
     let mut toml = fs::read_to_string(&path).unwrap();
@@ -1060,7 +1330,7 @@ fn sharing_with_an_existing_reader_needs_explicit_approval() {
         path,
         toml.replace(
             "[profiles.default]",
-            "[profiles.default]\nSHARED_TOKEN = { held_by = \"alice\", shared_with = [\"bob\"] }",
+            &format!("[profiles.default]\nSHARED_TOKEN = {{ {grant} }}"),
         ),
     )
     .unwrap();

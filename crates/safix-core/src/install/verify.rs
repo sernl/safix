@@ -61,7 +61,6 @@ impl Inventory {
             path,
             &self.directory,
         )?;
-        record.verify_members(self.members.keys().map(String::as_str))?;
         for (name, source) in &self.members {
             if let Some(source) = source {
                 if name == path

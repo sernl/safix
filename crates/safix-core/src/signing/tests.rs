@@ -2,6 +2,73 @@ use super::*;
 use std::process::Command;
 
 #[test]
+fn trust_rejects_a_forged_roster_that_lists_genuine_signers() -> Result<()> {
+    let home = ssh::Directory::new()?;
+    let make = |name: &str| {
+        let key = home.0.join(name);
+        assert!(
+            Command::new("ssh-keygen")
+                .env("HOME", &home.0)
+                .args(["-q", "-t", "ed25519", "-N", "", "-f"])
+                .arg(&key)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let public = std::fs::read_to_string(key.with_extension("pub")).unwrap();
+        (
+            key,
+            Signer {
+                key: public.trim().into(),
+                directories: None,
+            },
+        )
+    };
+    let (key, attacker) = make("other");
+    let (_, genuine) = make("genuine");
+    let mut roster = Roster {
+        version: 1,
+        repository: repository_id()?,
+        serial: 1,
+        parents: BTreeSet::new(),
+        signers: Signers::from([("alice".into(), attacker)]),
+        recipients: BTreeMap::new(),
+        signer: "alice".into(),
+    };
+    let author = Author::probe(&key, &roster.signers)?;
+    let root = roster.sign(&author, &roster.signers)?;
+    roster.signers.insert("alice".into(), genuine);
+    roster.serial = 2;
+    roster.parents.insert(sha256_hex(&root));
+    roster
+        .recipients
+        .insert("bob".into(), BTreeSet::from(["replacement".into()]));
+    let forged = signed(&roster, &author, ROSTER)?;
+    assert!(trust::Chain::verify(&forged, None, |_| Ok(root.clone())).is_err());
+    Ok(())
+}
+
+#[test]
+fn roster_changes_cannot_rewrite_a_terminal_line() -> Result<()> {
+    let roster = Roster {
+        version: 1,
+        repository: repository_id()?,
+        serial: 1,
+        parents: BTreeSet::new(),
+        signers: Signers::new(),
+        recipients: BTreeMap::new(),
+        signer: "alice".into(),
+    };
+    let delta = session::roster_delta(
+        &roster,
+        &roster.signers,
+        &BTreeMap::from([("bob\x1b[2J\nreviewed".to_owned(), BTreeSet::new())]),
+    )?;
+    assert!(!delta.contains('\x1b') && delta.lines().count() == 1 && delta.contains("bob"));
+    Ok(())
+}
+
+#[test]
 fn signature_binds_path_bytes_absence_and_directory_authority() -> Result<()> {
     let home = ssh::Directory::new()?;
     let key = home.0.join("id");
@@ -51,11 +118,10 @@ fn signature_binds_path_bytes_absence_and_directory_authority() -> Result<()> {
     let signed = record.sign(&author, &signers, directory)?;
     assert!(!String::from_utf8_lossy(&signed).contains("private"));
     let checked = verify_file(&signed, &repository, &signers, path, bytes, directory)?;
-    checked.verify_members([path, "records/stamp"])?;
-    assert!(checked.verify_members([path]).is_err());
+    checked.verify_bytes("records/declared-later", None)?;
     assert!(
         checked
-            .verify_members([path, "records/stamp", "unrelated"])
+            .verify_bytes("records/declared-later", Some(b"added"))
             .is_err()
     );
     assert_eq!(checked.serial, 1);

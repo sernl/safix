@@ -185,7 +185,7 @@ pub(super) fn verify_checked(
 
 fn sign(path: &Path, namespace: &str, body: &[u8], hardware: bool) -> Result<Vec<u8>> {
     if hardware {
-        eprintln!("safix: touch your SSH security key if prompted.");
+        crate::terminal::say!("safix: touch your SSH security key if prompted.");
     }
     let out = run(
         program()

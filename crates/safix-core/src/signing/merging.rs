@@ -1,10 +1,11 @@
 //! Keep the authenticated Git objects themselves until resolution has finished.
 use super::{
-    Author, BTreeSet, Result, Roster, Statement, Workspace, fail,
-    inventory::{Inventory, inventory},
+    Author, BTreeSet, Result, Roster, Statement, Version, Workspace, fail,
+    history::{Lineage, STATEMENTS, Scene},
+    inventory::{Document, Inventory, inventory},
     session::{differences, subjects},
     sha256_hex, statement_path,
-    trust::{self, CURRENT, Trust},
+    trust::{self, CURRENT, Subject, Trust},
 };
 use crate::{
     generate::Interaction,
@@ -112,10 +113,10 @@ fn merge_roster(
 
 fn verify_side(
     file: &str,
-    doc: &super::inventory::Document,
+    doc: &Document,
     roster: &Roster,
     side: &Files,
-) -> Result<u64> {
+) -> Result<Option<Statement>> {
     let Some(bytes) = require(side, &statement_path(file))? else {
         if doc
             .paths
@@ -126,7 +127,7 @@ fn verify_side(
                 "Unsigned merge input for {file}. Restore its statement."
             )));
         }
-        return Ok(0);
+        return Ok(None);
     };
     let record = Statement::verify(
         bytes,
@@ -135,27 +136,38 @@ fn verify_side(
         file,
         &doc.directory,
     )?;
-    record.verify_members(doc.paths.iter().map(String::as_str))?;
     for member in &doc.paths {
         record.verify_bytes(member, require(side, member)?)?;
     }
-    Ok(record.serial)
+    Ok(Some(record))
 }
 
 fn verify_tip(
     file: &str,
-    doc: &super::inventory::Document,
-    roster: &Roster,
+    doc: &Document,
+    scene: Scene<'_>,
     side: &Files,
-    history: &super::history::History,
-) -> Result<u64> {
-    let serial = verify_side(file, doc, roster, side)?;
-    if serial < history.highest(file, &doc.directory, roster, serial) {
+    lineage: &Lineage,
+) -> Result<()> {
+    let record = verify_side(file, doc, scene.roster, side)?;
+    let bytes = require(side, &statement_path(file))?;
+    let node = bytes.map(|bytes| lineage.read(bytes)).transpose()?;
+    let version = record
+        .zip(bytes)
+        .map(|(record, bytes)| Version::of(&record, bytes));
+    let passed = lineage.passed_over(
+        scene,
+        file,
+        &doc.directory,
+        version.as_ref().zip(node.as_ref()),
+    )?;
+    if let Some(passed) = passed {
         return Err(fail(format!(
-            "Older signed input for {file}. Restore the newer version before merging."
+            "One side of the merge holds a version of {file} that does not build on version {} in its own history. Restore the version that does, or review it with safix sign {file} on that branch, before merging.",
+            passed.serial
         )));
     }
-    Ok(serial)
+    Ok(())
 }
 
 impl Merging {
@@ -186,14 +198,19 @@ impl Merging {
             return Ok(None);
         };
         let roster = &session.roster;
-        let history = super::history::History::load(ws, repo.root, incoming)?;
+        let lineage = Lineage::at(STATEMENTS, repo.text(&["rev-parse", "--verify", incoming])?);
+        let scene = Scene {
+            ws,
+            root: repo.root,
+            roster,
+        };
         let author = Author::local(ws.root(), repo.root, &roster.signers)?;
         for (file, doc) in inventory(ws)? {
             let mut side = Files::new();
             for path in doc.paths.iter().chain([&statement_path(&file)]) {
                 side.insert(path.clone(), repo.at(incoming, path)?);
             }
-            verify_tip(&file, &doc, roster, &side, &history)?;
+            verify_tip(&file, &doc, scene, &side, &lineage)?;
         }
         Ok(Some(author))
     }
@@ -230,9 +247,17 @@ impl Merging {
             current.verify_vault(ws)?;
         }
         let documents = inventory(ws)?;
-        let branch = trust::branch(ws, repo.root)?;
-        let history = super::history::History::load(ws, repo.root, "HEAD")?;
-        let incoming = super::history::History::load(ws, repo.root, &operation.incoming)?;
+        let line = trust::line(ws, repo.root)?;
+        let history = Lineage::at(STATEMENTS, trust::head(ws, repo.root)?);
+        let incoming = Lineage::at(
+            STATEMENTS,
+            repo.text(&["rev-parse", "--verify", operation.incoming.as_str()])?,
+        );
+        let scene = Scene {
+            ws,
+            root: repo.root,
+            roster: &roster,
+        };
         let common = repo.text(&["merge-base", "HEAD", &operation.incoming])?;
         let mut ours = Files::new();
         let mut theirs = Files::new();
@@ -272,9 +297,20 @@ impl Merging {
                     staged.insert(member.clone(), data);
                 }
             }
-            let current = verify_tip(file, doc, &roster, &ours, &history)?;
-            local.observe(&branch, file, current, 0, false)?;
-            verify_tip(file, doc, &roster, &theirs, &incoming)?;
+            verify_tip(file, doc, scene, &ours, &history)?;
+            local.observe(
+                scene,
+                &history,
+                &line,
+                Subject {
+                    path: file,
+                    directory: &doc.directory,
+                    bytes: require(&ours, &statement)?,
+                    entries: Some(&doc.entries),
+                },
+                false,
+            )?;
+            verify_tip(file, doc, scene, &theirs, &incoming)?;
             if touched {
                 verify_side(file, doc, &roster, &base)?;
             } else {
