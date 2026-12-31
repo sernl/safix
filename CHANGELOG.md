@@ -49,11 +49,18 @@ A change to it is a breaking change whether or not any rust changed.
 - Without Nix, use a Git submodule or a nested clone for the vault.
   Safix records changes to a submodule separately and `safix check` reports a different checkout.
 
+### Security
+
+- Safix disables ordinary core files for itself and its tools, but restores your limit for a command started with `safix run`.
+  [Crash collectors](docs/concepts/threat-model.md#hibernation-and-copies-of-memory) may still save memory.
+- On macOS, safix ends a generator's process group when the script or validation finishes, fails or is interrupted.
+
 ### Fixed
 
 - `safix group remove` removes repeated names and refuses to delete another member on the same line of a multiline Nix list.
 - `safix rotation unset` keeps the entry when the rotation setting was its only field in `safix.toml`.
 - Without Nix, `safix set` warns when a pending machine cannot yet read the value, and `safix check` names its TOML declaration.
+- On macOS a generator can write its outputs when its staging directory is reached through a symbolic link such as `/tmp`.
 - A system without a `keys` group now uses root's group for store directories rather than `nogroup`.
 - `safix check` and commands that read an unmerged document now name the file and point to `safix merge`.
 - Evaluating a profile resolved every declaration again for each name its person holds, and since 0.7.0 twice for each, so a home-manager profile of a person with several hundred names took 46 seconds of processor time to evaluate where it now takes 13.

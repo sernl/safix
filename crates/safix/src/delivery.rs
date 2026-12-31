@@ -187,7 +187,9 @@ pub(crate) fn run_command(arguments: &[String]) -> Result<ExitCode, Refusal> {
     // Announced before the spawn, because the child runs before the spawn
     // returns it, and a signal caught in between is the child's.
     let starting = scratch::delivering();
+    crate::core_limit(true);
     let spawned = child.spawn();
+    crate::core_limit(false);
     match &spawned {
         Ok(spawned) => starting.started(spawned.id()),
         Err(_) => drop(starting),

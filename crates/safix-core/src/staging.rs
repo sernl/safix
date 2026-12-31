@@ -307,6 +307,15 @@ impl Staging {
     /// The order is the one [`crate::scratch`] states and is not tidiness:
     /// registering after creation opens exactly the window a signal arrives in.
     fn create_in(mount: &Path, verify: bool) -> Result<Self> {
+        // Seatbelt compares physical paths. Use the same spelling in the
+        // profile, working directory, environment and cleanup registry.
+        #[cfg(target_os = "macos")]
+        let mount = mount
+            .canonicalize()
+            .map_err(|cause| Error::StagingUnusable {
+                path: mount.display().to_string(),
+                cause,
+            })?;
         let sequence = SEQUENCE.fetch_add(1, Ordering::SeqCst);
         let root = mount.join(format!("{ROOT_PREFIX}{}-{sequence}", std::process::id()));
 

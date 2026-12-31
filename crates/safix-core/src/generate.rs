@@ -983,14 +983,7 @@ fn mint(
     // borrows that discipline rather than having one of its own. The reason
     // specific to here is that the thing the sweep would remove is the staging
     // root the script is still writing into.
-    let finished = {
-        let _quiet = scratch::quiet();
-        let mut child = command.spawn().map_err(|_| failed(127))?;
-        let relay = Relay::of(&mut child);
-        let waited = child.wait();
-        relay.finish();
-        waited.map_err(|_| failed(127))?
-    };
+    let finished = run_fragment(&mut command, None).map_err(|_| failed(127))?;
 
     // Before the status is interpreted, not after. A script the operator
     // interrupted is a child that died on a signal, so it has no exit code and
@@ -1239,6 +1232,83 @@ pub(crate) fn stopped(finished: std::process::ExitStatus) -> Option<i32> {
     Some(status)
 }
 
+/// The sweep must wait for the fragment and its background processes, even
+/// while a validation is blocked accepting its candidate.
+fn run_fragment(
+    command: &mut std::process::Command,
+    candidate: Option<&Secret>,
+) -> std::io::Result<std::process::ExitStatus> {
+    let _quiet = scratch::quiet();
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::process::CommandExt as _;
+        command.process_group(0);
+    }
+    let mut child = command.spawn()?;
+    let relay = Relay::of(&mut child);
+    let input = child.stdin.take();
+    let feed = move || match (candidate, input) {
+        (Some(value), Some(mut pipe)) => value.write_to(&mut pipe),
+        (Some(_), None) => Err(std::io::Error::other(
+            "validation input pipe is unavailable",
+        )),
+        (None, _) => Ok(()),
+    };
+    #[cfg(target_os = "macos")]
+    let (written, waited) = std::thread::scope(|scope| {
+        // A background job can keep stdin open after the shell exits.
+        let writer = candidate.map(|_| scope.spawn(feed));
+        let waited = wait_group(&mut child);
+        let written = writer.map_or(Ok(()), |thread| {
+            thread
+                .join()
+                .map_err(|_| std::io::Error::other("validation input failed"))?
+        });
+        (written, waited)
+    });
+    #[cfg(not(target_os = "macos"))]
+    let (written, waited) = (feed(), child.wait());
+    relay.finish();
+    let status = waited?;
+    if status.success() {
+        written?;
+    }
+    Ok(status)
+}
+
+/// Keep the leader unreaped until the group is signalled, so the kernel
+/// cannot reuse its identifier for an unrelated process.
+#[cfg(target_os = "macos")]
+fn wait_group(child: &mut Child) -> std::io::Result<std::process::ExitStatus> {
+    use rustix::io::Errno;
+    use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, kill_process_group, waitid};
+
+    let group = Pid::from_child(child);
+    let options = WaitIdOptions::EXITED | WaitIdOptions::NOWAIT | WaitIdOptions::NOHANG;
+    let observed = loop {
+        if scratch::interrupted().is_some() {
+            break Ok(());
+        }
+        match waitid(WaitId::Pid(group), options) {
+            Ok(Some(_)) => break Ok(()),
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(10)),
+            Err(Errno::INTR) => {}
+            Err(error) => break Err(error),
+        }
+    };
+    let ended = kill_process_group(group, Signal::KILL);
+    let waited = child.wait();
+    observed?;
+    // Darwin returns EPERM when the only member is the unreaped zombie.
+    // A live leader, including one interrupted by the operator, is signalable.
+    if let Err(error) = ended
+        && !matches!(error, Errno::SRCH | Errno::PERM)
+    {
+        return Err(error.into());
+    }
+    waited
+}
+
 /// The entry's validation fragment, judging one candidate value.
 ///
 /// `$out_name` names which output is being judged, so one fragment can cover a
@@ -1272,21 +1342,7 @@ fn validate(
         output: output.to_owned(),
     };
 
-    let mut child = command.spawn().map_err(|_| rejected())?;
-    let relay = Relay::of(&mut child);
-    let written = match child.stdin.take() {
-        Some(mut stdin) => value.write_to(&mut stdin),
-        None => Err(std::io::Error::other(
-            "validation input pipe is unavailable",
-        )),
-    };
-
-    let finished = {
-        let _quiet = scratch::quiet();
-        let waited = child.wait();
-        relay.finish();
-        waited.map_err(|_| rejected())?
-    };
+    let finished = run_fragment(&mut command, Some(value)).map_err(|_| rejected())?;
 
     // The same reading as in `mint`: an interrupted validation is a child that
     // died on a signal, and calling that a rejected candidate would tell the
@@ -1294,7 +1350,6 @@ fn validate(
     if let Some(status) = stopped(finished) {
         return Ok(Step::Stopped(status));
     }
-    written.map_err(|_| rejected())?;
 
     if finished.success() {
         Ok(Step::Done(()))
