@@ -619,7 +619,7 @@ in
           in
           {
             inherit (v) namingKey;
-            root = if v ? root then self.outPath + "/${v.root}" else self.outPath;
+            root = if v ? root then self.outPath + "/${v.root}" else lib.mkDefault self.outPath;
           }
         );
       }

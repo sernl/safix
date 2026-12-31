@@ -105,10 +105,11 @@ impl Fleet {
             .machines
             .iter()
             .map(|(n, m)| {
-                let mut row = json!({"owner":m.owner,"tags":m.tags});
-                if m.pending {
-                    row["pending"] = json!(true);
-                }
+                let row = if m.pending {
+                    json!({"owner":m.owner,"tags":m.tags,"pending":true})
+                } else {
+                    json!({"owner":m.owner,"tags":m.tags})
+                };
                 (n.clone(), row)
             })
             .collect();
@@ -314,10 +315,11 @@ impl Registry {
             }
         }
         while !open.is_empty() {
-            let Some(&ready) = open
-                .iter()
-                .find(|g| f.groups[**g].members.iter().all(|m| !open.contains(m)))
-            else {
+            let Some(&ready) = open.iter().find(|g| {
+                f.groups
+                    .get(**g)
+                    .is_some_and(|group| group.members.iter().all(|m| !open.contains(m)))
+            }) else {
                 return Err(refuse.at("[groups]", "membership cycle"));
             };
             open.remove(ready);

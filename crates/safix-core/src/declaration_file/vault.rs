@@ -5,56 +5,42 @@ use crate::Result;
 use serde_json::{Map, Value, json};
 
 impl Registry {
-    fn opaque(&self, tag: &str, path: &str) -> String {
+    fn opaque(&self, key: &str, tag: &str, path: &str) -> String {
         let root = match tag {
             "public" => &self.storage.plaintext_outputs,
             "key" | "secrets" => &self.storage.encrypted,
             _ => &self.storage.generator_records,
         };
-        let relative = &path[root.len() + 1..];
-        let key = &self
-            .fleet
-            .vault
-            .as_ref()
-            .expect("vault names need a vault")
-            .naming_key;
+        let relative = path.split_at(root.len()).1.trim_start_matches('/');
         crate::digest::sha256_hex(format!("{key}|{tag}|{relative}").as_bytes())
     }
     pub(super) fn document(&self, file: &str, format: &str) -> String {
-        if self.fleet.vault.is_none() {
-            return file.to_owned();
-        }
-        format!("secrets/{}.{format}", self.opaque("secrets", file))
+        self.fleet.vault.as_ref().map_or_else(
+            || file.to_owned(),
+            |v| {
+                format!(
+                    "secrets/{}.{format}",
+                    self.opaque(&v.naming_key, "secrets", file)
+                )
+            },
+        )
     }
     pub(super) fn field(&self, file: &str, key: &str) -> String {
-        if self.fleet.vault.is_none() || key.is_empty() {
-            return key.to_owned();
-        }
-        self.opaque("key", &format!("{file}#{key}"))
+        self.fleet
+            .vault
+            .as_ref()
+            .filter(|_| !key.is_empty())
+            .map_or_else(
+                || key.to_owned(),
+                |v| self.opaque(&v.naming_key, "key", &format!("{file}#{key}")),
+            )
     }
-    pub(super) fn remap(&self, p: &mut Value) {
-        if self.fleet.vault.is_none() {
-            return;
-        }
-        let file = p["file"].take();
-        let logical = file.as_str().expect("document path");
-        let key = p["key"].take();
-        p["key"] = json!(self.field(logical, key.as_str().expect("document key")));
-        p["file"] = json!(self.document(logical, p["format"].as_str().expect("entry format")));
-        p["logicalKey"] = key;
-        p["logicalFile"] = file;
-        for (source, target, tag, bucket) in [
-            ("public", "logicalPublic", "public", "public"),
-            ("definitionRecord", "logicalRecord", "state", "state"),
-            ("stampRecord", "logicalStamp", "stamps", "state"),
-            ("audienceRecord", "logicalAudience", "audience", "state"),
-        ] {
-            let value = p[source].take();
-            if let Some(path) = value.as_str() {
-                p[source] = json!(format!("{bucket}/{}", self.opaque(tag, path)));
-                p[target] = value;
-            }
-        }
+    pub(super) fn stored_path<'a>(&self, tag: &str, path: &'a str) -> std::borrow::Cow<'a, str> {
+        let Some(vault) = &self.fleet.vault else {
+            return path.into();
+        };
+        let bucket = if tag == "public" { "public" } else { "state" };
+        format!("{bucket}/{}", self.opaque(&vault.naming_key, tag, path)).into()
     }
     pub(super) fn validate_vault(&self, refuse: &Refuse<'_>) -> Result<()> {
         if let Some(vault) = &self.fleet.vault {
@@ -87,7 +73,8 @@ impl Resolved<'_> {
                     if self.registry.fleet.vault.is_some() {
                         file == &self.registry.document(&row.file, &row.format)
                     } else if row.legacy {
-                        super::resolve::dir_of(file) == row.dir && file.ends_with(".yaml")
+                        super::resolve::dir_of(file) == row.dir
+                            && file.strip_suffix(".yaml").is_some()
                     } else {
                         file == &row.file
                     }
@@ -101,35 +88,45 @@ impl Resolved<'_> {
         }
         Ok(())
     }
-    pub(super) fn documents(&self, logical: Map<String, Value>) -> Value {
+    pub(super) fn documents(&self) -> Value {
         let registry = self.registry;
-        if registry.fleet.vault.is_none() {
-            return Value::Object(logical);
-        }
-        let shared: Vec<_> = registry
-            .catalogue
-            .iter()
-            .filter(|(_, e)| e.shared)
-            .map(|(n, e)| entry_key(e, n))
-            .filter(|k| !k.is_empty())
-            .collect();
-        Value::Object(
-            logical
-                .into_iter()
-                .map(|(file, mut row)| {
-                    let mut keys = Map::new();
-                    if row["legacy"] == true {
-                        for key in &shared {
-                            keys.insert(key.clone(), json!(registry.field(&file, key)));
+        let vault = registry.fleet.vault.is_some();
+        let mut shared = std::collections::BTreeSet::new();
+        if vault {
+            for (owner, person) in &registry.users {
+                for name in &person.carries {
+                    if registry.is_shared(owner, name)
+                        && let Some(entry) = registry.own_entry(owner, name)
+                    {
+                        let key = entry_key(entry, name);
+                        if !key.is_empty() {
+                            shared.insert(key);
                         }
                     }
-                    row["legacy"] = Value::Bool(false);
-                    row["dir"] = json!("secrets");
-                    row["sharedKeys"] = Value::Object(keys);
-                    (
-                        registry.document(&file, row["format"].as_str().expect("document format")),
-                        row,
-                    )
+                }
+            }
+        }
+        Value::Object(
+            self.audiences
+                .iter()
+                .map(|(file, row)| {
+                    let mut doc = json!({
+                        "audience": row.audience,
+                        "dir": if vault { "secrets" } else { &row.dir },
+                        "format": row.format,
+                        "legacy": !vault && row.legacy,
+                        "recipients": row.recipients,
+                    });
+                    if vault && let Some(fields) = doc.as_object_mut() {
+                        let mut keys = Map::new();
+                        if row.legacy {
+                            for key in &shared {
+                                keys.insert(key.clone(), json!(registry.field(file, key)));
+                            }
+                        }
+                        fields.insert("sharedKeys".to_owned(), Value::Object(keys));
+                    }
+                    (registry.document(file, &row.format), doc)
                 })
                 .collect(),
         )

@@ -8,6 +8,10 @@ use crate::install::{ManifestLogging, ManifestSecret, ManifestTemplate};
 /// Ciphertext paths are relative to the repository; an empty output path
 /// requests the store default for that phase.
 #[derive(Debug, Clone)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "the independent installer switches are not states of one another"
+)]
 pub struct MachineInstall {
     /// Encrypted entries and conversions.
     pub secrets: Vec<ManifestSecret>,
@@ -25,11 +29,11 @@ pub struct MachineInstall {
     pub accept_hibernation: bool,
     /// Age identity on the destination.
     pub age_key_file: Option<String>,
-    /// Destination keyring for `OpenPGP`.
+    /// SSH identity files, or the platform default.
     pub age_ssh_key_paths: Option<Vec<String>>,
     /// Absolute executable and arguments supplying the SSH identity.
     pub age_ssh_key_command: Option<Vec<String>>,
-    /// Destination keyring for OpenPGP.
+    /// Destination keyring for `OpenPGP`.
     pub gnupg_home: Option<PathBuf>,
     /// Number of generations retained; zero keeps all.
     pub keep_generations: usize,
@@ -121,8 +125,8 @@ pub(super) struct Conversion {
     accept_unencrypted_boot: bool,
 }
 
-fn mode(value: &Option<String>) -> String {
-    value.clone().unwrap_or_else(|| "0400".to_owned())
+fn mode(value: Option<&str>) -> String {
+    value.unwrap_or("0400").to_owned()
 }
 impl Template {
     fn manifest(&self, name: &str) -> ManifestTemplate {
@@ -134,7 +138,7 @@ impl Template {
             group: self.group.clone(),
             uid: self.uid,
             gid: self.gid,
-            mode: mode(&self.mode),
+            mode: mode(self.mode.as_deref()),
             restart_units: self.restart_units.clone(),
             reload_units: self.reload_units.clone(),
             delivery: self.delivery,
@@ -153,7 +157,7 @@ impl Conversion {
             group: self.group.clone(),
             uid: self.uid,
             gid: self.gid,
-            mode: mode(&self.mode),
+            mode: mode(self.mode.as_deref()),
             restart_units: self.restart_units.clone(),
             reload_units: self.reload_units.clone(),
             delivery: self.delivery,
@@ -247,7 +251,7 @@ impl Selection<'_> {
             return Ok(());
         }
         let output = service.map_or_else(|| name.to_owned(), |s| format!("{s}/{name}"));
-        let svc = service.map(|s| &r.fleet.services[s]);
+        let svc = service.and_then(|s| r.fleet.services.get(s));
         let logical = entry_file(&r.audience_file(&r.audience_of(owner, name)), entry, name);
         let key = r.field(&logical, &entry_key(entry, name));
         let sops_file = PathBuf::from(r.document(&logical, &entry.format));
@@ -275,7 +279,7 @@ impl Selection<'_> {
             gid: 0,
             mode: adjust
                 .and_then(|o| o.mode.clone())
-                .unwrap_or_else(|| mode(&entry.mode)),
+                .unwrap_or_else(|| mode(entry.mode.as_deref())),
             restart_units: entry.restart_units.clone(),
             reload_units: entry.reload_units.clone(),
             needed_for,
@@ -298,7 +302,7 @@ impl Selection<'_> {
                         for n in granted {
                             let entry = r
                                 .own_entry(owner, n)
-                                .expect("grant names its owner's entry");
+                                .ok_or_else(|| self.refuse.at(n, "grant names no owned entry"))?;
                             self.place(owner, n, entry, service, None)?;
                         }
                     }
@@ -404,7 +408,7 @@ pub fn resolve_machine(root: &Path, machine: &str, user: Option<&str>) -> Result
             selection.entries.into_values().collect(),
             selection.accept_boot,
         );
-        install.recipient = profile.recipient.clone();
+        install.recipient.clone_from(&profile.recipient);
         Ok(install)
     } else {
         selection.system(machine, host)?;

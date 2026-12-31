@@ -1,0 +1,11 @@
+[project]
+name = "fixture"
+revision = "1.0"
+
+[users.alice]
+recipient = "age1fixturedeclaaa0000000000000000000000000000000000000000000000"
+
+[machines.web.converted_secrets.cert]
+type = "x509_certificate_chain"
+from = "bundle"
+format = "der"

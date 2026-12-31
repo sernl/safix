@@ -433,13 +433,13 @@ impl Reader<'_> {
                 "organizations" => fleet.organizations = self.decode(item, key, key)?,
                 "silos" => fleet.silos = self.decode(item, key, key)?,
                 "onboarding_hook" => {
-                    fleet.onboarding_hook = Some(self.string(item, "the top level", key)?)
+                    fleet.onboarding_hook = Some(self.string(item, "the top level", key)?);
                 }
                 "enroll_hook" => {
-                    fleet.enroll_hook = Some(self.string(item, "the top level", key)?)
+                    fleet.enroll_hook = Some(self.string(item, "the top level", key)?);
                 }
                 "extra_governed_files" => {
-                    fleet.extra_governed_files = Some(self.decode(item, key, key)?)
+                    fleet.extra_governed_files = Some(self.decode(item, key, key)?);
                 }
                 "vault" => fleet.vault = Some(self.decode(item, key, key)?),
                 "storage" => storage = self.storage(item)?,
