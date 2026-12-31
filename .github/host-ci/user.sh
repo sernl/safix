@@ -169,7 +169,14 @@ setup=(host setup alice --user --generate-key --from "$work/rotated" --yes)
 if safix "${setup[@]}"; then exit 1; fi
 safix "${setup[@]}" --trusted-roster "$initial_roster"
 if safix host update --user --from "$work/first"; then exit 1; fi
+# At login the service and a person can install at the same moment.
+pids=()
+for _ in {1..5}; do
+    safix host boot --user &
+    pids+=("$!")
+done
 safix host update --user --from "$work/repo"
+for pid in "${pids[@]}"; do wait "$pid"; done
 safix host boot --user
 safix get alice token | cmp - "$runtime/safix/token"
 safix host remove --user --yes

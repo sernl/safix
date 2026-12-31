@@ -16,11 +16,12 @@ pub use tools::secure_cli;
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{self, Write as _};
 use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
@@ -397,7 +398,71 @@ fn check_schedule(repo: &Path, disk: bool) -> Result<()> {
     Ok(())
 }
 
+/// Registering the service starts it, so the next command can meet an
+/// installation in progress that takes a few seconds.
+const LOCK_PATIENCE: Duration = Duration::from_secs(120);
+
+fn unconfigured() -> Error {
+    fail("run safix host setup <machine> first to record the local machine name")
+}
+
 impl Host<'_> {
+    fn configured(&self) -> Result<bool> {
+        let record = self.root.join("setup.json");
+        record.try_exists().map_err(io(&record))
+    }
+
+    /// Wait for the operation that holds this installation, then hold it.
+    fn lock(&self, create: bool, patience: Duration) -> Result<File> {
+        let deadline = Instant::now().checked_add(patience);
+        let mut announced = false;
+        loop {
+            let lock = match File::open(&self.root) {
+                Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => {
+                    if !create {
+                        return Err(unconfigured());
+                    }
+                    mkdir(&self.root)?;
+                    continue;
+                }
+                opened => opened.map_err(io(&self.root))?,
+            };
+            match lock.try_lock() {
+                Ok(()) => {
+                    // A removal deletes the directory, and a lock on the
+                    // deleted one excludes nobody.
+                    let held = lock.metadata().map_err(io(&self.root))?;
+                    if fs::metadata(&self.root)
+                        .is_ok_and(|now| (now.dev(), now.ino()) == (held.dev(), held.ino()))
+                    {
+                        return Ok(lock);
+                    }
+                    continue;
+                }
+                Err(TryLockError::WouldBlock) => {}
+                Err(TryLockError::Error(cause)) => return Err(io(&self.root)(cause)),
+            }
+            if crate::scratch::interrupted().is_some() {
+                return Err(fail("interrupted while waiting; nothing was changed"));
+            }
+            if deadline.is_none_or(|end| Instant::now() >= end) {
+                return Err(fail(format!(
+                    "another safix host command has held {} for {} seconds; finish or stop it, then try again",
+                    self.root.display(),
+                    patience.as_secs()
+                )));
+            }
+            if !announced {
+                log(
+                    self.progress,
+                    "Waiting for another safix host operation to finish.",
+                );
+                announced = true;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
     fn key(&self) -> PathBuf {
         self.root.join("identity.txt")
     }
@@ -708,19 +773,12 @@ pub fn execute(
     }
     if matches!(action, Action::Setup(_)) {
         mkdir(&host.root)?;
-    } else if !host
-        .root
-        .join("setup.json")
-        .try_exists()
-        .map_err(io(&host.root))?
-    {
+    } else if !host.configured()? {
         if matches!(action, Action::Status) {
             log(progress, "not configured");
             return Ok(());
         }
-        return Err(fail(
-            "run safix host setup <machine> first to record the local machine name",
-        ));
+        return Err(unconfigured());
     }
     private(&host.root)?;
     // launchd runs the new job while setup may still own the lock. Until
@@ -735,14 +793,13 @@ pub fn execute(
             return Ok(());
         }
     }
-    let lock = File::open(&host.root).map_err(io(&host.root))?;
-    lock.try_lock().map_err(|cause| {
-        fail(format!(
-            "cannot lock host state; another deployment may be running: {cause}"
-        ))
-    })?;
+    let _lock = host.lock(matches!(action, Action::Setup(_)), LOCK_PATIENCE)?;
     if let Action::Setup(options) = action {
         return host.setup(options, confirm);
+    }
+    // The operation this one waited for may have been a removal.
+    if !host.configured()? {
+        return Err(unconfigured());
     }
     let config = host.config()?;
     if let Err(error) = units::check(&config.files, matches!(action, Action::Remove)) {
@@ -768,4 +825,67 @@ pub fn execute(
         return host.forget();
     }
     host.apply(&config, action)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::progress::Silent;
+
+    fn host(name: &str) -> Host<'static> {
+        let root =
+            std::env::temp_dir().join(format!("safix-host-lock-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        mkdir(&root).unwrap();
+        Host {
+            root,
+            user: true,
+            progress: &Silent,
+        }
+    }
+
+    #[test]
+    fn a_command_waits_for_the_installation_in_progress() {
+        let host = host("wait");
+        let held = host.lock(false, Duration::ZERO).unwrap();
+        std::thread::scope(|scope| {
+            scope.spawn(move || {
+                std::thread::sleep(Duration::from_millis(300));
+                drop(held);
+            });
+            host.lock(false, Duration::from_secs(30)).unwrap();
+        });
+        fs::remove_dir_all(&host.root).unwrap();
+    }
+
+    #[test]
+    fn a_command_gives_up_on_an_operation_that_does_not_end() {
+        let host = host("stuck");
+        let _held = host.lock(false, Duration::ZERO).unwrap();
+        let refused = host.lock(false, Duration::from_millis(250)).unwrap_err();
+        assert!(refused.to_string().contains("another safix host command"));
+        fs::remove_dir_all(&host.root).unwrap();
+    }
+
+    #[test]
+    fn a_lock_on_a_removed_installation_is_not_taken_for_the_new_one() {
+        let host = host("removed");
+        let held = host.lock(false, Duration::ZERO).unwrap();
+        std::thread::scope(|scope| {
+            let root = host.root.clone();
+            scope.spawn(move || {
+                std::thread::sleep(Duration::from_millis(200));
+                fs::remove_dir_all(&root).unwrap();
+                drop(held);
+            });
+            let refused = host.lock(false, Duration::from_secs(30)).unwrap_err();
+            assert!(refused.to_string().contains("safix host setup"));
+        });
+        let lock = host.lock(true, Duration::ZERO).unwrap();
+        assert_eq!(
+            lock.metadata().unwrap().ino(),
+            fs::metadata(&host.root).unwrap().ino()
+        );
+        fs::remove_dir_all(&host.root).unwrap();
+    }
 }
