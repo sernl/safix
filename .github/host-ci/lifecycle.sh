@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+# Only disposable hosted runners: install real boot services and use an isolated sshd.
+set -euo pipefail
+[[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted ]]
+work=$(mktemp -d)
+cd "$work"
+export PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+unset SAFIX_REPO_ROOT SAFIX_AGE_KEY_FILE SAFIX_ENTRY SAFIX_NIX SAFIX_SOPS SAFIX_AGE
+if command -v nix; then exit 1; fi
+if [[ $(uname) == Darwin ]]; then
+    state=/var/db/safix
+    store=/var/run/safix
+    unit=/Library/LaunchDaemons/org.safix.install.plist
+else
+    state=/var/lib/safix
+    store=/run/safix
+    unit=/etc/systemd/system/safix.service
+fi
+sudo safix host setup web --generate-key --yes
+recipient=$(sudo age-keygen -y "$state/identity.txt")
+export SAFIX_AGE_KEY_FILE=$work/operator.txt
+age-keygen -o "$SAFIX_AGE_KEY_FILE"
+mkdir repo
+cd repo
+git init -q
+git config user.name 'Delivery test'
+git config user.email test@example.invalid
+cat >safix.toml <<EOF
+[project]
+name = "delivery"
+revision = "1.0"
+[users.alice]
+recipient = "$(age-keygen -y "$SAFIX_AGE_KEY_FILE")"
+[machines.web]
+recipient = "$recipient"
+templates.env = { content = "TOKEN=<safix:token>" }
+[profiles.default]
+TOKEN = { held_by = "alice", shared_with = ["web"] }
+EOF
+git add safix.toml
+git commit -qm declare
+safix fix --yes
+git add -A
+git commit --allow-empty -qm policy
+mint() { openssl rand -hex 32 | tr -d '\n' | safix set alice token; }
+verify() {
+    safix get alice token | sudo cmp - "$store/token"
+    { printf 'TOKEN='; safix get alice token; } | sudo cmp - "$store/env"
+}
+mint
+safix bundle web --output "$work/first"
+sudo safix host update --from "$work/first"
+verify
+if [[ $(uname) == Darwin ]]; then
+    sudo launchctl kickstart -k system/org.safix.install
+    for _ in {1..30}; do
+        sudo launchctl print system/org.safix.install | grep -F 'last exit code = 0' && break
+        sleep 1
+    done
+    sudo launchctl print system/org.safix.install | grep -F 'last exit code = 0'
+    verify
+    mint
+    safix bundle web --output "$work/second"
+    sudo safix host update --from "$work/second"
+else
+    sudo systemctl restart safix.service
+    sudo systemctl is-active safix.service
+    verify
+    sudo install -d -m 755 /run/sshd
+    ssh-keygen -q -t ed25519 -N '' -f "$work/host"
+    ssh-keygen -q -t ed25519 -N '' -f "$work/client"
+    sudo /usr/sbin/sshd -f /dev/null -h "$work/host" -o "AuthorizedKeysFile=$work/client.pub" -o ListenAddress=127.0.0.1 -p 2322 -o "PidFile=$work/pid" -o PasswordAuthentication=no
+    printf 'Host safix-loop\n HostName 127.0.0.1\n User %s\n Port 2322\n IdentityFile %s/client\n UserKnownHostsFile %s/known\n IdentitiesOnly yes\n' "$(id -un)" "$work" "$work" > "$work/config"
+    printf '#!/bin/sh\nexec /usr/bin/ssh -F "%s/config" "$@"\n' "$work" > "$work/ssh"
+    chmod 700 "$work/ssh"
+    printf '[127.0.0.1]:2322 %s\n' "$(cat "$work/host.pub")" > "$work/known"
+    mint
+    PATH="$work:$PATH" safix deploy web --to safix-loop
+fi
+verify
+sudo safix host rollback
+if safix get alice token | sudo cmp -s - "$store/token"; then exit 1; fi
+sudo safix host rollback
+verify
+sudo cp "$unit" "$work/unit"
+printf '\n' | sudo tee -a "$unit" >/dev/null
+if sudo safix host remove --yes; then exit 1; fi
+sudo cp "$work/unit" "$unit"
+sudo safix host remove --yes
+sudo test -f "$state/identity.txt"
+[[ ! -e $unit && ! -L $store ]]
