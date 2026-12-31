@@ -68,12 +68,43 @@ SH
         fi
         cp /proc/sys/kernel/random/boot_id /root/before-reboot
         ;;
-    verify)
+    rebuild)
+        if [[ $2 == dracut ]]; then
+            hook=/etc/safix-dracut/start.sh
+            build=(dracut --force "/boot/initrd.img-$(uname -r)" "$(uname -r)")
+        else
+            hook=/etc/initramfs-tools/scripts/init-premount/safix
+            build=(update-initramfs -u -k "$(uname -r)")
+        fi
+        cp -p "$hook" /root/original
+        trap 'cp -p /root/original "$hook"' EXIT
+        head -n 1 /root/original >"$hook"
+        case $3 in
+            missing) echo 'rm -f /usr/bin/age' >>"$hook" ;;
+            identity) echo ': >/etc/safix-initrd/identity.txt' >>"$hook" ;;
+            damaged) echo 'for f in /etc/safix-initrd/????????????????????????????????????????????????????????????????; do : >"$f"; done' >>"$hook" ;;
+            clean) ;;
+            *) exit 1 ;;
+        esac
+        tail -n +2 /root/original >>"$hook"
+        "${build[@]}"
+        cp /proc/sys/kernel/random/boot_id /root/before-reboot
+        ;;
+    booted)
         if cmp -s /root/before-reboot /proc/sys/kernel/random/boot_id; then exit 1; fi
         systemctl is-active safix.service
+        ;;
+    verify)
+        if [[ ${2:-clean} == clean ]]; then
+            dmesg | grep -F 'safix: initrd installation succeeded'
+        else
+            dmesg | grep -F 'safix: initrd installation failed; continuing without early values'
+        fi
         test -s /run/safix/session
         test ! -e /run/safix-for-initrd
         findmnt --mountpoint /run/safix.d --types ramfs,tmpfs
+        ;;
+    remove)
         safix host remove --yes
         test ! -e /run/safix
         ;;

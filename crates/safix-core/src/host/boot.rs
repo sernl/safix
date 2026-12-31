@@ -97,8 +97,27 @@ impl Image {
     pub(super) fn files(&self, files: &mut BTreeMap<PathBuf, String>) -> Result<()> {
         let exe = units::program()?;
         let search = super::tools::PATH;
-        let start = "#!/bin/sh\ncase ${1:-} in prereqs) exit 0;; esac\n/usr/bin/safix install /etc/safix-initrd/manifest.json || { echo 'safix: initrd installation failed' >&2; exit 1; }\n";
-        let end = "#!/bin/sh\ncase ${1:-} in prereqs) exit 0;; esac\nrm -f /etc/safix-initrd/identity.txt /run/safix-for-initrd\numount /run/safix.d-for-initrd\n";
+        // Dracut sources these hooks. Failure must not exit its init or trip errexit.
+        let start = r#"#!/bin/sh
+if [ "${1:-}" != prereqs ]; then
+    if /usr/bin/safix install --ignore-passwd /etc/safix-initrd/manifest.json >/dev/null 2>&1; then
+        echo 'safix: initrd installation succeeded' >/dev/kmsg || :
+    else
+        echo 'safix: initrd installation failed; continuing without early values' >/dev/kmsg ||
+            echo 'safix: initrd installation failed; continuing without early values' >&2 || :
+    fi
+fi
+"#;
+        let end = r#"#!/bin/sh
+if [ "${1:-}" != prereqs ]; then
+    rm -f /etc/safix-initrd/identity.txt /run/safix-for-initrd ||
+        echo 'safix: failed to retire initrd identity or link' >&2 || :
+    if [ -d /run/safix.d-for-initrd ]; then
+        umount /run/safix.d-for-initrd ||
+            echo 'safix: initrd store still mounted' >&2 || :
+    fi
+fi
+"#;
         match self.builder {
             Builder::Initramfs => {
                 files.insert(

@@ -540,7 +540,15 @@ pub fn execute(
         return host.setup(options, confirm);
     }
     let config = host.config()?;
-    units::check(&config.files, matches!(action, Action::Remove))?;
+    if let Err(error) = units::check(&config.files, matches!(action, Action::Remove)) {
+        if !matches!(action, Action::Boot) {
+            return Err(error);
+        }
+        log(
+            progress,
+            &format!("safix: warning: {error}; continuing at boot"),
+        );
+    }
     if matches!(action, Action::Remove) {
         return host.remove(&config, confirm);
     }
