@@ -122,6 +122,10 @@ impl Image {
     pub(super) fn files(&self, files: &mut BTreeMap<PathBuf, String>) -> Result<()> {
         let exe = units::program()?;
         let search = super::tools::PATH;
+        // OpenSSH looks up the invoking uid even for public verification.
+        let account = r#"if [ ! -e "$tree/etc/passwd" ]; then
+    echo 'root:x:0:0:root:/root:/bin/sh' >"$tree/etc/passwd" || exit 1
+fi"#;
         // Dracut sources these hooks. Failure must not exit its init or trip errexit.
         let start = r#"#!/bin/sh
 if [ "${1:-}" != prereqs ]; then
@@ -149,7 +153,7 @@ fi
                     "/etc/initramfs-tools/conf.d/safix".into(),
                     format!("export TMPDIR={BUILD}\nUMASK=0077\numask 077\n"),
                 );
-                files.insert("/etc/initramfs-tools/hooks/safix".into(), format!("#!/bin/sh\nset -e\ncase \x24{{1:-}} in prereqs) exit 0;; esac\n. /usr/share/initramfs-tools/hook-functions\nexport PATH={search}\n'{exe}' host image \"$DESTDIR\"\ncopy_exec '{exe}' /usr/bin/safix\nfor tool in age sops; do copy_exec \"$(command -v \"$tool\")\" /usr/bin/$tool; done\nif [ -f \"$DESTDIR/etc/safix-initrd/accepted\" ]; then copy_exec \"$(command -v ssh-keygen)\" /usr/bin/ssh-keygen; fi\n"));
+                files.insert("/etc/initramfs-tools/hooks/safix".into(), format!("#!/bin/sh\nset -e\ncase \x24{{1:-}} in prereqs) exit 0;; esac\n. /usr/share/initramfs-tools/hook-functions\nexport PATH={search}\n'{exe}' host image \"$DESTDIR\"\ncopy_exec '{exe}' /usr/bin/safix\nfor tool in age sops; do copy_exec \"$(command -v \"$tool\")\" /usr/bin/$tool; done\nif [ -f \"$DESTDIR/etc/safix-initrd/accepted\" ]; then\n    copy_exec \"$(command -v ssh-keygen)\" /usr/bin/ssh-keygen\n    tree=$DESTDIR\n    {account}\nfi\n"));
                 files.insert(
                     "/etc/initramfs-tools/scripts/init-premount/safix".into(),
                     start.into(),
@@ -161,7 +165,7 @@ fi
             }
             Builder::Dracut => {
                 files.insert(DRACUT.into(), include_str!("dracut.conf").into());
-                files.insert(MODULE.into(), format!("#!/bin/bash\ncheck() {{ return 0; }}\ndepends() {{ echo base; }}\ninstall() {{\n    local PATH={search}\n    '{exe}' host image \"$initdir\" || exit 1\n    inst '{exe}' /usr/bin/safix || exit 1\n    inst_multiple age sops || exit 1\n    if [ -f \"$initdir/etc/safix-initrd/accepted\" ]; then inst_multiple ssh-keygen || exit 1; fi\n    inst_hook pre-udev 01 /etc/safix-dracut/start.sh || exit 1\n    inst_hook pre-pivot 99 /etc/safix-dracut/end.sh || exit 1\n}}\n"));
+                files.insert(MODULE.into(), format!("#!/bin/bash\ncheck() {{ return 0; }}\ndepends() {{ echo base; }}\ninstall() {{\n    local PATH={search}\n    '{exe}' host image \"$initdir\" || exit 1\n    inst '{exe}' /usr/bin/safix || exit 1\n    inst_multiple age sops || exit 1\n    if [ -f \"$initdir/etc/safix-initrd/accepted\" ]; then\n        inst_multiple ssh-keygen || exit 1\n        local tree=$initdir\n        {account}\n    fi\n    inst_hook pre-udev 01 /etc/safix-dracut/start.sh || exit 1\n    inst_hook pre-pivot 99 /etc/safix-dracut/end.sh || exit 1\n}}\n"));
                 files.insert("/etc/safix-dracut/start.sh".into(), start.into());
                 files.insert("/etc/safix-dracut/end.sh".into(), end.into());
             }
