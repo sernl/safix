@@ -106,9 +106,7 @@ Adding a plain stored entry or changing a description does not require approval 
 A signer limited to a directory can still generate or rotate values there under approved rules.
 
 If both branches changed a rule, resolve and stage the declaration source first.
-Leave `.safix/declarations` for `safix merge`, which combines inde
-…
-ies the files.
+Leave `.safix/declarations` for `safix merge`, which combines independent approvals and asks you to review conflicting choices.
 
 ## Older versions
 
