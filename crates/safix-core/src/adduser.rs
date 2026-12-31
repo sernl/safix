@@ -103,23 +103,17 @@ pub fn run(
     confirm: &mut dyn Confirm,
     request: &Request,
 ) -> Result<()> {
-    workspace.require_nix(
-        "adduser",
-        "it writes a person into nix declarations, and these are a declaration file",
-        format!(
-            "\n\nDeclare the person in safix.toml instead:\n\n[users.{}]\nrecipient = {:?}",
-            request.name, request.recipient
-        ),
-    )?;
+    use crate::declaration_file::edit;
     scratch::set_floor(workspace.root());
     scratch::set_floor(workspace.vault_root());
     let _guard = scratch::Guard;
 
     refuse_bad_name(workspace, &request.name)?;
     refuse_bad_recipient(&request.recipient, workspace.age_plugins()?)?;
-    refuse_existing(workspace, &request.name)?;
 
-    let relative = scaffold_path(&request.name);
+    let target = edit::Target::create(workspace, &request.name, progress)?;
+    let relative = target.relative.clone();
+    refuse_existing(workspace, &request.name, &target)?;
     crate::set::refuse_bad_repository_state(
         workspace,
         &[
@@ -129,16 +123,70 @@ pub fn run(
     )?;
 
     let hook = workspace.onboarding_hook()?;
+    if target.toml() && !hook.is_empty() {
+        edit::require_program(std::path::Path::new("bash"))?;
+    }
     if !request.hosts.is_empty() && hook.is_empty() {
         return Err(Error::HostWithoutHook);
     }
 
-    let absolute = workspace.absolute(&relative)?;
     progress.write(&plan(&relative, request));
     if !request.assume_yes && !confirm.scaffold("  scaffold this? [y/N] ")? {
         return Err(Error::ScaffoldDeclined);
     }
 
+    if target.toml() {
+        let original =
+            workspace
+                .read_relative(&relative)?
+                .ok_or_else(|| Error::NoDeclarationFile {
+                    user: request.name.clone(),
+                    file: relative.clone(),
+                })?;
+        let edited = edit::add_user(&original, &request.name, &request.recipient)?;
+        target.write(workspace, &original, &edited)?;
+    } else {
+        write_scaffold(workspace, request, &relative)?;
+    }
+
+    // Staged before the policy is regenerated rather than after, because a flake
+    // evaluation reads the files git knows about and nothing else. An untracked
+    // scaffold is invisible to `flake.safix.lib.policyText`, so regenerating
+    // first would write the policy of the declarations as they stood WITHOUT
+    // this person — a .sops.yaml that looks freshly generated, carries no anchor
+    // for them, and disagrees with the tree it was committed beside.
+    let written_declaration = vec![relative.clone(), String::from(".sops.yaml")];
+    workspace
+        .git()
+        .stage(workspace.root(), std::slice::from_ref(&relative))?;
+
+    let root = workspace.root();
+    crate::group::regenerate_policy(&edit::fresh(workspace))?;
+
+    let identity = workspace.git().author_identity(root)?;
+    git::commit_two_roots(
+        workspace.git(),
+        workspace.vault_root(),
+        root,
+        progress,
+        "",
+        &format!(
+            "feat(safix): declare {} and regenerate the recipient policy",
+            request.name
+        ),
+        &[],
+        &written_declaration,
+        &identity,
+    )?;
+
+    progress.write(&done(&relative, &request.name));
+    run_hook(workspace, progress, &hook, request)?;
+    progress.write(&remaining(&relative, &request.name, target.toml()));
+    Ok(())
+}
+
+fn write_scaffold(workspace: &Workspace, request: &Request, relative: &str) -> Result<()> {
+    let absolute = workspace.absolute(relative)?;
     if let Some(directory) = absolute.parent()
         && !directory.is_dir()
     {
@@ -168,50 +216,6 @@ pub fn run(
             path: absolute.display().to_string(),
         });
     }
-
-    // Staged before the policy is regenerated rather than after, because a flake
-    // evaluation reads the files git knows about and nothing else. An untracked
-    // scaffold is invisible to `flake.safix.lib.policyText`, so regenerating
-    // first would write the policy of the declarations as they stood WITHOUT
-    // this person — a .sops.yaml that looks freshly generated, carries no anchor
-    // for them, and disagrees with the tree it was committed beside.
-    let written_declaration = vec![relative.clone(), String::from(".sops.yaml")];
-    workspace
-        .git()
-        .stage(workspace.root(), std::slice::from_ref(&relative))?;
-
-    let root = workspace.root();
-    let staging = workspace.absolute(".sops.yaml.new")?;
-    workspace
-        .write_policy_to(&staging)
-        .map_err(|_| Error::PolicyEvalAfterScaffold {
-            root: root.display().to_string(),
-        })?;
-    let policy = workspace.absolute(".sops.yaml")?;
-    std::fs::rename(&staging, &policy).map_err(|cause| Error::FileUnwritable {
-        path: policy.display().to_string(),
-        cause,
-    })?;
-
-    let identity = workspace.git().author_identity(root)?;
-    git::commit_two_roots(
-        workspace.git(),
-        workspace.vault_root(),
-        root,
-        progress,
-        "",
-        &format!(
-            "feat(safix): declare {} and regenerate the recipient policy",
-            request.name
-        ),
-        &[],
-        &written_declaration,
-        &identity,
-    )?;
-
-    progress.write(&done(&relative, &request.name));
-    run_hook(workspace, progress, &hook, request)?;
-    progress.write(&remaining(&relative, &request.name));
     Ok(())
 }
 
@@ -251,15 +255,20 @@ pub(crate) fn refuse_bad_recipient(
 
 /// Editing an existing person is not what this does, and scaffolding over a file
 /// that declares nobody is not either.
-fn refuse_existing(workspace: &Workspace, name: &str) -> Result<()> {
+fn refuse_existing(
+    workspace: &Workspace,
+    name: &str,
+    target: &crate::declaration_file::edit::Target,
+) -> Result<()> {
     if workspace.placements()?.declares(name) {
         return Err(Error::AlreadyDeclared {
             user: name.to_owned(),
         });
     }
-    let relative = scaffold_path(name);
-    if workspace.absolute(&relative)?.exists() {
-        return Err(Error::ScaffoldExists { file: relative });
+    if !target.toml() && workspace.absolute(&target.relative)?.exists() {
+        return Err(Error::ScaffoldExists {
+            file: target.relative.clone(),
+        });
     }
     Ok(())
 }
@@ -349,7 +358,12 @@ fn done(relative: &str, name: &str) -> String {
 }
 
 /// What is left, and why none of it is this command's.
-fn remaining(relative: &str, name: &str) -> String {
+fn remaining(relative: &str, name: &str, toml: bool) -> String {
+    let where_to = if toml {
+        "under [profiles.default] with held_by"
+    } else {
+        "under private or carries"
+    };
     format!(
         "What remains, and none of it is something this command may do for you:\n\
         \n\
@@ -358,7 +372,7 @@ fn remaining(relative: &str, name: &str) -> String {
         \x20   the shape was verified. If that string did not come from them,\n\
         \x20   every file it is added to is one they cannot open.\n\
         \n\
-        \x20 their first secret — add a name to {relative} under private or carries,\n\
+        \x20 their first secret — add a name to {relative} {where_to},\n\
         \x20   then safix fix to write the rule, then safix set {name} <name>.\n"
     )
 }

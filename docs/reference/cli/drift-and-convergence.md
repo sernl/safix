@@ -200,6 +200,8 @@ Without approval, new SOPS recipients prevent staging even if all entries merged
 `merge` stages the resolved encrypted files, their associated public outputs and records, and a regenerated `.sops.yaml` if it conflicted.
 It removes an encrypted file when no entries remain.
 It does not commit or continue the Git operation.
+For a conflicted `safix.toml` vault submodule pointer, it starts or resumes a merge of the two vault commits without committing.
+Run safix in the declaration repository, finish the merge in the vault and then [stage the new pointer](../../guides/merging.md#merge-a-vault).
 
 `--setup` writes the driver command and file layouts in the storage repository's local Git configuration and updates `.gitattributes` without staging it.
 `--driver` replaces only the temporary file Git supplies for the current side, and only after verification.

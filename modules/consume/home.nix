@@ -55,6 +55,7 @@ let
   installScript = pkgs.writeShellScript "safix-install-secrets-user" ''
     set -euo pipefail
     ${common.exportEnvironment (common.toolEnvironment { inherit cfg pkgs; })}
+    ${lib.optionalString cfg.installer.darwinUserStore "export SAFIX_DARWIN_USER_STORE=1"}
     ${keyGeneration}
     ${lib.optionalString hasSecrets (
       common.identityPreflight {
@@ -210,6 +211,11 @@ in
         };
 
         installer = common.installerOptions { inherit cfg pkgs; } // {
+          darwinUserStore = lib.mkOption {
+            type = lib.types.bool;
+            default = false;
+            description = "Require the private macOS tmpfs mounted by sudo safix host setup --user-store NAME, instead of the account's temporary directory.";
+          };
           manifest = lib.mkOption {
             type = lib.types.package;
             readOnly = true;
@@ -227,6 +233,16 @@ in
         lib.hm.dag.entryBefore [ "writeBoundary" ] (common.publicDependency { inherit cfg pkgs; })
       );
       assertions = [
+        {
+          assertion =
+            !cfg.installer.darwinUserStore
+            || (
+              pkgs.stdenv.hostPlatform.isDarwin
+              && cfg.installer.secretsMountPoint == "%r/safix.d"
+              && cfg.installer.symlinkPath == "%r/safix"
+            );
+          message = "safix.installer.darwinUserStore requires macOS and the default runtime store paths.";
+        }
         {
           assertion = cfg.identity.order != [ ];
           message = "safix.identity.order is an empty list, which offers no identity; name at least one kind, or leave it null to offer every kind.";
@@ -334,6 +350,14 @@ in
       home.activation.safixIdentityPreflight = lib.mkIf (cfg.identityPreflight && hasSecrets) (
         lib.hm.dag.entryBefore [ "checkLinkTargets" ] identityPreflight
       );
+
+      launchd.agents.safix = lib.mkIf (cfg.installer.darwinUserStore && hasWork) {
+        enable = true;
+        config = {
+          ProgramArguments = [ "${installScript}" ];
+          RunAtLoad = true;
+        };
+      };
 
       systemd.user.services = lib.mkIf (pkgs.stdenv.hostPlatform.isLinux && hasWork) {
         safix = {

@@ -65,9 +65,11 @@ The transfer names no value, and the remote command line holds none.
 
 ## D4. At every boot
 
-`safix host setup` runs once on the machine as root, shows what it will write, and asks.
+`safix host setup <machine>` runs once on the machine as root, records its name, shows what it will write, and asks.
+Until then no bundle is accepted, and no sender can change the registered name.
 It writes a unit that installs the current bundle early in the boot, before ordinary services: a systemd service, an OpenRC service, or a launchd daemon.
-`safix host remove` takes away exactly what it wrote.
+`safix host remove` takes away what it wrote except a generated identity.
+The preview and the completion message name the file, explain that its holder can decrypt the machine's values and say how to delete it.
 
 The store is the one NixOS uses: ramfs, or tmpfs mounted `noswap`, at `/run/safix`.
 A kernel too old for `noswap` gets ramfs.
@@ -75,23 +77,38 @@ On macOS it is the tmpfs the nix-darwin module mounts, with the same limits.
 Where a distribution has no `keys` group, the store belongs to root's group, and an entry is readable by the owner and group it declares.
 
 With `--user` the same serves one person's own files through a user unit or a launchd agent, as home-manager does.
+On Linux, the kernel must report tmpfs or ramfs under `XDG_RUNTIME_DIR`; warn if pages can reach swap not known to be encrypted.
+On macOS, `sudo safix host setup --user-store NAME` provides a separate tmpfs at boot, owned by the local account with mode `0700`.
+Verify the mount, owner and permissions on each installation, including when home-manager opts in.
+Without it, refuse `host setup --user` unless the user explicitly accepts disk storage.
+Do not use an unprivileged RAM disk: raw and block device nodes are readable by other accounts at creation.
+Exclusive opens after restricting both nodes detect earlier readers, but cannot prevent the operating system resetting device permissions after mounting.
+macOS may page memory to encrypted swap.
 
 ## D5. The early phases
 
 | Phase | Linux without Nix | macOS |
 | --- | --- | --- |
 | `services` | the boot unit | the boot daemon |
-| `users`, `activation` | installed at setup, deploy and boot, ahead of `services`, in stores of their own | refused, as under nix-darwin |
+| `users`, `activation` | installed at deploy, update and boot, ahead of `services`, in stores of their own | refused, as under nix-darwin |
 | `initrd` | a hook for dracut and for initramfs-tools, whichever the machine has | refused: macOS has no such stage |
 | `bootloader` | installed before the hook runs `update-initramfs`, `dracut` or `update-grub` | refused |
 
 The conditions on unencrypted boot partitions and the hibernation warning are the NixOS ones, answered from the running machine: its swap devices, its resume parameter and whether the kernel is locked down.
+Putting an identity in an initrd requires a separate age identity and explicit consent to embed it.
+Verify the initrd documents against that identity alone before building the image; never include the SSH host key.
+Package upgrades and manual rebuilds must obey the same rule.
+Configure a persistent boot-time RAM mount for the build tree, refuse setup with insufficient memory and make the hook check the actual filesystem before including the key.
+Fail the build rather than produce an image without its values.
+Keep the previous boot entry bootable on failure, require root-only images and refuse unsupported debug, kept, unified or rescue copies.
+When changing or removing the identity, rebuild every kernel's image and report any remaining backups and the risk from deleted blocks.
 
 ## D6. The machine's identity
 
-The default is the ed25519 SSH host key, converted as on NixOS.
-Every OpenSSH server has one, and `ssh-to-age` is not packaged by most distributions, so the conversion is done in safix where that tool is absent, and held to its output by a test.
-`safix host setup --generate-key` makes an age identity instead, and `pending = true` works as it does on NixOS.
+Setup prints the public `ssh-ed25519` line for the host key.
+For that recipient, age and sops read the SSH private key directly, as they do for `ssh-rsa`.
+An `age1…` recipient derived from an SSH key requires `ssh-to-age`; if absent, install the tool or declare the public SSH line and run `safix fix`.
+`safix host setup <machine> --generate-key` makes an age identity instead, and `pending = true` works as it does on NixOS.
 
 ## D7. Script generators
 

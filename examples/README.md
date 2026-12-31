@@ -1,7 +1,7 @@
 # The examples
 
 Every tree here is evaluated, built or run by a check of this repository.
-The first five are the samples the documentation quotes, one per way of using safix; the rest are lesson trees and fixtures.
+The samples the documentation quotes sit alongside lesson trees and fixtures.
 
 | tree | for | quoted by | held by |
 |---|---|---|---|
@@ -11,6 +11,7 @@ The first five are the samples the documentation quotes, one per way of using sa
 | `without-nix/` | the command alone, with `safix.toml` | `README.md`, `docs/tutorials/first-secret-without-nix.md`, `docs/guides/onboarding-an-existing-project.md` | `safix-example-without-nix`, `safix-examples-audiences`, `safix-readme-snippets`, `safix-tutorial-without-nix-snippets`, `safix-guide-onboarding-snippets` |
 | `migrating-from-agenix/` | agenix's example repository, migrated into declared entries | `docs/guides/migrating-from-sops-nix-and-agenix.md` | `safix-example-walk-migrating-from-agenix`, `safix-guide-migrating-snippets` |
 | `nix-darwin/` | a Mac | `docs/guides/nix-darwin.md` | `safix-darwin-module`, `safix-nix-darwin-snippets`, `safix-example-walk-nix-darwin` |
+| `system-manager/` | a Linux host running System Manager | `docs/guides/system-manager.md` | `safix-guide-system-manager-snippets`, `modules/flake/checks/system-manager/ubuntu.sh` |
 | `tutorial/` | the tree `docs/tutorials/first-secret.md` builds | that tutorial | `safix-examples-tutorial`, `safix-tutorial-snippets` |
 | `services/` | grafana reading values as credentials and through a template | `docs/guides/templates-and-services.md` | `safix-examples-services`, `safix-guide-templates-and-services-snippets` |
 | `new-host/` | a host declared pending until it has minted its identity | `docs/guides/unattended-hosts.md` | `safix-pending-machine`, `safix-guide-unattended-hosts-snippets` |

@@ -120,9 +120,6 @@ const IDENTITY_MODE: u32 = 0o600;
 /// The group the store's directories belong to where the host has one.
 const KEYS_GROUP: &str = "keys";
 
-/// The group a host without a `keys` group falls back to.
-const FALLBACK_GROUP: &str = "nogroup";
-
 /// Where darwin's own tools live: the sealed system volume, which no
 /// activation and no `PATH` can change.
 #[cfg(target_os = "macos")]
@@ -537,16 +534,24 @@ pub fn run(manifest_path: &Path, options: &Options, progress: &dyn Progress) -> 
             &ssh_to_age_binary(),
             progress,
         )),
-        _ => install(manifest, *options, progress),
+        _ => {
+            let mut manifest = manifest;
+            if manifest.user_mode && options.check_mode == CheckMode::Off {
+                expand_user_paths(&mut manifest, &runtime_directory()?);
+            }
+            install(manifest, *options, progress, propagate)
+        }
     }
 }
 
 /// [`run`], over a manifest of a known version for an enrolled machine, or for
 /// any machine in a check mode.
-fn install(mut manifest: Manifest, options: Options, progress: &dyn Progress) -> Result<()> {
-    if manifest.user_mode && options.check_mode == CheckMode::Off {
-        expand_user_paths(&mut manifest, &runtime_directory()?);
-    }
+pub(crate) fn install(
+    mut manifest: Manifest,
+    options: Options,
+    progress: &dyn Progress,
+    hooks: impl FnOnce(&BTreeSet<String>, &BTreeSet<String>, bool) -> Result<()>,
+) -> Result<()> {
     let templates: Vec<_> = std::mem::take(&mut manifest.templates)
         .into_iter()
         .map(ManifestTemplate::into_parts)
@@ -643,7 +648,7 @@ fn install(mut manifest: Manifest, options: Options, progress: &dyn Progress) ->
     )?;
     let destinations: BTreeSet<&str> = entries().map(|entry| entry.path.as_str()).collect();
     let retired = retire_copies(&placed, &copies, &destinations);
-    propagate(&restart, &reload, manifest.user_mode)?;
+    hooks(&restart, &reload, manifest.user_mode)?;
     retired
 }
 
@@ -986,6 +991,11 @@ pub(crate) fn mount_entry_containing<'table>(
         }
     }
     deepest.map(|(_, entry)| entry)
+}
+
+pub(crate) fn erase_copies(mount_point: &Path) -> Result<()> {
+    let record = CopyRecord::read(mount_point)?;
+    retire_copies(&record, &BTreeSet::new(), &BTreeSet::new())
 }
 
 /// Remove every copy the last installation placed that this one did not,
@@ -1423,6 +1433,11 @@ fn named_identifier(accounts: Accounts, name: &str) -> Option<u32> {
     directory_identifier(&String::from_utf8_lossy(&output.stdout), attribute)
 }
 
+#[cfg(target_os = "macos")]
+pub(crate) fn local_user(name: &str) -> Option<u32> {
+    named_identifier(Accounts::Users, name)
+}
+
 /// The identifier `dscl . -read <record> <attribute>` printed.
 ///
 /// The value follows the attribute's colon on the same line, or, where `dscl`
@@ -1450,17 +1465,12 @@ fn directory_identifier(output: &str, attribute: &str) -> Option<u32> {
 
 /// The gid of the group the store's directories belong to.
 ///
-/// `keys` where the host declares one, `nogroup` where it does not, and `0`
-/// under `--ignore-passwd` — which is what a nix build and the sandboxed
-/// coexistence check run as, neither having any group at all. A darwin host
-/// has neither group with a usable identifier and gets `0`, `wheel`.
+/// The dedicated reader group where one exists; never grant access to `nogroup`.
 fn keys_group(ignore_passwd: bool) -> u32 {
     if ignore_passwd {
         return 0;
     }
-    identifier_of(Accounts::Groups, KEYS_GROUP)
-        .or_else(|| identifier_of(Accounts::Groups, FALLBACK_GROUP))
-        .unwrap_or(0)
+    identifier_of(Accounts::Groups, KEYS_GROUP).unwrap_or(0)
 }
 
 /// Expand `%r` in the two store roots and in every entry's path.
@@ -1471,7 +1481,7 @@ fn keys_group(ignore_passwd: bool) -> u32 {
 ///
 /// The runtime directory is resolved once and handed in, so that one
 /// installation cannot expand two of its own paths against two answers.
-fn expand_user_paths(manifest: &mut Manifest, runtime: &str) {
+pub(crate) fn expand_user_paths(manifest: &mut Manifest, runtime: &str) {
     manifest.secrets_mount_point = expand_runtime_dir(&manifest.secrets_mount_point, runtime);
     manifest.symlink_path = expand_runtime_dir(&manifest.symlink_path, runtime);
     for entry in &mut manifest.secrets {
@@ -1527,6 +1537,11 @@ pub fn runtime_directory() -> Result<String> {
     }
     #[cfg(not(target_os = "linux"))]
     {
+        #[cfg(target_os = "macos")]
+        if std::env::var_os("SAFIX_DARWIN_USER_STORE").as_deref() == Some(std::ffi::OsStr::new("1"))
+        {
+            return crate::host::darwin::directory();
+        }
         let named = "getconf DARWIN_USER_TEMP_DIR";
         let answer = Command::new("getconf")
             .arg("DARWIN_USER_TEMP_DIR")
@@ -1565,8 +1580,20 @@ pub fn ssh_to_age(key: &Path) -> Result<Secret> {
 }
 
 /// The binary [`SSH_TO_AGE_VARIABLE`] names, or `ssh-to-age`.
-fn ssh_to_age_binary() -> PathBuf {
+pub(crate) fn ssh_to_age_binary() -> PathBuf {
     std::env::var_os(SSH_TO_AGE_VARIABLE).map_or_else(|| PathBuf::from("ssh-to-age"), PathBuf::from)
+}
+
+pub(crate) fn available(program: &Path) -> bool {
+    let executable = |path: &Path| {
+        path.metadata()
+            .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+    };
+    if program.components().count() > 1 {
+        return executable(program);
+    }
+    std::env::var_os("PATH")
+        .is_some_and(|path| std::env::split_paths(&path).any(|dir| executable(&dir.join(program))))
 }
 
 /// Run the declared command, read the ssh private key it prints, and convert
@@ -1596,7 +1623,7 @@ pub(crate) fn convert_commanded_ssh_key(converter: &Path, command: &[String]) ->
         .args(arguments)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::inherit())
+        .stderr(Stdio::null())
         .spawn()
         .map_err(|cause| failed(format!("it could not be run: {cause}")))?;
     let key = {
@@ -1777,6 +1804,9 @@ fn assemble_identity_with(
                     ),
                 );
             }
+            continue;
+        }
+        if !available(converter) {
             continue;
         }
         match convert_ssh_key(converter, key) {
@@ -1985,7 +2015,7 @@ pub fn extract_key(document: &Secret, entry: &ManifestSecret) -> Result<Secret> 
 }
 
 /// The refusal an entry whose key does not resolve carries.
-fn missing_key(entry: &ManifestSecret) -> Error {
+pub(crate) fn missing_key(entry: &ManifestSecret) -> Error {
     Error::ManifestKeyMissing {
         name: entry.name.clone(),
         document: entry.sops_file.display().to_string(),
@@ -2011,7 +2041,7 @@ fn missing_key(entry: &ManifestSecret) -> Error {
 /// [`Error::InstallMountFailed`] when the mount cannot be made,
 /// [`Error::FileUnreadable`] when the mount table cannot be read, and
 /// [`Error::FileUnwritable`] when the directory cannot be made or owned.
-fn mount_store(
+pub(crate) fn mount_store(
     manifest: &Manifest,
     mount_point: &Path,
     keys_gid: u32,
@@ -2105,10 +2135,17 @@ fn prepare_memory_store(
     make_directory(mount_point, DIRECTORY_MODE)
 }
 
+#[cfg(target_os = "macos")]
+pub(crate) fn mount_user_store(path: &Path, uid: u32) -> Result<()> {
+    prepare_memory_store(true, path, path, &crate::progress::Silent)?;
+    make_directory(path, 0o700)?;
+    own(path, uid, 0)
+}
+
 /// Whether a tmpfs honouring ownership is mounted at exactly this point, as
 /// `statfs` reports it.
 #[cfg(target_os = "macos")]
-fn darwin_store_at(mount_point: &Path, canonical: &Path) -> Result<bool> {
+pub(crate) fn darwin_store_at(mount_point: &Path, canonical: &Path) -> Result<bool> {
     let answer = rustix::fs::statfs(mount_point).map_err(|cause| Error::FileUnreadable {
         path: mount_point.display().to_string(),
         cause: io::Error::from(cause),
@@ -2188,7 +2225,7 @@ const MOUNTINFO: &str = "/proc/self/mountinfo";
 /// The mount table, read whole; a failure is refused, because guessing past
 /// it would stack a store at every activation.
 #[cfg(target_os = "linux")]
-fn read_mountinfo() -> Result<String> {
+pub(crate) fn read_mountinfo() -> Result<String> {
     std::fs::read_to_string(MOUNTINFO).map_err(|cause| Error::FileUnreadable {
         path: MOUNTINFO.to_owned(),
         cause,
@@ -2511,7 +2548,7 @@ fn propagate(restart: &BTreeSet<String>, reload: &BTreeSet<String>, user_mode: b
 /// The program is handed in so that a test can stand a recording script in for
 /// systemd.
 #[cfg(any(not(target_os = "macos"), test))]
-fn systemctl_hooks(
+pub(crate) fn systemctl_hooks(
     systemctl: &Path,
     restart: &BTreeSet<String>,
     reload: &BTreeSet<String>,
@@ -2567,7 +2604,11 @@ fn hook_refusal(left: &str, failed: &[String]) -> Error {
 /// anything is mounted ([`refuse_reload_hooks`]), and one reaching here is
 /// refused too rather than dropped.
 #[cfg(target_os = "macos")]
-fn propagate(restart: &BTreeSet<String>, reload: &BTreeSet<String>, user_mode: bool) -> Result<()> {
+pub(crate) fn propagate(
+    restart: &BTreeSet<String>,
+    reload: &BTreeSet<String>,
+    user_mode: bool,
+) -> Result<()> {
     if !reload.is_empty() {
         return Err(layout_error("launchd has no reload verb for a reload hook"));
     }

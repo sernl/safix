@@ -25,7 +25,7 @@ use std::process::{Command, Stdio};
 use zeroize::Zeroizing;
 
 use super::{
-    Ceremony, Options, Run, declares_anchor, proof, read_identity_file, recipients_before, reload,
+    Ceremony, Options, Run, Target, edit, proof, read_identity_file, recipients_before, reload,
 };
 use crate::error::{Error, Result};
 use crate::progress::{Progress, log, note};
@@ -75,13 +75,6 @@ pub(super) fn run(
     request: &Request,
     options: &Options,
 ) -> Result<Run> {
-    workspace.require_nix(
-        "enroll",
-        "it writes the enrolled key into nix declarations, and these are a declaration file",
-        format!(
-            "\n\nRecord the key's recipient by hand in safix.toml instead, under\n[users.{user}.recovery_recipients.<anchor>]"
-        ),
-    )?;
     let name = request.plugin.as_str();
     if name == recipient::BUILT_IN_PLUGIN {
         return Err(Error::PluginIsTheCard);
@@ -108,6 +101,8 @@ pub(super) fn run(
     scope.announce(progress);
     let before = recipients_before(workspace, options.trust_declared_recipients)?;
 
+    let target = Target::user(workspace, user)?;
+    let hook = super::checked_hook(workspace, &target, name)?;
     let obtained = checked_identity(name, &plugin, &plugins, request)?;
     let anchor = match &request.anchor {
         Some(anchor) => anchor.clone(),
@@ -115,6 +110,7 @@ pub(super) fn run(
     };
 
     let mut ceremony = Ceremony {
+        target,
         workspace: reload(workspace)?,
         progress,
         user,
@@ -122,17 +118,9 @@ pub(super) fn run(
         options,
         scope,
         before,
-        hook: String::new(),
+        hook,
     };
-    let root = ceremony.workspace.root().display().to_string();
-    ceremony.hook = ceremony
-        .workspace
-        .enroll_hook()
-        .map_err(|refusal| match refusal {
-            Error::NixEvalFailed { .. } => Error::EnrollHookUnreadable { root },
-            other => other,
-        })?;
-    let relative = crate::adduser::scaffold_path(user);
+    let relative = ceremony.target.relative.clone();
     let declaration = ceremony.declaration(&relative)?;
     if !crate::declaration_file::names::is_name(&anchor) {
         return Err(Error::PluginAnchorUnusable {
@@ -141,7 +129,14 @@ pub(super) fn run(
             reason: "is not a name: it is lower-case letters, digits, - and _, and starts with a letter or digit",
         });
     }
-    if declares_anchor(&declaration, &anchor) && !declaration.contains(&obtained.recipient) {
+    let conflict = if ceremony.target.toml() {
+        edit::recovery_key(&declaration, user, &anchor)?
+            .is_some_and(|old| old != obtained.recipient)
+    } else {
+        ceremony.declares_anchor(&declaration, &anchor)?
+            && !declaration.contains(&obtained.recipient)
+    };
+    if conflict {
         return Err(Error::PluginAnchorUnusable {
             anchor,
             file: relative,
@@ -294,7 +289,7 @@ fn wire(
     recipient: &str,
 ) -> Result<()> {
     let original = ceremony.declaration(relative)?;
-    let edited = match declaration::add_recovery_recipient(&original, anchor, recipient) {
+    let edited = match ceremony.add_recovery(&original, anchor, recipient)? {
         declaration::Edit::Inserted(edited) => {
             log(
                 ceremony.progress,

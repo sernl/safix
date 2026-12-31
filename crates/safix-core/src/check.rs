@@ -579,6 +579,7 @@ impl Finding {
 /// Any refusal from evaluating the nix half, or [`Error::RecipientsUnreadable`]
 /// when a governed file's stanzas cannot be read.
 pub fn run(workspace: &Workspace, only: Option<&str>) -> Result<Vec<Finding>> {
+    crate::merge::check_pointer(workspace)?;
     let mut findings = Vec::new();
     let mut documents = Documents::default();
 

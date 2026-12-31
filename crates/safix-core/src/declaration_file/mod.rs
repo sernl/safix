@@ -34,9 +34,10 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
+pub(crate) use machine::select_machine;
 pub use machine::{MachineInstall, resolve_machine};
 pub use merge::Declarations;
-pub(crate) use merge::read_files;
+pub(crate) use merge::{load_checked, read_files};
 pub use parse::{DeclarationFile, Resolver};
 
 use crate::nix::Attribute;
@@ -88,8 +89,15 @@ pub fn vault_root(root: &Path) -> Result<PathBuf> {
 /// # Errors
 /// Refuses an absent root, a linked path or an unfetched vault.
 pub fn vault_root_for(root: &Path, declarations: &Declarations) -> Result<PathBuf> {
-    let Some(vault) = &declarations.fleet.vault else {
+    let Some(relative) = vault_relative(declarations)? else {
         return Ok(root.to_path_buf());
+    };
+    crate::workspace::portable_vault::checkout(&crate::git::Git::from_environment(), root, relative)
+}
+
+pub(crate) fn vault_relative(declarations: &Declarations) -> Result<Option<&str>> {
+    let Some(vault) = &declarations.fleet.vault else {
+        return Ok(None);
     };
     let relative = vault
         .root
@@ -99,11 +107,14 @@ pub fn vault_root_for(root: &Path, declarations: &Declarations) -> Result<PathBu
             table: "[vault]".to_owned(),
             rule: "root must name a checkout below the declaration repository".to_owned(),
         })?;
-    crate::workspace::portable_vault::checkout(&crate::git::Git::from_environment(), root, relative)
+    Ok(Some(relative))
 }
 
 pub(crate) fn root_resolver(root: &Path) -> Result<Resolver> {
-    let mut source = source::Source::open(root, Path::new(FILE_NAME), FILE_NAME, FILE_NAME)?;
+    let mut source =
+        source::Source::open(root, Path::new(FILE_NAME), FILE_NAME, FILE_NAME, |_, _| {
+            Ok(())
+        })?;
     Ok(parse(&source.read(FILE_NAME)?)?.resolver())
 }
 

@@ -38,6 +38,210 @@ mod harness;
 
 use harness::Fixture;
 
+mod native {
+    use std::fs;
+    use std::net::TcpListener;
+    use std::os::unix::net::UnixListener;
+
+    use super::harness::{self, ALICE_FILE, Fixture};
+
+    const NO_NIX: (&str, &str) = ("SAFIX_NIX", "/nonexistent/safix-test/nix");
+
+    fn declare(fixture: &Fixture, declarations: &str) {
+        let project = format!(
+            "[project]\nname = \"demo\"\nrevision = \"1.0\"\n\
+             [users.alice]\nrecipient = \"{}\"\n\
+             [profiles.default]\n{declarations}\n",
+            fixture.alice,
+        );
+        fs::write(fixture.repo.join("safix.toml"), project).unwrap();
+        fixture.git(&["add", "-A"]);
+        fixture.git(&["commit", "-q", "-m", "declare a generator"]);
+        fixture
+            .run_env(&["fix", "--yes"], None, &[NO_NIX])
+            .expect_success("write policy");
+        fixture.git(&["add", "-A"]);
+        fixture.git(&["commit", "-q", "--allow-empty", "-m", "policy"]);
+    }
+
+    #[test]
+    fn a_script_combines_a_prompt_and_a_dependency_and_validates_both_outputs() {
+        if !harness::envelope_or_skip() {
+            return;
+        }
+        let fixture = Fixture::new();
+        declare(
+            &fixture,
+            r#"SEED = { type = "password", generate = { length = 40 } }
+LABEL = {}
+[profiles.default.PROBE.generate]
+prompts.prefix = { type = "line", description = "prefix" }
+dependencies = ["SEED"]
+files.LABEL = { secret = false }
+runtime_inputs = [{ command = "cat", package = "coreutils" }]
+script = '''
+cat "$prompts/prefix" "$in/seed/seed" > "$out/probe"
+printf issued > "$out/label"
+'''
+validation = '''
+candidate=$(cat)
+case "$out_name" in
+  probe) [[ $candidate == test-* && ${#candidate} == 45 ]] ;;
+  label) [[ $candidate == issued ]] ;;
+  *) exit 1 ;;
+esac
+'''"#,
+        );
+        fixture
+            .run_env(&["generate", "alice"], Some("test-\n"), &[NO_NIX])
+            .expect_success("validate prompt, dependency and public output");
+        let seed = fixture.value(ALICE_FILE, "seed");
+        let probe = fixture.value(ALICE_FILE, "probe");
+        assert!(probe.strip_prefix("test-").is_some_and(|rest| rest == seed));
+        assert_eq!(
+            fixture.public_value("public/safix/users/alice/label/value"),
+            "issued"
+        );
+    }
+
+    #[test]
+    fn a_rejected_candidate_writes_and_commits_nothing() {
+        if !harness::envelope_or_skip() {
+            return;
+        }
+        let fixture = Fixture::new();
+        declare(
+            &fixture,
+            r#"[profiles.default.PROBE.generate]
+script = 'printf rejected > "$out/probe"'
+validation = '[[ $(cat) == accepted ]]'
+runtime_inputs = ["cat"]"#,
+        );
+        let head = fixture.head();
+        let file = fixture.repo.join(ALICE_FILE);
+        let before = fs::read(&file).ok();
+        let refused = fixture
+            .run_graphical_env(&["generate", "alice"], &[NO_NIX])
+            .expect_refusal("reject the candidate");
+        assert_eq!(refused.refusal_code(), "validation_rejected");
+        assert_eq!(head, fixture.head());
+        assert_eq!(before, fs::read(file).ok());
+    }
+
+    #[test]
+    fn a_missing_command_refuses_before_the_first_mint() {
+        if !harness::envelope_or_skip() {
+            return;
+        }
+        let fixture = Fixture::new();
+        declare(
+            &fixture,
+            r#"FIRST = { type = "password", generate = { length = 40 } }
+[profiles.default.LAST.generate]
+dependencies = ["FIRST"]
+script = 'printf later > "$out/last"'
+runtime_inputs = ["safix-nonexistent-command"]"#,
+        );
+        let head = fixture.head();
+        let refused = fixture
+            .run_graphical_env(&["generate", "alice"], &[NO_NIX])
+            .expect_refusal("refuse a missing declared command");
+        assert_eq!(refused.refusal_code(), "generator_command_unavailable");
+        refused.says("last").says("safix-nonexistent-command");
+        assert_eq!(head, fixture.head());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn programs_can_look_up_only_a_synthetic_account() {
+        if !harness::envelope_or_skip() {
+            return;
+        }
+        let fixture = Fixture::new();
+        declare(
+            &fixture,
+            r#"[profiles.default.PROBE.generate]
+runtime_inputs = ["awk", "ssh-keygen"]
+script = '''
+awk -F: -v uid="$UID" 'NR != 1 || $1 != "safix" || $3 != uid {exit 1}' /etc/passwd
+awk -F: 'NR != 1 || $1 != "safix" {exit 1}' /etc/group
+ssh-keygen -q -t ed25519 -N "" -f "$PWD/key"
+[[ -s key && -s key.pub ]]
+printf done > "$out/probe"
+'''"#,
+        );
+        fixture
+            .run_env(&["generate", "alice"], None, &[NO_NIX])
+            .expect_success("resolve awk and generate a key without the host account database");
+        assert_eq!(fixture.value(ALICE_FILE, "probe"), "done");
+    }
+
+    #[test]
+    fn a_script_cannot_reach_the_host_or_the_callers_terminal() {
+        if !harness::envelope_or_skip() {
+            return;
+        }
+        let fixture = Fixture::new();
+        let other = safix_core::staging::Staging::establish(
+            std::env::var_os("SAFIX_TEST_DISK_STAGING").is_some(),
+        )
+        .unwrap();
+        let output = other.directory(std::path::Path::new("out")).unwrap();
+        fs::write(output.join("other"), "private").unwrap();
+        let home = fixture.scratch_dir("private-home");
+        fs::write(home.join("notes"), "private").unwrap();
+        let (_, identity) = fixture.new_identity("outside");
+        let socket = home.join("agent.sock");
+        let _agent = UnixListener::bind(&socket).unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let parent = std::process::id();
+        declare(
+            &fixture,
+            &format!(
+                r#"[profiles.default.PROBE.generate]
+script = '''
+if {{ : < "{home}/notes"; }} 2>/dev/null; then exit 31; fi
+if {{ : < "{identity}"; }} 2>/dev/null; then exit 32; fi
+if [[ -S "{home}/agent.sock" ]]; then exit 33; fi
+if {{ : < /proc/{parent}/status; }} 2>/dev/null; then exit 34; fi
+if {{ : > "{home}/leak"; }} 2>/dev/null; then exit 35; fi
+if {{ : <> /dev/tty; }} 2>/dev/null; then exit 36; fi
+if {{ : > /dev/tcp/127.0.0.1/{port}; }} 2>/dev/null; then exit 37; fi
+if {{ : < /etc/hosts; }} 2>/dev/null; then exit 38; fi
+if {{ : < "{other}/out/other"; }} 2>/dev/null; then exit 40; fi
+if {{ : > "{other}/out/unwanted"; }} 2>/dev/null; then exit 41; fi
+if {{ : > /dev/shm/leak-$$; }} 2>/dev/null; then exit 39; fi
+printf confined > "$out/probe"
+'''
+[profiles.default.CONNECT.generate]
+network = true
+script = '''
+: > /dev/tcp/127.0.0.1/{port}
+printf connected > "$out/connect"
+'''"#,
+                home = home.display(),
+                identity = identity.display(),
+                other = other.root().display(),
+            ),
+        );
+        fixture
+            .run_with_a_controlling_terminal(&["generate", "alice", "probe"], "typed\n", &[NO_NIX])
+            .expect_success("no access to host data, terminal, or network");
+        assert_eq!(fixture.value(ALICE_FILE, "probe"), "confined");
+        assert!(!home.join("leak").exists());
+        listener.set_nonblocking(true).unwrap();
+        assert_eq!(
+            listener.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+        fixture
+            .run_env(&["generate", "alice", "connect"], None, &[NO_NIX])
+            .expect_success("permit an explicit network grant");
+        listener.accept().expect("received the granted connection");
+    }
+}
+
 /// The flag clan offers and safix does not, refused as the unknown flag it is.
 ///
 /// The spec's no-bypass scenario. `--no-sandbox` is the spelling an operator who
@@ -497,7 +701,7 @@ mod linux {
             .expect_success("a generator probing the operator's terminal");
 
         assert!(
-            run.stderr.contains("CANARY-typed-first"),
+            run.stderr.contains("CANARY-typed-first") && run.stderr.contains("CANARY-typed-second"),
             "the terminal never echoed the typed line, so it was not typed and the \
              test establishes nothing\n{}",
             run.shown()

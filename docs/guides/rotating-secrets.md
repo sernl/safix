@@ -57,7 +57,8 @@ What rotation adds is that an old value is reported as old, and that minting its
 
    `safix rotation unset alice grafana-secret-key` removes the line again.
    Neither form writes a value, encrypts anything or re-wraps anything.
-   Under `safix.toml` both refuse, because they edit nix declarations; edit the `rotation` field by hand.
+   In `safix.toml`, declare `every = "13w"` under `[rotation.quarterly]`.
+   The same commands set or remove `rotation = "quarterly"` on `[profiles.default.grafana-secret-key]` and commit the edit with any change to `.sops.yaml`.
 
 3. Read the deadlines:
 

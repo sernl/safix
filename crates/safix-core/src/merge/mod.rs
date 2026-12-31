@@ -3,6 +3,9 @@
 mod document;
 mod driver;
 mod repository;
+mod vault;
+
+pub(crate) use vault::check_pointer;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -809,12 +812,13 @@ pub fn run(
     progress: &dyn Progress,
     mut ask: impl FnMut(&Conflict<'_>) -> Option<Side>,
     confirm: impl FnOnce() -> bool,
-) -> Result<(PathBuf, &'static str)> {
+) -> Result<(PathBuf, String)> {
     let workspace = &Workspace::discover_roots(nix).map_err(|_| declarations())?;
     let placements = workspace.placements().map_err(|_| declarations())?;
     workspace.audiences().map_err(|_| declarations())?;
     let layouts = layouts(placements)?;
     let repo = Repo::vault(workspace);
+    let merging_pointer = vault::start(workspace, &repo)?;
     let index = repo.conflicts()?;
     let operation = repo.operation(&index)?;
     let signed = Merging::open(workspace, &index, &repo, &operation, progress, prompt)?;
@@ -896,7 +900,8 @@ pub fn run(
     if let Some(verified) = resolution.signed.take() {
         verified.finish(&mut files, &resolution.index)?;
     }
-    let next = publish_with_policy(workspace, &resolution, files)?;
+    publish_with_policy(workspace, &resolution, files, merging_pointer)?;
+    let next = vault::next(workspace, resolution.operation.next)?;
     Ok((workspace.vault_root().to_owned(), next))
 }
 
@@ -904,7 +909,8 @@ fn publish_with_policy(
     workspace: &Workspace,
     resolution: &Resolution<'_>,
     mut files: Files,
-) -> Result<&'static str> {
+    merging_pointer: bool,
+) -> Result<()> {
     let root = Repo {
         git: workspace.git(),
         root: workspace.root(),
@@ -932,11 +938,10 @@ fn publish_with_policy(
             )?;
         }
     }
-    if files.is_empty() && !policy_conflict {
+    if files.is_empty() && !policy_conflict && !merging_pointer {
         return Err(fail(
             "No unmerged governed files. Inspect git status; a text merge cannot be authenticated without decryption.",
         ));
     }
-    publish(&resolution.repo, resolution.scratch, files)?;
-    Ok(resolution.operation.next)
+    publish(&resolution.repo, resolution.scratch, files)
 }

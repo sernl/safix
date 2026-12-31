@@ -62,6 +62,7 @@
             # `x509_identity` fragment, which the typed generators embed.
             || (builtins.match ".*/crates/safix-core/data(/bip39-english\\.(txt|source))?$" path != null)
             || (builtins.match ".*/src/typed/x509\\.sh$" path != null)
+            || (builtins.match ".*/src/host/dracut\\.conf$" path != null)
             # The dotenv cases the import reader's corpus test reads; it fails
             # on a corpus with fewer than twenty cases.
             || (builtins.match ".*/tests/corpus(/.*)?$" path != null)
@@ -133,6 +134,8 @@
               --prefix PATH : ${
                 pkgs.lib.makeBinPath (
                   [
+                    pkgs.bash
+                    pkgs.coreutils
                     pkgs.age
                     pkgs.sops
                     gnupg
@@ -142,7 +145,7 @@
                     pkgs.gitMinimal
                     pkgs.nix
                   ]
-                  # The sandbox a conversion runs OpenSSL in, without nix.
+                  # Both conversions and native generator fragments need bubblewrap.
                   ++ pkgs.lib.optional pkgs.stdenv.hostPlatform.isLinux pkgs.bubblewrap
                 )
               } \

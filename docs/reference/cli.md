@@ -56,6 +56,9 @@ The table follows the order `safix -h` lists them in.
 | [`sign`](../guides/signing.md) | Adopts signing, reviews a file or updates the roster | Asks for confirmation |
 | [`trust`](../guides/signing.md) | Compares signers, shows the clone's trust or forgets it | Yes, except `--show` |
 | [`upload`](cli/people-and-identities.md#upload) | Seeds a machine's own host identity | No |
+| [`bundle`](cli/hosts.md#bundle) | Prepares a machine's encrypted files for offline delivery | No |
+| [`deploy`](cli/hosts.md#deploy) | Installs a bundle over SSH | Only if SSH prompts |
+| [`host`](cli/hosts.md#host) | Manages boot and login installation | Setup and removal ask unless `--yes` |
 | [`completions`](cli/tooling.md#completions) | Prints a shell's completion script | No |
 | [`schema`](cli/tooling.md#schema) | Prints a published JSON Schema | No |
 | [`provider`](cli/tooling.md#provider) | Serves secretspec's `safix://` provider, and registers it | Refuses one on standard input when bare |
@@ -81,12 +84,12 @@ These are read before the subcommand.
 
 An `--entry` ending in `.toml` is a [declaration file](declaration-file.md), resolved by the resolver built into `safix` without nix.
 Without `--entry`, a `safix.toml` at the repository root is one, unless its `[project] resolver` is `"nix"`.
-Under a declaration file, `adduser`, `enroll`, `group`, `rotation set`, `rotation unset` and `upload` refuse with `safix::needs_nix`, because they edit nix declarations; where `safix.toml` can declare the same thing, the refusal prints the text to write.
-`generate` and `rotate` refuse with `safix::needs_nix` when what they would run under a declaration file resolved without nix includes a `command` or `x509_identity` generator, naming those entries; any other entry can still be minted by naming it.
+`adduser`, `enroll`, `group` and `rotation` [choose the declaration to edit](declarations.md#flakesafixdeclarationfile) and commit a TOML edit with its policy; `upload` reads a machine from either form.
+`generate` and `rotate` take tools for [sandboxed fragments](../guides/generators.md#the-sandbox) from `PATH` with the built-in resolver, even on a machine with Nix installed.
 With `--profile`, `list` and `check` report that profile alone.
 
-Every subcommand but `generate` and `rotate` behaves the same under `--entry` as against a flake.
-Under `--entry` with something to mint and neither `--nixpkgs` nor `SAFIX_NIXPKGS` set, those two refuse with `safix::generate_needs_nixpkgs`, because the generator sandbox resolves its tools through `nix shell`, which needs a flake.
+With a plain Nix file as `--entry`, `generate` and `rotate` need `--nixpkgs` or `SAFIX_NIXPKGS` to run a fragment.
+Otherwise they refuse with `safix::generate_needs_nixpkgs` because `nix shell` needs a flake.
 
 None of these options changes where a run stages or commits.
 That is the repository git reports for the current directory, or the one `SAFIX_REPO_ROOT` names.

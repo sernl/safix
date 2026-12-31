@@ -1689,9 +1689,9 @@ can unset; [reason] require = \"always\" does not depend on it.
 pub const ADDUSER: &str = "\
 safix adduser <name> <recipient> [--host <hostname>]... [--yes]
 
-Declare a person who holds nothing yet: write safix/users/<name>.nix,
-regenerate .sops.yaml from the policy that declaration implies, commit the two,
-and then hand the name and the recipient to flake.safix.onboardingHook.
+Declare a person who holds nothing yet: write [users.<name>] in safix.toml
+or safix/users/<name>.nix, regenerate .sops.yaml, commit the two and pass the
+name and recipient to onboarding_hook or flake.safix.onboardingHook if set.
 
   --host H    passed through to the hook, repeatable. Refused when no hook is
               configured, because attaching an account on a host is a property
@@ -1860,7 +1860,7 @@ pub const GROUP: &str = "\
 safix group add|remove <group> <subject>
 
 Edit one group's declared membership: one name inserted into or removed from the
-`members` list in safix/groups/<group>.nix, parsed before anything is staged,
+`members` list in [groups.<group>] in TOML or in safix/groups/<group>.nix,
 with .sops.yaml regenerated from the declarations that edit implies and the two
 committed together.
 
@@ -1969,6 +1969,44 @@ found.
 
 --reason <text> is recorded in the access log as get's is, one record for the
 value staged and one for each preview decryption. See `safix log`.
+";
+
+/// `safix bundle -h`.
+pub const BUNDLE: &str = "\
+safix bundle <name> --output DIR [--user [--machine NAME]]
+
+Read safix.toml and write a new directory containing the manifest and
+encrypted documents for one machine or, with --user, one person.
+Use --machine with --user for per-host and per-tag overrides.
+";
+
+/// `safix deploy -h`.
+pub const DEPLOY: &str = "\
+safix deploy <name> --to ADDRESS [--user [--machine NAME]]
+
+Build a bundle and send it over SSH to a known host after host setup.
+Unless using --user or root@host, the remote account needs sudo -n.
+";
+
+/// `safix host -h`.
+pub const HOST: &str = "\
+safix host setup <name> [--from DIR] [--user [--machine NAME]] [--generate-key] [--yes]
+                 [--initrd-identity PATH --accept-unencrypted-identity]
+                 [--rotate DIR] [--allow-disk-store]
+safix host setup|remove --user-store NAME [--yes]
+safix host update [name] --from DIR [--user [--machine NAME]]
+safix host rollback|status [--user]
+safix host remove [--user] [--yes]
+
+Register installation before services start, or at login with --user.
+Setup checks the identity against a local bundle or clone with --from.
+Update from a bundle directory or a clone with safix.toml.
+Rollback exchanges the active and previous bundles.
+Remove leaves a generated identity and does not stop consumers.
+Use --rotate for a daily user rotation from a clone.
+On macOS an administrator sets up the user's tmpfs with --user-store NAME.
+On macOS --allow-disk-store explicitly selects disk for a user store.
+An initrd identity is embedded in the boot images, not encrypted.
 ";
 
 /// `safix upload -h`.
@@ -2195,6 +2233,9 @@ safix \u{2014} secrets by declaration name, with explicit migration and key cust
                                                     declare how long a value lives
   safix upload   <machine> --directory DIR | --to ADDRESS
                                                     seed a machine's host identity
+  safix bundle   <name> --output DIR                write a ciphertext-only installation bundle
+  safix deploy   <name> --to ADDRESS                install a bundle over SSH
+  safix host     setup|update|rollback|status|remove manage local installation at boot or login
   safix completions bash|zsh|fish|nushell
                                                     print a shell's completion script
   safix schema   [<name>]                           print a published JSON Schema
@@ -2215,10 +2256,9 @@ safix \u{2014} secrets by declaration name, with explicit migration and key cust
 SAFIX_ENTRY, SAFIX_NIXPKGS and SAFIX_PROFILE set the same three, and the flag
 wins when both a flag and its variable are given. An --entry ending in .toml
 is a declaration file, resolved without nix; without --entry, a safix.toml at
-the repository root is one. Under a declaration file adduser, enroll, group,
-rotation set, rotation unset and upload refuse, because they edit nix
-declarations; the refusal prints the safix.toml text to write instead where
-there is one. Every subcommand but generate
+the repository root is one. adduser, enroll, group and rotation edit TOML
+or nix declarations. upload reads a machine from either form.
+Every subcommand but generate
 behaves identically under --entry as against a flake; generate is
 the exception and, for a generator that runs in the sandbox, refuses under
 --entry with neither --nixpkgs nor SAFIX_NIXPKGS set, naming both remedies.
@@ -2394,8 +2434,7 @@ pub const ROTATION: &str = "\
 safix rotation set <user> <name> <policy>
 safix rotation unset <user> <name>
 
-Edit the rotation policy one entry's declaration names: one
-`rotation = \"<policy>\";` line inserted, replaced or removed in
+Set, replace or remove `rotation` on the profile entry in TOML or in
 safix/users/<user>.nix, parsed before anything is staged and committed.
 
 It writes no value, encrypts nothing and re-wraps nothing. A deadline places no

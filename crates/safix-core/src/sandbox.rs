@@ -62,6 +62,9 @@ use std::process::{Command, Stdio};
 use crate::error::{Error, Result};
 use crate::nix::Nix;
 
+mod native;
+pub(crate) use native::NativeShell;
+
 /// The store directory a fragment reads its declared tools out of.
 pub const STORE: &str = "/nix/store";
 
@@ -273,12 +276,10 @@ const SYSTEM_LIBRARIES: [&str; 6] = [
 
 /// One program inside the envelope a fragment gets, resolved without nix.
 ///
-/// A fragment's tools come out of nixpkgs by name, so running one needs nix. A
-/// program safix already resolves for itself needs only the backend, which is
-/// what lets a declaration file with no nix confine it as well. The staging
-/// root is the one writable path, there is no network, and the environment is
-/// empty. What is readable is the store, or, for a program that is not in it,
-/// the directories a system keeps its libraries in.
+/// A conversion needs only the backend and the program safix already resolved.
+/// The staging root is the one writable path, there is no network, and the
+/// environment is empty. What is readable is the store, or, for a program
+/// that is not in it, the directories a system keeps its libraries in.
 #[derive(Debug, Clone)]
 pub(crate) struct ToolEnvelope {
     envelope: Envelope,

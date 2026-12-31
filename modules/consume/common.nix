@@ -995,9 +995,17 @@ let
   toolEnvironment =
     { cfg, pkgs }:
     let
+      # Stable nixpkgs still takes the platform-specific pinentry argument.
+      pinentryArg =
+        if lib.functionArgs pkgs.gnupg.override ? pinentry then
+          "pinentry"
+        else if pkgs.stdenv.hostPlatform.isDarwin then
+          "pinentry_mac"
+        else
+          "pinentry-gnome3";
       gnupg = pkgs.gnupg.override {
         guiSupport = true;
-        pinentry = pkgs.pinentry-curses;
+        ${pinentryArg} = pkgs.pinentry-curses;
       };
     in
     {

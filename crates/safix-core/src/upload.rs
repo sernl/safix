@@ -224,11 +224,6 @@ pub fn run(
     target: &Target,
     options: &Options,
 ) -> Result<()> {
-    workspace.require_nix(
-        "upload",
-        "machines are declared in nix only, and these declarations are a declaration file",
-        String::new(),
-    )?;
     let declared = Declared::read(&resolve_machine(workspace, machine)?)?;
     match target {
         Target::Directory(directory) => {

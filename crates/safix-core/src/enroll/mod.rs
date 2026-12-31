@@ -63,11 +63,35 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
+use crate::declaration_file::edit::{self, Target, fresh as declarations};
 use crate::error::{Error, Result};
 use crate::progress::{Progress, log, note};
 use crate::secret::Secret;
 use crate::workspace::Workspace;
 use crate::{declaration, delegation, fix, git, keygen, scratch, set, sops, staging};
+
+fn checked_hook(workspace: &Workspace, target: &Target, plugin: &str) -> Result<String> {
+    let hook = workspace.enroll_hook().map_err(|refusal| match refusal {
+        Error::NixEvalFailed { .. } => Error::EnrollHookUnreadable {
+            root: workspace.root().display().to_string(),
+        },
+        other => other,
+    })?;
+    if target.toml() {
+        if !hook.is_empty() {
+            edit::require_program(Path::new("bash"))?;
+        }
+        edit::require_program(Path::new(&crate::ciphertext::executable(
+            "SAFIX_SOPS",
+            "sops",
+        )))?;
+        edit::require_program(Path::new(&format!("age-plugin-{plugin}")))?;
+        if plugin == crate::recipient::BUILT_IN_PLUGIN {
+            edit::require_program(&identity::program())?;
+        }
+    }
+    Ok(hook)
+}
 
 /// What an invocation asked for beyond the person.
 #[derive(Debug, Clone)]
@@ -187,13 +211,6 @@ pub fn run(
     if let Some(request) = &options.plugin {
         return plugin::run(workspace, progress, user, request, options);
     }
-    workspace.require_nix(
-        "enroll",
-        "it writes the enrolled key into nix declarations, and these are a declaration file",
-        format!(
-            "\n\nRecord the card's recipient by hand in safix.toml instead, under\n[users.{user}.recovery_recipients.<anchor>]"
-        ),
-    )?;
     if !terminal_present() {
         return Err(Error::NoTerminal);
     }
@@ -220,6 +237,7 @@ pub fn run(
 
     let ykman = card::Ykman::from_environment().led_by(options.session_leader.clone());
     let mut ceremony = Ceremony {
+        target: Target::user(workspace, user)?,
         workspace: reload(workspace)?,
         progress,
         user,
@@ -278,17 +296,6 @@ fn reload(workspace: &Workspace) -> Result<Workspace> {
     Ok(fresh)
 }
 
-fn declarations(workspace: &Workspace) -> Workspace {
-    Workspace::at(
-        workspace.root().to_path_buf(),
-        workspace.vault_root().to_path_buf(),
-        workspace.git().clone(),
-        workspace.nix().clone(),
-        workspace.sops().clone(),
-    )
-    .with_source(workspace.declaration_source().clone())
-}
-
 /// What the checks found, and so what the run will do.
 struct Plan {
     /// The name the card's recipient is declared under.
@@ -340,6 +347,7 @@ enum Custody {
 /// what follows.
 struct Ceremony<'run> {
     workspace: Workspace,
+    target: Target,
     progress: &'run dyn Progress,
     user: &'run str,
     serial: String,
@@ -368,16 +376,9 @@ impl Ceremony<'_> {
     fn preflight(&mut self, ykman: &card::Ykman) -> Result<Plan> {
         identity::generate_arguments(&self.request())?;
 
-        let root = self.workspace.root().display().to_string();
-        self.hook = self
-            .workspace
-            .enroll_hook()
-            .map_err(|refusal| match refusal {
-                Error::NixEvalFailed { .. } => Error::EnrollHookUnreadable { root },
-                other => other,
-            })?;
+        self.hook = checked_hook(&self.workspace, &self.target, "yubikey")?;
 
-        let relative = crate::adduser::scaffold_path(self.user);
+        let relative = self.target.relative.clone();
         self.declaration(&relative)?;
         // What is committed decides whether the card is enrolled: a run that
         // stopped after writing the declaration and before its commit landed left
@@ -394,12 +395,12 @@ impl Ceremony<'_> {
 
         let wanted = self.options.slot.as_deref().and_then(identity::slot_number);
         let base = format!("yubikey-{}", self.serial);
-        let anchor = if declares_anchor(&declaration, &base) {
+        let anchor = if self.declares_anchor(&declaration, &base)? {
             let Some(slot) = wanted else {
                 return Err(self.already_enrolled(&relative, &declaration, &held));
             };
             let anchor = format!("{base}-slot-{slot}");
-            if declares_anchor(&declaration, &anchor) {
+            if self.declares_anchor(&declaration, &anchor)? {
                 return Err(self.already_enrolled(&relative, &declaration, &held));
             }
             anchor
@@ -583,6 +584,28 @@ impl Ceremony<'_> {
                 user: self.user.to_owned(),
                 file: relative.to_owned(),
             })
+    }
+
+    fn declares_anchor(&self, declaration: &str, anchor: &str) -> Result<bool> {
+        if self.target.toml() {
+            return Ok(edit::recovery_key(declaration, self.user, anchor)?.is_some());
+        }
+        Ok(declaration.contains(&format!("\"{anchor}\"")))
+    }
+
+    fn add_recovery(
+        &self,
+        original: &str,
+        anchor: &str,
+        recipient: &str,
+    ) -> Result<declaration::Edit> {
+        if self.target.toml() {
+            edit::add_recipient(original, self.user, anchor, recipient)
+        } else {
+            Ok(declaration::add_recovery_recipient(
+                original, anchor, recipient,
+            ))
+        }
     }
 
     /// The refusal for a card the declaration already names.
@@ -803,9 +826,18 @@ impl Ceremony<'_> {
 
     /// Declare the custody name, so the write path can resolve it.
     fn declare_custody(&mut self, name: &str) -> Result<()> {
-        let relative = crate::adduser::scaffold_path(self.user);
+        let relative = self.target.relative.clone();
         let original = self.declaration(&relative)?;
-        match declaration::add_private_entry(&original, name) {
+        match if self.target.toml() {
+            edit::custody(
+                &original,
+                self.user,
+                crate::declaration_file::DEFAULT_PROFILE,
+                name,
+            )?
+        } else {
+            declaration::add_private_entry(&original, name)
+        } {
             declaration::Edit::Inserted(edited) => {
                 log(
                     self.progress,
@@ -1000,34 +1032,33 @@ impl Ceremony<'_> {
     /// rather than over it, and the generated policy names each card by the
     /// serial printed on it.
     fn wire(&mut self, captured: &identity::Captured, anchor: &str) -> Result<()> {
-        let relative = crate::adduser::scaffold_path(self.user);
+        let relative = self.target.relative.clone();
         let original = self.declaration(&relative)?;
-        let edited =
-            match declaration::add_recovery_recipient(&original, anchor, &captured.recipient) {
-                declaration::Edit::Inserted(edited) => {
-                    log(
-                        self.progress,
-                        &format!(
-                            "safix: adding the card to {}'s recoveryRecipients in {relative}",
-                            self.user
-                        ),
-                    );
-                    edited
-                }
-                declaration::Edit::AlreadyPresent => {
-                    note(
-                        self.progress,
-                        "the card's recipient is already among them; nothing was added.",
-                    );
-                    original.clone()
-                }
-                declaration::Edit::NoAnchor => {
-                    return Err(Error::NoDeclarationFile {
-                        user: self.user.to_owned(),
-                        file: relative,
-                    });
-                }
-            };
+        let edited = match self.add_recovery(&original, anchor, &captured.recipient)? {
+            declaration::Edit::Inserted(edited) => {
+                log(
+                    self.progress,
+                    &format!(
+                        "safix: adding the card to {}'s recoveryRecipients in {relative}",
+                        self.user
+                    ),
+                );
+                edited
+            }
+            declaration::Edit::AlreadyPresent => {
+                note(
+                    self.progress,
+                    "the card's recipient is already among them; nothing was added.",
+                );
+                original.clone()
+            }
+            declaration::Edit::NoAnchor => {
+                return Err(Error::NoDeclarationFile {
+                    user: self.user.to_owned(),
+                    file: relative,
+                });
+            }
+        };
         let mut message = format!(
             "feat(safix): enroll {} as a recovery recipient for {}",
             self.serial, self.user
@@ -1087,20 +1118,7 @@ impl Ceremony<'_> {
         crate::set::refuse_bad_repository_state(&self.workspace, &touches)?;
 
         if edited != original {
-            let absolute = self.workspace.absolute(relative)?;
-            std::fs::write(&absolute, edited).map_err(|cause| Error::FileUnwritable {
-                path: absolute.display().to_string(),
-                cause,
-            })?;
-            if !self.workspace.nix().parses(&absolute) {
-                // Put back rather than left broken: the file was a valid record a
-                // moment ago and the edit is this module's, so an edit that does
-                // not parse is this module's to undo.
-                let _ = std::fs::write(&absolute, original);
-                return Err(Error::Unparsable {
-                    path: absolute.display().to_string(),
-                });
-            }
+            self.target.write(&self.workspace, original, edited)?;
             // Staged before the policy is regenerated, for the reason `adduser`
             // states at length: an evaluation reads the files git tracks, so
             // regenerating first writes the policy of the declarations as they
@@ -1283,11 +1301,6 @@ impl Ceremony<'_> {
         );
         proof::decrypt_with(&self.workspace, &source, &relative)
     }
-}
-
-/// Whether a declaration already names this anchor.
-fn declares_anchor(declaration: &str, anchor: &str) -> bool {
-    declaration.contains(&format!("\"{anchor}\""))
 }
 
 /// The identity file's text, or nothing when there is no file yet.

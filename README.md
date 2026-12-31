@@ -2,7 +2,7 @@
 
 safix keeps secrets encrypted in git with [sops](https://github.com/getsops/sops) and [age](https://age-encryption.org).
 You declare who holds each value, a person, a machine or a service, and safix chooses the encrypted file and writes the recipient policy in `.sops.yaml`.
-It installs the values on NixOS, nix-darwin, home-manager and Finix, or hands them to a process with `safix run` in a project without Nix.
+It installs the values on NixOS, System Manager, nix-darwin, home-manager and Finix, or hands them to a process with `safix run` in a project without Nix.
 `safix sync` keeps chosen entries in step with password managers and other secret stores.
 
 ## Install
@@ -280,6 +280,11 @@ $ safix run --all -- printenv DATABASE_URL API_TOKEN
 `import` encrypts each value, commits it, and deletes `.env` after asking.
 `run` starts the program with the values in its environment, where the program, its children and other processes of the same user can read them.
 [Your first secret without Nix](docs/tutorials/first-secret-without-nix.md) shows every command with its output.
+
+### System Manager
+
+On Debian, Ubuntu and other Linux distributions where Nix manages systemd services, import `systemManagerModules.safix`.
+The [System Manager guide](docs/guides/system-manager.md) walks through [a backup service](examples/system-manager) that receives its password at boot and on each switch.
 
 ### nix-darwin
 

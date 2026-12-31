@@ -231,6 +231,16 @@ fn flake(arguments: &[String]) -> ! {
 
 /// Answer one attribute, having asserted which one was asked for and how.
 fn eval(arguments: &[String]) -> ! {
+    if let [mode, reference, apply, expression] = arguments
+        && mode == "--json"
+        && reference == &format!("{}#safix", environment("SAFIX_REPO_ROOT"))
+        && apply == "--apply"
+        && expression
+            == "s: if s ? lib.declarationSources then s.lib.declarationSources else if (s.declarationFile or null) == null then null else {}"
+    {
+        print!("null");
+        std::process::exit(0);
+    }
     // A hook is read through its parent with `or null`, so an absent hook is
     // null; that form names `safix` and carries the hook's name in the apply.
     let (mode, reference, optional) = match arguments {

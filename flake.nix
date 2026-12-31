@@ -129,6 +129,13 @@
         ];
       };
 
+      systemManagerModule = {
+        imports = [
+          ./modules/consume/system-manager.nix
+          installerPackageDefaults
+        ];
+      };
+
       homeModules = {
         safix = homeModule;
         default = homeModule;
@@ -155,6 +162,7 @@
         ./modules/flake/checks/custody.nix
         ./modules/flake/checks/darwin.nix
         ./modules/flake/checks/declaration-file.nix
+        ./modules/flake/checks/declaration-sources.nix
         ./modules/flake/checks/docs-snippets.nix
         ./modules/flake/checks/entrypoints.nix
         ./modules/flake/checks/envelope.nix
@@ -197,6 +205,7 @@
         ./modules/flake/checks/storage.nix
         ./modules/flake/checks/store-target-modes.nix
         ./modules/flake/checks/store-targets.nix
+        ./modules/flake/checks/system-manager.nix
         ./modules/flake/checks/subjects.nix
         ./modules/flake/checks/typed-generators.nix
         ./modules/flake/checks/typed-generator-tools.nix
@@ -267,6 +276,11 @@
         finixModules = {
           safix = finixModule;
           default = finixModule;
+        };
+
+        systemManagerModules = {
+          safix = systemManagerModule;
+          default = systemManagerModule;
         };
       };
     };

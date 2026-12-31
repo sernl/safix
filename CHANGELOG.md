@@ -20,6 +20,8 @@ A change to it is a breaking change whether or not any rust changed.
 
 ### Breaking changes
 
+- The standalone binary runs `command` and `x509_identity` in `safix.toml` with local tools even if `nix` is installed.
+  Install Bash, basic Unix utilities, bubblewrap on Linux and OpenSSL 3 or 4 for `x509_identity`, or use the Nix package, which includes them.
 - Both readers refuse a symbolic link in `safix.toml` or any component of an `extends` path below the repository root.
   Use a regular declaration file and write the real path in `extends`.
 
@@ -29,17 +31,27 @@ A change to it is a breaking change whether or not any rust changed.
   `safix sign --adopt` signs existing files, `safix trust` records who can sign and `safix check` verifies without a decryption identity.
 - [`safix merge`](docs/guides/merging.md) resolves Git conflicts by entry, verifies fresh encryption and stages the result without committing.
   It names new SOPS recipients and asks for approval before granting access.
+  For a conflicted vault submodule pointer it prepares the vault merge and tells you how to record the result.
   `safix merge --setup` installs an optional merge driver for the current clone.
-
+- `systemManagerModules.safix` installs secrets for systemd services and user creation on Debian, Ubuntu and other Linux distributions managed by System Manager.
+  See the [System Manager guide](docs/guides/system-manager.md).
+- `safix generate` and `safix rotate` run scripts, validations, `command` and `x509_identity` without Nix.
+  The built-in resolver checks commands on `PATH` before minting and confines them with bubblewrap on Linux or `sandbox-exec` on macOS.
 - `safix.toml` declares machines, services, groups, organizations, silo sets, personal host and tag overrides, machine installations, scripts, hooks, vaults, extra governed files and group mirrors.
   Use `shared_with` to grant an entry to any subject.
   Both resolvers read these tables, which older releases refused.
 - `safix migrate plan` writes machine and group grants, paths and supported sops-nix templates in `declarations.toml`.
+- `adduser`, `enroll`, `group add|remove` and `rotation set|unset` edit `safix.toml` and commit it with the regenerated policy.
+  `upload` reads the machine's recipient from either form of declaration.
+- Flakes and `mkVault` projects that set `declarationFile` expose `safix.lib.declarationSources` so the editing commands can distinguish a file declaration from a nix definition.
+- `safix bundle`, `safix deploy` and `safix host` install encrypted bundles without Nix, at boot or login, with rollback.
+  See [Linux servers](docs/guides/servers-without-nix.md) and [Macs](docs/guides/macs-without-nix.md).
 - Without Nix, use a Git submodule or a nested clone for the vault.
   Safix records changes to a submodule separately and `safix check` reports a different checkout.
 
 ### Fixed
 
+- A system without a `keys` group now uses root's group for store directories rather than `nogroup`.
 - `safix check` and commands that read an unmerged document now name the file and point to `safix merge`.
 - Evaluating a profile resolved every declaration again for each name its person holds, and since 0.7.0 twice for each, so a home-manager profile of a person with several hundred names took 46 seconds of processor time to evaluate where it now takes 13.
   The declarations are resolved once for each profile, and what a profile installs is unchanged.

@@ -647,6 +647,14 @@ Evaluation refuses `embedFrom` without it, and refuses an initrd identity placed
 
 Initrd units the initrd installer waits for, such as one that places `keyFile`.
 
+#### `safix.installer.darwinUserStore`
+
+*Type:* boolean. *Default:* `false`. **Home only, macOS.**
+
+Use the private tmpfs created by `sudo safix host setup --user-store NAME` and reinstall at login.
+This requires the default store paths.
+Installation refuses a missing mount, another owner's mount or a directory accessible to other accounts.
+
 #### `safix.installer.manifest`
 
 *Type:* package. *Read-only;* the user-mode installer manifest. **Home only.**

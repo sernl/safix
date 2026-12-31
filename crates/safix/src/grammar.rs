@@ -874,6 +874,61 @@ pub(crate) const UPLOAD: Grammar = Grammar {
     ],
 };
 
+const USER_SCOPE: Flag = Flag::switch("--user");
+const MACHINE: Flag = Flag::valued("--machine", Kind::Machine);
+const OUTPUT: Flag = Flag::valued("--output", Kind::Path);
+const GENERATE_KEY: Flag = Flag::switch("--generate-key");
+const INITRD_KEY: Flag = Flag::valued("--initrd-identity", Kind::Path);
+const ACCEPT_KEY: Flag = Flag::switch("--accept-unencrypted-identity");
+const DISK_STORE: Flag = Flag::switch("--allow-disk-store");
+const USER_STORE: Flag = Flag::valued("--user-store", Kind::User);
+const ROTATE_REPO: Flag = Flag::valued("--rotate", Kind::Path);
+
+pub(crate) const BUNDLE: Grammar = Grammar {
+    name: "bundle",
+    form: "bundle <name> --output DIR [--user [--machine NAME]]",
+    summary: "write a ciphertext-only installation bundle",
+    forms: &[form(&[OUTPUT, USER_SCOPE, MACHINE], &[Kind::Machine])],
+};
+pub(crate) const DEPLOY: Grammar = Grammar {
+    name: "deploy",
+    form: "deploy <name> --to ADDRESS [--user [--machine NAME]]",
+    summary: "install a bundle over SSH",
+    forms: &[form(&[TO, USER_SCOPE, MACHINE], &[Kind::Machine])],
+};
+pub(crate) const HOST_VERB: Grammar = Grammar {
+    name: "host",
+    form: "host setup <name> [--from DIR] [--user [--machine NAME]] [--generate-key] [--yes] \
+           [--initrd-identity PATH --accept-unencrypted-identity] [--rotate DIR] [--allow-disk-store] \
+           | host setup|remove --user-store NAME [--yes] \
+           | host update [name] --from DIR [--user [--machine NAME]] \
+           | host rollback|status [--user] | host remove [--user] [--yes]",
+    summary: "manage local installation at boot or login",
+    forms: &[
+        form(&[USER_STORE, YES], &[Kind::Words(&["setup", "remove"])]),
+        form(
+            &[
+                USER_SCOPE,
+                MACHINE,
+                YES,
+                FROM,
+                GENERATE_KEY,
+                INITRD_KEY,
+                ACCEPT_KEY,
+                DISK_STORE,
+                ROTATE_REPO,
+            ],
+            &[Kind::Words(&["setup"]), Kind::Machine],
+        ),
+        form(
+            &[USER_SCOPE, FROM, MACHINE],
+            &[Kind::Words(&["update"]), Kind::Machine],
+        ),
+        form(&[USER_SCOPE, YES], &[Kind::Words(&["remove"])]),
+        form(&[USER_SCOPE], &[Kind::Words(&["rollback", "status"])]),
+    ],
+};
+
 /// `safix provider`.
 pub(crate) const PROVIDER: Grammar = Grammar {
     name: "provider",
@@ -955,6 +1010,9 @@ pub(crate) const ALL: &[&Grammar] = &[
     &ROTATE,
     &ROTATION,
     &UPLOAD,
+    &BUNDLE,
+    &DEPLOY,
+    &HOST_VERB,
     &COMPLETIONS,
     &SCHEMA,
     &PROVIDER,

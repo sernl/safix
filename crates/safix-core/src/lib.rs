@@ -101,6 +101,7 @@ pub mod fuzzing;
 pub mod generate;
 pub mod git;
 pub mod group;
+pub mod host;
 pub mod identity;
 pub mod import;
 pub mod init;

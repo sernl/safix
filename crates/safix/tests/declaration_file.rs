@@ -141,57 +141,309 @@ fn an_undeclared_profile_is_refused() {
 }
 
 #[test]
-fn nix_editing_verbs_refuse_and_print_the_toml() {
+fn every_command_accepts_a_project_without_nix() {
     let fixture = declared();
-    let head = fixture.git(&["rev-parse", "HEAD"]);
-    let carol = fixture.bob.clone();
-    let verbs: [&[&str]; 6] = [
-        &["adduser", "carol", &carol],
-        &["group", "add", "ops", "alice"],
-        &["rotation", "set", "alice", "api_token", "monthly"],
-        &["rotation", "unset", "alice", "api_token"],
-        &[
-            "upload",
-            "host",
-            "--directory",
-            "/nonexistent",
-            "--identity",
-            "/nonexistent",
-        ],
-        &["enroll", "alice"],
-    ];
+    let bin = fixture.work.join("without-nix");
+    std::fs::create_dir(&bin).unwrap();
+    for tool in ["git", "age", "age-keygen", "sops"] {
+        let source = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+            .map(|dir| dir.join(tool))
+            .find(|file| file.is_file())
+            .unwrap_or_else(|| panic!("missing {tool}"));
+        std::os::unix::fs::symlink(source, bin.join(tool)).unwrap();
+    }
     let card = fixture.card_env();
-    let card: Vec<(&str, &str)> = card
+    let mut env: Vec<_> = card
         .iter()
         .map(|(name, value)| (name.as_str(), value.as_str()))
         .collect();
-    for arguments in verbs {
-        let refused = fixture
-            .run_graphical_env(arguments, &card)
-            .expect_refusal(&arguments.join(" "));
-        assert!(
-            refused.refusal_code().starts_with("needs_nix"),
-            "{}: {}",
-            arguments.join(" "),
-            refused.stderr
-        );
-        assert_eq!(
-            fixture.git(&["rev-parse", "HEAD"]),
-            head,
-            "{}",
-            arguments.join(" ")
-        );
-        assert_eq!(
-            fixture.git(&["status", "--porcelain"]),
-            "",
-            "{}",
-            arguments.join(" ")
-        );
+    env.extend([NO_NIX, ("PATH", bin.to_str().unwrap())]);
+    let commands: &[&[&str]] = &[
+        &["init"],
+        &["set", "alice", "absent"],
+        &["import", "alice", "missing.env"],
+        &["edit", "alice", "absent"],
+        &["get", "alice", "absent"],
+        &["view", "alice", "absent"],
+        &["run", "--only", "absent", "--", "true"],
+        &["env", "--only", "absent", "--format", "shell"],
+        &["credential", "aws", "--only", "absent"],
+        &["list", "alice"],
+        &["log"],
+        &["generate", "alice", "absent"],
+        &["check"],
+        &["fix", "--yes"],
+        &["prune"],
+        &["audit", "keepassxc"],
+        &["sync", "keepassxc"],
+        &["keygen", "--show"],
+        &["migrate", "missing.json"],
+        &["identity", "restore", "missing.age"],
+        &["adduser", "carol", &fixture.bob],
+        &["enroll", "alice"],
+        &["group", "add", "ops", "alice"],
+        &["rotate", "alice", "absent"],
+        &["rotation", "set", "alice", "api_token", "weekly"],
+        &[
+            "upload",
+            "missing",
+            "--directory",
+            ".",
+            "--identity",
+            "missing",
+        ],
+        &["completions", "bash"],
+        &["schema"],
+        &["provider"],
+        &["install", "missing.json", "--dry-run"],
+        &["bundle", "missing", "--output", "bundle"],
+        &["deploy", "missing", "--to", "unreachable.invalid"],
+        &["host", "status", "--user"],
+        &["merge"],
+    ];
+    let help = fixture.run_graphical_env(&["--help"], &env).combined();
+    let verbs: std::collections::BTreeSet<_> = help
+        .lines()
+        .filter_map(|line| line.strip_prefix("  safix ")?.split_whitespace().next())
+        .collect();
+    assert!(verbs.contains("adduser"));
+    for verb in verbs {
+        let args = commands
+            .iter()
+            .find(|args| args[0] == verb)
+            .unwrap_or_else(|| panic!("no invocation for {verb}"));
+        let run = fixture.run_graphical_env(args, &env);
+        let status = run
+            .code
+            .unwrap_or_else(|| panic!("{verb} did not exit normally"));
+        let diagnostic = run
+            .stderr
+            .lines()
+            .find_map(|line| line.trim().strip_prefix("safix::"))
+            .and_then(|line| line.split_whitespace().next())
+            .unwrap_or("no diagnostic");
+        eprintln!("without nix: {verb} exited {status}, {diagnostic}");
+        assert!(!run.stderr.contains("safix::needs_nix"), "{verb} needs nix");
+        assert_ne!(diagnostic, "usage", "invalid invocation for {verb}");
     }
-    // The plain reporter, which does not wrap, so the snippet reads as written.
-    let adduser = run(&fixture, &["adduser", "carol", &carol], None).expect_refusal("adduser");
-    adduser.says("[users.carol]");
-    adduser.says(&format!("recipient = \"{carol}\""));
+}
+
+#[test]
+fn adduser_and_rotation_preserve_the_declaration_and_refresh_the_policy() {
+    let fixture = declared();
+    let key = fixture.work.join("carol.age");
+    harness::mint_identity(&key);
+    let recipient = harness::recipient_of(&key);
+    let path = fixture.repo.join("safix.toml");
+    let base = std::fs::read_to_string(&path)
+        .unwrap()
+        .replace(
+            "API_TOKEN = { description = \"token\",",
+            "'API_TOKEN' = { description = 'token',",
+        )
+        .replace('\n', "\r\n");
+    let base = format!("{base}\r\n[rotation.weekly]\r\nevery = '7d' # keep\r\n");
+    std::fs::write(&path, &base).unwrap();
+    commit(&fixture, "declare a policy");
+    run(&fixture, &["adduser", "carol", &recipient, "--yes"], None).expect_success("adduser");
+    let added = std::fs::read_to_string(&path).unwrap();
+    assert!(added.starts_with(&base));
+    assert!(added.contains(&format!("[users.carol]\r\nrecipient = \"{recipient}\"\r\n")));
+    assert!(
+        fixture
+            .git(&["show", "HEAD:.sops.yaml"])
+            .contains(&recipient)
+    );
+    assert_eq!(fixture.paths_in("HEAD"), [".sops.yaml", "safix.toml"]);
+
+    run(
+        &fixture,
+        &["rotation", "set", "alice", "api_token", "weekly"],
+        None,
+    )
+    .expect_success("rotation set");
+    let set = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(
+        set,
+        added.replacen(
+            "held_by = \"alice\"",
+            "held_by = \"alice\", rotation = \"weekly\"",
+            1
+        )
+    );
+    run(&fixture, &["rotation", "unset", "alice", "api_token"], None)
+        .expect_success("rotation unset");
+    assert_eq!(std::fs::read_to_string(path).unwrap(), added);
+    assert_eq!(fixture.git(&["status", "--porcelain"]), "");
+}
+
+#[test]
+fn toml_missing_hook_shell_refuses_before_adding_a_person() {
+    let fixture = declared();
+    let bin = fixture.work.join("git-only");
+    std::fs::create_dir(&bin).unwrap();
+    let git = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|dir| dir.join("git"))
+        .find(|file| file.is_file())
+        .unwrap();
+    std::os::unix::fs::symlink(git, bin.join("git")).unwrap();
+    let path = fixture.repo.join("safix.toml");
+    let text = format!(
+        "onboarding_hook = 'true'\n{}",
+        std::fs::read_to_string(&path).unwrap()
+    );
+    std::fs::write(&path, &text).unwrap();
+    commit(&fixture, "configure a hook");
+    let head = fixture.head();
+    fixture
+        .run_env(
+            &["adduser", "carol", &fixture.alice, "--yes"],
+            None,
+            &[NO_NIX, ("PATH", bin.to_str().unwrap())],
+        )
+        .expect_refusal("missing hook shell")
+        .says("bash");
+    assert_eq!(fixture.head(), head);
+    assert_eq!(fixture.git(&["status", "--porcelain"]), "");
+}
+
+#[test]
+fn toml_refuses_a_cycle_without_changing_a_byte() {
+    let fixture = declared();
+    let path = fixture.repo.join("safix.toml");
+    let original = format!(
+        "{}\r\n[groups]\r\nops = {{ members = ['alice'] }} # review\r\nrota.members = ['ops']\r\n",
+        std::fs::read_to_string(&path)
+            .unwrap()
+            .replace('\n', "\r\n")
+    );
+    std::fs::write(&path, &original).unwrap();
+    commit(&fixture, "declare nested groups");
+    let head = fixture.head();
+    run(&fixture, &["group", "add", "ops", "rota"], None)
+        .expect_refusal("cyclic membership")
+        .says("membership cycle");
+    assert_eq!(std::fs::read(&path).unwrap(), original.as_bytes());
+    assert_eq!(fixture.head(), head);
+    assert_eq!(fixture.git(&["status", "--porcelain"]), "");
+}
+
+#[test]
+fn group_and_rotation_edit_the_extended_file_not_the_root() {
+    let fixture = declared();
+    let root = fixture.repo.join("safix.toml");
+    let key = fixture.work.join("carol.age");
+    harness::mint_identity(&key);
+    let child = format!(
+        "{}\n[users.carol]\nrecipient = '{}'\n",
+        std::fs::read_to_string(&root)
+            .unwrap()
+            .replace("[project]", "[project]\nextends = ['common.toml']"),
+        harness::recipient_of(&key)
+    );
+    let base = "[project]\r\nname = 'base'\r\nrevision = '1.0'\r\n\
+        [groups.'oncall'] # operators\r\nmembers = [\r\n  'alice', # keep, here\r\n]\r\n\
+        [rotation.weekly]\r\nevery = '7d'\r\n[rotation.daily]\r\nevery = '1d'\r\n\
+        [profiles.default.ON_CALL]\r\nheld_by = 'carol'\r\nshared_with = ['oncall']\r\n\
+        rotation = 'daily' # review cadence\r\n";
+    let path = fixture.repo.join("common.toml");
+    std::fs::write(&root, &child).unwrap();
+    std::fs::write(&path, base).unwrap();
+    commit(&fixture, "declare the group and grant in a base file");
+    run(&fixture, &["fix", "--yes"], None).expect_success("write the old policy");
+    commit(&fixture, "policy without bob");
+    let policy = fixture.git(&["show", "HEAD:.sops.yaml"]);
+    run(&fixture, &["group", "add", "oncall", "bob"], None).expect_success("add bob");
+    assert_eq!(fixture.paths_in("HEAD"), [".sops.yaml", "common.toml"]);
+    assert_ne!(fixture.git(&["show", "HEAD:.sops.yaml"]), policy);
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        base.replace("'alice', #", "'alice', 'bob', #")
+    );
+    run(&fixture, &["group", "remove", "oncall", "bob"], None).expect_success("remove bob");
+    assert_eq!(fixture.git(&["show", "HEAD:.sops.yaml"]), policy);
+    let removed = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(removed, base);
+    run(
+        &fixture,
+        &["rotation", "set", "carol", "on_call", "weekly"],
+        None,
+    )
+    .expect_success("replace policy");
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        removed.replace("'daily'", "'weekly'")
+    );
+    assert_eq!(std::fs::read_to_string(root).unwrap(), child);
+    assert_eq!(fixture.git(&["status", "--porcelain"]), "");
+}
+
+/// A real Nix store and daemon live outside the Rust suite's build sandbox.
+/// Set `SAFIX_TEST_FLAKE` to the checkout's store path on a host with Nix.
+#[test]
+fn a_mixed_flake_edits_toml_and_refuses_a_second_definition() {
+    let Ok(source) = std::env::var("SAFIX_TEST_FLAKE") else {
+        return;
+    };
+    let fixture = Fixture::new();
+    let flake = |extra: &str| {
+        format!(
+            r#"{{
+      inputs.safix.url = "path:{source}";
+      outputs = {{ self, safix }}: {{
+        safix.lib = safix.lib.mkVault {{
+          root = self;
+          modules = [
+            {{ flake.safix.declarationFile = ./people.toml; }}
+            {{ {extra} }}
+          ];
+        }};
+      }};
+    }}"#
+        )
+    };
+    let people = format!(
+        "[project]\nname = 'demo'\nrevision = '1.0'\n\
+         [users.alice]\nrecipient = '{}'\n[users.bob]\nrecipient = '{}'\n\
+         [groups.oncall]\nmembers = ['alice'] # rota\n\
+         [rotation.weekly]\nevery = '7d'\n[profiles.default]\nTOKEN = {{ held_by = 'alice' }}\n",
+        fixture.alice, fixture.bob
+    );
+    let path = fixture.repo.join("flake.nix");
+    std::fs::write(&path, flake("")).unwrap();
+    std::fs::write(fixture.repo.join("people.toml"), &people).unwrap();
+    commit(&fixture, "declare in a flake");
+    assert!(
+        harness::confined("nix")
+            .current_dir(&fixture.repo)
+            .args(["flake", "lock"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    commit(&fixture, "lock the flake");
+    let invoke = |args: &[&str]| fixture.run_env(args, None, &[("SAFIX_NIX", "nix")]);
+    invoke(&["group", "add", "oncall", "bob"]).expect_success("edit the flake's group");
+    assert!(
+        fixture
+            .git(&["show", "HEAD:people.toml"])
+            .contains("['alice', 'bob'] # rota")
+    );
+    invoke(&["rotation", "set", "alice", "token", "weekly"])
+        .expect_success("edit the flake's entry");
+    assert!(
+        fixture
+            .git(&["show", "HEAD:people.toml"])
+            .contains("rotation = \"weekly\"")
+    );
+    std::fs::write(path, flake("flake.safix.groups.oncall.members = [ ];")).unwrap();
+    commit(&fixture, "also define the group in nix");
+    let head = fixture.head();
+    invoke(&["group", "remove", "oncall", "bob"])
+        .expect_refusal("ambiguous group")
+        .says("is also defined in");
+    assert_eq!(fixture.head(), head);
+    assert_eq!(fixture.git(&["status", "--porcelain"]), "");
 }
 
 #[test]
