@@ -83,7 +83,13 @@ printf physical > "$out/probe"
         );
         let alias = fixture.scratch("staging-link");
         std::os::unix::fs::symlink(fixture.staging_dir(), &alias).unwrap();
-        for parent in ["/tmp", alias.to_str().unwrap()] {
+        let temporary = harness::confined("/usr/bin/getconf")
+            .arg("DARWIN_USER_TEMP_DIR")
+            .output()
+            .unwrap();
+        assert!(temporary.status.success());
+        let temporary = String::from_utf8(temporary.stdout).unwrap();
+        for parent in ["/tmp", temporary.trim(), alias.to_str().unwrap()] {
             fixture
                 .run_env(
                     &["generate", "--regenerate", "--yes", "alice"],
