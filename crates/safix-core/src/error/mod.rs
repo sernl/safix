@@ -444,7 +444,7 @@ pub enum Error {
     },
 
     /// A persisted record cannot be interpreted by this release.
-    #[error("unsupported {kind} record; a newer safix may have written it. Please upgrade safix")]
+    #[error("unsupported {kind} record; upgrade safix to read a newer format")]
     RecordUnsupported {
         /// A fixed description, never a field from the record.
         kind: &'static str,

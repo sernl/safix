@@ -100,7 +100,7 @@ pub fn line(record: &Generator) -> String {
 /// The digest a record file records, or nothing when it records none this format
 /// can read.
 ///
-/// Callers reading files first check the tag with [`crate::records::Sidecar`].
+/// Check the format tag before treating an absent digest as a legacy record.
 #[must_use]
 pub fn recorded(text: &str) -> Option<&str> {
     let (tag, rest) = text.trim_end_matches('\n').split_once(' ')?;
