@@ -43,6 +43,18 @@ Commit the declaration, run `safix fix --yes` and commit any resulting policy ch
 If the value is new, run `safix set alice token` and enter it at the prompt.
 If a machine has `pending = true`, declare the recipient and remove `pending` before deploying.
 
+## Trust a signed project
+
+For [signed projects](signing.md#sign-an-installation-plan), install OpenSSH with `ssh-keygen -Y verify` on the server before setup.
+On your workstation, approve the new machine recipient with `safix sign --roster` before running `safix fix`.
+Review `safix sign --machine web`, run `safix bundle web --output ./web-bundle` and copy the directory to the server.
+On the server run `sudo safix host trust --from ./web-bundle` and compare the details with `safix trust --show` on the workstation before accepting.
+You can install the bundle at the next prompt or deploy separately.
+For a fresh setup with an existing identity, `sudo safix host setup web --from ./web-bundle` establishes the same trust without installing values.
+The machine verifies the selected bundle offline at boot, including the early documents in a signed initrd installation.
+
+## Deploy to the server
+
 Verify the server's SSH host key independently and add it to your known hosts before deploying.
 Use a trusted administrative account with noninteractive sudo, or `root@web`.
 Treat permission to send a system bundle as root access: it controls file destinations, service actions and identity commands.

@@ -172,6 +172,37 @@ A signer limited to a directory can still generate or rotate values there under 
 If both branches changed a rule, resolve and stage the declaration source first.
 Leave `.safix/declarations` for `safix merge`, which combines independent approvals and asks you to review conflicting choices.
 
+## Sign an installation plan
+
+For a machine without Nix, approve where each value goes as well as who wrote it.
+Run the command for the installation you use:
+
+```sh
+safix sign --machine web
+safix sign --user alice
+safix sign --user alice --machine studio
+```
+
+An unrestricted signer compares both plans, including template text, ownership, permissions, service actions, identity commands and early boot settings.
+The approval names each source by repository path, not ciphertext digest.
+Rotation and recipient changes do not change the plan unless they also change the installation.
+The review copy and signature are public, so never put a secret in a template or command argument.
+
+`safix bundle` and `safix deploy` offer the same review if needed and refuse to sign unattended.
+`safix check` reports a missing first machine approval as a note, but rejects a changed, invalid or lost approval.
+Restore missing records and their ancestors from Git before proceeding.
+
+Install OpenSSH with signature support on the target.
+Build a bundle on a trusted workstation and transfer it to the machine.
+Compare the repository identifier, roster digest, signer fingerprints, directory limits and recipients against `safix trust --show` on a trusted clone before confirming `sudo safix host trust --from ./web-bundle`.
+For a personal installation, run `safix host trust --user --from ./alice-bundle` as that person.
+Each installation has its own record, independent of the workstation and of any checkout on the target.
+
+At the prompt you can install the reviewed bundle immediately.
+Otherwise, use `safix host update --from DIR` or deploy over SSH after establishing trust.
+If a machine already runs an unsigned installation, only that exact local generation can still boot, and only until the first signed update succeeds.
+To return to unsigned updates, confirm `safix host trust --forget` locally.
+
 ## Older versions
 
 A clone remembers each signed version by digest, separately for each branch and for detached checkouts, including across linked worktrees.
