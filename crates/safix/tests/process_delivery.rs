@@ -94,6 +94,19 @@ fn shell(fixture: &Fixture, selection: &[&str], script: &str, extra: &[(&str, &s
     fixture.run_env(&arguments, None, &environment)
 }
 
+#[test]
+fn the_delivered_program_inherits_the_callers_core_limit() {
+    let fixture = three();
+    let original = harness::confined("sh")
+        .args(["-c", "ulimit -S -c"])
+        .output()
+        .unwrap();
+    assert!(original.status.success());
+    let child = shell(&fixture, &["--all"], "ulimit -S -c", &[])
+        .expect_success("read the command's soft core limit");
+    assert_eq!(child.stdout, original.stdout);
+}
+
 /// The selection, acknowledging disk-backed staging where the suite runs
 /// without a memory-backed mount.
 fn staged<'a>(selection: &[&'a str]) -> Vec<&'a str> {

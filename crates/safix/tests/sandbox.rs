@@ -64,6 +64,94 @@ mod native {
         fixture.git(&["commit", "-q", "--allow-empty", "-m", "policy"]);
     }
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_profile_and_the_fragment_use_the_same_physical_staging_root() {
+        if !harness::envelope_or_skip() {
+            return;
+        }
+        let fixture = Fixture::new();
+        declare(
+            &fixture,
+            r#"[profiles.default.PROBE.generate]
+prompts.prefix = { type = "line" }
+script = '''
+[[ $PWD == "$(pwd -P)" && $TMPDIR == "$PWD" ]]
+[[ $out == "$PWD/out" && $in == "$PWD/in" && $prompts == "$PWD/prompts" ]]
+printf physical > "$out/probe"
+'''"#,
+        );
+        let alias = fixture.scratch("staging-link");
+        std::os::unix::fs::symlink(fixture.staging_dir(), &alias).unwrap();
+        for parent in ["/tmp", alias.to_str().unwrap()] {
+            fixture
+                .run_env(
+                    &["generate", "--regenerate", "--yes", "alice"],
+                    Some("prefix\n"),
+                    &[NO_NIX, ("SAFIX_STAGING_DIR", parent)],
+                )
+                .expect_success("stage through a symbolic link");
+        }
+    }
+
+    #[test]
+    fn background_work_ends_with_the_script_or_validation() {
+        if !harness::envelope_or_skip() {
+            return;
+        }
+        let fixture = Fixture::new();
+        declare(
+            &fixture,
+            r#"[profiles.default.PROBE.generate]
+runtime_inputs = ["sleep"]
+script = '''
+(sleep 2; echo orphan-script >&2) &
+printf generated > "$out/probe"
+'''
+validation = '''
+(sleep 2; echo orphan-validation >&2) &
+read -r candidate || [[ $candidate == generated ]]
+'''
+[profiles.default.FAIL.generate]
+runtime_inputs = ["sleep"]
+script = '''
+(sleep 2; echo orphan-failure >&2) &
+exit 8
+'''"#,
+        );
+        let run = fixture
+            .run_env(&["generate", "alice", "probe"], None, &[NO_NIX])
+            .expect_success("neither fragment leaves a writer on its output pipe");
+        run.silent_about("orphan-");
+        let failed = fixture
+            .run_env(&["generate", "alice", "fail"], None, &[NO_NIX])
+            .expect_refusal("exit 8");
+        failed.silent_about("orphan-");
+        assert!(fixture.staging_roots().is_empty());
+    }
+
+    #[test]
+    fn a_crashing_script_inherits_a_zero_core_limit() {
+        if !harness::envelope_or_skip() {
+            return;
+        }
+        let fixture = Fixture::new();
+        declare(
+            &fixture,
+            r#"[profiles.default.PROBE.generate]
+script = '''
+[[ $(ulimit -S -c) == 0 ]] || exit 7
+echo aborting >&2
+kill -ABRT "$$"
+'''"#,
+        );
+        let run = fixture
+            .run_env(&["generate", "alice"], None, &[NO_NIX])
+            .expect_refusal("a generator killed by SIGABRT");
+        run.says("aborting");
+        assert!(fixture.staging_roots().is_empty());
+    }
+
     #[test]
     fn a_script_combines_a_prompt_and_a_dependency_and_validates_both_outputs() {
         if !harness::envelope_or_skip() {
