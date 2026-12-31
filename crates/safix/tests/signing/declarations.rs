@@ -62,10 +62,9 @@ fn a_directory_signer_can_use_but_not_change_an_approved_generator() {
     p.key = key.display().to_string();
     let record = p.fixture.repo.join(".safix/declarations");
     let approved = fs::read(&record).unwrap();
-    for command in ["generate", "rotate"] {
-        p.run(&[command, "alice", "extra"], None)
-            .expect_success("use approved generator");
-    }
+    p.approve(&["generate", "alice", "extra"]);
+    p.run(&["rotate", "--yes", "alice", "extra"], None)
+        .expect_success("rotate with approved rules and readers");
     edit(&p, |s| {
         s.replace("generate = true", "generate = { length = 48 }")
     });
