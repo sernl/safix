@@ -1,0 +1,64 @@
+# host-support Specification Delta
+
+## ADDED Requirements
+
+### Requirement: A capability is available on every supported kind of machine
+
+A capability of safix SHALL work on NixOS, Finix, macOS with and without nix-darwin, any Linux with home-manager or System Manager, and Linux with systemd or OpenRC without Nix.
+Where the operating system has no counterpart, the refusal SHALL name what is missing, and the documentation SHALL list it.
+No refusal SHALL be given only because a project declares in `safix.toml`, except for the clan bridge.
+
+#### Scenario: A project without Nix uses every verb
+
+- **WHEN** each verb runs in a `safix.toml` project on a machine with no `nix` command
+- **THEN** none refuses with `safix::needs_nix` but the clan bridge
+
+### Requirement: safix.toml declares every subject and what a machine installs
+
+`safix.toml` SHALL declare machines, services, groups, organizations, silo sets, per-host and per-tag overrides, a vault, hooks and script generators, and for a machine its paths, units, templates and conversions.
+Both resolvers SHALL give one projection for one file.
+
+#### Scenario: A value is granted to a service
+
+- **WHEN** a declaration's `shared_with` names a service that runs on a machine
+- **THEN** the file is encrypted to that machine, and its bundle installs the value under the service's user and group
+
+### Requirement: A machine without Nix installs its values and keeps them over a restart
+
+`safix bundle` SHALL write a machine's manifest and ciphertext without an identity and without a plaintext value.
+`safix deploy` SHALL install it on another machine over `ssh`, and `safix host update` on the machine itself.
+After `safix host setup`, the current bundle SHALL be installed at every boot before ordinary services, into a store that is never written to a disk or, on Linux, to swap.
+
+#### Scenario: A server restarts
+
+- **WHEN** a Debian server that has been set up and deployed to restarts with nobody signed in
+- **THEN** a service ordered after the installation reads its value from `/run/safix`
+
+#### Scenario: A deployment fails
+
+- **WHEN** a bundle's value cannot be decrypted with the machine's identity
+- **THEN** the deployment exits non-zero, the previous values stay in place, and the next boot installs the previous bundle
+
+#### Scenario: Setup is undone
+
+- **WHEN** `safix host remove` runs
+- **THEN** every file and unit that setup wrote is gone, the store is unmounted, and nothing else has changed
+
+### Requirement: Script generators run without Nix in the same confinement
+
+Without Nix, a script generator SHALL run with the commands it declares, resolved before anything is minted, in the sandbox used with Nix.
+It SHALL NOT be able to read a home directory or an identity, write outside its staging root, or reach the network unless granted.
+
+#### Scenario: A declared command is missing
+
+- **WHEN** a script declares a command the machine does not have
+- **THEN** the run refuses before anything is minted and names it
+
+### Requirement: Verbs that edit declarations edit safix.toml
+
+`adduser`, `enroll`, `group` and `rotation` SHALL edit a `safix.toml` where the project declares in one, SHALL leave every other byte of it unchanged, and SHALL commit it with the policy that follows.
+
+#### Scenario: A person joins a group
+
+- **WHEN** `safix group add oncall bob` runs in a `safix.toml` project
+- **THEN** the member is added, comments and order are unchanged, and `.sops.yaml` is regenerated in the same commit

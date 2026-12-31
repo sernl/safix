@@ -105,6 +105,20 @@ Evaluation SHALL refuse a configuration that turns the validation off.
 - **WHEN** a file of a separate vault repository is replaced and its lock entry updated
 - **THEN** `nixos-rebuild` fails while building, naming the file, and the running system keeps its values
 
+### Requirement: A machine without Nix verifies what is deployed to it
+
+Where signatures are required, the installer SHALL verify every file of a bundle against the signers the machine itself trusts, at every installation and every boot, before it decrypts anything, and SHALL refuse files older than those it installed before unless a person asked for a rollback on the machine.
+
+#### Scenario: A replaced file is deployed
+
+- **WHEN** a bundle holds a file that no signer the machine trusts has signed
+- **THEN** nothing of the bundle is installed, the previous values stay, and the refusal names the file
+
+#### Scenario: The bundle names its own signers
+
+- **WHEN** a bundle is made from declarations that add another signer, and the machine was not told
+- **THEN** the machine refuses it unless a signer it trusts signed the roster that adds them
+
 ### Requirement: check verifies signatures without an identity
 
 `safix check` SHALL verify every covered file and the roster without decrypting anything, and SHALL exit non-zero for any that does not hold.

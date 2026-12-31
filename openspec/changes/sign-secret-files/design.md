@@ -14,8 +14,9 @@ They may hold an identity that decrypts: a host in the audience is a reader and 
 | Grant an existing recipient a file they did not have | `fix` names who gains the file and a signer has to accept it |
 | Remove the signing declaration | A clone that has trusted the repository refuses to go on without it |
 | Change the NixOS configuration in the same repository | Nothing here helps: whoever writes a host's configuration controls the host |
+| Change what is deployed to a machine without Nix | The machine holds its own list of signers and refuses the bundle |
 
-The last row bounds the claim for hosts.
+The NixOS row bounds the claim for hosts that Nix configures.
 A build's check protects a host where the secrets come from another place than its configuration, as a vault does, or where some people may change only the secret files.
 Everywhere else the protection is in the clones of the people who read, write and deploy.
 
@@ -57,6 +58,8 @@ The key is chosen by `[signing] key` in the user's own configuration, or by `SAF
 
 The four cases a verifier has to tell apart were run inside a nix build sandbox: a valid statement was accepted, and a changed statement, another key and another namespace were refused.
 
+Everything here works alike in nix and in `safix.toml`, on Linux and macOS, with the `ssh-keygen` every supported system already has.
+
 *Rejected:* signed git commits.
 A nix build sees a tree and no commits, and a signed merge or squash says nothing about who wrote which file.
 They remain a good companion, because they cover the configuration as well.
@@ -97,6 +100,8 @@ A clone's trust is a record in its git directory, which a push cannot reach: the
   Until then every command that reads or writes a value refuses in a repository that requires signatures; nothing is trusted by default.
 - CI has no memory, so `SAFIX_TRUSTED_SIGNERS` names the fingerprints it starts from.
 - A nix build takes the signers from the configuration it builds, for the reason in the table above.
+- A machine without Nix keeps its record in a file only root can write, made by `safix host setup`, which shows the fingerprints and asks.
+  Its installer verifies the bundle against that record at every installation and every boot, before decrypting.
 
 Once a clone has a record, a repository without a signing declaration is refused there until `safix trust --forget`.
 
@@ -105,6 +110,7 @@ Once a clone has a record, a repository without a signing declaration is refused
 A clone refuses a statement whose serial is lower than the highest it has seen for the file, in every command that writes, sends or delivers.
 Checking out an older commit on purpose gives the same picture, so `--allow-older` accepts it for one run and says which files are older.
 A new clone has seen nothing and cannot tell, and neither can a nix build, where going back a generation is normal.
+A machine without Nix remembers the highest serial it installed, so a deployment of older files is refused there, and `safix host rollback` is the deliberate way back.
 
 ## D8. Signing in every writing command, without surprises
 
