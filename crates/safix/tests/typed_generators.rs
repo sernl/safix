@@ -1087,7 +1087,10 @@ fn a_declaration_file_mints_typed_values_without_nix() {
 }
 
 #[test]
-fn a_fragment_type_under_a_declaration_file_needs_nix_and_mints_nothing() {
+fn native_fragments_mint_a_command_and_an_identity_without_nix() {
+    if !harness::envelope_or_skip() {
+        return;
+    }
     let fixture = Fixture::new();
     declared(
         &fixture,
@@ -1099,24 +1102,58 @@ fn a_fragment_type_under_a_declaration_file_needs_nix_and_mints_nothing() {
         .expect_success("fix");
     fixture.git(&["add", "-A"]);
     fixture.git(&["commit", "-q", "--allow-empty", "-m", "policy"]);
-    let head = fixture.head();
-    let refused = fixture
-        .run_graphical_env(&["generate", "alice"], &[NO_NIX])
-        .expect_refusal("a run holding a command and an x509 identity");
-    assert_eq!(
-        refused.refusal_code(),
-        "needs_nix",
-        "{}",
-        refused.combined()
-    );
-    refused
-        .says("'stamp'")
-        .says("'tls'")
-        .silent_about("'db_password'");
-    assert_eq!(fixture.head(), head, "a refused run committed");
     fixture
-        .run_env(&["generate", "alice", "db_password"], None, &[NO_NIX])
-        .expect_success("another entry, named alone");
+        .run_env(&["generate", "alice", "stamp"], None, &[NO_NIX])
+        .expect_success("a shell command with the machine's date");
+    assert!(fixture.value(ALICE_FILE, "stamp").parse::<u64>().is_ok());
+    if !installed("openssl") {
+        return;
+    }
+    fixture
+        .run_env(&["generate", "alice", "tls"], None, &[NO_NIX])
+        .expect_success("an identity with the machine's openssl");
+    let identity = fixture.value(ALICE_FILE, "tls");
+    let archive = harness::confined("openssl")
+        .args(["base64", "-d", "-A"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .map(|mut child| {
+            child.stdin.take().unwrap().write_all(identity.as_bytes()).unwrap();
+            child.wait_with_output().unwrap()
+        })
+        .unwrap();
+    assert!(archive.status.success());
+    let certificate = piped(
+        "openssl",
+        &["pkcs12", "-nokeys", "-passin", "pass:"],
+        &archive.stdout,
+    );
+    assert!(piped("openssl", &["x509", "-noout", "-text"], certificate.as_bytes())
+        .contains("DNS:a.example.org"));
+}
+
+#[test]
+fn native_fragments_refuse_a_shell_under_home_before_minting() {
+    let fixture = Fixture::new();
+    declared(&fixture, "STAMP = { type = \"command\", generate = { command = \"date +%s\" } }\n");
+    fixture
+        .run_env(&["fix", "--yes"], None, &[NO_NIX])
+        .expect_success("fix");
+    fixture.git(&["add", "-A"]);
+    fixture.git(&["commit", "-q", "--allow-empty", "-m", "policy"]);
+    let head = fixture.head();
+    let bin = fixture.scratch_dir("home-bin");
+    let shell = bin.join("bash");
+    std::fs::write(&shell, "#!/bin/sh\nexit 0\n").unwrap();
+    std::fs::set_permissions(&shell, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+    let refused = fixture
+        .run_graphical_env(&["generate", "alice"], &[NO_NIX, ("PATH", &path)])
+        .expect_refusal("a shell outside a system program directory");
+    assert_eq!(refused.refusal_code(), "generator_command_unavailable");
+    refused.says("bash").says("stamp");
+    assert_eq!(fixture.head(), head);
 }
 
 /// `PATH` as the suite has it, less every `bwrap` on it.
