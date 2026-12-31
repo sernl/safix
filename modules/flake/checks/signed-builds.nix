@@ -31,12 +31,24 @@
         root = /dev/null;
         modules = [
           { flake.safix = fleet; }
-          { flake.safix.vault.root = /dev; }
+          {
+            flake.safix = {
+              vault.root = /dev;
+              users.alice.recipient = "age1fixturevaultaaaa000000000000000000000000000000000000000000";
+              users.bob.recipient = "age1fixturevaultbbbb000000000000000000000000000000000000000000";
+            };
+          }
         ];
       };
       fixture =
         pkgs.runCommand "safix-signed-vault"
-          { nativeBuildInputs = [ pkgs.age pkgs.openssh pkgs.python3 ]; }
+          {
+            nativeBuildInputs = [
+              pkgs.age
+              pkgs.openssh
+              pkgs.python3
+            ];
+          }
           ''
             export HOME="$TMPDIR"
             python ${./signed-vault.py} ${pkgs.writeText "placements.json" (builtins.toJSON layout.placements)}
@@ -78,54 +90,72 @@
         public = "${layout.placements.bob.peer.public} differs";
         record = "${layout.placements.alice.token.audienceRecord} differs";
       };
-      home = args: (inputs.home-manager.lib.homeManagerConfiguration {
-        inherit pkgs;
-        modules = [
-          config.flake.homeModules.safix
-          {
-            home = {
-              username = "alice";
-              homeDirectory = if isDarwin then "/Users/alice" else "/home/alice";
-              stateVersion = "24.05";
-            };
-            safix = args;
-          }
-        ];
-      }).config.safix.installer.manifest;
-      system = args: (if isDarwin then inputs.nix-darwin.lib.darwinSystem {
-        modules = [
-          config.flake.darwinModules.safix
-          {
-            nixpkgs.pkgs = pkgs;
-            system.stateVersion = 6;
-            safix = args;
-          }
-        ];
-      } else inputs.nixpkgs.lib.nixosSystem {
-        modules = [
-          config.flake.nixosModules.safix
-          {
-            nixpkgs.pkgs = pkgs;
-            safix = args;
-          }
-        ];
-      }).config.system.build.safix-manifest;
-      test = name: manifest:
+      home =
+        args:
+        (inputs.home-manager.lib.homeManagerConfiguration {
+          inherit pkgs;
+          modules = [
+            config.flake.homeModules.safix
+            {
+              home = {
+                username = "alice";
+                homeDirectory = if isDarwin then "/Users/alice" else "/home/alice";
+                stateVersion = "24.05";
+              };
+              safix = args;
+            }
+          ];
+        }).config.safix.installer.manifest;
+      system =
+        args:
+        (
+          if isDarwin then
+            inputs.nix-darwin.lib.darwinSystem {
+              modules = [
+                config.flake.darwinModules.safix
+                {
+                  nixpkgs.pkgs = pkgs;
+                  system.stateVersion = 6;
+                  safix = args;
+                }
+              ];
+            }
+          else
+            inputs.nixpkgs.lib.nixosSystem {
+              modules = [
+                config.flake.nixosModules.safix
+                {
+                  nixpkgs.pkgs = pkgs;
+                  safix = args;
+                }
+              ];
+            }
+        ).config.system.build.safix-manifest;
+      test =
+        name: manifest:
         let
           bypass = manifest ((profile "first") // { installer.validate = false; });
           refused = lib.mapAttrs (rev: _: pkgs.testers.testBuildFailure (manifest (profile rev))) refusals;
         in
-        assert !(builtins.tryEval bypass.drvPath).success;
         pkgs.runCommand "safix-signed-${name}" { } ''
-          test -s ${manifest (profile "first")}
-          ${lib.concatStringsSep "\n" (lib.mapAttrsToList (rev: reason: ''
-            grep -F ${lib.escapeShellArg reason} ${refused.${rev}}/testBuildFailure.log
-          '') refusals)}
+          test -s ${assert !(builtins.tryEval bypass.drvPath).success; manifest (profile "first")}
+          ${lib.concatStringsSep "\n" (
+            lib.mapAttrsToList (rev: reason: ''
+              grep -F ${lib.escapeShellArg reason} ${refused.${rev}}/testBuildFailure.log
+            '') refusals
+          )}
           touch "$out"
         '';
-      public = revision: (projection revision).verifyPublicOutputs (pkgs // {
-        pkgsBuildBuild = pkgs.pkgsBuildBuild // { safix = self'.packages.safix; };
-      });
+      public =
+        revision:
+        (projection revision).verifyPublicOutputs (
+          pkgs
+          // {
+            pkgsBuildBuild = pkgs.pkgsBuildBuild // {
+              safix = self'.packages.safix;
+            };
+          }
+        );
       bad = lib.mapAttrs (rev: _: system (profile rev)) refusals;
       drv = manifest: builtins.unsafeDiscardOutputDependency manifest.drvPath;
     in
@@ -134,9 +164,12 @@
         safix-signed-home = test "home" home;
         safix-signed-system = test "system" system;
         safix-signed-public =
-          assert (projection "first").publicValue "bob" "peer" != (projection "public").publicValue "bob" "peer";
           pkgs.runCommand "safix-signed-public" { } ''
-            test -f ${public "first"}
+            test -f ${
+              assert
+                (projection "first").publicValue "bob" "peer" != (projection "public").publicValue "bob" "peer";
+              public "first"
+            }
             grep -F '(bob)' ${pkgs.testers.testBuildFailure (public "public")}/testBuildFailure.log
             touch "$out"
           '';
@@ -165,13 +198,15 @@
             machine.wait_for_unit("multi-user.target")
             machine.succeed("cmp /run/safix/token ${fixture}/first.expected")
             previous = machine.succeed("readlink /run/safix")
-            ${lib.concatStringsSep "\n" (lib.mapAttrsToList (rev: reason: ''
-              with subtest("${rev}"):
-                  machine.fail("nix-store -r ${drv bad.${rev}} > /tmp/build.log 2>&1")
-                  machine.succeed("grep -F '${reason}' /tmp/build.log")
-                  machine.succeed("cmp /run/safix/token ${fixture}/first.expected")
-                  assert machine.succeed("readlink /run/safix") == previous
-            '') refusals)}
+            ${lib.concatStringsSep "\n" (
+              lib.mapAttrsToList (rev: reason: ''
+                with subtest("${rev}"):
+                    machine.fail("nix-store -r ${drv bad.${rev}} > /tmp/build.log 2>&1")
+                    machine.succeed("grep -F '${reason}' /tmp/build.log")
+                    machine.succeed("cmp /run/safix/token ${fixture}/first.expected")
+                    assert machine.succeed("readlink /run/safix") == previous
+              '') refusals
+            )}
             machine.succeed("/run/current-system/specialisation/rotated/bin/switch-to-configuration test")
             machine.succeed("cmp /run/safix/token ${fixture}/second.expected")
           '';
