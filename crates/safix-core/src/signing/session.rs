@@ -117,6 +117,7 @@ pub(crate) struct Session {
     pub(crate) orphans: Vec<String>,
     author: OnceLock<Author>,
     pub(crate) options: Options,
+    enrollment: Option<(Vec<u8>, Vec<u8>)>,
 }
 
 struct Snapshot {
@@ -186,10 +187,65 @@ impl Session {
                 "The trusted roster differs from the declarations:\n{changes}Review with safix sign --roster."
             )));
         }
-        let root = ws.vault_root();
-        let files = inventory::inventory(ws)?;
         let mut trust = local.unwrap_or_default();
         trust.advance(&roster, &bytes);
+        let session = Self::snapshot(ws, options, roster, &mut trust)?;
+        if pins.is_none() {
+            trust.save(ws)?;
+        }
+        Ok(Some(session))
+    }
+
+    pub(crate) fn enrolling(&self, ws: &Workspace) -> Result<Self> {
+        let mut trust = Trust::load(ws)?.ok_or_else(super::malformed)?;
+        let previous = trust::current(ws)?;
+        let roster = trust::verify_chain(ws, &previous, Some(&trust), None)?;
+        let declared = ws.signing_declaration()?.ok_or_else(super::malformed)?;
+        if roster != self.roster || roster.signers != declared.signers {
+            return Err(fail(
+                "Signing authority changed during enrollment. Review with safix trust first.",
+            ));
+        }
+        let delta = differences(ws, &roster, &declared.signers)?;
+        let mut session = Self::snapshot(ws, self.options, roster, &mut trust)?;
+        if !delta.is_empty() {
+            eprintln!("safix: enrollment changes the roster:\n{delta}");
+            if !confirm_access() {
+                return Err(fail("Enrollment not approved. No recipients changed."));
+            }
+            let author = self.author(ws)?;
+            session.roster.serial = self
+                .roster
+                .serial
+                .checked_add(1)
+                .ok_or_else(super::malformed)?;
+            session.roster.parents = BTreeSet::from([super::sha256_hex(&previous)]);
+            session.roster.recipients = subjects(ws)?;
+            session.roster.signer = author.name().to_owned();
+            let signed = session.roster.sign(author, &self.roster.signers)?;
+            session.enrollment = Some((previous, signed));
+        }
+        Ok(session)
+    }
+
+    pub(crate) fn publish_enrollment(&self, ws: &Workspace, paths: &mut Vec<String>) -> Result<()> {
+        if let Some((previous, signed)) = &self.enrollment {
+            let archive = trust::archive(&super::sha256_hex(previous));
+            put(ws.root(), &archive, previous)?;
+            put(ws.root(), trust::CURRENT, signed)?;
+            paths.extend([archive, trust::CURRENT.to_owned()]);
+        }
+        Ok(())
+    }
+
+    fn snapshot(
+        ws: &Workspace,
+        options: Options,
+        roster: Roster,
+        trust: &mut Trust,
+    ) -> Result<Self> {
+        let root = ws.vault_root();
+        let files = inventory::inventory(ws)?;
         let mut orphans = Vec::new();
         for path in crate::check::files_under(root, ".safix/statements")? {
             if !path
@@ -206,7 +262,7 @@ impl Session {
                 )));
             }
         }
-        let documents = Snapshot::load(ws, root, files, &roster, &mut trust, options.allow_older)?;
+        let documents = Snapshot::load(ws, root, files, &roster, trust, options.allow_older)?;
         let readable = if root == ws.root() {
             None
         } else {
@@ -215,21 +271,19 @@ impl Session {
                 ws.root(),
                 inventory::readable(ws)?,
                 &roster,
-                &mut trust,
+                trust,
                 options.allow_older,
             )?)
         };
-        if pins.is_none() {
-            trust.save(ws)?;
-        }
-        Ok(Some(Self {
+        Ok(Self {
+            enrollment: None,
             roster,
             documents,
             readable,
             orphans,
             author: OnceLock::new(),
             options,
-        }))
+        })
     }
 
     pub(crate) fn root(&self) -> &Path {
