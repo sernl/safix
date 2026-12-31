@@ -47,10 +47,68 @@ fn changed_generator_stops_before_minting() {
 }
 
 #[test]
+fn a_directory_signer_can_use_but_not_change_an_approved_generator() {
+    let mut p =
+        Project::with_entries("EXTRA = { type = 'password', generate = true, held_by = 'alice' }");
+    let (key, public) = p.fixture.signing_key("restricted");
+    edit(&p, |s| {
+        format!(
+            "{s}\n[signing.signers.bob]\nkey = '{}'\ndirectories = ['secrets']\n",
+            public.trim()
+        )
+    });
+    p.run(&["sign", "--roster"], Some("yes\n"))
+        .expect_success("authorize a directory signer");
+    p.key = key.display().to_string();
+    let record = p.fixture.repo.join(".safix/declarations");
+    let approved = fs::read(&record).unwrap();
+    for command in ["generate", "rotate"] {
+        p.run(&[command, "alice", "extra"], None)
+            .expect_success("use approved generator");
+    }
+    edit(&p, |s| {
+        s.replace("generate = true", "generate = { length = 48 }")
+    });
+    refuses(&p, &["rotate", "alice", "extra"], "generator");
+    assert_eq!(fs::read(&record).unwrap(), approved);
+}
+
+#[test]
+fn removing_the_record_names_the_adoption_command() {
+    let p = Project::new();
+    fs::remove_file(p.fixture.repo.join(".safix/declarations")).unwrap();
+    let result = p.run(&["get", "alice", "api_token"], None);
+    assert!(
+        !result.succeeded()
+            && result.stderr.contains(".safix/declarations")
+            && result.stderr.contains("sign --adopt")
+    );
+}
+
+#[test]
+fn changing_reason_policy_requires_review_before_a_read() {
+    let p = Project::new();
+    edit(&p, |s| {
+        s.replace("[project]", "[project]\nrequire_reason = true")
+    });
+    refuses(&p, &["get", "alice", "api_token"], "policy/requireReason");
+}
+
+#[test]
 fn changed_mapping_stops_before_opening_the_store() {
     let p = Project::new();
     edit(&p, |s| s.replace("alice/api", "alice/demo"));
-    refuses(&p, &["sync", "pass"], "alice/demo");
+    let run = p.run(&["sync", "pass"], None);
+    assert!(
+        !run.succeeded()
+            && run.stderr.contains("--declarations")
+            && run.stderr.contains("old: sends")
+            && run.stderr.contains("alice/api")
+            && run.stderr.contains("new: sends")
+            && run.stderr.contains("alice/demo"),
+        "{}",
+        run.stderr
+    );
     assert!(p.fixture.pass_recorded("argv").is_empty());
 }
 
