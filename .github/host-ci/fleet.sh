@@ -1,0 +1,236 @@
+#!/usr/bin/env bash
+# Three independent Alpine installations; on macOS use the runner's own launchd store.
+set -euo pipefail
+[[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted && ${SAFIX_HOST_CI:-} == disposable ]]
+source .github/host-ci/sign.sh
+source_tree=$(nix eval --raw --impure --expr '(builtins.getFlake (toString ./.)).outPath')
+nixpkgs=$(nix eval --raw --impure --expr '(builtins.getFlake (toString ./.)).inputs.nixpkgs.rev')
+work=$(mktemp -d)
+mkdir "$work/home" "$work/bundles" "$work/bin"
+export HOME=$work/home PATH=$work/bin:/private/var/db/safix-tools/bin:/usr/local/bin:$PATH
+unset SAFIX_REPO_ROOT SAFIX_ENTRY SAFIX_NIX SAFIX_SOPS SAFIX_AGE
+export SAFIX_AGE_KEY_FILE=$work/operator.txt
+age-keygen -o "$SAFIX_AGE_KEY_FILE"
+ssh-keygen -q -t ed25519 -N '' -f "$work/client"
+cat >"$work/bin/ssh" <<EOF
+#!/bin/sh
+echo started >>"$work/calls"
+if test -e "$work/interrupt"; then kill -INT "\$PPID"; fi
+exec /usr/bin/ssh -F "$work/config" "\$@"
+EOF
+chmod 700 "$work/bin/ssh"
+cat >"$work/base" <<EOF
+Host *
+    HostName 127.0.0.1
+    IdentityFile $work/client
+    IdentitiesOnly yes
+    UserKnownHostsFile $work/known
+    GlobalKnownHostsFile /dev/null
+EOF
+if [[ $(uname) == Linux ]]; then
+    names=(web db worker)
+    user=root@
+    store=/run/safix
+    state=/var/lib/safix
+    directory=/delivery
+    target() { local guest=$1; shift; docker exec -i "$(cat "$work/$guest.id")" "$@"; }
+    cleanup() {
+        local file
+        for file in "$work"/*.id; do docker stop -t 1 "$(cat "$file")" >/dev/null; done
+    }
+    trap cleanup EXIT
+    for name in "${names[@]}"; do
+        docker run --rm -id --cap-add SYS_ADMIN --security-opt apparmor=unconfined \
+            -p 127.0.0.1::22 --mount "type=bind,src=$work/bundles,dst=/delivery,readonly" \
+            --mount type=bind,src=/usr/local/bin/sops,dst=/usr/local/bin/sops,readonly \
+            --mount type=bind,src=/usr/local/bin/safix,dst=/usr/local/bin/safix,readonly alpine:latest sh >"$work/$name.id"
+        target "$name" apk add --no-cache age openrc openssh diffutils
+        target "$name" sh -eu -c '
+            ! command -v nix
+            mkdir -m 700 /root/.ssh
+            cat >/root/.ssh/authorized_keys
+            passwd -d root >/dev/null
+            ssh-keygen -A
+            /usr/sbin/sshd -o PasswordAuthentication=no -o KbdInteractiveAuthentication=no -o PermitRootLogin=prohibit-password
+        ' <"$work/client.pub"
+        endpoint=$(docker port "$(cat "$work/$name.id")" 22/tcp)
+        printf 'Host %s\n    Port %s\n' "$name" "${endpoint##*:}" >>"$work/base"
+        printf '[127.0.0.1]:%s %s\n' "${endpoint##*:}" "$(target "$name" cat /etc/ssh/ssh_host_ed25519_key.pub)" >>"$work/known"
+    done
+else
+    names=(web)
+    user=
+    store=/var/run/safix
+    state=/var/db/safix
+    directory=$work/bundles
+    target() { shift; sudo env PATH=/private/var/db/safix-tools/bin:/usr/bin:/bin:/usr/sbin:/sbin "$@"; }
+    ssh-keygen -q -t ed25519 -N '' -f "$work/host"
+    sudo install -m 644 "$work/client.pub" /private/var/db/safix-tools/authorized
+    sudo /usr/sbin/sshd -f /dev/null -h "$work/host" -p 2234 \
+        -o AuthorizedKeysFile=/private/var/db/safix-tools/authorized -o UsePAM=yes \
+        -o ListenAddress=127.0.0.1 -o "PidFile=$work/pid" -o PasswordAuthentication=no -o KbdInteractiveAuthentication=no \
+        -o 'ForceCommand=sudo -n /private/var/db/safix-tools/bin/safix host receive'
+    trap 'sudo kill "$(sudo cat "$work/pid")"' EXIT
+    printf 'Host web\n    Port 2234\n    User %s\n' "$(id -un)" >>"$work/base"
+    printf '[127.0.0.1]:2234 %s\n' "$(cat "$work/host.pub")" >"$work/known"
+fi
+cp "$work/base" "$work/config"
+for name in "${names[@]}"; do
+    target "$name" safix host setup "$name" --generate-key --yes
+    target "$name" age-keygen -y "$state/identity.txt" >"$work/$name.pub"
+done
+verify() {
+    for name in "${names[@]}"; do safix get alice token | target "$name" cmp -s - "$store/token"; done
+}
+refused() {
+    if safix deploy --json "$@" >"$work/report"; then exit 1; fi
+    jq -e '.ok == false' "$work/report" >/dev/null
+}
+if [[ $(uname) == Linux ]]; then
+    first_failure() { jq -e '.summary == {planned:0, installed:0, failed:1, notStarted:2, skipped:0}' "$work/report"; }
+    failures() {
+        # A listener with no trusted key must not trigger a replacement first host.
+        mv "$work/known" "$work/saved"
+        refused web db worker --keep-going
+        first_failure
+        mv "$work/saved" "$work/known"
+        printf 'Host web\n    Port 1\n' | cat - "$work/base" >"$work/config"
+        refused web db worker
+        first_failure
+        refused web db worker --keep-going
+        jq -e '.machines[0].status == "unreachable" and .summary.installed == 2' "$work/report"
+        # Route db to a real receiver set up for web. It must refuse the wrong bundle.
+        printf 'Host db\n    Port %s\n' "$(docker port "$(cat "$work/web.id")" 22/tcp | cut -d: -f2)" | cat - "$work/base" >"$work/config"
+        refused db web worker --keep-going
+        first_failure
+        refused web db worker --jobs 1
+        jq -e '.summary.installed == 1 and .machines[1].status == "failed" and .machines[2].status == "notStarted"' "$work/report"
+        refused web db worker --jobs 1 --keep-going
+        jq -e '.summary.installed == 2 and .summary.failed == 1' "$work/report"
+        cp "$work/base" "$work/config"
+        touch "$work/interrupt"
+        rc=0
+        safix deploy web db worker --keep-going --json >"$work/report" || rc=$?
+        [[ $rc == 130 ]]
+        jq -e '.summary.installed == 1 and .summary.notStarted == 2' "$work/report"
+        rm "$work/interrupt"
+        verify
+    }
+fi
+for project in toml flake; do
+    mkdir "$work/$project"
+    cd "$work/$project"
+    git init -q
+    git config user.name Operator
+    git config user.email test@example.invalid
+    if [[ $project == toml ]]; then
+        cat >safix.toml <<EOF
+[project]
+name = "delivery"
+revision = "1.0"
+[users.alice]
+recipient = "$(age-keygen -y "$SAFIX_AGE_KEY_FILE")"
+[profiles.default]
+TOKEN = { held_by = "alice", shared_with = [$(printf '"%s",' "${names[@]}")] }
+EOF
+        for name in "${names[@]}"; do
+            cat >>safix.toml <<EOF
+[machines.$name]
+recipient = "$(cat "$work/$name.pub")"
+deploy_to = "$user$name"
+tags = ["edge"]
+EOF
+        done
+    else
+        cat >flake.nix <<EOF
+{
+  inputs.nixpkgs.url = "github:nixos/nixpkgs/$nixpkgs";
+  inputs.safix = { url = "path:$source_tree"; flake = false; };
+  outputs = { self, nixpkgs, safix }: {
+    nixosConfigurations.linux = {};
+    darwinConfigurations.mac = {};
+    systemConfigs.system = {};
+    safix.lib = (import (safix + "/lib") { inherit (nixpkgs) lib; }).mkVault {
+      root = ./.;
+      modules = [ ./signing.nix ./templates.nix { flake.safix = {
+        users.alice.recipient = "$(age-keygen -y "$SAFIX_AGE_KEY_FILE")";
+        users.alice.private.token = {};
+        machines = nixpkgs.lib.genAttrs [ "linux" "mac" "system" ] (n: { deployTo = n; });
+EOF
+        for name in "${names[@]}"; do
+            cat >>flake.nix <<EOF
+        users.alice.sharedWith.$name.token = {};
+EOF
+        done
+        cat >>flake.nix <<EOF
+      }; } ./fleet.nix ];
+    };
+  };
+}
+EOF
+        echo '{ flake.safix.machines = {' >fleet.nix
+        for name in "${names[@]}"; do
+            printf '%s = { recipient = "%s"; deployTo = "%s"; tags = [ "edge" ]; };\n' "$name" "$(cat "$work/$name.pub")" "$user$name" >>fleet.nix
+        done
+        echo '}; }' >>fleet.nix
+        echo '{}' >signing.nix
+        echo '{}' >templates.nix
+        git add .
+        nix flake lock
+    fi
+    git add .
+    git commit -qm declare
+    safix fix --yes
+    git add -A
+    git commit --allow-empty -qm policy
+    openssl rand -hex 32 | tr -d '\n' | safix set alice token
+    : >"$work/calls"
+    if safix deploy web --to 'admin@-bad'; then exit 1; fi
+    safix deploy --all --dry-run --json >"$work/preview"
+    if [[ $project == flake ]]; then jq -e '.summary.skipped == 3' "$work/preview"; fi
+    [[ ! -s $work/calls ]]
+    safix deploy --tag edge --json | jq -e --argjson n "${#names[@]}" '.ok and .summary.installed == $n'
+    verify
+    if [[ $(uname) == Linux && $project == toml ]]; then failures; fi
+    safix fix --yes
+    git add -A
+    git commit -qm recipients --allow-empty
+    export SAFIX_SIGNING_KEY=$work/$project.signer
+    ssh-keygen -t ed25519 -q -N '' -f "$SAFIX_SIGNING_KEY"
+    if [[ $project == toml ]]; then
+        sed "/^\[users.alice\]/a\\
+signing_key = \"$(cat "$SAFIX_SIGNING_KEY.pub")\"
+" safix.toml >"$work/decl"
+        mv "$work/decl" safix.toml
+        printf '\n[signing]\nrequired = true\n' >>safix.toml
+    else
+        printf '{ flake.safix.signing.required = true; flake.safix.users.alice.signingKey = "%s"; }\n' "$(cat "$SAFIX_SIGNING_KEY.pub")" >signing.nix
+    fi
+    git commit -qam signing
+    printf 'yes\n' | safix sign --adopt
+    roster=$(shasum -a 256 .safix/roster | cut -d ' ' -f1)
+    for name in "${names[@]}"; do
+        approve sign --machine "$name"
+        safix bundle "$name" --output "$work/bundles/$project-$name"
+        target "$name" safix host trust --from "$directory/$project-$name" --trusted-roster "$roster"
+    done
+    if [[ $project == toml ]]; then
+        for name in "${names[@]}"; do printf '\n[machines.%s.templates.env]\ncontent = "TOKEN=<safix:token>"\n' "$name" >>safix.toml; done
+    else
+        printf '{\n' >templates.nix
+        for name in "${names[@]}"; do printf 'flake.safix.machines.%s.templates.env.content = "TOKEN=<safix:token>";\n' "$name" >>templates.nix; done
+        echo '}' >>templates.nix
+    fi
+    git commit -qam templates
+    : >"$work/calls"
+    safix deploy --all --dry-run --json | jq -e 'all(.machines[] | select(.status == "planned"); .needsApproval and (.changes | contains("env")))'
+    if safix deploy --all </dev/null; then exit 1; fi
+    [[ ! -s $work/calls ]]
+    approve deploy --all
+    verify
+    for name in "${names[@]}"; do
+        { printf 'TOKEN='; safix get alice token; } | target "$name" cmp -s - "$store/env"
+        target "$name" safix host remove --yes
+        if [[ $project == toml ]]; then target "$name" safix host setup "$name" --generate-key --yes; fi
+    done
+done

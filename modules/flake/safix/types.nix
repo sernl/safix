@@ -886,7 +886,7 @@ let
 
       deployTo = lib.mkOption {
         type = lib.types.nullOr (
-          lib.types.strMatching "([a-zA-Z0-9_][a-zA-Z0-9_.-]*@)?([a-zA-Z0-9_:][a-zA-Z0-9_.:%-]*|\\[[a-fA-F0-9:.%]+\\])"
+          lib.types.strMatching "([a-zA-Z0-9_][a-zA-Z0-9_.-]*@)?([a-zA-Z0-9_:][a-zA-Z0-9_.:%-]*|[[][a-fA-F0-9:.%]+[]])"
         );
         default = null;
         description = "SSH host or user@host for safix deploy, using the operator's known hosts.";
