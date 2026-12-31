@@ -85,6 +85,7 @@
         asked-delivery = "asked-delivery";
         age-plugins = "age-plugins";
         recovery-keys = "recovery-keys/child";
+        script = "script";
       };
 
       refused = builtins.attrNames (builtins.readDir (fixtures + "/refused"));

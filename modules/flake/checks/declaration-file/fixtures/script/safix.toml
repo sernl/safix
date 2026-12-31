@@ -1,0 +1,19 @@
+[project]
+name = "fixture"
+revision = "1.0"
+
+[users.alice]
+recipient = "age1fixturedeclaaa0000000000000000000000000000000000000000000000"
+
+[profiles.default]
+SEED = {}
+PUBLIC = {}
+
+[profiles.default.TOKEN.generate]
+script = 'cat "$in/seed/seed" "$prompts/label" > "$out/token"; echo done > "$out/public"'
+dependencies = ["SEED"]
+runtime_inputs = ["coreutils"]
+network = true
+validation = "test -s /dev/stdin"
+prompts.label = { type = "line" }
+files.PUBLIC = { secret = false }

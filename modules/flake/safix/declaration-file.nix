@@ -107,7 +107,7 @@ let
     noCredentials = "safix opens no password-protected key or archive, so a declaration binds no password to one";
     noKeyEncoding = "pem and der are the encodings of a conversion `type`; on a stored declaration `format` is the ciphertext format";
     noPath = "where a value lands is a host's choice, declared in nix";
-    noScript = "a script generator is declared in nix only";
+    noScript = "use generate.script for a script generator";
     nixBridge = "the clan bridge reads a clan flake, which only a nix evaluation can open";
     neededForUsers = "0.7.0 replaced it with needed_for = \"users\"; needed_for_users = false is the default and is removed";
   };
@@ -627,15 +627,60 @@ let
         "runtime_inputs"
         "network"
         "tags"
-      ];
-      scriptFields = [
         "script"
         "prompts"
         "dependencies"
         "validation"
       ];
       keys = builtins.attrNames value;
-      scripted = lib.filter (k: builtins.elem k scriptFields) keys;
+      input =
+        v:
+        if builtins.isString v && v != "" then
+          v
+        else if
+          builtins.isAttrs v
+          &&
+            builtins.attrNames v == [
+              "command"
+              "package"
+            ]
+          && builtins.isString v.command
+          && v.command != ""
+          && builtins.isString v.package
+          && v.package != ""
+        then
+          v.package
+        else
+          invalid file at "generate.runtime_inputs expects names or command/package pairs";
+      prompt =
+        name: p:
+        if
+          builtins.isAttrs p
+          && lib.all (
+            k:
+            builtins.elem k [
+              "type"
+              "description"
+              "persist"
+            ]
+          ) (builtins.attrNames p)
+          && builtins.elem (p.type or "hidden") promptKinds
+          && builtins.isBool (p.persist or false)
+          && builtins.isString (p.description or name)
+        then
+          p
+        else
+          invalid file at "invalid generator prompt";
+      dependencies = map (
+        key:
+        let
+          shaped = ofKey key;
+        in
+        if shaped == null then
+          invalid file at "generate.dependencies expects declaration keys"
+        else
+          shaped.entry
+      ) (strings file at "generate.dependencies" (value.dependencies or [ ]));
       isOption =
         v:
         builtins.isBool v
@@ -661,17 +706,30 @@ let
         runtimeInputs = null;
         network = null;
         tags = null;
+        script = "";
+        dependencies = [ ];
+        prompts = { };
+        validation = null;
       }
     else if !(builtins.isAttrs value) then
       invalid file at "`generate` is neither true, false nor a table"
-    else if scripted != [ ] then
-      refused file at "generate.${builtins.head scripted}" reasons.noScript
     else
       {
         table = true;
         options = builtins.deepSeq options options;
         files = if value ? files then readGenerateFiles file at value.files else { };
-        runtimeInputs = optional value "runtime_inputs" (strings file at "generate.runtime_inputs");
+        runtimeInputs = optional value "runtime_inputs" (
+          v:
+          if builtins.isList v then map input v else invalid file at "generate.runtime_inputs expects a list"
+        );
+        script = string file at "generate.script" (value.script or "");
+        inherit dependencies;
+        prompts =
+          if builtins.isAttrs (value.prompts or { }) then
+            lib.mapAttrs prompt (value.prompts or { })
+          else
+            invalid file at "generate.prompts expects a table";
+        validation = optional value "validation" (string file at "generate.validation");
         network = optional value "network" (flag file at "generate.network");
         tags = optional value "tags" (strings file at "generate.tags");
       };
@@ -1585,8 +1643,13 @@ let
             "is derived rather than stored, so it has no placement; drop its custody and storage fields"
         else if derived && d.generate != null then
           invalid file at "is derived rather than stored, so nothing is generated into it; drop `generate`"
-        else if d.generate != null && d.kind == null then
-          invalid file at "sets `generate` without a `type`; the type is what is generated"
+        else if
+          d.generate != null
+          && d.kind == null
+          && (d.generate.options != { } || (d.generate.script == "" && d.generate.prompts == { }))
+        then
+          invalid file at
+            "a generator without a type needs a script or persisted prompts and takes no typed options"
         else
           {
             inherit (d)
@@ -1841,7 +1904,7 @@ let
   sourceOptions =
     e:
     lib.filter (option: builtins.isString (e.generate.options.${option} or null)) (
-      typed.sources.${e.kind} or [ ]
+      typed.sources.${toString e.kind} or [ ]
     );
 
   # A typed generator under one profile, its `files` and the entries its
@@ -1865,6 +1928,8 @@ let
     else
       {
         type = e.kind;
+        inherit (e.generate) script prompts validation;
+        dependencies = map (entry: placementName entry profile) e.generate.dependencies;
         options =
           e.generate.options
           // lib.genAttrs (sourceOptions e) (

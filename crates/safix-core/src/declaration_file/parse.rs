@@ -104,6 +104,10 @@ pub(crate) struct Generate {
     /// Entry name to the further output it receives.
     pub(crate) files: BTreeMap<String, GenerateFile>,
     pub(crate) runtime_inputs: Option<Vec<String>>,
+    pub(crate) script: String,
+    pub(crate) dependencies: Vec<String>,
+    pub(crate) prompts: BTreeMap<String, super::expand::Prompt>,
+    pub(crate) validation: Option<String>,
     pub(crate) network: Option<bool>,
     pub(crate) tags: Option<Vec<String>>,
 }
@@ -248,7 +252,7 @@ const NO_PKCS12: &str = "safix imports no PKCS#12 archive, because decoding cont
 const NO_CREDENTIALS: &str = "safix opens no password-protected key or archive, so a declaration \
     binds no password to one";
 const NO_PATH: &str = "where a value lands is a host's choice, declared in nix";
-const NO_SCRIPT: &str = "a script generator is declared in nix only";
+const NO_SCRIPT: &str = "use generate.script for a script generator";
 const NIX_BRIDGE: &str = "the clan bridge reads a clan flake, which only a nix evaluation can open";
 const NEEDED_FOR_USERS: &str = "0.7.0 replaced it with needed_for = \"users\"; needed_for_users = false is the default and is removed";
 
@@ -309,7 +313,24 @@ struct Reader<'a> {
     file: &'a str,
 }
 
+#[derive(serde::Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+enum RuntimeInput {
+    Name(String),
+    Pair { command: String, package: String },
+}
+
 impl Reader<'_> {
+    fn decode<T: serde::de::DeserializeOwned>(
+        &self,
+        item: &Item,
+        at: &str,
+        key: &str,
+    ) -> Result<T> {
+        serde_json::from_value(self.json(item, at)?)
+            .map_err(|_| self.invalid(at, format!("invalid fields or types in {key}")))
+    }
+
     fn refused(&self, table: &str, field: &str, reason: &str) -> Error {
         Error::DeclarationFieldRefused {
             file: self.file.to_owned(),
@@ -1064,13 +1085,61 @@ impl Reader<'_> {
             match key {
                 "files" => generate.files = self.generate_files(item, at)?,
                 "runtime_inputs" => {
-                    generate.runtime_inputs =
-                        Some(self.strings(item, at, "generate.runtime_inputs")?);
+                    let inputs: Vec<RuntimeInput> =
+                        self.decode(item, at, "generate.runtime_inputs")?;
+                    generate.runtime_inputs = Some(
+                        inputs
+                            .into_iter()
+                            .map(|input| match input {
+                                RuntimeInput::Name(name) => name,
+                                RuntimeInput::Pair { command, package } => {
+                                    if package.is_empty() {
+                                        String::new()
+                                    } else {
+                                        command
+                                    }
+                                }
+                            })
+                            .collect(),
+                    );
+                    if generate
+                        .runtime_inputs
+                        .iter()
+                        .flatten()
+                        .any(String::is_empty)
+                    {
+                        return Err(
+                            self.invalid(at, "generate.runtime_inputs requires nonempty names")
+                        );
+                    }
                 }
                 "network" => generate.network = Some(self.flag(item, at, "generate.network")?),
                 "tags" => generate.tags = Some(self.strings(item, at, "generate.tags")?),
-                "script" | "prompts" | "dependencies" | "validation" => {
-                    return Err(self.refused(at, &format!("generate.{key}"), NO_SCRIPT));
+                "script" => generate.script = self.string(item, at, key)?,
+                "validation" => generate.validation = Some(self.string(item, at, key)?),
+                "dependencies" => {
+                    generate.dependencies = self
+                        .strings(item, at, key)?
+                        .iter()
+                        .map(|name| {
+                            names::entry_of(name).ok_or_else(|| {
+                                self.invalid(at, "generate.dependencies expects declaration keys")
+                            })
+                        })
+                        .collect::<Result<_>>()?
+                }
+                "prompts" => {
+                    generate.prompts = self.decode(item, at, key)?;
+                    for (name, prompt) in &mut generate.prompts {
+                        self.name(name, at, "the prompt name")?;
+                        if !PromptKind::TABLE
+                            .iter()
+                            .any(|(_, kind)| *kind == prompt.kind)
+                        {
+                            return Err(self.invalid(at, "invalid generate.prompts type"));
+                        }
+                        prompt.description.get_or_insert_with(|| name.clone());
+                    }
                 }
                 option => {
                     let value = option_value(item).ok_or_else(|| {

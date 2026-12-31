@@ -696,7 +696,30 @@
           }
         },
         "runtime_inputs": {
-          "$ref": "#/$defs/strings"
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "command",
+                  "package"
+                ],
+                "properties": {
+                  "command": {
+                    "type": "string"
+                  },
+                  "package": {
+                    "type": "string"
+                  }
+                }
+              }
+            ]
+          }
         },
         "network": {
           "type": "boolean"
@@ -708,10 +731,38 @@
             "pattern": "^[a-z0-9][a-z0-9_-]*$"
           }
         },
-        "script": false,
-        "prompts": false,
-        "dependencies": false,
-        "validation": false
+        "script": {
+          "type": "string"
+        },
+        "prompts": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "type": {
+                "enum": [
+                  "hidden",
+                  "line",
+                  "multiline",
+                  "multiline-hidden"
+                ]
+              },
+              "description": {
+                "type": "string"
+              },
+              "persist": {
+                "type": "boolean"
+              }
+            }
+          }
+        },
+        "dependencies": {
+          "$ref": "#/$defs/strings"
+        },
+        "validation": {
+          "type": "string"
+        }
       },
       "additionalProperties": {
         "anyOf": [

@@ -1063,16 +1063,24 @@ fn levels() -> Vec<Level> {
                 ),
                 ("network", declaring("generate = { network = false }")),
                 ("tags", declaring("generate = { tags = [\"tls\"] }")),
+                (
+                    "script",
+                    declaring("generate = { script = 'echo hi > $out/token' }"),
+                ),
+                (
+                    "prompts",
+                    declaring("generate = { prompts = { q = { persist = true } } }"),
+                ),
+                (
+                    "dependencies",
+                    declaring("generate = { dependencies = ['OTHER'] }"),
+                ),
+                (
+                    "validation",
+                    declaring("generate = { validation = 'test -s /dev/stdin' }"),
+                ),
             ],
-            refused: ["script", "prompts", "dependencies", "validation"]
-                .into_iter()
-                .map(|field| {
-                    (
-                        field,
-                        declaring(&format!("generate = {{ {field} = \"x\" }}")),
-                    )
-                })
-                .collect(),
+            refused: Vec::new(),
             // Any other key is one of the type's options, so what this level does
             // not read is an option whose value no option takes.
             unknown: declaring("generate = { length = { a = 1 } }"),

@@ -697,9 +697,46 @@ fn audience_rows(registry: &Registry) -> Vec<AudienceRow> {
 
 /// The typed half of `typedShape`, for one generator, returning its options
 /// with every default written out.
+fn script_shape(refuse: &Refuse<'_>, name: &str, generator: &Generator) -> Result<()> {
+    let bad = |message: &str| refuse.at(format!("'{name}'"), message);
+    if generator.tags.iter().any(|tag| !super::names::is_name(tag)) {
+        return Err(bad("invalid generator tag"));
+    }
+    if generator.files.values().any(|file| file.output.is_some()) {
+        return Err(bad("a script's files take no typed output role"));
+    }
+    for (key, prompt) in &generator.prompts {
+        if prompt.persist && key != name {
+            let Some(file) = generator.files.get(key) else {
+                return Err(bad("a persisted prompt must name an output"));
+            };
+            if !file.secret && matches!(prompt.kind.as_str(), "hidden" | "multiline-hidden") {
+                return Err(bad("a hidden prompt cannot be published"));
+            }
+        }
+    }
+    let script = &generator.script;
+    let persisted = std::iter::once(name)
+        .chain(generator.files.keys().map(String::as_str))
+        .all(|key| generator.prompts.get(key).is_some_and(|p| p.persist));
+    if !persisted && !(script.contains("$out") || script.contains("${out}")) {
+        return Err(bad("a script must write its outputs under $out"));
+    }
+    if ["$in_", "${in_", "$out_name", "${out_name}"]
+        .iter()
+        .any(|word| script.contains(word))
+    {
+        return Err(bad(
+            "a script reads $in and writes $out; $out_name belongs to validation",
+        ));
+    }
+    Ok(())
+}
+
 fn typed_shape(refuse: &Refuse<'_>, name: &str, generator: &Generator) -> Result<Options> {
     let at = format!("'{name}'");
     let Some(typed) = generator.kind else {
+        script_shape(refuse, name, generator)?;
         return Ok(Options::new());
     };
     let kind = typed.as_str();
@@ -854,7 +891,7 @@ fn source_violations(refuse: &Refuse<'_>, registry: &Registry, user: &String) ->
             registry.audience_recipients(&registry.audience_of(owner, entry))
         };
         for source in generator.dependencies() {
-            if source == *name {
+            if source == *name || generator.files.contains_key(&source) {
                 return Err(refuse.at(
                     &at,
                     "names itself as a source; a generator cannot read an output of its own run",
@@ -1003,15 +1040,15 @@ impl Resolved<'_> {
             })
             .collect();
         let prompts: Map<String, Value> = generator
-            .prompt
+            .prompts
             .iter()
-            .map(|prompt| {
+            .map(|(key, prompt)| {
                 (
-                    name.to_owned(),
+                    key.clone(),
                     json!({
                         "type": prompt.kind,
                         "description": prompt.description,
-                        "persist": true,
+                        "persist": prompt.persist,
                     }),
                 )
             })
@@ -1025,10 +1062,10 @@ impl Resolved<'_> {
             "options": self.options.get(name).map_or(Value::Null, options_json),
             "prompts": prompts,
             "runtimeInputs": runtime_inputs,
-            "script": "",
+            "script": generator.script,
             "share": share,
             "type": generator.kind.map(TypedKind::as_str),
-            "validation": null,
+            "validation": generator.validation,
         })
     }
 
@@ -1200,8 +1237,8 @@ impl Resolved<'_> {
                                     let input = json!({ "kind": "dependency", "name": source });
                                     (source, input)
                                 })
-                                .chain(generator.prompt.iter().map(|_| {
-                                    ((*name).clone(), json!({ "kind": "prompt", "name": name }))
+                                .chain(generator.prompts.keys().map(|key| {
+                                    (key.clone(), json!({ "kind": "prompt", "name": key }))
                                 }))
                                 .collect();
                             ((*name).clone(), Value::Object(read))

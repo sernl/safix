@@ -79,7 +79,7 @@ pub(crate) struct Storing {
 /// What generates a stored declaration's value: its type and its `generate`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Generating {
-    pub(crate) kind: TypedKind,
+    pub(crate) kind: Option<TypedKind>,
     pub(crate) written: Generate,
 }
 
@@ -684,16 +684,23 @@ impl Judge<'_> {
                 "is derived rather than stored, so nothing is generated into it; drop `generate`",
             ));
         }
-        let kind = written
-            .kind
-            .as_deref()
-            .and_then(TypedKind::from_name)
-            .ok_or_else(|| {
-                self.invalid(
-                    at,
-                    "sets `generate` without a `type`; the type is what is generated",
-                )
-            })?;
+        let kind = written.kind.as_deref().and_then(TypedKind::from_name);
+        if kind.is_none()
+            && (!generate.options.is_empty()
+                || generate.script.is_empty() && generate.prompts.is_empty())
+        {
+            return Err(self.invalid(at,"a generator without a type needs a script or persisted prompts and takes no typed options"));
+        }
+        if kind.is_some()
+            && (!generate.script.is_empty()
+                || !generate.prompts.is_empty()
+                || !generate.dependencies.is_empty())
+        {
+            return Err(self.invalid(
+                at,
+                "a typed generator takes no script, prompts or dependencies",
+            ));
+        }
         Ok(Some(Generating {
             kind,
             written: generate.clone(),
@@ -1036,7 +1043,10 @@ impl Judge<'_> {
                     ));
                 }
             }
-            for option in crate::typed::options::sources(generating.kind) {
+            let Some(kind) = generating.kind else {
+                continue;
+            };
+            for option in crate::typed::options::sources(kind) {
                 let Some(OptionValue::Str(key)) = generating.written.options.get(*option) else {
                     continue;
                 };
