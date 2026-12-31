@@ -20,11 +20,18 @@ pub(crate) struct GeneratorFile {
     pub(crate) output: Option<String>,
 }
 
-/// The one persisted prompt of a generator that asks for its value.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// A generator input, optionally stored as an output of the same name.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct Prompt {
+    #[serde(rename = "type", default = "hidden")]
     pub(crate) kind: String,
-    pub(crate) description: String,
+    pub(crate) description: Option<String>,
+    #[serde(default)]
+    pub(crate) persist: bool,
+}
+fn hidden() -> String {
+    "hidden".to_owned()
 }
 
 /// A generator, with every name expanded to its placement name.
@@ -32,7 +39,10 @@ pub(crate) struct Prompt {
 pub(crate) struct Generator {
     /// The type a typed generator mints, or `None` for one that asks.
     pub(crate) kind: Option<TypedKind>,
-    pub(crate) prompt: Option<Prompt>,
+    pub(crate) prompts: BTreeMap<String, Prompt>,
+    pub(crate) script: String,
+    pub(crate) dependencies: Vec<String>,
+    pub(crate) validation: Option<String>,
     /// The options as written; the resolver judges them and fills defaults.
     pub(crate) options: BTreeMap<String, OptionValue>,
     pub(crate) files: BTreeMap<String, GeneratorFile>,
@@ -44,9 +54,10 @@ pub(crate) struct Generator {
 impl Generator {
     /// The entries its options name as sources; none where it asks.
     pub(crate) fn dependencies(&self) -> Vec<String> {
-        self.kind.map_or_else(Vec::new, |kind| {
-            crate::typed::options::dependencies(kind, &self.options)
-        })
+        self.kind.map_or_else(
+            || self.dependencies.clone(),
+            |kind| crate::typed::options::dependencies(kind, &self.options),
+        )
     }
 }
 
@@ -55,6 +66,10 @@ impl Generator {
 pub(crate) struct Entry {
     pub(crate) format: String,
     pub(crate) sops_key: Option<String>,
+    pub(crate) mode: Option<String>,
+    pub(crate) owner: Option<String>,
+    pub(crate) group: Option<String>,
+    pub(crate) path: Option<String>,
     pub(crate) rotation: Option<String>,
     pub(crate) shared: bool,
     pub(crate) recoverable_by: Vec<String>,
@@ -73,6 +88,8 @@ pub(crate) struct Person {
     pub(crate) recipient: Option<String>,
     pub(crate) recipient_note: Option<String>,
     pub(crate) recovery: BTreeMap<String, Recovery>,
+    pub(crate) escrowed_to: Vec<String>,
+    pub(crate) managed_by: Option<String>,
     pub(crate) carries: BTreeSet<String>,
     pub(crate) private: BTreeMap<String, Entry>,
     /// Grantee to the names granted to them.
@@ -83,6 +100,7 @@ pub(crate) struct Person {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Registry {
     pub(crate) users: BTreeMap<String, Person>,
+    pub(crate) fleet: super::fleet::Fleet,
     pub(crate) catalogue: BTreeMap<String, Entry>,
     pub(crate) storage: Storage,
     pub(crate) rotation: BTreeMap<String, String>,
@@ -96,6 +114,10 @@ fn entry_of(storing: &Storing, shared: bool, generator: Option<Generator>) -> En
         format: storing.format.clone(),
         sops_key: storing.sops_key.clone(),
         rotation: storing.rotation.clone(),
+        mode: storing.mode.clone(),
+        owner: storing.owner.clone(),
+        group: storing.group.clone(),
+        path: storing.path.clone(),
         shared,
         recoverable_by: storing.recoverable_by.clone(),
         needed_for: storing.needed_for.clone(),
@@ -113,7 +135,10 @@ fn entry_of(storing: &Storing, shared: bool, generator: Option<Generator>) -> En
 fn generator_of(generating: &Generating, profile: &str) -> Generator {
     let written = &generating.written;
     let mut options = written.options.clone();
-    for option in crate::typed::options::sources(generating.kind) {
+    for option in generating
+        .kind
+        .map_or(&[][..], crate::typed::options::sources)
+    {
         if let Some(OptionValue::Str(key)) = options.get_mut(*option)
             && let Some(entry) = names::entry_of(key)
         {
@@ -121,8 +146,15 @@ fn generator_of(generating: &Generating, profile: &str) -> Generator {
         }
     }
     Generator {
-        kind: Some(generating.kind),
-        prompt: None,
+        kind: generating.kind,
+        prompts: written.prompts.clone(),
+        dependencies: written
+            .dependencies
+            .iter()
+            .map(|entry| names::placement_name(entry, profile))
+            .collect(),
+        validation: written.validation.clone(),
+        script: written.script.clone(),
         options,
         files: written
             .files
@@ -151,13 +183,22 @@ fn generator_of(generating: &Generating, profile: &str) -> Generator {
 fn asking_generator(asking: &Asking, name: &str) -> Generator {
     Generator {
         kind: None,
-        prompt: Some(Prompt {
-            kind: asking.kind.clone(),
-            description: asking
-                .description
-                .clone()
-                .unwrap_or_else(|| name.to_owned()),
-        }),
+        prompts: BTreeMap::from([(
+            name.to_owned(),
+            Prompt {
+                kind: asking.kind.clone(),
+                description: Some(
+                    asking
+                        .description
+                        .clone()
+                        .unwrap_or_else(|| name.to_owned()),
+                ),
+                persist: true,
+            },
+        )]),
+        script: String::new(),
+        dependencies: Vec::new(),
+        validation: None,
         options: BTreeMap::new(),
         files: BTreeMap::new(),
         runtime_inputs: vec!["coreutils".to_owned()],
@@ -178,6 +219,8 @@ pub(crate) fn registry(declarations: &Declarations) -> Registry {
                     recipient: user.recipient.clone(),
                     recipient_note: user.recipient_note.clone(),
                     recovery: user.recovery.clone(),
+                    escrowed_to: user.escrowed_to.clone(),
+                    managed_by: user.managed_by.clone(),
                     ..Person::default()
                 },
             )
@@ -232,6 +275,7 @@ pub(crate) fn registry(declarations: &Declarations) -> Registry {
     }
     Registry {
         users,
+        fleet: declarations.fleet.clone(),
         catalogue,
         storage: declarations.storage.clone(),
         rotation: declarations.rotation.clone(),

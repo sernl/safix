@@ -1,5 +1,3 @@
-onboarding_hook = "x"
-
 [project]
 name = "fixture"
 revision = "1.0"
@@ -9,3 +7,6 @@ recipient = "age1fixturedeclaaa0000000000000000000000000000000000000000000000"
 
 [users.bob]
 recipient = "age1fixturedeclbbb0000000000000000000000000000000000000000000000"
+
+[machines.web]
+pending = "yes"

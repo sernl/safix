@@ -97,17 +97,12 @@ let
 
   reasons = {
     providers = "safix is the store, so a declaration names no provider; the value is set with safix set and kept encrypted in the repository, and fallback names the mapped stores a value safix does not hold is read from";
-    nixSubjects = "machines, services, groups, organizations and silos are declared in nix, beside the hosts that consume them";
-    nixOnly = "this is declared in nix only, under flake.safix";
     nixCustody = "custody is declared on each secret, with held_by, shared_with and carried_by";
-    nixHosts = "a per-host or per-tag scope reaches hosts, which are declared in nix only";
-    nixEscrow = "escrow and delegation reach organizations, which are declared in nix only";
     noConversion = "without `extract` it is read only where `type` is x509_certificate, x509_certificate_chain, x509_issuer_chain or pkcs8_private_key and `from` names the entry converted";
     noPkcs12 = "safix imports no PKCS#12 archive, because decoding containers other tools wrote has a poor security record; extract the certificate and the key as PEM and store those";
     noCredentials = "safix opens no password-protected key or archive, so a declaration binds no password to one";
     noKeyEncoding = "pem and der are the encodings of a conversion `type`; on a stored declaration `format` is the ciphertext format";
-    noPath = "where a value lands is a host's choice, declared in nix";
-    noScript = "a script generator is declared in nix only";
+    noScript = "use generate.script for a script generator";
     nixBridge = "the clan bridge reads a clan flake, which only a nix evaluation can open";
     neededForUsers = "0.7.0 replaced it with needed_for = \"users\"; needed_for_users = false is the default and is removed";
   };
@@ -115,26 +110,13 @@ let
   refusedTopLevel = {
     providers = reasons.providers;
     defaults = reasons.providers;
-    machines = reasons.nixSubjects;
-    services = reasons.nixSubjects;
-    groups = reasons.nixSubjects;
-    organizations = reasons.nixSubjects;
-    silos = reasons.nixSubjects;
-    vault = reasons.nixOnly;
     bridge = reasons.nixBridge;
-    onboarding_hook = reasons.nixOnly;
-    enroll_hook = reasons.nixOnly;
-    extra_governed_files = reasons.nixOnly;
   };
 
   refusedUserFields = {
-    escrowed_to = reasons.nixEscrow;
-    managed_by = reasons.nixEscrow;
     carries = reasons.nixCustody;
     private = reasons.nixCustody;
     shared_with = reasons.nixCustody;
-    per_host = reasons.nixHosts;
-    per_tag = reasons.nixHosts;
   };
 
   refusedDeclarationFields = {
@@ -142,7 +124,6 @@ let
     ref = reasons.providers;
     refs = reasons.providers;
     credentials = reasons.noCredentials;
-    path = reasons.noPath;
     generator = reasons.noScript;
     needed_for_users = reasons.neededForUsers;
   };
@@ -327,6 +308,247 @@ let
         requireReason = if requireReason == null then "never" else requireReason;
       };
 
+  fleetTables = [
+    "machines"
+    "services"
+    "groups"
+    "organizations"
+    "silos"
+  ];
+  machineFields = [
+    "templates"
+    "convertedSecrets"
+    "installer"
+    "identity"
+  ];
+  fleetOf =
+    file: top:
+    let
+      fail = at: field: invalid file at "invalid field or value in ${field}";
+      check =
+        at: fields: raw:
+        let
+          attrs = table file at raw;
+          unknown = lib.subtractLists (builtins.attrNames fields) (builtins.attrNames attrs);
+        in
+        if unknown != [ ] then
+          invalid file at "unknown field ${builtins.head unknown}"
+        else
+          lib.mapAttrs' (key: v: lib.nameValuePair (camel key) (fields.${key} at key v)) attrs;
+      camel =
+        key:
+        let
+          parts = lib.splitString "_" key;
+        in
+        builtins.head parts
+        + lib.concatMapStrings (
+          part: lib.toUpper (builtins.substring 0 1 part) + builtins.substring 1 (-1) part
+        ) (builtins.tail parts);
+      str = string file;
+      list = strings file;
+      bool = flag file;
+      word =
+        choices: at: key: v:
+        if builtins.elem v choices then v else fail at key;
+      number =
+        at: key: v:
+        if builtins.isInt v && v >= 0 then v else fail at key;
+      path =
+        at: key: v:
+        if builtins.isString v && lib.hasPrefix "/" v && !(lib.hasPrefix "/nix/store/" v) then
+          v
+        else
+          fail at key;
+      nested =
+        fields: at: key: v:
+        check "${at}.${key}" fields v;
+      many =
+        fields: at: key: v:
+        lib.mapAttrs (n: check "${at}.${key}.${n}" fields) (table file at v);
+      deployment = {
+        owner = str;
+        group = str;
+        uid = number;
+        gid = number;
+        path = str;
+        mode = str;
+        restart_units = list;
+        reload_units = list;
+        delivery = word [
+          "link"
+          "copy"
+        ];
+      };
+      fields = {
+        groups.members = list;
+        silos.groups = list;
+        services = {
+          machines = list;
+          user = str;
+          group = str;
+          owner = str;
+        };
+        organizations = {
+          managers = list;
+          custody = many {
+            key = str;
+            note = noteString file;
+          };
+        };
+        machines = {
+          recipient = str;
+          recipient_note = noteString file;
+          owner = str;
+          tags = list;
+          pending = bool;
+          identity = nested {
+            key_file = path;
+            gnupg_home = path;
+            ssh_key_paths =
+              at: key: v:
+              map (path at key) (list at key v);
+            ssh_key_command =
+              at: key: v:
+              let
+                args = list at key v;
+              in
+              if args == [ ] || !(lib.hasPrefix "/" (builtins.head args)) then fail at key else args;
+          };
+          installer = nested {
+            keep_generations = number;
+            use_tmpfs = bool;
+            accept_unencrypted_identity = bool;
+            accept_hibernation = bool;
+            log =
+              at: key: v:
+              map (
+                item:
+                if item == "key_import" then
+                  "keyImport"
+                else if item == "secret_changes" then
+                  "secretChanges"
+                else
+                  fail at key
+              ) (list at key v);
+          };
+          templates = many (deployment // { content = str; });
+          converted_secrets = many (
+            deployment
+            // {
+              from = str;
+              type = word conversionTypes;
+              format = word keyEncodings;
+              needed_for = word phases;
+              accept_unencrypted_boot = bool;
+            }
+          );
+        };
+      };
+      one =
+        kind: name: raw:
+        let
+          at = "[${kind}.${name}]";
+          record = check at fields.${kind} raw;
+        in
+        if
+          kind == "machines"
+          && (
+            lib.any (t: !(t ? content)) (lib.attrValues (record.templates or { }))
+            || lib.any (
+              t: !(t ? type && t ? from) || (t.format or "pem" == "der" && lib.hasSuffix "_chain" t.type)
+            ) (lib.attrValues (record.convertedSecrets or { }))
+          )
+        then
+          fail at "templates/converted_secrets"
+        else if
+          kind == "organizations" && lib.any (c: !(c ? key)) (lib.attrValues (record.custody or { }))
+        then
+          fail at "custody"
+        else
+          record;
+      at = "the top level";
+      fleet = lib.genAttrs fleetTables (
+        kind: lib.mapAttrs (one kind) (table file "[${kind}]" (top.${kind} or { }))
+      );
+    in
+    fleet
+    // lib.optionalAttrs (top ? onboarding_hook) {
+      onboardingHook = str at "onboarding_hook" top.onboarding_hook;
+    }
+    // lib.optionalAttrs (top ? enroll_hook) { enrollHook = str at "enroll_hook" top.enroll_hook; }
+    // lib.optionalAttrs (top ? extra_governed_files) {
+      extraGovernedFiles = list at "extra_governed_files" top.extra_governed_files;
+    }
+    // lib.optionalAttrs (top ? vault) {
+      vault =
+        let
+          v = check "[vault]" {
+            root = str;
+            naming_key = str;
+          } top.vault;
+        in
+        if
+          !(v ? namingKey)
+          || (
+            v ? root
+            && lib.any (
+              p:
+              builtins.elem p [
+                ""
+                "."
+                ".."
+              ]
+            ) (lib.splitString "/" v.root)
+          )
+        then
+          fail "[vault]" "root/naming_key"
+        else
+          v;
+    };
+
+  overrideScopes =
+    file: at: value:
+    let
+      checked =
+        attrs: known:
+        readFields {
+          inherit file known;
+          table = at;
+          attrs = table file at attrs;
+        };
+    in
+    lib.mapAttrs (
+      _: scope:
+      lib.mapAttrs
+        (
+          _: entries:
+          lib.mapAttrs (
+            _: v:
+            let
+              override = checked v [
+                "mode"
+                "path"
+                "rotation"
+              ];
+            in
+            lib.mapAttrs (
+              k: x:
+              let
+                s = string file at k x;
+              in
+              if k == "path" then (_: s) else s
+            ) override
+          ) (table file at entries)
+        )
+        (
+          checked scope [
+            "add"
+            "omit"
+            "force"
+          ]
+        )
+    ) (table file at value);
+
   readUser =
     file: name: value:
     let
@@ -339,6 +561,10 @@ let
           "recipient"
           "recipient_note"
           "recovery_recipients"
+          "escrowed_to"
+          "managed_by"
+          "per_host"
+          "per_tag"
         ];
         refusing = refusedUserFields;
       };
@@ -365,6 +591,10 @@ let
     {
       recipient = optional u "recipient" (string file at "recipient");
       recipientNote = optional u "recipient_note" (noteString file at "recipient_note");
+      escrowedTo = strings file at "escrowed_to" (u.escrowed_to or [ ]);
+      managedBy = optional u "managed_by" (string file at "managed_by");
+      perHost = overrideScopes file at (u.per_host or { });
+      perTag = overrideScopes file at (u.per_tag or { });
       recovery = lib.mapAttrs readRecovery (
         if u ? recovery_recipients then table file recoveryAt u.recovery_recipients else { }
       );
@@ -627,15 +857,60 @@ let
         "runtime_inputs"
         "network"
         "tags"
-      ];
-      scriptFields = [
         "script"
         "prompts"
         "dependencies"
         "validation"
       ];
       keys = builtins.attrNames value;
-      scripted = lib.filter (k: builtins.elem k scriptFields) keys;
+      input =
+        v:
+        if builtins.isString v && v != "" then
+          v
+        else if
+          builtins.isAttrs v
+          &&
+            builtins.attrNames v == [
+              "command"
+              "package"
+            ]
+          && builtins.isString v.command
+          && v.command != ""
+          && builtins.isString v.package
+          && v.package != ""
+        then
+          v.package
+        else
+          invalid file at "generate.runtime_inputs expects names or command/package pairs";
+      prompt =
+        name: p:
+        if
+          builtins.isAttrs p
+          && lib.all (
+            k:
+            builtins.elem k [
+              "type"
+              "description"
+              "persist"
+            ]
+          ) (builtins.attrNames p)
+          && builtins.elem (p.type or "hidden") promptKinds
+          && builtins.isBool (p.persist or false)
+          && builtins.isString (p.description or name)
+        then
+          p
+        else
+          invalid file at "invalid generator prompt";
+      dependencies = map (
+        key:
+        let
+          shaped = ofKey key;
+        in
+        if shaped == null then
+          invalid file at "generate.dependencies expects declaration keys"
+        else
+          shaped.entry
+      ) (strings file at "generate.dependencies" (value.dependencies or [ ]));
       isOption =
         v:
         builtins.isBool v
@@ -661,17 +936,30 @@ let
         runtimeInputs = null;
         network = null;
         tags = null;
+        script = "";
+        dependencies = [ ];
+        prompts = { };
+        validation = null;
       }
     else if !(builtins.isAttrs value) then
       invalid file at "`generate` is neither true, false nor a table"
-    else if scripted != [ ] then
-      refused file at "generate.${builtins.head scripted}" reasons.noScript
     else
       {
         table = true;
         options = builtins.deepSeq options options;
         files = if value ? files then readGenerateFiles file at value.files else { };
-        runtimeInputs = optional value "runtime_inputs" (strings file at "generate.runtime_inputs");
+        runtimeInputs = optional value "runtime_inputs" (
+          v:
+          if builtins.isList v then map input v else invalid file at "generate.runtime_inputs expects a list"
+        );
+        script = string file at "generate.script" (value.script or "");
+        inherit dependencies;
+        prompts =
+          if builtins.isAttrs (value.prompts or { }) then
+            lib.mapAttrs prompt (value.prompts or { })
+          else
+            invalid file at "generate.prompts expects a table";
+        validation = optional value "validation" (string file at "generate.validation");
         network = optional value "network" (flag file at "generate.network");
         tags = optional value "tags" (strings file at "generate.tags");
       };
@@ -748,6 +1036,7 @@ let
     "sops_key"
     "rotation"
     "mode"
+    "path"
     "owner"
     "group"
     "needed_for"
@@ -861,6 +1150,7 @@ let
         sopsKey = str "sops_key";
         rotation = str "rotation";
         mode = str "mode";
+        path = str "path";
         owner = str "owner";
         group = str "group";
         neededFor = optional d "needed_for" (
@@ -1123,6 +1413,7 @@ let
         attrs = table file at value;
         known = [
           "users"
+          "group"
           "names"
           "scopes"
         ]
@@ -1131,7 +1422,9 @@ let
     in
     lib.mapAttrs' (
       key: v:
-      if key == "users" || key == "names" || key == "scopes" then
+      if key == "group" then
+        lib.nameValuePair key (string file at key v)
+      else if key == "users" || key == "names" || key == "scopes" then
         lib.nameValuePair key (strings file at key v)
       else
         let
@@ -1182,13 +1475,19 @@ let
           "recovery_keys"
           "profiles"
           "scopes"
+          "vault"
+          "onboarding_hook"
+          "enroll_hook"
+          "extra_governed_files"
         ]
+        ++ fleetTables
         ++ storeTables;
         refusing = refusedTopLevel;
       };
     in
     {
       file = label;
+      fleet = fleetOf label top;
       project =
         if top ? project then
           readProject label top.project
@@ -1286,6 +1585,7 @@ let
     "sopsKey"
     "rotation"
     "mode"
+    "path"
     "owner"
     "group"
     "neededFor"
@@ -1329,6 +1629,9 @@ let
     let
       last = lib.last files;
       users = lib.foldl' (acc: f: acc // f.users) { } files;
+      fleet = lib.foldl' (
+        acc: f: acc // f.fleet // lib.genAttrs fleetTables (t: (acc.${t} or { }) // f.fleet.${t})
+      ) { } files;
       storage = lib.foldl' (acc: f: acc // f.storage) { } files;
       rotation = lib.foldl' (acc: f: acc // f.rotation) { } files;
       agePlugins = lib.foldl' (acc: f: acc // f.agePlugins) { } files;
@@ -1374,6 +1677,7 @@ let
       inherit (last) file project;
       inherit
         users
+        fleet
         storage
         rotation
         agePlugins
@@ -1439,9 +1743,7 @@ let
               else
                 invalid file at
                   "names no holder, and with ${toString (builtins.length userNames)} users declared none is implied; set `held_by` or `carried_by`";
-            grantees = map (declared at "shared_with") (
-              distinct at "shared_with" (if d.sharedWith == null then [ ] else d.sharedWith)
-            );
+            grantees = (distinct at "shared_with" (if d.sharedWith == null then [ ] else d.sharedWith));
           in
           builtins.seq (declared at "held_by" holder) (
             if builtins.elem holder grantees then
@@ -1585,8 +1887,13 @@ let
             "is derived rather than stored, so it has no placement; drop its custody and storage fields"
         else if derived && d.generate != null then
           invalid file at "is derived rather than stored, so nothing is generated into it; drop `generate`"
-        else if d.generate != null && d.kind == null then
-          invalid file at "sets `generate` without a `type`; the type is what is generated"
+        else if
+          d.generate != null
+          && d.kind == null
+          && (d.generate.options != { } || (d.generate.script == "" && d.generate.prompts == { }))
+        then
+          invalid file at
+            "a generator without a type needs a script or persisted prompts and takes no typed options"
         else
           {
             inherit (d)
@@ -1617,6 +1924,7 @@ let
                     sopsKey
                     rotation
                     mode
+                    path
                     owner
                     group
                     ;
@@ -1824,6 +2132,7 @@ let
         ;
       inherit shared;
     }
+    // lib.optionalAttrs (storing.path != null) { path = _: storing.path; }
     // lib.optionalAttrs (storing.recoverableBy != [ ]) { inherit (storing) recoverableBy; }
     // lib.optionalAttrs storing.acceptUnencryptedBoot { acceptUnencryptedBoot = true; }
     // lib.filterAttrs (_: v: v != null) {
@@ -1841,7 +2150,7 @@ let
   sourceOptions =
     e:
     lib.filter (option: builtins.isString (e.generate.options.${option} or null)) (
-      typed.sources.${e.kind} or [ ]
+      typed.sources.${toString e.kind} or [ ]
     );
 
   # A typed generator under one profile, its `files` and the entries its
@@ -1865,6 +2174,8 @@ let
     else
       {
         type = e.kind;
+        inherit (e.generate) script prompts validation;
+        dependencies = map (entry: placementName entry profile) e.generate.dependencies;
         options =
           e.generate.options
           // lib.genAttrs (sourceOptions e) (
@@ -1903,6 +2214,12 @@ let
         user: u:
         {
           recipient = u.recipient;
+          inherit (u)
+            escrowedTo
+            managedBy
+            perHost
+            perTag
+            ;
           recoveryRecipients = lib.mapAttrs (
             _: r: { inherit (r) key; } // lib.optionalAttrs (r.note != null) { inherit (r) note; }
           ) u.recovery;
@@ -1950,6 +2267,13 @@ let
       inherit (judged) stores;
       inherit (judged) agePlugins;
       inherit (judged) recoveryKeys;
+      inherit (judged) fleet;
+      machines = lib.mapAttrs (_: m: removeAttrs m machineFields) judged.fleet.machines;
+      machineSettings = lib.filterAttrs (_: m: m != { }) (
+        lib.mapAttrs (
+          _: m: lib.getAttrs (lib.intersectLists machineFields (builtins.attrNames m)) m
+        ) judged.fleet.machines
+      );
     };
 
   holdersOf =
