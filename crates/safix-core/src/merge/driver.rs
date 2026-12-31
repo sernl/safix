@@ -125,5 +125,9 @@ pub fn drive(base: &Path, ours: &Path, theirs: &Path, path: &str) -> Result<()> 
     let scratch = Scratch::new(ours.parent().unwrap_or_else(|| Path::new(".")))?;
     let candidate = scratch.0.join("merged");
     layout.seal(&candidate, &entries, &audience, &ids)?;
+    let _quiet = crate::scratch::quiet();
+    if crate::scratch::interrupted().is_some() {
+        return Err(decline());
+    }
     fs::rename(candidate, ours).map_err(|_| decline())
 }

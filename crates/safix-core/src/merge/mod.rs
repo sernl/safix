@@ -488,12 +488,17 @@ fn audience<'a>(workspace: &'a Workspace, path: &str) -> Result<&'a [String]> {
 
 fn publish(repo: &Repo<'_>, scratch: &Scratch, files: Files) -> Result<()> {
     let mut prepared = Vec::new();
-    for (n, (relative, bytes)) in files.into_iter().enumerate() {
-        let path = beneath(repo.root, &relative, false)?;
+    for (n, (relative, bytes)) in files.iter().enumerate() {
+        let path = beneath(repo.root, relative, false)?;
         let candidate = bytes
-            .map(|b| scratch.file(&format!("final-{n}"), &b))
+            .as_deref()
+            .map(|b| scratch.file(&format!("final-{n}"), b))
             .transpose()?;
         prepared.push((relative, path, candidate));
+    }
+    let _quiet = crate::scratch::quiet();
+    if crate::scratch::interrupted().is_some() {
+        return Err(fail("Interrupted before publishing the merge."));
     }
     for (_, path, candidate) in &prepared {
         if let Some(candidate) = candidate {
@@ -510,6 +515,13 @@ fn publish(repo: &Repo<'_>, scratch: &Scratch, files: Files) -> Result<()> {
         let mut args = vec!["add", "--"];
         args.extend(prepared.iter().map(|(relative, _, _)| relative.as_str()));
         repo.run(&args)?;
+        for (relative, expected) in files {
+            if repo.staged(&relative)? != expected {
+                return Err(fail(format!(
+                    "Git changed {relative} while staging it. Check attributes and filters before continuing."
+                )));
+            }
+        }
     }
     Ok(())
 }
