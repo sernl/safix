@@ -1,6 +1,6 @@
 {
   inputs = {
-    safix.url = "path:../../../..";
+    safix.url = "path:./repo";
     system-manager.url = "github:numtide/system-manager/bb2d31bcb41516e7bdb60c4246283f291946118e";
     home-manager.follows = "safix/home-manager";
     nixpkgs.follows = "safix/nixpkgs";
@@ -57,7 +57,7 @@
             systemd.services.safix-reader = {
               wantedBy = [ "system-manager.target" ];
               after = [ "safix-install-secrets.service" ];
-              requires = [ "safix-install-secrets.service" ];
+              wants = [ "safix-install-secrets.service" ];
               serviceConfig = {
                 User = "safix-reader";
                 Type = "oneshot";
@@ -80,7 +80,7 @@
               homeDirectory = "/home/safix-home";
               stateVersion = "26.05";
             };
-            safix.identity.keyFile = "/home/safix-home/key";
+            safix.identity.keyFile = "/run/safix-home-key";
             safix.importedSecrets.token = entry;
           }
         ];

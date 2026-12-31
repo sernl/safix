@@ -7,6 +7,8 @@ repo=$PWD
 work=$(mktemp -d)
 cp modules/flake/checks/system-manager/flake.nix "$work/"
 cd "$work"
+mkdir repo
+git -C "$repo" archive HEAD | tar -x -C repo
 # Keep both identities outside the flake and the only plaintext in pipes or the stores.
 key=/run/safix-test-key
 sudo test ! -e "$key"
@@ -16,14 +18,13 @@ rotate() {
   head -c 48 /dev/urandom | age -r "$recipient" >token.age
 }
 rotate
-nix flake lock --override-input safix "git+file://$repo"
-
+nix flake lock
 sudo useradd --create-home safix-home
 uid=$(id -u safix-home)
 runtime=/run/user/$uid
 sudo loginctl enable-linger safix-home
 sudo systemctl start "user@$uid.service"
-sudo install -m 0600 -o safix-home "$key" /home/safix-home/key
+sudo install -m 0600 -o safix-home "$key" /run/safix-home-key
 as_home() {
   sudo -Hu safix-home env XDG_RUNTIME_DIR="$runtime" DBUS_SESSION_BUS_ADDRESS="unix:path=$runtime/bus" PATH="$PATH" "$@"
 }
@@ -75,6 +76,8 @@ check_host
 [[ $(invocation safix-reader) != "$reader" ]]
 echo 'System Manager: boot transaction without existing stores'
 sudo systemctl stop safix-reader.service safix-install-secrets.service safix-install-users-secrets.service
+sudo rm /run/safix /run/safix-for-users
+sudo umount /run/safix.d /run/safix.d-for-users
 sudo systemctl start safix-reader.service
 check_host
 echo 'System Manager: removal'
